@@ -19,6 +19,18 @@ public final class DiagnosticsLogicTest {
         passed++;
     }
 
+    private static DiagnosticsLogic.InstanceSummary instSummary(
+            String distroLabel, String backend, boolean fakeRoot, boolean zinkEnabled,
+            boolean running, String gpuState, String guestTurnip,
+            int appCount, long cachedSizeBytes, int bindCount,
+            boolean sharedSsh, boolean customProxy, String mirrorMode,
+            String gpuVariantWarning, DiagnosticsLogic.RuntimeProbe runtimeProbe) {
+        return new DiagnosticsLogic.InstanceSummary(
+            distroLabel, backend, fakeRoot, zinkEnabled, running, gpuState, guestTurnip,
+            appCount, cachedSizeBytes, bindCount, sharedSsh, customProxy, mirrorMode,
+            gpuVariantWarning, runtimeProbe, "", "", false, null, null);
+    }
+
     private static void testTermWsOriginValidation() {
         int port = 43210;
 
@@ -235,8 +247,8 @@ public final class DiagnosticsLogicTest {
             .runningTerminalCount(1)
             .sharedNixSizeBytes(2L * 1024 * 1024 * 1024)
             .instances(Collections.singletonList(
-                new DiagnosticsLogic.InstanceSummary("Nix", "janux", false, true, true,
-                    "TURNIP_ZINK", "v27.0.0 · A8xx", 12, 512L * 1024 * 1024, 2, false, true, "global")))
+                instSummary("Nix", "janux", false, true, true,
+                    "TURNIP_ZINK", "v27.0.0 · A8xx", 12, 512L * 1024 * 1024, 2, false, true, "global", "", null)))
             .eventLogs(Collections.singletonList("[17:59:00] [net] proxy http://alice:pass123@10.0.0.1:7890"))
             .appLogs(Collections.singletonList("[17:59:01] [app] loading /nix/store/abc-mesa/lib from /home/alice/work"))
             .nativeLogcat(Arrays.asList(
@@ -524,10 +536,10 @@ public final class DiagnosticsLogicTest {
             .recentAppExits(Arrays.asList(
                 new DiagnosticsLogic.ExitSummary("2026-12-24T23:59:15Z", 13, 0, "[ISOLATED NOT NEEDED]", "isolated"),
                 new DiagnosticsLogic.ExitSummary("2026-12-24T23:59:15Z", 10, 0, "iAwareF[SystemManagerSwipeUp]")))
-            .instances(Collections.singletonList(new DiagnosticsLogic.InstanceSummary(
+            .instances(Collections.singletonList(instSummary(
                 "Nix", "janux", false, true, true, "TURNIP_ZINK", "v27.0.0 · Standard",
                 4, -1L, 2, false, false, "global",
-                "HOST_GUEST_AND_RECOMMENDED_MISMATCH (host=710-720-Test, guest=Standard, rec=710-720-Test)")))
+                "HOST_GUEST_AND_RECOMMENDED_MISMATCH (host=710-720-Test, guest=Standard, rec=710-720-Test)", null)))
             .build();
         String mismatchReport = DiagnosticsLogic.buildReport(mismatchSnap);
         check(mismatchReport.contains("GPU Variant Warning: HOST_GUEST_AND_RECOMMENDED_MISMATCH (host=710-720-Test, guest=Standard, rec=710-720-Test)\n"),
@@ -616,7 +628,7 @@ public final class DiagnosticsLogicTest {
             .waylandSocketState(DiagnosticsLogic.PROBE_OK)
             .pulseRunning(true)
             .runningInstanceCount(1)
-            .instances(Collections.singletonList(new DiagnosticsLogic.InstanceSummary(
+            .instances(Collections.singletonList(instSummary(
                 "Nix", "janux", false, true, true, "TURNIP_ZINK", "v27.0.0 · Standard",
                 5, 1024L * 1024L, 2, false, false, "global", "",
                 new DiagnosticsLogic.RuntimeProbe(true, true, true, true, true, true, true, true))))
@@ -633,15 +645,15 @@ public final class DiagnosticsLogicTest {
             .pulseRunning(true)
             .runningInstanceCount(2)
             .instances(Arrays.asList(
-                new DiagnosticsLogic.InstanceSummary(
+                instSummary(
                     "Nix", "janux", false, true, true, "TURNIP_ZINK", "v27.0.0 · Standard",
                     5, -1L, 2, false, false, "global", "",
                     new DiagnosticsLogic.RuntimeProbe(true, false, true, false, true, false, true, false)),
-                new DiagnosticsLogic.InstanceSummary(
+                instSummary(
                     "Nix", "janux", true, false, true, "SW_SHM", "none",
                     2, -1L, 1, false, false, "global", "",
                     new DiagnosticsLogic.RuntimeProbe(true, true, true, false, true, true, true, false)),
-                new DiagnosticsLogic.InstanceSummary(
+                instSummary(
                     "Nix", "janux", true, false, false, "SW_SHM", "none",
                     0, -1L, 0, false, false, "global", "",
                     new DiagnosticsLogic.RuntimeProbe(true, false, true, false, false, false, false, false))))

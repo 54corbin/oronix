@@ -19,7 +19,6 @@ import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
 import today.honkai.oronix.core.AppLogStore;
@@ -216,24 +215,9 @@ public final class TurnipRepo {
      * BEFORE parsing or atomically persisting to {@code <filesDir>/gpu-catalog-v2.{json,sig}}.
      */
     public static GpuCatalogLogic.CatalogV2 fetchCatalogV2(Context ctx,
-                                                         boolean force,
-                                                         AtomicBoolean cancel,
-                                                         ProgressCallback progress) throws IOException {
-        return fetchCatalogV2Internal(ctx, force, wrapCancel(cancel), progress);
-    }
-
-    /** {@link HttpClient.CancelToken} overload allowing immediate HTTP socket abort on cancel. */
-    public static GpuCatalogLogic.CatalogV2 fetchCatalogV2(Context ctx,
-                                                         boolean force,
-                                                         HttpClient.CancelToken cancel,
-                                                         ProgressCallback progress) throws IOException {
-        return fetchCatalogV2Internal(ctx, force, cancel, progress);
-    }
-
-    private static GpuCatalogLogic.CatalogV2 fetchCatalogV2Internal(Context ctx,
-                                                                  boolean force,
-                                                                  HttpClient.CancelToken cancelTok,
-                                                                  ProgressCallback progress) throws IOException {
+                                                           boolean force,
+                                                           HttpClient.CancelToken cancelTok,
+                                                           ProgressCallback progress) throws IOException {
         if (ctx == null) throw new IOException(I18n.t(S.turnip_fetch_failed));
         if (cancelTok != null) cancelTok.check();
 
@@ -407,19 +391,6 @@ public final class TurnipRepo {
                                             long expectedSize,
                                             String displayName,
                                             Proxy proxy,
-                                            AtomicBoolean cancel,
-                                            ProgressCallback progress) throws IOException {
-        return downloadVerifiedPack(ctx, url, expectedSha256, expectedSize, displayName,
-            proxy, wrapCancel(cancel), progress);
-    }
-
-    /** {@link HttpClient.CancelToken} overload allowing immediate HTTP socket abort on cancel. */
-    public static File downloadVerifiedPack(Context ctx,
-                                            String url,
-                                            String expectedSha256,
-                                            long expectedSize,
-                                            String displayName,
-                                            Proxy proxy,
                                             HttpClient.CancelToken cancelTok,
                                             ProgressCallback progress) throws IOException {
         if (ctx == null) throw new IOException(I18n.t(S.turnip_op_failed));
@@ -508,21 +479,6 @@ public final class TurnipRepo {
             return candidateIndexUrl + ".sig";
         }
         return GpuCatalogLogic.OFFICIAL_CATALOG_SIG_URL;
-    }
-
-    private static HttpClient.CancelToken wrapCancel(AtomicBoolean cancel) {
-        if (cancel == null) return null;
-        return new HttpClient.CancelToken() {
-            @Override
-            public boolean isCancelled() {
-                return cancel.get() || super.isCancelled();
-            }
-
-            @Override
-            public void check() throws HttpClient.CancelledException {
-                if (isCancelled()) throw new HttpClient.CancelledException();
-            }
-        };
     }
 
     private static FetchBytesResult fetchSmallBytesConditional(Context ctx,

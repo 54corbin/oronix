@@ -356,17 +356,6 @@ public final class CastWebStore {
         }
     }
 
-    public static CastWebLogic.InstalledWebMeta downloadOrUpdate(Context ctx, HttpClient.CancelToken cancel)
-            throws Exception {
-        return downloadOrUpdateWithStatus(ctx, cancel, null).meta;
-    }
-
-    public static CastWebLogic.InstalledWebMeta downloadOrUpdate(Context ctx, HttpClient.CancelToken cancel,
-                                                                 InstanceProvisioner.InstallListener progress)
-            throws Exception {
-        return downloadOrUpdateWithStatus(ctx, cancel, progress).meta;
-    }
-
     public static UpdateResult downloadOrUpdateWithStatus(Context ctx, HttpClient.CancelToken cancel,
                                                           InstanceProvisioner.InstallListener progress)
             throws Exception {

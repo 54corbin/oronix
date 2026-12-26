@@ -24,6 +24,21 @@ public final class NixStoreLogicTest {
         return new ByteArrayInputStream(s.getBytes(StandardCharsets.UTF_8));
     }
 
+    private static NixStoreLogic.InstalledPkg installedPkg(
+            String sourceId, String attr, String rev, String storePath,
+            List<String> desktopKeys, String profileKey) {
+        return installedPkg(sourceId, attr, rev, storePath, desktopKeys, profileKey,
+            "", "", "", false, Collections.emptyList());
+    }
+
+    private static NixStoreLogic.InstalledPkg installedPkg(
+            String sourceId, String attr, String rev, String storePath,
+            List<String> desktopKeys, String profileKey, String version,
+            String sourceRef, String lockedUrl, boolean unfree, List<NixStoreLogic.PkgVersion> history) {
+        return new NixStoreLogic.InstalledPkg(sourceId, attr, rev, storePath, desktopKeys, profileKey,
+            version, sourceRef, lockedUrl, unfree, history, "", "", NixStoreLogic.DEFAULT_PROFILE_PRIORITY);
+    }
+
     public static void main(String[] args) throws Exception {
         /* 1. Default rev/narHash/storePath consistency & removal of legacy bundled per-instance flake assets */
         check(!Files.exists(Path.of("app/assets/nix/flake.nix"))
@@ -318,9 +333,9 @@ public final class NixStoreLogicTest {
         check(mf.size() == 2 && mf.containsKey("kitty") && mf.containsKey("hello-1"), "parses active manifest v3 elements");
 
         List<NixStoreLogic.InstalledPkg> saved = Arrays.asList(
-            new NixStoreLogic.InstalledPkg("nixos-unstable", "hello", NixStoreLogic.DEFAULT_REV,
+            installedPkg("nixos-unstable", "hello", NixStoreLogic.DEFAULT_REV,
                 "/nix/store/b318wvblm7d6g1w0srl85di4jx9w2an3-hello-2.12.3", Collections.singletonList("hello.desktop"), "hello"),
-            new NixStoreLogic.InstalledPkg("nixos-unstable", "gone", NixStoreLogic.DEFAULT_REV,
+            installedPkg("nixos-unstable", "gone", NixStoreLogic.DEFAULT_REV,
                 "/nix/store/00000000000000000000000000000000-gone-1.0", Collections.emptyList(), "gone"));
         List<NixStoreLogic.InstalledPkg> round = NixStoreLogic.parseInstalledJson(NixStoreLogic.serializeInstalledJson(saved));
         check(round.size() == 2 && round.get(0).desktopKeys.equals(Collections.singletonList("hello.desktop")),
@@ -630,17 +645,17 @@ public final class NixStoreLogicTest {
             NixStoreLogic.ORONIX_PACKAGES_SOURCE_ID, "1234567890abcdef1234567890abcdef12345678",
             "sha256-HdEanAha7Eka0V3X9gimwgH+rRwNQfgO/2MKego1Xoc=",
             "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source", 100L);
-        NixStoreLogic.InstalledPkg oronixSameRev = new NixStoreLogic.InstalledPkg(
+        NixStoreLogic.InstalledPkg oronixSameRev = installedPkg(
             NixStoreLogic.ORONIX_PACKAGES_SOURCE_ID, "box64-wine", "1234567890abcdef1234567890abcdef12345678",
             "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-oronix-box64-wine",
             Collections.emptyList(), "box64-wine");
-        NixStoreLogic.InstalledPkg oronixSameSourceSp = new NixStoreLogic.InstalledPkg(
+        NixStoreLogic.InstalledPkg oronixSameSourceSp = installedPkg(
             NixStoreLogic.ORONIX_PACKAGES_SOURCE_ID, "box64-wine", "0000000000000000000000000000000000000001",
             "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-oronix-box64-wine",
             Collections.emptyList(), "box64-wine", "",
             "path:/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source?narHash=sha256-HdEanAha7Eka0V3X9gimwgH%2BrRwNQfgO/2MKego1Xoc%3D",
             "", false, Collections.emptyList());
-        NixStoreLogic.InstalledPkg oronixOldSourceSp = new NixStoreLogic.InstalledPkg(
+        NixStoreLogic.InstalledPkg oronixOldSourceSp = installedPkg(
             NixStoreLogic.ORONIX_PACKAGES_SOURCE_ID, "box64-wine", "0000000000000000000000000000000000000001",
             "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-oronix-box64-wine",
             Collections.emptyList(), "box64-wine", "",
@@ -676,14 +691,14 @@ public final class NixStoreLogicTest {
         check("rev10".equals(stBack.rev) && "rev11".equals(stBack.history.get(0).rev)
             && stBack.historyIndexOf("rev10") == -1, "switching source swaps active rev into history without duplicate");
 
-        NixStoreLogic.InstalledPkg ip = new NixStoreLogic.InstalledPkg("qrz", "winc", "e53d8ffa",
+        NixStoreLogic.InstalledPkg ip = installedPkg("qrz", "winc", "e53d8ffa",
             "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-winc-0.3.600", Collections.emptyList(), "winc",
             "0.3.600", "path:/nix/store/11111111111111111111111111111111-source?narHash=sha256-x",
             "github:qrzbing/nur-packages/e53d8ffa", false, Collections.emptyList());
         for (int i = 1; i <= 7; i++) {
             String nsp = "/nix/store/" + String.format("%032d", i) + "-winc-0.3." + (600 + i);
             List<NixStoreLogic.PkgVersion> ph = NixStoreLogic.pushPkgHistory(ip, nsp, 1000L + i);
-            ip = new NixStoreLogic.InstalledPkg("qrz", "winc", "r" + i, nsp, Collections.emptyList(), "winc",
+            ip = installedPkg("qrz", "winc", "r" + i, nsp, Collections.emptyList(), "winc",
                 "0.3." + (600 + i), "", "github:q/n/r" + i, i % 2 == 1, ph);
         }
         check(ip.history.size() == NixStoreLogic.MAX_PKG_HISTORY
@@ -703,7 +718,7 @@ public final class NixStoreLogicTest {
             && mergedHist.get(mergedHist.size() - 1).storePath.endsWith("-winc-0.2.0"),
             "mergePkgHistory deduplicates active and saved paths and appends profile gens");
 
-        NixStoreLogic.InstalledPkg legacyIp = new NixStoreLogic.InstalledPkg("nixos-unstable", "firefox", "old",
+        NixStoreLogic.InstalledPkg legacyIp = installedPkg("nixos-unstable", "firefox", "old",
             "/nix/store/dddddddddddddddddddddddddddddddd-firefox-162.0", Collections.emptyList(), "firefox");
         check(NixStoreLogic.isSameVersion(legacyIp, new NixStoreLogic.PkgRow("firefox", "firefox", "162.0", false, ""))
             && !NixStoreLogic.isSameVersion(legacyIp, new NixStoreLogic.PkgRow("firefox", "firefox", "163.0", false, ""))
@@ -743,19 +758,19 @@ public final class NixStoreLogicTest {
         /* 9. Batch update classification & download size helpers */
         NixStoreLogic.SourceSpec nixosSpec = NixStoreLogic.SourceSpec.nixosUnstable();
         NixStoreLogic.SourceState nixosState = NixStoreLogic.SourceState.defaultFor("nixos-unstable");
-        NixStoreLogic.InstalledPkg pkgZed = new NixStoreLogic.InstalledPkg("nixos-unstable", "zed-editor", "old1",
+        NixStoreLogic.InstalledPkg pkgZed = installedPkg("nixos-unstable", "zed-editor", "old1",
             "/nix/store/11111111111111111111111111111111-zed-0.180", Collections.emptyList(), "zed-editor",
             "0.180", "", "", false, Collections.emptyList());
-        NixStoreLogic.InstalledPkg pkgKitty = new NixStoreLogic.InstalledPkg("nixos-unstable", "kitty", "old1",
+        NixStoreLogic.InstalledPkg pkgKitty = installedPkg("nixos-unstable", "kitty", "old1",
             "/nix/store/22222222222222222222222222222222-kitty-0.40", Collections.emptyList(), "kitty",
             "0.40", "", "", false, Collections.emptyList());
-        NixStoreLogic.InstalledPkg pkgGit = new NixStoreLogic.InstalledPkg("nixos-unstable", "git", "old1",
+        NixStoreLogic.InstalledPkg pkgGit = installedPkg("nixos-unstable", "git", "old1",
             "/nix/store/33333333333333333333333333333333-git-2.49", Collections.emptyList(), "git",
             "2.49", "", "", false, Collections.emptyList());
-        NixStoreLogic.InstalledPkg pkgDowngrade = new NixStoreLogic.InstalledPkg("nixos-unstable", "firefox", "newer",
+        NixStoreLogic.InstalledPkg pkgDowngrade = installedPkg("nixos-unstable", "firefox", "newer",
             "/nix/store/44444444444444444444444444444444-firefox-140", Collections.emptyList(), "firefox",
             "140.0", "", "", false, Collections.emptyList());
-        NixStoreLogic.InstalledPkg pkgExternal = new NixStoreLogic.InstalledPkg("", "manual-pkg", "",
+        NixStoreLogic.InstalledPkg pkgExternal = installedPkg("", "manual-pkg", "",
             "/nix/store/55555555555555555555555555555555-manual-1.0", Collections.emptyList(), "manual-pkg");
 
         NixStoreLogic.UpdateSummary us = NixStoreLogic.classifyUpdates(Arrays.asList(
@@ -826,7 +841,7 @@ public final class NixStoreLogicTest {
             "parseManifestJson parses signed integer priorities and defaults invalid/null to 5");
 
         List<NixStoreLogic.InstalledPkg> savedWithPrio = Collections.singletonList(
-            new NixStoreLogic.InstalledPkg("nixos-unstable", "flutter347", NixStoreLogic.DEFAULT_REV,
+            installedPkg("nixos-unstable", "flutter347", NixStoreLogic.DEFAULT_REV,
                 "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-flutter-3.47.0", Collections.emptyList(), "flutter347"));
         List<NixStoreLogic.InstalledPkg> mergedPrio = NixStoreLogic.mergeInstalled(savedWithPrio, prioMf);
         NixStoreLogic.InstalledPkg mFlutter347 = null, mNeg = null;

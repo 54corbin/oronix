@@ -161,33 +161,6 @@ public final class DiagnosticsLogic {
         public InstanceSummary(String distroLabel, String backend, boolean fakeRoot, boolean zinkEnabled,
                                boolean running, String gpuState, String guestTurnip,
                                int appCount, long cachedSizeBytes, int bindCount,
-                               boolean sharedSsh, boolean customProxy, String mirrorMode) {
-            this(distroLabel, backend, fakeRoot, zinkEnabled, running, gpuState, guestTurnip,
-                appCount, cachedSizeBytes, bindCount, sharedSsh, customProxy, mirrorMode, "", null);
-        }
-
-        public InstanceSummary(String distroLabel, String backend, boolean fakeRoot, boolean zinkEnabled,
-                               boolean running, String gpuState, String guestTurnip,
-                               int appCount, long cachedSizeBytes, int bindCount,
-                               boolean sharedSsh, boolean customProxy, String mirrorMode,
-                               String gpuVariantWarning) {
-            this(distroLabel, backend, fakeRoot, zinkEnabled, running, gpuState, guestTurnip,
-                appCount, cachedSizeBytes, bindCount, sharedSsh, customProxy, mirrorMode, gpuVariantWarning, null);
-        }
-
-        public InstanceSummary(String distroLabel, String backend, boolean fakeRoot, boolean zinkEnabled,
-                               boolean running, String gpuState, String guestTurnip,
-                               int appCount, long cachedSizeBytes, int bindCount,
-                               boolean sharedSsh, boolean customProxy, String mirrorMode,
-                               String gpuVariantWarning, RuntimeProbe runtimeProbe) {
-            this(distroLabel, backend, fakeRoot, zinkEnabled, running, gpuState, guestTurnip,
-                appCount, cachedSizeBytes, bindCount, sharedSsh, customProxy, mirrorMode,
-                gpuVariantWarning, runtimeProbe, "", "", false, null, null);
-        }
-
-        public InstanceSummary(String distroLabel, String backend, boolean fakeRoot, boolean zinkEnabled,
-                               boolean running, String gpuState, String guestTurnip,
-                               int appCount, long cachedSizeBytes, int bindCount,
                                boolean sharedSsh, boolean customProxy, String mirrorMode,
                                String gpuVariantWarning, RuntimeProbe runtimeProbe,
                                String guestGpuMode, String guestGpuPackId,

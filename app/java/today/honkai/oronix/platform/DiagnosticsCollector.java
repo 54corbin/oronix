@@ -323,7 +323,7 @@ public final class DiagnosticsCollector {
 
         String hostGpuMode = PrefsStore.getHostGpuMode(app);
         TurnipStore.InstalledHostInfo hostMeta = null;
-        try { hostMeta = TurnipStore.readHostMeta(app); } catch (Throwable ignored) {}
+        try { hostMeta = TurnipStore.readInstalledHostDriver(app); } catch (Throwable ignored) {}
         String hostV2Meta = hostMeta != null
             ? DiagnosticsLogic.formatHostDriverV2Meta(
                 hostMeta.family, hostMeta.channel, hostMeta.version,

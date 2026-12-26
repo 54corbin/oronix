@@ -38,7 +38,7 @@ public final class CastAtlasLogicTest {
     }
 
     private static CastAtlasLogic.WindowSpec win(int id, String title) {
-        return new CastAtlasLogic.WindowSpec(id, title, title, 0, id == 1, false);
+        return new CastAtlasLogic.WindowSpec(id, title, title, 0, id == 1, false, false, CastProtocolLogic.DEFAULT_WORKSPACE);
     }
 
     private static void testZeroToFourWindowsPacking() {
@@ -127,7 +127,7 @@ public final class CastAtlasLogicTest {
 
         /* Metadata-only change (title/imeActive) does NOT bump epoch */
         List<CastAtlasLogic.WindowSpec> oneRenamed = Collections.singletonList(
-            new CastAtlasLogic.WindowSpec(1, "nvim", "foot", 0, true, true));
+            new CastAtlasLogic.WindowSpec(1, "nvim", "foot", 0, true, true, false, CastProtocolLogic.DEFAULT_WORKSPACE));
         CastAtlasLogic.AtlasLayout a1Meta = planner.reconcile(oneRenamed, "avc1.640033", 60, false);
         checkEq(1, a1Meta.epoch, "metadata-only keeps epoch=1");
         checkEq("nvim", a1Meta.tiles.get(0).title, "metadata refreshed");
@@ -241,7 +241,7 @@ public final class CastAtlasLogicTest {
     }
 
     private static CastAtlasLogic.WindowSpec winFocused(int id, String title, boolean focused) {
-        return new CastAtlasLogic.WindowSpec(id, title, title, 0, focused, false);
+        return new CastAtlasLogic.WindowSpec(id, title, title, 0, focused, false, false, CastProtocolLogic.DEFAULT_WORKSPACE);
     }
 
     private static void testRecommendedBitrateAnchorsAndInterpolation() {
@@ -510,16 +510,16 @@ public final class CastAtlasLogicTest {
     }
 
     private static void testPointerLockPropagationAndMetadataEpoch() {
-        /* Default constructors set ptrLocked=false; extended constructors preserve ptrLocked */
-        CastAtlasLogic.WindowSpec defWin = new CastAtlasLogic.WindowSpec(1, "a", "app", 0, true, false);
-        check(!defWin.ptrLocked, "6-arg WindowSpec defaults ptrLocked=false");
-        CastAtlasLogic.WindowSpec lockedWin = new CastAtlasLogic.WindowSpec(2, "fps", "game", 0, true, false, true);
-        check(lockedWin.ptrLocked, "7-arg WindowSpec preserves ptrLocked=true");
+        /* Canonical constructors preserve ptrLocked */
+        CastAtlasLogic.WindowSpec defWin = new CastAtlasLogic.WindowSpec(1, "a", "app", 0, true, false, false, 1);
+        check(!defWin.ptrLocked, "WindowSpec preserves ptrLocked=false");
+        CastAtlasLogic.WindowSpec lockedWin = new CastAtlasLogic.WindowSpec(2, "fps", "game", 0, true, false, true, 1);
+        check(lockedWin.ptrLocked, "WindowSpec preserves ptrLocked=true");
 
-        CastAtlasLogic.Tile defTile = new CastAtlasLogic.Tile(1, 1, 0, 0, 100, 100, 100, 100, 120, "a", "app", 0, true, false);
-        check(!defTile.ptrLocked, "14-arg Tile defaults ptrLocked=false");
-        CastAtlasLogic.Tile lockedTile = new CastAtlasLogic.Tile(2, 1, 0, 0, 100, 100, 100, 100, 120, "fps", "game", 0, true, false, true);
-        check(lockedTile.ptrLocked, "15-arg Tile preserves ptrLocked=true");
+        CastAtlasLogic.Tile defTile = new CastAtlasLogic.Tile(1, 1, 0, 0, 100, 100, 100, 100, 120, "a", "app", 0, true, false, false, false, 1);
+        check(!defTile.ptrLocked, "Tile preserves ptrLocked=false");
+        CastAtlasLogic.Tile lockedTile = new CastAtlasLogic.Tile(2, 1, 0, 0, 100, 100, 100, 100, 120, "fps", "game", 0, true, false, true, false, 1);
+        check(lockedTile.ptrLocked, "Tile preserves ptrLocked=true");
 
         /* Legacy pack propagates ptrLocked */
         CastAtlasLogic.AtlasLayout legacyPacked = CastAtlasLogic.pack(1,
@@ -529,10 +529,10 @@ public final class CastAtlasLogicTest {
 
         /* Mode 3 packViewport propagates ptrLocked to both visible AND culled tiles */
         List<CastAtlasLogic.WindowSpec> vpWins = Arrays.asList(
-            new CastAtlasLogic.WindowSpec(1, "vis-locked", "game1", 0, true, false, true),
-            new CastAtlasLogic.WindowSpec(2, "vis-free", "term", 0, false, false, false),
-            new CastAtlasLogic.WindowSpec(3, "culled-locked", "game2", 0, false, false, true),
-            new CastAtlasLogic.WindowSpec(4, "culled-free", "notes", 0, false, false, false)
+            new CastAtlasLogic.WindowSpec(1, "vis-locked", "game1", 0, true, false, true, 1),
+            new CastAtlasLogic.WindowSpec(2, "vis-free", "term", 0, false, false, false, 1),
+            new CastAtlasLogic.WindowSpec(3, "culled-locked", "game2", 0, false, false, true, 1),
+            new CastAtlasLogic.WindowSpec(4, "culled-free", "notes", 0, false, false, false, 1)
         );
         CastAtlasLogic.ViewportSpec vp = new CastAtlasLogic.ViewportSpec(1440, 900, 2.0, 2, Arrays.asList(1, 2));
         CastAtlasLogic.AtlasLayout vpPacked = CastAtlasLogic.packViewport(
@@ -549,20 +549,20 @@ public final class CastAtlasLogicTest {
         /* Planner.reconcile (legacy): toggling ptrLocked alone does NOT bump epoch */
         CastAtlasLogic.Planner legacyPlanner = new CastAtlasLogic.Planner();
         CastAtlasLogic.AtlasLayout r1 = legacyPlanner.reconcile(
-            Collections.singletonList(new CastAtlasLogic.WindowSpec(1, "game", "game", 0, true, false, false)),
+            Collections.singletonList(new CastAtlasLogic.WindowSpec(1, "game", "game", 0, true, false, false, 1)),
             CastProtocolLogic.CODEC_H264, 60, false);
         checkEq(1, r1.epoch, "legacy initial epoch=1");
         check(!r1.findTile(1).ptrLocked, "legacy initial ptrLocked=false");
 
         CastAtlasLogic.AtlasLayout r2 = legacyPlanner.reconcile(
-            Collections.singletonList(new CastAtlasLogic.WindowSpec(1, "game", "game", 0, true, false, true)),
+            Collections.singletonList(new CastAtlasLogic.WindowSpec(1, "game", "game", 0, true, false, true, 1)),
             CastProtocolLogic.CODEC_H264, 60, false);
         checkEq(1, r2.epoch, "legacy ptrLocked true keeps epoch=1");
         check(r2.sameGeometry(r1), "ptrLocked change keeps sameGeometry");
         check(r2.findTile(1).ptrLocked, "legacy tile ptrLocked updated to true");
 
         CastAtlasLogic.AtlasLayout r3 = legacyPlanner.reconcile(
-            Collections.singletonList(new CastAtlasLogic.WindowSpec(1, "game", "game", 0, true, false, false)),
+            Collections.singletonList(new CastAtlasLogic.WindowSpec(1, "game", "game", 0, true, false, false, 1)),
             CastProtocolLogic.CODEC_H264, 60, false);
         checkEq(1, r3.epoch, "legacy ptrLocked false keeps epoch=1");
         check(!r3.findTile(1).ptrLocked, "legacy tile ptrLocked updated to false");
@@ -571,15 +571,15 @@ public final class CastAtlasLogicTest {
         CastAtlasLogic.Planner vpPlanner = new CastAtlasLogic.Planner();
         vpPlanner.setViewport(new CastAtlasLogic.ViewportSpec(1440, 900, 2.0, 1, Collections.singletonList(1)));
         CastAtlasLogic.AtlasLayout m1 = vpPlanner.reconcile(Arrays.asList(
-            new CastAtlasLogic.WindowSpec(1, "game", "game", 0, true, false, false),
-            new CastAtlasLogic.WindowSpec(2, "bg", "bg", 0, false, false, false)
+            new CastAtlasLogic.WindowSpec(1, "game", "game", 0, true, false, false, 1),
+            new CastAtlasLogic.WindowSpec(2, "bg", "bg", 0, false, false, false, 1)
         ), CastProtocolLogic.CODEC_H264, 60, false);
         checkEq(1, m1.epoch, "mode3 ptrLock initial epoch=1");
         check(!m1.findTile(1).ptrLocked && !m1.findTile(2).ptrLocked, "mode3 initial ptrLocked=false");
 
         CastAtlasLogic.AtlasLayout m2 = vpPlanner.reconcile(Arrays.asList(
-            new CastAtlasLogic.WindowSpec(1, "game", "game", 0, true, false, true),
-            new CastAtlasLogic.WindowSpec(2, "bg", "bg", 0, false, false, true)
+            new CastAtlasLogic.WindowSpec(1, "game", "game", 0, true, false, true, 1),
+            new CastAtlasLogic.WindowSpec(2, "bg", "bg", 0, false, false, true, 1)
         ), CastProtocolLogic.CODEC_H264, 60, false);
         checkEq(1, m2.epoch, "mode3 ptrLocked toggle keeps epoch=1");
         check(m2.findTile(1).streamId == CastAtlasLogic.STREAM_ID_ATLAS && m2.findTile(1).ptrLocked,
@@ -632,7 +632,7 @@ public final class CastAtlasLogicTest {
 
         List<CastAtlasLogic.WindowSpec> six = new ArrayList<>();
         for (int i = 1; i <= 6; i++) {
-            six.add(new CastAtlasLogic.WindowSpec(i, "win-" + i, "app-" + i, i == 6 ? 1 : 0, i == 2, i == 3, i == 5));
+            six.add(new CastAtlasLogic.WindowSpec(i, "win-" + i, "app-" + i, i == 6 ? 1 : 0, i == 2, i == 3, i == 5, 1));
         }
 
         /* 2. N=0 delegates to legacy pack() */
@@ -856,7 +856,7 @@ public final class CastAtlasLogicTest {
 
         /* Metadata-only update with unchanged geometry & claimed keeps epoch */
         List<CastAtlasLogic.WindowSpec> sixRenamed = new ArrayList<>(six);
-        sixRenamed.set(0, new CastAtlasLogic.WindowSpec(1, "renamed", "app-1", 0, true, true, true));
+        sixRenamed.set(0, new CastAtlasLogic.WindowSpec(1, "renamed", "app-1", 0, true, true, true, 1));
         CastAtlasLogic.AtlasLayout cp2Meta = claimPlanner.reconcileFanOut(
             sixRenamed, Arrays.asList(c1Ws, c2Win), CastProtocolLogic.CODEC_H264, 60, false);
         checkEq(2, cp2Meta.epoch, "metadata-only update preserves epoch=2");
@@ -886,25 +886,18 @@ public final class CastAtlasLogicTest {
 
     private static void testWorkspacesV13CoreAndEmptySemantics() {
         /* 1. WindowSpec / Tile / AtlasLayout / ClientView workspace constructors & normalization */
-        CastAtlasLogic.WindowSpec wDef = new CastAtlasLogic.WindowSpec(1, "a", "app", 0, true, false);
-        checkEq(1, wDef.workspaceId, "6-arg WindowSpec defaults workspaceId=1");
-        CastAtlasLogic.WindowSpec w7 = new CastAtlasLogic.WindowSpec(2, "b", "app", 0, false, false, true);
-        checkEq(1, w7.workspaceId, "7-arg WindowSpec defaults workspaceId=1");
         CastAtlasLogic.WindowSpec w8Valid = new CastAtlasLogic.WindowSpec(3, "c", "app", 0, false, false, false, 7);
-        checkEq(7, w8Valid.workspaceId, "8-arg WindowSpec preserves workspaceId=7");
+        checkEq(7, w8Valid.workspaceId, "WindowSpec preserves workspaceId=7");
         CastAtlasLogic.WindowSpec w8Bad = new CastAtlasLogic.WindowSpec(4, "d", "app", 0, false, false, false, 0);
-        checkEq(1, w8Bad.workspaceId, "8-arg WindowSpec normalizes 0 -> 1");
+        checkEq(1, w8Bad.workspaceId, "WindowSpec normalizes 0 -> 1");
         CastAtlasLogic.WindowSpec w8High = new CastAtlasLogic.WindowSpec(5, "e", "app", 0, false, false, false, 12);
-        checkEq(1, w8High.workspaceId, "8-arg WindowSpec normalizes 12 -> 1");
+        checkEq(1, w8High.workspaceId, "WindowSpec normalizes 12 -> 1");
 
-        CastAtlasLogic.Tile t14 = new CastAtlasLogic.Tile(1, 1, 0, 0, 100, 100, 100, 100, 120, "a", "a", 0, true, false);
-        CastAtlasLogic.Tile t15 = new CastAtlasLogic.Tile(1, 1, 0, 0, 100, 100, 100, 100, 120, "a", "a", 0, true, false, true);
-        CastAtlasLogic.Tile t16 = new CastAtlasLogic.Tile(1, 1, 0, 0, 100, 100, 100, 100, 120, "a", "a", 0, true, false, true, true);
+        CastAtlasLogic.Tile tWs1 = new CastAtlasLogic.Tile(1, 1, 0, 0, 100, 100, 100, 100, 120, "a", "a", 0, true, false, true, true, 1);
         CastAtlasLogic.Tile t17 = new CastAtlasLogic.Tile(1, 1, 0, 0, 100, 100, 100, 100, 120, "a", "a", 0, true, false, true, true, 5);
         CastAtlasLogic.Tile t17Bad = new CastAtlasLogic.Tile(1, 1, 0, 0, 100, 100, 100, 100, 120, "a", "a", 0, true, false, false, false, -2);
-        check(t14.workspaceId == 1 && t15.workspaceId == 1 && t16.workspaceId == 1
-            && t17.workspaceId == 5 && t17Bad.workspaceId == 1,
-            "Tile 14/15/16/17-arg workspaceId defaults & normalization");
+        check(tWs1.workspaceId == 1 && t17.workspaceId == 5 && t17Bad.workspaceId == 1,
+            "Tile workspaceId preservation & normalization");
 
         CastAtlasLogic.AtlasLayout lay8 = new CastAtlasLogic.AtlasLayout(
             1, 64, 1, CastProtocolLogic.CODEC_H264, 1920, 1080, 60, Collections.singletonList(t17));
@@ -927,7 +920,7 @@ public final class CastAtlasLogicTest {
         check(!lay9.sameWorkspaceState(lay8), "sameWorkspaceState detects wsViewers diff");
         CastAtlasLogic.AtlasLayout lay9DiffTileWs = new CastAtlasLogic.AtlasLayout(
             1, 64, 1, CastProtocolLogic.CODEC_H264, 1920, 1080, 60,
-            Collections.singletonList(t16), Arrays.asList(2, 5, 5));
+            Collections.singletonList(tWs1), Arrays.asList(2, 5, 5));
         check(!lay9.sameWorkspaceState(lay9DiffTileWs), "sameWorkspaceState detects tile workspaceId diff");
         CastAtlasLogic.AtlasLayout lay9DiffMult = new CastAtlasLogic.AtlasLayout(
             1, 64, 1, CastProtocolLogic.CODEC_H264, 1920, 1080, 60,

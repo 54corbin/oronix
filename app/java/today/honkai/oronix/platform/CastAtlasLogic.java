@@ -368,18 +368,6 @@ public final class CastAtlasLogic {
         public final int workspaceId;
 
         public WindowSpec(int winId, String title, String appId, int parentWinId,
-                          boolean focused, boolean imeActive) {
-            this(winId, title, appId, parentWinId, focused, imeActive, false,
-                CastProtocolLogic.DEFAULT_WORKSPACE);
-        }
-
-        public WindowSpec(int winId, String title, String appId, int parentWinId,
-                          boolean focused, boolean imeActive, boolean ptrLocked) {
-            this(winId, title, appId, parentWinId, focused, imeActive, ptrLocked,
-                CastProtocolLogic.DEFAULT_WORKSPACE);
-        }
-
-        public WindowSpec(int winId, String title, String appId, int parentWinId,
                           boolean focused, boolean imeActive, boolean ptrLocked, int workspaceId) {
             this.winId = winId;
             this.title = title != null ? title : "";
@@ -422,33 +410,6 @@ public final class CastAtlasLogic {
         public final boolean ptrLocked;
         public final boolean claimed;
         public final int workspaceId;
-
-        public Tile(int winId, int streamId, int x, int y, int w, int h,
-                    int lw, int lh, int scale120,
-                    String title, String appId, int parentWinId,
-                    boolean focused, boolean imeActive) {
-            this(winId, streamId, x, y, w, h, lw, lh, scale120,
-                title, appId, parentWinId, focused, imeActive, false, false,
-                CastProtocolLogic.DEFAULT_WORKSPACE);
-        }
-
-        public Tile(int winId, int streamId, int x, int y, int w, int h,
-                    int lw, int lh, int scale120,
-                    String title, String appId, int parentWinId,
-                    boolean focused, boolean imeActive, boolean ptrLocked) {
-            this(winId, streamId, x, y, w, h, lw, lh, scale120,
-                title, appId, parentWinId, focused, imeActive, ptrLocked, false,
-                CastProtocolLogic.DEFAULT_WORKSPACE);
-        }
-
-        public Tile(int winId, int streamId, int x, int y, int w, int h,
-                    int lw, int lh, int scale120,
-                    String title, String appId, int parentWinId,
-                    boolean focused, boolean imeActive, boolean ptrLocked, boolean claimed) {
-            this(winId, streamId, x, y, w, h, lw, lh, scale120,
-                title, appId, parentWinId, focused, imeActive, ptrLocked, claimed,
-                CastProtocolLogic.DEFAULT_WORKSPACE);
-        }
 
         public Tile(int winId, int streamId, int x, int y, int w, int h,
                     int lw, int lh, int scale120,

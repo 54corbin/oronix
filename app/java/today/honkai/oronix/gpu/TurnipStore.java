@@ -100,12 +100,6 @@ public final class TurnipStore {
         final boolean needsLibHardware;
         final String source;
 
-        TurnipMeta(String repo, String tag, String asset, String variant, String label, String sha) {
-            this(TurnipLogic.inferFamilyFromFileName(
-                (asset != null ? asset : "") + " " + (variant != null ? variant : "") + " " + (repo != null ? repo : "")),
-                repo, tag, asset, variant, label, sha);
-        }
-
         TurnipMeta(String family, String repo, String tag, String asset, String variant, String label, String sha) {
             this(family, repo, tag, asset, variant, label, sha,
                 "", "", tag != null ? tag : "", "", 0, false,
@@ -165,19 +159,6 @@ public final class TurnipStore {
         public final int minApi;
         public final boolean needsLibHardware;
         public final String source;
-
-        public InstalledHostInfo(String family, String variant, String tag) {
-            this(family, variant, tag, "", "");
-        }
-
-        public InstalledHostInfo(String family, String variant, String tag, String fileName) {
-            this(family, variant, tag, fileName, "");
-        }
-
-        public InstalledHostInfo(String family, String variant, String tag, String fileName, String repo) {
-            this(family, variant, tag, fileName, repo, "", "", tag, "", "", 0, false,
-                (repo != null && !repo.trim().isEmpty()) ? "catalog" : "local");
-        }
 
         public InstalledHostInfo(String family, String variant, String tag, String fileName, String repo,
                                  String channel, String packId, String version, String sha256, String assetSha256,
@@ -358,11 +339,6 @@ public final class TurnipStore {
             channel, packId, version, sha, assetSha256, minApi, needsLibHw, source);
     }
 
-    /** Alias for {@link #readInstalledHostDriver(Context)} (Catalog v2 Host metadata). */
-    public static InstalledHostInfo readHostMeta(Context ctx) {
-        return readInstalledHostDriver(ctx);
-    }
-
     /**
      * Reads installed Host driver metadata only when Host GPU mode uses the custom host .so
      * ({@code auto} or {@code custom}); returns {@code null} in {@code off} or {@code system} mode.
@@ -415,10 +391,6 @@ public final class TurnipStore {
             cachedHostSha = new FileShaMemo(dst.getPath(), dst.length(), dst.lastModified(), sha);
             return dst;
         }
-    }
-
-    static TurnipMeta getHostTurnipMeta(Context ctx) {
-        return getHostTurnipMeta(ctx, hostTurnipFile(ctx));
     }
 
     static TurnipMeta getHostTurnipMeta(Context ctx, File f) {
@@ -1160,11 +1132,6 @@ public final class TurnipStore {
         return readLegacyGlobalDefaultGuestDriver(ctx);
     }
 
-    /** Alias for {@link #readGlobalDefaultGuestDriver(Context)}. */
-    public static TurnipLogic.InstalledGuestInfo readGlobalDefaultGuestTurnip(Context ctx) {
-        return readGlobalDefaultGuestDriver(ctx);
-    }
-
     private static TurnipLogic.InstalledGuestInfo readLegacyGlobalDefaultGuestDriver(Context ctx) {
         if (ctx == null) return null;
         String target = SharedNixStore.readSharedGcRoot(ctx, NixCommonLogic.DEFAULT_OPENGL_DRIVER_GCROOT_NAME);
@@ -1223,7 +1190,8 @@ public final class TurnipStore {
                 TurnipLogic.InstalledGuestInfo legacyG = readLegacyGlobalDefaultGuestDriver(ctx);
                 if (legacyG != null) return legacyG.withFromGlobalDefault(true);
                 TurnipLogic.ResolvedGuestIcd builtIn = resolveBuiltInGuestIcd(ctx, inst.rootfsDir());
-                return builtIn != null ? new TurnipLogic.InstalledGuestInfo(builtIn.family, "", "local", false) : null;
+                return builtIn != null
+                    ? new TurnipLogic.InstalledGuestInfo(builtIn.family, "", "local", false, false, false) : null;
             }
             TurnipLogic.InstalledGuestInfo g = readLegacyGlobalDefaultGuestDriver(ctx);
             return g != null ? g.withFromGlobalDefault(true) : null;
@@ -1239,7 +1207,8 @@ public final class TurnipStore {
         TurnipLogic.InstalledGuestInfo p = readPerInstanceGuestDriver(ctx, inst);
         if (p != null) return p;
         TurnipLogic.ResolvedGuestIcd builtIn = resolveBuiltInGuestIcd(ctx, inst.rootfsDir());
-        return builtIn != null ? new TurnipLogic.InstalledGuestInfo(builtIn.family, "", "local", false) : null;
+        return builtIn != null
+            ? new TurnipLogic.InstalledGuestInfo(builtIn.family, "", "local", false, false, false) : null;
     }
 
     public static int countInstancesWithGuestTurnip(Context ctx, List<Instance> instances) {

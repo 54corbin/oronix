@@ -361,11 +361,13 @@ public final class TemplateLogicTest {
         List<NixStoreLogic.InstalledPkg> installed = Arrays.asList(
             new NixStoreLogic.InstalledPkg(NixStoreLogic.QRZ_NUR_SOURCE_ID, "wpsoffice-365", "rev1",
                 "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-wpsoffice-365",
-                Collections.emptyList(), "wpsoffice-365"),
+                Collections.emptyList(), "wpsoffice-365", "", "", "", false,
+                Collections.emptyList(), "", "", NixStoreLogic.DEFAULT_PROFILE_PRIORITY),
             new NixStoreLogic.InstalledPkg(NixStoreLogic.ORONIX_PACKAGES_SOURCE_ID,
                 "packages.aarch64-linux.preset-kde", "rev2",
                 "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-oronix-preset-kde",
-                Collections.emptyList(), "preset-kde"));
+                Collections.emptyList(), "preset-kde", "", "", "", false,
+                Collections.emptyList(), "", "", NixStoreLogic.DEFAULT_PROFILE_PRIORITY));
         Set<String> installedAttrs = TemplateLogic.collectInstalledAttrs(installed);
         check(installedAttrs.contains("wpsoffice-365") && installedAttrs.contains("preset-kde"),
             "collectInstalledAttrs strips system prefix");
@@ -492,26 +494,26 @@ public final class TemplateLogicTest {
         NixStoreLogic.DryRunPlan cacheHitPlan = new NixStoreLogic.DryRunPlan(
             Collections.emptyList(),
             Collections.singletonList("/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-hello"),
-            Collections.emptyList(), "12.3 MiB", false, "", false);
+            Collections.emptyList(), "12.3 MiB", false, "", false, 0, -1, false);
         NixStoreLogic.DryRunPlan inStorePlan = new NixStoreLogic.DryRunPlan(
             Collections.emptyList(), Collections.emptyList(),
-            Collections.emptyList(), "", false, "", false);
+            Collections.emptyList(), "", false, "", false, 0, -1, false);
         NixStoreLogic.DryRunPlan verifiedGluePlan = new NixStoreLogic.DryRunPlan(
             Collections.singletonList("/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-oronix-preset-starter.drv"),
             Collections.singletonList("/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-kitty"),
-            Collections.emptyList(), "45.0 MiB", false, "", false);
+            Collections.emptyList(), "45.0 MiB", false, "", false, 0, -1, false);
         NixStoreLogic.DryRunPlan nonGlueBuildPlan = new NixStoreLogic.DryRunPlan(
             Collections.singletonList("/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-gcc-14.2.0.drv"),
-            Collections.emptyList(), Collections.emptyList(), "", false, "", false);
+            Collections.emptyList(), Collections.emptyList(), "", false, "", false, 0, -1, false);
         NixStoreLogic.DryRunPlan truncatedPlan = new NixStoreLogic.DryRunPlan(
             Collections.singletonList("/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-oronix-preset-starter.drv"),
             Collections.emptyList(), Collections.emptyList(), "", false, "", false, 0, 50, true);
         NixStoreLogic.DryRunPlan errorPlan = new NixStoreLogic.DryRunPlan(
             Collections.emptyList(), Collections.emptyList(),
-            Collections.emptyList(), "", false, "network timeout", false);
+            Collections.emptyList(), "", false, "network timeout", false, 1, -1, false);
         NixStoreLogic.DryRunPlan unfreePlan = new NixStoreLogic.DryRunPlan(
             Collections.emptyList(), Collections.emptyList(),
-            Collections.emptyList(), "", true, "", false);
+            Collections.emptyList(), "", true, "", false, 0, -1, false);
 
         check(TemplateLogic.isGreenLightItem(freeNixPkg, cacheHitPlan, false, false),
             "green-light item: pure cache hit allowed");

@@ -428,9 +428,10 @@ final class StorePackageDialog {
                 } catch (Throwable t) {
                     main.post(() -> {
                         if (!sd.isShowing() || probeTok[0] != tok) return;
+                        String err = t.getMessage();
                         curPlan[0] = new NixStoreLogic.DryRunPlan(
                             Collections.emptyList(), Collections.emptyList(), Collections.emptyList(),
-                            "", false, t.getMessage(), false);
+                            "", false, err, false, (err != null && !err.isEmpty()) ? 1 : 0, -1, false);
                         curOronixGlue[0] = false;
                         syncButtons.run();
                     });
@@ -488,7 +489,7 @@ final class StorePackageDialog {
         if (row.unfree && !host.isWhitelisted(row.attr)) {
             curPlan[0] = new NixStoreLogic.DryRunPlan(
                 Collections.emptyList(), Collections.emptyList(), Collections.emptyList(),
-                "", true, "", false);
+                "", true, "", false, 0, -1, false);
             syncButtons.run();
         } else {
             startProbe.accept(row.unfree || host.isWhitelisted(row.attr));

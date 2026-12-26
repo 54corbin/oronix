@@ -5,7 +5,6 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
-import java.io.OutputStream;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -629,22 +628,4 @@ public final class DndLogic {
             || lo.contains("timeout") || lo.contains("would block")
             || lo.contains("temporarily unavailable");
     }
-
-    /* ---------------- Compatibility aliases (delegating to XdndClientSession & X11WireCodec) ---------------- */
-
-    interface TimeoutSetter extends today.honkai.oronix.x11.XdndClientSession.TimeoutSetter {}
-
-    static final class XdndClientSession extends today.honkai.oronix.x11.XdndClientSession {
-        XdndClientSession(InputStream in, OutputStream out,
-                          today.honkai.oronix.x11.XdndClientSession.TimeoutSetter timeoutSetter) {
-            super(in, out, timeoutSetter);
-        }
-    }
-
-    static int align4(int n) { return X11WireCodec.align4(n); }
-    static int u16(byte[] b, int o) { return X11WireCodec.getU16(b, o); }
-    static int i16(byte[] b, int o) { return X11WireCodec.getI16(b, o); }
-    static int u32(byte[] b, int o) { return X11WireCodec.getU32(b, o); }
-    static void putU16(byte[] b, int o, int v) { X11WireCodec.putU16(b, o, v); }
-    static void putU32(byte[] b, int o, int v) { X11WireCodec.putU32(b, o, v); }
 }

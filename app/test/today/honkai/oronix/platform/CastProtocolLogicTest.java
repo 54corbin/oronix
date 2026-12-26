@@ -255,7 +255,7 @@ public final class CastProtocolLogicTest {
 
         /* 4. layout */
         CastAtlasLogic.AtlasLayout lay = CastAtlasLogic.pack(1,
-            Collections.singletonList(new CastAtlasLogic.WindowSpec(1, "foot \"hi\"", "foot", 0, true, false)),
+            Collections.singletonList(new CastAtlasLogic.WindowSpec(1, "foot \"hi\"", "foot", 0, true, false, false, 1)),
             null, "avc1.640033", 60, false);
         String layJson = CastProtocolLogic.buildLayoutJson(lay);
         check(layJson.contains("\"t\":\"layout\"") && layJson.contains("\"epoch\":1") && layJson.contains("\"gutter\":64"), "layout fields");
@@ -458,8 +458,8 @@ public final class CastProtocolLogicTest {
         check(CastProtocolLogic.parseMessage(emptyJson) != null, "empty layout valid JSON");
 
         List<CastAtlasLogic.Tile> mixed = Arrays.asList(
-            new CastAtlasLogic.Tile(1, 1, 0, 0, 1152, 1504, 688, 898, 201, "win1", "app1", 0, true, false),
-            new CastAtlasLogic.Tile(2, 0, 99, 88, 77, 66, 688, 898, 201, "win2", "app2", 0, false, false)
+            new CastAtlasLogic.Tile(1, 1, 0, 0, 1152, 1504, 688, 898, 201, "win1", "app1", 0, true, false, false, false, 1),
+            new CastAtlasLogic.Tile(2, 0, 99, 88, 77, 66, 688, 898, 201, "win2", "app2", 0, false, false, false, false, 1)
         );
         CastAtlasLogic.AtlasLayout mixedLay = new CastAtlasLogic.AtlasLayout(
             3, 64, 1, CastProtocolLogic.CODEC_H264, 2416, 1504, 60, mixed);
@@ -490,8 +490,8 @@ public final class CastProtocolLogicTest {
 
         /* 2. buildLayoutJson emits ptrLocked right after imeActive for visible & culled tiles */
         List<CastAtlasLogic.Tile> ptrTiles = Arrays.asList(
-            new CastAtlasLogic.Tile(1, 1, 0, 0, 1248, 1440, 1248, 1440, 120, "fps", "game", 0, true, false, true),
-            new CastAtlasLogic.Tile(2, 0, 0, 0, 0, 0, 1248, 1440, 120, "term", "foot", 0, false, true, false)
+            new CastAtlasLogic.Tile(1, 1, 0, 0, 1248, 1440, 1248, 1440, 120, "fps", "game", 0, true, false, true, false, 1),
+            new CastAtlasLogic.Tile(2, 0, 0, 0, 0, 0, 1248, 1440, 120, "term", "foot", 0, false, true, false, false, 1)
         );
         CastAtlasLogic.AtlasLayout ptrLay = new CastAtlasLogic.AtlasLayout(
             2, 64, 1, CastProtocolLogic.CODEC_H264, 2560, 1440, 60, ptrTiles);
@@ -1299,9 +1299,9 @@ public final class CastProtocolLogicTest {
 
         /* 5. buildLayoutJson emits claimed:true|false on both visible and culled tiles */
         List<CastAtlasLogic.Tile> claimedTiles = Arrays.asList(
-            new CastAtlasLogic.Tile(1, 1, 0, 0, 1248, 1440, 1248, 1440, 120, "zed", "zed", 0, true, false, false, true),
-            new CastAtlasLogic.Tile(2, 1, 1312, 0, 1248, 1440, 1248, 1440, 120, "foot", "foot", 0, false, false, false, false),
-            new CastAtlasLogic.Tile(3, 0, 0, 0, 0, 0, 1248, 1440, 120, "evicted", "app3", 0, false, false, true, true)
+            new CastAtlasLogic.Tile(1, 1, 0, 0, 1248, 1440, 1248, 1440, 120, "zed", "zed", 0, true, false, false, true, 1),
+            new CastAtlasLogic.Tile(2, 1, 1312, 0, 1248, 1440, 1248, 1440, 120, "foot", "foot", 0, false, false, false, false, 1),
+            new CastAtlasLogic.Tile(3, 0, 0, 0, 0, 0, 1248, 1440, 120, "evicted", "app3", 0, false, false, true, true, 1)
         );
         CastAtlasLogic.AtlasLayout claimedLay = new CastAtlasLogic.AtlasLayout(
             5, 64, 1, CastProtocolLogic.CODEC_H264, 2560, 1440, 60, claimedTiles);

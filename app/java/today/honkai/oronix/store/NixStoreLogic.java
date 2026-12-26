@@ -408,19 +408,6 @@ public final class NixStoreLogic {
         public final boolean truncated;
 
         public DryRunPlan(List<String> toBuild, List<String> toFetch, List<String> skippedCaches,
-                   String fetchSummary, boolean unfreeBlocked, String error, boolean usedFallback) {
-            this(toBuild, toFetch, skippedCaches, fetchSummary, unfreeBlocked, error, usedFallback,
-                (error != null && !error.isEmpty()) ? 1 : 0, -1, false);
-        }
-
-        public DryRunPlan(List<String> toBuild, List<String> toFetch, List<String> skippedCaches,
-                   String fetchSummary, boolean unfreeBlocked, String error, boolean usedFallback,
-                   int exitCode) {
-            this(toBuild, toFetch, skippedCaches, fetchSummary, unfreeBlocked, error, usedFallback,
-                exitCode, -1, false);
-        }
-
-        public DryRunPlan(List<String> toBuild, List<String> toFetch, List<String> skippedCaches,
                    String fetchSummary, boolean unfreeBlocked, String error, boolean usedFallback,
                    int exitCode, int declaredBuildCount, boolean truncated) {
             this.toBuild = toBuild;
@@ -465,14 +452,6 @@ public final class NixStoreLogic {
         final String url;
         final List<String> storePaths;
         final int priority;
-
-        ProfileElem(String key, String attrPath, List<String> storePaths) {
-            this(key, attrPath, "", storePaths, DEFAULT_PROFILE_PRIORITY);
-        }
-
-        ProfileElem(String key, String attrPath, String url, List<String> storePaths) {
-            this(key, attrPath, url, storePaths, DEFAULT_PROFILE_PRIORITY);
-        }
 
         ProfileElem(String key, String attrPath, String url, List<String> storePaths, int priority) {
             this.key = key;
@@ -553,28 +532,6 @@ public final class NixStoreLogic {
         public final String manifestAttrPath;
         final String manifestUrl;
         public final int priority;
-
-        public InstalledPkg(String sourceId, String attr, String rev, String storePath,
-                     List<String> desktopKeys, String profileKey) {
-            this(sourceId, attr, rev, storePath, desktopKeys, profileKey,
-                "", "", "", false, Collections.emptyList(), "", "", DEFAULT_PROFILE_PRIORITY);
-        }
-
-        public InstalledPkg(String sourceId, String attr, String rev, String storePath,
-                     List<String> desktopKeys, String profileKey, String version,
-                     String sourceRef, String lockedUrl, boolean unfree, List<PkgVersion> history) {
-            this(sourceId, attr, rev, storePath, desktopKeys, profileKey,
-                version, sourceRef, lockedUrl, unfree, history, "", "", DEFAULT_PROFILE_PRIORITY);
-        }
-
-        public InstalledPkg(String sourceId, String attr, String rev, String storePath,
-                     List<String> desktopKeys, String profileKey, String version,
-                     String sourceRef, String lockedUrl, boolean unfree, List<PkgVersion> history,
-                     String manifestAttrPath, String manifestUrl) {
-            this(sourceId, attr, rev, storePath, desktopKeys, profileKey,
-                version, sourceRef, lockedUrl, unfree, history,
-                manifestAttrPath, manifestUrl, DEFAULT_PROFILE_PRIORITY);
-        }
 
         public InstalledPkg(String sourceId, String attr, String rev, String storePath,
                      List<String> desktopKeys, String profileKey, String version,
@@ -1800,7 +1757,8 @@ public final class NixStoreLogic {
         if (exitCode != 0) {
             boolean unfree = clean.contains("because it has an unfree license");
             if (unfree) {
-                return new DryRunPlan(Collections.emptyList(), Collections.emptyList(), skipped, "", true, "", usedFallback, exitCode);
+                return new DryRunPlan(Collections.emptyList(), Collections.emptyList(), skipped, "", true, "",
+                    usedFallback, exitCode, -1, false);
             }
             String err;
             if (exitCode == 137) {
@@ -1811,7 +1769,8 @@ public final class NixStoreLogic {
                     : (!lastError.isEmpty() ? lastError : tailNonEmpty(clean, 300));
                 if (err.isEmpty()) err = I18n.t(S.nix_err_exit_code, exitCode);
             }
-            return new DryRunPlan(Collections.emptyList(), Collections.emptyList(), skipped, "", false, err, usedFallback, exitCode);
+            return new DryRunPlan(Collections.emptyList(), Collections.emptyList(), skipped, "", false, err,
+                usedFallback, exitCode, -1, false);
         }
         boolean truncated = buildHeaderMalformed || (declaredBuildCount >= 0 && toBuild.size() != declaredBuildCount);
         return new DryRunPlan(toBuild, toFetch, skipped, fetchSummary, false, "", usedFallback, exitCode,
@@ -2174,7 +2133,8 @@ public final class NixStoreLogic {
                         if (!js.tryConsume(',')) { js.expect('}'); break; }
                     }
                     if (!attr.isEmpty() || !sp.isEmpty() || !pk.isEmpty()) {
-                        out.add(new InstalledPkg(sid, attr, rev, sp, dks, pk, ver, sref, lurl, unfree, hist));
+                        out.add(new InstalledPkg(sid, attr, rev, sp, dks, pk, ver, sref, lurl, unfree, hist,
+                            "", "", DEFAULT_PROFILE_PRIORITY));
                     }
                 } else {
                     js.skipValue(0);

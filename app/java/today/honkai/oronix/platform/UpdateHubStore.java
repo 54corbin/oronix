@@ -146,22 +146,6 @@ public final class UpdateHubStore {
 
         public GpuSummaryInfo(String hostGpuMode, boolean hasHostFile, boolean hostTripped,
                               boolean sysVkEligible, boolean sysVkTripped,
-                              int guestTurnipCount, int totalInstanceCount) {
-            this(hostGpuMode, hasHostFile, hostTripped, sysVkEligible, sysVkTripped,
-                guestTurnipCount, totalInstanceCount, null);
-        }
-
-        public GpuSummaryInfo(String hostGpuMode, boolean hasHostFile, boolean hostTripped,
-                              boolean sysVkEligible, boolean sysVkTripped,
-                              int guestTurnipCount, int totalInstanceCount,
-                              TurnipLogic.InstalledGuestInfo globalDefaultGuest) {
-            this(hostGpuMode, hasHostFile, hostTripped, sysVkEligible, sysVkTripped,
-                guestTurnipCount, totalInstanceCount, globalDefaultGuest,
-                false, 0L, "", null, 0, 0, "", "");
-        }
-
-        public GpuSummaryInfo(String hostGpuMode, boolean hasHostFile, boolean hostTripped,
-                              boolean sysVkEligible, boolean sysVkTripped,
                               int guestTurnipCount, int totalInstanceCount,
                               TurnipLogic.InstalledGuestInfo globalDefaultGuest,
                               boolean catalogV2Verified, long catalogV2Seq, String catalogV2GeneratedAt,
@@ -765,7 +749,7 @@ public final class UpdateHubStore {
         File hostDriverFile = TurnipStore.hostTurnipFile(app);
         boolean hasHostFile = hostDriverFile != null && hostDriverFile.isFile()
             && !PosixFs.isSymlink(hostDriverFile) && hostDriverFile.length() > 0L;
-        TurnipStore.InstalledHostInfo hostInfo = hasHostFile ? TurnipStore.readHostMeta(app) : null;
+        TurnipStore.InstalledHostInfo hostInfo = hasHostFile ? TurnipStore.readInstalledHostDriver(app) : null;
         boolean hostTripped = hasHostFile && !TurnipStore.hostTurnipBlockedError(app).isEmpty();
         boolean hostCustomMode = GuestConfigLogic.HOST_GPU_MODE_AUTO.equals(hostGpuMode)
             || GuestConfigLogic.HOST_GPU_MODE_CUSTOM.equals(hostGpuMode);
@@ -1022,7 +1006,7 @@ public final class UpdateHubStore {
                 } catch (Throwable ignored) {}
                 try {
                     if (!TurnipRepo.isCachedCatalogV2Fresh(app)) {
-                        TurnipRepo.fetchCatalogV2(app, false, (HttpClient.CancelToken) null, null);
+                        TurnipRepo.fetchCatalogV2(app, false, null, null);
                     }
                 } catch (Throwable ignored) {}
                 try {

@@ -335,7 +335,7 @@ public final class TurnipActivity extends OronixActivity {
         File hostFile = TurnipStore.hostTurnipFile(app);
         String hostSummary = TurnipStore.hostTurnipSummary(hostFile);
         boolean hasHostFile = !hostSummary.isEmpty();
-        TurnipStore.InstalledHostInfo hostInfo = hasHostFile ? TurnipStore.readHostMeta(app) : null;
+        TurnipStore.InstalledHostInfo hostInfo = hasHostFile ? TurnipStore.readInstalledHostDriver(app) : null;
         TurnipStore.InstalledHostInfo activeHostInfo = TurnipStore.readActiveHostDriver(app);
         String hostBlockedErr = TurnipStore.hostTurnipBlockedError(app);
         String sysBlockedErr = TurnipStore.hostSysVkBlockedError(app);

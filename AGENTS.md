@@ -68,6 +68,7 @@ All 8 gates run in `make test-java` and must pass:
 - **Standalone & shim ELF checks**: `libjanux.so` has 0 `R_AARCH64_*` relocs & 0 `PT_INTERP`; `libzinkkopper.so` & `libvgbm.so` have 0 `DT_NEEDED` & 0 Android/RELR relocs (`libvgbm.so`: 0 internal `JUMP_SLOT`/`GLOB_DAT`).
 - **Compositor & stub ELF checks**: `libwlbridge.so` has 0 static `DT_NEEDED` on `libEGL`/`libGLESv2`/`libvulkan`; `libhardware.so` exports unversioned `hw_get_module` + `call_once` with 0 `VERDEF`.
 - **Platform & doc hygiene**: Nix uses `--max-jobs 0` (never `--max-jobs 1` + `--option fallback true`); no Gradle or bundled GPU `.so`s; never hardcode drifting test/file counts in docs (point to `tools/check-arch.sh` and `Makefile`).
+- **Zero internal compat shells**: this repo is not an external SDK; when changing internal constructor/method signatures, update all in-repo callers and tests in the same change and delete dead or test-only compatibility overloads immediately (keep only persisted user-data/wire-format migrations and Android API-level compat).
 
 ---
 

@@ -145,13 +145,14 @@ public final class TurnipLogicTest {
             == TurnipLogic.GpuState.HOST_FAILED, "global: blocked host -> HOST_FAILED");
 
         I18n.setLanguage("en", Locale.US);
-        check("Turnip + Zink".equals(TurnipLogic.gpuBadgeLabel(TurnipLogic.GpuState.TURNIP_ZINK)), "en TURNIP_ZINK");
-        check("Turnip".equals(TurnipLogic.gpuBadgeLabel(TurnipLogic.GpuState.TURNIP_VULKAN)), "en TURNIP_VULKAN");
-        check("wl_shm".equals(TurnipLogic.gpuBadgeLabel(TurnipLogic.GpuState.SW_SHM)), "en SW_SHM");
-        check(TurnipLogic.gpuBadgeLabel(TurnipLogic.GpuState.MISSING_HOST).contains("wl_shm"), "en missing host");
-        check(TurnipLogic.gpuBadgeLabel(TurnipLogic.GpuState.MISSING_GUEST).contains("wl_shm"), "en missing guest");
-        check(TurnipLogic.gpuBadgeLabel(TurnipLogic.GpuState.HOST_FAILED).contains("wl_shm"), "en host failed");
-        check("Turnip UBWC".equals(TurnipLogic.globalGpuBannerLabel(TurnipLogic.GpuState.TURNIP_ZINK, true, "Turnip UBWC")),
+        check("Turnip + Zink".equals(TurnipLogic.gpuBadgeLabel(TurnipLogic.GpuState.TURNIP_ZINK, TurnipLogic.FAMILY_TURNIP)), "en TURNIP_ZINK");
+        check("Turnip".equals(TurnipLogic.gpuBadgeLabel(TurnipLogic.GpuState.TURNIP_VULKAN, TurnipLogic.FAMILY_TURNIP)), "en TURNIP_VULKAN");
+        check("wl_shm".equals(TurnipLogic.gpuBadgeLabel(TurnipLogic.GpuState.SW_SHM, TurnipLogic.FAMILY_TURNIP)), "en SW_SHM");
+        check(TurnipLogic.gpuBadgeLabel(TurnipLogic.GpuState.MISSING_HOST, TurnipLogic.FAMILY_TURNIP).contains("wl_shm"), "en missing host");
+        check(TurnipLogic.gpuBadgeLabel(TurnipLogic.GpuState.MISSING_GUEST, TurnipLogic.FAMILY_TURNIP).contains("wl_shm"), "en missing guest");
+        check(TurnipLogic.gpuBadgeLabel(TurnipLogic.GpuState.HOST_FAILED, TurnipLogic.FAMILY_TURNIP).contains("wl_shm"), "en host failed");
+        check("Turnip UBWC".equals(TurnipLogic.globalGpuBannerLabel(
+            TurnipLogic.GpuState.TURNIP_ZINK, true, "Turnip UBWC", TurnipLogic.FAMILY_TURNIP)),
             "active dmabuf banner uses UBWC detail");
         check("PanVK + Zink".equals(TurnipLogic.gpuBadgeLabel(TurnipLogic.GpuState.TURNIP_ZINK, TurnipLogic.FAMILY_PANVK)),
             "PanVK + Zink badge");
@@ -160,7 +161,8 @@ public final class TurnipLogicTest {
         check("Vulkan".equals(TurnipLogic.globalGpuBannerLabel(
             TurnipLogic.GpuState.TURNIP_ZINK, true, "Vulkan", TurnipLogic.FAMILY_PANVK)),
             "active System Vulkan banner uses short label");
-        check(TurnipLogic.globalGpuBannerLabel(TurnipLogic.GpuState.MISSING_GUEST, true, "Turnip UBWC").contains("wl_shm"),
+        check(TurnipLogic.globalGpuBannerLabel(
+            TurnipLogic.GpuState.MISSING_GUEST, true, "Turnip UBWC", TurnipLogic.FAMILY_TURNIP).contains("wl_shm"),
             "active dmabuf without guest still shows missing guest");
 
         check("".equals(TurnipLogic.hostGpuBackendName(0)), "unavailable -> empty backend");
@@ -172,9 +174,9 @@ public final class TurnipLogicTest {
         check("ICD".equals(TurnipLogic.hostGpuBackendName(1 | (TurnipLogic.WLGPU_MODE_ICD_EXT << 4))), "mode=5 -> ICD");
 
         I18n.setLanguage("zh-CN", Locale.SIMPLIFIED_CHINESE);
-        check("wl_shm \u00b7 \u7f3a Host".equals(TurnipLogic.gpuBadgeLabel(TurnipLogic.GpuState.MISSING_HOST)), "zh missing host");
-        check("wl_shm \u00b7 \u7f3a Guest".equals(TurnipLogic.gpuBadgeLabel(TurnipLogic.GpuState.MISSING_GUEST)), "zh missing guest");
-        check("wl_shm \u00b7 \u9a71\u52a8\u5f02\u5e38".equals(TurnipLogic.gpuBadgeLabel(TurnipLogic.GpuState.HOST_FAILED)), "zh host failed");
+        check("wl_shm \u00b7 \u7f3a Host".equals(TurnipLogic.gpuBadgeLabel(TurnipLogic.GpuState.MISSING_HOST, TurnipLogic.FAMILY_TURNIP)), "zh missing host");
+        check("wl_shm \u00b7 \u7f3a Guest".equals(TurnipLogic.gpuBadgeLabel(TurnipLogic.GpuState.MISSING_GUEST, TurnipLogic.FAMILY_TURNIP)), "zh missing guest");
+        check("wl_shm \u00b7 \u9a71\u52a8\u5f02\u5e38".equals(TurnipLogic.gpuBadgeLabel(TurnipLogic.GpuState.HOST_FAILED, TurnipLogic.FAMILY_TURNIP)), "zh host failed");
         I18n.setLanguage("en", Locale.US);
     }
 
@@ -204,12 +206,12 @@ public final class TurnipLogicTest {
     }
 
     private static void testSysVkPrecedencePolicy() {
-        check(TurnipLogic.shouldPreferSysVkBeforeCustomHost(TurnipLogic.FAMILY_PANVK),
-            "1-arg shouldPreferSysVkBeforeCustomHost true for panvk");
-        check(!TurnipLogic.shouldPreferSysVkBeforeCustomHost(TurnipLogic.FAMILY_TURNIP),
-            "1-arg shouldPreferSysVkBeforeCustomHost false for turnip");
-        check(!TurnipLogic.shouldPreferSysVkBeforeCustomHost(""),
-            "1-arg shouldPreferSysVkBeforeCustomHost false for empty");
+        check(TurnipLogic.isPanvkHostDriver(TurnipLogic.FAMILY_PANVK, "", ""),
+            "isPanvkHostDriver true for panvk");
+        check(!TurnipLogic.isPanvkHostDriver(TurnipLogic.FAMILY_TURNIP, "", ""),
+            "isPanvkHostDriver false for turnip");
+        check(!TurnipLogic.isPanvkHostDriver("", "", ""),
+            "isPanvkHostDriver false for empty");
 
         check(TurnipLogic.shouldPreferSysVkBeforeCustomHost(
             GuestConfigLogic.HOST_GPU_MODE_AUTO, true, TurnipLogic.FAMILY_PANVK, "", ""),
@@ -233,14 +235,14 @@ public final class TurnipLogicTest {
 
     private static void testHostFileNameZipAndFamilyInference() {
         String sha = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
-        String fn = TurnipLogic.hostTurnipFileName(sha);
+        String fn = TurnipLogic.hostDriverFileName(TurnipLogic.FAMILY_TURNIP, sha);
         check("libvulkan_freedreno-abcdef01.so".equals(fn), "content-hashed host turnip filename");
-        check(TurnipLogic.isSafeHostTurnipFileName(fn), "accepts valid hashed filename");
-        check(TurnipLogic.isSafeHostTurnipFileName("libvulkan_freedreno.so"), "accepts legacy filename");
-        check(!TurnipLogic.isSafeHostTurnipFileName("../libvulkan_freedreno.so"), "rejects traversal");
-        check(!TurnipLogic.isSafeHostTurnipFileName("libvulkan_freedreno-ABCDEF01.so"), "rejects uppercase hex");
-        check(!TurnipLogic.isSafeHostTurnipFileName("other.so"), "rejects arbitrary filename");
-        check("libvulkan_freedreno.so".equals(TurnipLogic.hostTurnipFileName("bad")), "invalid sha falls back");
+        check(TurnipLogic.isSafeHostDriverFileName(fn), "accepts valid hashed filename");
+        check(TurnipLogic.isSafeHostDriverFileName("libvulkan_freedreno.so"), "accepts legacy filename");
+        check(!TurnipLogic.isSafeHostDriverFileName("../libvulkan_freedreno.so"), "rejects traversal");
+        check(!TurnipLogic.isSafeHostDriverFileName("libvulkan_freedreno-ABCDEF01.so"), "rejects uppercase hex");
+        check(!TurnipLogic.isSafeHostDriverFileName("other.so"), "rejects arbitrary filename");
+        check("libvulkan_freedreno.so".equals(TurnipLogic.hostDriverFileName(TurnipLogic.FAMILY_TURNIP, "bad")), "invalid sha falls back");
 
         String panFn = TurnipLogic.hostDriverFileName(TurnipLogic.FAMILY_PANVK, sha);
         check("libvulkan_panfrost-abcdef01.so".equals(panFn), "content-hashed host panvk filename");
@@ -280,27 +282,27 @@ public final class TurnipLogicTest {
         check(std != null && TurnipLogic.FAMILY_TURNIP.equals(std.family)
             && "standard".equals(std.slug) && "v27.0.0-20261223-r2".equals(std.tag)
             && std.isFlakeTurnip && !std.isCustomLocal
-            && "Standard".equals(std.variantName())
-            && "v27.0.0-20261223-r2 \u00b7 Standard".equals(std.displayName()),
+            && "Standard".equals(std.variantName(null))
+            && "v27.0.0-20261223-r2 \u00b7 Standard".equals(std.displayName(null)),
             "parses legacy Turnip opengl-driver store path");
 
         TurnipLogic.InstalledGuestInfo panvk = TurnipLogic.parseInstalledGuestTurnipFromStorePath(
             "/nix/store/0123456789abcdef0123456789abcdef-oronix-opengl-driver-panvk-universal-panvk-kbase-v26.3.1");
         check(panvk != null && TurnipLogic.FAMILY_PANVK.equals(panvk.family)
             && "universal".equals(panvk.slug) && "panvk-kbase-v26.3.1".equals(panvk.tag)
-            && "PanVK-Universal".equals(panvk.variantName()),
+            && "PanVK-Universal".equals(panvk.variantName(null)),
             "parses legacy PanVK opengl-driver store path");
 
         TurnipLogic.InstalledGuestInfo localTurnip = TurnipLogic.parseInstalledGuestTurnipFromStorePath(
             "/nix/store/0123456789abcdef0123456789abcdef-oronix-opengl-driver-turnip-local-a1b2c3d4");
-        check(localTurnip != null && localTurnip.isCustomLocal && localTurnip.variantName().isEmpty()
-            && "Turnip \u00b7 Local (a1b2c3d4)".equals(localTurnip.displayName()),
+        check(localTurnip != null && localTurnip.isCustomLocal && localTurnip.variantName(null).isEmpty()
+            && "Turnip \u00b7 Local (a1b2c3d4)".equals(localTurnip.displayName(null)),
             "parses legacy local Turnip store path");
 
         TurnipLogic.InstalledGuestInfo localPanvk = TurnipLogic.parseInstalledGuestTurnipFromStorePath(
             "/nix/store/0123456789abcdef0123456789abcdef-oronix-opengl-driver-panvk-local-deadbeef");
         check(localPanvk != null && TurnipLogic.FAMILY_PANVK.equals(localPanvk.family)
-            && localPanvk.isCustomLocal && "PanVK \u00b7 Local (deadbeef)".equals(localPanvk.displayName()),
+            && localPanvk.isCustomLocal && "PanVK \u00b7 Local (deadbeef)".equals(localPanvk.displayName(null)),
             "parses legacy local PanVK store path");
 
         TurnipLogic.InstalledGuestInfo withGlobal = std.withFromGlobalDefault(true);

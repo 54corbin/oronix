@@ -158,10 +158,6 @@ public final class TurnipLogic {
      * Decides whether {@code host_gpu_mode="auto"} should try Android System Vulkan (Mode 2A)
      * before an installed custom Host Vulkan ICD (true for PanVK/Mali, false for Adreno Turnip).
      */
-    public static boolean shouldPreferSysVkBeforeCustomHost(String family) {
-        return isPanvkHostDriver(family, "", "");
-    }
-
     public static boolean shouldPreferSysVkBeforeCustomHost(String hostGpuMode,
                                                             boolean autoSysVkEligible,
                                                             String hostFamily,
@@ -215,10 +211,6 @@ public final class TurnipLogic {
         return "Turnip";
     }
 
-    public static String gpuBadgeLabel(GpuState state) {
-        return gpuBadgeLabel(state, FAMILY_TURNIP);
-    }
-
     public static String gpuBadgeLabel(GpuState state, String family) {
         if (state == null) return "wl_shm";
         String drv = familyShortName(family);
@@ -231,10 +223,6 @@ public final class TurnipLogic {
             case SW_SHM:
             default: return "wl_shm";
         }
-    }
-
-    public static String globalGpuBannerLabel(GpuState state, boolean hostActiveDmabuf, String activeHostShortLabel) {
-        return globalGpuBannerLabel(state, hostActiveDmabuf, activeHostShortLabel, FAMILY_TURNIP);
     }
 
     public static String globalGpuBannerLabel(GpuState state, boolean hostActiveDmabuf,
@@ -292,16 +280,8 @@ public final class TurnipLogic {
         return norm.length() < 8 ? (prefix + ".so") : (prefix + "-" + norm.substring(0, 8) + ".so");
     }
 
-    static String hostTurnipFileName(String sha256) {
-        return hostDriverFileName(FAMILY_TURNIP, sha256);
-    }
-
     static boolean isSafeHostDriverFileName(String name) {
         return name != null && SAFE_HOST_DRIVER_NAME.matcher(name).matches();
-    }
-
-    static boolean isSafeHostTurnipFileName(String name) {
-        return isSafeHostDriverFileName(name);
     }
 
     static String inferFamilyFromFileName(String name) {
@@ -377,14 +357,6 @@ public final class TurnipLogic {
         public final boolean isCustomLocal;
         public final boolean fromGlobalDefault;
 
-        public InstalledGuestInfo(String slug, String tag, boolean isFlakeTurnip) {
-            this(FAMILY_TURNIP, slug, tag, isFlakeTurnip, false, false);
-        }
-
-        public InstalledGuestInfo(String family, String slug, String tag, boolean isFlakeTurnip) {
-            this(family, slug, tag, isFlakeTurnip, false, false);
-        }
-
         public InstalledGuestInfo(String family, String slug, String tag, boolean isFlakeTurnip,
                                   boolean isCustomLocal, boolean fromGlobalDefault) {
             this.family = !nn(family).isEmpty() ? family.toLowerCase(Locale.US) : FAMILY_TURNIP;
@@ -404,10 +376,6 @@ public final class TurnipLogic {
             return FAMILY_PANVK.equals(family) ? FAMILY_PANVK : FAMILY_TURNIP;
         }
 
-        public String variantName() {
-            return variantName(null);
-        }
-
         public String variantName(GpuCatalogLogic.CatalogV2 catalog) {
             if (isCustomLocal || slug.isEmpty()) return "";
             if (catalog != null) {
@@ -423,10 +391,6 @@ public final class TurnipLogic {
             if ("8g2-oneui".equals(slug)) return "8G2-OneUI";
             if ("710-720-test".equals(slug)) return "710-720-Test";
             return slug;
-        }
-
-        public String displayName() {
-            return displayName(null);
         }
 
         public String displayName(GpuCatalogLogic.CatalogV2 catalog) {
@@ -466,7 +430,7 @@ public final class TurnipLogic {
         if (legacyPanvkIdx >= 0) {
             String rest = entry.substring(legacyPanvkIdx + ORONIX_PANVK_STORE_TOKEN.length());
             if (rest.isEmpty()) return null;
-            if ("local".equals(rest)) return new InstalledGuestInfo(FAMILY_PANVK, "", "local", false);
+            if ("local".equals(rest)) return new InstalledGuestInfo(FAMILY_PANVK, "", "local", false, false, false);
             String[] split = splitSlugAndTag(rest);
             return new InstalledGuestInfo(FAMILY_PANVK, split[0], split[1], false, "local".equals(split[0]), false);
         }
@@ -474,7 +438,7 @@ public final class TurnipLogic {
         if (legacyIdx >= 0) {
             String rest = entry.substring(legacyIdx + ORONIX_TURNIP_STORE_TOKEN.length());
             if (rest.isEmpty()) return null;
-            if ("local".equals(rest)) return new InstalledGuestInfo(FAMILY_TURNIP, "", "local", false);
+            if ("local".equals(rest)) return new InstalledGuestInfo(FAMILY_TURNIP, "", "local", false, false, false);
             String[] split = splitSlugAndTag(rest);
             return new InstalledGuestInfo(FAMILY_TURNIP, split[0], split[1], false, "local".equals(split[0]), false);
         }

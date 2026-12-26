@@ -190,26 +190,26 @@ public final class DndLogicTest {
         /* InternAtom */
         byte[] ia = DndLogic.x11InternAtom("XdndAware", false);
         check(ia.length == 20, "InternAtom padded length: " + ia.length);
-        check(ia[0] == 16 && ia[1] == 0 && DndLogic.u16(ia, 2) == 5 && DndLogic.u16(ia, 4) == 9, "InternAtom hdr");
+        check(ia[0] == 16 && ia[1] == 0 && X11WireCodec.getU16(ia, 2) == 5 && X11WireCodec.getU16(ia, 4) == 9, "InternAtom hdr");
         check("XdndAware".equals(new String(ia, 8, 9, StandardCharsets.ISO_8859_1)), "InternAtom name");
         byte[] iaOnly = DndLogic.x11InternAtom("ATOM", true);
-        check(iaOnly.length == 12 && iaOnly[1] == 1 && DndLogic.u16(iaOnly, 2) == 3, "InternAtom onlyIfExists");
+        check(iaOnly.length == 12 && iaOnly[1] == 1 && X11WireCodec.getU16(iaOnly, 2) == 3, "InternAtom onlyIfExists");
 
         /* CreateWindow InputOnly */
         byte[] cw = DndLogic.x11CreateInputOnlyWindow(0x02000001, 0x00000042, 10, 20, 1, 1);
-        check(cw.length == 32 && cw[0] == 1 && cw[1] == 0 && DndLogic.u16(cw, 2) == 8, "CreateWindow hdr");
-        check(DndLogic.u32(cw, 4) == 0x02000001 && DndLogic.u32(cw, 8) == 0x00000042, "CreateWindow ids");
-        check(DndLogic.u16(cw, 12) == 10 && DndLogic.u16(cw, 14) == 20, "CreateWindow xy");
-        check(DndLogic.u16(cw, 16) == 1 && DndLogic.u16(cw, 18) == 1 && DndLogic.u16(cw, 22) == 2, "InputOnly class");
+        check(cw.length == 32 && cw[0] == 1 && cw[1] == 0 && X11WireCodec.getU16(cw, 2) == 8, "CreateWindow hdr");
+        check(X11WireCodec.getU32(cw, 4) == 0x02000001 && X11WireCodec.getU32(cw, 8) == 0x00000042, "CreateWindow ids");
+        check(X11WireCodec.getU16(cw, 12) == 10 && X11WireCodec.getU16(cw, 14) == 20, "CreateWindow xy");
+        check(X11WireCodec.getU16(cw, 16) == 1 && X11WireCodec.getU16(cw, 18) == 1 && X11WireCodec.getU16(cw, 22) == 2, "InputOnly class");
 
         /* ChangeProperty padding */
         byte[] cp5 = DndLogic.x11ChangeProperty(0x10, 0x20, 0x30, 8, "hello".getBytes(StandardCharsets.UTF_8));
-        check(cp5.length == 32 && cp5[0] == 18 && DndLogic.u16(cp5, 2) == 8, "ChangeProperty 5B padded to 8B");
-        check(cp5[16] == 8 && DndLogic.u32(cp5, 20) == 5, "ChangeProperty format=8 count=5");
+        check(cp5.length == 32 && cp5[0] == 18 && X11WireCodec.getU16(cp5, 2) == 8, "ChangeProperty 5B padded to 8B");
+        check(cp5[16] == 8 && X11WireCodec.getU32(cp5, 20) == 5, "ChangeProperty format=8 count=5");
         check(cp5[29] == 0 && cp5[30] == 0 && cp5[31] == 0, "ChangeProperty zero pad");
         byte[] cp32 = DndLogic.x11ChangeProperty(0x10, 0x20, 4, 32, DndLogic.packInt32Array(101, 102));
-        check(cp32.length == 32 && cp32[16] == 32 && DndLogic.u32(cp32, 20) == 2, "ChangeProperty format=32 count=2");
-        check(DndLogic.u32(cp32, 24) == 101 && DndLogic.u32(cp32, 28) == 102, "ChangeProperty int32 payload");
+        check(cp32.length == 32 && cp32[16] == 32 && X11WireCodec.getU32(cp32, 20) == 2, "ChangeProperty format=32 count=2");
+        check(X11WireCodec.getU32(cp32, 24) == 101 && X11WireCodec.getU32(cp32, 28) == 102, "ChangeProperty int32 payload");
 
         /* XdndEnter <= 3 and > 3 types */
         int[] e3 = DndLogic.packXdndEnterData(0x500, 5, new int[] { 10, 20, 30 });
@@ -220,25 +220,25 @@ public final class DndLogicTest {
         /* ClientMessage XdndPosition packed coordinates */
         int packed = ((640 & 0xffff) << 16) | (480 & 0xffff);
         byte[] cm = DndLogic.x11SendClientMessage(0x900, 301, 0x800, 0x500, 0, packed, 0, 309);
-        check(cm.length == 44 && cm[0] == 25 && DndLogic.u32(cm, 4) == 0x900, "SendEvent dest=proxy");
-        check(cm[12] == 33 && cm[13] == 32 && DndLogic.u32(cm, 16) == 0x800 && DndLogic.u32(cm, 20) == 301, "CM hdr");
-        check(DndLogic.u32(cm, 32) == packed && DndLogic.u32(cm, 40) == 309, "XdndPosition coords+action");
+        check(cm.length == 44 && cm[0] == 25 && X11WireCodec.getU32(cm, 4) == 0x900, "SendEvent dest=proxy");
+        check(cm[12] == 33 && cm[13] == 32 && X11WireCodec.getU32(cm, 16) == 0x800 && X11WireCodec.getU32(cm, 20) == 301, "CM hdr");
+        check(X11WireCodec.getU32(cm, 32) == packed && X11WireCodec.getU32(cm, 40) == 309, "XdndPosition coords+action");
 
         /* SelectionNotify */
         byte[] sn = DndLogic.x11SendSelectionNotify(0x700, 401, 402, 403, 999);
-        check(sn.length == 44 && sn[0] == 25 && DndLogic.u32(sn, 4) == 0x700 && sn[12] == 31, "SelectionNotify hdr");
-        check(DndLogic.u32(sn, 16) == 999 && DndLogic.u32(sn, 20) == 0x700
-            && DndLogic.u32(sn, 24) == 401 && DndLogic.u32(sn, 28) == 402 && DndLogic.u32(sn, 32) == 403,
+        check(sn.length == 44 && sn[0] == 25 && X11WireCodec.getU32(sn, 4) == 0x700 && sn[12] == 31, "SelectionNotify hdr");
+        check(X11WireCodec.getU32(sn, 16) == 999 && X11WireCodec.getU32(sn, 20) == 0x700
+            && X11WireCodec.getU32(sn, 24) == 401 && X11WireCodec.getU32(sn, 28) == 402 && X11WireCodec.getU32(sn, 32) == 403,
             "SelectionNotify fields");
 
         /* XdndStatus parsing (with SendEvent 0x80 high bit set) */
         byte[] stPkt = new byte[32];
         stPkt[0] = (byte) (33 | 0x80);
         stPkt[1] = 32;
-        DndLogic.putU32(stPkt, 8, 505);
-        DndLogic.putU32(stPkt, 12, 0x800);
-        DndLogic.putU32(stPkt, 16, 3);
-        DndLogic.putU32(stPkt, 28, 309);
+        X11WireCodec.putU32(stPkt, 8, 505);
+        X11WireCodec.putU32(stPkt, 12, 0x800);
+        X11WireCodec.putU32(stPkt, 16, 3);
+        X11WireCodec.putU32(stPkt, 28, 309);
         DndLogic.XdndStatus st = DndLogic.parseXdndStatus(stPkt, 505);
         check(st != null && st.targetWin == 0x800 && st.accepted && st.flags == 3 && st.actionAtom == 309,
             "parseXdndStatus accepted");
@@ -247,12 +247,12 @@ public final class DndLogicTest {
         /* SelectionRequest parsing */
         byte[] srPkt = new byte[32];
         srPkt[0] = 30;
-        DndLogic.putU32(srPkt, 4, 1234);
-        DndLogic.putU32(srPkt, 8, 0x500);
-        DndLogic.putU32(srPkt, 12, 0x800);
-        DndLogic.putU32(srPkt, 16, 401);
-        DndLogic.putU32(srPkt, 20, 402);
-        DndLogic.putU32(srPkt, 24, 403);
+        X11WireCodec.putU32(srPkt, 4, 1234);
+        X11WireCodec.putU32(srPkt, 8, 0x500);
+        X11WireCodec.putU32(srPkt, 12, 0x800);
+        X11WireCodec.putU32(srPkt, 16, 401);
+        X11WireCodec.putU32(srPkt, 20, 402);
+        X11WireCodec.putU32(srPkt, 24, 403);
         DndLogic.SelectionRequest sr = DndLogic.parseSelectionRequest(srPkt);
         check(sr != null && sr.time == 1234 && sr.owner == 0x500 && sr.requestor == 0x800
             && sr.selection == 401 && sr.target == 402 && sr.property == 403, "parseSelectionRequest");
@@ -419,28 +419,28 @@ public final class DndLogicTest {
 
                 /* Read 12-byte setup */
                 byte[] setup = readExact(in, 12);
-                if (setup[0] != 'l' || DndLogic.u16(setup, 2) != 11) {
+                if (setup[0] != 'l' || X11WireCodec.getU16(setup, 2) != 11) {
                     throw new IOException("Bad setup header");
                 }
                 /* Non-4-aligned vendor ("OronixMock", len 10 -> align4 12) + 2 formats (16B) to test screen offset! */
                 byte[] vendor = "OronixMock".getBytes(StandardCharsets.ISO_8859_1);
                 int numFormats = 2;
-                int screenOff = 32 + DndLogic.align4(vendor.length) + 8 * numFormats;
+                int screenOff = 32 + X11WireCodec.align4(vendor.length) + 8 * numFormats;
                 byte[] body = new byte[screenOff + 40];
-                DndLogic.putU32(body, 4, ridBase);
-                DndLogic.putU32(body, 8, ridMask);
-                DndLogic.putU16(body, 16, vendor.length);
-                DndLogic.putU16(body, 18, 65535); /* max_request_length = 256 KiB */
+                X11WireCodec.putU32(body, 4, ridBase);
+                X11WireCodec.putU32(body, 8, ridMask);
+                X11WireCodec.putU16(body, 16, vendor.length);
+                X11WireCodec.putU16(body, 18, 65535); /* max_request_length = 256 KiB */
                 body[20] = 1; /* 1 screen */
                 body[21] = (byte) numFormats;
                 body[26] = 8;
                 body[27] = (byte) 255;
                 System.arraycopy(vendor, 0, body, 32, vendor.length);
-                DndLogic.putU32(body, screenOff, rootWin);
+                X11WireCodec.putU32(body, screenOff, rootWin);
                 byte[] shdr = new byte[8];
                 shdr[0] = 1;
-                DndLogic.putU16(shdr, 2, 11);
-                DndLogic.putU16(shdr, 6, body.length / 4);
+                X11WireCodec.putU16(shdr, 2, 11);
+                X11WireCodec.putU16(shdr, 6, body.length / 4);
                 out.write(shdr);
                 out.write(body);
                 out.flush();
@@ -455,7 +455,7 @@ public final class DndLogicTest {
                     byte[] rh = readExactOrEof(in, 4);
                     if (rh == null) break;
                     int op = rh[0] & 0xff;
-                    int words = DndLogic.u16(rh, 2);
+                    int words = X11WireCodec.getU16(rh, 2);
                     byte[] req = new byte[words * 4];
                     System.arraycopy(rh, 0, req, 0, 4);
                     if (req.length > 4) readExactInto(in, req, 4, req.length - 4);
@@ -463,44 +463,44 @@ public final class DndLogicTest {
 
                     switch (op) {
                         case 16: { /* InternAtom */
-                            int nlen = DndLogic.u16(req, 4);
+                            int nlen = X11WireCodec.getU16(req, 4);
                             String name = new String(req, 8, nlen, StandardCharsets.ISO_8859_1);
                             int a = intern(name);
                             byte[] rep = new byte[32];
                             rep[0] = 1;
-                            DndLogic.putU16(rep, 2, seq);
-                            DndLogic.putU32(rep, 8, a);
+                            X11WireCodec.putU16(rep, 2, seq);
+                            X11WireCodec.putU32(rep, 8, a);
                             out.write(rep);
                             out.flush();
                             break;
                         }
                         case 15: { /* QueryTree */
-                            int w = DndLogic.u32(req, 4);
+                            int w = X11WireCodec.getU32(req, 4);
                             MockWindow mw = windows.get(w);
                             int[] kids = mw != null ? mw.children.stream().mapToInt(Integer::intValue).toArray() : new int[0];
                             byte[] rep = new byte[32 + kids.length * 4];
                             rep[0] = 1;
-                            DndLogic.putU16(rep, 2, seq);
-                            DndLogic.putU32(rep, 4, kids.length);
-                            DndLogic.putU32(rep, 8, rootWin);
-                            DndLogic.putU32(rep, 12, mw != null ? mw.parent : 0);
-                            DndLogic.putU16(rep, 16, kids.length);
-                            for (int i = 0; i < kids.length; i++) DndLogic.putU32(rep, 32 + i * 4, kids[i]);
+                            X11WireCodec.putU16(rep, 2, seq);
+                            X11WireCodec.putU32(rep, 4, kids.length);
+                            X11WireCodec.putU32(rep, 8, rootWin);
+                            X11WireCodec.putU32(rep, 12, mw != null ? mw.parent : 0);
+                            X11WireCodec.putU16(rep, 16, kids.length);
+                            for (int i = 0; i < kids.length; i++) X11WireCodec.putU32(rep, 32 + i * 4, kids[i]);
                             out.write(rep);
                             out.flush();
                             break;
                         }
                         case 3: { /* GetWindowAttributes */
-                            int w = DndLogic.u32(req, 4);
+                            int w = X11WireCodec.getU32(req, 4);
                             MockWindow mw = windows.get(w);
                             if (mw == null) {
                                 sendError(out, 3, seq);
                             } else {
                                 byte[] rep = new byte[44];
                                 rep[0] = 1;
-                                DndLogic.putU16(rep, 2, seq);
-                                DndLogic.putU32(rep, 4, 3);
-                                DndLogic.putU16(rep, 12, mw.winClass);
+                                X11WireCodec.putU16(rep, 2, seq);
+                                X11WireCodec.putU32(rep, 4, 3);
+                                X11WireCodec.putU16(rep, 12, mw.winClass);
                                 rep[26] = (byte) mw.mapState;
                                 out.write(rep);
                                 out.flush();
@@ -508,59 +508,59 @@ public final class DndLogicTest {
                             break;
                         }
                         case 14: { /* GetGeometry */
-                            int w = DndLogic.u32(req, 4);
+                            int w = X11WireCodec.getU32(req, 4);
                             MockWindow mw = windows.get(w);
                             if (mw == null) {
                                 sendError(out, 9, seq);
                             } else {
                                 byte[] rep = new byte[32];
                                 rep[0] = 1;
-                                DndLogic.putU16(rep, 2, seq);
-                                DndLogic.putU32(rep, 8, rootWin);
-                                DndLogic.putU16(rep, 12, mw.x);
-                                DndLogic.putU16(rep, 14, mw.y);
-                                DndLogic.putU16(rep, 16, mw.w);
-                                DndLogic.putU16(rep, 18, mw.h);
+                                X11WireCodec.putU16(rep, 2, seq);
+                                X11WireCodec.putU32(rep, 8, rootWin);
+                                X11WireCodec.putU16(rep, 12, mw.x);
+                                X11WireCodec.putU16(rep, 14, mw.y);
+                                X11WireCodec.putU16(rep, 16, mw.w);
+                                X11WireCodec.putU16(rep, 18, mw.h);
                                 out.write(rep);
                                 out.flush();
                             }
                             break;
                         }
                         case 40: { /* TranslateCoordinates */
-                            int src = DndLogic.u32(req, 4);
+                            int src = X11WireCodec.getU32(req, 4);
                             MockWindow mw = windows.get(src);
                             byte[] rep = new byte[32];
                             rep[0] = 1;
                             rep[1] = 1; /* sameScreen */
-                            DndLogic.putU16(rep, 2, seq);
+                            X11WireCodec.putU16(rep, 2, seq);
                             if (mw != null) {
-                                DndLogic.putU16(rep, 12, mw.rootX + DndLogic.i16(req, 12));
-                                DndLogic.putU16(rep, 14, mw.rootY + DndLogic.i16(req, 14));
+                                X11WireCodec.putU16(rep, 12, mw.rootX + X11WireCodec.getI16(req, 12));
+                                X11WireCodec.putU16(rep, 14, mw.rootY + X11WireCodec.getI16(req, 14));
                             }
                             out.write(rep);
                             out.flush();
                             break;
                         }
                         case 20: { /* GetProperty */
-                            int w = DndLogic.u32(req, 4);
-                            int prop = DndLogic.u32(req, 8);
+                            int w = X11WireCodec.getU32(req, 4);
+                            int prop = X11WireCodec.getU32(req, 8);
                             MockWindow mw = windows.get(w);
                             PropVal pv = mw != null ? mw.props.get(prop) : null;
                             if (pv == null) {
                                 byte[] rep = new byte[32];
                                 rep[0] = 1;
-                                DndLogic.putU16(rep, 2, seq);
+                                X11WireCodec.putU16(rep, 2, seq);
                                 out.write(rep);
                                 out.flush();
                             } else {
-                                int padded = DndLogic.align4(pv.data.length);
+                                int padded = X11WireCodec.align4(pv.data.length);
                                 byte[] rep = new byte[32 + padded];
                                 rep[0] = 1;
                                 rep[1] = (byte) pv.format;
-                                DndLogic.putU16(rep, 2, seq);
-                                DndLogic.putU32(rep, 4, padded / 4);
-                                DndLogic.putU32(rep, 8, pv.type);
-                                DndLogic.putU32(rep, 16, pv.data.length / (pv.format / 8));
+                                X11WireCodec.putU16(rep, 2, seq);
+                                X11WireCodec.putU32(rep, 4, padded / 4);
+                                X11WireCodec.putU32(rep, 8, pv.type);
+                                X11WireCodec.putU32(rep, 16, pv.data.length / (pv.format / 8));
                                 System.arraycopy(pv.data, 0, rep, 32, pv.data.length);
                                 out.write(rep);
                                 out.flush();
@@ -568,15 +568,15 @@ public final class DndLogicTest {
                             break;
                         }
                         case 1: { /* CreateWindow */
-                            srcWin = DndLogic.u32(req, 4);
-                            windows.put(srcWin, new MockWindow(srcWin, DndLogic.u32(req, 8), 0, 0, 1, 1));
+                            srcWin = X11WireCodec.getU32(req, 4);
+                            windows.put(srcWin, new MockWindow(srcWin, X11WireCodec.getU32(req, 8), 0, 0, 1, 1));
                             trace.add("CreateWindow");
                             break;
                         }
                         case 2: { /* ChangeWindowAttributes */
-                            int w = DndLogic.u32(req, 4);
-                            int mask = DndLogic.u32(req, 8);
-                            int evMask = DndLogic.u32(req, 12);
+                            int w = X11WireCodec.getU32(req, 4);
+                            int mask = X11WireCodec.getU32(req, 8);
+                            int evMask = X11WireCodec.getU32(req, 12);
                             if ((mask & 0x0800) != 0) {
                                 MockWindow mw = windows.get(w);
                                 if (mw != null) mw.eventMask = evMask;
@@ -590,23 +590,23 @@ public final class DndLogicTest {
                             break;
                         }
                         case 4: { /* DestroyWindow */
-                            if (DndLogic.u32(req, 4) == srcWin) {
+                            if (X11WireCodec.getU32(req, 4) == srcWin) {
                                 sawDestroySrcWin = true;
                                 trace.add("DestroyWindow");
                             }
                             break;
                         }
                         case 22: { /* SetSelectionOwner */
-                            lastSelectionOwnerTime = DndLogic.u32(req, 12);
+                            lastSelectionOwnerTime = X11WireCodec.getU32(req, 12);
                             trace.add("SetSelectionOwner");
                             break;
                         }
                         case 18: { /* ChangeProperty */
-                            int w = DndLogic.u32(req, 4);
-                            int prop = DndLogic.u32(req, 8);
-                            int type = DndLogic.u32(req, 12);
+                            int w = X11WireCodec.getU32(req, 4);
+                            int prop = X11WireCodec.getU32(req, 8);
+                            int type = X11WireCodec.getU32(req, 12);
                             int fmt = req[16] & 0xff;
-                            int count = DndLogic.u32(req, 20);
+                            int count = X11WireCodec.getU32(req, 20);
                             int byteLen = count * (fmt / 8);
                             byte[] data = Arrays.copyOfRange(req, 24, 24 + byteLen);
                             MockWindow mw = windows.get(w);
@@ -639,17 +639,17 @@ public final class DndLogicTest {
                             break;
                         }
                         case 25: { /* SendEvent */
-                            int dest = DndLogic.u32(req, 4);
+                            int dest = X11WireCodec.getU32(req, 4);
                             int evType = req[12] & 0x7f;
                             if (evType == 33) { /* ClientMessage */
-                                int targetWin = DndLogic.u32(req, 16);
-                                int msgType = DndLogic.u32(req, 20);
+                                int targetWin = X11WireCodec.getU32(req, 16);
+                                int msgType = X11WireCodec.getU32(req, 20);
                                 if (msgType == intern("XdndEnter")) {
                                     lastEnterDestWin = dest;
                                     lastEnterTargetWin = targetWin;
                                     trace.add("XdndEnter");
                                 } else if (msgType == intern("XdndPosition")) {
-                                    lastPositionTime = DndLogic.u32(req, 36);
+                                    lastPositionTime = X11WireCodec.getU32(req, 36);
                                     trace.add("XdndPosition");
                                     if (behavior == MockBehavior.ACCEPT_WITH_EARLY_REQ) {
                                         /* Early SelectionRequest BEFORE XdndStatus (like Qt5/Firefox)! */
@@ -663,7 +663,7 @@ public final class DndLogicTest {
                                     }
                                     /* TIMEOUT_STATUS sends nothing */
                                 } else if (msgType == intern("XdndDrop")) {
-                                    lastDropTime = DndLogic.u32(req, 32);
+                                    lastDropTime = X11WireCodec.getU32(req, 32);
                                     trace.add("XdndDrop");
                                     if (behavior == MockBehavior.ACCEPT_WITH_EARLY_REQ) {
                                         dropStep = 1;
@@ -678,9 +678,9 @@ public final class DndLogicTest {
                                     trace.add("XdndLeave");
                                 }
                             } else if (evType == 31) { /* SelectionNotify */
-                                int requestor = DndLogic.u32(req, 20);
-                                int target = DndLogic.u32(req, 28);
-                                int prop = DndLogic.u32(req, 32);
+                                int requestor = X11WireCodec.getU32(req, 20);
+                                int target = X11WireCodec.getU32(req, 28);
+                                int prop = X11WireCodec.getU32(req, 32);
                                 trace.add("SelectionNotify:" + atomNames.getOrDefault(target, "" + target));
                                 MockWindow rw = windows.get(requestor);
                                 PropVal pv = (rw != null && prop != 0) ? rw.props.get(prop) : null;
@@ -688,7 +688,7 @@ public final class DndLogicTest {
                                     if (target == intern("TARGETS") && pv != null) {
                                         int cnt = pv.data.length / 4;
                                         int[] arr = new int[cnt];
-                                        for (int i = 0; i < cnt; i++) arr[i] = DndLogic.u32(pv.data, i * 4);
+                                        for (int i = 0; i < cnt; i++) arr[i] = X11WireCodec.getU32(pv.data, i * 4);
                                         lastTargetsReceived = arr;
                                         /* Now reply XdndStatus(accepted=true) after early TARGETS succeeded */
                                         sendXdndStatus(out, srcWin, targetRequestorWin, 1, intern("XdndActionCopy"));
@@ -700,7 +700,7 @@ public final class DndLogicTest {
                                             intern("XdndSelection"), intern("TIMESTAMP"), intern("ORONIX_PROP_TS"), 89);
                                     } else if (dropStep == 2 && target == intern("TIMESTAMP")) {
                                         if (pv != null && pv.data.length >= 4) {
-                                            lastTimestampPropVal = DndLogic.u32(pv.data, 0);
+                                            lastTimestampPropVal = X11WireCodec.getU32(pv.data, 0);
                                         }
                                         dropStep = 3;
                                         sendSelectionRequest(out, srcWin, targetRequestorWin,
@@ -712,7 +712,7 @@ public final class DndLogicTest {
                                 } else if ((behavior == MockBehavior.INCR_TRANSFER
                                         || behavior == MockBehavior.INCR_STALL_AFTER_FIRST_CHUNK)
                                         && pv != null && pv.type == intern("INCR")) {
-                                    trace.add("IncrStart:" + DndLogic.u32(pv.data, 0));
+                                    trace.add("IncrStart:" + X11WireCodec.getU32(pv.data, 0));
                                     incrActive = true;
                                     /* Delete property to start chunk stream */
                                     sendPropertyNotify(out, requestor, prop, 1, mockServerTime);
@@ -733,7 +733,7 @@ public final class DndLogicTest {
             byte[] err = new byte[32];
             err[0] = 0;
             err[1] = (byte) code;
-            DndLogic.putU16(err, 2, seq);
+            X11WireCodec.putU16(err, 2, seq);
             out.write(err);
             out.flush();
         }
@@ -742,11 +742,11 @@ public final class DndLogicTest {
             byte[] ev = new byte[32];
             ev[0] = (byte) (33 | 0x80);
             ev[1] = 32;
-            DndLogic.putU32(ev, 4, srcWin);
-            DndLogic.putU32(ev, 8, intern("XdndStatus"));
-            DndLogic.putU32(ev, 12, targetWin);
-            DndLogic.putU32(ev, 16, flags);
-            DndLogic.putU32(ev, 28, action);
+            X11WireCodec.putU32(ev, 4, srcWin);
+            X11WireCodec.putU32(ev, 8, intern("XdndStatus"));
+            X11WireCodec.putU32(ev, 12, targetWin);
+            X11WireCodec.putU32(ev, 16, flags);
+            X11WireCodec.putU32(ev, 28, action);
             out.write(ev);
             out.flush();
         }
@@ -755,11 +755,11 @@ public final class DndLogicTest {
             byte[] ev = new byte[32];
             ev[0] = (byte) (33 | 0x80);
             ev[1] = 32;
-            DndLogic.putU32(ev, 4, srcWin);
-            DndLogic.putU32(ev, 8, intern("XdndFinished"));
-            DndLogic.putU32(ev, 12, targetWin);
-            DndLogic.putU32(ev, 16, flags);
-            DndLogic.putU32(ev, 20, intern("XdndActionCopy"));
+            X11WireCodec.putU32(ev, 4, srcWin);
+            X11WireCodec.putU32(ev, 8, intern("XdndFinished"));
+            X11WireCodec.putU32(ev, 12, targetWin);
+            X11WireCodec.putU32(ev, 16, flags);
+            X11WireCodec.putU32(ev, 20, intern("XdndActionCopy"));
             out.write(ev);
             out.flush();
         }
@@ -768,12 +768,12 @@ public final class DndLogicTest {
                                           int selection, int target, int prop, int time) throws IOException {
             byte[] ev = new byte[32];
             ev[0] = 30;
-            DndLogic.putU32(ev, 4, time);
-            DndLogic.putU32(ev, 8, owner);
-            DndLogic.putU32(ev, 12, requestor);
-            DndLogic.putU32(ev, 16, selection);
-            DndLogic.putU32(ev, 20, target);
-            DndLogic.putU32(ev, 24, prop);
+            X11WireCodec.putU32(ev, 4, time);
+            X11WireCodec.putU32(ev, 8, owner);
+            X11WireCodec.putU32(ev, 12, requestor);
+            X11WireCodec.putU32(ev, 16, selection);
+            X11WireCodec.putU32(ev, 20, target);
+            X11WireCodec.putU32(ev, 24, prop);
             out.write(ev);
             out.flush();
         }
@@ -781,9 +781,9 @@ public final class DndLogicTest {
         private void sendPropertyNotify(OutputStream out, int win, int prop, int state, int time) throws IOException {
             byte[] ev = new byte[32];
             ev[0] = 28;
-            DndLogic.putU32(ev, 4, win);
-            DndLogic.putU32(ev, 8, prop);
-            DndLogic.putU32(ev, 12, time);
+            X11WireCodec.putU32(ev, 4, win);
+            X11WireCodec.putU32(ev, 8, prop);
+            X11WireCodec.putU32(ev, 12, time);
             ev[16] = (byte) state;
             out.write(ev);
             out.flush();
@@ -848,7 +848,7 @@ public final class DndLogicTest {
 
             boolean ok;
             try (Socket sock = new Socket(InetAddress.getLoopbackAddress(), srv.server.getLocalPort())) {
-                DndLogic.XdndClientSession s = new DndLogic.XdndClientSession(
+                XdndClientSession s = new XdndClientSession(
                     sock.getInputStream(), sock.getOutputStream(), sock::setSoTimeout);
                 ok = s.performDrop("Report.docx - WPS Writer", "wps", 600f, 400f, 1200, 800, entries);
             }
@@ -892,7 +892,7 @@ public final class DndLogicTest {
                 DndLogic.PayloadEntry.ofUtf8("text/uri-list", "file:///tmp/b.txt\r\n"));
             boolean ok;
             try (Socket sock = new Socket(InetAddress.getLoopbackAddress(), srv.server.getLocalPort())) {
-                DndLogic.XdndClientSession s = new DndLogic.XdndClientSession(
+                XdndClientSession s = new XdndClientSession(
                     sock.getInputStream(), sock.getOutputStream(), sock::setSoTimeout);
                 s.pollSliceMs = 30;
                 s.timestampTimeoutMs = 60;
@@ -927,7 +927,7 @@ public final class DndLogicTest {
                 DndLogic.PayloadEntry.ofUtf8("text/uri-list", "file:///tmp/x.txt\r\n"));
             boolean ok;
             try (Socket sock = new Socket(InetAddress.getLoopbackAddress(), srv.server.getLocalPort())) {
-                DndLogic.XdndClientSession s = new DndLogic.XdndClientSession(
+                XdndClientSession s = new XdndClientSession(
                     sock.getInputStream(), sock.getOutputStream(), sock::setSoTimeout);
                 ok = s.performDrop("Wrapped App", "", 500f, 350f, 1000, 700, entries);
             }
@@ -951,7 +951,7 @@ public final class DndLogicTest {
 
             boolean ok;
             try (Socket sock = new Socket(InetAddress.getLoopbackAddress(), srv.server.getLocalPort())) {
-                DndLogic.XdndClientSession s = new DndLogic.XdndClientSession(
+                XdndClientSession s = new XdndClientSession(
                     sock.getInputStream(), sock.getOutputStream(), sock::setSoTimeout);
                 ok = s.performDrop("Rejector", "", 100f, 100f, 800, 600,
                     Collections.singletonList(DndLogic.PayloadEntry.ofUtf8("text/plain", "hi")));
@@ -974,7 +974,7 @@ public final class DndLogicTest {
 
             boolean ok;
             try (Socket sock = new Socket(InetAddress.getLoopbackAddress(), srv.server.getLocalPort())) {
-                DndLogic.XdndClientSession s = new DndLogic.XdndClientSession(
+                XdndClientSession s = new XdndClientSession(
                     sock.getInputStream(), sock.getOutputStream(), sock::setSoTimeout);
                 s.pollSliceMs = 50;
                 s.statusTimeoutMs = 120;
@@ -1010,7 +1010,7 @@ public final class DndLogicTest {
                     Collections.singletonList("/tmp/big.png"), tmp, "image/png");
                 boolean ok;
                 try (Socket sock = new Socket(InetAddress.getLoopbackAddress(), srv.server.getLocalPort())) {
-                    DndLogic.XdndClientSession s = new DndLogic.XdndClientSession(
+                    XdndClientSession s = new XdndClientSession(
                         sock.getInputStream(), sock.getOutputStream(), sock::setSoTimeout);
                     ok = s.performDrop("GIMP", "", 640f, 360f, 1280, 720, entries);
                 }
@@ -1046,7 +1046,7 @@ public final class DndLogicTest {
                     Collections.singletonList("/tmp/exact.png"), tmp, "image/png");
                 boolean ok;
                 try (Socket sock = new Socket(InetAddress.getLoopbackAddress(), srv.server.getLocalPort())) {
-                    DndLogic.XdndClientSession s = new DndLogic.XdndClientSession(
+                    XdndClientSession s = new XdndClientSession(
                         sock.getInputStream(), sock.getOutputStream(), sock::setSoTimeout);
                     ok = s.performDrop("GIMP", "", 640f, 360f, 1280, 720, entries);
                 }
@@ -1072,7 +1072,7 @@ public final class DndLogicTest {
                     Collections.singletonList("/tmp/stall.png"), tmp, "image/png");
                 boolean ok;
                 try (Socket sock = new Socket(InetAddress.getLoopbackAddress(), srv.server.getLocalPort())) {
-                    DndLogic.XdndClientSession s = new DndLogic.XdndClientSession(
+                    XdndClientSession s = new XdndClientSession(
                         sock.getInputStream(), sock.getOutputStream(), sock::setSoTimeout);
                     s.pollSliceMs = 30;
                     s.transferIdleMs = 100;
@@ -1120,7 +1120,7 @@ public final class DndLogicTest {
             }
         };
 
-        DndLogic.XdndClientSession.IncrTransfer tr = new DndLogic.XdndClientSession.IncrTransfer(
+        XdndClientSession.IncrTransfer tr = new XdndClientSession.IncrTransfer(
             0x100, 0x200, 0x300, null, trickle, DndLogic.MAX_PAYLOAD_BYTES);
         ByteArrayOutputStream got = new ByteArrayOutputStream();
         List<Integer> sizes = new ArrayList<>();
@@ -1145,7 +1145,7 @@ public final class DndLogicTest {
             }
             @Override public void close() { capCloses[0]++; }
         };
-        DndLogic.XdndClientSession.IncrTransfer capped = new DndLogic.XdndClientSession.IncrTransfer(
+        XdndClientSession.IncrTransfer capped = new XdndClientSession.IncrTransfer(
             0x100, 0x201, 0x300, null, infiniteZero, 200_000);
         int totalCapped = 0;
         while ((chunk = capped.readNextChunk(DndLogic.INCR_CHUNK_BYTES)) != null) {
@@ -1169,7 +1169,7 @@ public final class DndLogicTest {
             }
             @Override public void close() { errCloses[0]++; }
         };
-        DndLogic.XdndClientSession.IncrTransfer errTr = new DndLogic.XdndClientSession.IncrTransfer(
+        XdndClientSession.IncrTransfer errTr = new XdndClientSession.IncrTransfer(
             0x100, 0x202, 0x300, null, failing, 100_000);
         boolean threw = false;
         try {
@@ -1186,7 +1186,7 @@ public final class DndLogicTest {
             @Override public int read() { return 0; }
             @Override public void close() { abortCloses[0]++; }
         };
-        DndLogic.XdndClientSession.IncrTransfer abortTr = new DndLogic.XdndClientSession.IncrTransfer(
+        XdndClientSession.IncrTransfer abortTr = new XdndClientSession.IncrTransfer(
             0x100, 0x203, 0x300, null, abortable, 100_000);
         check(!abortTr.isClosed(), "open before closeQuietly");
         abortTr.closeQuietly();
@@ -1196,18 +1196,15 @@ public final class DndLogicTest {
     }
 
     private static void testTopLevelXdndClientSessionAndWireCodecReuse() throws Exception {
-        /* 1. Verify DndLogic wire primitives delegate identically to X11WireCodec */
+        /* 1. Verify X11WireCodec little-endian primitives & setup header */
         byte[] buf = new byte[12];
-        DndLogic.putU16(buf, 0, 0xCAFE);
-        DndLogic.putU32(buf, 4, 0xDEADBEEF);
-        check(DndLogic.u16(buf, 0) == X11WireCodec.getU16(buf, 0) && DndLogic.u16(buf, 0) == 0xCAFE,
-            "u16 parity with X11WireCodec");
-        check(DndLogic.i16(buf, 0) == X11WireCodec.getI16(buf, 0) && DndLogic.i16(buf, 0) == (short) 0xCAFE,
-            "i16 parity with X11WireCodec");
-        check(DndLogic.u32(buf, 4) == X11WireCodec.getU32(buf, 4) && DndLogic.u32(buf, 4) == 0xDEADBEEF,
-            "u32 parity with X11WireCodec");
+        X11WireCodec.putU16(buf, 0, 0xCAFE);
+        X11WireCodec.putU32(buf, 4, 0xDEADBEEF);
+        check(X11WireCodec.getU16(buf, 0) == 0xCAFE, "X11WireCodec.getU16");
+        check(X11WireCodec.getI16(buf, 0) == (short) 0xCAFE, "X11WireCodec.getI16");
+        check(X11WireCodec.getU32(buf, 4) == 0xDEADBEEF, "X11WireCodec.getU32");
         for (int n = 0; n <= 16; n++) {
-            check(DndLogic.align4(n) == X11WireCodec.align4(n), "align4 parity for " + n);
+            check(X11WireCodec.align4(n) == ((n + 3) & ~3), "X11WireCodec.align4 for " + n);
         }
         byte[] setup = X11WireCodec.setupRequestLe();
         check(setup.length == 12 && setup[0] == 'l' && X11WireCodec.getU16(setup, 2) == 11,
@@ -1239,7 +1236,7 @@ public final class DndLogicTest {
                 "top-level XdndClientSession transferred uri-list");
         }
 
-        /* 3. Verify DndLogic.XdndClientSession.IncrTransfer and top-level XdndClientSession.IncrTransfer share type */
+        /* 3. Exercise top-level XdndClientSession.IncrTransfer in-memory chunking */
         byte[] sample = "hello-incr".getBytes(StandardCharsets.UTF_8);
         XdndClientSession.IncrTransfer tr = new XdndClientSession.IncrTransfer(
             0x1, 0x2, 0x3, sample, null, sample.length);
