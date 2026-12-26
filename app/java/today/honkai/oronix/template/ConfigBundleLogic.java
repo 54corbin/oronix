@@ -10,6 +10,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -61,6 +62,327 @@ public final class ConfigBundleLogic {
     private static final String THEME_DARK = "dark";
     private static final String TOUCH_DIRECT = "direct";
     private static final String TOUCH_TRACKPAD = "trackpad";
+
+    /* ======================== SCALAR GLOBAL SETTINGS TABLE ======================== */
+
+    static final int SEC_DISPLAY = 0;
+    static final int SEC_NETWORK = 1;
+    static final int SEC_NETWORK_SENSITIVE = 2;
+    static final int SEC_GPU = 3;
+    static final int SECTION_COUNT = 4;
+
+    static final int TYPE_STRING = 0;
+    static final int TYPE_BOOL = 1;
+    static final int TYPE_INT = 2;
+    static final int TYPE_FLOAT = 3;
+
+    static final int FLAG_SENSITIVE           = 1 << 0;
+    static final int FLAG_OMIT_EMPTY_RAW      = 1 << 1;
+    static final int FLAG_OMIT_EMPTY_NORM     = 1 << 2;
+    static final int FLAG_KEEP_PREV_ON_NULL   = 1 << 3;
+    static final int FLAG_TRUE_ONLY_SENSITIVE = 1 << 4;
+    static final int FLAG_RECORD_BLOCKED      = 1 << 5;
+    static final int FLAG_LEGACY_IN_NETWORK   = 1 << 6;
+    static final int FLAG_TRIM_EXPORT         = 1 << 7;
+
+    static final int NORM_NONE = 0;
+    /* Dense string normalizer IDs (1..30) for compact tableswitch dispatch. */
+    static final int NORM_APP_LANG = 1;
+    static final int NORM_THEME = 2;
+    static final int NORM_STATUS_BAR_MODE = 3;
+    static final int NORM_IME_MODE = 4;
+    static final int NORM_BACK_MODE = 5;
+    static final int NORM_HUD_POSITION = 6;
+    static final int NORM_EXT_DISPLAY_MODE = 7;
+    static final int NORM_EXT_RESOLUTION = 8;
+    static final int NORM_EXT_DOCK_POS = 9;
+    static final int NORM_HW_KBD_MODE = 10;
+    static final int NORM_LOCAL_HW_KBD_IME_WIN = 11;
+    static final int NORM_FILE_DIALOG_MODE = 12;
+    static final int NORM_CAST_CODEC = 13;
+    static final int NORM_CAST_RES_CAP = 14;
+    static final int NORM_TOUCH_MODE = 15;
+    static final int NORM_KEYBINDINGS = 16;
+    static final int NORM_KEYBRIDGE_SCOPE = 17;
+    static final int NORM_AUDIO_FOCUS_POLICY = 18;
+    static final int NORM_MIC_PRESET = 19;
+    static final int NORM_EXT_TABLET_MODE = 20;
+    static final int NORM_EXT_TABLET_CURSOR_STYLE = 21;
+    static final int NORM_MIRROR = 22;
+    static final int NORM_GH_MIRROR_MODE = 23;
+    static final int NORM_GH_CUSTOM_MIRROR = 24;
+    static final int NORM_USER_AGENT = 25;
+    static final int NORM_PROXY = 26;
+    static final int NORM_HOST_GPU_MODE = 27;
+    static final int NORM_LANG = 28;
+    static final int NORM_VK_ICD = 29;
+    static final int NORM_BINDS = 30;
+    /* Int & float normalizer IDs (31..34). */
+    static final int NORM_CUTOUT_MAX_DP = 31;
+    static final int NORM_TRACKPAD_SENSITIVITY = 32;
+    static final int NORM_MOD_RAIL_Y = 33;
+    static final int NORM_EXT_TABLET_AREA_SCALE = 34;
+
+    static final int EXP_PLAIN = 0;
+    static final int EXP_FILE_DIALOG = 1;
+    static final int EXP_KEYBINDINGS = 2;
+    static final int EXP_MIRROR = 3;
+    static final int EXP_GH_MIRROR_MODE = 4;
+    static final int EXP_CAST_ALLOW_GROUP = 5;
+    static final int EXP_CAST_ALLOW_MEMBER = 6;
+    static final int EXP_BINDS = 7;
+
+    static final int IMP_PLAIN = 0;
+    static final int IMP_APP_LANG = 1;
+    static final int IMP_THEME = 2;
+    static final int IMP_FILE_DIALOG = 3;
+    static final int IMP_KEYBINDINGS = 4;
+    static final int IMP_AUDIO_FOCUS = 5;
+    static final int IMP_MIC_ENABLED = 6;
+    static final int IMP_MIC_PRESET = 7;
+    static final int IMP_KEEP_CPU_AWAKE = 8;
+    static final int IMP_MIRROR = 9;
+    static final int IMP_GH_MIRROR_PAIR = 10;
+    static final int IMP_ALLOW_DATA_CONTROL = 11;
+
+    static final class ScalarField {
+        final int index;
+        final int section;
+        final String jsonKey;
+        final String prefKey;
+        final int type;
+        final Object defaultVal;
+        final int normId;
+        final int flags;
+        final int exportHook;
+        final int importHook;
+
+        ScalarField(int index, int section, String jsonKey, String prefKey, int type,
+                    Object defaultVal, int normId, int flags, int exportHook, int importHook) {
+            this.index = index;
+            this.section = section;
+            this.jsonKey = jsonKey;
+            this.prefKey = prefKey;
+            this.type = type;
+            this.defaultVal = defaultVal;
+            this.normId = normId;
+            this.flags = flags;
+            this.exportHook = exportHook;
+            this.importHook = importHook;
+        }
+    }
+
+    static final ScalarField[] SCALAR_FIELDS;
+    static final int[] SECTION_START = new int[SECTION_COUNT];
+    static final int[] SECTION_END = new int[SECTION_COUNT];
+    static final Map<String, ScalarField> SCALAR_BY_KEY;
+
+    static {
+        List<ScalarField> list = new ArrayList<>(64);
+        SECTION_START[SEC_DISPLAY] = list.size();
+        addDisplayFields(list);
+        SECTION_END[SEC_DISPLAY] = list.size();
+
+        SECTION_START[SEC_NETWORK] = list.size();
+        addNetworkFields(list);
+        SECTION_END[SEC_NETWORK] = list.size();
+
+        SECTION_START[SEC_NETWORK_SENSITIVE] = list.size();
+        addNetworkSensitiveFields(list);
+        SECTION_END[SEC_NETWORK_SENSITIVE] = list.size();
+
+        SECTION_START[SEC_GPU] = list.size();
+        addGpuFields(list);
+        SECTION_END[SEC_GPU] = list.size();
+
+        SCALAR_FIELDS = list.toArray(new ScalarField[0]);
+        Map<String, ScalarField> byKey = new HashMap<>(SCALAR_FIELDS.length * 2);
+        for (ScalarField f : SCALAR_FIELDS) {
+            byKey.put(f.jsonKey, f);
+        }
+        SCALAR_BY_KEY = Collections.unmodifiableMap(byKey);
+    }
+
+    private static void addStr(List<ScalarField> out, int sec, String jsonKey, String prefKey,
+                               String defVal, int normId, int flags, int expHook, int impHook) {
+        out.add(new ScalarField(out.size(), sec, jsonKey, prefKey, TYPE_STRING, defVal, normId, flags, expHook, impHook));
+    }
+
+    private static void addStr(List<ScalarField> out, int sec, String jsonKey, String prefKey,
+                               String defVal, int normId) {
+        addStr(out, sec, jsonKey, prefKey, defVal, normId, 0, EXP_PLAIN, IMP_PLAIN);
+    }
+
+    private static void addBool(List<ScalarField> out, int sec, String jsonKey, String prefKey,
+                                boolean defVal, int flags, int expHook, int impHook) {
+        out.add(new ScalarField(out.size(), sec, jsonKey, prefKey, TYPE_BOOL, defVal, NORM_NONE, flags, expHook, impHook));
+    }
+
+    private static void addBool(List<ScalarField> out, int sec, String jsonKey, String prefKey, boolean defVal) {
+        addBool(out, sec, jsonKey, prefKey, defVal, 0, EXP_PLAIN, IMP_PLAIN);
+    }
+
+    private static void addInt(List<ScalarField> out, int sec, String jsonKey, String prefKey,
+                               int defVal, int normId) {
+        out.add(new ScalarField(out.size(), sec, jsonKey, prefKey, TYPE_INT, defVal, normId, 0, EXP_PLAIN, IMP_PLAIN));
+    }
+
+    private static void addFlt(List<ScalarField> out, int sec, String jsonKey, String prefKey,
+                               float defVal, int normId) {
+        out.add(new ScalarField(out.size(), sec, jsonKey, prefKey, TYPE_FLOAT, defVal, normId, 0, EXP_PLAIN, IMP_PLAIN));
+    }
+
+    private static void addDisplayFields(List<ScalarField> o) {
+        addStr(o, SEC_DISPLAY, "appLang", "app_lang", "", NORM_APP_LANG, 0, EXP_PLAIN, IMP_APP_LANG);
+        addStr(o, SEC_DISPLAY, "theme", "theme", THEME_SYSTEM, NORM_THEME, 0, EXP_PLAIN, IMP_THEME);
+        addStr(o, SEC_DISPLAY, "statusBarMode", "wayland_status_bar", ViewportLayoutLogic.STATUS_BAR_LANDSCAPE, NORM_STATUS_BAR_MODE);
+        addInt(o, SEC_DISPLAY, "cutoutMaxDp", "wayland_cutout_max_dp", 0, NORM_CUTOUT_MAX_DP);
+        addStr(o, SEC_DISPLAY, "imeMode", "wayland_ime_mode", ImePolicyLogic.IME_MODE_RESIZE, NORM_IME_MODE);
+        addStr(o, SEC_DISPLAY, "backMode", "wayland_back_mode", ViewportLayoutLogic.BACK_MODE_ESC, NORM_BACK_MODE);
+        addBool(o, SEC_DISPLAY, "hudEnabled", "wayland_hud_enabled", false);
+        addStr(o, SEC_DISPLAY, "hudPosition", "wayland_hud_position", HudLogic.POS_TOP_END, NORM_HUD_POSITION);
+        addStr(o, SEC_DISPLAY, "extDisplayMode", "ext_display_mode", ExternalDisplayLogic.EXT_MODE_AUTO, NORM_EXT_DISPLAY_MODE);
+        addBool(o, SEC_DISPLAY, "extAutoProject", "ext_display_auto_project", false);
+        addStr(o, SEC_DISPLAY, "extResolution", "ext_display_resolution", ExternalDisplayLogic.MODE_AUTO, NORM_EXT_RESOLUTION);
+        addBool(o, SEC_DISPLAY, "extOledDim", "ext_display_oled_dim", false);
+        addBool(o, SEC_DISPLAY, "extModBarRight", "ext_display_mod_bar_right", false);
+        addStr(o, SEC_DISPLAY, "extDockPos", "ext_display_dock_pos", ExternalDisplayLogic.DOCK_POS_BOTTOM, NORM_EXT_DOCK_POS);
+        addStr(o, SEC_DISPLAY, "extHwKbdMode", "ext_display_hw_kbd_mode", ExternalDisplayLogic.HW_KBD_DIRECT, NORM_HW_KBD_MODE);
+        addStr(o, SEC_DISPLAY, "localHwKbdMode", "wayland_local_hw_kbd_mode", ExternalDisplayLogic.HW_KBD_ANDROID_IME, NORM_HW_KBD_MODE);
+        addStr(o, SEC_DISPLAY, "localHwKbdImeWindow", "wayland_local_hw_kbd_ime_window", ImePolicyLogic.DEFAULT_HW_KBD_IME_WIN, NORM_LOCAL_HW_KBD_IME_WIN);
+        addStr(o, SEC_DISPLAY, "fileDialogMode", "file_dialog_mode", ExternalDisplayLogic.DEFAULT_FILE_DIALOG_MODE, NORM_FILE_DIALOG_MODE, 0, EXP_FILE_DIALOG, IMP_FILE_DIALOG);
+        addStr(o, SEC_DISPLAY, "castCodec", "aquicast_codec", CastProtocolLogic.CODEC_PREF_AUTO, NORM_CAST_CODEC);
+        addStr(o, SEC_DISPLAY, "castResCap", "aquicast_res_cap", CastAtlasLogic.RES_CAP_AUTO, NORM_CAST_RES_CAP);
+        addStr(o, SEC_DISPLAY, "touchMode", "wayland_touch_mode", TOUCH_DIRECT, NORM_TOUCH_MODE);
+        addFlt(o, SEC_DISPLAY, "trackpadSensitivity", "wayland_trackpad_sensitivity", 1.0f, NORM_TRACKPAD_SENSITIVITY);
+        addBool(o, SEC_DISPLAY, "trackpadNaturalScroll", "wayland_trackpad_natural_scroll", true);
+        addBool(o, SEC_DISPLAY, "trackpadTapClick", "wayland_trackpad_tap_click", true);
+        addBool(o, SEC_DISPLAY, "modRailEnabled", "wayland_mod_rail_enabled", false);
+        addBool(o, SEC_DISPLAY, "modRailRight", "wayland_mod_rail_right", false);
+        addFlt(o, SEC_DISPLAY, "modRailY", "wayland_mod_rail_y", 0.5f, NORM_MOD_RAIL_Y);
+        addBool(o, SEC_DISPLAY, "threeFingerMmb", "wayland_three_finger_mmb", false);
+        addStr(o, SEC_DISPLAY, "keybindings", "wayland_keybindings", "", NORM_KEYBINDINGS, 0, EXP_KEYBINDINGS, IMP_KEYBINDINGS);
+        addStr(o, SEC_DISPLAY, "keyBridgeScope", "keybridge_scope", KeyBridgeLogic.DEFAULT_SCOPE, NORM_KEYBRIDGE_SCOPE);
+        addBool(o, SEC_DISPLAY, "gamepadEnabled", "gamepad_enabled", true);
+        addBool(o, SEC_DISPLAY, "gamepadRumbleEnabled", "gamepad_rumble_enabled", true);
+        addStr(o, SEC_DISPLAY, "audioFocusPolicy", "audio_focus_policy", AudioFocusLogic.POLICY_STANDARD, NORM_AUDIO_FOCUS_POLICY, 0, EXP_PLAIN, IMP_AUDIO_FOCUS);
+        addBool(o, SEC_DISPLAY, "micEnabled", "audio_mic_enabled", false, 0, EXP_PLAIN, IMP_MIC_ENABLED);
+        addStr(o, SEC_DISPLAY, "micPreset", "audio_mic_preset", AudioFocusLogic.MIC_PRESET_VOICE_COMM, NORM_MIC_PRESET, 0, EXP_PLAIN, IMP_MIC_PRESET);
+        addStr(o, SEC_DISPLAY, "extTabletMode", "ext_tablet_mode", GraphicsTabletLogic.DEFAULT_MODE, NORM_EXT_TABLET_MODE);
+        addBool(o, SEC_DISPLAY, "extTabletProportions", "ext_tablet_proportions", GraphicsTabletLogic.DEFAULT_FORCE_PROPORTIONS);
+        addFlt(o, SEC_DISPLAY, "extTabletAreaScale", "ext_tablet_area_scale", GraphicsTabletLogic.DEFAULT_AREA_SCALE, NORM_EXT_TABLET_AREA_SCALE);
+        addStr(o, SEC_DISPLAY, "extTabletCursorStyle", "ext_tablet_cursor_style", GraphicsTabletLogic.DEFAULT_CURSOR_STYLE, NORM_EXT_TABLET_CURSOR_STYLE);
+        addBool(o, SEC_DISPLAY, "extTabletLeftHanded", "ext_tablet_left_handed", GraphicsTabletLogic.DEFAULT_LEFT_HANDED);
+        addBool(o, SEC_DISPLAY, "extTabletHideDock", "ext_tablet_hide_dock", GraphicsTabletLogic.DEFAULT_HIDE_DOCK_IN_PEN_ONLY);
+        addBool(o, SEC_DISPLAY, "keepCpuAwake", "keep_cpu_awake", false, 0, EXP_PLAIN, IMP_KEEP_CPU_AWAKE);
+    }
+
+    private static void addNetworkFields(List<ScalarField> o) {
+        int omitBoth = FLAG_OMIT_EMPTY_RAW | FLAG_OMIT_EMPTY_NORM;
+        addStr(o, SEC_NETWORK, "mirror", "mirror", "", NORM_MIRROR, FLAG_OMIT_EMPTY_RAW, EXP_MIRROR, IMP_MIRROR);
+        addBool(o, SEC_NETWORK, "syncMirrors", "sync_mirrors", true);
+        addStr(o, SEC_NETWORK, "githubMirrorMode", "github_mirror_mode", GithubMirrorPolicy.GH_MIRROR_MODE_AUTO, NORM_GH_MIRROR_MODE, 0, EXP_GH_MIRROR_MODE, IMP_GH_MIRROR_PAIR);
+        addStr(o, SEC_NETWORK, "githubCustomMirror", "github_mirror", "", NORM_GH_CUSTOM_MIRROR, omitBoth, EXP_PLAIN, IMP_GH_MIRROR_PAIR);
+        addStr(o, SEC_NETWORK, "userAgent", "user_agent", "", NORM_USER_AGENT, omitBoth, EXP_PLAIN, IMP_PLAIN);
+        addBool(o, SEC_NETWORK, "autoCheckUpdates", "auto_check_updates", true);
+        addBool(o, SEC_NETWORK, "updatesWifiOnly", "updates_wifi_only", true);
+        addStr(o, SEC_NETWORK, "proxy", "proxy", "", NORM_PROXY,
+            FLAG_SENSITIVE | omitBoth | FLAG_KEEP_PREV_ON_NULL | FLAG_TRIM_EXPORT, EXP_PLAIN, IMP_PLAIN);
+    }
+
+    private static void addNetworkSensitiveFields(List<ScalarField> o) {
+        int castFlags = FLAG_SENSITIVE | FLAG_TRUE_ONLY_SENSITIVE | FLAG_LEGACY_IN_NETWORK;
+        addBool(o, SEC_NETWORK_SENSITIVE, "castAllowRemoteProxy", "aquicast_allow_proxy", false, castFlags, EXP_CAST_ALLOW_GROUP, IMP_PLAIN);
+        addBool(o, SEC_NETWORK_SENSITIVE, "castAllowLanHttp", "aquicast_allow_lan_http", false, castFlags, EXP_CAST_ALLOW_MEMBER, IMP_PLAIN);
+        addBool(o, SEC_NETWORK_SENSITIVE, "castAllowLanLauncher", "aquicast_allow_lan_launcher", false, castFlags, EXP_CAST_ALLOW_MEMBER, IMP_PLAIN);
+    }
+
+    private static void addGpuFields(List<ScalarField> o) {
+        int omitBoth = FLAG_OMIT_EMPTY_RAW | FLAG_OMIT_EMPTY_NORM;
+        addStr(o, SEC_GPU, "hostGpuMode", "host_gpu_mode", GuestConfigLogic.HOST_GPU_MODE_AUTO, NORM_HOST_GPU_MODE);
+        addBool(o, SEC_GPU, "zink", "zink", true);
+        addBool(o, SEC_GPU, "compatGlycin", "compat_glycin", true);
+        addBool(o, SEC_GPU, "compatSandbox", "compat_sandbox", true);
+        addBool(o, SEC_GPU, "experimentalVgbm", "experimental_vgbm", false);
+        addBool(o, SEC_GPU, "allowDataControl", "allow_data_control", false, 0, EXP_PLAIN, IMP_ALLOW_DATA_CONTROL);
+        addStr(o, SEC_GPU, "lang", "lang", "", NORM_LANG);
+        addStr(o, SEC_GPU, "vkIcd", "vk_icd", "", NORM_VK_ICD,
+            FLAG_SENSITIVE | omitBoth | FLAG_KEEP_PREV_ON_NULL | FLAG_TRIM_EXPORT, EXP_PLAIN, IMP_PLAIN);
+        addStr(o, SEC_GPU, "binds", "binds", "", NORM_BINDS,
+            FLAG_SENSITIVE | omitBoth | FLAG_RECORD_BLOCKED, EXP_BINDS, IMP_PLAIN);
+    }
+
+    static String normalizeString(int normId, String raw, List<String> blocked) {
+        switch (normId) {
+            case NORM_APP_LANG: return I18n.normalizeConfiguredTag(raw);
+            case NORM_THEME: return normalizeTheme(raw);
+            case NORM_STATUS_BAR_MODE: return ViewportLayoutLogic.normalizeStatusBarMode(raw);
+            case NORM_IME_MODE: return ImePolicyLogic.normalizeImeMode(raw);
+            case NORM_BACK_MODE: return ViewportLayoutLogic.normalizeBackMode(raw);
+            case NORM_HUD_POSITION: return HudLogic.normalizePosition(raw);
+            case NORM_EXT_DISPLAY_MODE: return ExternalDisplayLogic.normalizeExtDisplayMode(raw);
+            case NORM_EXT_RESOLUTION: return ExternalDisplayLogic.normalizeResMode(raw);
+            case NORM_EXT_DOCK_POS: return ExternalDisplayLogic.normalizeDockPos(raw);
+            case NORM_HW_KBD_MODE: return ExternalDisplayLogic.normalizeHwKbdMode(raw);
+            case NORM_LOCAL_HW_KBD_IME_WIN: return ImePolicyLogic.normalizeHwKbdImeWindowMode(raw);
+            case NORM_FILE_DIALOG_MODE: return ExternalDisplayLogic.normalizeFileDialogMode(raw);
+            case NORM_CAST_CODEC: return CastProtocolLogic.normalizeCodecPref(raw);
+            case NORM_CAST_RES_CAP: return CastAtlasLogic.normalizeResCap(raw);
+            case NORM_TOUCH_MODE: return normalizeTouchMode(raw);
+            case NORM_KEYBINDINGS: return KeybindingLogic.Config.decode(raw).encode();
+            case NORM_KEYBRIDGE_SCOPE: return KeyBridgeLogic.normalizeScope(raw);
+            case NORM_AUDIO_FOCUS_POLICY: return AudioFocusLogic.normalizePolicy(raw);
+            case NORM_MIC_PRESET: return AudioFocusLogic.normalizeMicPreset(raw);
+            case NORM_EXT_TABLET_MODE: return GraphicsTabletLogic.normalizeMode(raw);
+            case NORM_EXT_TABLET_CURSOR_STYLE: return GraphicsTabletLogic.normalizeCursorStyle(raw);
+            case NORM_MIRROR: return TemplateLogic.sanitizeSingleLine(raw, 64);
+            case NORM_GH_MIRROR_MODE: return normalizeGithubMirrorMode(raw);
+            case NORM_GH_CUSTOM_MIRROR: return MirrorLogic.normalizeUrl(raw);
+            case NORM_USER_AGENT: return MirrorLogic.sanitizeHeaderValue(raw);
+            case NORM_PROXY: return GuestConfigLogic.normalizeProxySpec(raw);
+            case NORM_HOST_GPU_MODE: return GuestConfigLogic.normalizeHostGpuMode(raw);
+            case NORM_LANG: return GuestConfigLogic.sanitizeLang(raw);
+            case NORM_VK_ICD: return GuestConfigLogic.normalizeVkIcdSpec(raw);
+            case NORM_BINDS: return sanitizeBindLines(raw, blocked != null ? "globalSettings.binds" : null, blocked);
+            default: return raw;
+        }
+    }
+
+    static int normalizeInt(int normId, int v) {
+        return normId == NORM_CUTOUT_MAX_DP ? ViewportLayoutLogic.normalizeCutoutMaxDp(v) : v;
+    }
+
+    static float normalizeFloat(int normId, float v) {
+        switch (normId) {
+            case NORM_TRACKPAD_SENSITIVITY: return clampTrackpadSensitivity(v);
+            case NORM_MOD_RAIL_Y: return clampUnit(v, 0.5f);
+            case NORM_EXT_TABLET_AREA_SCALE: return GraphicsTabletLogic.clampAreaScale(v);
+            default: return v;
+        }
+    }
+
+    private static ScalarField requireScalarField(String jsonKey) {
+        ScalarField f = jsonKey != null ? SCALAR_BY_KEY.get(jsonKey) : null;
+        if (f == null) throw new IllegalArgumentException("Unknown global scalar: " + jsonKey);
+        return f;
+    }
+
+    private static boolean matchesScalarType(int type, Object value) {
+        switch (type) {
+            case TYPE_STRING: return value instanceof String;
+            case TYPE_BOOL: return value instanceof Boolean;
+            case TYPE_INT: return value instanceof Integer;
+            case TYPE_FLOAT: return value instanceof Float;
+            default: return false;
+        }
+    }
+
+    private static boolean isSensitiveValueActive(ScalarField f, Object val) {
+        if (val == null) return false;
+        if ((f.flags & FLAG_TRUE_ONLY_SENSITIVE) != 0) return Boolean.TRUE.equals(val);
+        if (f.type == TYPE_STRING) return !((String) val).isEmpty();
+        return true;
+    }
 
     private static final DateTimeFormatter FILE_DATE_FMT =
         DateTimeFormatter.ofPattern("yyyyMMdd", Locale.US).withZone(ZoneOffset.UTC);
@@ -130,108 +452,96 @@ public final class ConfigBundleLogic {
         }
     }
 
-    public static final class DisplayAndInputSettings {
-        public String appLang;
-        public String theme;
-        public String statusBarMode;
-        public Integer cutoutMaxDp;
-        public String imeMode;
-        public String backMode;
-        public Boolean hudEnabled;
-        public String hudPosition;
-        public String extDisplayMode;
-        public Boolean extAutoProject;
-        public String extResolution;
-        public Boolean extOledDim;
-        public Boolean extModBarRight;
-        public String extDockPos;
-        public String extHwKbdMode;
-        public String localHwKbdMode;
-        public String localHwKbdImeWindow;
-        public String fileDialogMode;
-        public String castCodec;
-        public String castResCap;
-        public String touchMode;
-        public Float trackpadSensitivity;
-        public Boolean trackpadNaturalScroll;
-        public Boolean trackpadTapClick;
-        public Boolean modRailEnabled;
-        public Boolean modRailRight;
-        public Float modRailY;
-        public Boolean threeFingerMmb;
-        public String keybindings;
-        public String keyBridgeScope;
-        public Boolean gamepadEnabled;
-        public Boolean gamepadRumbleEnabled;
-        public String audioFocusPolicy;
-        public Boolean micEnabled;
-        public String micPreset;
-        public String extTabletMode;
-        public Boolean extTabletProportions;
-        public Float extTabletAreaScale;
-        public String extTabletCursorStyle;
-        public Boolean extTabletLeftHanded;
-        public Boolean extTabletHideDock;
-        public Boolean keepCpuAwake;
-
-        public boolean isEmpty() {
-            return appLang == null && theme == null && statusBarMode == null && cutoutMaxDp == null
-                && imeMode == null && backMode == null && hudEnabled == null && hudPosition == null
-                && extDisplayMode == null && extAutoProject == null && extResolution == null
-                && extOledDim == null && extModBarRight == null && extDockPos == null
-                && extHwKbdMode == null && localHwKbdMode == null && localHwKbdImeWindow == null
-                && fileDialogMode == null
-                && castCodec == null && castResCap == null && touchMode == null
-                && trackpadSensitivity == null && trackpadNaturalScroll == null && trackpadTapClick == null
-                && modRailEnabled == null && modRailRight == null && modRailY == null
-                && threeFingerMmb == null && keybindings == null && keyBridgeScope == null
-                && gamepadEnabled == null && gamepadRumbleEnabled == null && audioFocusPolicy == null
-                && micEnabled == null && micPreset == null && extTabletMode == null
-                && extTabletProportions == null && extTabletAreaScale == null && extTabletCursorStyle == null
-                && extTabletLeftHanded == null && extTabletHideDock == null && keepCpuAwake == null;
-        }
-    }
-
-    public static final class NetworkAndMirrorsSettings {
-        /* Safe fields */
-        public String mirror;
-        public Boolean syncMirrors;
-        public String githubMirrorMode;
-        public String githubCustomMirror;
-        public String userAgent;
-        public Boolean autoCheckUpdates;
-        public Boolean updatesWifiOnly;
-
-        /* Sensitive / opt-in fields */
-        public String proxy;
+    public static final class GlobalSettings {
+        final Object[] values = new Object[SCALAR_FIELDS.length];
         public final List<MirrorLogic.MirrorSpec> customMirrors = new ArrayList<>();
         public final List<MirrorLogic.ExtraCacheSpec> extraCaches = new ArrayList<>();
         public final List<NixStoreLogic.SourceSpec> customSources = new ArrayList<>();
         public final List<TemplateSourceLogic.TemplateSourceSpec> customTemplateSources = new ArrayList<>();
-        public Boolean castAllowRemoteProxy;
-        public Boolean castAllowLanHttp;
-        public Boolean castAllowLanLauncher;
 
-        public boolean hasSafeFields() {
-            if (mirror != null || syncMirrors != null || githubMirrorMode != null
-                    || githubCustomMirror != null || userAgent != null
-                    || autoCheckUpdates != null || updatesWifiOnly != null) {
-                return true;
+        public void setScalar(String jsonKey, Object value) {
+            ScalarField f = requireScalarField(jsonKey);
+            if (value != null && !matchesScalarType(f.type, value)) {
+                throw new IllegalArgumentException(
+                    "Type mismatch for global scalar \"" + jsonKey + "\": got " + value.getClass().getSimpleName());
             }
+            values[f.index] = value;
+        }
+
+        public String getString(String jsonKey) {
+            ScalarField f = requireScalarField(jsonKey);
+            if (f.type != TYPE_STRING) {
+                throw new IllegalArgumentException("Global scalar \"" + jsonKey + "\" is not a String");
+            }
+            return (String) values[f.index];
+        }
+
+        public Boolean getBool(String jsonKey) {
+            ScalarField f = requireScalarField(jsonKey);
+            if (f.type != TYPE_BOOL) {
+                throw new IllegalArgumentException("Global scalar \"" + jsonKey + "\" is not a Boolean");
+            }
+            return (Boolean) values[f.index];
+        }
+
+        public Integer getInt(String jsonKey) {
+            ScalarField f = requireScalarField(jsonKey);
+            if (f.type != TYPE_INT) {
+                throw new IllegalArgumentException("Global scalar \"" + jsonKey + "\" is not an Integer");
+            }
+            return (Integer) values[f.index];
+        }
+
+        public Float getFloat(String jsonKey) {
+            ScalarField f = requireScalarField(jsonKey);
+            if (f.type != TYPE_FLOAT) {
+                throw new IllegalArgumentException("Global scalar \"" + jsonKey + "\" is not a Float");
+            }
+            return (Float) values[f.index];
+        }
+
+        Object getAt(int idx) { return values[idx]; }
+        void setAt(int idx, Object value) { values[idx] = value; }
+
+        private boolean hasAnyInRange(int start, int end) {
+            for (int i = start; i < end; i++) {
+                if (values[i] != null) return true;
+            }
+            return false;
+        }
+
+        private boolean hasSafeScalarInRange(int start, int end) {
+            for (int i = start; i < end; i++) {
+                if ((SCALAR_FIELDS[i].flags & FLAG_SENSITIVE) == 0 && values[i] != null) return true;
+            }
+            return false;
+        }
+
+        private boolean hasSensitiveScalarInRange(int start, int end) {
+            for (int i = start; i < end; i++) {
+                ScalarField f = SCALAR_FIELDS[i];
+                if ((f.flags & FLAG_SENSITIVE) != 0 && isSensitiveValueActive(f, values[i])) return true;
+            }
+            return false;
+        }
+
+        public boolean hasDisplayAndInput() {
+            return hasAnyInRange(SECTION_START[SEC_DISPLAY], SECTION_END[SEC_DISPLAY]);
+        }
+
+        public boolean hasNetworkAndMirrors() {
+            if (hasSafeScalarInRange(SECTION_START[SEC_NETWORK], SECTION_END[SEC_NETWORK])) return true;
             for (MirrorLogic.ExtraCacheSpec c : extraCaches) {
                 if (c != null && MirrorLogic.isBuiltinExtraCacheId(c.id)) return true;
             }
             return false;
         }
 
-        public boolean hasSensitiveFields() {
-            if ((proxy != null && !proxy.isEmpty())
-                    || !customMirrors.isEmpty()
-                    || !customSources.isEmpty()
-                    || !customTemplateSources.isEmpty()
-                    || Boolean.TRUE.equals(castAllowRemoteProxy)
-                    || Boolean.TRUE.equals(castAllowLanHttp)
-                    || Boolean.TRUE.equals(castAllowLanLauncher)) {
+        public boolean hasNetworkSensitive() {
+            if (hasSensitiveScalarInRange(SECTION_START[SEC_NETWORK], SECTION_END[SEC_NETWORK_SENSITIVE])) {
+                return true;
+            }
+            if (!customMirrors.isEmpty() || !customSources.isEmpty() || !customTemplateSources.isEmpty()) {
                 return true;
             }
             for (MirrorLogic.ExtraCacheSpec c : extraCaches) {
@@ -240,49 +550,25 @@ public final class ConfigBundleLogic {
             return false;
         }
 
-        public boolean isEmpty() {
-            return !hasSafeFields() && !hasSensitiveFields()
-                && castAllowRemoteProxy == null && castAllowLanHttp == null && castAllowLanLauncher == null;
-        }
-    }
-
-    public static final class GpuAndSystemSettings {
-        /* Safe fields */
-        public String hostGpuMode;
-        public Boolean zink;
-        public Boolean compatGlycin;
-        public Boolean compatSandbox;
-        public Boolean experimentalVgbm;
-        public Boolean allowDataControl;
-        public String lang;
-
-        /* Sensitive / opt-in fields */
-        public String vkIcd;
-        public String binds;
-
-        public boolean hasSafeFields() {
-            return hostGpuMode != null || zink != null || compatGlycin != null
-                || compatSandbox != null || experimentalVgbm != null
-                || allowDataControl != null || lang != null;
+        boolean hasNetworkSensitiveScalarsSet() {
+            return hasAnyInRange(SECTION_START[SEC_NETWORK_SENSITIVE], SECTION_END[SEC_NETWORK_SENSITIVE]);
         }
 
-        public boolean hasSensitiveFields() {
-            return (vkIcd != null && !vkIcd.isEmpty()) || (binds != null && !binds.isEmpty());
+        boolean hasNetworkSectionData() {
+            return hasNetworkAndMirrors() || hasNetworkSensitive() || hasNetworkSensitiveScalarsSet();
         }
 
-        public boolean isEmpty() {
-            return !hasSafeFields() && !hasSensitiveFields();
+        public boolean hasGpuAndSystem() {
+            return hasSafeScalarInRange(SECTION_START[SEC_GPU], SECTION_END[SEC_GPU]);
         }
-    }
 
-    public static final class GlobalSettings {
-        public final DisplayAndInputSettings displayAndInput = new DisplayAndInputSettings();
-        public final NetworkAndMirrorsSettings networkAndMirrors = new NetworkAndMirrorsSettings();
-        public final GpuAndSystemSettings gpuAndSystem = new GpuAndSystemSettings();
+        public boolean hasGpuSensitive() {
+            return hasSensitiveScalarInRange(SECTION_START[SEC_GPU], SECTION_END[SEC_GPU]);
+        }
 
-        public boolean hasDisplayAndInput() { return !displayAndInput.isEmpty(); }
-        public boolean hasNetworkAndMirrors() { return networkAndMirrors.hasSafeFields(); }
-        public boolean hasGpuAndSystem() { return gpuAndSystem.hasSafeFields(); }
+        boolean hasGpuSectionData() {
+            return hasGpuAndSystem() || hasGpuSensitive();
+        }
 
         public int safeCategoryCount() {
             int n = 0;
@@ -293,7 +579,7 @@ public final class ConfigBundleLogic {
         }
 
         public boolean isEmpty() {
-            return displayAndInput.isEmpty() && networkAndMirrors.isEmpty() && gpuAndSystem.isEmpty();
+            return !hasDisplayAndInput() && !hasNetworkSectionData() && !hasGpuSectionData();
         }
     }
 
@@ -460,109 +746,69 @@ public final class ConfigBundleLogic {
     private static void writeGlobalSettings(JsonWriter w, GlobalSettings gs) {
         w.beginObj();
         if (gs != null) {
-            if (!gs.displayAndInput.isEmpty()) {
+            if (gs.hasDisplayAndInput()) {
                 w.key("displayAndInput");
-                writeDisplayAndInput(w, gs.displayAndInput);
+                w.beginObj();
+                writeScalarRange(w, gs, SECTION_START[SEC_DISPLAY], SECTION_END[SEC_DISPLAY]);
+                w.endObj();
             }
-            if (!gs.networkAndMirrors.isEmpty()) {
+            if (gs.hasNetworkSectionData()) {
                 w.key("networkAndMirrors");
-                writeNetworkAndMirrors(w, gs.networkAndMirrors);
-                if (gs.networkAndMirrors.castAllowRemoteProxy != null
-                        || gs.networkAndMirrors.castAllowLanHttp != null
-                        || gs.networkAndMirrors.castAllowLanLauncher != null) {
+                writeNetworkAndMirrors(w, gs);
+                if (gs.hasNetworkSensitiveScalarsSet()) {
                     w.key("networkSensitive");
                     w.beginObj();
-                    if (gs.networkAndMirrors.castAllowRemoteProxy != null) {
-                        w.fieldBool("castAllowRemoteProxy", gs.networkAndMirrors.castAllowRemoteProxy);
-                    }
-                    if (gs.networkAndMirrors.castAllowLanHttp != null) {
-                        w.fieldBool("castAllowLanHttp", gs.networkAndMirrors.castAllowLanHttp);
-                    }
-                    if (gs.networkAndMirrors.castAllowLanLauncher != null) {
-                        w.fieldBool("castAllowLanLauncher", gs.networkAndMirrors.castAllowLanLauncher);
-                    }
+                    writeScalarRange(w, gs, SECTION_START[SEC_NETWORK_SENSITIVE], SECTION_END[SEC_NETWORK_SENSITIVE]);
                     w.endObj();
                 }
             }
-            if (!gs.gpuAndSystem.isEmpty()) {
+            if (gs.hasGpuSectionData()) {
                 w.key("gpuAndSystem");
-                writeGpuAndSystem(w, gs.gpuAndSystem);
+                w.beginObj();
+                writeScalarRange(w, gs, SECTION_START[SEC_GPU], SECTION_END[SEC_GPU]);
+                w.endObj();
             }
         }
         w.endObj();
     }
 
-    private static void writeDisplayAndInput(JsonWriter w, DisplayAndInputSettings d) {
-        w.beginObj();
-        if (d.appLang != null) w.fieldStr("appLang", I18n.normalizeConfiguredTag(d.appLang));
-        if (d.theme != null) w.fieldStr("theme", normalizeTheme(d.theme));
-        if (d.statusBarMode != null) w.fieldStr("statusBarMode", ViewportLayoutLogic.normalizeStatusBarMode(d.statusBarMode));
-        if (d.cutoutMaxDp != null) w.fieldInt("cutoutMaxDp", ViewportLayoutLogic.normalizeCutoutMaxDp(d.cutoutMaxDp));
-        if (d.imeMode != null) w.fieldStr("imeMode", ImePolicyLogic.normalizeImeMode(d.imeMode));
-        if (d.backMode != null) w.fieldStr("backMode", ViewportLayoutLogic.normalizeBackMode(d.backMode));
-        if (d.hudEnabled != null) w.fieldBool("hudEnabled", d.hudEnabled);
-        if (d.hudPosition != null) w.fieldStr("hudPosition", HudLogic.normalizePosition(d.hudPosition));
-        if (d.extDisplayMode != null) w.fieldStr("extDisplayMode", ExternalDisplayLogic.normalizeExtDisplayMode(d.extDisplayMode));
-        if (d.extAutoProject != null) w.fieldBool("extAutoProject", d.extAutoProject);
-        if (d.extResolution != null) w.fieldStr("extResolution", ExternalDisplayLogic.normalizeResMode(d.extResolution));
-        if (d.extOledDim != null) w.fieldBool("extOledDim", d.extOledDim);
-        if (d.extModBarRight != null) w.fieldBool("extModBarRight", d.extModBarRight);
-        if (d.extDockPos != null) w.fieldStr("extDockPos", ExternalDisplayLogic.normalizeDockPos(d.extDockPos));
-        if (d.extHwKbdMode != null) w.fieldStr("extHwKbdMode", ExternalDisplayLogic.normalizeHwKbdMode(d.extHwKbdMode));
-        if (d.localHwKbdMode != null) w.fieldStr("localHwKbdMode", ExternalDisplayLogic.normalizeHwKbdMode(d.localHwKbdMode));
-        if (d.localHwKbdImeWindow != null) w.fieldStr("localHwKbdImeWindow", ImePolicyLogic.normalizeHwKbdImeWindowMode(d.localHwKbdImeWindow));
-        if (d.fileDialogMode != null) w.fieldStr("fileDialogMode", ExternalDisplayLogic.normalizeFileDialogMode(d.fileDialogMode));
-        if (d.castCodec != null) w.fieldStr("castCodec", CastProtocolLogic.normalizeCodecPref(d.castCodec));
-        if (d.castResCap != null) w.fieldStr("castResCap", CastAtlasLogic.normalizeResCap(d.castResCap));
-        if (d.touchMode != null) w.fieldStr("touchMode", normalizeTouchMode(d.touchMode));
-        if (d.trackpadSensitivity != null) w.fieldFloat("trackpadSensitivity", clampTrackpadSensitivity(d.trackpadSensitivity));
-        if (d.trackpadNaturalScroll != null) w.fieldBool("trackpadNaturalScroll", d.trackpadNaturalScroll);
-        if (d.trackpadTapClick != null) w.fieldBool("trackpadTapClick", d.trackpadTapClick);
-        if (d.modRailEnabled != null) w.fieldBool("modRailEnabled", d.modRailEnabled);
-        if (d.modRailRight != null) w.fieldBool("modRailRight", d.modRailRight);
-        if (d.modRailY != null) w.fieldFloat("modRailY", clampUnit(d.modRailY, 0.5f));
-        if (d.threeFingerMmb != null) w.fieldBool("threeFingerMmb", d.threeFingerMmb);
-        if (d.keybindings != null) w.fieldStr("keybindings", KeybindingLogic.Config.decode(d.keybindings).encode());
-        if (d.keyBridgeScope != null) w.fieldStr("keyBridgeScope", KeyBridgeLogic.normalizeScope(d.keyBridgeScope));
-        if (d.gamepadEnabled != null) w.fieldBool("gamepadEnabled", d.gamepadEnabled);
-        if (d.gamepadRumbleEnabled != null) w.fieldBool("gamepadRumbleEnabled", d.gamepadRumbleEnabled);
-        if (d.audioFocusPolicy != null) w.fieldStr("audioFocusPolicy", AudioFocusLogic.normalizePolicy(d.audioFocusPolicy));
-        if (d.micEnabled != null) w.fieldBool("micEnabled", d.micEnabled);
-        if (d.micPreset != null) w.fieldStr("micPreset", AudioFocusLogic.normalizeMicPreset(d.micPreset));
-        if (d.extTabletMode != null) w.fieldStr("extTabletMode", GraphicsTabletLogic.normalizeMode(d.extTabletMode));
-        if (d.extTabletProportions != null) w.fieldBool("extTabletProportions", d.extTabletProportions);
-        if (d.extTabletAreaScale != null) w.fieldFloat("extTabletAreaScale", GraphicsTabletLogic.clampAreaScale(d.extTabletAreaScale));
-        if (d.extTabletCursorStyle != null) w.fieldStr("extTabletCursorStyle", GraphicsTabletLogic.normalizeCursorStyle(d.extTabletCursorStyle));
-        if (d.extTabletLeftHanded != null) w.fieldBool("extTabletLeftHanded", d.extTabletLeftHanded);
-        if (d.extTabletHideDock != null) w.fieldBool("extTabletHideDock", d.extTabletHideDock);
-        if (d.keepCpuAwake != null) w.fieldBool("keepCpuAwake", d.keepCpuAwake);
-        w.endObj();
+    private static void writeScalarRange(JsonWriter w, GlobalSettings gs, int from, int to) {
+        for (int i = from; i < to; i++) {
+            Object raw = gs.values[i];
+            if (raw == null) continue;
+            ScalarField f = SCALAR_FIELDS[i];
+            switch (f.type) {
+                case TYPE_STRING: {
+                    String s = (String) raw;
+                    if ((f.flags & FLAG_OMIT_EMPTY_RAW) != 0 && s.isEmpty()) break;
+                    String norm = normalizeString(f.normId, s, null);
+                    if ((f.flags & FLAG_OMIT_EMPTY_NORM) != 0 && (norm == null || norm.isEmpty())) break;
+                    w.fieldStr(f.jsonKey, norm);
+                    break;
+                }
+                case TYPE_BOOL:
+                    w.fieldBool(f.jsonKey, (Boolean) raw);
+                    break;
+                case TYPE_INT:
+                    w.fieldInt(f.jsonKey, normalizeInt(f.normId, (Integer) raw));
+                    break;
+                case TYPE_FLOAT:
+                    w.fieldFloat(f.jsonKey, normalizeFloat(f.normId, (Float) raw));
+                    break;
+                default:
+                    break;
+            }
+        }
     }
 
-    private static void writeNetworkAndMirrors(JsonWriter w, NetworkAndMirrorsSettings n) {
+    private static void writeNetworkAndMirrors(JsonWriter w, GlobalSettings gs) {
         w.beginObj();
-        if (n.mirror != null && !n.mirror.isEmpty()) w.fieldStr("mirror", TemplateLogic.sanitizeSingleLine(n.mirror, 64));
-        if (n.syncMirrors != null) w.fieldBool("syncMirrors", n.syncMirrors);
-        if (n.githubMirrorMode != null) w.fieldStr("githubMirrorMode", normalizeGithubMirrorMode(n.githubMirrorMode));
-        if (n.githubCustomMirror != null && !n.githubCustomMirror.isEmpty()) {
-            String gm = MirrorLogic.normalizeUrl(n.githubCustomMirror);
-            if (!gm.isEmpty()) w.fieldStr("githubCustomMirror", gm);
-        }
-        if (n.userAgent != null && !n.userAgent.isEmpty()) {
-            String ua = MirrorLogic.sanitizeHeaderValue(n.userAgent);
-            if (!ua.isEmpty()) w.fieldStr("userAgent", ua);
-        }
-        if (n.autoCheckUpdates != null) w.fieldBool("autoCheckUpdates", n.autoCheckUpdates);
-        if (n.updatesWifiOnly != null) w.fieldBool("updatesWifiOnly", n.updatesWifiOnly);
-        if (n.proxy != null && !n.proxy.isEmpty()) {
-            String px = GuestConfigLogic.normalizeProxySpec(n.proxy);
-            if (px != null && !px.isEmpty()) w.fieldStr("proxy", px);
-        }
-        if (!n.customMirrors.isEmpty()) {
+        writeScalarRange(w, gs, SECTION_START[SEC_NETWORK], SECTION_END[SEC_NETWORK]);
+        if (!gs.customMirrors.isEmpty()) {
             w.key("customMirrors");
             w.beginArr();
             int cnt = 0;
-            for (MirrorLogic.MirrorSpec m : n.customMirrors) {
+            for (MirrorLogic.MirrorSpec m : gs.customMirrors) {
                 if (m == null || m.builtin || m.id.isEmpty() || MirrorLogic.isBuiltinId(m.id) || !m.hasAnyUrl()) continue;
                 if (cnt++ >= MAX_CUSTOM_MIRRORS) break;
                 w.arrElem();
@@ -576,11 +822,11 @@ public final class ConfigBundleLogic {
             }
             w.endArr();
         }
-        if (!n.extraCaches.isEmpty()) {
+        if (!gs.extraCaches.isEmpty()) {
             w.key("extraCaches");
             w.beginArr();
             int cnt = 0;
-            for (MirrorLogic.ExtraCacheSpec c : n.extraCaches) {
+            for (MirrorLogic.ExtraCacheSpec c : gs.extraCaches) {
                 if (c == null || c.id.isEmpty() || c.url.isEmpty()) continue;
                 if (cnt++ >= MAX_EXTRA_CACHES) break;
                 w.arrElem();
@@ -595,11 +841,11 @@ public final class ConfigBundleLogic {
             }
             w.endArr();
         }
-        if (!n.customSources.isEmpty()) {
+        if (!gs.customSources.isEmpty()) {
             w.key("customSources");
             w.beginArr();
             int cnt = 0;
-            for (NixStoreLogic.SourceSpec s : n.customSources) {
+            for (NixStoreLogic.SourceSpec s : gs.customSources) {
                 if (s == null || s.builtin || !NixStoreLogic.isValidSourceId(s.id)
                         || NixStoreLogic.isBuiltinSourceId(s.id) || s.flakeUrl.isEmpty()) continue;
                 if (cnt++ >= MAX_CUSTOM_SOURCES) break;
@@ -615,11 +861,11 @@ public final class ConfigBundleLogic {
             }
             w.endArr();
         }
-        if (!n.customTemplateSources.isEmpty()) {
+        if (!gs.customTemplateSources.isEmpty()) {
             w.key("customTemplateSources");
             w.beginArr();
             int cnt = 0;
-            for (TemplateSourceLogic.TemplateSourceSpec ts : n.customTemplateSources) {
+            for (TemplateSourceLogic.TemplateSourceSpec ts : gs.customTemplateSources) {
                 if (ts == null || !ts.isValidCustom()) continue;
                 if (cnt++ >= TemplateSourceLogic.MAX_CUSTOM_SOURCES) break;
                 w.arrElem();
@@ -630,26 +876,6 @@ public final class ConfigBundleLogic {
                 w.endObj();
             }
             w.endArr();
-        }
-        w.endObj();
-    }
-
-    private static void writeGpuAndSystem(JsonWriter w, GpuAndSystemSettings g) {
-        w.beginObj();
-        if (g.hostGpuMode != null) w.fieldStr("hostGpuMode", GuestConfigLogic.normalizeHostGpuMode(g.hostGpuMode));
-        if (g.zink != null) w.fieldBool("zink", g.zink);
-        if (g.compatGlycin != null) w.fieldBool("compatGlycin", g.compatGlycin);
-        if (g.compatSandbox != null) w.fieldBool("compatSandbox", g.compatSandbox);
-        if (g.experimentalVgbm != null) w.fieldBool("experimentalVgbm", g.experimentalVgbm);
-        if (g.allowDataControl != null) w.fieldBool("allowDataControl", g.allowDataControl);
-        if (g.lang != null) w.fieldStr("lang", GuestConfigLogic.sanitizeLang(g.lang));
-        if (g.vkIcd != null && !g.vkIcd.isEmpty()) {
-            String icd = GuestConfigLogic.normalizeVkIcdSpec(g.vkIcd);
-            if (icd != null && !icd.isEmpty()) w.fieldStr("vkIcd", icd);
-        }
-        if (g.binds != null && !g.binds.isEmpty()) {
-            String cleanBinds = sanitizeBindLines(g.binds, null, null);
-            if (!cleanBinds.isEmpty()) w.fieldStr("binds", cleanBinds);
         }
         w.endObj();
     }
@@ -983,13 +1209,13 @@ public final class ConfigBundleLogic {
             String k = js.readString();
             js.expect(':');
             if ("displayAndInput".equals(k) && js.peekNonWs() == '{') {
-                readDisplayAndInput(js, gs.displayAndInput);
+                readScalarObject(js, gs, SEC_DISPLAY, null);
             } else if ("networkAndMirrors".equals(k) && js.peekNonWs() == '{') {
-                readNetworkAndMirrors(js, gs.networkAndMirrors);
+                readNetworkAndMirrors(js, gs);
             } else if ("networkSensitive".equals(k) && js.peekNonWs() == '{') {
-                readNetworkSensitive(js, gs.networkAndMirrors);
+                readScalarObject(js, gs, SEC_NETWORK_SENSITIVE, null);
             } else if ("gpuAndSystem".equals(k) && js.peekNonWs() == '{') {
-                readGpuAndSystem(js, gs.gpuAndSystem, blocked);
+                readScalarObject(js, gs, SEC_GPU, blocked);
             } else {
                 js.skipValue(0);
             }
@@ -997,112 +1223,76 @@ public final class ConfigBundleLogic {
         }
     }
 
-    private static void readDisplayAndInput(JsonStream js, DisplayAndInputSettings d) throws IOException {
+    private static void readScalarObject(JsonStream js, GlobalSettings gs, int section,
+                                         List<String> blocked) throws IOException {
         js.expect('{');
         while (!js.tryConsume('}')) {
             String k = js.readString();
             js.expect(':');
-            if ("appLang".equals(k) && js.peekNonWs() == '"') d.appLang = I18n.normalizeConfiguredTag(js.readString());
-            else if ("theme".equals(k) && js.peekNonWs() == '"') d.theme = normalizeTheme(js.readString());
-            else if ("statusBarMode".equals(k) && js.peekNonWs() == '"') d.statusBarMode = ViewportLayoutLogic.normalizeStatusBarMode(js.readString());
-            else if ("cutoutMaxDp".equals(k)) {
+            ScalarField f = SCALAR_BY_KEY.get(k);
+            if (f != null && f.section == section) {
+                readScalarValue(js, gs, f, blocked);
+            } else {
+                js.skipValue(0);
+            }
+            if (!js.tryConsume(',')) { js.expect('}'); break; }
+        }
+    }
+
+    private static void readScalarValue(JsonStream js, GlobalSettings gs, ScalarField f,
+                                        List<String> blocked) throws IOException {
+        switch (f.type) {
+            case TYPE_STRING:
+                if (js.peekNonWs() == '"') {
+                    List<String> blk = (f.flags & FLAG_RECORD_BLOCKED) != 0 ? blocked : null;
+                    String norm = normalizeString(f.normId, js.readString(), blk);
+                    if (norm != null || (f.flags & FLAG_KEEP_PREV_ON_NULL) == 0) {
+                        gs.values[f.index] = norm;
+                    }
+                } else {
+                    js.skipValue(0);
+                }
+                break;
+            case TYPE_BOOL:
+                gs.values[f.index] = TemplateLogic.readNullableBool(js);
+                break;
+            case TYPE_INT: {
                 Integer v = readNullableInt(js);
-                if (v != null) d.cutoutMaxDp = ViewportLayoutLogic.normalizeCutoutMaxDp(v);
-            } else if ("imeMode".equals(k) && js.peekNonWs() == '"') d.imeMode = ImePolicyLogic.normalizeImeMode(js.readString());
-            else if ("backMode".equals(k) && js.peekNonWs() == '"') d.backMode = ViewportLayoutLogic.normalizeBackMode(js.readString());
-            else if ("hudEnabled".equals(k)) d.hudEnabled = TemplateLogic.readNullableBool(js);
-            else if ("hudPosition".equals(k) && js.peekNonWs() == '"') d.hudPosition = HudLogic.normalizePosition(js.readString());
-            else if ("extDisplayMode".equals(k) && js.peekNonWs() == '"') d.extDisplayMode = ExternalDisplayLogic.normalizeExtDisplayMode(js.readString());
-            else if ("extAutoProject".equals(k)) d.extAutoProject = TemplateLogic.readNullableBool(js);
-            else if ("extResolution".equals(k) && js.peekNonWs() == '"') d.extResolution = ExternalDisplayLogic.normalizeResMode(js.readString());
-            else if ("extOledDim".equals(k)) d.extOledDim = TemplateLogic.readNullableBool(js);
-            else if ("extModBarRight".equals(k)) d.extModBarRight = TemplateLogic.readNullableBool(js);
-            else if ("extDockPos".equals(k) && js.peekNonWs() == '"') d.extDockPos = ExternalDisplayLogic.normalizeDockPos(js.readString());
-            else if ("extHwKbdMode".equals(k) && js.peekNonWs() == '"') d.extHwKbdMode = ExternalDisplayLogic.normalizeHwKbdMode(js.readString());
-            else if ("localHwKbdMode".equals(k) && js.peekNonWs() == '"') d.localHwKbdMode = ExternalDisplayLogic.normalizeHwKbdMode(js.readString());
-            else if ("localHwKbdImeWindow".equals(k) && js.peekNonWs() == '"') d.localHwKbdImeWindow = ImePolicyLogic.normalizeHwKbdImeWindowMode(js.readString());
-            else if ("fileDialogMode".equals(k) && js.peekNonWs() == '"') d.fileDialogMode = ExternalDisplayLogic.normalizeFileDialogMode(js.readString());
-            else if ("castCodec".equals(k) && js.peekNonWs() == '"') d.castCodec = CastProtocolLogic.normalizeCodecPref(js.readString());
-            else if ("castResCap".equals(k) && js.peekNonWs() == '"') d.castResCap = CastAtlasLogic.normalizeResCap(js.readString());
-            else if ("touchMode".equals(k) && js.peekNonWs() == '"') d.touchMode = normalizeTouchMode(js.readString());
-            else if ("trackpadSensitivity".equals(k)) {
-                Float f = readNullableFloat(js);
-                if (f != null) d.trackpadSensitivity = clampTrackpadSensitivity(f);
-            } else if ("trackpadNaturalScroll".equals(k)) d.trackpadNaturalScroll = TemplateLogic.readNullableBool(js);
-            else if ("trackpadTapClick".equals(k)) d.trackpadTapClick = TemplateLogic.readNullableBool(js);
-            else if ("modRailEnabled".equals(k)) d.modRailEnabled = TemplateLogic.readNullableBool(js);
-            else if ("modRailRight".equals(k)) d.modRailRight = TemplateLogic.readNullableBool(js);
-            else if ("modRailY".equals(k)) {
-                Float f = readNullableFloat(js);
-                if (f != null) d.modRailY = clampUnit(f, 0.5f);
-            } else if ("threeFingerMmb".equals(k)) d.threeFingerMmb = TemplateLogic.readNullableBool(js);
-            else if ("keybindings".equals(k) && js.peekNonWs() == '"') {
-                d.keybindings = KeybindingLogic.Config.decode(js.readString()).encode();
-            } else if ("keyBridgeScope".equals(k) && js.peekNonWs() == '"') d.keyBridgeScope = KeyBridgeLogic.normalizeScope(js.readString());
-            else if ("gamepadEnabled".equals(k)) d.gamepadEnabled = TemplateLogic.readNullableBool(js);
-            else if ("gamepadRumbleEnabled".equals(k)) d.gamepadRumbleEnabled = TemplateLogic.readNullableBool(js);
-            else if ("audioFocusPolicy".equals(k) && js.peekNonWs() == '"') d.audioFocusPolicy = AudioFocusLogic.normalizePolicy(js.readString());
-            else if ("micEnabled".equals(k)) d.micEnabled = TemplateLogic.readNullableBool(js);
-            else if ("micPreset".equals(k) && js.peekNonWs() == '"') d.micPreset = AudioFocusLogic.normalizeMicPreset(js.readString());
-            else if ("extTabletMode".equals(k) && js.peekNonWs() == '"') d.extTabletMode = GraphicsTabletLogic.normalizeMode(js.readString());
-            else if ("extTabletProportions".equals(k)) d.extTabletProportions = TemplateLogic.readNullableBool(js);
-            else if ("extTabletAreaScale".equals(k)) {
-                Float f = readNullableFloat(js);
-                if (f != null) d.extTabletAreaScale = GraphicsTabletLogic.clampAreaScale(f);
-            } else if ("extTabletCursorStyle".equals(k) && js.peekNonWs() == '"') d.extTabletCursorStyle = GraphicsTabletLogic.normalizeCursorStyle(js.readString());
-            else if ("extTabletLeftHanded".equals(k)) d.extTabletLeftHanded = TemplateLogic.readNullableBool(js);
-            else if ("extTabletHideDock".equals(k)) d.extTabletHideDock = TemplateLogic.readNullableBool(js);
-            else if ("keepCpuAwake".equals(k)) d.keepCpuAwake = TemplateLogic.readNullableBool(js);
-            else js.skipValue(0);
-            if (!js.tryConsume(',')) { js.expect('}'); break; }
-        }
-    }
-
-    private static void readNetworkAndMirrors(JsonStream js, NetworkAndMirrorsSettings n) throws IOException {
-        js.expect('{');
-        while (!js.tryConsume('}')) {
-            String k = js.readString();
-            js.expect(':');
-            if ("mirror".equals(k) && js.peekNonWs() == '"') n.mirror = TemplateLogic.sanitizeSingleLine(js.readString(), 64);
-            else if ("syncMirrors".equals(k)) n.syncMirrors = TemplateLogic.readNullableBool(js);
-            else if ("githubMirrorMode".equals(k) && js.peekNonWs() == '"') n.githubMirrorMode = normalizeGithubMirrorMode(js.readString());
-            else if ("githubCustomMirror".equals(k) && js.peekNonWs() == '"') n.githubCustomMirror = MirrorLogic.normalizeUrl(js.readString());
-            else if ("userAgent".equals(k) && js.peekNonWs() == '"') n.userAgent = MirrorLogic.sanitizeHeaderValue(js.readString());
-            else if ("autoCheckUpdates".equals(k)) n.autoCheckUpdates = TemplateLogic.readNullableBool(js);
-            else if ("updatesWifiOnly".equals(k)) n.updatesWifiOnly = TemplateLogic.readNullableBool(js);
-            else if ("proxy".equals(k) && js.peekNonWs() == '"') {
-                String px = GuestConfigLogic.normalizeProxySpec(js.readString());
-                if (px != null) n.proxy = px;
-            } else if ("customMirrors".equals(k) && js.peekNonWs() == '[') {
-                readCustomMirrors(js, n.customMirrors);
-            } else if ("extraCaches".equals(k) && js.peekNonWs() == '[') {
-                readExtraCaches(js, n.extraCaches);
-            } else if ("customSources".equals(k) && js.peekNonWs() == '[') {
-                readCustomSources(js, n.customSources);
-            } else if ("customTemplateSources".equals(k) && js.peekNonWs() == '[') {
-                readCustomTemplateSources(js, n.customTemplateSources);
-            } else if ("castAllowRemoteProxy".equals(k)) {
-                n.castAllowRemoteProxy = TemplateLogic.readNullableBool(js);
-            } else if ("castAllowLanHttp".equals(k)) {
-                n.castAllowLanHttp = TemplateLogic.readNullableBool(js);
-            } else if ("castAllowLanLauncher".equals(k)) {
-                n.castAllowLanLauncher = TemplateLogic.readNullableBool(js);
-            } else {
-                js.skipValue(0);
+                if (v != null) gs.values[f.index] = normalizeInt(f.normId, v);
+                break;
             }
-            if (!js.tryConsume(',')) { js.expect('}'); break; }
+            case TYPE_FLOAT: {
+                Float v = readNullableFloat(js);
+                if (v != null) gs.values[f.index] = normalizeFloat(f.normId, v);
+                break;
+            }
+            default:
+                js.skipValue(0);
+                break;
         }
     }
 
-    private static void readNetworkSensitive(JsonStream js, NetworkAndMirrorsSettings n) throws IOException {
+    private static void readNetworkAndMirrors(JsonStream js, GlobalSettings gs) throws IOException {
         js.expect('{');
         while (!js.tryConsume('}')) {
             String k = js.readString();
             js.expect(':');
-            if ("castAllowRemoteProxy".equals(k)) n.castAllowRemoteProxy = TemplateLogic.readNullableBool(js);
-            else if ("castAllowLanHttp".equals(k)) n.castAllowLanHttp = TemplateLogic.readNullableBool(js);
-            else if ("castAllowLanLauncher".equals(k)) n.castAllowLanLauncher = TemplateLogic.readNullableBool(js);
-            else js.skipValue(0);
+            if ("customMirrors".equals(k) && js.peekNonWs() == '[') {
+                readCustomMirrors(js, gs.customMirrors);
+            } else if ("extraCaches".equals(k) && js.peekNonWs() == '[') {
+                readExtraCaches(js, gs.extraCaches);
+            } else if ("customSources".equals(k) && js.peekNonWs() == '[') {
+                readCustomSources(js, gs.customSources);
+            } else if ("customTemplateSources".equals(k) && js.peekNonWs() == '[') {
+                readCustomTemplateSources(js, gs.customTemplateSources);
+            } else {
+                ScalarField f = SCALAR_BY_KEY.get(k);
+                if (f != null && (f.section == SEC_NETWORK || (f.flags & FLAG_LEGACY_IN_NETWORK) != 0)) {
+                    readScalarValue(js, gs, f, null);
+                } else {
+                    js.skipValue(0);
+                }
+            }
             if (!js.tryConsume(',')) { js.expect('}'); break; }
         }
     }
@@ -1232,30 +1422,6 @@ public final class ConfigBundleLogic {
                 js.skipValue(0);
             }
             if (!js.tryConsume(',')) { js.expect(']'); break; }
-        }
-    }
-
-    private static void readGpuAndSystem(JsonStream js, GpuAndSystemSettings g, List<String> blocked) throws IOException {
-        js.expect('{');
-        while (!js.tryConsume('}')) {
-            String k = js.readString();
-            js.expect(':');
-            if ("hostGpuMode".equals(k) && js.peekNonWs() == '"') g.hostGpuMode = GuestConfigLogic.normalizeHostGpuMode(js.readString());
-            else if ("zink".equals(k)) g.zink = TemplateLogic.readNullableBool(js);
-            else if ("compatGlycin".equals(k)) g.compatGlycin = TemplateLogic.readNullableBool(js);
-            else if ("compatSandbox".equals(k)) g.compatSandbox = TemplateLogic.readNullableBool(js);
-            else if ("experimentalVgbm".equals(k)) g.experimentalVgbm = TemplateLogic.readNullableBool(js);
-            else if ("allowDataControl".equals(k)) g.allowDataControl = TemplateLogic.readNullableBool(js);
-            else if ("lang".equals(k) && js.peekNonWs() == '"') g.lang = GuestConfigLogic.sanitizeLang(js.readString());
-            else if ("vkIcd".equals(k) && js.peekNonWs() == '"') {
-                String icd = GuestConfigLogic.normalizeVkIcdSpec(js.readString());
-                if (icd != null) g.vkIcd = icd;
-            } else if ("binds".equals(k) && js.peekNonWs() == '"') {
-                g.binds = sanitizeBindLines(js.readString(), "globalSettings.binds", blocked);
-            } else {
-                js.skipValue(0);
-            }
-            if (!js.tryConsume(',')) { js.expect('}'); break; }
         }
     }
 
@@ -1432,46 +1598,44 @@ public final class ConfigBundleLogic {
         blocked.addAll(bundle.blockedWarnings);
 
         if (bundle.isBackup()) {
-            NetworkAndMirrorsSettings net = bundle.globalSettings.networkAndMirrors;
-            if (net.proxy != null && !net.proxy.isEmpty()) {
-                netAndSources.add("[Global] proxy: " + net.proxy);
+            GlobalSettings gs = bundle.globalSettings;
+            String proxy = gs.getString("proxy");
+            if (proxy != null && !proxy.isEmpty()) {
+                netAndSources.add("[Global] proxy: " + proxy);
             }
-            for (MirrorLogic.MirrorSpec m : net.customMirrors) {
+            for (MirrorLogic.MirrorSpec m : gs.customMirrors) {
                 if (m == null) continue;
                 String url = !m.baseUrl.isEmpty() ? m.baseUrl : (!m.nix.isEmpty() ? m.nix : m.alpine);
                 netAndSources.add("[Global] mirror " + m.name + " (" + m.id + "): " + url);
             }
-            for (MirrorLogic.ExtraCacheSpec c : net.extraCaches) {
+            for (MirrorLogic.ExtraCacheSpec c : gs.extraCaches) {
                 if (c == null || MirrorLogic.isBuiltinExtraCacheId(c.id)) continue;
                 String keyPart = !c.publicKey.isEmpty() ? (" [" + c.publicKey + "]") : "";
                 netAndSources.add("[Global] cache " + c.displayName() + ": " + c.url + keyPart);
             }
-            for (NixStoreLogic.SourceSpec s : net.customSources) {
+            for (NixStoreLogic.SourceSpec s : gs.customSources) {
                 if (s == null || s.builtin) continue;
                 netAndSources.add("[Global] source " + s.name + " (" + s.id + "): " + s.flakeUrl);
             }
-            for (TemplateSourceLogic.TemplateSourceSpec ts : net.customTemplateSources) {
+            for (TemplateSourceLogic.TemplateSourceSpec ts : gs.customTemplateSources) {
                 if (ts == null || !ts.isValidCustom()) continue;
                 netAndSources.add("[Global] template source " + ts.name + " (" + ts.id + "): " + ts.url);
             }
-            if (Boolean.TRUE.equals(net.castAllowRemoteProxy)) {
-                netAndSources.add("[Global] Aquicast: castAllowRemoteProxy=true");
-            }
-            if (Boolean.TRUE.equals(net.castAllowLanHttp)) {
-                netAndSources.add("[Global] Aquicast: castAllowLanHttp=true");
-            }
-            if (Boolean.TRUE.equals(net.castAllowLanLauncher)) {
-                netAndSources.add("[Global] Aquicast: castAllowLanLauncher=true");
+            for (int i = SECTION_START[SEC_NETWORK_SENSITIVE]; i < SECTION_END[SEC_NETWORK_SENSITIVE]; i++) {
+                if (Boolean.TRUE.equals(gs.values[i])) {
+                    netAndSources.add("[Global] Aquicast: " + SCALAR_FIELDS[i].jsonKey + "=true");
+                }
             }
 
-            GpuAndSystemSettings gpu = bundle.globalSettings.gpuAndSystem;
-            if (gpu.binds != null && !gpu.binds.isEmpty()) {
-                for (GuestConfigLogic.BindEntry b : GuestConfigLogic.parseBindEntries(gpu.binds)) {
+            String binds = gs.getString("binds");
+            if (binds != null && !binds.isEmpty()) {
+                for (GuestConfigLogic.BindEntry b : GuestConfigLogic.parseBindEntries(binds)) {
                     bindsAndIcd.add("[Global] bind: " + b.host + ":" + b.guest);
                 }
             }
-            if (gpu.vkIcd != null && !gpu.vkIcd.isEmpty()) {
-                bindsAndIcd.add("[Global] vkIcd: " + gpu.vkIcd);
+            String vkIcd = gs.getString("vkIcd");
+            if (vkIcd != null && !vkIcd.isEmpty()) {
+                bindsAndIcd.add("[Global] vkIcd: " + vkIcd);
             }
         }
 

@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -151,93 +152,83 @@ public final class ConfigTransferHelper {
         b.exportedAtMs = System.currentTimeMillis();
         b.appVersion = resolveAppVersion(app);
 
-        /* 1. Display, Input & Audio */
-        ConfigBundleLogic.DisplayAndInputSettings d = b.globalSettings.displayAndInput;
-        d.appLang = PrefsStore.getAppLang(app);
-        d.theme = PrefsStore.getTheme(app);
-        d.statusBarMode = PrefsStore.getStatusBarMode(app);
-        d.cutoutMaxDp = PrefsStore.getCutoutMaxDp(app);
-        d.imeMode = PrefsStore.getImeMode(app);
-        d.backMode = PrefsStore.getBackMode(app);
-        d.hudEnabled = PrefsStore.isHudEnabled(app);
-        d.hudPosition = PrefsStore.getHudPosition(app);
-        d.extDisplayMode = PrefsStore.getExtDisplayMode(app);
-        d.extAutoProject = PrefsStore.isExtAutoProjectEnabled(app);
-        d.extResolution = PrefsStore.getExtResolution(app);
-        d.extOledDim = PrefsStore.isExtOledDimEnabled(app);
-        d.extModBarRight = PrefsStore.isExtModBarRight(app);
-        d.extDockPos = PrefsStore.getExtDockPos(app);
-        d.extHwKbdMode = PrefsStore.getExtHwKbdMode(app);
-        d.localHwKbdMode = PrefsStore.getLocalHwKbdMode(app);
-        d.localHwKbdImeWindow = PrefsStore.getLocalHwKbdImeWindowMode(app);
-        d.fileDialogMode = PrefsStore.getFileDialogMode(app);
-        d.castCodec = PrefsStore.getCastCodec(app);
-        d.castResCap = PrefsStore.getCastResCap(app);
-        d.touchMode = PrefsStore.isTrackpadMode(app)
-            ? PrefsStore.TOUCH_MODE_TRACKPAD : PrefsStore.TOUCH_MODE_DIRECT;
-        d.trackpadSensitivity = PrefsStore.getTrackpadSensitivity(app);
-        d.trackpadNaturalScroll = PrefsStore.isTrackpadNaturalScroll(app);
-        d.trackpadTapClick = PrefsStore.isTrackpadTapClick(app);
-        d.modRailEnabled = PrefsStore.isModRailEnabled(app);
-        d.modRailRight = PrefsStore.isModRailRight(app);
-        d.modRailY = PrefsStore.getModRailY(app);
-        d.threeFingerMmb = PrefsStore.isThreeFingerMmbEnabled(app);
-        d.keybindings = PrefsStore.getKeybindings(app).encode();
-        d.keyBridgeScope = PrefsStore.getKeyBridgeScope(app);
-        d.gamepadEnabled = PrefsStore.isGamepadEnabled(app);
-        d.gamepadRumbleEnabled = PrefsStore.isGamepadRumbleEnabled(app);
-        d.audioFocusPolicy = PrefsStore.getAudioFocusPolicy(app);
-        d.micEnabled = PrefsStore.isMicEnabled(app);
-        d.micPreset = PrefsStore.getMicPreset(app);
-        d.extTabletMode = PrefsStore.getExtTabletMode(app);
-        d.extTabletProportions = PrefsStore.isExtTabletForceProportions(app);
-        d.extTabletAreaScale = PrefsStore.getExtTabletAreaScale(app);
-        d.extTabletCursorStyle = PrefsStore.getExtTabletCursorStyle(app);
-        d.extTabletLeftHanded = PrefsStore.isExtTabletLeftHanded(app);
-        d.extTabletHideDock = PrefsStore.isExtTabletHideDockInPenOnly(app);
-        d.keepCpuAwake = PrefsStore.isKeepCpuAwakeEnabled(app);
+        /* 1. Global scalars (strictly excluding secrets and hardware circuit-breakers) */
+        exportGlobalScalars(app, b.globalSettings);
 
-        /* 2. Network, Mirrors & Sensitive Network Switches */
-        ConfigBundleLogic.NetworkAndMirrorsSettings n = b.globalSettings.networkAndMirrors;
-        n.mirror = PrefsStore.getMirror(app);
-        n.syncMirrors = PrefsStore.isSyncMirrorsEnabled(app);
-        n.githubMirrorMode = PrefsStore.getGithubMirrorMode(app);
-        n.githubCustomMirror = PrefsStore.getGithubCustomMirror(app);
-        n.userAgent = PrefsStore.getCustomUserAgent(app);
-        n.autoCheckUpdates = PrefsStore.isAutoCheckUpdatesEnabled(app);
-        n.updatesWifiOnly = PrefsStore.isUpdatesWifiOnly(app);
-        n.proxy = PrefsStore.getProxy(app);
-        n.customMirrors.addAll(PrefsStore.getCustomMirrors(app));
-        n.extraCaches.addAll(PrefsStore.getExtraCaches(app));
-        n.customSources.addAll(StorePrefs.getCustomSources(app));
-        n.customTemplateSources.addAll(TemplateStore.listCustomSources(app));
-        boolean allowProxy = PrefsStore.isCastAllowRemoteProxy(app);
-        boolean allowLanHttp = PrefsStore.isCastAllowLanHttp(app);
-        boolean allowLanLauncher = PrefsStore.isCastAllowLanLauncher(app);
-        if (allowProxy || allowLanHttp || allowLanLauncher) {
-            n.castAllowRemoteProxy = allowProxy;
-            n.castAllowLanHttp = allowLanHttp;
-            n.castAllowLanLauncher = allowLanLauncher;
-        }
+        /* 2. Structured network/source lists */
+        b.globalSettings.customMirrors.addAll(PrefsStore.getCustomMirrors(app));
+        b.globalSettings.extraCaches.addAll(PrefsStore.getExtraCaches(app));
+        b.globalSettings.customSources.addAll(StorePrefs.getCustomSources(app));
+        b.globalSettings.customTemplateSources.addAll(TemplateStore.listCustomSources(app));
 
-        /* 3. GPU & System (strictly excluding secrets and hardware circuit-breakers) */
-        ConfigBundleLogic.GpuAndSystemSettings g = b.globalSettings.gpuAndSystem;
-        g.hostGpuMode = PrefsStore.getHostGpuMode(app);
-        g.zink = PrefsStore.isZinkEnabled(app);
-        g.compatGlycin = PrefsStore.isCompatGlycin(app);
-        g.compatSandbox = PrefsStore.isCompatSandbox(app);
-        g.experimentalVgbm = PrefsStore.isExperimentalVgbmEnabled(app);
-        g.allowDataControl = PrefsStore.isAllowDataControl(app);
-        g.lang = PrefsStore.getLang(app);
-        g.vkIcd = PrefsStore.getVkIcd(app);
-        g.binds = PrefsStore.getBindsRaw(app);
-
-        /* 4. Instances */
+        /* 3. Instances */
         for (Instance inst : InstanceStore.list(app)) {
             if (inst == null) continue;
             b.instances.add(snapshotInstance(app, inst, true));
         }
         return b;
+    }
+
+    private static void exportGlobalScalars(Context app, ConfigBundleLogic.GlobalSettings gs) {
+        SharedPreferences sp = PrefsStore.prefs(app);
+        for (ConfigBundleLogic.ScalarField f : ConfigBundleLogic.SCALAR_FIELDS) {
+            switch (f.exportHook) {
+                case ConfigBundleLogic.EXP_PLAIN:
+                    gs.setAt(f.index, readPlainExportScalar(sp, f));
+                    break;
+                case ConfigBundleLogic.EXP_FILE_DIALOG:
+                    gs.setAt(f.index, PrefsStore.getFileDialogMode(app));
+                    break;
+                case ConfigBundleLogic.EXP_KEYBINDINGS:
+                    gs.setAt(f.index, PrefsStore.getKeybindings(app).encode());
+                    break;
+                case ConfigBundleLogic.EXP_MIRROR:
+                    gs.setAt(f.index, PrefsStore.getMirror(app));
+                    break;
+                case ConfigBundleLogic.EXP_GH_MIRROR_MODE:
+                    gs.setAt(f.index, PrefsStore.getGithubMirrorMode(app));
+                    break;
+                case ConfigBundleLogic.EXP_CAST_ALLOW_GROUP: {
+                    boolean allowProxy = PrefsStore.isCastAllowRemoteProxy(app);
+                    boolean allowLanHttp = PrefsStore.isCastAllowLanHttp(app);
+                    boolean allowLanLauncher = PrefsStore.isCastAllowLanLauncher(app);
+                    if (allowProxy || allowLanHttp || allowLanLauncher) {
+                        gs.setScalar("castAllowRemoteProxy", allowProxy);
+                        gs.setScalar("castAllowLanHttp", allowLanHttp);
+                        gs.setScalar("castAllowLanLauncher", allowLanLauncher);
+                    }
+                    break;
+                }
+                case ConfigBundleLogic.EXP_CAST_ALLOW_MEMBER:
+                    break;
+                case ConfigBundleLogic.EXP_BINDS:
+                    gs.setAt(f.index, PrefsStore.getBindsRaw(app));
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+
+    private static Object readPlainExportScalar(SharedPreferences sp, ConfigBundleLogic.ScalarField f) {
+        switch (f.type) {
+            case ConfigBundleLogic.TYPE_STRING: {
+                String def = (String) f.defaultVal;
+                String raw = sp.getString(f.prefKey, def);
+                if (raw == null) raw = def;
+                return (f.flags & ConfigBundleLogic.FLAG_TRIM_EXPORT) != 0
+                    ? raw.trim()
+                    : ConfigBundleLogic.normalizeString(f.normId, raw, null);
+            }
+            case ConfigBundleLogic.TYPE_BOOL:
+                return sp.getBoolean(f.prefKey, (Boolean) f.defaultVal);
+            case ConfigBundleLogic.TYPE_INT:
+                return ConfigBundleLogic.normalizeInt(f.normId, sp.getInt(f.prefKey, (Integer) f.defaultVal));
+            case ConfigBundleLogic.TYPE_FLOAT:
+                return ConfigBundleLogic.normalizeFloat(f.normId, sp.getFloat(f.prefKey, (Float) f.defaultVal));
+            default:
+                return null;
+        }
     }
 
     private static ConfigBundleLogic.ConfigBundle buildInstanceShareBundle(Context app, Instance inst) {
@@ -662,8 +653,8 @@ public final class ConfigTransferHelper {
                     if (instSelected[i]) chosenInstances.add(bundle.instances.get(i));
                 }
                 boolean anyGlobal = opts.applyDisplayAndInput || opts.applyNetworkAndMirrors || opts.applyGpuAndSystem
-                    || (opts.allowNetworkAndSources && bundle.globalSettings.networkAndMirrors.hasSensitiveFields())
-                    || (opts.allowHostBindsAndIcd && bundle.globalSettings.gpuAndSystem.hasSensitiveFields());
+                    || (opts.allowNetworkAndSources && bundle.globalSettings.hasNetworkSensitive())
+                    || (opts.allowHostBindsAndIcd && bundle.globalSettings.hasGpuSensitive());
                 if (!anyGlobal && chosenInstances.isEmpty()) {
                     Toast.makeText(act, I18n.t(S.setsec_backup_nothing_selected), Toast.LENGTH_SHORT).show();
                     return;
@@ -965,123 +956,63 @@ public final class ConfigTransferHelper {
     private static int applyGlobalSettings(Context app, ConfigBundleLogic.GlobalSettings gs,
                                            ConfigBundleLogic.ImportOptions opts) {
         if (gs == null || opts == null) return 0;
+        boolean doDisplay = opts.applyDisplayAndInput && gs.hasDisplayAndInput();
+        boolean doNetSens = opts.allowNetworkAndSources && gs.hasNetworkSensitive();
+        boolean doNetSafe = opts.applyNetworkAndMirrors && gs.hasNetworkAndMirrors();
+        boolean doGpuSafe = opts.applyGpuAndSystem && gs.hasGpuAndSystem();
+        boolean doGpuSens = opts.allowHostBindsAndIcd && gs.hasGpuSensitive();
+        if (!doDisplay && !doNetSens && !doNetSafe && !doGpuSafe && !doGpuSens) return 0;
+
+        /* Batch plain scalar writes into one Editor and flush before invoking side-effect hooks. */
+        SharedPreferences.Editor ed = PrefsStore.prefs(app).edit();
+        boolean edDirty = false;
+        if (doDisplay) edDirty |= stagePlainScalars(ed, gs, ConfigBundleLogic.SEC_DISPLAY, false);
+        if (doNetSens) {
+            edDirty |= stagePlainScalars(ed, gs, ConfigBundleLogic.SEC_NETWORK, true);
+            edDirty |= stagePlainScalars(ed, gs, ConfigBundleLogic.SEC_NETWORK_SENSITIVE, true);
+        }
+        if (doNetSafe) edDirty |= stagePlainScalars(ed, gs, ConfigBundleLogic.SEC_NETWORK, false);
+        if (doGpuSafe) edDirty |= stagePlainScalars(ed, gs, ConfigBundleLogic.SEC_GPU, false);
+        if (doGpuSens) edDirty |= stagePlainScalars(ed, gs, ConfigBundleLogic.SEC_GPU, true);
+        if (edDirty) ed.apply();
+
         int appliedCats = 0;
         boolean needSyncAll = false;
 
-        if (opts.applyDisplayAndInput && gs.hasDisplayAndInput()) {
-            ConfigBundleLogic.DisplayAndInputSettings d = gs.displayAndInput;
-            if (d.appLang != null) I18nAndroid.setAppLang(app, d.appLang);
-            if (d.theme != null) {
-                PrefsStore.setTheme(app, d.theme);
-                PortalBridge.notifyThemeChanged(app, null);
-            }
-            if (d.statusBarMode != null) PrefsStore.setStatusBarMode(app, d.statusBarMode);
-            if (d.cutoutMaxDp != null) PrefsStore.setCutoutMaxDp(app, d.cutoutMaxDp);
-            if (d.imeMode != null) PrefsStore.setImeMode(app, d.imeMode);
-            if (d.backMode != null) PrefsStore.setBackMode(app, d.backMode);
-            if (d.hudEnabled != null) PrefsStore.setHudEnabled(app, d.hudEnabled);
-            if (d.hudPosition != null) PrefsStore.setHudPosition(app, d.hudPosition);
-            if (d.extDisplayMode != null) PrefsStore.setExtDisplayMode(app, d.extDisplayMode);
-            if (d.extAutoProject != null) PrefsStore.setExtAutoProjectEnabled(app, d.extAutoProject);
-            if (d.extResolution != null) PrefsStore.setExtResolution(app, d.extResolution);
-            if (d.extOledDim != null) PrefsStore.setExtOledDimEnabled(app, d.extOledDim);
-            if (d.extModBarRight != null) PrefsStore.setExtModBarRight(app, d.extModBarRight);
-            if (d.extDockPos != null) PrefsStore.setExtDockPos(app, d.extDockPos);
-            if (d.extHwKbdMode != null) PrefsStore.setExtHwKbdMode(app, d.extHwKbdMode);
-            if (d.localHwKbdMode != null) PrefsStore.setLocalHwKbdMode(app, d.localHwKbdMode);
-            if (d.localHwKbdImeWindow != null) PrefsStore.setLocalHwKbdImeWindowMode(app, d.localHwKbdImeWindow);
-            if (d.fileDialogMode != null) PrefsStore.setFileDialogMode(app, d.fileDialogMode);
-            if (d.castCodec != null) PrefsStore.setCastCodec(app, d.castCodec);
-            if (d.castResCap != null) PrefsStore.setCastResCap(app, d.castResCap);
-            if (d.touchMode != null) PrefsStore.setTouchMode(app, d.touchMode);
-            if (d.trackpadSensitivity != null) PrefsStore.setTrackpadSensitivity(app, d.trackpadSensitivity);
-            if (d.trackpadNaturalScroll != null) PrefsStore.setTrackpadNaturalScroll(app, d.trackpadNaturalScroll);
-            if (d.trackpadTapClick != null) PrefsStore.setTrackpadTapClick(app, d.trackpadTapClick);
-            if (d.modRailEnabled != null) PrefsStore.setModRailEnabled(app, d.modRailEnabled);
-            if (d.modRailRight != null) PrefsStore.setModRailRight(app, d.modRailRight);
-            if (d.modRailY != null) PrefsStore.setModRailY(app, d.modRailY);
-            if (d.threeFingerMmb != null) PrefsStore.setThreeFingerMmbEnabled(app, d.threeFingerMmb);
-            if (d.keybindings != null) PrefsStore.setKeybindings(app, KeybindingLogic.Config.decode(d.keybindings));
-            if (d.keyBridgeScope != null) PrefsStore.setKeyBridgeScope(app, d.keyBridgeScope);
-            if (d.gamepadEnabled != null) PrefsStore.setGamepadEnabled(app, d.gamepadEnabled);
-            if (d.gamepadRumbleEnabled != null) PrefsStore.setGamepadRumbleEnabled(app, d.gamepadRumbleEnabled);
-            if (d.audioFocusPolicy != null) PrefsStore.setAudioFocusPolicy(app, d.audioFocusPolicy);
-            if (d.micEnabled != null) PrefsStore.setMicEnabled(app, d.micEnabled);
-            if (d.micPreset != null) PrefsStore.setMicPreset(app, d.micPreset);
-            if (d.extTabletMode != null) PrefsStore.setExtTabletMode(app, d.extTabletMode);
-            if (d.extTabletProportions != null) PrefsStore.setExtTabletForceProportions(app, d.extTabletProportions);
-            if (d.extTabletAreaScale != null) PrefsStore.setExtTabletAreaScale(app, d.extTabletAreaScale);
-            if (d.extTabletCursorStyle != null) PrefsStore.setExtTabletCursorStyle(app, d.extTabletCursorStyle);
-            if (d.extTabletLeftHanded != null) PrefsStore.setExtTabletLeftHanded(app, d.extTabletLeftHanded);
-            if (d.extTabletHideDock != null) PrefsStore.setExtTabletHideDockInPenOnly(app, d.extTabletHideDock);
-            if (d.keepCpuAwake != null) PrefsStore.setKeepCpuAwakeEnabled(app, d.keepCpuAwake);
+        /* 1. Display & Input */
+        if (doDisplay) {
+            runSpecialImportHooks(app, gs, ConfigBundleLogic.SEC_DISPLAY, false);
             appliedCats++;
         }
 
-        ConfigBundleLogic.NetworkAndMirrorsSettings n = gs.networkAndMirrors;
+        /* 2. Network & Mirrors — Sensitive FIRST (customMirrors must merge before safe mirror check) */
         boolean netTouched = false;
-        if (opts.allowNetworkAndSources && n.hasSensitiveFields()) {
-            if (n.proxy != null && !n.proxy.isEmpty()) {
-                PrefsStore.setProxy(app, n.proxy);
-                needSyncAll = true;
-            }
-            if (!n.customMirrors.isEmpty()) {
-                mergeCustomMirrors(app, n.customMirrors);
-                needSyncAll = true;
-            }
-            mergeExtraCaches(app, n.extraCaches, false, true);
-            if (!n.customSources.isEmpty()) {
-                mergeCustomSources(app, n.customSources);
-            }
-            if (!n.customTemplateSources.isEmpty()) {
-                TemplateStore.mergeCustomSources(app, n.customTemplateSources);
-            }
-            if (n.castAllowRemoteProxy != null) PrefsStore.setCastAllowRemoteProxy(app, n.castAllowRemoteProxy);
-            if (n.castAllowLanHttp != null) PrefsStore.setCastAllowLanHttp(app, n.castAllowLanHttp);
-            if (n.castAllowLanLauncher != null) PrefsStore.setCastAllowLanLauncher(app, n.castAllowLanLauncher);
+        if (doNetSens) {
+            if (!gs.customMirrors.isEmpty()) mergeCustomMirrors(app, gs.customMirrors);
+            mergeExtraCaches(app, gs.extraCaches, false, true);
+            if (!gs.customSources.isEmpty()) mergeCustomSources(app, gs.customSources);
+            if (!gs.customTemplateSources.isEmpty()) TemplateStore.mergeCustomSources(app, gs.customTemplateSources);
             needSyncAll = true;
             netTouched = true;
         }
-        if (opts.applyNetworkAndMirrors && n.hasSafeFields()) {
-            if (n.syncMirrors != null) PrefsStore.setSyncMirrorsEnabled(app, n.syncMirrors);
-            if (n.githubMirrorMode != null || n.githubCustomMirror != null) {
-                String mode = n.githubMirrorMode != null ? n.githubMirrorMode : PrefsStore.getGithubMirrorMode(app);
-                String custom = n.githubCustomMirror != null ? n.githubCustomMirror : PrefsStore.getGithubCustomMirror(app);
-                PrefsStore.setGithubMirrorConfig(app, mode, custom);
-            }
-            if (n.userAgent != null) PrefsStore.setCustomUserAgent(app, n.userAgent);
-            if (n.autoCheckUpdates != null) PrefsStore.setAutoCheckUpdatesEnabled(app, n.autoCheckUpdates);
-            if (n.updatesWifiOnly != null) PrefsStore.setUpdatesWifiOnly(app, n.updatesWifiOnly);
-            mergeExtraCaches(app, n.extraCaches, true, false);
-            if (n.mirror != null && !n.mirror.isEmpty()) {
-                if (MirrorLogic.isBuiltinId(n.mirror) || hasCustomMirrorId(app, n.mirror)) {
-                    PrefsStore.setMirror(app, n.mirror);
-                }
-            }
+        /* 3. Network & Mirrors — Safe SECOND */
+        if (doNetSafe) {
+            mergeExtraCaches(app, gs.extraCaches, true, false);
+            runSpecialImportHooks(app, gs, ConfigBundleLogic.SEC_NETWORK, false);
             needSyncAll = true;
             netTouched = true;
         }
         if (netTouched) appliedCats++;
 
-        ConfigBundleLogic.GpuAndSystemSettings g = gs.gpuAndSystem;
+        /* 4. GPU & System — Safe */
         boolean gpuTouched = false;
-        if (opts.applyGpuAndSystem && g.hasSafeFields()) {
-            if (g.hostGpuMode != null) PrefsStore.setHostGpuMode(app, g.hostGpuMode);
-            if (g.zink != null) PrefsStore.setZinkEnabled(app, g.zink);
-            if (g.compatGlycin != null) PrefsStore.setCompatGlycin(app, g.compatGlycin);
-            if (g.compatSandbox != null) PrefsStore.setCompatSandbox(app, g.compatSandbox);
-            if (g.experimentalVgbm != null) PrefsStore.setExperimentalVgbmEnabled(app, g.experimentalVgbm);
-            if (g.allowDataControl != null) {
-                PrefsStore.setAllowDataControl(app, g.allowDataControl);
-                WaylandServer.setAllowDataControl(g.allowDataControl);
-            }
-            if (g.lang != null) PrefsStore.setLang(app, g.lang);
+        if (doGpuSafe) {
+            runSpecialImportHooks(app, gs, ConfigBundleLogic.SEC_GPU, false);
             needSyncAll = true;
             gpuTouched = true;
         }
-        if (opts.allowHostBindsAndIcd && g.hasSensitiveFields()) {
-            if (g.vkIcd != null && !g.vkIcd.isEmpty()) PrefsStore.setVkIcd(app, g.vkIcd);
-            if (g.binds != null && !g.binds.isEmpty()) PrefsStore.setBindsRaw(app, g.binds);
+        /* 5. GPU & System — Sensitive */
+        if (doGpuSens) {
             needSyncAll = true;
             gpuTouched = true;
         }
@@ -1089,6 +1020,116 @@ public final class ConfigTransferHelper {
 
         if (needSyncAll) FlakeAssetSync.syncAllInstalledAsync(app);
         return appliedCats;
+    }
+
+    private static boolean stagePlainScalars(SharedPreferences.Editor ed,
+                                             ConfigBundleLogic.GlobalSettings gs,
+                                             int section, boolean sensitive) {
+        boolean dirty = false;
+        int start = ConfigBundleLogic.SECTION_START[section];
+        int end = ConfigBundleLogic.SECTION_END[section];
+        for (int i = start; i < end; i++) {
+            ConfigBundleLogic.ScalarField f = ConfigBundleLogic.SCALAR_FIELDS[i];
+            if (f.importHook != ConfigBundleLogic.IMP_PLAIN) continue;
+            if (((f.flags & ConfigBundleLogic.FLAG_SENSITIVE) != 0) != sensitive) continue;
+            Object val = gs.getAt(i);
+            if (val == null) continue;
+            if (applyPlainScalar(ed, f, val)) dirty = true;
+        }
+        return dirty;
+    }
+
+    private static boolean applyPlainScalar(SharedPreferences.Editor ed,
+                                            ConfigBundleLogic.ScalarField f, Object val) {
+        switch (f.type) {
+            case ConfigBundleLogic.TYPE_STRING: {
+                String s = (String) val;
+                if ((f.flags & ConfigBundleLogic.FLAG_SENSITIVE) != 0) {
+                    if (s.isEmpty()) return false;
+                    ed.putString(f.prefKey, (f.flags & ConfigBundleLogic.FLAG_TRIM_EXPORT) != 0 ? s.trim() : s);
+                    return true;
+                }
+                ed.putString(f.prefKey, ConfigBundleLogic.normalizeString(f.normId, s, null));
+                return true;
+            }
+            case ConfigBundleLogic.TYPE_BOOL:
+                ed.putBoolean(f.prefKey, (Boolean) val);
+                return true;
+            case ConfigBundleLogic.TYPE_INT:
+                ed.putInt(f.prefKey, ConfigBundleLogic.normalizeInt(f.normId, (Integer) val));
+                return true;
+            case ConfigBundleLogic.TYPE_FLOAT:
+                ed.putFloat(f.prefKey, ConfigBundleLogic.normalizeFloat(f.normId, (Float) val));
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static void runSpecialImportHooks(Context app, ConfigBundleLogic.GlobalSettings gs,
+                                              int section, boolean sensitive) {
+        boolean ghMirrorDone = false;
+        int start = ConfigBundleLogic.SECTION_START[section];
+        int end = ConfigBundleLogic.SECTION_END[section];
+        for (int i = start; i < end; i++) {
+            ConfigBundleLogic.ScalarField f = ConfigBundleLogic.SCALAR_FIELDS[i];
+            if (f.importHook == ConfigBundleLogic.IMP_PLAIN) continue;
+            if (((f.flags & ConfigBundleLogic.FLAG_SENSITIVE) != 0) != sensitive) continue;
+            Object val = gs.getAt(i);
+            if (val == null) continue;
+            switch (f.importHook) {
+                case ConfigBundleLogic.IMP_APP_LANG:
+                    I18nAndroid.setAppLang(app, (String) val);
+                    break;
+                case ConfigBundleLogic.IMP_THEME:
+                    PrefsStore.setTheme(app, (String) val);
+                    PortalBridge.notifyThemeChanged(app, null);
+                    break;
+                case ConfigBundleLogic.IMP_FILE_DIALOG:
+                    PrefsStore.setFileDialogMode(app, (String) val);
+                    break;
+                case ConfigBundleLogic.IMP_KEYBINDINGS:
+                    PrefsStore.setKeybindings(app, KeybindingLogic.Config.decode((String) val));
+                    break;
+                case ConfigBundleLogic.IMP_AUDIO_FOCUS:
+                    PrefsStore.setAudioFocusPolicy(app, (String) val);
+                    break;
+                case ConfigBundleLogic.IMP_MIC_ENABLED:
+                    PrefsStore.setMicEnabled(app, (Boolean) val);
+                    break;
+                case ConfigBundleLogic.IMP_MIC_PRESET:
+                    PrefsStore.setMicPreset(app, (String) val);
+                    break;
+                case ConfigBundleLogic.IMP_KEEP_CPU_AWAKE:
+                    PrefsStore.setKeepCpuAwakeEnabled(app, (Boolean) val);
+                    break;
+                case ConfigBundleLogic.IMP_MIRROR: {
+                    String mid = (String) val;
+                    if (!mid.isEmpty() && (MirrorLogic.isBuiltinId(mid) || hasCustomMirrorId(app, mid))) {
+                        PrefsStore.setMirror(app, mid);
+                    }
+                    break;
+                }
+                case ConfigBundleLogic.IMP_GH_MIRROR_PAIR:
+                    if (!ghMirrorDone) {
+                        ghMirrorDone = true;
+                        String gmMode = gs.getString("githubMirrorMode");
+                        String gmCustom = gs.getString("githubCustomMirror");
+                        String mode = gmMode != null ? gmMode : PrefsStore.getGithubMirrorMode(app);
+                        String custom = gmCustom != null ? gmCustom : PrefsStore.getGithubCustomMirror(app);
+                        PrefsStore.setGithubMirrorConfig(app, mode, custom);
+                    }
+                    break;
+                case ConfigBundleLogic.IMP_ALLOW_DATA_CONTROL: {
+                    boolean allow = (Boolean) val;
+                    PrefsStore.setAllowDataControl(app, allow);
+                    WaylandServer.setAllowDataControl(allow);
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
     }
 
     private static boolean hasCustomMirrorId(Context app, String id) {
