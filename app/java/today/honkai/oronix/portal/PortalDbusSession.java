@@ -34,6 +34,7 @@ import today.honkai.oronix.S;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.GuestPathResolver;
+import today.honkai.oronix.core.GuestScriptAssets;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.platform.ReliabilityMonitor;
@@ -62,72 +63,6 @@ final class PortalDbusSession {
         InstanceProvisioner.RUNTIME_STATE + "/bin/dbus-daemon",
         "/nix/var/nix/profiles/default/bin/dbus-daemon"
     };
-
-    private static final String XDG_OPEN_SCRIPT =
-        "#!/bin/sh\n"
-        + "u=\"${1:-}\"\n"
-        + "if [ -n \"${_ORONIX_XDG_OPEN_ACTIVE:-}\" ]; then\n"
-        + "  echo \"xdg-open: unsupported or unavailable: $u\" >&2\n"
-        + "  exit 3\n"
-        + "fi\n"
-        + "if [ -n \"${DBUS_SESSION_BUS_ADDRESS:-}\" ]; then\n"
-        + "  case \"$u\" in\n"
-        + "    http://*|https://*|mailto:*|tel:*)\n"
-        + "      if command -v gdbus >/dev/null 2>&1; then\n"
-        + "        exec gdbus call --session --dest org.freedesktop.portal.Desktop \\\n"
-        + "          --object-path /org/freedesktop/portal/desktop \\\n"
-        + "          --method org.freedesktop.portal.OpenURI.OpenURI \"\" \"$u\" \"{}\" >/dev/null\n"
-        + "      elif command -v dbus-send >/dev/null 2>&1; then\n"
-        + "        exec dbus-send --session --print-reply --dest=org.freedesktop.portal.Desktop \\\n"
-        + "          /org/freedesktop/portal/desktop org.freedesktop.portal.OpenURI.OpenURI \\\n"
-        + "          string:\"\" \"string:$u\" dict:string:variant: >/dev/null\n"
-        + "      fi ;;\n"
-        + "    file://*)\n"
-        + "      if command -v gdbus >/dev/null 2>&1; then\n"
-        + "        gdbus call --session --dest org.freedesktop.portal.Desktop \\\n"
-        + "          --object-path /org/freedesktop/portal/desktop \\\n"
-        + "          --method org.freedesktop.portal.OpenURI.OpenURI \"\" \"$u\" \"{}\" >/dev/null 2>&1 && exit 0\n"
-        + "      elif command -v dbus-send >/dev/null 2>&1; then\n"
-        + "        dbus-send --session --print-reply --dest=org.freedesktop.portal.Desktop \\\n"
-        + "          /org/freedesktop/portal/desktop org.freedesktop.portal.OpenURI.OpenURI \\\n"
-        + "          string:\"\" \"string:$u\" dict:string:variant: >/dev/null 2>&1 && exit 0\n"
-        + "      fi ;;\n"
-        + "    *)\n"
-        + "      if [ -n \"$u\" ] && { [ -e \"$u\" ] || [ -L \"$u\" ]; }; then\n"
-        + "        case \"$u\" in\n"
-        + "          /*) _p=\"$u\" ;;\n"
-        + "          *) _p=\"$(pwd)/$u\" ;;\n"
-        + "        esac\n"
-        + "        _enc=\"$({ printf '%s' \"$_p\" | od -An -v -tx1 | tr -s ' \\n\\t' '%'; echo; } | sed 's/^%//; s/%$//; s/^/%/; s/%2[fF]/\\//g')\"\n"
-        + "        if [ -n \"$_enc\" ]; then\n"
-        + "          _fu=\"file://$_enc\"\n"
-        + "          if command -v gdbus >/dev/null 2>&1; then\n"
-        + "            gdbus call --session --dest org.freedesktop.portal.Desktop \\\n"
-        + "              --object-path /org/freedesktop/portal/desktop \\\n"
-        + "              --method org.freedesktop.portal.OpenURI.OpenURI \"\" \"$_fu\" \"{}\" >/dev/null 2>&1 && exit 0\n"
-        + "          elif command -v dbus-send >/dev/null 2>&1; then\n"
-        + "            dbus-send --session --print-reply --dest=org.freedesktop.portal.Desktop \\\n"
-        + "              /org/freedesktop/portal/desktop org.freedesktop.portal.OpenURI.OpenURI \\\n"
-        + "              string:\"\" \"string:$_fu\" dict:string:variant: >/dev/null 2>&1 && exit 0\n"
-        + "          fi\n"
-        + "        fi\n"
-        + "      fi ;;\n"
-        + "  esac\n"
-        + "fi\n"
-        + "export _ORONIX_XDG_OPEN_ACTIVE=1\n"
-        + "case \"${BROWSER:-}\" in /run/user/0/bin/xdg-open) unset BROWSER ;; esac\n"
-        + "_np=\"\"; _op=\"${PATH:-}\"\n"
-        + "while [ -n \"$_op\" ]; do\n"
-        + "  _seg=\"${_op%%:*}\"\n"
-        + "  if [ \"$_seg\" = \"$_op\" ]; then _op=\"\"; else _op=\"${_op#*:}\"; fi\n"
-        + "  if [ -n \"$_seg\" ] && [ \"$_seg\" != \"/run/user/0/bin\" ]; then _np=\"${_np:+$_np:}$_seg\"; fi\n"
-        + "done\n"
-        + "[ -n \"$_np\" ] && export PATH=\"$_np\"\n"
-        + "for _xo in /usr/bin/xdg-open /root/.nix-profile/bin/xdg-open " + InstanceProvisioner.RUNTIME_STATE + "/bin/xdg-open; do\n"
-        + "  if [ -x \"$_xo\" ]; then exec \"$_xo\" \"$@\"; fi\n"
-        + "done\n"
-        + "echo \"xdg-open: unsupported or unavailable: $u\" >&2\n"
-        + "exit 3\n";
 
     interface Listener {
         void onMethodCall(DbusCodec.Message m);
@@ -572,8 +507,9 @@ final class PortalDbusSession {
         try {
             File dir = xdgOpenFile.getParentFile();
             if (dir != null) dir.mkdirs();
+            byte[] scriptBytes = GuestScriptAssets.load("tpl/xdg-open.sh").getBytes(StandardCharsets.UTF_8);
             try (FileOutputStream fos = new FileOutputStream(xdgOpenFile)) {
-                fos.write(XDG_OPEN_SCRIPT.getBytes(StandardCharsets.UTF_8));
+                fos.write(scriptBytes);
             }
             Os.chmod(xdgOpenFile.getPath(), 0755);
         } catch (Throwable t) {

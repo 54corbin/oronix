@@ -799,22 +799,21 @@ public final class MirrorLogicTest {
             String gfsText = new String(Files.readAllBytes(guestFsSync.toPath()), StandardCharsets.UTF_8);
             check(gfsText.contains("MirrorLogic.buildDefaultFontsConf(InstanceProvisioner.RUNTIME_STATE)"),
                 "GuestFsSync.DEFAULT_FONTS_CONF_XML delegates to MirrorLogic.buildDefaultFontsConf");
-            check(gfsText.indexOf("$HOME/.local/state/oronix/fonts.conf") >= 0
-                && gfsText.indexOf("$HOME/.local/state/oronix/fonts.conf") < gfsText.indexOf("InstanceProvisioner.STATE_FONTS_CONF"),
-                "GuestFsSync.NIX_PROFILE_SH checks $HOME/.local/state/oronix/fonts.conf before /root");
-            int nixProfStart = gfsText.indexOf("private static final String NIX_PROFILE_SH =");
-            int nixProfEnd = gfsText.indexOf("private static final String[] GLIBC_PROBE_BINS", nixProfStart);
-            check(nixProfStart >= 0 && nixProfEnd > nixProfStart, "GuestFsSync defines NIX_PROFILE_SH");
-            String nixProfBlock = gfsText.substring(nixProfStart, nixProfEnd);
-            check(nixProfBlock.contains("export APPIMAGE_EXTRACT_AND_RUN=\\\"${APPIMAGE_EXTRACT_AND_RUN:-1}\\\"\\n"),
-                "GuestFsSync.NIX_PROFILE_SH exports APPIMAGE_EXTRACT_AND_RUN with override preservation");
-            check(nixProfBlock.contains("ORONIX_CONFIG_DIR")
-                && nixProfBlock.contains("/profile.d/*.sh")
-                && nixProfBlock.contains("GSETTINGS_BACKEND")
-                && nixProfBlock.contains("GTK_A11Y")
-                && nixProfBlock.contains("GuestConfigLogic.INSTANCE_ENV_PATH")
-                && nixProfBlock.contains("GuestConfigLogic.USER_PROFILE_REL_PATH"),
-                "GuestFsSync.NIX_PROFILE_SH sources managed config profile.d and keeps Stage-0 fallbacks");
+            check(gfsText.contains("GuestScriptAssets.load(\"tpl/zz-oronix-nix.sh\")"),
+                "GuestFsSync delegates zz-oronix-nix.sh to GuestScriptAssets");
+            String nixProf = GuestScriptAssets.load("tpl/zz-oronix-nix.sh");
+            check(nixProf.indexOf("$HOME/.local/state/oronix/fonts.conf") >= 0
+                && nixProf.indexOf("$HOME/.local/state/oronix/fonts.conf") < nixProf.indexOf("/root/.local/state/oronix/fonts.conf"),
+                "tpl/zz-oronix-nix.sh checks $HOME/.local/state/oronix/fonts.conf before /root");
+            check(nixProf.contains("export APPIMAGE_EXTRACT_AND_RUN=\"${APPIMAGE_EXTRACT_AND_RUN:-1}\"\n"),
+                "tpl/zz-oronix-nix.sh exports APPIMAGE_EXTRACT_AND_RUN with override preservation");
+            check(nixProf.contains("ORONIX_CONFIG_DIR")
+                && nixProf.contains("/profile.d/*.sh")
+                && nixProf.contains("GSETTINGS_BACKEND")
+                && nixProf.contains("GTK_A11Y")
+                && nixProf.contains(GuestConfigLogic.INSTANCE_ENV_PATH)
+                && nixProf.contains(GuestConfigLogic.USER_PROFILE_REL_PATH),
+                "tpl/zz-oronix-nix.sh sources managed config profile.d and keeps Stage-0 fallbacks");
             check(gfsText.contains("syncInstanceEnv(inst.extraEnv, rootfs)")
                 && gfsText.contains("{ \"config\", \"config\" }")
                 && gfsText.contains("InstanceProvisioner.CONFIG_STATE + \"/xdg/menus/applications.menu\""),

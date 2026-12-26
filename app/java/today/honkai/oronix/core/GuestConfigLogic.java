@@ -369,20 +369,7 @@ public final class GuestConfigLogic {
      * Vulkan ICD entry.
      */
     public static String buildHwVkIcdCheckSnippet() {
-        return "_oronix_vk=\"${VK_DRIVER_FILES:-${VK_ICD_FILENAMES:-}}\"\n"
-            + "_oronix_hw_vk=0\n"
-            + "_oronix_vk_rem=\"$_oronix_vk\"\n"
-            + "while [ -n \"$_oronix_vk_rem\" ]; do\n"
-            + "  case \"$_oronix_vk_rem\" in\n"
-            + "    *:*) _oronix_vk_seg=\"${_oronix_vk_rem%%:*}\"; _oronix_vk_rem=\"${_oronix_vk_rem#*:}\" ;;\n"
-            + "    *) _oronix_vk_seg=\"$_oronix_vk_rem\"; _oronix_vk_rem=\"\" ;;\n"
-            + "  esac\n"
-            + "  case \"$_oronix_vk_seg\" in\n"
-            + "    \"\"|*/[Ll][Vv][Pp]_*|[Ll][Vv][Pp]_*|*/[Ll][Vv][Pp].*|[Ll][Vv][Pp].*|*/[Ss][Ww][Rr][Aa][Ss][Tt]*|[Ss][Ww][Rr][Aa][Ss][Tt]*) ;;\n"
-            + "    *) _oronix_hw_vk=1; break ;;\n"
-            + "  esac\n"
-            + "done\n"
-            + "unset _oronix_vk _oronix_vk_rem _oronix_vk_seg\n";
+        return GuestScriptAssets.load("tpl/oronix-hw-vk-check.sh");
     }
 
     /** Closed safe GPU quirk environment variable key allowlist (mirrors {@code GpuCatalogLogic}). */
@@ -517,74 +504,12 @@ public final class GuestConfigLogic {
         /* Layer 1 defense: strip libvgbm.so if inherited from a parent Electron/VS Code process into
          * an integrated login shell (never add libvgbm.so globally here), tokenizing on both ':' and
          * space while preserving glob state, IFS, and all other entries. */
-        sb.append("case \":${LD_PRELOAD:-}:\" in\n")
-            .append("  *:").append(VGBM_SHIM_GUEST).append(":*|*\" ").append(VGBM_SHIM_GUEST)
-            .append(":\"*|*\":").append(VGBM_SHIM_GUEST).append(" \"*|*\" ").append(VGBM_SHIM_GUEST).append(" \"*)\n")
-            .append("    case \"$-\" in *f*) _oronix_noglob=1 ;; *) _oronix_noglob=0; set -f ;; esac\n")
-            .append("    if [ \"${IFS+x}\" = x ]; then _oronix_has_ifs=1; _oronix_ifs=\"$IFS\"; else _oronix_has_ifs=0; fi\n")
-            .append("    _oronix_lp=\"\"\n")
-            .append("    IFS=': '\n")
-            .append("    for _oronix_e in $LD_PRELOAD; do\n")
-            .append("      if [ -n \"$_oronix_e\" ] && [ \"$_oronix_e\" != \"").append(VGBM_SHIM_GUEST).append("\" ]; then\n")
-            .append("        _oronix_lp=\"${_oronix_lp:+$_oronix_lp:}$_oronix_e\"\n")
-            .append("      fi\n")
-            .append("    done\n")
-            .append("    if [ \"$_oronix_has_ifs\" -eq 1 ]; then IFS=\"$_oronix_ifs\"; else unset IFS; fi\n")
-            .append("    if [ \"$_oronix_noglob\" -eq 0 ]; then set +f; fi\n")
-            .append("    if [ -n \"$_oronix_lp\" ]; then export LD_PRELOAD=\"$_oronix_lp\"; else unset LD_PRELOAD; fi\n")
-            .append("    unset _oronix_lp _oronix_e _oronix_ifs _oronix_has_ifs _oronix_noglob\n")
-            .append("    ;;\n")
-            .append("esac\n");
+        sb.append(GuestScriptAssets.load("tpl/oronix-vgbm-strip.sh"));
     }
 
     /** Generates the opt-in {@code /run/user/0/bin/oronix-vgbm} CLI wrapper for Chromium/Electron apps. */
     public static String buildVgbmWrapperScript() {
-        return "#!/bin/sh\n"
-            + MANAGED_SH_MARKER + "\n"
-            + "if [ \"$#\" -eq 0 ]; then\n"
-            + "  echo \"Usage: oronix-vgbm <chromium|code|obsidian|...> [args...]\" >&2\n"
-            + "  exit 2\n"
-            + "fi\n"
-            + "cmd=\"$1\"\n"
-            + "shift\n"
-            + "_skip=0 _ozone=0 _gl=0 _angle=0 _prev=\"\"\n"
-            + "for _a in \"$@\"; do\n"
-            + "  case \"$_prev\" in\n"
-            + "    --ozone-platform) _ozone=1; [ \"$_a\" = x11 ] && _skip=1; _prev=\"\"; continue ;;\n"
-            + "    --use-gl) _gl=1; [ \"$_a\" != angle ] && _skip=1; _prev=\"\"; continue ;;\n"
-            + "    --use-angle) _angle=1; [ \"$_a\" != vulkan ] && _skip=1; _prev=\"\"; continue ;;\n"
-            + "  esac\n"
-            + "  case \"$_a\" in\n"
-            + "    --) break ;;\n"
-            + "    --disable-gpu|--render-node-override|--render-node-override=*|--ozone-platform=x11) _skip=1 ;;\n"
-            + "    --ozone-platform) _ozone=1; _prev=\"$_a\" ;;\n"
-            + "    --ozone-platform=*) _ozone=1 ;;\n"
-            + "    --use-gl) _gl=1; _prev=\"$_a\" ;;\n"
-            + "    --use-gl=angle) _gl=1 ;;\n"
-            + "    --use-gl=*) _gl=1; _skip=1 ;;\n"
-            + "    --use-angle) _angle=1; _prev=\"$_a\" ;;\n"
-            + "    --use-angle=vulkan) _angle=1 ;;\n"
-            + "    --use-angle=*) _angle=1; _skip=1 ;;\n"
-            + "  esac\n"
-            + "done\n"
-            + "[ -n \"$_prev\" ] && _skip=1\n"
-            + buildHwVkIcdCheckSnippet()
-            + "if [ \"$_skip\" -eq 0 ] && [ \"${ORONIX_DISABLE_VGBM:-0}\" != 1 ] \\\n"
-            + "  && [ \"$_oronix_hw_vk\" -eq 1 ] \\\n"
-            + "  && [ ! -r /dev/dri/renderD128 ] \\\n"
-            + "  && [ -e /run/user/0/" + WL_DMABUF_MARKER + " ] && [ -e /run/user/0/" + WL_DMABUF_HEAP_MARKER + " ] \\\n"
-            + "  && { [ -r /dev/kgsl-3d0 ] || [ -r /dev/mali0 ]; } \\\n"
-            + "  && [ -r /dev/dma_heap/system ] && [ -r " + VGBM_SHIM_GUEST + " ]; then\n"
-            + "  case \":${LD_PRELOAD:-}:\" in\n"
-            + "    *:" + VGBM_SHIM_GUEST + ":*) ;;\n"
-            + "    *) export LD_PRELOAD=\"" + VGBM_SHIM_GUEST + "${LD_PRELOAD:+:$LD_PRELOAD}\" ;;\n"
-            + "  esac\n"
-            + "  set -- --render-node-override=" + VGBM_RENDER_NODE + " \"$@\"\n"
-            + "  [ \"$_angle\" -eq 0 ] && set -- --use-angle=vulkan \"$@\"\n"
-            + "  [ \"$_gl\" -eq 0 ] && set -- --use-gl=angle \"$@\"\n"
-            + "  [ \"$_ozone\" -eq 0 ] && set -- --ozone-platform=wayland \"$@\"\n"
-            + "fi\n"
-            + "exec \"$cmd\" \"$@\"\n";
+        return GuestScriptAssets.load("tpl/oronix-vgbm.sh");
     }
 
     public static String buildSshdGpuConf(String icd, String effectiveHome) {
@@ -1026,22 +951,7 @@ public final class GuestConfigLogic {
      * only when xdg-open and the positive opt-in marker are present.
      */
     public static String buildPortalProfile() {
-        return "if [ -x /run/user/0/bin/xdg-open ] || [ -x /run/user/0/bin/" + VGBM_WRAPPER_NAME + " ]; then\n"
-            + "  case \":${PATH:-}:\" in\n"
-            + "    *:/run/user/0/bin:*) ;;\n"
-            + "    *) export PATH=\"/run/user/0/bin:${PATH:-/usr/bin:/bin}\" ;;\n"
-            + "  esac\n"
-            + "fi\n"
-            + "if [ -x /run/user/0/bin/xdg-open ]; then\n"
-            + "  export BROWSER=\"${BROWSER:-/run/user/0/bin/xdg-open}\"\n"
-            + "  if [ -e /run/user/0/" + PORTAL_USE_ANDROID_MARKER + " ]; then\n"
-            + "    export GTK_USE_PORTAL=\"${GTK_USE_PORTAL:-1}\"\n"
-            + "    case \",${GDK_DEBUG:-},\" in\n"
-            + "      *,portals,*|*,no-portals,*|*:portals,*|*,portals:*|*:portals:*|*:no-portals,*|*,no-portals:*|*:no-portals:*) ;;\n"
-            + "      *) export GDK_DEBUG=\"${GDK_DEBUG:+${GDK_DEBUG},}portals\" ;;\n"
-            + "    esac\n"
-            + "  fi\n"
-            + "fi\n";
+        return GuestScriptAssets.load("tpl/oronix-portal.sh");
     }
 
     /** Appends Oronix Nix and /etc/xdg entries to XDG_CONFIG_DIRS without clobbering or duplicating existing paths. */
@@ -1064,25 +974,7 @@ public final class GuestConfigLogic {
      * predates {@code user-dirs.dirs} initialization).
      */
     public static String buildFallbackUserDirsProfile() {
-        return "if [ -n \"${HOME:-}\" ] && [ -d \"$HOME\" ] && [ -w \"$HOME\" ]; then\n"
-            + "  _oronix_ucfg=\"${XDG_CONFIG_HOME:-$HOME/.config}\"\n"
-            + "  if [ ! -e \"$_oronix_ucfg/user-dirs.dirs\" ]; then\n"
-            + "    mkdir -p \"$_oronix_ucfg\" \"$HOME/Desktop\" \"$HOME/Downloads\" \"$HOME/Templates\" \"$HOME/Public\" \"$HOME/Documents\" \"$HOME/Music\" \"$HOME/Pictures\" \"$HOME/Videos\" 2>/dev/null || true\n"
-            + "    if [ -d \"$_oronix_ucfg\" ] && [ -w \"$_oronix_ucfg\" ]; then\n"
-            + "      printf '%s\\n' \\\n"
-            + "        'XDG_DESKTOP_DIR=\"$HOME/Desktop\"' \\\n"
-            + "        'XDG_DOWNLOAD_DIR=\"$HOME/Downloads\"' \\\n"
-            + "        'XDG_TEMPLATES_DIR=\"$HOME/Templates\"' \\\n"
-            + "        'XDG_PUBLICSHARE_DIR=\"$HOME/Public\"' \\\n"
-            + "        'XDG_DOCUMENTS_DIR=\"$HOME/Documents\"' \\\n"
-            + "        'XDG_MUSIC_DIR=\"$HOME/Music\"' \\\n"
-            + "        'XDG_PICTURES_DIR=\"$HOME/Pictures\"' \\\n"
-            + "        'XDG_VIDEOS_DIR=\"$HOME/Videos\"' \\\n"
-            + "        > \"$_oronix_ucfg/user-dirs.dirs\" 2>/dev/null || true\n"
-            + "    fi\n"
-            + "  fi\n"
-            + "  unset _oronix_ucfg\n"
-            + "fi\n";
+        return GuestScriptAssets.load("tpl/oronix-fallback-user-dirs.sh");
     }
 
     private static String stripTrailingSlash(String path) {

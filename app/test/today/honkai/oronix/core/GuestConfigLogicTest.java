@@ -1102,6 +1102,220 @@ public final class GuestConfigLogicTest {
             }
         }
 
+        /* 17. Extracted standalone template assets under app/assets/scripts/tpl/ */
+        String[] stage3Tpls = {
+            "tpl/oronix-hw-vk-check.sh",
+            "tpl/oronix-vgbm-strip.sh",
+            "tpl/oronix-vgbm.sh",
+            "tpl/oronix-portal.sh",
+            "tpl/oronix-fallback-user-dirs.sh",
+            "tpl/zz-oronix-nix.sh",
+            "tpl/xdg-open.sh"
+        };
+        for (String rel : stage3Tpls) {
+            String text = GuestScriptAssets.load(rel);
+            check(text != null && !text.isEmpty(), "template asset loads non-empty: " + rel);
+            check(text.indexOf('\r') < 0 && text.endsWith("\n"), "template asset is LF-only with trailing LF: " + rel);
+        }
+        check(GuestConfigLogic.buildHwVkIcdCheckSnippet().equals(GuestScriptAssets.load("tpl/oronix-hw-vk-check.sh")),
+            "buildHwVkIcdCheckSnippet delegates to tpl/oronix-hw-vk-check.sh");
+        check(GuestConfigLogic.buildVgbmWrapperScript().equals(GuestScriptAssets.load("tpl/oronix-vgbm.sh")),
+            "buildVgbmWrapperScript delegates to tpl/oronix-vgbm.sh");
+        check(GuestConfigLogic.buildPortalProfile().equals(GuestScriptAssets.load("tpl/oronix-portal.sh")),
+            "buildPortalProfile delegates to tpl/oronix-portal.sh");
+        check(GuestConfigLogic.buildFallbackUserDirsProfile().equals(GuestScriptAssets.load("tpl/oronix-fallback-user-dirs.sh")),
+            "buildFallbackUserDirsProfile delegates to tpl/oronix-fallback-user-dirs.sh");
+
+        String nixProfTpl = GuestScriptAssets.load("tpl/zz-oronix-nix.sh");
+        check(nixProfTpl.indexOf("$HOME/.local/state/oronix/fonts.conf") >= 0
+            && nixProfTpl.indexOf("$HOME/.local/state/oronix/fonts.conf") < nixProfTpl.indexOf("/root/.local/state/oronix/fonts.conf"),
+            "tpl/zz-oronix-nix.sh checks $HOME/.local/state/oronix/fonts.conf before /root");
+        check(nixProfTpl.contains("export APPIMAGE_EXTRACT_AND_RUN=\"${APPIMAGE_EXTRACT_AND_RUN:-1}\"\n")
+            && nixProfTpl.contains("ORONIX_CONFIG_DIR")
+            && nixProfTpl.contains("/profile.d/*.sh")
+            && nixProfTpl.contains("GSETTINGS_BACKEND")
+            && nixProfTpl.contains("GTK_A11Y")
+            && nixProfTpl.contains(GuestConfigLogic.INSTANCE_ENV_PATH)
+            && nixProfTpl.contains(GuestConfigLogic.USER_PROFILE_REL_PATH),
+            "tpl/zz-oronix-nix.sh keeps managed config profile.d and Stage-0 fallback invariants");
+
+        String xdgOpenTpl = GuestScriptAssets.load("tpl/xdg-open.sh");
+        check(xdgOpenTpl.startsWith("#!/bin/sh\n")
+            && xdgOpenTpl.contains("_ORONIX_XDG_OPEN_ACTIVE")
+            && xdgOpenTpl.contains("org.freedesktop.portal.OpenURI.OpenURI"),
+            "tpl/xdg-open.sh has POSIX shebang, recursion guard, and OpenURI portal call");
+
+        if (new File("/bin/sh").canExecute()) {
+            File tmpTpl = java.nio.file.Files.createTempDirectory("oronix-tpl-test-").toFile();
+            try {
+                for (String rel : stage3Tpls) {
+                    File f = new File("app/assets/scripts", rel);
+                    check(f.isFile(), "template file exists on disk: " + rel);
+                    Process pSyn = new ProcessBuilder("/bin/sh", "-n", f.getAbsolutePath()).start();
+                    String synErr = new String(pSyn.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+                    check(pSyn.waitFor() == 0, "/bin/sh -n passed for " + rel + ": " + synErr);
+                }
+
+                /* 17a. zz-oronix-nix.sh under set -eu in managed ORONIX_CONFIG_DIR/profile.d mode */
+                File managedHome = new File(tmpTpl, "managed-home");
+                File managedCfg = new File(managedHome, ".local/state/oronix/config");
+                File managedProfD = new File(managedCfg, "profile.d");
+                File managedXdg = new File(managedCfg, "xdg");
+                check(managedProfD.mkdirs() && managedXdg.mkdirs(), "created managed config dirs");
+                File managedFonts = new File(managedHome, ".local/state/oronix/fonts.conf");
+                java.nio.file.Files.write(managedFonts.toPath(), "<fontconfig/>\n".getBytes(StandardCharsets.UTF_8));
+                java.nio.file.Files.write(new File(managedProfD, "10-managed.sh").toPath(),
+                    "export ORONIX_TEST_MANAGED=from-profile-d\n".getBytes(StandardCharsets.UTF_8));
+
+                File absentRoot = new File(tmpTpl, "absent-root");
+                String sandboxNixProf = nixProfTpl
+                    .replace("/root/.local/state/oronix", new File(absentRoot, "state").getAbsolutePath())
+                    .replace("/etc/fonts/oronix-fonts.conf", new File(absentRoot, "oronix-fonts.conf").getAbsolutePath())
+                    .replace("/etc/oronix/instance-env.sh", new File(tmpTpl, "instance-env.sh").getAbsolutePath());
+
+                String hostPath = System.getenv("PATH");
+                if (hostPath == null || hostPath.isEmpty()) hostPath = "/usr/bin:/bin";
+
+                ProcessBuilder pbManaged = new ProcessBuilder("/bin/sh", "-eu", "-c",
+                    sandboxNixProf
+                        + "printf 'CFG=%s|XCD=%s|FC=%s|M=%s|GS=%s|A11Y=%s|AI=%s|TMP=%s%s%s%s%s%s' "
+                        + "\"${ORONIX_CONFIG_DIR-UNSET}\" \"${XDG_CONFIG_DIRS-UNSET}\" "
+                        + "\"${FONTCONFIG_FILE-UNSET}\" \"${ORONIX_TEST_MANAGED-UNSET}\" "
+                        + "\"${GSETTINGS_BACKEND-UNSET}\" \"${GTK_A11Y-UNSET}\" "
+                        + "\"${APPIMAGE_EXTRACT_AND_RUN-UNSET}\" "
+                        + "\"${_oronix_cfg_dir-}\" \"${_oronix_has_cfg_prof-}\" \"${_oronix_cf-}\" "
+                        + "\"${_oronix_cd-}\" \"${_oronix_gs-}\" \"${_oronix_gd-}\"");
+                pbManaged.environment().put("HOME", managedHome.getAbsolutePath());
+                pbManaged.environment().put("PATH", hostPath);
+                pbManaged.environment().remove("ORONIX_CONFIG_DIR");
+                pbManaged.environment().remove("XDG_DATA_DIRS");
+                pbManaged.environment().remove("XDG_CONFIG_DIRS");
+                pbManaged.environment().remove("FONTCONFIG_FILE");
+                pbManaged.environment().remove("GSETTINGS_BACKEND");
+                pbManaged.environment().remove("GTK_A11Y");
+                pbManaged.environment().remove("APPIMAGE_EXTRACT_AND_RUN");
+                Process pManaged = pbManaged.start();
+                String managedOut = new String(pManaged.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                String managedErr = new String(pManaged.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+                check(pManaged.waitFor() == 0,
+                    "zz-oronix-nix.sh managed mode exits 0 under set -eu: err=" + managedErr);
+                check(managedOut.contains("CFG=" + managedCfg.getAbsolutePath() + "|")
+                    && managedOut.contains("|XCD=" + managedXdg.getAbsolutePath() + ":")
+                    && managedOut.contains("|FC=" + managedFonts.getAbsolutePath() + "|")
+                    && managedOut.contains("|M=from-profile-d|")
+                    && managedOut.contains("|GS=UNSET|A11Y=UNSET|AI=1|TMP="),
+                    "zz-oronix-nix.sh managed mode sources profile.d, skips fallback, and cleans temp vars: " + managedOut);
+                check(!new File(managedHome, ".config/user-dirs.dirs").exists(),
+                    "zz-oronix-nix.sh managed mode does not run fallback user-dirs creation");
+
+                /* 17b. zz-oronix-nix.sh under set -eu in pre-v0.5.7 fallback mode */
+                File fbHome = new File(tmpTpl, "fallback-home");
+                File fbUserProfDir = new File(fbHome, ".config/oronix");
+                check(fbUserProfDir.mkdirs(), "created fallback user profile dir");
+                java.nio.file.Files.write(new File(tmpTpl, "instance-env.sh").toPath(),
+                    "export ORONIX_TEST_INST=inst-ok\n".getBytes(StandardCharsets.UTF_8));
+                java.nio.file.Files.write(new File(fbUserProfDir, "profile.sh").toPath(),
+                    "export ORONIX_TEST_USER=user-ok\n".getBytes(StandardCharsets.UTF_8));
+
+                ProcessBuilder pbFb = new ProcessBuilder("/bin/sh", "-eu", "-c",
+                    sandboxNixProf
+                        + "printf 'CFG=%s|GS=%s|A11Y=%s|AI=%s|INST=%s|USR=%s|TMP=%s%s' "
+                        + "\"${ORONIX_CONFIG_DIR-UNSET}\" \"${GSETTINGS_BACKEND-UNSET}\" "
+                        + "\"${GTK_A11Y-UNSET}\" \"${APPIMAGE_EXTRACT_AND_RUN-UNSET}\" "
+                        + "\"${ORONIX_TEST_INST-UNSET}\" \"${ORONIX_TEST_USER-UNSET}\" "
+                        + "\"${_oronix_cfg_dir-}\" \"${_oronix_has_cfg_prof-}\"");
+                pbFb.environment().put("HOME", fbHome.getAbsolutePath());
+                pbFb.environment().put("PATH", hostPath);
+                pbFb.environment().remove("ORONIX_CONFIG_DIR");
+                pbFb.environment().remove("XDG_CONFIG_HOME");
+                pbFb.environment().remove("XDG_DATA_DIRS");
+                pbFb.environment().remove("XDG_CONFIG_DIRS");
+                pbFb.environment().remove("FONTCONFIG_FILE");
+                pbFb.environment().remove("GSETTINGS_BACKEND");
+                pbFb.environment().remove("GTK_A11Y");
+                pbFb.environment().remove("APPIMAGE_EXTRACT_AND_RUN");
+                Process pFb = pbFb.start();
+                String fbOut = new String(pFb.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                String fbErr = new String(pFb.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+                check(pFb.waitFor() == 0,
+                    "zz-oronix-nix.sh fallback mode exits 0 under set -eu: err=" + fbErr);
+                check("CFG=UNSET|GS=keyfile|A11Y=none|AI=1|INST=inst-ok|USR=user-ok|TMP=".equals(fbOut),
+                    "zz-oronix-nix.sh fallback mode sets defaults and sources instance-env + user profile: " + fbOut);
+                check(new File(fbHome, ".config/user-dirs.dirs").isFile()
+                    && new File(fbHome, "Downloads").isDirectory(),
+                    "zz-oronix-nix.sh fallback mode initializes user-dirs.dirs and XDG dirs");
+
+                /* 17c. xdg-open.sh recursion guard, D-Bus OpenURI dispatch, and fallback delegation */
+                File xdgScript = new File("app/assets/scripts/tpl/xdg-open.sh");
+                ProcessBuilder pbRec = new ProcessBuilder("/bin/sh", xdgScript.getAbsolutePath(), "https://example.com");
+                pbRec.environment().put("_ORONIX_XDG_OPEN_ACTIVE", "1");
+                Process pRec = pbRec.start();
+                String recErr = new String(pRec.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+                check(pRec.waitFor() == 3 && recErr.contains("xdg-open: unsupported or unavailable: https://example.com"),
+                    "xdg-open.sh recursion guard exits 3 with diagnostic stderr: " + recErr);
+
+                /* Stub gdbus on PATH verifies OpenURI call for https URL and spaced local file */
+                File stubBin = new File(tmpTpl, "stub-bin");
+                check(stubBin.mkdirs(), "created stub bin dir");
+                File gdbusLog = new File(tmpTpl, "gdbus.log");
+                File stubGdbus = new File(stubBin, "gdbus");
+                java.nio.file.Files.write(stubGdbus.toPath(),
+                    ("#!/bin/sh\nprintf '%s\\n' \"$@\" > " + GuestConfigLogic.shQuote(gdbusLog.getAbsolutePath()) + "\n")
+                        .getBytes(StandardCharsets.UTF_8));
+                check(stubGdbus.setExecutable(true), "stub gdbus executable");
+
+                ProcessBuilder pbUrl = new ProcessBuilder("/bin/sh", xdgScript.getAbsolutePath(), "https://example.com/a");
+                pbUrl.environment().remove("_ORONIX_XDG_OPEN_ACTIVE");
+                pbUrl.environment().put("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/fake-dbus");
+                pbUrl.environment().put("PATH", stubBin.getAbsolutePath() + ":" + hostPath);
+                Process pUrl = pbUrl.start();
+                check(pUrl.waitFor() == 0, "xdg-open.sh dispatches https URL through gdbus");
+                String urlLog = new String(java.nio.file.Files.readAllBytes(gdbusLog.toPath()), StandardCharsets.UTF_8);
+                check(urlLog.contains("org.freedesktop.portal.OpenURI.OpenURI\n")
+                    && urlLog.contains("https://example.com/a\n"),
+                    "xdg-open.sh passes URL to OpenURI.OpenURI: " + urlLog);
+
+                File spacedFile = new File(tmpTpl, "hello world.txt");
+                java.nio.file.Files.write(spacedFile.toPath(), "hi\n".getBytes(StandardCharsets.UTF_8));
+                ProcessBuilder pbFile = new ProcessBuilder("/bin/sh", xdgScript.getAbsolutePath(), spacedFile.getAbsolutePath());
+                pbFile.environment().remove("_ORONIX_XDG_OPEN_ACTIVE");
+                pbFile.environment().put("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/fake-dbus");
+                pbFile.environment().put("PATH", stubBin.getAbsolutePath() + ":" + hostPath);
+                Process pFile = pbFile.start();
+                check(pFile.waitFor() == 0, "xdg-open.sh dispatches local file through gdbus");
+                String fileLog = new String(java.nio.file.Files.readAllBytes(gdbusLog.toPath()), StandardCharsets.UTF_8);
+                check(fileLog.contains("file:///") && fileLog.contains("/%68%65%6c%6c%6f%20%77%6f%72%6c%64%2e%74%78%74\n"),
+                    "xdg-open.sh percent-encodes spaced local file into file:// URI: " + fileLog);
+
+                /* Fallback delegation without D-Bus strips /run/user/0/bin from PATH and unsets BROWSER */
+                File fbXdgOpen = new File(tmpTpl, "fallback-xdg-open");
+                java.nio.file.Files.write(fbXdgOpen.toPath(),
+                    "#!/bin/sh\nprintf 'ACT=%s|BR=%s|PATH=%s|ARG=%s' \"${_ORONIX_XDG_OPEN_ACTIVE:-}\" \"${BROWSER-UNSET}\" \"${PATH:-}\" \"${1:-}\"\n"
+                        .getBytes(StandardCharsets.UTF_8));
+                check(fbXdgOpen.setExecutable(true), "fallback xdg-open executable");
+                File sandboxXdg = new File(tmpTpl, "sandbox-xdg-open.sh");
+                java.nio.file.Files.write(sandboxXdg.toPath(),
+                    xdgOpenTpl
+                        .replace("/usr/bin/xdg-open", fbXdgOpen.getAbsolutePath())
+                        .replace("/root/.nix-profile/bin/xdg-open", new File(absentRoot, "np-xdg-open").getAbsolutePath())
+                        .replace("/root/.local/state/oronix/runtime/bin/xdg-open", new File(absentRoot, "rt-xdg-open").getAbsolutePath())
+                        .getBytes(StandardCharsets.UTF_8));
+
+                ProcessBuilder pbXdgFb = new ProcessBuilder("/bin/sh", sandboxXdg.getAbsolutePath(), "custom:uri");
+                pbXdgFb.environment().remove("_ORONIX_XDG_OPEN_ACTIVE");
+                pbXdgFb.environment().remove("DBUS_SESSION_BUS_ADDRESS");
+                pbXdgFb.environment().put("BROWSER", "/run/user/0/bin/xdg-open");
+                pbXdgFb.environment().put("PATH", "/run/user/0/bin:/usr/bin:/bin");
+                Process pXdgFb = pbXdgFb.start();
+                String xdgFbOut = new String(pXdgFb.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                check(pXdgFb.waitFor() == 0
+                    && "ACT=1|BR=UNSET|PATH=/usr/bin:/bin|ARG=custom:uri".equals(xdgFbOut),
+                    "xdg-open.sh fallback strips /run/user/0/bin, unsets BROWSER, and sets recursion guard: " + xdgFbOut);
+            } finally {
+                deleteRec(tmpTpl);
+            }
+        }
+
         System.out.println("GuestConfigLogicTest: " + passed + " checks passed");
     }
 

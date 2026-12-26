@@ -25,6 +25,7 @@ import java.util.TimeZone;
 import java.util.UUID;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.GuestPathResolver;
+import today.honkai.oronix.core.GuestScriptAssets;
 import today.honkai.oronix.core.GuestScriptSync;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.NixCommonLogic;
@@ -64,114 +65,6 @@ public final class GuestFsSync {
 
     private static final String DEFAULT_FONTS_CONF_XML =
         MirrorLogic.buildDefaultFontsConf(InstanceProvisioner.RUNTIME_STATE);
-
-    private static final String NIX_PROFILE_SH =
-        "export NIX_REMOTE=\n"
-        + "export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt\n"
-        + "export NIX_SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt\n"
-        + "export GC_NPROCS=\"${GC_NPROCS:-$(nproc 2>/dev/null || echo 1)}\"\n"
-        + "_oronix_cfg_dir=\"\"\n"
-        + "if [ -n \"${HOME:-}\" ] && [ -d \"$HOME/.local/state/oronix/config\" ]; then\n"
-        + "  _oronix_cfg_dir=\"$HOME/.local/state/oronix/config\"\n"
-        + "elif [ -d " + InstanceProvisioner.CONFIG_STATE + " ]; then\n"
-        + "  _oronix_cfg_dir=" + InstanceProvisioner.CONFIG_STATE + "\n"
-        + "fi\n"
-        + "if [ -n \"$_oronix_cfg_dir\" ]; then\n"
-        + "  export ORONIX_CONFIG_DIR=\"$_oronix_cfg_dir\"\n"
-        + "fi\n"
-        + "case \":${PATH:-}:\" in\n"
-        + "  *:" + InstanceProvisioner.RUNTIME_STATE + "/bin:*) ;;\n"
-        + "  *) export PATH=\"" + InstanceProvisioner.RUNTIME_STATE + "/bin:${PATH:-/usr/bin:/bin}\" ;;\n"
-        + "esac\n"
-        + "case \":${PATH:-}:\" in\n"
-        + "  *:/root/.nix-profile/bin:*) ;;\n"
-        + "  *) export PATH=\"/root/.nix-profile/bin:/nix/var/nix/profiles/default/bin:${PATH:-/usr/bin:/bin}\" ;;\n"
-        + "esac\n"
-        + "case \":${XDG_DATA_DIRS:-}:\" in\n"
-        + "  *:/root/.local/share:*) ;;\n"
-        + "  *)\n"
-        /* Resolve profile symlink once so Qt/GTK icon scans hit immutable /nix/store directly. */
-        + "    _oronix_np_share=/root/.nix-profile/share\n"
-        + "    if _oronix_np_real=\"$(readlink -f /root/.nix-profile 2>/dev/null)\" && [ -n \"$_oronix_np_real\" ]; then\n"
-        + "      _oronix_np_share=\"${_oronix_np_real}/share\"\n"
-        + "    fi\n"
-        + "    export XDG_DATA_DIRS=\"/root/.local/share:${_oronix_np_share}:" + InstanceProvisioner.RUNTIME_STATE + "/share:/nix/var/nix/profiles/default/share:/usr/local/share:/usr/share${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}\"\n"
-        + "    unset _oronix_np_share _oronix_np_real\n"
-        + "    ;;\n"
-        + "esac\n"
-        + "if [ -n \"$_oronix_cfg_dir\" ] && [ -d \"$_oronix_cfg_dir/xdg\" ]; then\n"
-        + "  case \":${XDG_CONFIG_DIRS:-}:\" in\n"
-        + "    *:\"$_oronix_cfg_dir/xdg\":*) ;;\n"
-        + "    *) export XDG_CONFIG_DIRS=\"$_oronix_cfg_dir/xdg${XDG_CONFIG_DIRS:+:$XDG_CONFIG_DIRS}\" ;;\n"
-        + "  esac\n"
-        + "fi\n"
-        + GuestConfigLogic.buildXdgConfigDirsProfile(InstanceProvisioner.RUNTIME_STATE)
-        + "if [ -n \"${HOME:-}\" ] && [ \"$HOME\" != /root ]; then\n"
-        + "  case \":${PATH:-}:\" in\n"
-        + "    *:\"$HOME/.local/bin\":*) ;;\n"
-        + "    *) export PATH=\"$HOME/.local/bin:${PATH:-/usr/bin:/bin}\" ;;\n"
-        + "  esac\n"
-        + "  case \":${XDG_DATA_DIRS:-}:\" in\n"
-        + "    *:\"$HOME/.local/share\":*) ;;\n"
-        + "    *) export XDG_DATA_DIRS=\"$HOME/.local/share:$XDG_DATA_DIRS\" ;;\n"
-        + "  esac\n"
-        + "fi\n"
-        + "for _oronix_gs in /root/.nix-profile/share/gsettings-schemas/*/glib-2.0/schemas " + InstanceProvisioner.RUNTIME_STATE + "/share/gsettings-schemas/*/glib-2.0/schemas; do\n"
-        + "  if [ -d \"$_oronix_gs\" ]; then\n"
-        + "    _oronix_gd=\"${_oronix_gs%/glib-2.0/schemas}\"\n"
-        + "    case \":${XDG_DATA_DIRS}:\" in\n"
-        + "      *:\"$_oronix_gd\":*) ;;\n"
-        + "      *) export XDG_DATA_DIRS=\"$_oronix_gd:$XDG_DATA_DIRS\" ;;\n"
-        + "    esac\n"
-        + "  fi\n"
-        + "done\n"
-        + "unset _oronix_gs _oronix_gd\n"
-        + "if [ -z \"${FONTCONFIG_FILE:-}\" ]; then\n"
-        + "  if [ -n \"${HOME:-}\" ] && [ -r \"$HOME/.local/state/oronix/fonts.conf\" ]; then\n"
-        + "    export FONTCONFIG_FILE=\"$HOME/.local/state/oronix/fonts.conf\"\n"
-        + "  elif [ -r " + InstanceProvisioner.STATE_FONTS_CONF + " ]; then\n"
-        + "    export FONTCONFIG_FILE=" + InstanceProvisioner.STATE_FONTS_CONF + "\n"
-        + "  elif [ -r " + InstanceProvisioner.DEFAULT_FONTS_CONF + " ]; then\n"
-        + "    export FONTCONFIG_FILE=" + InstanceProvisioner.DEFAULT_FONTS_CONF + "\n"
-        + "  fi\n"
-        + "fi\n"
-        + "if [ -z \"${LOCALE_ARCHIVE:-}\" ]; then\n"
-        + "  if [ -r /root/.nix-profile/lib/locale/locale-archive ]; then\n"
-        + "    export LOCALE_ARCHIVE=/root/.nix-profile/lib/locale/locale-archive\n"
-        + "  elif [ -r " + InstanceProvisioner.RUNTIME_STATE + "/lib/locale/locale-archive ]; then\n"
-        + "    export LOCALE_ARCHIVE=" + InstanceProvisioner.RUNTIME_STATE + "/lib/locale/locale-archive\n"
-        + "  fi\n"
-        + "fi\n"
-        + "if [ -x /root/.nix-profile/bin/bash ]; then\n"
-        + "  export SHELL=/root/.nix-profile/bin/bash\n"
-        + "elif [ -x " + InstanceProvisioner.RUNTIME_STATE + "/bin/bash ]; then\n"
-        + "  export SHELL=" + InstanceProvisioner.RUNTIME_STATE + "/bin/bash\n"
-        + "fi\n"
-        + "if [ -r " + InstanceProvisioner.NIX_LD_DIR + "/lib/ld.so ]; then\n"
-        + "  export NIX_LD=\"${NIX_LD:-" + InstanceProvisioner.NIX_LD_DIR + "/lib/ld.so}\"\n"
-        + "  export NIX_LD_LIBRARY_PATH=\"${NIX_LD_LIBRARY_PATH:-" + InstanceProvisioner.NIX_LD_DIR + "/lib}\"\n"
-        + "fi\n"
-        + "export SDL_JOYSTICK_DISABLE_UDEV=\"${SDL_JOYSTICK_DISABLE_UDEV:-1}\"\n"
-        + "export SDL_HINT_HIDAPI_LIBUSB=\"${SDL_HINT_HIDAPI_LIBUSB:-0}\"\n"
-        + "export APPIMAGE_EXTRACT_AND_RUN=\"${APPIMAGE_EXTRACT_AND_RUN:-1}\"\n"
-        + "_oronix_has_cfg_prof=0\n"
-        + "if [ -n \"${ORONIX_CONFIG_DIR:-}\" ] && [ -d \"$ORONIX_CONFIG_DIR/profile.d\" ]; then\n"
-        + "  for _oronix_cf in \"$ORONIX_CONFIG_DIR\"/profile.d/*.sh; do\n"
-        + "    if [ -r \"$_oronix_cf\" ]; then\n"
-        + "      _oronix_has_cfg_prof=1\n"
-        + "      . \"$_oronix_cf\"\n"
-        + "    fi\n"
-        + "  done\n"
-        + "  unset _oronix_cf\n"
-        + "fi\n"
-        + "if [ \"$_oronix_has_cfg_prof\" -eq 0 ]; then\n"
-        + "  export GSETTINGS_BACKEND=\"${GSETTINGS_BACKEND:-keyfile}\"\n"
-        + "  export GTK_A11Y=\"${GTK_A11Y:-none}\"\n"
-        + GuestConfigLogic.buildFallbackUserDirsProfile()
-        + "  if [ -f " + GuestConfigLogic.INSTANCE_ENV_PATH + " ] && [ -r " + GuestConfigLogic.INSTANCE_ENV_PATH + " ]; then . " + GuestConfigLogic.INSTANCE_ENV_PATH + "; fi\n"
-        + "  if [ -f \"${HOME:-/root}/" + GuestConfigLogic.USER_PROFILE_REL_PATH + "\" ] && [ -r \"${HOME:-/root}/" + GuestConfigLogic.USER_PROFILE_REL_PATH + "\" ]; then . \"${HOME:-/root}/" + GuestConfigLogic.USER_PROFILE_REL_PATH + "\"; fi\n"
-        + "fi\n"
-        + "unset _oronix_has_cfg_prof _oronix_cfg_dir\n";
 
     private static final String[] GLIBC_PROBE_BINS = {
         InstanceProvisioner.RUNTIME_STATE + "/bin/bash",
@@ -804,7 +697,8 @@ public final class GuestFsSync {
             syncGuestGithubToken(ctx, rootfs);
             File profDir = new File(rootfs, "etc/profile.d");
             profDir.mkdirs();
-            PosixFs.writeTextIfChanged(new File(profDir, "zz-oronix-nix.sh"), NIX_PROFILE_SH);
+            PosixFs.writeTextIfChanged(new File(profDir, "zz-oronix-nix.sh"),
+                GuestScriptAssets.load("tpl/zz-oronix-nix.sh"));
             File bashrc = new File(rootfs, "root/.bashrc");
             if (!bashrc.exists()) {
                 PosixFs.writeTextIfChanged(bashrc, "[ -f /etc/profile ] && . /etc/profile\nexport PS1='[nix:\\w]# '\n");
