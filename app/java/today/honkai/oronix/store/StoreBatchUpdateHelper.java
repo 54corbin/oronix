@@ -3,11 +3,8 @@ package today.honkai.oronix.store;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Typeface;
-import android.view.Gravity;
-import android.view.ViewGroup;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.util.ArrayList;
@@ -24,6 +21,7 @@ import today.honkai.oronix.distro.FlakeAssetSync;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.ReliabilityUi;
+import today.honkai.oronix.ui.AsyncActionRunner;
 import today.honkai.oronix.ui.UiKit;
 
 /**
@@ -65,10 +63,6 @@ final class StoreBatchUpdateHelper {
         final String error;
         final ReliabilityMonitor.Incident sigkillIncident;
 
-        FailedUpdate(PreflightItem item, String error) {
-            this(item, error, null);
-        }
-
         FailedUpdate(PreflightItem item, String error, ReliabilityMonitor.Incident sigkillIncident) {
             this.item = item;
             this.error = (error != null && !error.isEmpty()) ? error : I18n.t(S.tapply_unknown_error);
@@ -95,18 +89,16 @@ final class StoreBatchUpdateHelper {
     static void startBatchUpdate(Activity act, UiKit.Palette p, Instance inst,
                                  NixStoreLogic.UpdateSummary summary,
                                  boolean rebuildsOnlyMode, Runnable onFinished) {
-        Runnable done = onFinished != null ? onFinished : () -> {};
         if (act == null || act.isFinishing() || act.isDestroyed() || inst == null || summary == null) {
-            done.run();
+            if (onFinished != null) onFinished.run();
             return;
         }
         List<NixStoreLogic.UpdateCandidate> initial = rebuildsOnlyMode
             ? summary.sameVersionRebuilds : summary.forwardUpgrades;
         if (initial.isEmpty()) {
-            done.run();
+            if (onFinished != null) onFinished.run();
             return;
         }
-
         BatchSession session = new BatchSession(summary, rebuildsOnlyMode);
         runPreflight(act, p, inst, initial, probed -> {
             if (rebuildsOnlyMode) {
@@ -115,8 +107,8 @@ final class StoreBatchUpdateHelper {
             } else {
                 session.forwardItems = probed;
             }
-            showConfirmDialog(act, p, inst, session, done);
-        }, done);
+            showConfirmDialog(act, p, inst, session, onFinished);
+        }, onFinished);
     }
 
     /* ======================== STEP 1: SEQUENTIAL DRY-RUN PREFLIGHT ======================== */
@@ -126,17 +118,14 @@ final class StoreBatchUpdateHelper {
                                      Consumer<List<PreflightItem>> onProbed,
                                      Runnable onAbort) {
         Context app = act.getApplicationContext();
-        HttpClient.CancelToken cancel = new HttpClient.CancelToken();
-        UiKit.ProgressDialog pd = UiKit.styledProgressDialog(act, p,
-            I18n.t(S.store_batch_preflight_title), I18n.t(S.store_batch_preflight_checking), cancel::cancel);
-
-        Thread worker = new Thread(() -> {
-            try {
+        AsyncActionRunner.runWithProgress(act, p, I18n.t(S.store_batch_preflight_title),
+            I18n.t(S.store_batch_preflight_checking), true, I18n.t(S.store_batch_preflight_failed),
+            (cancel, progress) -> {
                 FlakeAssetSync.syncRuntimeConfig(app, inst);
                 Map<String, NixStoreLogic.SourceState> fetchedSources = new HashMap<>();
                 Map<String, String> sourceFetchErrs = new HashMap<>();
-                List<PreflightItem> items = new ArrayList<>(candidates.size());
                 int total = candidates.size();
+                List<PreflightItem> items = new ArrayList<>(total);
 
                 for (int i = 0; i < total; i++) {
                     cancel.check();
@@ -144,16 +133,9 @@ final class StoreBatchUpdateHelper {
                     int idx = i + 1;
                     int pct = Math.max(5, (i * 100) / total);
                     String title = c.pkg.displayTitle();
-                    Consumer<String> onStepLine = line -> act.runOnUiThread(() -> {
-                        if (!act.isFinishing() && !act.isDestroyed() && pd.isShowing()) {
-                            pd.update(I18n.t(S.store_batch_preflight_step_line, idx, total, title, line), pct);
-                        }
-                    });
-                    act.runOnUiThread(() -> {
-                        if (!act.isFinishing() && !act.isDestroyed() && pd.isShowing()) {
-                            pd.update(I18n.t(S.store_batch_preflight_step, idx, total, title), pct);
-                        }
-                    });
+                    Consumer<String> onStepLine = line -> progress.onStage(
+                        I18n.t(S.store_batch_preflight_step_line, idx, total, title, line), pct);
+                    progress.onStage(I18n.t(S.store_batch_preflight_step, idx, total, title), pct);
 
                     String prevErr = sourceFetchErrs.get(c.spec.id);
                     if (prevErr != null) {
@@ -170,7 +152,7 @@ final class StoreBatchUpdateHelper {
                                 } catch (HttpClient.CancelledException ce) {
                                     throw ce;
                                 } catch (Throwable fetchErr) {
-                                    String errMsg = fetchErr.getMessage() != null ? fetchErr.getMessage() : fetchErr.toString();
+                                    String errMsg = StoreUi.errorMessage(fetchErr);
                                     sourceFetchErrs.put(c.spec.id, errMsg);
                                     items.add(new PreflightItem(c, effState, null, STATUS_ERROR, errMsg, -1L));
                                     continue;
@@ -195,41 +177,17 @@ final class StoreBatchUpdateHelper {
                     } catch (HttpClient.CancelledException ce) {
                         throw ce;
                     } catch (Throwable t) {
-                        items.add(new PreflightItem(c, c.state, null, STATUS_ERROR,
-                            t.getMessage() != null ? t.getMessage() : t.toString(), -1L));
+                        items.add(new PreflightItem(c, c.state, null, STATUS_ERROR, StoreUi.errorMessage(t), -1L));
                     }
                 }
-
-                act.runOnUiThread(() -> {
-                    pd.dismiss();
-                    if (act.isFinishing() || act.isDestroyed()) {
-                        onAbort.run();
-                        return;
-                    }
-                    onProbed.accept(items);
-                });
-            } catch (HttpClient.CancelledException ignored) {
-                act.runOnUiThread(() -> {
-                    pd.dismiss();
-                    if (!act.isFinishing() && !act.isDestroyed()) {
-                        Toast.makeText(act, I18n.t(S.store_batch_preflight_cancelled), Toast.LENGTH_SHORT).show();
-                    }
-                    onAbort.run();
-                });
-            } catch (Throwable t) {
-                act.runOnUiThread(() -> {
-                    pd.dismiss();
-                    if (!act.isFinishing() && !act.isDestroyed()) {
-                        ReliabilityUi.showOperationErrorDialog(act, p,
-                            I18n.t(S.store_batch_preflight_failed), t, onAbort);
-                    } else {
-                        onAbort.run();
-                    }
-                });
-            }
-        }, "StoreBatchPreflight");
-        worker.setDaemon(true);
-        worker.start();
+                return items;
+            },
+            onProbed,
+            () -> {
+                Toast.makeText(act, I18n.t(S.store_batch_preflight_cancelled), Toast.LENGTH_SHORT).show();
+                if (onAbort != null) onAbort.run();
+            },
+            t -> ReliabilityUi.showOperationErrorDialog(act, p, I18n.t(S.store_batch_preflight_failed), t, onAbort));
     }
 
     private static PreflightItem classifyPreflight(NixStoreLogic.UpdateCandidate c,
@@ -239,8 +197,7 @@ final class StoreBatchUpdateHelper {
             return new PreflightItem(c, effState, null, STATUS_ERROR, I18n.t(S.tapply_unknown_error), -1L);
         }
         if (plan.unfreeBlocked) {
-            return new PreflightItem(c, effState, plan, STATUS_ERROR,
-                I18n.t(S.store_batch_note_unfree_blocked), -1L);
+            return new PreflightItem(c, effState, plan, STATUS_ERROR, I18n.t(S.store_batch_note_unfree_blocked), -1L);
         }
         if (!plan.error.isEmpty()) {
             return new PreflightItem(c, effState, plan, STATUS_ERROR, plan.error, -1L);
@@ -254,17 +211,13 @@ final class StoreBatchUpdateHelper {
             return new PreflightItem(c, effState, plan, STATUS_ERROR, I18n.t(S.tapply_unknown_error), -1L);
         }
         if (plan.isAlreadyInStore()) {
-            if (c.sameVersion) {
-                return new PreflightItem(c, effState, plan, STATUS_ALREADY_CURRENT,
-                    I18n.t(S.store_batch_note_current), 0L);
-            }
-            return new PreflightItem(c, effState, plan, STATUS_READY,
-                I18n.t(S.store_batch_note_cached), 0L);
+            return c.sameVersion
+                ? new PreflightItem(c, effState, plan, STATUS_ALREADY_CURRENT, I18n.t(S.store_batch_note_current), 0L)
+                : new PreflightItem(c, effState, plan, STATUS_READY, I18n.t(S.store_batch_note_cached), 0L);
         }
         long dlBytes = NixStoreLogic.parseFetchDownloadBytes(plan.fetchSummary);
         int fn = plan.toFetch.size();
-        String fetchText = !plan.fetchSummary.isEmpty()
-            ? plan.fetchSummary
+        String fetchText = !plan.fetchSummary.isEmpty() ? plan.fetchSummary
             : I18n.p(S.tapply_fetch_items_one, S.tapply_fetch_items_other, fn, fn);
         return new PreflightItem(c, effState, plan, STATUS_READY, fetchText, dlBytes);
     }
@@ -273,122 +226,46 @@ final class StoreBatchUpdateHelper {
 
     private static void showConfirmDialog(Activity act, UiKit.Palette p, Instance inst,
                                           BatchSession session, Runnable onFinished) {
-        LinearLayout body = new LinearLayout(act);
-        body.setOrientation(LinearLayout.VERTICAL);
-
-        TextView metaTv = UiKit.text(act, "", 13f, p.textSecondary, UiKit.SANS);
-        metaTv.setLineSpacing(dp(act, 2), 1f);
+        LinearLayout body = StoreUi.vBox(act);
+        TextView metaTv = StoreUi.bodyText(act, p, "", 13f, 2f);
         body.addView(metaTv);
 
         LinearLayout listCard = UiKit.groupedCard(act, p);
         listCard.setBackground(UiKit.roundRect(act, p.bg, 14f));
         body.addView(listCard, UiKit.lpMatchWrap(act, 10, 0));
 
-        final CheckBox rebuildCb;
         int rebuildCnt = session.summary.rebuildCount();
-        if (!session.rebuildsOnlyMode && rebuildCnt > 0) {
-            rebuildCb = new CheckBox(act);
-            rebuildCb.setText(I18n.p(S.store_batch_include_rebuilds_cb_one,
-                S.store_batch_include_rebuilds_cb_other, rebuildCnt, rebuildCnt));
-            rebuildCb.setTextColor(p.textPrimary);
-            rebuildCb.setTextSize(13f);
-            rebuildCb.setChecked(session.includeRebuilds);
-            body.addView(rebuildCb, UiKit.lpMatchWrap(act, 10, 0));
-        } else {
-            rebuildCb = null;
-        }
+        CheckBox rebuildCb = (!session.rebuildsOnlyMode && rebuildCnt > 0)
+            ? StoreUi.checkBox(act, p, I18n.p(S.store_batch_include_rebuilds_cb_one,
+                S.store_batch_include_rebuilds_cb_other, rebuildCnt, rebuildCnt), 13f, session.includeRebuilds)
+            : null;
+        if (rebuildCb != null) body.addView(rebuildCb, UiKit.lpMatchWrap(act, 10, 0));
 
         TextView guardNote = UiKit.text(act, I18n.t(S.store_batch_guard_note), 11.5f, p.textTertiary, UiKit.SANS);
-        guardNote.setPadding(dp(act, 2), dp(act, 8), dp(act, 2), 0);
+        guardNote.setPadding(UiKit.dp(act, 2), UiKit.dp(act, 8), UiKit.dp(act, 2), 0);
         body.addView(guardNote);
 
-        ScrollView sv = UiKit.cappedScrollView(act, 0.56f);
-        sv.addView(body);
-
-        UiKit.StyledDialog sd = UiKit.styledDialog(act, p, I18n.t(S.store_batch_confirm_title), sv);
+        UiKit.StyledDialog sd = StoreUi.scrollDialog(act, p, I18n.t(S.store_batch_confirm_title), body, 0.56f);
         sd.dialog.setCancelable(false);
-        sd.addAction(I18n.t(S.common_cancel), p.surfaceMuted, p.textSecondary, p.surfacePressed, () -> {
+        sd.addSecondaryAction(p, I18n.t(S.common_cancel), () -> {
             sd.dismiss();
-            onFinished.run();
+            if (onFinished != null) onFinished.run();
         });
 
-        final LinearLayout[] startBtnRef = { null };
-        Runnable refreshUi = () -> {
-            List<PreflightItem> active = activeItems(session);
-            int readyCnt = 0, currentCnt = 0, skipCnt = 0;
-            long totalBytes = 0L;
-            boolean hasBytes = false;
-            boolean allCached = true;
-            for (PreflightItem it : active) {
-                if (it.status == STATUS_READY) {
-                    readyCnt++;
-                    if (it.downloadBytes > 0L) {
-                        totalBytes += it.downloadBytes;
-                        hasBytes = true;
-                        allCached = false;
-                    } else if (it.downloadBytes < 0L) {
-                        allCached = false;
-                    }
-                } else if (it.status == STATUS_ALREADY_CURRENT) {
-                    currentCnt++;
-                } else {
-                    skipCnt++;
-                }
+        LinearLayout startBtn = sd.addPrimaryAction(p, I18n.t(S.store_batch_nothing_ready), () -> {
+            List<PreflightItem> toUpdate = new ArrayList<>();
+            List<String> skipped = new ArrayList<>();
+            for (PreflightItem it : activeItems(session)) {
+                if (it.status == STATUS_READY) toUpdate.add(it);
+                else skipped.add(it.cand.pkg.displayTitle() + " — " + it.note);
             }
-
-            StringBuilder meta = new StringBuilder();
-            meta.append(I18n.t(S.store_batch_meta_ready, readyCnt));
-            if (readyCnt > 0) {
-                if (hasBytes) {
-                    meta.append(I18n.t(S.store_batch_meta_dl, NixStoreLogic.formatBinaryBytes(totalBytes)));
-                } else if (allCached) {
-                    meta.append(I18n.t(S.store_batch_meta_dl, I18n.t(S.store_batch_meta_dl_zero)));
-                }
+            sd.dismiss();
+            if (toUpdate.isEmpty()) {
+                if (onFinished != null) onFinished.run();
+                return;
             }
-            if (currentCnt > 0) meta.append(I18n.t(S.store_batch_meta_current, currentCnt));
-            if (skipCnt > 0) meta.append(I18n.t(S.store_batch_meta_skipped, skipCnt));
-            metaTv.setText(meta.toString());
-
-            listCard.removeAllViews();
-            for (int i = 0; i < active.size(); i++) {
-                if (i > 0) listCard.addView(UiKit.hairline(act, p, 14));
-                listCard.addView(buildPreflightRow(act, p, active.get(i)));
-            }
-
-            LinearLayout btn = startBtnRef[0];
-            if (btn != null) {
-                TextView tv = (TextView) btn.getChildAt(btn.getChildCount() - 1);
-                if (readyCnt > 0) {
-                    tv.setText(I18n.t(S.store_batch_start_btn_n, readyCnt));
-                    btn.setEnabled(true);
-                    btn.setAlpha(1f);
-                } else {
-                    tv.setText(I18n.t(S.store_batch_nothing_ready));
-                    btn.setEnabled(false);
-                    btn.setAlpha(0.5f);
-                }
-            }
-        };
-
-        startBtnRef[0] = sd.addAction(I18n.t(S.store_batch_nothing_ready),
-            p.accentSoft, p.accentText, p.accentPressed, () -> {
-                List<PreflightItem> active = activeItems(session);
-                List<PreflightItem> toUpdate = new ArrayList<>();
-                List<String> skipped = new ArrayList<>();
-                for (PreflightItem it : active) {
-                    if (it.status == STATUS_READY) {
-                        toUpdate.add(it);
-                    } else {
-                        skipped.add(it.cand.pkg.displayTitle() + " — " + it.note);
-                    }
-                }
-                sd.dismiss();
-                if (toUpdate.isEmpty()) {
-                    onFinished.run();
-                    return;
-                }
-                executeBatchUpdates(act, p, inst, toUpdate, new ArrayList<>(), skipped, false, onFinished);
-            });
+            executeBatchUpdates(act, p, inst, toUpdate, new ArrayList<>(), skipped, false, onFinished);
+        });
 
         if (rebuildCb != null) {
             rebuildCb.setOnCheckedChangeListener((buttonView, checked) -> {
@@ -402,21 +279,59 @@ final class StoreBatchUpdateHelper {
                         },
                         () -> {
                             session.includeRebuilds = false;
-                            if (!act.isFinishing() && !act.isDestroyed()) {
-                                showConfirmDialog(act, p, inst, session, onFinished);
-                            } else {
-                                onFinished.run();
-                            }
+                            showConfirmDialog(act, p, inst, session, onFinished);
                         });
                     return;
                 }
                 session.includeRebuilds = checked;
-                refreshUi.run();
+                refreshConfirmUi(act, p, session, metaTv, listCard, startBtn);
             });
         }
 
-        refreshUi.run();
+        refreshConfirmUi(act, p, session, metaTv, listCard, startBtn);
         sd.show();
+    }
+
+    private static void refreshConfirmUi(Activity act, UiKit.Palette p, BatchSession session,
+                                         TextView metaTv, LinearLayout listCard, LinearLayout startBtn) {
+        List<PreflightItem> active = activeItems(session);
+        int readyCnt = 0, currentCnt = 0, skipCnt = 0;
+        long totalBytes = 0L;
+        boolean hasBytes = false, allCached = true;
+        for (PreflightItem it : active) {
+            if (it.status == STATUS_READY) {
+                readyCnt++;
+                if (it.downloadBytes > 0L) {
+                    totalBytes += it.downloadBytes;
+                    hasBytes = true;
+                    allCached = false;
+                } else if (it.downloadBytes < 0L) {
+                    allCached = false;
+                }
+            } else if (it.status == STATUS_ALREADY_CURRENT) {
+                currentCnt++;
+            } else {
+                skipCnt++;
+            }
+        }
+
+        StringBuilder meta = new StringBuilder(I18n.t(S.store_batch_meta_ready, readyCnt));
+        if (readyCnt > 0) {
+            if (hasBytes) meta.append(I18n.t(S.store_batch_meta_dl, NixStoreLogic.formatBinaryBytes(totalBytes)));
+            else if (allCached) meta.append(I18n.t(S.store_batch_meta_dl, I18n.t(S.store_batch_meta_dl_zero)));
+        }
+        if (currentCnt > 0) meta.append(I18n.t(S.store_batch_meta_current, currentCnt));
+        if (skipCnt > 0) meta.append(I18n.t(S.store_batch_meta_skipped, skipCnt));
+        metaTv.setText(meta.toString());
+
+        listCard.removeAllViews();
+        for (int i = 0; i < active.size(); i++) {
+            if (i > 0) listCard.addView(UiKit.hairline(act, p, 14));
+            listCard.addView(buildPreflightRow(act, p, active.get(i)));
+        }
+        StoreUi.setButtonState(startBtn, readyCnt > 0
+            ? I18n.t(S.store_batch_start_btn_n, readyCnt)
+            : I18n.t(S.store_batch_nothing_ready), readyCnt > 0);
     }
 
     private static List<PreflightItem> activeItems(BatchSession session) {
@@ -427,18 +342,15 @@ final class StoreBatchUpdateHelper {
     }
 
     private static LinearLayout buildPreflightRow(Activity act, UiKit.Palette p, PreflightItem it) {
-        LinearLayout row = new LinearLayout(act);
-        row.setOrientation(LinearLayout.VERTICAL);
-        row.setPadding(dp(act, 12), dp(act, 10), dp(act, 12), dp(act, 10));
+        LinearLayout row = StoreUi.vBox(act);
+        row.setPadding(UiKit.dp(act, 12), UiKit.dp(act, 10), UiKit.dp(act, 12), UiKit.dp(act, 10));
 
-        LinearLayout head = new LinearLayout(act);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout head = UiKit.buttonRow(act);
         String verDelta = formatVersionDelta(it.cand);
         String title = it.cand.pkg.displayTitle() + (verDelta.isEmpty() ? "" : ("  " + verDelta));
         TextView titleTv = UiKit.text(act, title, 13f, p.textPrimary, Typeface.MONOSPACE);
         UiKit.ellipsizeSingle(titleTv);
-        head.addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(titleTv, StoreUi.lpWeight1(act, 0, 0));
 
         String pillLbl;
         int pillBg, pillFg;
@@ -446,31 +358,25 @@ final class StoreBatchUpdateHelper {
             pillLbl = I18n.t(S.store_batch_pill_ready); pillBg = p.greenPill; pillFg = p.greenPillText;
         } else if (it.status == STATUS_ALREADY_CURRENT) {
             pillLbl = I18n.t(S.store_batch_pill_current); pillBg = p.surfaceMuted; pillFg = p.textSecondary;
-        } else if (it.status == STATUS_LOCAL_BUILD) {
-            pillLbl = I18n.t(S.store_batch_pill_local_build); pillBg = p.dangerSoft; pillFg = p.danger;
         } else {
-            pillLbl = I18n.t(S.store_batch_pill_error); pillBg = p.dangerSoft; pillFg = p.danger;
+            pillLbl = I18n.t(it.status == STATUS_LOCAL_BUILD ? S.store_batch_pill_local_build : S.store_batch_pill_error);
+            pillBg = p.dangerSoft; pillFg = p.danger;
         }
         head.addView(UiKit.pill(act, pillLbl, pillBg, pillFg, 0, 20, 10.5f, 999f), UiKit.lpWrap(act, 6, 0, 0, 0));
         row.addView(head);
 
-        String srcPrefix = NixStoreLogic.DEFAULT_SOURCE_ID.equals(it.cand.spec.id)
-            ? "" : ("[" + it.cand.spec.id + "] ");
-        int subColor = (it.status == STATUS_ERROR || it.status == STATUS_LOCAL_BUILD)
-            ? p.danger : p.textSecondary;
+        String srcPrefix = NixStoreLogic.DEFAULT_SOURCE_ID.equals(it.cand.spec.id) ? "" : ("[" + it.cand.spec.id + "] ");
+        int subColor = (it.status == STATUS_ERROR || it.status == STATUS_LOCAL_BUILD) ? p.danger : p.textSecondary;
         TextView subTv = UiKit.text(act, srcPrefix + it.note, 12f, subColor, UiKit.SANS);
-        subTv.setPadding(0, dp(act, 3), 0, 0);
+        subTv.setPadding(0, UiKit.dp(act, 3), 0, 0);
         row.addView(subTv);
         return row;
     }
 
     private static String formatVersionDelta(NixStoreLogic.UpdateCandidate c) {
-        if (c.sameVersion) return c.row.version.isEmpty() ? "" : c.row.version;
-        String oldV = !c.pkg.version.isEmpty() ? c.pkg.version : "";
-        String newV = !c.row.version.isEmpty() ? c.row.version : "";
-        if (!oldV.isEmpty() && !newV.isEmpty()) return oldV + " → " + newV;
-        if (!newV.isEmpty()) return "→ " + newV;
-        return "";
+        if (c.sameVersion) return c.row.version;
+        if (!c.pkg.version.isEmpty() && !c.row.version.isEmpty()) return c.pkg.version + " → " + c.row.version;
+        return !c.row.version.isEmpty() ? ("→ " + c.row.version) : "";
     }
 
     /* ======================== STEP 3: SEQUENTIAL --MAX-JOBS 0 UPDATES ======================== */
@@ -480,116 +386,91 @@ final class StoreBatchUpdateHelper {
                                             List<String> skipped, boolean reprobeBeforeInstall,
                                             Runnable onFinished) {
         Context app = act.getApplicationContext();
-        HttpClient.CancelToken cancel = new HttpClient.CancelToken();
         int qSize = queue.size();
-        UiKit.ProgressDialog pd = UiKit.styledProgressDialog(act, p,
-            I18n.t(S.store_batch_running_title),
+        List<String> succeeded = new ArrayList<>(prevSucceeded);
+        List<FailedUpdate> failed = new ArrayList<>();
+
+        AsyncActionRunner.runWithProgress(act, p, I18n.t(S.store_batch_running_title),
             I18n.p(S.store_batch_running_prep_one, S.store_batch_running_prep_other, qSize, qSize),
-            cancel::cancel);
+            true, I18n.t(S.store_batch_running_title),
+            (cancel, progress) -> {
+                boolean cancelled = false;
+                if (reprobeBeforeInstall) FlakeAssetSync.syncRuntimeConfig(app, inst);
 
-        Thread worker = new Thread(() -> {
-            List<String> succeeded = new ArrayList<>(prevSucceeded);
-            List<FailedUpdate> failed = new ArrayList<>();
-            boolean cancelled = false;
-            int total = queue.size();
-
-            if (reprobeBeforeInstall) FlakeAssetSync.syncRuntimeConfig(app, inst);
-
-            for (int i = 0; i < total; i++) {
-                if (cancel.isCancelled()) {
-                    cancelled = true;
-                    for (int j = i; j < total; j++) {
-                        failed.add(new FailedUpdate(queue.get(j), I18n.t(S.tapply_cancelled_reason)));
+                for (int i = 0; i < qSize; i++) {
+                    if (cancel.isCancelled()) {
+                        cancelled = true;
+                        markRemainingCancelled(queue, i, failed);
+                        break;
                     }
-                    break;
-                }
-                PreflightItem it = queue.get(i);
-                int idx = i + 1;
-                int basePct = Math.max(5, (i * 100) / total);
-                String title = it.cand.pkg.displayTitle();
-                Consumer<String> onStepLine = line -> act.runOnUiThread(() -> {
-                    if (!act.isFinishing() && !act.isDestroyed() && pd.isShowing()) {
-                        pd.update(I18n.t(S.store_batch_running_step_line, idx, total, title, line), basePct);
-                    }
-                });
-                act.runOnUiThread(() -> {
-                    if (!act.isFinishing() && !act.isDestroyed() && pd.isShowing()) {
-                        pd.update(I18n.t(reprobeBeforeInstall
-                            ? S.store_batch_preflight_step : S.store_batch_running_step, idx, total, title), basePct);
-                    }
-                });
+                    PreflightItem it = queue.get(i);
+                    int idx = i + 1;
+                    int basePct = Math.max(5, (i * 100) / qSize);
+                    String title = it.cand.pkg.displayTitle();
+                    Consumer<String> onStepLine = line -> progress.onStage(
+                        I18n.t(S.store_batch_running_step_line, idx, qSize, title, line), basePct);
+                    progress.onStage(I18n.t(reprobeBeforeInstall
+                        ? S.store_batch_preflight_step : S.store_batch_running_step, idx, qSize, title), basePct);
 
-                try {
-                    NixStoreLogic.SourceState effState = it.effState;
-                    NixStoreLogic.DryRunPlan effPlan = it.plan;
-                    String flakeRef = NixStoreRepo.resolveFlakeRef(app, it.cand.spec, effState);
-                    if (flakeRef.isEmpty()) {
-                        failed.add(new FailedUpdate(it, I18n.t(S.repo_err_source_not_imported)));
-                        continue;
-                    }
-
-                    if (reprobeBeforeInstall) {
-                        effPlan = NixStoreRepo.probePackage(app, inst, it.cand.spec, effState, flakeRef,
-                            it.cand.pkg.attr, it.cand.pkg.unfree, cancel, onStepLine);
-                        PreflightItem re = classifyPreflight(it.cand, effState, effPlan);
-                        if (re.status == STATUS_ALREADY_CURRENT) {
-                            skipped.add(title + " — " + re.note);
+                    try {
+                        NixStoreLogic.SourceState effState = it.effState;
+                        NixStoreLogic.DryRunPlan effPlan = it.plan;
+                        String flakeRef = NixStoreRepo.resolveFlakeRef(app, it.cand.spec, effState);
+                        if (flakeRef.isEmpty()) {
+                            failed.add(new FailedUpdate(it, I18n.t(S.repo_err_source_not_imported), null));
                             continue;
                         }
-                        if (re.status != STATUS_READY) {
-                            failed.add(new FailedUpdate(it, re.note));
-                            continue;
-                        }
-                        act.runOnUiThread(() -> {
-                            if (!act.isFinishing() && !act.isDestroyed() && pd.isShowing()) {
-                                pd.update(I18n.t(S.store_batch_running_step, idx, total, title), basePct);
+                        if (reprobeBeforeInstall) {
+                            effPlan = NixStoreRepo.probePackage(app, inst, it.cand.spec, effState, flakeRef,
+                                it.cand.pkg.attr, it.cand.pkg.unfree, cancel, onStepLine);
+                            PreflightItem re = classifyPreflight(it.cand, effState, effPlan);
+                            if (re.status == STATUS_ALREADY_CURRENT) {
+                                skipped.add(title + " — " + re.note);
+                                continue;
                             }
-                        });
-                    }
+                            if (re.status != STATUS_READY) {
+                                failed.add(new FailedUpdate(it, re.note, null));
+                                continue;
+                            }
+                            progress.onStage(I18n.t(S.store_batch_running_step, idx, qSize, title), basePct);
+                        }
 
-                    boolean allowFallback = effPlan != null && !effPlan.skippedCaches.isEmpty();
-                    NixStoreRepo.installPackage(
-                        app, inst, it.cand.spec, effState, flakeRef,
-                        it.cand.pkg.attr, it.cand.row.version,
-                        false /* strictly enforce --max-jobs 0 */,
-                        false, null,
-                        it.cand.pkg.unfree,
-                        false /* never strip fallback substituters */,
-                        allowFallback, cancel, onStepLine);
-                    String verDelta = formatVersionDelta(it.cand);
-                    succeeded.add(verDelta.isEmpty() ? title : (title + " (" + verDelta + ")"));
-                } catch (HttpClient.CancelledException ce) {
-                    cancelled = true;
-                    for (int j = i; j < total; j++) {
-                        failed.add(new FailedUpdate(queue.get(j), I18n.t(S.tapply_cancelled_reason)));
+                        boolean allowFallback = effPlan != null && !effPlan.skippedCaches.isEmpty();
+                        NixStoreRepo.installPackage(
+                            app, inst, it.cand.spec, effState, flakeRef,
+                            it.cand.pkg.attr, it.cand.row.version,
+                            false /* strictly enforce --max-jobs 0 */,
+                            false, null, it.cand.pkg.unfree,
+                            false /* never strip fallback substituters */,
+                            allowFallback, cancel, onStepLine);
+                        String verDelta = formatVersionDelta(it.cand);
+                        succeeded.add(verDelta.isEmpty() ? title : (title + " (" + verDelta + ")"));
+                    } catch (HttpClient.CancelledException ce) {
+                        cancelled = true;
+                        markRemainingCancelled(queue, i, failed);
+                        break;
+                    } catch (Throwable t) {
+                        GuestCommandRunner.GuestCommandException gce = ReliabilityUi.findGuestCommandException(t);
+                        ReliabilityMonitor.Incident sigInc = (gce != null && gce.exitCode == 137)
+                            ? (gce.incident != null ? gce.incident : ReliabilityMonitor.findRecentIncident(inst.id, 30_000L))
+                            : null;
+                        failed.add(new FailedUpdate(it, StoreUi.errorMessage(t), sigInc));
                     }
-                    break;
-                } catch (Throwable t) {
-                    String err = t.getMessage() != null ? t.getMessage() : t.toString();
-                    GuestCommandRunner.GuestCommandException gce = ReliabilityUi.findGuestCommandException(t);
-                    ReliabilityMonitor.Incident sigInc = null;
-                    if (gce != null && gce.exitCode == 137) {
-                        sigInc = gce.incident != null ? gce.incident : ReliabilityMonitor.findRecentIncident(inst.id, 30_000L);
-                    }
-                    failed.add(new FailedUpdate(it, err, sigInc));
                 }
-            }
+                AppCatalog.invalidate(inst.id);
+                FlakeAssetSync.syncRuntimeConfig(app, inst);
+                return cancelled;
+            },
+            wasCancelled -> showSummaryDialog(act, p, inst, succeeded, skipped, failed, Boolean.TRUE.equals(wasCancelled), onFinished),
+            onFinished,
+            t -> ReliabilityUi.showOperationErrorDialog(act, p, I18n.t(S.store_batch_running_title), t, onFinished));
+    }
 
-            AppCatalog.invalidate(inst.id);
-            FlakeAssetSync.syncRuntimeConfig(app, inst);
-
-            boolean wasCancelled = cancelled;
-            act.runOnUiThread(() -> {
-                pd.dismiss();
-                if (act.isFinishing() || act.isDestroyed()) {
-                    onFinished.run();
-                    return;
-                }
-                showSummaryDialog(act, p, inst, succeeded, skipped, failed, wasCancelled, onFinished);
-            });
-        }, "StoreBatchUpdate");
-        worker.setDaemon(true);
-        worker.start();
+    private static void markRemainingCancelled(List<PreflightItem> queue, int fromIdx, List<FailedUpdate> failed) {
+        String reason = I18n.t(S.tapply_cancelled_reason);
+        for (int j = fromIdx; j < queue.size(); j++) {
+            failed.add(new FailedUpdate(queue.get(j), reason, null));
+        }
     }
 
     /* ======================== STEP 4: SUMMARY & RETRY FAILED ======================== */
@@ -598,37 +479,27 @@ final class StoreBatchUpdateHelper {
                                           List<String> succeeded, List<String> skipped,
                                           List<FailedUpdate> failed, boolean cancelled,
                                           Runnable onFinished) {
-        LinearLayout body = new LinearLayout(act);
-        body.setOrientation(LinearLayout.VERTICAL);
-
+        LinearLayout body = StoreUi.vBox(act);
         String header = I18n.t(cancelled ? S.store_batch_summary_cancelled
                 : (failed.isEmpty() ? S.store_batch_summary_done : S.store_batch_summary_partial))
             + "\n" + I18n.t(S.store_batch_summary_ok, succeeded.size())
             + (skipped.isEmpty() ? "" : I18n.t(S.store_batch_summary_skipped, skipped.size()))
             + (failed.isEmpty() ? "" : I18n.t(S.store_batch_summary_failed, failed.size()));
-        TextView htv = UiKit.text(act, header, 13.5f, p.textSecondary, UiKit.SANS);
-        htv.setLineSpacing(dp(act, 2), 1f);
-        body.addView(htv);
+        body.addView(StoreUi.bodyText(act, p, header, 13.5f, 2f));
 
         if (!succeeded.isEmpty()) {
-            addSummaryBlock(act, p, body, I18n.t(S.store_batch_block_updated, succeeded.size()),
-                succeeded, p.greenPillText);
+            addSummaryBlock(act, p, body, I18n.t(S.store_batch_block_updated, succeeded.size()), succeeded, p.greenPillText);
         }
         if (!failed.isEmpty()) {
             List<String> flines = new ArrayList<>(failed.size());
             for (FailedUpdate f : failed) flines.add(f.item.cand.pkg.displayTitle() + " — " + f.error);
-            addSummaryBlock(act, p, body, I18n.t(S.store_batch_block_failed, failed.size()),
-                flines, p.danger);
+            addSummaryBlock(act, p, body, I18n.t(S.store_batch_block_failed, failed.size()), flines, p.danger);
         }
         if (!skipped.isEmpty()) {
-            addSummaryBlock(act, p, body, I18n.t(S.store_batch_block_skipped, skipped.size()),
-                skipped, p.textSecondary);
+            addSummaryBlock(act, p, body, I18n.t(S.store_batch_block_skipped, skipped.size()), skipped, p.textSecondary);
         }
 
-        ScrollView sv = UiKit.cappedScrollView(act, 0.55f);
-        sv.addView(body);
-
-        UiKit.StyledDialog sd = UiKit.styledDialog(act, p, I18n.t(S.store_batch_summary_title), sv);
+        UiKit.StyledDialog sd = StoreUi.scrollDialog(act, p, I18n.t(S.store_batch_summary_title), body, 0.55f);
         sd.dialog.setCancelable(false);
 
         ReliabilityMonitor.Incident firstSigkill = null;
@@ -637,8 +508,7 @@ final class StoreBatchUpdateHelper {
         }
         if (firstSigkill != null) {
             final ReliabilityMonitor.Incident incRef = firstSigkill;
-            sd.addAction(I18n.t(S.rel_btn_diagnose_fix), p.dangerSoft, p.danger, p.surfacePressed, () ->
-                ReliabilityUi.showSigkillDialog(act, p, incRef));
+            sd.addDangerAction(p, I18n.t(S.rel_btn_diagnose_fix), () -> ReliabilityUi.showSigkillDialog(act, p, incRef));
         }
         if (!failed.isEmpty()) {
             sd.addAction(I18n.t(S.store_batch_retry_failed), p.surfaceMuted, p.accentText, p.surfacePressed, () -> {
@@ -648,9 +518,9 @@ final class StoreBatchUpdateHelper {
                 executeBatchUpdates(act, p, inst, retryQueue, succeeded, skipped, true, onFinished);
             });
         }
-        sd.addAction(I18n.t(S.store_batch_done_btn), p.accentSoft, p.accentText, p.accentPressed, () -> {
+        sd.addPrimaryAction(p, I18n.t(S.store_batch_done_btn), () -> {
             sd.dismiss();
-            onFinished.run();
+            if (onFinished != null) onFinished.run();
         });
         sd.show();
     }
@@ -658,7 +528,7 @@ final class StoreBatchUpdateHelper {
     private static void addSummaryBlock(Activity act, UiKit.Palette p, LinearLayout parent,
                                         String title, List<String> lines, int textColor) {
         TextView hdr = UiKit.text(act, title, 12.5f, p.textPrimary, UiKit.SANS_BOLD);
-        hdr.setPadding(0, dp(act, 12), 0, dp(act, 4));
+        hdr.setPadding(0, UiKit.dp(act, 12), 0, UiKit.dp(act, 4));
         parent.addView(hdr);
 
         StringBuilder sb = new StringBuilder();
@@ -666,13 +536,6 @@ final class StoreBatchUpdateHelper {
             if (i > 0) sb.append('\n');
             sb.append("• ").append(lines.get(i));
         }
-        TextView tv = UiKit.text(act, sb.toString(), 12f, textColor, Typeface.MONOSPACE);
-        tv.setBackground(UiKit.roundRect(act, p.bg, 10f));
-        tv.setPadding(dp(act, 10), dp(act, 8), dp(act, 10), dp(act, 8));
-        parent.addView(tv, UiKit.lpMatchWrap(act, 0, 0));
-    }
-
-    private static int dp(Context ctx, float v) {
-        return UiKit.dp(ctx, v);
+        parent.addView(StoreUi.monoBox(act, p, sb.toString(), 12f, textColor), UiKit.lpMatchWrap(act, 0, 0));
     }
 }

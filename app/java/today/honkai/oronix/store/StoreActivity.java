@@ -29,7 +29,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.R;
@@ -58,20 +57,19 @@ public final class StoreActivity extends OronixActivity {
         T run(HttpClient.CancelToken cancel, Consumer<String> onStatus) throws Exception;
     }
 
-    private final Handler main = new Handler(Looper.getMainLooper());
+    final Handler main = new Handler(Looper.getMainLooper());
     private final AtomicInteger loadGen = new AtomicInteger();
     private final AtomicInteger searchGen = new AtomicInteger();
-    private final AtomicReference<HttpClient.CancelToken> activeOp = new AtomicReference<>();
 
-    private String instanceId;
-    private Instance instance;
+    String instanceId;
+    Instance instance;
     private String sourceId = NixStoreLogic.DEFAULT_SOURCE_ID;
-    private NixStoreLogic.SourceSpec sourceSpec = NixStoreLogic.SourceSpec.nixosUnstable();
-    private NixStoreLogic.SourceState sourceState;
+    NixStoreLogic.SourceSpec sourceSpec = NixStoreLogic.SourceSpec.nixosUnstable();
+    NixStoreLogic.SourceState sourceState;
+    int indexedCount = -1;
     private boolean firstResume = true;
     private boolean stateLoaded;
     private boolean batchUpdateActive;
-    private int indexedCount = -1;
     private int activeTab = TAB_BROWSE;
     private String searchQuery = "";
     private Runnable pendingSearch;
@@ -116,31 +114,13 @@ public final class StoreActivity extends OronixActivity {
     private int uninstalledThisSession;
     private boolean reclaimBarDismissed;
 
-    private final StorePackageDialog.Host dialogHost = new StorePackageDialog.Host() {
-        @Override public StoreActivity activity() { return StoreActivity.this; }
-        @Override public UiKit.Palette palette() { return p; }
-        @Override public Handler mainHandler() { return main; }
-        @Override public Instance instance() { return instance; }
-        @Override public String instanceId() { return instanceId; }
-        @Override public NixStoreLogic.SourceSpec sourceSpec() { return sourceSpec; }
-        @Override public NixStoreLogic.SourceState sourceState() { return sourceState; }
-        @Override public int indexedCount() { return indexedCount; }
-        @Override public boolean isWhitelisted(String attr) { return whitelist.contains(attr); }
-        @Override public void setWhitelisted(String attr, boolean allow) { StoreActivity.this.setWhitelisted(attr, allow); }
-        @Override public NixStoreLogic.InstalledPkg findInstalled(String attr) { return installedByAttr.get(attr); }
-        @Override public NixStoreRepo.UpdateInfo findUpdate(String profileKey) { return installedUpdates.get(profileKey); }
-        @Override public List<NixStoreLogic.PkgVersion> findHistory(String profileKey) { return installedHistory.get(profileKey); }
-        @Override public void startRefreshSource() { StoreActivity.this.startRefreshSource(); }
-        @Override public void confirmRemove(NixStoreLogic.InstalledPkg pkg) { StoreActivity.this.confirmRemove(pkg); }
-        @Override public void reloadStateAsync() { StoreActivity.this.reloadStateAsync(); }
-        @Override public <T> void runCancellableOp(String title, boolean cancellable, OpBody<T> body, Consumer<T> onDone) {
-            StoreActivity.this.runCancellableOp(title, cancellable, body, onDone, null);
-        }
-        @Override public <T> void runCancellableOp(String title, boolean cancellable, OpBody<T> body,
-                                                   Consumer<T> onDone, Consumer<Throwable> onError) {
-            StoreActivity.this.runCancellableOp(title, cancellable, body, onDone, onError);
-        }
-    };
+    UiKit.Palette palette() { return p; }
+    boolean isWhitelisted(String attr) { return whitelist.contains(attr); }
+    NixStoreLogic.InstalledPkg findInstalled(String attr) { return installedByAttr.get(attr); }
+    NixStoreRepo.UpdateInfo findUpdate(String profileKey) { return installedUpdates.get(profileKey); }
+    List<NixStoreLogic.PkgVersion> findHistory(String profileKey) { return installedHistory.get(profileKey); }
+
+    private boolean isBusy() { return batchUpdateActive || hasActiveProgress(); }
 
     public static void open(Context ctx, String instId) {
         Intent i = new Intent(ctx, StoreActivity.class);
@@ -155,7 +135,7 @@ public final class StoreActivity extends OronixActivity {
 
     @Override
     protected boolean canAutoRecreate() {
-        return activeOp.get() == null && !batchUpdateActive && !hasActiveProgress();
+        return !isBusy();
     }
 
     @Override
@@ -179,34 +159,68 @@ public final class StoreActivity extends OronixActivity {
         sourceState = NixStoreRepo.loadSource(this, sourceId);
         whitelist.addAll(StorePrefs.getBuildWhitelist(this));
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout root = StoreUi.vBox(this);
         root.setBackgroundColor(p.bg);
+        root.addView(buildTopBar(), UiKit.lpMatchWrap(this, 0, 0));
+        root.addView(buildHeader(), UiKit.lpMatchWrap(this, 0, 0));
 
-        /* Top bar */
-        topBar = new LinearLayout(this);
-        topBar.setOrientation(LinearLayout.HORIZONTAL);
-        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        emptyBox = StoreUi.vBox(this);
+        emptyBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        root.addView(emptyBox, UiKit.lpMatchWrap(this, 0, 0));
 
-        topInner = new LinearLayout(this);
-        topInner.setOrientation(LinearLayout.HORIZONTAL);
-        topInner.setGravity(Gravity.CENTER_VERTICAL);
+        listView = new ListView(this);
+        listView.setDivider(null);
+        listView.setDividerHeight(0);
+        listView.setClipToPadding(false);
+        listView.setSelector(android.R.color.transparent);
+        adapter = new StoreListAdapter(this, p, new StoreListAdapter.Callbacks() {
+            @Override public void onBrowseClick(NixStoreLogic.PkgRow row) {
+                StorePackageDialog.showPackageDialog(StoreActivity.this, row);
+            }
+            @Override public void onFeaturedClick(StoreFeaturedLogic.FeaturedItem item) {
+                openFeaturedItem(item);
+            }
+            @Override public void onInstalledClick(NixStoreLogic.InstalledPkg pkg) {
+                StorePackageDialog.showInstalledInfo(StoreActivity.this, pkg);
+            }
+            @Override public void onInstalledRemove(NixStoreLogic.InstalledPkg pkg) {
+                confirmRemove(pkg);
+            }
+            @Override public void onWhitelistRemove(String attr) {
+                setWhitelisted(attr, false);
+            }
+        });
+        listView.setAdapter(adapter);
+        root.addView(listView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        applyLayoutPadding();
+        setContentView(root);
+        UiKit.applySystemBarInsets(root, (l, t, r, b) -> {
+            insetLeft = l; insetTop = t; insetRight = r; insetBottom = b;
+            applyLayoutPadding();
+        });
+
+        updateTabs();
+        reloadStateAsync();
+        triggerSilentFeaturedRefresh();
+    }
+
+    private LinearLayout buildTopBar() {
+        topBar = UiKit.buttonRow(this);
+        topInner = UiKit.buttonRow(this);
 
         ImageView backBtn = UiKit.iconButton(this, p, R.drawable.ic_back, p.textPrimary, I18n.t(S.common_back));
         backBtn.setOnClickListener(v -> finish());
         topInner.addView(backBtn);
 
-        LinearLayout titleBox = new LinearLayout(this);
-        titleBox.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout titleBox = StoreUi.vBox(this);
         TextView title = UiKit.text(this, I18n.t(S.store_title), 19f, p.textPrimary, UiKit.SANS_BOLD);
         TextView sub = UiKit.text(this, instance.name, 12f, p.textSecondary, UiKit.SANS);
         UiKit.ellipsizeSingle(title);
         UiKit.ellipsizeSingle(sub);
         titleBox.addView(title);
         titleBox.addView(sub);
-        LinearLayout.LayoutParams ttlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        ttlp.setMarginStart(dp(6));
-        topInner.addView(titleBox, ttlp);
+        topInner.addView(titleBox, StoreUi.lpWeight1(this, 6, 0));
 
         ImageView refreshBtn = UiKit.iconButton(this, p, R.drawable.ic_refresh, p.textPrimary, I18n.t(S.store_refresh_source_cd));
         refreshBtn.setOnClickListener(v -> startRefreshSource());
@@ -215,15 +229,13 @@ public final class StoreActivity extends OronixActivity {
         topInner.addView(refreshBtn);
         topInner.addView(moreBtn, UiKit.lpWrap(this, 2, 0, 0, 0));
         topBar.addView(topInner, UiKit.lpMatchWrap(this, 0, 0));
-        root.addView(topBar, UiKit.lpMatchWrap(this, 0, 0));
+        return topBar;
+    }
 
-        /* Controls column */
-        header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.VERTICAL);
+    private LinearLayout buildHeader() {
+        header = StoreUi.vBox(this);
 
-        LinearLayout srcRow = new LinearLayout(this);
-        srcRow.setOrientation(LinearLayout.HORIZONTAL);
-        srcRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout srcRow = UiKit.buttonRow(this);
         sourceChip = UiKit.text(this, sourceId + " ▾", 12.5f, p.accentText, UiKit.SANS_MED);
         sourceChip.setBackground(UiKit.rippleRound(this, p.accentSoft, p.accentPressed, 999f));
         sourceChip.setPadding(dp(12), dp(5), dp(12), dp(5));
@@ -233,37 +245,74 @@ public final class StoreActivity extends OronixActivity {
 
         metaLine = UiKit.text(this, "", 12f, p.textSecondary, UiKit.SANS);
         UiKit.ellipsizeSingle(metaLine);
-        metaLine.setPadding(dp(4), dp(4), dp(4), dp(4));
+        int mp = dp(4);
+        metaLine.setPadding(mp, mp, mp, mp);
         metaLine.setBackground(UiKit.rippleRound(this, Color.TRANSPARENT, p.surfacePressed, 8f));
         metaLine.setClickable(true);
-        metaLine.setOnClickListener(v -> StorePackageDialog.showSourceHistoryDialog(dialogHost));
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        mlp.setMarginStart(dp(6));
-        srcRow.addView(metaLine, mlp);
+        metaLine.setOnClickListener(v -> StorePackageDialog.showSourceHistoryDialog(this));
+        srcRow.addView(metaLine, StoreUi.lpWeight1(this, 6, 0));
         header.addView(srcRow, UiKit.lpMatchWrap(this, 0, 0));
 
         /* 3-tab bar */
-        LinearLayout tabs = new LinearLayout(this);
-        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout tabs = UiKit.buttonRow(this);
         tabs.setBackground(UiKit.roundRect(this, p.surfaceMuted, 14f));
-        tabs.setPadding(dp(3), dp(3), dp(3), dp(3));
-        String[] labels = { I18n.t(S.store_tab_browse), I18n.t(S.store_tab_installed), I18n.t(S.store_tab_whitelist) };
+        int tp = dp(3);
+        tabs.setPadding(tp, tp, tp, tp);
         for (int i = 0; i < 3; i++) {
             final int idx = i;
-            TextView tv = UiKit.text(this, labels[i], 13f, p.textSecondary, UiKit.SANS_MED);
+            TextView tv = UiKit.text(this, "", 13f, p.textSecondary, UiKit.SANS_MED);
             tv.setGravity(Gravity.CENTER);
             tv.setPadding(dp(8), dp(7), dp(8), dp(7));
             tv.setClickable(true);
             tv.setOnClickListener(v -> selectTab(idx));
             tabViews[i] = tv;
-            tabs.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            tabs.addView(tv, StoreUi.lpWeight1(this, 0, 0));
         }
         header.addView(tabs, UiKit.lpMatchWrap(this, 10, 0));
 
-        /* Search bar */
-        searchBar = new LinearLayout(this);
-        searchBar.setOrientation(LinearLayout.HORIZONTAL);
-        searchBar.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(buildSearchBar(), UiKit.lpMatchWrap(this, 10, 0));
+        header.addView(buildCuratedBanner(), UiKit.lpMatchWrap(this, 8, 0));
+
+        categoryScroll = new HorizontalScrollView(this);
+        categoryScroll.setHorizontalScrollBarEnabled(false);
+        categoryScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        categoryRow = UiKit.buttonRow(this);
+        categoryScroll.addView(categoryRow, new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        categoryScroll.setVisibility(View.GONE);
+        header.addView(categoryScroll, UiKit.lpMatchWrap(this, 8, 0));
+
+        batchUpdateBar = UiKit.buttonRow(this);
+        batchUpdateBar.setBackground(UiKit.roundRectStroke(this, p.surface, p.stroke, 0.8f, 14f));
+        batchUpdateBar.setPadding(dp(14), dp(10), dp(10), dp(10));
+        batchUpdateBar.setVisibility(View.GONE);
+        header.addView(batchUpdateBar, UiKit.lpMatchWrap(this, 8, 0));
+
+        whitelistBar = UiKit.buttonRow(this);
+        whitelistBar.setBackground(UiKit.roundRect(this, p.surface, 14f));
+        whitelistBar.setPadding(dp(14), dp(10), dp(10), dp(10));
+        whitelistBar.addView(UiKit.text(this, I18n.t(S.store_whitelist_desc), 12f, p.textSecondary, UiKit.SANS),
+            StoreUi.lpWeight1(this, 0, 0));
+        LinearLayout addWlBtn = UiKit.tonalButton(this, I18n.t(S.common_add), R.drawable.ic_add,
+            p.accentSoft, p.accentText, p.accentPressed);
+        addWlBtn.setOnClickListener(v -> StorePackageDialog.showAddWhitelistDialog(this));
+        whitelistBar.addView(addWlBtn, UiKit.lpWrap(this, 8, 0, 0, 0));
+        whitelistBar.setVisibility(View.GONE);
+        header.addView(whitelistBar, UiKit.lpMatchWrap(this, 10, 0));
+
+        statusHint = UiKit.text(this, "", 12f, p.textTertiary, UiKit.SANS);
+        LinearLayout.LayoutParams hlp = UiKit.lpMatchWrap(this, 6, 0);
+        hlp.setMarginStart(dp(4));
+        statusHint.setVisibility(View.GONE);
+        header.addView(statusHint, hlp);
+
+        reclaimBar = NixGcHelper.createUninstallReclaimBar(this, p);
+        header.addView(reclaimBar, UiKit.lpMatchWrap(this, 8, 2));
+        return header;
+    }
+
+    private LinearLayout buildSearchBar() {
+        searchBar = UiKit.buttonRow(this);
         searchBar.setBackground(UiKit.roundRect(this, p.surface, 14f));
         searchBar.setMinimumHeight(dp(44));
         searchBar.setPadding(dp(12), dp(2), dp(6), dp(2));
@@ -287,20 +336,17 @@ public final class StoreActivity extends OronixActivity {
             clearBtn.setVisibility(searchQuery.isEmpty() ? View.GONE : View.VISIBLE);
             scheduleQuery();
         });
-        searchBar.addView(searchEt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        searchBar.addView(searchEt, StoreUi.lpWeight1(this, 0, 0));
 
-        clearBtn = UiKit.iconButton(this, p, R.drawable.ic_close, p.textTertiary, I18n.t(S.store_clear_search_cd));
-        clearBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(34), dp(34)));
-        clearBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
+        clearBtn = StoreUi.compactIconButton(this, p, R.drawable.ic_close, p.textTertiary,
+            I18n.t(S.store_clear_search_cd), 8, v -> searchEt.setText(""));
         clearBtn.setVisibility(View.GONE);
-        clearBtn.setOnClickListener(v -> searchEt.setText(""));
         searchBar.addView(clearBtn);
-        header.addView(searchBar, UiKit.lpMatchWrap(this, 10, 0));
+        return searchBar;
+    }
 
-        /* Compact curated catalog banner (when browsing curated catalog without full TSV index) */
-        curatedBanner = new LinearLayout(this);
-        curatedBanner.setOrientation(LinearLayout.HORIZONTAL);
-        curatedBanner.setGravity(Gravity.CENTER_VERTICAL);
+    private LinearLayout buildCuratedBanner() {
+        curatedBanner = UiKit.buttonRow(this);
         curatedBanner.setBackground(UiKit.rippleRound(this, p.accentSoft, p.accentPressed, 12f));
         curatedBanner.setPadding(dp(12), dp(8), dp(8), dp(8));
         curatedBanner.setClickable(true);
@@ -314,101 +360,10 @@ public final class StoreActivity extends OronixActivity {
         curatedBanner.addView(cbIcon, cbIlp);
         TextView cbText = UiKit.text(this, I18n.t(S.store_curated_banner), 12f, p.accentText, UiKit.SANS_MED);
         UiKit.ellipsizeSingle(cbText);
-        curatedBanner.addView(cbText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        curatedBanner.addView(cbText, StoreUi.lpWeight1(this, 0, 0));
         curatedBanner.addView(UiKit.chevron(this, p), UiKit.lpWrap(this, 4, 0, 0, 0));
         curatedBanner.setVisibility(View.GONE);
-        header.addView(curatedBanner, UiKit.lpMatchWrap(this, 8, 0));
-
-        /* Horizontal category filter chips for curated catalog */
-        categoryScroll = new HorizontalScrollView(this);
-        categoryScroll.setHorizontalScrollBarEnabled(false);
-        categoryScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        categoryRow = new LinearLayout(this);
-        categoryRow.setOrientation(LinearLayout.HORIZONTAL);
-        categoryRow.setGravity(Gravity.CENTER_VERTICAL);
-        categoryScroll.addView(categoryRow, new ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        categoryScroll.setVisibility(View.GONE);
-        header.addView(categoryScroll, UiKit.lpMatchWrap(this, 8, 0));
-
-        /* Batch "Update All (N)" banner for Installed tab */
-        batchUpdateBar = new LinearLayout(this);
-        batchUpdateBar.setOrientation(LinearLayout.HORIZONTAL);
-        batchUpdateBar.setGravity(Gravity.CENTER_VERTICAL);
-        batchUpdateBar.setBackground(UiKit.roundRectStroke(this, p.surface, p.stroke, 0.8f, 14f));
-        batchUpdateBar.setPadding(dp(14), dp(10), dp(10), dp(10));
-        batchUpdateBar.setVisibility(View.GONE);
-        header.addView(batchUpdateBar, UiKit.lpMatchWrap(this, 8, 0));
-
-        /* Whitelist bar */
-        whitelistBar = new LinearLayout(this);
-        whitelistBar.setOrientation(LinearLayout.HORIZONTAL);
-        whitelistBar.setGravity(Gravity.CENTER_VERTICAL);
-        whitelistBar.setBackground(UiKit.roundRect(this, p.surface, 14f));
-        whitelistBar.setPadding(dp(14), dp(10), dp(10), dp(10));
-        TextView wlDesc = UiKit.text(this, I18n.t(S.store_whitelist_desc), 12f, p.textSecondary, UiKit.SANS);
-        whitelistBar.addView(wlDesc, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        LinearLayout addWlBtn = UiKit.tonalButton(this, I18n.t(S.common_add), R.drawable.ic_add, p.accentSoft, p.accentText, p.accentPressed);
-        addWlBtn.setOnClickListener(v -> StorePackageDialog.showAddWhitelistDialog(dialogHost));
-        whitelistBar.addView(addWlBtn, UiKit.lpWrap(this, 8, 0, 0, 0));
-        whitelistBar.setVisibility(View.GONE);
-        header.addView(whitelistBar, UiKit.lpMatchWrap(this, 10, 0));
-
-        statusHint = UiKit.text(this, "", 12f, p.textTertiary, UiKit.SANS);
-        LinearLayout.LayoutParams hlp = UiKit.lpMatchWrap(this, 6, 0);
-        hlp.setMarginStart(dp(4));
-        statusHint.setVisibility(View.GONE);
-        header.addView(statusHint, hlp);
-
-        reclaimBar = NixGcHelper.createUninstallReclaimBar(this, p);
-        header.addView(reclaimBar, UiKit.lpMatchWrap(this, 8, 2));
-
-        root.addView(header, UiKit.lpMatchWrap(this, 0, 0));
-
-        /* Empty state & ListView */
-        emptyBox = new LinearLayout(this);
-        emptyBox.setOrientation(LinearLayout.VERTICAL);
-        emptyBox.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.addView(emptyBox, UiKit.lpMatchWrap(this, 0, 0));
-
-        listView = new ListView(this);
-        listView.setDivider(null);
-        listView.setDividerHeight(0);
-        listView.setClipToPadding(false);
-        listView.setSelector(android.R.color.transparent);
-        adapter = new StoreListAdapter(this, p, new StoreListAdapter.Callbacks() {
-            @Override public void onBrowseClick(NixStoreLogic.PkgRow row) {
-                StorePackageDialog.showPackageDialog(dialogHost, row);
-            }
-            @Override public void onFeaturedClick(StoreFeaturedLogic.FeaturedItem item) {
-                openFeaturedItem(item);
-            }
-            @Override public void onInstalledClick(NixStoreLogic.InstalledPkg pkg) {
-                StorePackageDialog.showInstalledInfo(dialogHost, pkg);
-            }
-            @Override public void onInstalledRemove(NixStoreLogic.InstalledPkg pkg) {
-                confirmRemove(pkg);
-            }
-            @Override public void onWhitelistRemove(String attr) {
-                setWhitelisted(attr, false);
-            }
-        });
-        listView.setAdapter(adapter);
-        root.addView(listView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        applyLayoutPadding();
-        setContentView(root);
-        UiKit.applySystemBarInsets(root, (l, t, r, b) -> {
-            insetLeft = l;
-            insetTop = t;
-            insetRight = r;
-            insetBottom = b;
-            applyLayoutPadding();
-        });
-
-        updateTabs();
-        reloadStateAsync();
-        triggerSilentFeaturedRefresh();
+        return curatedBanner;
     }
 
     private void applyLayoutPadding() {
@@ -426,14 +381,12 @@ public final class StoreActivity extends OronixActivity {
             firstResume = false;
             return;
         }
-        if (activeOp.get() == null && !batchUpdateActive) reloadStateAsync();
+        if (!isBusy()) reloadStateAsync();
     }
 
     @Override
     protected void onDestroy() {
         if (pendingSearch != null) main.removeCallbacks(pendingSearch);
-        HttpClient.CancelToken tok = activeOp.getAndSet(null);
-        if (tok != null) tok.cancel();
         super.onDestroy();
     }
 
@@ -444,21 +397,18 @@ public final class StoreActivity extends OronixActivity {
             if (!isAlive() || updated == null || updated.isEmpty()) return;
             featuredCatalog = updated;
             rebuildCategoryChips();
-            if (activeTab == TAB_BROWSE && isCuratedSource()) {
-                runBrowseSearch();
-            }
+            if (activeTab == TAB_BROWSE && isCuratedSource()) runBrowseSearch();
         }));
     }
 
-    private void reloadStateAsync() {
+    void reloadStateAsync() {
         int gen = loadGen.incrementAndGet();
         Context app = getApplicationContext();
         Instance inst = this.instance;
         String sid = this.sourceId;
         AsyncActionRunner.runBackground(() -> {
-            List<NixStoreLogic.SourceSpec> allSrcs = NixStoreRepo.allSources(app);
             Map<String, String> srcNameMap = new HashMap<>();
-            for (NixStoreLogic.SourceSpec s : allSrcs) srcNameMap.put(s.id, s.name);
+            for (NixStoreLogic.SourceSpec s : NixStoreRepo.allSources(app)) srcNameMap.put(s.id, s.name);
             NixStoreLogic.SourceSpec spec = NixStoreRepo.findSource(app, sid);
             if (!spec.id.equals(sid)) StorePrefs.setLastStoreSource(app, spec.id);
             NixStoreLogic.SourceState st = NixStoreRepo.loadSource(app, spec.id);
@@ -529,14 +479,11 @@ public final class StoreActivity extends OronixActivity {
         String label = sourceSpec != null ? sourceSpec.name : sourceId;
         sourceChip.setText(label + " ▾");
         String rev = sourceState != null ? sourceState.shortRev() : I18n.t(S.nix_rev_unpinned);
-        String countPart = indexedCount >= 0
-            ? I18n.p(S.source_pkg_short_one, S.source_pkg_short_other, indexedCount, indexedCount)
-            : I18n.t(S.source_index_not_fetched);
         String origin = (sourceSpec != null && sourceSpec.isFlake())
             ? sourceSpec.flakeUrl
             : MirrorLogic.displayName(PrefsStore.effectiveMirror(this, instance));
         String histTag = (sourceState != null && !sourceState.history.isEmpty()) ? " ▾" : "";
-        metaLine.setText(rev + histTag + " · " + countPart + " · " + origin);
+        metaLine.setText(rev + histTag + " · " + StoreUi.formatPackageCount(indexedCount) + " · " + origin);
     }
 
     private void setStatusHintText(String text) {
@@ -545,10 +492,13 @@ public final class StoreActivity extends OronixActivity {
         statusHint.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
+    private void setCountHint(int n, int oneId, int otherId) {
+        setStatusHintText(n == 0 ? "" : I18n.p(oneId, otherId, n, n));
+    }
+
     private void rebuildCategoryChips() {
         categoryRow.removeAllViews();
-        String sys = NixStoreRepo.currentSystem();
-        List<StoreFeaturedLogic.Category> cats = StoreFeaturedLogic.visibleCategories(featuredCatalog, sys);
+        List<StoreFeaturedLogic.Category> cats = StoreFeaturedLogic.visibleCategories(featuredCatalog, NixStoreRepo.currentSystem());
         boolean selectedValid = StoreFeaturedLogic.CATEGORY_ALL.equals(selectedCategoryId);
         if (!selectedValid) {
             for (StoreFeaturedLogic.Category c : cats) {
@@ -582,8 +532,8 @@ public final class StoreActivity extends OronixActivity {
     }
 
     private void syncBrowseChrome() {
-        boolean onBrowse = activeTab == TAB_BROWSE;
-        boolean showCuratedHome = onBrowse && isCuratedSource() && searchQuery.isEmpty() && !featuredCatalog.isEmpty();
+        boolean showCuratedHome = activeTab == TAB_BROWSE && isCuratedSource()
+            && searchQuery.isEmpty() && !featuredCatalog.isEmpty();
         curatedBanner.setVisibility(showCuratedHome && indexedCount < 0 ? View.VISIBLE : View.GONE);
         categoryScroll.setVisibility(showCuratedHome ? View.VISIBLE : View.GONE);
     }
@@ -596,31 +546,20 @@ public final class StoreActivity extends OronixActivity {
         }
         int fwd = updateSummary.forwardCount();
         int reb = updateSummary.rebuildCount();
-        String msg;
-        String btnLabel;
-        int btnBg, btnFg, btnRipple;
-        boolean rebuildsOnly;
-        if (fwd > 0) {
-            msg = I18n.p(S.store_batch_banner_updates_one, S.store_batch_banner_updates_other, fwd, fwd);
-            if (reb > 0) {
-                msg += I18n.p(S.store_batch_banner_plus_rebuilds_one, S.store_batch_banner_plus_rebuilds_other, reb, reb);
-            }
-            btnLabel = I18n.t(S.store_batch_btn_update_all_n, fwd);
-            btnBg = p.accentSoft;
-            btnFg = p.accentText;
-            btnRipple = p.accentPressed;
-            rebuildsOnly = false;
-        } else {
-            msg = I18n.p(S.store_batch_banner_rebuilds_only_one, S.store_batch_banner_rebuilds_only_other, reb, reb);
-            btnLabel = I18n.t(S.store_batch_btn_rebuilds_n, reb);
-            btnBg = p.surfaceMuted;
-            btnFg = p.textPrimary;
-            btnRipple = p.surfacePressed;
-            rebuildsOnly = true;
-        }
-        TextView msgTv = UiKit.text(this, msg, 12.5f, p.textPrimary, UiKit.SANS_MED);
-        batchUpdateBar.addView(msgTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        LinearLayout btn = UiKit.tonalButton(this, btnLabel, 0, btnBg, btnFg, btnRipple);
+        boolean rebuildsOnly = fwd <= 0;
+        String msg = !rebuildsOnly
+            ? I18n.p(S.store_batch_banner_updates_one, S.store_batch_banner_updates_other, fwd, fwd)
+                + (reb > 0 ? I18n.p(S.store_batch_banner_plus_rebuilds_one, S.store_batch_banner_plus_rebuilds_other, reb, reb) : "")
+            : I18n.p(S.store_batch_banner_rebuilds_only_one, S.store_batch_banner_rebuilds_only_other, reb, reb);
+        String btnLabel = I18n.t(rebuildsOnly ? S.store_batch_btn_rebuilds_n : S.store_batch_btn_update_all_n,
+            rebuildsOnly ? reb : fwd);
+
+        batchUpdateBar.addView(UiKit.text(this, msg, 12.5f, p.textPrimary, UiKit.SANS_MED),
+            StoreUi.lpWeight1(this, 0, 0));
+        LinearLayout btn = UiKit.tonalButton(this, btnLabel, 0,
+            rebuildsOnly ? p.surfaceMuted : p.accentSoft,
+            rebuildsOnly ? p.textPrimary : p.accentText,
+            rebuildsOnly ? p.surfacePressed : p.accentPressed);
         btn.setMinimumHeight(dp(34));
         btn.setPadding(dp(12), dp(6), dp(12), dp(6));
         btn.setOnClickListener(v -> startBatchUpdate(rebuildsOnly));
@@ -629,7 +568,7 @@ public final class StoreActivity extends OronixActivity {
     }
 
     private void startBatchUpdate(boolean rebuildsOnly) {
-        if (!isAlive() || activeOp.get() != null || batchUpdateActive) return;
+        if (!isAlive() || isBusy()) return;
         batchUpdateActive = true;
         StoreBatchUpdateHelper.startBatchUpdate(this, p, instance, updateSummary, rebuildsOnly, () -> {
             batchUpdateActive = false;
@@ -689,13 +628,11 @@ public final class StoreActivity extends OronixActivity {
                 }
             }
             installedFiltered = out;
-            int n = out.size();
-            setStatusHintText(n == 0 ? "" : I18n.p(S.store_installed_count_one, S.store_installed_count_other, n, n));
+            setCountHint(out.size(), S.store_installed_count_one, S.store_installed_count_other);
             renderEmptyAndList();
         } else {
             whitelistList = new ArrayList<>(whitelist);
-            int n = whitelistList.size();
-            setStatusHintText(n == 0 ? "" : I18n.p(S.store_whitelist_count_one, S.store_whitelist_count_other, n, n));
+            setCountHint(whitelistList.size(), S.store_whitelist_count_one, S.store_whitelist_count_other);
             renderEmptyAndList();
         }
     }
@@ -703,29 +640,17 @@ public final class StoreActivity extends OronixActivity {
     private void runBrowseSearch() {
         int gen = searchGen.incrementAndGet();
         syncBrowseChrome();
-        if (isCuratedSource()) {
-            String sys = NixStoreRepo.currentSystem();
-            if (searchQuery.isEmpty()) {
-                curatedBrowseMode = true;
-                browseRows = Collections.emptyList();
-                featuredRows = StoreFeaturedLogic.filter(featuredCatalog, sys, selectedCategoryId, "");
-                browseActions = Collections.emptyList();
-                int fn = featuredRows.size();
-                setStatusHintText(fn == 0 ? "" : I18n.p(S.store_curated_count_one, S.store_curated_count_other, fn, fn));
-                renderEmptyAndList();
-                return;
-            }
-            if (indexedCount < 0) {
-                curatedBrowseMode = true;
-                browseRows = Collections.emptyList();
-                featuredRows = StoreFeaturedLogic.filter(
-                    featuredCatalog, sys, StoreFeaturedLogic.CATEGORY_ALL, searchQuery);
-                browseActions = buildUnfetchedSearchActions(searchQuery);
-                int fn = featuredRows.size();
-                setStatusHintText(fn == 0 ? "" : I18n.p(S.store_curated_count_one, S.store_curated_count_other, fn, fn));
-                renderEmptyAndList();
-                return;
-            }
+        if (isCuratedSource() && (searchQuery.isEmpty() || indexedCount < 0)) {
+            boolean emptyQ = searchQuery.isEmpty();
+            curatedBrowseMode = true;
+            browseRows = Collections.emptyList();
+            featuredRows = StoreFeaturedLogic.filter(featuredCatalog, NixStoreRepo.currentSystem(),
+                emptyQ ? selectedCategoryId : StoreFeaturedLogic.CATEGORY_ALL,
+                emptyQ ? "" : searchQuery);
+            browseActions = emptyQ ? Collections.emptyList() : buildUnfetchedSearchActions(searchQuery);
+            setCountHint(featuredRows.size(), S.store_curated_count_one, S.store_curated_count_other);
+            renderEmptyAndList();
+            return;
         }
 
         curatedBrowseMode = false;
@@ -764,18 +689,12 @@ public final class StoreActivity extends OronixActivity {
         if (NixStoreLogic.isValidAttr(trimmed)) {
             String srcLabel = sourceSpec != null ? sourceSpec.name : NixStoreLogic.DEFAULT_SOURCE_ID;
             out.add(new StoreListAdapter.ActionItem(
-                R.drawable.ic_search,
-                I18n.t(S.store_direct_probe_title, trimmed),
-                I18n.t(S.store_direct_probe_sub, srcLabel),
-                true,
-                () -> openDirectAttrProbe(trimmed)));
+                R.drawable.ic_search, I18n.t(S.store_direct_probe_title, trimmed),
+                I18n.t(S.store_direct_probe_sub, srcLabel), true, () -> openDirectAttrProbe(trimmed)));
         }
         out.add(new StoreListAdapter.ActionItem(
-            R.drawable.ic_download,
-            I18n.t(S.store_dl_full_index_title),
-            I18n.t(S.store_dl_full_index_sub),
-            false,
-            this::startRefreshSource));
+            R.drawable.ic_download, I18n.t(S.store_dl_full_index_title),
+            I18n.t(S.store_dl_full_index_sub), false, this::startRefreshSource));
         return out;
     }
 
@@ -784,7 +703,7 @@ public final class StoreActivity extends OronixActivity {
         NixStoreLogic.SourceSpec spec = sourceSpec != null ? sourceSpec : NixStoreLogic.SourceSpec.nixosUnstable();
         NixStoreLogic.SourceState st = sourceState != null ? sourceState : NixStoreLogic.SourceState.defaultFor(spec.id);
         NixStoreLogic.PkgRow row = new NixStoreLogic.PkgRow(attr, attr, "", false, "");
-        StorePackageDialog.showPackageDialog(dialogHost, spec, st, row, findInstalledFor(spec.id, attr), "", false);
+        StorePackageDialog.showPackageDialog(this, spec, st, row, findInstalledFor(spec.id, attr), "", false);
     }
 
     private void openFeaturedItem(StoreFeaturedLogic.FeaturedItem item) {
@@ -792,7 +711,7 @@ public final class StoreActivity extends OronixActivity {
         NixStoreLogic.PkgRow row = item.toPkgRow(I18n.isChinese());
         NixStoreLogic.InstalledPkg existing = findInstalledFor(item.sourceId, item.attr);
         if (item.sourceId.equals(sourceId) && sourceSpec != null && sourceState != null) {
-            StorePackageDialog.showPackageDialog(dialogHost, sourceSpec, sourceState, row, existing, "", false);
+            StorePackageDialog.showPackageDialog(this, sourceSpec, sourceState, row, existing, "", false);
             return;
         }
         Context app = getApplicationContext();
@@ -801,19 +720,27 @@ public final class StoreActivity extends OronixActivity {
             NixStoreLogic.SourceSpec targetSpec = NixStoreRepo.findSource(app, targetSid);
             NixStoreLogic.SourceState targetState = NixStoreRepo.loadSource(app, targetSpec.id);
             main.post(() -> {
-                if (!isAlive()) return;
-                StorePackageDialog.showPackageDialog(dialogHost, targetSpec, targetState, row, existing, "", false);
+                if (isAlive()) StorePackageDialog.showPackageDialog(this, targetSpec, targetState, row, existing, "", false);
             });
         });
     }
 
-    private void renderEmptyAndList() {
+    private void pushAdapterData() {
         adapter.updateData(activeTab, curatedBrowseMode, browseRows, featuredRows, browseActions,
             installedFiltered, whitelistList, installedByAttr, installedBySourceAttr,
             installedUpdates, whitelist, sourceNames);
+    }
+
+    private void addEmptyText(String msg, float sp) {
+        TextView tv = UiKit.text(this, msg, sp, p.textSecondary, UiKit.SANS);
+        tv.setGravity(Gravity.CENTER);
+        emptyBox.addView(tv);
+    }
+
+    private void renderEmptyAndList() {
+        pushAdapterData();
         emptyBox.removeAllViews();
-        int count = adapter.getCount();
-        if (count > 0) {
+        if (adapter.getCount() > 0) {
             emptyBox.setVisibility(View.GONE);
             listView.setVisibility(View.VISIBLE);
             return;
@@ -827,33 +754,21 @@ public final class StoreActivity extends OronixActivity {
         if (activeTab == TAB_BROWSE) {
             if (indexedCount < 0) {
                 String label = sourceSpec != null ? sourceSpec.name : sourceId;
-                TextView tv = UiKit.text(this,
-                    I18n.t(S.store_empty_unfetched, label, sourceState.shortRev()),
-                    14f, p.textSecondary, UiKit.SANS);
-                tv.setGravity(Gravity.CENTER);
-                emptyBox.addView(tv);
+                addEmptyText(I18n.t(S.store_empty_unfetched, label, sourceState.shortRev()), 14f);
                 LinearLayout btn = UiKit.tonalButton(this, I18n.t(S.store_fetch_index), R.drawable.ic_download,
                     p.accentSoft, p.accentText, p.accentPressed);
                 btn.setOnClickListener(v -> startRefreshSource());
                 emptyBox.addView(btn, UiKit.lpWrap(this, 0, 14, 0, 0));
             } else if (searchQuery.isEmpty()) {
                 boolean flakeScan = sourceSpec != null && sourceSpec.isFlake() && sourceSpec.indexUrl.isEmpty();
-                TextView tv = UiKit.text(this,
-                    I18n.t(flakeScan ? S.store_empty_search_flake : S.store_empty_search_channel, indexedCount),
-                    13.5f, p.textSecondary, UiKit.SANS);
-                tv.setGravity(Gravity.CENTER);
-                emptyBox.addView(tv);
+                addEmptyText(I18n.t(flakeScan ? S.store_empty_search_flake : S.store_empty_search_channel, indexedCount), 13.5f);
             } else {
-                TextView tv = UiKit.text(this, I18n.t(S.store_empty_no_match, searchQuery),
-                    14f, p.textSecondary, UiKit.SANS);
-                tv.setGravity(Gravity.CENTER);
-                emptyBox.addView(tv);
+                addEmptyText(I18n.t(S.store_empty_no_match, searchQuery), 14f);
             }
         } else if (activeTab == TAB_INSTALLED) {
-            String msg = I18n.t(searchQuery.isEmpty() ? S.store_empty_installed : S.store_empty_installed_filter);
-            emptyBox.addView(UiKit.text(this, msg, 14f, p.textSecondary, UiKit.SANS));
+            addEmptyText(I18n.t(searchQuery.isEmpty() ? S.store_empty_installed : S.store_empty_installed_filter), 14f);
         } else {
-            emptyBox.addView(UiKit.text(this, I18n.t(S.store_empty_whitelist), 14f, p.textSecondary, UiKit.SANS));
+            addEmptyText(I18n.t(S.store_empty_whitelist), 14f);
         }
     }
 
@@ -893,8 +808,8 @@ public final class StoreActivity extends OronixActivity {
         pm.setOnMenuItemClickListener(item -> {
             int id = item.getItemId();
             if (id == 1) startRefreshSource();
-            else if (id == 5) StorePackageDialog.showSourceHistoryDialog(dialogHost);
-            else if (id == 2) confirmGc();
+            else if (id == 5) StorePackageDialog.showSourceHistoryDialog(this);
+            else if (id == 2) NixGcHelper.confirmAndRunGc(this, p, this::onGcCompleted);
             else if (id == 3) startActivity(new Intent(this, MirrorsActivity.class));
             else if (id == 4) startActivity(new Intent(this, SourcesActivity.class));
             return true;
@@ -902,64 +817,45 @@ public final class StoreActivity extends OronixActivity {
         pm.show();
     }
 
-    private void startRefreshSource() {
-        runCancellableOp(I18n.t(S.store_op_refresh), true, (cancel, onStatus) ->
-            NixStoreRepo.refreshSource(getApplicationContext(), instance, sourceId, cancel, onStatus),
+    void startRefreshSource() {
+        runCancellableOp(I18n.t(S.store_op_refresh),
+            (cancel, onStatus) -> NixStoreRepo.refreshSource(getApplicationContext(), instance, sourceId, cancel, onStatus),
             res -> {
                 sourceState = res.source;
                 indexedCount = res.packageCount;
                 updateHeaderMeta();
-                String msg;
-                if (!res.revChanged) {
-                    msg = I18n.t(S.store_refresh_latest, res.source.shortRev(), res.packageCount);
-                } else if (res.previousRev.isEmpty()) {
-                    msg = I18n.t(S.store_refresh_fetched, res.source.shortRev(), res.packageCount);
-                } else {
-                    msg = I18n.t(S.store_refresh_updated, NixStoreLogic.shortRev(res.previousRev),
-                        res.source.shortRev(), res.packageCount);
-                }
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, StoreUi.formatRefreshToast(res), Toast.LENGTH_SHORT).show();
                 reloadStateAsync();
             });
+    }
+
+    private void onGcCompleted() {
+        uninstalledThisSession = 0;
+        reclaimBarDismissed = false;
+        refreshReclaimBar();
+        reloadStateAsync();
     }
 
     private void refreshReclaimBar() {
         NixGcHelper.updateUninstallReclaimBar(this, p, reclaimBar,
             uninstalledThisSession, reclaimBarDismissed,
-            () -> reclaimBarDismissed = true,
-            () -> {
-                uninstalledThisSession = 0;
-                reclaimBarDismissed = false;
-                refreshReclaimBar();
-                reloadStateAsync();
-            });
+            () -> reclaimBarDismissed = true, this::onGcCompleted);
     }
 
-    private void confirmGc() {
-        NixGcHelper.confirmAndRunGc(this, p, () -> {
-            uninstalledThisSession = 0;
-            reclaimBarDismissed = false;
-            refreshReclaimBar();
-            reloadStateAsync();
-        });
-    }
-
-    private void setWhitelisted(String attr, boolean allow) {
+    void setWhitelisted(String attr, boolean allow) {
         if (allow) whitelist.add(attr);
         else whitelist.remove(attr);
         StorePrefs.setBuildWhitelist(this, whitelist);
         whitelistList = new ArrayList<>(whitelist);
         updateTabs();
         if (activeTab == TAB_WHITELIST) applyFilterNow();
-        else adapter.updateData(activeTab, curatedBrowseMode, browseRows, featuredRows, browseActions,
-            installedFiltered, whitelistList, installedByAttr, installedBySourceAttr,
-            installedUpdates, whitelist, sourceNames);
+        else pushAdapterData();
     }
 
-    private void confirmRemove(NixStoreLogic.InstalledPkg pkg) {
+    void confirmRemove(NixStoreLogic.InstalledPkg pkg) {
         UiKit.styledConfirmDialog(this, p, I18n.t(S.store_uninstall_title, pkg.displayTitle()),
             I18n.t(S.store_uninstall_msg, instance.name), I18n.t(S.common_uninstall), true,
-            () -> runCancellableOp(I18n.t(S.store_op_uninstall, pkg.displayTitle()), true, (cancel, onStatus) -> {
+            () -> runCancellableOp(I18n.t(S.store_op_uninstall, pkg.displayTitle()), (cancel, onStatus) -> {
                 NixStoreRepo.removePackage(getApplicationContext(), instance, pkg, cancel, onStatus);
                 return null;
             }, unused -> {
@@ -971,33 +867,16 @@ public final class StoreActivity extends OronixActivity {
             }));
     }
 
-    <T> void runCancellableOp(String title, boolean cancellable, OpBody<T> body, Consumer<T> onDone) {
-        runCancellableOp(title, cancellable, body, onDone, null);
+    <T> void runCancellableOp(String title, OpBody<T> body, Consumer<T> onDone) {
+        runCancellableOp(title, body, onDone, null);
     }
 
-    <T> void runCancellableOp(String title, boolean cancellable, OpBody<T> body,
-                              Consumer<T> onDone, Consumer<Throwable> onError) {
-        if (!isAlive() || activeOp.get() != null || batchUpdateActive) return;
-        HttpClient.CancelToken tok = AsyncActionRunner.runWithProgress(this, p, title,
-            I18n.t(S.common_preparing), cancellable, I18n.t(S.turnip_op_failed),
+    <T> void runCancellableOp(String title, OpBody<T> body, Consumer<T> onDone, Consumer<Throwable> onError) {
+        if (!isAlive() || isBusy()) return;
+        AsyncActionRunner.runWithProgress(this, p, title, I18n.t(S.common_preparing), true,
+            I18n.t(S.turnip_op_failed),
             (cancel, progress) -> body.run(cancel, msg -> progress.onStage(msg, 0)),
-            res -> {
-                activeOp.set(null);
-                if (onDone != null) onDone.accept(res);
-            },
-            () -> {
-                activeOp.set(null);
-                Toast.makeText(this, I18n.t(S.tapply_cancelled_reason), Toast.LENGTH_SHORT).show();
-            },
-            t -> {
-                activeOp.set(null);
-                if (onError != null) {
-                    onError.accept(t);
-                } else {
-                    AsyncActionRunner.showError(this, p, I18n.t(S.turnip_op_failed), t);
-                }
-            });
-        activeOp.set(tok);
+            onDone, null, onError);
     }
 
     private int sidePad() {
