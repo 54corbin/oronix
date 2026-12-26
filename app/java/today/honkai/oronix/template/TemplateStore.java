@@ -1,26 +1,18 @@
 package today.honkai.oronix.template;
 
 import android.content.Context;
-import android.system.ErrnoException;
-import android.system.Os;
-import android.system.OsConstants;
 import java.io.BufferedInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileDescriptor;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InterruptedIOException;
 import java.net.HttpURLConnection;
 import java.net.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.function.Consumer;
 import today.honkai.oronix.I18n;
@@ -28,6 +20,7 @@ import today.honkai.oronix.S;
 import today.honkai.oronix.core.GithubMirrorPolicy;
 import today.honkai.oronix.core.HttpClient;
 import today.honkai.oronix.core.MirrorLogic;
+import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.display.ViewportLayoutLogic;
 import today.honkai.oronix.distro.DesktopEntryLogic;
@@ -271,7 +264,7 @@ public final class TemplateStore {
             if (catFile == null || ef == null) {
                 throw new IOException(I18n.t(S.tpl_src_err_url_invalid));
             }
-            atomicWrite(catFile, payload.body.getBytes(StandardCharsets.UTF_8));
+            PosixFs.writePrivateBytesAtomic(catFile, payload.body.getBytes(StandardCharsets.UTF_8), 0600);
             writeOrDeleteEtagLocked(ef, payload.etag);
             cur.add(finalSpec);
             saveCustomSourcesLocked(app, cur);
@@ -289,8 +282,8 @@ public final class TemplateStore {
             List<TemplateSourceLogic.TemplateSourceSpec> list = listCustomSources(app);
             boolean removed = list.removeIf(s -> sourceId.equals(s.id));
             if (removed) saveCustomSourcesLocked(app, list);
-            safeDeleteFile(customCatalogFile(app, sourceId));
-            safeDeleteFile(customEtagFile(app, sourceId));
+            PosixFs.removeIfFileOrSymlink(customCatalogFile(app, sourceId));
+            PosixFs.removeIfFileOrSymlink(customEtagFile(app, sourceId));
             return removed;
         }
     }
@@ -301,7 +294,7 @@ public final class TemplateStore {
         if (!TemplateSourceLogic.isValidCustomSourceId(sourceId)) return 0L;
         synchronized (LOCK) {
             File f = customCatalogFile(ctx, sourceId);
-            if (isValidFile(f, TemplateLogic.MAX_CATALOG_JSON_BYTES)) {
+            if (PosixFs.isValidRegularFile(f, TemplateLogic.MAX_CATALOG_JSON_BYTES)) {
                 return Math.max(0L, f.lastModified());
             }
             return 0L;
@@ -371,7 +364,7 @@ public final class TemplateStore {
     static long lastUpdatedAtMs(Context ctx) {
         synchronized (LOCK) {
             File f = catalogFile(ctx);
-            if (isValidFile(f, TemplateLogic.MAX_CATALOG_JSON_BYTES)) {
+            if (PosixFs.isValidRegularFile(f, TemplateLogic.MAX_CATALOG_JSON_BYTES)) {
                 return Math.max(0L, f.lastModified());
             }
             return 0L;
@@ -386,7 +379,8 @@ public final class TemplateStore {
             } catch (Throwable ignored) {}
         }
         try (InputStream in = ctx.getApplicationContext().getAssets().open(CATALOG_ASSET)) {
-            String bundled = readCappedUtf8(in, TemplateLogic.MAX_CATALOG_JSON_BYTES, null);
+            String bundled = PosixFs.readCappedUtf8(in, TemplateLogic.MAX_CATALOG_JSON_BYTES, null,
+                I18n.t(S.tplstore_err_file_mb_limit, TemplateLogic.MAX_CATALOG_JSON_BYTES / 1048576));
             return TemplateLogic.parseCatalogJson(bundled, preferChinese);
         } catch (Throwable ignored) {
             return Collections.emptyList();
@@ -408,7 +402,7 @@ public final class TemplateStore {
 
     private static String readCachedFileUtf8(File f) {
         synchronized (LOCK) {
-            if (!isValidFile(f, TemplateLogic.MAX_CATALOG_JSON_BYTES)) return null;
+            if (!PosixFs.isValidRegularFile(f, TemplateLogic.MAX_CATALOG_JSON_BYTES)) return null;
             try {
                 return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
             } catch (Throwable ignored) {
@@ -443,7 +437,7 @@ public final class TemplateStore {
         long updatedAt;
         synchronized (LOCK) {
             File catFile = catalogFile(app);
-            atomicWrite(catFile, payload.body.getBytes(StandardCharsets.UTF_8));
+            PosixFs.writePrivateBytesAtomic(catFile, payload.body.getBytes(StandardCharsets.UTF_8), 0600);
             writeOrDeleteEtagLocked(etagFile(app), payload.etag);
             updatedAt = catFile.lastModified();
             if (updatedAt <= 0L) updatedAt = System.currentTimeMillis();
@@ -498,7 +492,7 @@ public final class TemplateStore {
             if (!stillPresent) {
                 return new RefreshResult(false, parsed.size(), System.currentTimeMillis());
             }
-            atomicWrite(catFile, payload.body.getBytes(StandardCharsets.UTF_8));
+            PosixFs.writePrivateBytesAtomic(catFile, payload.body.getBytes(StandardCharsets.UTF_8), 0600);
             writeOrDeleteEtagLocked(ef, payload.etag);
             updatedAt = catFile.lastModified();
             if (updatedAt <= 0L) updatedAt = System.currentTimeMillis();
@@ -572,7 +566,8 @@ public final class TemplateStore {
                 String etag = MirrorLogic.sanitizeHeaderValue(conn.getHeaderField("ETag"));
                 String json;
                 try (InputStream in = new BufferedInputStream(conn.getInputStream(), 16384)) {
-                    json = readCappedUtf8(in, TemplateLogic.MAX_CATALOG_JSON_BYTES, cancel);
+                    json = PosixFs.readCappedUtf8(in, TemplateLogic.MAX_CATALOG_JSON_BYTES, cancel,
+                        I18n.t(S.tplstore_err_file_mb_limit, TemplateLogic.MAX_CATALOG_JSON_BYTES / 1048576));
                 }
                 if (json.trim().isEmpty()) {
                     throw new IOException(I18n.t(S.tplstore_err_remote_empty));
@@ -599,7 +594,7 @@ public final class TemplateStore {
     }
 
     private static String readEtagLocked(File ef) {
-        if (!isValidFile(ef, 4096)) return "";
+        if (!PosixFs.isValidRegularFile(ef, 4096)) return "";
         try {
             String raw = new String(Files.readAllBytes(ef.toPath()), StandardCharsets.UTF_8);
             return MirrorLogic.sanitizeHeaderValue(raw);
@@ -611,19 +606,13 @@ public final class TemplateStore {
     private static void writeOrDeleteEtagLocked(File ef, String etag) throws IOException {
         if (ef == null) return;
         if (etag != null && !etag.isEmpty()) {
-            atomicWrite(ef, (etag + "\n").getBytes(StandardCharsets.UTF_8));
+            PosixFs.writePrivateBytesAtomic(ef, (etag + "\n").getBytes(StandardCharsets.UTF_8), 0600);
         } else {
-            safeDeleteFile(ef);
+            PosixFs.removeIfFileOrSymlink(ef);
         }
     }
 
-    private static void safeDeleteFile(File f) {
-        if (f != null && !isSymlink(f) && f.isFile()) {
-            f.delete();
-        }
-    }
-
-    /* ======================== MODEL CONVERSIONS & IO HELPERS ======================== */
+    /* ======================== MODEL CONVERSIONS ======================== */
 
     static Instance.AppOverride toInstanceOverride(TemplateLogic.TemplateAppOverride src) {
         Instance.AppOverride dst = new Instance.AppOverride();
@@ -650,83 +639,5 @@ public final class TemplateStore {
         dst.terminal = src.terminal;
         dst.workDir = src.workDir;
         return dst;
-    }
-
-    private static String readCappedUtf8(InputStream in, int maxBytes, HttpClient.CancelToken cancel) throws IOException {
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        byte[] buf = new byte[8192];
-        int n;
-        while ((n = in.read(buf)) > 0) {
-            if (cancel != null) cancel.check();
-            if (bos.size() + n > maxBytes) {
-                throw new IOException(I18n.t(S.tplstore_err_file_mb_limit, maxBytes / 1048576));
-            }
-            bos.write(buf, 0, n);
-        }
-        return bos.toString(StandardCharsets.UTF_8.name());
-    }
-
-    private static void atomicWrite(File target, byte[] content) throws IOException {
-        File dir = target.getParentFile();
-        if (dir != null) {
-            if (isSymlink(dir)) throw new IOException("Invalid catalog directory: " + dir.getName());
-            if (!dir.isDirectory() && !dir.mkdirs()) {
-                throw new IOException("Unable to create directory: " + dir);
-            }
-            if (isSymlink(dir)) throw new IOException("Invalid catalog directory: " + dir.getName());
-        }
-        if (isSymlink(target) || target.isDirectory()) {
-            throw new IOException("Invalid catalog file target: " + target.getName());
-        }
-        byte[] rnd = new byte[8];
-        new SecureRandom().nextBytes(rnd);
-        StringBuilder suffix = new StringBuilder(16);
-        for (byte b : rnd) suffix.append(String.format(Locale.US, "%02x", b & 0xff));
-        File tmp = new File(dir, "." + target.getName() + "." + suffix + ".tmp");
-        FileDescriptor fd = null;
-        try {
-            fd = Os.open(tmp.getPath(),
-                OsConstants.O_WRONLY | OsConstants.O_CREAT | OsConstants.O_EXCL | OsConstants.O_NOFOLLOW, 0600);
-            int off = 0;
-            while (off < content.length) {
-                int w = Os.write(fd, content, off, content.length - off);
-                if (w <= 0) throw new IOException("Short write updating " + target.getName());
-                off += w;
-            }
-            Os.fsync(fd);
-            Os.close(fd);
-            fd = null;
-            Os.rename(tmp.getPath(), target.getPath());
-        } catch (ErrnoException | InterruptedIOException e) {
-            throw new IOException(e.getMessage(), e);
-        } finally {
-            if (fd != null) {
-                try { Os.close(fd); } catch (Throwable ignored) {}
-            }
-            if (existsLstat(tmp)) {
-                try { Os.remove(tmp.getPath()); } catch (Throwable ignored) {}
-            }
-        }
-    }
-
-    private static boolean isValidFile(File f, int maxBytes) {
-        return f != null && !isSymlink(f) && f.isFile() && f.length() > 0 && f.length() <= maxBytes;
-    }
-
-    private static boolean existsLstat(File f) {
-        try {
-            Os.lstat(f.getPath());
-            return true;
-        } catch (Throwable e) {
-            return false;
-        }
-    }
-
-    private static boolean isSymlink(File f) {
-        try {
-            return OsConstants.S_ISLNK(Os.lstat(f.getPath()).st_mode);
-        } catch (Throwable e) {
-            return false;
-        }
     }
 }

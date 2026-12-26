@@ -10,15 +10,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.system.Os;
-import android.system.OsConstants;
-import android.system.StructStat;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileDescriptor;
 import java.io.IOException;
 import java.net.Proxy;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -339,7 +333,7 @@ public final class UpdateHubStore {
         File f = manifestFile(ctx.getApplicationContext());
         String raw;
         synchronized (MANIFEST_LOCK) {
-            raw = readPrivateTextNoFollow(f, UpdateManifestLogic.MAX_MANIFEST_BYTES);
+            raw = PosixFs.readPrivateTextNoFollow(f, UpdateManifestLogic.MAX_MANIFEST_BYTES);
         }
         if (raw == null) return null;
         try {
@@ -353,7 +347,7 @@ public final class UpdateHubStore {
         File ef = etagFile(app);
         String raw;
         synchronized (MANIFEST_LOCK) {
-            raw = readPrivateTextNoFollow(ef, 4096);
+            raw = PosixFs.readPrivateTextNoFollow(ef, 4096);
         }
         return raw != null ? MirrorLogic.sanitizeHeaderValue(raw.trim()) : "";
     }
@@ -465,36 +459,6 @@ public final class UpdateHubStore {
         return new File(app.getFilesDir(), DIRECT_MANIFEST_PREFIX + id + ".etag");
     }
 
-    /** Reads a private regular file via {@code O_RDONLY | O_NOFOLLOW} up to {@code maxBytes}, or {@code null}. */
-    private static String readPrivateTextNoFollow(File f, int maxBytes) {
-        if (f == null || maxBytes <= 0) return null;
-        FileDescriptor fd = null;
-        try {
-            fd = Os.open(f.getPath(), OsConstants.O_RDONLY | OsConstants.O_NOFOLLOW, 0);
-            StructStat st = Os.fstat(fd);
-            if (!OsConstants.S_ISREG(st.st_mode) || st.st_size <= 0L || st.st_size > maxBytes) {
-                return null;
-            }
-            ByteArrayOutputStream out = new ByteArrayOutputStream((int) st.st_size);
-            byte[] buf = new byte[Math.min(4096, maxBytes)];
-            int total = 0;
-            while (true) {
-                int n = Os.read(fd, buf, 0, buf.length);
-                if (n <= 0) break;
-                total += n;
-                if (total > maxBytes) return null;
-                out.write(buf, 0, n);
-            }
-            return out.size() > 0 ? new String(out.toByteArray(), StandardCharsets.UTF_8) : null;
-        } catch (Throwable ignored) {
-            return null;
-        } finally {
-            if (fd != null) {
-                try { Os.close(fd); } catch (Throwable ignored) {}
-            }
-        }
-    }
-
     /**
      * Reads and validates the cached per-component {@code <filesDir>/release-meta-<id>.json}
      * manifest via {@code O_NOFOLLOW}, or {@code null} if absent, unsupported, or invalid.
@@ -507,7 +471,7 @@ public final class UpdateHubStore {
         File f = directManifestFile(ctx.getApplicationContext(), id);
         String raw;
         synchronized (MANIFEST_LOCK) {
-            raw = readPrivateTextNoFollow(f, UpdateManifestLogic.MAX_SINGLE_MANIFEST_BYTES);
+            raw = PosixFs.readPrivateTextNoFollow(f, UpdateManifestLogic.MAX_SINGLE_MANIFEST_BYTES);
         }
         if (raw == null) return null;
         try {
@@ -521,7 +485,7 @@ public final class UpdateHubStore {
         File ef = directEtagFile(app, id);
         String raw;
         synchronized (MANIFEST_LOCK) {
-            raw = readPrivateTextNoFollow(ef, 4096);
+            raw = PosixFs.readPrivateTextNoFollow(ef, 4096);
         }
         return raw != null ? MirrorLogic.sanitizeHeaderValue(raw.trim()) : "";
     }

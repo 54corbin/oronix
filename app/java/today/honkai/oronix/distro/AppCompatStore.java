@@ -1,28 +1,21 @@
 package today.honkai.oronix.distro;
 
 import android.content.Context;
-import android.system.ErrnoException;
-import android.system.Os;
-import android.system.OsConstants;
 import java.io.BufferedInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileDescriptor;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InterruptedIOException;
 import java.net.HttpURLConnection;
 import java.net.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.security.SecureRandom;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import today.honkai.oronix.core.GithubMirrorPolicy;
 import today.honkai.oronix.core.HttpClient;
 import today.honkai.oronix.core.MirrorLogic;
+import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
 
 /**
@@ -62,7 +55,7 @@ public final class AppCompatStore {
         if (ctx == null) return 0L;
         synchronized (LOCK) {
             File cf = cacheFile(ctx.getApplicationContext());
-            if (isValidFile(cf, AppCompatLogic.MAX_JSON_BYTES)) {
+            if (PosixFs.isValidRegularFile(cf, AppCompatLogic.MAX_JSON_BYTES)) {
                 return Math.max(0L, cf.lastModified());
             }
             return 0L;
@@ -73,7 +66,7 @@ public final class AppCompatStore {
     public static boolean isUsingCachedCopy(Context ctx) {
         if (ctx == null) return false;
         synchronized (LOCK) {
-            return isValidFile(cacheFile(ctx.getApplicationContext()), AppCompatLogic.MAX_JSON_BYTES);
+            return PosixFs.isValidRegularFile(cacheFile(ctx.getApplicationContext()), AppCompatLogic.MAX_JSON_BYTES);
         }
     }
 
@@ -91,14 +84,15 @@ public final class AppCompatStore {
 
     private static AppCompatLogic.Rules loadFromCacheOrAssetLocked(Context app) {
         File cf = cacheFile(app);
-        if (isValidFile(cf, AppCompatLogic.MAX_JSON_BYTES)) {
+        if (PosixFs.isValidRegularFile(cf, AppCompatLogic.MAX_JSON_BYTES)) {
             try {
                 byte[] raw = Files.readAllBytes(cf.toPath());
                 return AppCompatLogic.parseJson(raw);
             } catch (Throwable ignored) {}
         }
         try (InputStream in = app.getAssets().open(AppCompatLogic.ASSET_PATH)) {
-            byte[] raw = readCappedBytes(in, AppCompatLogic.MAX_JSON_BYTES, null);
+            byte[] raw = PosixFs.readCappedBytes(in, AppCompatLogic.MAX_JSON_BYTES, null,
+                "app-recipes.json exceeds " + AppCompatLogic.MAX_JSON_BYTES + " byte limit");
             return AppCompatLogic.parseJson(raw);
         } catch (Throwable ignored) {}
         return AppCompatLogic.defaultRules();
@@ -115,11 +109,11 @@ public final class AppCompatStore {
         String ifNoneMatch = "";
         synchronized (LOCK) {
             File cf = cacheFile(app);
-            if (isValidFile(cf, AppCompatLogic.MAX_JSON_BYTES)) {
+            if (PosixFs.isValidRegularFile(cf, AppCompatLogic.MAX_JSON_BYTES)) {
                 try {
                     AppCompatLogic.parseJson(Files.readAllBytes(cf.toPath()));
                     File ef = etagFile(app);
-                    if (isValidFile(ef, 4096)) {
+                    if (PosixFs.isValidRegularFile(ef, 4096)) {
                         String raw = new String(Files.readAllBytes(ef.toPath()), StandardCharsets.UTF_8);
                         ifNoneMatch = MirrorLogic.sanitizeHeaderValue(raw);
                     }
@@ -153,16 +147,17 @@ public final class AppCompatStore {
                 String etag = MirrorLogic.sanitizeHeaderValue(conn.getHeaderField("ETag"));
                 byte[] raw;
                 try (InputStream in = new BufferedInputStream(conn.getInputStream(), 16384)) {
-                    raw = readCappedBytes(in, AppCompatLogic.MAX_JSON_BYTES, cancel);
+                    raw = PosixFs.readCappedBytes(in, AppCompatLogic.MAX_JSON_BYTES, cancel,
+                        "app-recipes.json exceeds " + AppCompatLogic.MAX_JSON_BYTES + " byte limit");
                 }
                 AppCompatLogic.Rules parsed = AppCompatLogic.parseJson(raw);
                 synchronized (LOCK) {
-                    atomicWrite(cacheFile(app), raw);
+                    PosixFs.writePrivateBytesAtomic(cacheFile(app), raw, 0600);
                     File ef = etagFile(app);
                     if (!etag.isEmpty()) {
-                        atomicWrite(ef, (etag + "\n").getBytes(StandardCharsets.UTF_8));
-                    } else if (ef.isFile() && !isSymlink(ef)) {
-                        ef.delete();
+                        PosixFs.writePrivateBytesAtomic(ef, (etag + "\n").getBytes(StandardCharsets.UTF_8), 0600);
+                    } else {
+                        PosixFs.removeIfFileOrSymlink(ef);
                     }
                     DesktopEntryLogic.setActiveRules(parsed);
                     loaded = true;
@@ -214,79 +209,5 @@ public final class AppCompatStore {
         if (ctx == null) return;
         Context app = ctx.getApplicationContext();
         REFRESH_EXEC.execute(() -> refreshBestEffort(app, null));
-    }
-
-    private static byte[] readCappedBytes(InputStream in, int maxBytes, HttpClient.CancelToken cancel) throws IOException {
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        byte[] buf = new byte[8192];
-        int n;
-        while ((n = in.read(buf)) > 0) {
-            if (cancel != null) cancel.check();
-            if (bos.size() + n > maxBytes) {
-                throw new IOException("app-recipes.json exceeds " + maxBytes + " byte limit");
-            }
-            bos.write(buf, 0, n);
-        }
-        return bos.toByteArray();
-    }
-
-    private static void atomicWrite(File target, byte[] content) throws IOException {
-        File dir = target.getParentFile();
-        if (dir != null && !dir.isDirectory() && !dir.mkdirs()) {
-            throw new IOException("Unable to create directory: " + dir);
-        }
-        if (isSymlink(target) || target.isDirectory()) {
-            throw new IOException("Invalid compat file target: " + target.getName());
-        }
-        byte[] rnd = new byte[8];
-        new SecureRandom().nextBytes(rnd);
-        StringBuilder suffix = new StringBuilder(16);
-        for (byte b : rnd) suffix.append(String.format(Locale.US, "%02x", b & 0xff));
-        File tmp = new File(dir, "." + target.getName() + "." + suffix + ".tmp");
-        FileDescriptor fd = null;
-        try {
-            fd = Os.open(tmp.getPath(),
-                OsConstants.O_WRONLY | OsConstants.O_CREAT | OsConstants.O_EXCL | OsConstants.O_NOFOLLOW, 0600);
-            int off = 0;
-            while (off < content.length) {
-                int w = Os.write(fd, content, off, content.length - off);
-                if (w <= 0) throw new IOException("Short write updating " + target.getName());
-                off += w;
-            }
-            Os.fsync(fd);
-            Os.close(fd);
-            fd = null;
-            Os.rename(tmp.getPath(), target.getPath());
-        } catch (ErrnoException | InterruptedIOException e) {
-            throw new IOException(e.getMessage(), e);
-        } finally {
-            if (fd != null) {
-                try { Os.close(fd); } catch (Throwable ignored) {}
-            }
-            if (existsLstat(tmp)) {
-                try { Os.remove(tmp.getPath()); } catch (Throwable ignored) {}
-            }
-        }
-    }
-
-    private static boolean isValidFile(File f, int maxBytes) {
-        return f != null && !isSymlink(f) && f.isFile() && f.length() > 0 && f.length() <= maxBytes;
-    }
-
-    private static boolean existsLstat(File f) {
-        try {
-            Os.lstat(f.getPath());
-            return true;
-        } catch (Throwable e) {
-            return false;
-        }
-    }
-
-    private static boolean isSymlink(File f) {
-        try {
-            return OsConstants.S_ISLNK(Os.lstat(f.getPath()).st_mode);
-        } catch (Throwable e) {
-            return false;
-        }
     }
 }

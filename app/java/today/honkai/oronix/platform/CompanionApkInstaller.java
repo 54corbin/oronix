@@ -32,7 +32,6 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -201,7 +200,7 @@ public final class CompanionApkInstaller {
             File dst,
             HttpClient.CancelToken cancel,
             ProgressCallback progress) throws IOException {
-        byte[] expectedDigest = hexToBytes(expectedSha256Hex);
+        byte[] expectedDigest = PosixFs.hexToBytes(expectedSha256Hex);
         String rawProxy = PrefsStore.getProxy(app);
         Proxy proxy = HttpClient.parseProxy(rawProxy);
         List<GithubMirrorPolicy.CandidateUrl> candidates =
@@ -242,41 +241,27 @@ public final class CompanionApkInstaller {
 
                 long done = 0L;
                 long lastCb = 0L;
-                FileDescriptor fd = null;
-                try {
-                    fd = Os.open(dst.getPath(),
-                        OsConstants.O_WRONLY | OsConstants.O_CREAT | OsConstants.O_EXCL | OsConstants.O_NOFOLLOW,
-                        0600);
-                    FileOutputStream fos = new FileOutputStream(fd);
-                    fd = null; /* Ownership transferred to FileOutputStream. */
-                    try (InputStream in = new BufferedInputStream(conn.getInputStream(), 65536);
-                         FileOutputStream out = fos) {
-                        byte[] buf = new byte[65536];
-                        int n;
-                        while ((n = in.read(buf)) > 0) {
-                            if (cancel != null) cancel.check();
-                            done += n;
-                            if (done > UpdateManifestLogic.MAX_APK_BYTES) {
-                                throw new IOException("APK exceeds maximum allowed size");
-                            }
-                            md.update(buf, 0, n);
-                            out.write(buf, 0, n);
-                            if (done - lastCb >= 65536L || (total > 0L && done == total)) {
-                                lastCb = done;
-                                int pct = total > 0L ? (5 + (int) Math.min(75L, (done * 75L) / total)) : 35;
-                                reportProgress(progress, Stage.DOWNLOADING, pct, done, total);
-                            }
-                        }
+                try (InputStream in = new BufferedInputStream(conn.getInputStream(), 65536);
+                     FileOutputStream out = PosixFs.openExclusiveNoFollow(dst, 0600)) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
                         if (cancel != null) cancel.check();
-                        out.flush();
-                        out.getFD().sync();
+                        done += n;
+                        if (done > UpdateManifestLogic.MAX_APK_BYTES) {
+                            throw new IOException("APK exceeds maximum allowed size");
+                        }
+                        md.update(buf, 0, n);
+                        out.write(buf, 0, n);
+                        if (done - lastCb >= 65536L || (total > 0L && done == total)) {
+                            lastCb = done;
+                            int pct = total > 0L ? (5 + (int) Math.min(75L, (done * 75L) / total)) : 35;
+                            reportProgress(progress, Stage.DOWNLOADING, pct, done, total);
+                        }
                     }
-                } catch (ErrnoException ee) {
-                    throw new IOException("Failed to create staged APK: " + ee.getMessage(), ee);
-                } finally {
-                    if (fd != null) {
-                        try { Os.close(fd); } catch (Throwable ignored) {}
-                    }
+                    if (cancel != null) cancel.check();
+                    out.flush();
+                    out.getFD().sync();
                 }
 
                 if (done <= 0L || (expectedSizeBytes > 0L && done != expectedSizeBytes)) {
@@ -571,22 +556,10 @@ public final class CompanionApkInstaller {
         return true;
     }
 
-    private static byte[] hexToBytes(String hex64) {
-        byte[] out = new byte[hex64.length() / 2];
-        for (int i = 0; i < out.length; i++) {
-            int hi = Character.digit(hex64.charAt(i * 2), 16);
-            int lo = Character.digit(hex64.charAt(i * 2 + 1), 16);
-            out[i] = (byte) ((hi << 4) | lo);
-        }
-        return out;
-    }
-
     private static String randomHex8() {
         byte[] b = new byte[8];
         RNG.nextBytes(b);
-        StringBuilder sb = new StringBuilder(16);
-        for (byte v : b) sb.append(String.format(Locale.US, "%02x", v & 0xff));
-        return sb.toString();
+        return PosixFs.hexLower(b);
     }
 
     private static void reportProgress(ProgressCallback cb, Stage stage, int pct, long done, long total) {

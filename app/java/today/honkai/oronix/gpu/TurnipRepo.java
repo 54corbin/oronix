@@ -1,7 +1,6 @@
 package today.honkai.oronix.gpu;
 
 import android.content.Context;
-import android.system.Os;
 import android.util.Log;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -276,7 +275,10 @@ public final class TurnipRepo {
                                 cachedV2JsonMtime = jsonFile.lastModified();
                             }
                             if (!idxRes.etag.isEmpty()) {
-                                writeBytesAtomic(etagFile, (idxRes.etag + "\n").getBytes(StandardCharsets.UTF_8));
+                                try {
+                                    PosixFs.writePrivateBytesAtomic(etagFile,
+                                        (idxRes.etag + "\n").getBytes(StandardCharsets.UTF_8), 0600);
+                                } catch (Throwable ignored) {}
                             }
                         }
                         return rechecked;
@@ -344,15 +346,18 @@ public final class TurnipRepo {
 
                 synchronized (CATALOG_V2_LOCK) {
                     try {
-                        writeBytesAtomicChecked(sigFile, (sigText + "\n").getBytes(StandardCharsets.UTF_8));
-                        writeBytesAtomicChecked(jsonFile, idxRes.bytes);
+                        PosixFs.writePrivateBytesAtomic(sigFile, (sigText + "\n").getBytes(StandardCharsets.UTF_8), 0600);
+                        PosixFs.writePrivateBytesAtomic(jsonFile, idxRes.bytes, 0600);
                     } catch (IOException writeErr) {
                         clearCatalogV2MemoLocked();
                         etagFile.delete();
                         throw writeErr;
                     }
                     if (!idxRes.etag.isEmpty()) {
-                        writeBytesAtomic(etagFile, (idxRes.etag + "\n").getBytes(StandardCharsets.UTF_8));
+                        try {
+                            PosixFs.writePrivateBytesAtomic(etagFile,
+                                (idxRes.etag + "\n").getBytes(StandardCharsets.UTF_8), 0600);
+                        } catch (Throwable ignored) {}
                     } else {
                         etagFile.delete();
                     }
@@ -448,7 +453,7 @@ public final class TurnipRepo {
                     if (!isZipFile(dst)) {
                         throw new IOException(I18n.t(S.distro_err_zip_invalid));
                     }
-                    if (!constantTimeEqualsAscii(normSha, gotSha)) {
+                    if (!PosixFs.constantTimeEqualsAscii(normSha, gotSha)) {
                         String warn = "SECURITY: GPU pack SHA-256 mismatch from " + cand.url
                             + " (expected=" + normSha + ", got=" + gotSha + ")";
                         Log.w(TAG, warn);
@@ -615,7 +620,7 @@ public final class TurnipRepo {
                 }
                 if (progress != null) progress.onProgress(done, denom > 0L ? denom : done);
             }
-            return hexLower(md.digest());
+            return PosixFs.hexLower(md.digest());
         } catch (IOException e) {
             if (cancel != null && cancel.isCancelled()) throw new HttpClient.CancelledException();
             throw e;
@@ -623,24 +628,6 @@ public final class TurnipRepo {
             if (cancel != null) cancel.conn.compareAndSet(conn, null);
             conn.disconnect();
         }
-    }
-
-    private static boolean constantTimeEqualsAscii(String a, String b) {
-        if (a == null || b == null) return false;
-        return MessageDigest.isEqual(
-            a.getBytes(StandardCharsets.US_ASCII),
-            b.getBytes(StandardCharsets.US_ASCII));
-    }
-
-    private static String hexLower(byte[] bytes) {
-        final char[] hex = "0123456789abcdef".toCharArray();
-        char[] out = new char[bytes.length * 2];
-        for (int i = 0; i < bytes.length; i++) {
-            int v = bytes[i] & 0xff;
-            out[i * 2] = hex[v >>> 4];
-            out[i * 2 + 1] = hex[v & 0x0f];
-        }
-        return new String(out);
     }
 
     private static void recordMirrorOk(GithubMirrorPolicy.CandidateUrl cand) {
@@ -653,38 +640,6 @@ public final class TurnipRepo {
         if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
             GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordFailure(cand.mirrorPrefix, System.currentTimeMillis());
         }
-    }
-
-    private static void writeBytesAtomicChecked(File dst, byte[] bytes) throws IOException {
-        File parent = dst.getParentFile();
-        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
-            throw new IOException("Cannot create directory: " + parent.getPath());
-        }
-        File tmp = new File(parent, "." + dst.getName() + "." + PosixFs.TMP_SEQ.incrementAndGet() + ".tmp");
-        boolean committed = false;
-        try {
-            try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                fos.write(bytes);
-                fos.getFD().sync();
-            }
-            try {
-                Os.chmod(tmp.getPath(), 0600);
-            } catch (Throwable ignored) {}
-            try {
-                Os.rename(tmp.getPath(), dst.getPath());
-            } catch (Throwable e) {
-                throw new IOException("Atomic rename failed for " + dst.getPath() + ": " + e.getMessage(), e);
-            }
-            committed = true;
-        } finally {
-            if (!committed) tmp.delete();
-        }
-    }
-
-    private static void writeBytesAtomic(File dst, byte[] bytes) {
-        try {
-            writeBytesAtomicChecked(dst, bytes);
-        } catch (Throwable ignored) {}
     }
 
     static boolean isZipFile(File f) {

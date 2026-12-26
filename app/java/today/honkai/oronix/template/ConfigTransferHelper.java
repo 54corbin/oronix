@@ -21,7 +21,6 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.io.BufferedInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -41,6 +40,7 @@ import today.honkai.oronix.core.GithubMirrorPolicy;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.HttpClient;
 import today.honkai.oronix.core.MirrorLogic;
+import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.FlakeAssetSync;
@@ -1178,7 +1178,8 @@ public final class ConfigTransferHelper {
     private static String readUtf8FromUri(Context app, Uri uri, HttpClient.CancelToken cancel) throws IOException {
         try (InputStream raw = app.getContentResolver().openInputStream(uri)) {
             if (raw == null) throw new IOException("Unable to open selected file");
-            return readCappedUtf8(new BufferedInputStream(raw, 16384), ConfigBundleLogic.MAX_BUNDLE_BYTES, cancel);
+            return PosixFs.readCappedUtf8(new BufferedInputStream(raw, 16384),
+                ConfigBundleLogic.MAX_BUNDLE_BYTES, cancel, I18n.t(S.setsec_backup_err_too_large));
         }
     }
 
@@ -1200,7 +1201,8 @@ public final class ConfigTransferHelper {
                     app, cand.url, proxy, MirrorLogic.ACCEPT_ANY, null, null, connectTimeout, cancel);
                 String body;
                 try (InputStream in = new BufferedInputStream(conn.getInputStream(), 16384)) {
-                    body = readCappedUtf8(in, ConfigBundleLogic.MAX_BUNDLE_BYTES, cancel);
+                    body = PosixFs.readCappedUtf8(in, ConfigBundleLogic.MAX_BUNDLE_BYTES, cancel,
+                        I18n.t(S.setsec_backup_err_too_large));
                 }
                 if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
                     GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordSuccess(cand.mirrorPrefix);
@@ -1221,20 +1223,6 @@ public final class ConfigTransferHelper {
             }
         }
         throw lastErr != null ? lastErr : new IOException("Download failed");
-    }
-
-    private static String readCappedUtf8(InputStream in, int maxBytes, HttpClient.CancelToken cancel) throws IOException {
-        ByteArrayOutputStream bos = new ByteArrayOutputStream(4096);
-        byte[] buf = new byte[8192];
-        int n;
-        while ((n = in.read(buf)) > 0) {
-            if (cancel != null) cancel.check();
-            if (bos.size() + n > maxBytes) {
-                throw new IOException(I18n.t(S.setsec_backup_err_too_large));
-            }
-            bos.write(buf, 0, n);
-        }
-        return bos.toString(StandardCharsets.UTF_8.name());
     }
 
     private static String resolveAppVersion(Context ctx) {

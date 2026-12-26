@@ -405,7 +405,10 @@ public final class CastWebStore {
                         CastWebLogic.MAX_MANIFEST_BYTES, timeout, cancel);
                     if (res.notModified && hasVerifiedInstalled) {
                         recordMirrorOk(cand);
-                        if (!res.etag.isEmpty()) writeTextAtomic(ef, res.etag + "\n");
+                        if (!res.etag.isEmpty()) {
+                            PosixFs.writePrivateBytesAtomic(ef,
+                                (res.etag + "\n").getBytes(StandardCharsets.UTF_8), 0600);
+                        }
                         if (progress != null) progress.onStage(I18n.t(S.setsec_stor_dl_done), 100);
                         return new UpdateResult(installed, false);
                     }
@@ -450,9 +453,14 @@ public final class CastWebStore {
                     manifest.updatedAt,
                     (installed != null && installed.installedAtMs > 0L)
                         ? installed.installedAtMs : System.currentTimeMillis());
-                writeTextAtomic(mf, CastWebLogic.serializeInstalledMeta(refreshed) + "\n");
-                if (!manifestEtag.isEmpty()) writeTextAtomic(ef, manifestEtag + "\n");
-                else ef.delete();
+                PosixFs.writePrivateBytesAtomic(mf,
+                    (CastWebLogic.serializeInstalledMeta(refreshed) + "\n").getBytes(StandardCharsets.UTF_8), 0600);
+                if (!manifestEtag.isEmpty()) {
+                    PosixFs.writePrivateBytesAtomic(ef,
+                        (manifestEtag + "\n").getBytes(StandardCharsets.UTF_8), 0600);
+                } else {
+                    ef.delete();
+                }
                 clearMetaCache();
                 if (progress != null) progress.onStage(I18n.t(S.setsec_stor_dl_done), 100);
                 boolean versionChanged = installed == null || !manifest.version.equals(installed.version);
@@ -518,9 +526,14 @@ public final class CastWebStore {
             CastWebLogic.InstalledWebMeta meta = new CastWebLogic.InstalledWebMeta(
                 manifest.version, manifest.sha256, manifest.size,
                 manifest.protocolMajor, manifest.updatedAt, System.currentTimeMillis());
-            writeTextAtomic(mf, CastWebLogic.serializeInstalledMeta(meta) + "\n");
-            if (!manifestEtag.isEmpty()) writeTextAtomic(ef, manifestEtag + "\n");
-            else ef.delete();
+            PosixFs.writePrivateBytesAtomic(mf,
+                (CastWebLogic.serializeInstalledMeta(meta) + "\n").getBytes(StandardCharsets.UTF_8), 0600);
+            if (!manifestEtag.isEmpty()) {
+                PosixFs.writePrivateBytesAtomic(ef,
+                    (manifestEtag + "\n").getBytes(StandardCharsets.UTF_8), 0600);
+            } else {
+                ef.delete();
+            }
             clearMetaCache();
 
             AppLogStore.append("", AppLogStore.CAT_EVENT, "aquicast",
@@ -775,27 +788,6 @@ public final class CastWebStore {
             return (found > 0 && found != CastWebLogic.PROTOCOL_MAJOR) ? found : 0;
         } catch (Throwable ignored) {
             return 0;
-        }
-    }
-
-    private static void writeTextAtomic(File dst, String content) throws IOException {
-        File parent = dst.getParentFile();
-        if (parent != null && !parent.isDirectory()) parent.mkdirs();
-        File tmp = new File(parent, "." + dst.getName() + "." + PosixFs.TMP_SEQ.incrementAndGet() + ".tmp");
-        boolean committed = false;
-        try {
-            try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                fos.write(content.getBytes(StandardCharsets.UTF_8));
-                fos.getFD().sync();
-            }
-            try {
-                Os.rename(tmp.getPath(), dst.getPath());
-            } catch (ErrnoException e) {
-                throw new IOException("Atomic write failed for " + dst.getPath() + ": " + e.getMessage(), e);
-            }
-            committed = true;
-        } finally {
-            if (!committed) tmp.delete();
         }
     }
 

@@ -3,15 +3,11 @@ package today.honkai.oronix.distro;
 import android.content.Context;
 import android.os.Build;
 import android.system.Os;
-import android.system.OsConstants;
-import android.system.StructStat;
 import android.system.StructUtsname;
 import java.io.File;
-import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.net.Proxy;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -290,30 +286,10 @@ public final class InstanceProvisioner {
         if (PosixFs.isSymlink(etcDir) || PosixFs.isSymlink(oronixDir) || PosixFs.isSymlink(revFile)) {
             return "";
         }
-        FileDescriptor fd = null;
-        try {
-            fd = Os.open(revFile.getPath(), OsConstants.O_RDONLY | OsConstants.O_NOFOLLOW, 0);
-            StructStat st = Os.fstat(fd);
-            if (!OsConstants.S_ISREG(st.st_mode) || st.st_size <= 0L || st.st_size > MAX_BASE_REV_FILE_BYTES) {
-                return "";
-            }
-            byte[] buf = new byte[(int) st.st_size];
-            int total = 0;
-            while (total < buf.length) {
-                int r = Os.read(fd, buf, total, buf.length - total);
-                if (r <= 0) break;
-                total += r;
-            }
-            if (total <= 0) return "";
-            String rev = new String(buf, 0, total, StandardCharsets.UTF_8).trim().toLowerCase(Locale.ROOT);
-            return UpdateManifestLogic.isValidCommitRev(rev) ? rev : "";
-        } catch (Throwable ignored) {
-            return "";
-        } finally {
-            if (fd != null) {
-                try { Os.close(fd); } catch (Throwable ignored) {}
-            }
-        }
+        String raw = PosixFs.readPrivateTextNoFollow(revFile, MAX_BASE_REV_FILE_BYTES);
+        if (raw == null) return "";
+        String rev = raw.trim().toLowerCase(Locale.ROOT);
+        return UpdateManifestLogic.isValidCommitRev(rev) ? rev : "";
     }
 
     private static void writeInstanceBaseRev(Instance inst, String rev) {

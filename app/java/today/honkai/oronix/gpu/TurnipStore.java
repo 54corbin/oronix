@@ -293,7 +293,8 @@ public final class TurnipStore {
                             } else {
                                 Os.rename(legacy.getPath(), hashed.getPath());
                             }
-                            writeActiveHostTurnipName(dir, hashedName);
+                            PosixFs.writePrivateBytesAtomic(new File(dir, HOST_TURNIP_ACTIVE_FILE),
+                                (hashedName + "\n").getBytes(StandardCharsets.UTF_8), 0600);
                             return hashed;
                         } catch (Throwable ignored) {}
                     }
@@ -353,23 +354,6 @@ public final class TurnipStore {
         return readInstalledHostDriver(ctx);
     }
 
-    private static void writeActiveHostTurnipName(File dir, String fileName) throws IOException {
-        File target = new File(dir, HOST_TURNIP_ACTIVE_FILE);
-        File tmp = new File(dir, "." + HOST_TURNIP_ACTIVE_FILE + "." + PosixFs.TMP_SEQ.incrementAndGet() + ".tmp");
-        boolean committed = false;
-        try {
-            try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                fos.write((fileName + "\n").getBytes(StandardCharsets.UTF_8));
-                fos.getFD().sync();
-            }
-            try { Os.rename(tmp.getPath(), target.getPath()); }
-            catch (ErrnoException e) { throw new IOException(e.getMessage(), e); }
-            committed = true;
-        } finally {
-            if (!committed) tmp.delete();
-        }
-    }
-
     private static File commitHostTurnipStaged(Context app, File stage, String family) throws IOException {
         File dir = hostTurnipDir(app);
         String sha = PosixFs.fileSha256(stage);
@@ -379,7 +363,8 @@ public final class TurnipStore {
         synchronized (HOST_TURNIP_LOCK) {
             try { Os.rename(stage.getPath(), dst.getPath()); }
             catch (ErrnoException e) { throw new IOException(I18n.t(S.distro_err_write_driver, e.getMessage()), e); }
-            writeActiveHostTurnipName(dir, hashedName);
+            PosixFs.writePrivateBytesAtomic(new File(dir, HOST_TURNIP_ACTIVE_FILE),
+                (hashedName + "\n").getBytes(StandardCharsets.UTF_8), 0600);
             File[] files = dir.listFiles();
             if (files != null) {
                 for (File f : files) {
@@ -609,7 +594,7 @@ public final class TurnipStore {
                     throw new IOException("Spec v1 pack missing host library: " + manifest.host.libraryPath);
                 }
                 extractedSoSha = GuestGpuStore.extractZipEntryToFileWithSha256(zf, soEntry, stage, remaining);
-                if (!GuestGpuStore.constantTimeEqualsAscii(manifest.host.sha256, extractedSoSha)) {
+                if (!PosixFs.constantTimeEqualsAscii(manifest.host.sha256, extractedSoSha)) {
                     throw new IOException("Host driver .so SHA-256 mismatch against oronix-driver.json");
                 }
             } catch (ZipException ze) {

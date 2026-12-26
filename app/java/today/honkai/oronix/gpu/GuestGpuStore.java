@@ -355,7 +355,7 @@ public final class GuestGpuStore {
                     throw new IOException("Spec v1 pack missing guest library: " + manifest.guest.libraryPath);
                 }
                 extractedSoSha = extractZipEntryToFileWithSha256(zf, soEntry, tempSo, remaining);
-                if (!constantTimeEqualsAscii(manifest.guest.sha256, extractedSoSha)) {
+                if (!PosixFs.constantTimeEqualsAscii(manifest.guest.sha256, extractedSoSha)) {
                     throw new IOException("Guest driver .so SHA-256 mismatch against " + SPEC_MANIFEST_NAME);
                 }
 
@@ -1265,7 +1265,7 @@ public final class GuestGpuStore {
             }
             if (written == 0L) throw new IOException(I18n.t(S.distro_err_file_empty));
         }
-        return hexLower(md.digest());
+        return PosixFs.hexLower(md.digest());
     }
 
     private static String tryReadIcdJsonFromRawZip(ZipFile zf, List<String> entries, long[] remaining) {
@@ -1393,24 +1393,6 @@ public final class GuestGpuStore {
         try {
             Os.chmod(f.getPath(), mode);
         } catch (Throwable ignored) {}
-    }
-
-    static boolean constantTimeEqualsAscii(String a, String b) {
-        if (a == null || b == null) return false;
-        return MessageDigest.isEqual(
-            a.getBytes(StandardCharsets.US_ASCII),
-            b.getBytes(StandardCharsets.US_ASCII));
-    }
-
-    private static String hexLower(byte[] bytes) {
-        final char[] hex = "0123456789abcdef".toCharArray();
-        char[] out = new char[bytes.length * 2];
-        for (int i = 0; i < bytes.length; i++) {
-            int v = bytes[i] & 0xff;
-            out[i * 2] = hex[v >>> 4];
-            out[i * 2 + 1] = hex[v & 0x0f];
-        }
-        return new String(out);
     }
 
     private static int u16(byte[] b, int off) {
