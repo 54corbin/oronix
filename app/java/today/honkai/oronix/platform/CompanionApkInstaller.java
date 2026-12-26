@@ -21,29 +21,22 @@ import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
-import java.net.HttpURLConnection;
-import java.net.Proxy;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
-import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.CompanionPackageVerifier;
-import today.honkai.oronix.core.GithubMirrorPolicy;
 import today.honkai.oronix.core.HttpClient;
-import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PosixFs;
-import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.UpdateManifestLogic;
+import today.honkai.oronix.core.VerifiedFetch;
 
 /**
  * SHA-256 and same-single-signer verified APK downloader and Android {@link PackageInstaller}
@@ -200,98 +193,25 @@ public final class CompanionApkInstaller {
             File dst,
             HttpClient.CancelToken cancel,
             ProgressCallback progress) throws IOException {
-        byte[] expectedDigest = PosixFs.hexToBytes(expectedSha256Hex);
-        String rawProxy = PrefsStore.getProxy(app);
-        Proxy proxy = HttpClient.parseProxy(rawProxy);
-        List<GithubMirrorPolicy.CandidateUrl> candidates =
-            PrefsStore.githubCandidateUrls(app, apkUrl, rawProxy);
-        if (candidates.isEmpty()) {
-            throw new IOException("No candidate URL for APK download");
-        }
-
-        IOException lastErr = null;
-        for (GithubMirrorPolicy.CandidateUrl cand : candidates) {
-            if (cancel != null) cancel.check();
-            /* Strictly enforce HTTPS-only and non-loopback even when user configured a custom mirror. */
-            if (MirrorLogic.validateHttpRedirect("https://github.com/", "https://github.com/", cand.url) != null) {
-                continue;
-            }
-            PosixFs.removeIfFileOrSymlink(dst);
-            reportProgress(progress, Stage.CONNECTING, 0, 0L, expectedSizeBytes);
-            int timeout = cand.isMirrored() ? GithubMirrorPolicy.MIRROR_CONNECT_TIMEOUT_MS : 15000;
-            HttpURLConnection conn = null;
-            try {
-                conn = HttpClient.openFollowingRedirects(
-                    app, cand.url, proxy, MirrorLogic.ACCEPT_ANY, null, null, timeout, cancel);
-                long contentLen = conn.getContentLengthLong();
-                if (contentLen > UpdateManifestLogic.MAX_APK_BYTES) {
-                    throw new IOException("APK exceeds maximum allowed size");
-                }
-                if (expectedSizeBytes > 0L && contentLen > 0L && contentLen != expectedSizeBytes) {
-                    throw new IOException("APK Content-Length mismatch");
-                }
-                long total = contentLen > 0L ? contentLen : expectedSizeBytes;
-
-                MessageDigest md;
-                try {
-                    md = MessageDigest.getInstance("SHA-256");
-                } catch (NoSuchAlgorithmException e) {
-                    throw new IOException("SHA-256 unavailable", e);
-                }
-
-                long done = 0L;
-                long lastCb = 0L;
-                try (InputStream in = new BufferedInputStream(conn.getInputStream(), 65536);
-                     FileOutputStream out = PosixFs.openExclusiveNoFollow(dst, 0600)) {
-                    byte[] buf = new byte[65536];
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        if (cancel != null) cancel.check();
-                        done += n;
-                        if (done > UpdateManifestLogic.MAX_APK_BYTES) {
-                            throw new IOException("APK exceeds maximum allowed size");
-                        }
-                        md.update(buf, 0, n);
-                        out.write(buf, 0, n);
-                        if (done - lastCb >= 65536L || (total > 0L && done == total)) {
-                            lastCb = done;
-                            int pct = total > 0L ? (5 + (int) Math.min(75L, (done * 75L) / total)) : 35;
-                            reportProgress(progress, Stage.DOWNLOADING, pct, done, total);
-                        }
-                    }
-                    if (cancel != null) cancel.check();
-                    out.flush();
-                    out.getFD().sync();
-                }
-
-                if (done <= 0L || (expectedSizeBytes > 0L && done != expectedSizeBytes)) {
-                    throw new IOException("Downloaded APK size mismatch");
-                }
-                byte[] actualDigest = md.digest();
-                if (!MessageDigest.isEqual(expectedDigest, actualDigest)) {
-                    throw new IOException("APK SHA-256 verification failed");
-                }
-                recordMirrorOk(cand);
-                reportProgress(progress, Stage.DOWNLOADING, 80, done, done);
-                return done;
-            } catch (HttpClient.CancelledException ce) {
-                PosixFs.removeIfFileOrSymlink(dst);
-                throw ce;
-            } catch (IOException e) {
-                PosixFs.removeIfFileOrSymlink(dst);
-                if (cancel != null && cancel.isCancelled()) {
-                    throw new HttpClient.CancelledException();
-                }
-                lastErr = e;
-                recordMirrorFail(cand);
-            } finally {
-                if (conn != null) {
-                    if (cancel != null) cancel.conn.compareAndSet(conn, null);
-                    conn.disconnect();
-                }
-            }
-        }
-        throw lastErr != null ? lastErr : new IOException("Failed to download APK");
+        VerifiedFetch.MirrorOptions mirrorOpts = new VerifiedFetch.MirrorOptions()
+            .requireHttpsCandidate(true)
+            .onCandidateStart(cand -> reportProgress(progress, Stage.CONNECTING, 0, 0L, expectedSizeBytes))
+            .emptyCandidatesMessage("No candidate URL for APK download")
+            .allFailedMessage("Failed to download APK");
+        VerifiedFetch.DownloadOptions dlOpts = new VerifiedFetch.DownloadOptions(UpdateManifestLogic.MAX_APK_BYTES)
+            .expectedSize(expectedSizeBytes)
+            .expectedSha256(expectedSha256Hex)
+            .tooLargeMessage("APK exceeds maximum allowed size")
+            .sizeMismatchMessage("Downloaded APK size mismatch")
+            .sha256MismatchMessage("APK SHA-256 verification failed")
+            .progress((done, total) -> {
+                int pct = total > 0L ? (5 + (int) Math.min(75L, (done * 75L) / total)) : 35;
+                reportProgress(progress, Stage.DOWNLOADING, pct, done, total);
+            });
+        long bytes = VerifiedFetch.downloadVerifiedFileWithMirrors(
+            app, apkUrl, dst, mirrorOpts, dlOpts, cancel);
+        reportProgress(progress, Stage.DOWNLOADING, 80, bytes, bytes);
+        return bytes;
     }
 
     private static void verifyStagedApkSignatureAndIdentity(
@@ -567,17 +487,5 @@ public final class CompanionApkInstaller {
         try {
             cb.onProgress(stage, Math.max(0, Math.min(100, pct)), Math.max(0L, done), Math.max(0L, total));
         } catch (Throwable ignored) {}
-    }
-
-    private static void recordMirrorOk(GithubMirrorPolicy.CandidateUrl cand) {
-        if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
-            GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordSuccess(cand.mirrorPrefix);
-        }
-    }
-
-    private static void recordMirrorFail(GithubMirrorPolicy.CandidateUrl cand) {
-        if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
-            GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordFailure(cand.mirrorPrefix, System.currentTimeMillis());
-        }
     }
 }

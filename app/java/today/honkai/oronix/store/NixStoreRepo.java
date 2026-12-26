@@ -24,7 +24,6 @@ import java.util.function.Consumer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.S;
-import today.honkai.oronix.core.GithubMirrorPolicy;
 import today.honkai.oronix.core.GuestCommandRunner;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.GuestPathResolver;
@@ -33,6 +32,7 @@ import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.NixCommonLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.core.VerifiedFetch;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.FlakeAssetSync;
 import today.honkai.oronix.distro.GithubFlakeFetcher;
@@ -521,7 +521,6 @@ public final class NixStoreRepo {
     private static int buildFlakeIndex(Context ctx, Instance inst, NixStoreLogic.SourceSpec spec,
                                        String flakeRef, List<String> inputStorePaths, File idxFile, String system,
                                        HttpClient.CancelToken cancel, Consumer<String> onStatus) throws IOException {
-        Proxy proxy = HttpClient.parseProxy(inst.effectiveProxy(ctx));
         String guestProxy = inst.effectiveProxy(ctx);
         File rootfs = inst.rootfsDir();
         File tmpDir = new File(rootfs, "tmp");
@@ -535,83 +534,94 @@ public final class NixStoreRepo {
         try {
             boolean fetchedPrebuilt = false;
             if (!spec.indexUrl.isEmpty()) {
-                List<GithubMirrorPolicy.CandidateUrl> candidates = PrefsStore.githubCandidateUrls(ctx, spec.indexUrl, guestProxy);
                 boolean isBrotli = spec.indexUrl.toLowerCase(Locale.ROOT).endsWith(".br");
-                for (GithubMirrorPolicy.CandidateUrl cand : candidates) {
-                    if (cancel != null) cancel.check();
-                    int connectTimeout = cand.isMirrored() ? GithubMirrorPolicy.MIRROR_CONNECT_TIMEOUT_MS : 15000;
+                try {
+                    Integer prebuiltCount = VerifiedFetch.runWithMirrors(
+                        ctx,
+                        spec.indexUrl,
+                        new VerifiedFetch.MirrorOptions()
+                            .proxyOverride(guestProxy)
+                            .nonRetryableError(e -> e instanceof GuestCommandRunner.GuestCommandException
+                                && ((GuestCommandRunner.GuestCommandException) e).exitCode == 137)
+                            .onCandidateStart(cand -> {
+                                tmpTsv.delete();
+                                tmpBr.delete();
+                            })
+                            .onCandidateError((cand, e) -> {
+                                tmpTsv.delete();
+                                tmpBr.delete();
+                            }),
+                        cancel,
+                        (cand, proxy, connectTimeout) -> {
+                            int count;
+                            if (isBrotli) {
+                                status(onStatus, I18n.t(S.repo_stage_dl_source_index, spec.name));
+                                HttpClient.downloadWithRedirects(ctx, cand.url, tmpBr, proxy, connectTimeout, 0L, cancel,
+                                    (done, total) -> status(onStatus, formatDl(I18n.t(S.repo_dl_index_label), done, total)));
+                                if (!new File(rootfs, "usr/bin/brotli").exists()) {
+                                    synchronized (SharedNixStore.NIX_LOCK) {
+                                        SharedNixStore.enterNixLock();
+                                        try { InstanceProvisioner.ensureBrotli(ctx, inst, cancel); }
+                                        finally { SharedNixStore.exitNixLock(); }
+                                    }
+                                }
+                                status(onStatus, I18n.t(S.repo_stage_trim_index));
+                                String brCmd = "brotli -dc " + GuestConfigLogic.shQuote("/tmp/" + tmpBr.getName()) + " 2>/dev/null";
+                                int[] brWritten = { 0 };
+                                long detailed;
+                                try (FileOutputStream fos = new FileOutputStream(tmpTsv)) {
+                                    detailed = GuestCommandRunner.runGuestCmdStreamDetailed(ctx, rootfs, "", brCmd, cancel, in -> {
+                                        brWritten[0] = NixStoreLogic.trimPackagesJson(in, fos, system, spec.attrStripPrefix, true,
+                                            n -> status(onStatus, I18n.t(S.repo_stage_indexed_count, n)));
+                                        byte[] drain = new byte[4096];
+                                        while (in.read(drain, 0, drain.length) > 0) {}
+                                    });
+                                }
+                                int rc = PtyBridge.exitCodeOf(detailed);
+                                if (rc != 0) {
+                                    throw GuestCommandRunner.guestCommandFailed(ctx, "brotli", inst.id,
+                                        rc, PtyBridge.wasSignaled(detailed), "", I18n.t(S.repo_err_index_decompress, rc));
+                                }
+                                count = brWritten[0];
+                            } else {
+                                status(onStatus, I18n.t(S.repo_stage_stream_source_index, spec.name));
+                                HttpURLConnection conn = null;
+                                try {
+                                    conn = HttpClient.openFollowingRedirects(
+                                        ctx, cand.url, proxy, MirrorLogic.ACCEPT_ANY, null,
+                                        new HttpClient.OpenOptions().connectTimeoutMs(connectTimeout), cancel);
+                                    try (InputStream in = new BufferedInputStream(conn.getInputStream(), 65536);
+                                         FileOutputStream fos = new FileOutputStream(tmpTsv)) {
+                                        if (cancel != null) cancel.check();
+                                        count = NixStoreLogic.trimPackagesJson(in, fos, system, spec.attrStripPrefix, true,
+                                            n -> status(onStatus, I18n.t(S.repo_stage_indexed_count, n)));
+                                        if (cancel != null) cancel.check();
+                                    }
+                                } finally {
+                                    if (conn != null) {
+                                        if (cancel != null) cancel.conn.compareAndSet(conn, null);
+                                        conn.disconnect();
+                                    }
+                                }
+                            }
+                            if (count <= 0) {
+                                throw new IOException("Prebuilt index returned no packages");
+                            }
+                            return count;
+                        });
+                    written[0] = prebuiltCount != null ? prebuiltCount : 0;
+                    fetchedPrebuilt = written[0] > 0;
+                } catch (HttpClient.CancelledException ce) {
+                    throw ce;
+                } catch (IOException e) {
+                    if (cancel != null && cancel.isCancelled()) throw new HttpClient.CancelledException();
+                    if (e instanceof GuestCommandRunner.GuestCommandException
+                            && ((GuestCommandRunner.GuestCommandException) e).exitCode == 137) {
+                        throw e;
+                    }
                     written[0] = 0;
                     tmpTsv.delete();
                     tmpBr.delete();
-                    try {
-                        if (isBrotli) {
-                            status(onStatus, I18n.t(S.repo_stage_dl_source_index, spec.name));
-                            HttpClient.downloadWithRedirects(ctx, cand.url, tmpBr, proxy, connectTimeout, cancel,
-                                (done, total) -> status(onStatus, formatDl(I18n.t(S.repo_dl_index_label), done, total)));
-                            if (!new File(rootfs, "usr/bin/brotli").exists()) {
-                                synchronized (SharedNixStore.NIX_LOCK) {
-                                    SharedNixStore.enterNixLock();
-                                    try { InstanceProvisioner.ensureBrotli(ctx, inst, cancel); }
-                                    finally { SharedNixStore.exitNixLock(); }
-                                }
-                            }
-                            status(onStatus, I18n.t(S.repo_stage_trim_index));
-                            String brCmd = "brotli -dc " + GuestConfigLogic.shQuote("/tmp/" + tmpBr.getName()) + " 2>/dev/null";
-                            long detailed;
-                            try (FileOutputStream fos = new FileOutputStream(tmpTsv)) {
-                                detailed = GuestCommandRunner.runGuestCmdStreamDetailed(ctx, rootfs, "", brCmd, cancel, in -> {
-                                    written[0] = NixStoreLogic.trimPackagesJson(in, fos, system, spec.attrStripPrefix, true,
-                                        n -> status(onStatus, I18n.t(S.repo_stage_indexed_count, n)));
-                                    byte[] drain = new byte[4096];
-                                    while (in.read(drain, 0, drain.length) > 0) {}
-                                });
-                            }
-                            int rc = PtyBridge.exitCodeOf(detailed);
-                            if (rc != 0) {
-                                throw GuestCommandRunner.guestCommandFailed(ctx, "brotli", inst.id,
-                                    rc, PtyBridge.wasSignaled(detailed), "", I18n.t(S.repo_err_index_decompress, rc));
-                            }
-                        } else {
-                            status(onStatus, I18n.t(S.repo_stage_stream_source_index, spec.name));
-                            HttpURLConnection conn = null;
-                            try {
-                                conn = HttpClient.openFollowingRedirects(
-                                    ctx, cand.url, proxy, MirrorLogic.ACCEPT_ANY, null, null, connectTimeout, cancel);
-                                try (InputStream in = new BufferedInputStream(conn.getInputStream(), 65536);
-                                     FileOutputStream fos = new FileOutputStream(tmpTsv)) {
-                                    if (cancel != null) cancel.check();
-                                    written[0] = NixStoreLogic.trimPackagesJson(in, fos, system, spec.attrStripPrefix, true,
-                                        n -> status(onStatus, I18n.t(S.repo_stage_indexed_count, n)));
-                                    if (cancel != null) cancel.check();
-                                }
-                            } finally {
-                                if (conn != null) {
-                                    if (cancel != null) cancel.conn.compareAndSet(conn, null);
-                                    conn.disconnect();
-                                }
-                            }
-                        }
-                        if (written[0] > 0) {
-                            if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
-                                GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordSuccess(cand.mirrorPrefix);
-                            }
-                            fetchedPrebuilt = true;
-                            break;
-                        }
-                    } catch (IOException e) {
-                        if (cancel != null && cancel.isCancelled()) throw new HttpClient.CancelledException();
-                        if (e instanceof HttpClient.CancelledException) throw e;
-                        if (e instanceof GuestCommandRunner.GuestCommandException
-                                && ((GuestCommandRunner.GuestCommandException) e).exitCode == 137) {
-                            throw e;
-                        }
-                        if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
-                            GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordFailure(cand.mirrorPrefix, System.currentTimeMillis());
-                        }
-                        written[0] = 0;
-                        tmpTsv.delete();
-                        tmpBr.delete();
-                    }
                 }
             }
             if (!fetchedPrebuilt) {

@@ -3,21 +3,11 @@ package today.honkai.oronix.platform;
 import android.content.Context;
 import android.system.ErrnoException;
 import android.system.Os;
-import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.InetAddress;
-import java.net.Proxy;
-import java.net.URL;
-import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.List;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
 import today.honkai.oronix.core.AppLogStore;
@@ -26,7 +16,7 @@ import today.honkai.oronix.core.HttpClient;
 import today.honkai.oronix.core.JsonStream;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PosixFs;
-import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.core.VerifiedFetch;
 import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
 
@@ -151,55 +141,46 @@ public final class CastWebStore {
             }
         }
 
-        String effProxy = PrefsStore.getProxy(app);
-        Proxy proxy = HttpClient.parseProxy(effProxy);
-        List<GithubMirrorPolicy.CandidateUrl> candidates =
-            PrefsStore.githubCandidateUrls(app, CastWebLogic.MANIFEST_URL, effProxy);
-        if (candidates.isEmpty()) {
+        final String ifNoneMatch = savedEtag;
+        final CastWebLogic.WebManifest[] parsedRef = { null };
+        VerifiedFetch.FetchResult res = VerifiedFetch.fetchConditionalBytesWithMirrors(
+            app,
+            CastWebLogic.MANIFEST_URL,
+            new VerifiedFetch.MirrorOptions()
+                .emptyCandidatesMessage(I18n.t(S.setsec_cast_web_err_manifest))
+                .allFailedMessage(I18n.t(S.setsec_cast_web_err_manifest)),
+            new VerifiedFetch.FetchOptions(CastWebLogic.MAX_MANIFEST_BYTES)
+                .accept("application/json, */*;q=0.8")
+                .ifNoneMatch(ifNoneMatch.isEmpty() ? null : ifNoneMatch)
+                .maxRedirectHops(CastWebLogic.MAX_REDIRECT_HOPS)
+                .etagFirstHopOnly(true)
+                .requirePublicDns(true)
+                .hopValidatorFactory(CastWebStore::redirectHopValidator)
+                .payloadValidator(r -> {
+                    if (r.notModified && cached != null) {
+                        parsedRef[0] = null;
+                        return;
+                    }
+                    parsedRef[0] = parseManifestOrThrow(r.utf8());
+                }),
+            cancel);
+
+        long now = System.currentTimeMillis();
+        if (res.notModified && cached != null) {
+            RemoteManifestMeta refreshed = new RemoteManifestMeta(
+                cached.version, cached.sha256, cached.sizeBytes, cached.date, now);
+            String effEtag = !res.etag.isEmpty() ? res.etag : ifNoneMatch;
+            persistRemoteManifestMeta(app, refreshed, effEtag);
+            return refreshed;
+        }
+        CastWebLogic.WebManifest parsed = parsedRef[0];
+        if (parsed == null) {
             throw new IOException(I18n.t(S.setsec_cast_web_err_manifest));
         }
-
-        IOException lastErr = null;
-        for (GithubMirrorPolicy.CandidateUrl cand : candidates) {
-            if (cancel != null) cancel.check();
-            int timeout = cand.isMirrored() ? GithubMirrorPolicy.MIRROR_CONNECT_TIMEOUT_MS : 15000;
-            try {
-                HttpClient.FetchTextResult res = fetchSmallTextHttpsConditional(
-                    app, cand.url, cand.isMirrored(), proxy, "application/json, */*;q=0.8",
-                    savedEtag.isEmpty() ? null : savedEtag,
-                    CastWebLogic.MAX_MANIFEST_BYTES, timeout, cancel);
-                long now = System.currentTimeMillis();
-                if (res.notModified && cached != null) {
-                    recordMirrorOk(cand);
-                    RemoteManifestMeta refreshed = new RemoteManifestMeta(
-                        cached.version, cached.sha256, cached.sizeBytes, cached.date, now);
-                    String effEtag = !res.etag.isEmpty() ? res.etag : savedEtag;
-                    persistRemoteManifestMeta(app, refreshed, effEtag);
-                    return refreshed;
-                }
-                CastWebLogic.WebManifest parsed = CastWebLogic.parseManifest(res.body);
-                if (parsed == null) {
-                    int badProto = peekIncompatibleProtocolMajor(res.body);
-                    if (badProto > 0) {
-                        throw new IOException(I18n.t(
-                            S.setsec_cast_web_err_proto, badProto, CastWebLogic.PROTOCOL_MAJOR));
-                    }
-                    throw new IOException(I18n.t(S.setsec_cast_web_err_manifest));
-                }
-                recordMirrorOk(cand);
-                RemoteManifestMeta meta = new RemoteManifestMeta(
-                    parsed.version, parsed.sha256, parsed.size, parsed.updatedAt, now);
-                persistRemoteManifestMeta(app, meta, res.etag);
-                return meta;
-            } catch (IOException e) {
-                if (e instanceof HttpClient.CancelledException || (cancel != null && cancel.isCancelled())) {
-                    throw new HttpClient.CancelledException();
-                }
-                lastErr = e;
-                recordMirrorFail(cand);
-            }
-        }
-        throw lastErr != null ? lastErr : new IOException(I18n.t(S.setsec_cast_web_err_manifest));
+        RemoteManifestMeta meta = new RemoteManifestMeta(
+            parsed.version, parsed.sha256, parsed.size, parsed.updatedAt, now);
+        persistRemoteManifestMeta(app, meta, res.etag);
+        return meta;
     }
 
     private static void persistRemoteManifestMeta(Context app, RemoteManifestMeta meta, String etag) {
@@ -370,8 +351,6 @@ public final class CastWebStore {
                 throw new IOException("Failed to prepare cast-web storage directory");
             }
 
-            String effProxy = PrefsStore.getProxy(app);
-            Proxy proxy = HttpClient.parseProxy(effProxy);
             File html = htmlFile(app);
             File mf = metaFile(app);
             File ef = etagFile(app);
@@ -387,57 +366,41 @@ public final class CastWebStore {
 
             if (progress != null) progress.onStage(I18n.t(S.setsec_cast_web_stage_manifest), 10);
 
-            CastWebLogic.WebManifest manifest = null;
-            String manifestEtag = "";
-            Throwable manifestErr = null;
-            List<GithubMirrorPolicy.CandidateUrl> manifestCands =
-                PrefsStore.githubCandidateUrls(app, CastWebLogic.MANIFEST_URL, effProxy);
-            if (manifestCands.isEmpty()) {
+            final CastWebLogic.WebManifest[] manifestRef = { null };
+            VerifiedFetch.FetchResult manifestRes = VerifiedFetch.fetchConditionalBytesWithMirrors(
+                app,
+                CastWebLogic.MANIFEST_URL,
+                new VerifiedFetch.MirrorOptions()
+                    .emptyCandidatesMessage(I18n.t(S.setsec_cast_web_err_manifest))
+                    .allFailedMessage(I18n.t(S.setsec_cast_web_err_manifest)),
+                new VerifiedFetch.FetchOptions(CastWebLogic.MAX_MANIFEST_BYTES)
+                    .accept("application/json, */*;q=0.8")
+                    .ifNoneMatch(savedEtag.isEmpty() ? null : savedEtag)
+                    .maxRedirectHops(CastWebLogic.MAX_REDIRECT_HOPS)
+                    .etagFirstHopOnly(true)
+                    .requirePublicDns(true)
+                    .hopValidatorFactory(CastWebStore::redirectHopValidator)
+                    .payloadValidator(r -> {
+                        if (r.notModified && hasVerifiedInstalled) {
+                            manifestRef[0] = null;
+                            return;
+                        }
+                        manifestRef[0] = parseManifestOrThrow(r.utf8());
+                    }),
+                cancel);
+            if (manifestRes.notModified && hasVerifiedInstalled) {
+                if (!manifestRes.etag.isEmpty()) {
+                    PosixFs.writePrivateBytesAtomic(ef,
+                        (manifestRes.etag + "\n").getBytes(StandardCharsets.UTF_8), 0600);
+                }
+                if (progress != null) progress.onStage(I18n.t(S.setsec_stor_dl_done), 100);
+                return new UpdateResult(installed, false);
+            }
+            CastWebLogic.WebManifest manifest = manifestRef[0];
+            if (manifest == null) {
                 throw new IOException(I18n.t(S.setsec_cast_web_err_manifest));
             }
-            for (GithubMirrorPolicy.CandidateUrl cand : manifestCands) {
-                if (cancel != null) cancel.check();
-                int timeout = cand.isMirrored() ? GithubMirrorPolicy.MIRROR_CONNECT_TIMEOUT_MS : 15000;
-                try {
-                    HttpClient.FetchTextResult res = fetchSmallTextHttpsConditional(
-                        app, cand.url, cand.isMirrored(), proxy, "application/json, */*;q=0.8",
-                        savedEtag.isEmpty() ? null : savedEtag,
-                        CastWebLogic.MAX_MANIFEST_BYTES, timeout, cancel);
-                    if (res.notModified && hasVerifiedInstalled) {
-                        recordMirrorOk(cand);
-                        if (!res.etag.isEmpty()) {
-                            PosixFs.writePrivateBytesAtomic(ef,
-                                (res.etag + "\n").getBytes(StandardCharsets.UTF_8), 0600);
-                        }
-                        if (progress != null) progress.onStage(I18n.t(S.setsec_stor_dl_done), 100);
-                        return new UpdateResult(installed, false);
-                    }
-                    CastWebLogic.WebManifest parsed = CastWebLogic.parseManifest(res.body);
-                    if (parsed == null) {
-                        int badProto = peekIncompatibleProtocolMajor(res.body);
-                        if (badProto > 0) {
-                            throw new IOException(I18n.t(
-                                S.setsec_cast_web_err_proto, badProto, CastWebLogic.PROTOCOL_MAJOR));
-                        }
-                        throw new IOException(I18n.t(S.setsec_cast_web_err_manifest));
-                    }
-                    recordMirrorOk(cand);
-                    manifest = parsed;
-                    manifestEtag = res.etag;
-                    break;
-                } catch (Throwable e) {
-                    if (e instanceof HttpClient.CancelledException || (cancel != null && cancel.isCancelled())) {
-                        throw e;
-                    }
-                    manifestErr = e;
-                    recordMirrorFail(cand);
-                }
-            }
-            if (manifest == null) {
-                if (manifestErr instanceof Exception) throw (Exception) manifestErr;
-                throw new IOException(manifestErr != null ? manifestErr.getMessage()
-                    : I18n.t(S.setsec_cast_web_err_manifest));
-            }
+            String manifestEtag = manifestRes.etag;
             persistRemoteManifestMeta(app,
                 new RemoteManifestMeta(manifest.version, manifest.sha256, manifest.size,
                     manifest.updatedAt, System.currentTimeMillis()),
@@ -468,59 +431,50 @@ public final class CastWebStore {
             }
 
             /* Download verified HTML bundle to temp file in same directory, then atomic Os.rename. */
-            List<GithubMirrorPolicy.CandidateUrl> bundleCands =
-                PrefsStore.githubCandidateUrls(app, manifest.url, effProxy);
-            if (bundleCands.isEmpty()) {
-                throw new IOException(I18n.t(S.setsec_cast_web_err_bundle));
-            }
             File tmp = new File(dir, "." + HTML_FILE + "." + PosixFs.TMP_SEQ.incrementAndGet() + ".tmp");
-            Throwable dlErr = null;
             boolean committed = false;
             try {
-                for (GithubMirrorPolicy.CandidateUrl cand : bundleCands) {
-                    if (cancel != null) cancel.check();
-                    tmp.delete();
-                    int timeout = cand.isMirrored() ? GithubMirrorPolicy.MIRROR_CONNECT_TIMEOUT_MS : 15000;
-                    try {
-                        downloadBoundedFileSynced(app, cand.url, cand.isMirrored(), tmp, proxy, timeout,
-                            manifest.size, cancel, progress);
-                        if (tmp.length() <= 0L || tmp.length() > CastWebLogic.MAX_BUNDLE_BYTES
-                                || tmp.length() != manifest.size) {
-                            throw new IOException(I18n.t(S.setsec_cast_web_err_size));
-                        }
+                VerifiedFetch.DownloadOptions dlOpts = new VerifiedFetch.DownloadOptions(CastWebLogic.MAX_BUNDLE_BYTES)
+                    .accept("text/html, */*;q=0.8")
+                    .expectedSize(manifest.size)
+                    .expectedSha256(manifest.sha256)
+                    .tooLargeMessage(I18n.t(S.setsec_cast_web_err_size))
+                    .sizeMismatchMessage(I18n.t(S.setsec_cast_web_err_size))
+                    .sha256MismatchMessage(I18n.t(S.setsec_cast_web_err_sha256))
+                    .maxRedirectHops(CastWebLogic.MAX_REDIRECT_HOPS)
+                    .requirePublicDns(true)
+                    .hopValidatorFactory(CastWebStore::redirectHopValidator)
+                    .progressStepBytes(16384L)
+                    .progress(progress != null ? (done, denom) -> {
+                        int pct = denom > 0L ? (20 + (int) Math.min(65L, (done * 65L) / denom)) : 40;
+                        String sz = InstanceStore.formatBytes(done)
+                            + (denom > 0L ? (" / " + InstanceStore.formatBytes(denom)) : "");
+                        progress.onStage(I18n.t(S.setsec_cast_web_stage_download, sz), pct);
+                    } : null)
+                    .fileValidator(f -> {
                         if (progress != null) progress.onStage(I18n.t(S.setsec_cast_web_stage_verify), 90);
-                        byte[] bytes = Files.readAllBytes(tmp.toPath());
+                        byte[] bytes = Files.readAllBytes(f.toPath());
                         if (!CastWebLogic.isValidHtmlBundle(bytes)) {
                             throw new IOException(I18n.t(S.setsec_cast_web_err_bundle));
                         }
-                        String actualSha = PosixFs.fileSha256(tmp);
-                        if (!manifest.sha256.equals(actualSha)) {
-                            throw new IOException(I18n.t(S.setsec_cast_web_err_sha256));
-                        }
-                        try {
-                            Os.rename(tmp.getPath(), html.getPath());
-                        } catch (ErrnoException ee) {
-                            throw new IOException("Atomic rename failed: " + ee.getMessage(), ee);
-                        }
-                        committed = true;
-                        recordMirrorOk(cand);
-                        break;
-                    } catch (Throwable e) {
-                        tmp.delete();
-                        if (e instanceof HttpClient.CancelledException || (cancel != null && cancel.isCancelled())) {
-                            throw e;
-                        }
-                        dlErr = e;
-                        recordMirrorFail(cand);
-                    }
-                }
-                if (!committed) {
-                    if (dlErr instanceof Exception) throw (Exception) dlErr;
-                    throw new IOException(dlErr != null ? dlErr.getMessage()
-                        : I18n.t(S.setsec_cast_web_err_bundle));
+                    });
+                VerifiedFetch.downloadVerifiedFileWithMirrors(
+                    app,
+                    manifest.url,
+                    tmp,
+                    new VerifiedFetch.MirrorOptions()
+                        .emptyCandidatesMessage(I18n.t(S.setsec_cast_web_err_bundle))
+                        .allFailedMessage(I18n.t(S.setsec_cast_web_err_bundle)),
+                    dlOpts,
+                    cancel);
+                try {
+                    Os.rename(tmp.getPath(), html.getPath());
+                    committed = true;
+                } catch (ErrnoException ee) {
+                    throw new IOException("Atomic rename failed: " + ee.getMessage(), ee);
                 }
             } finally {
-                if (!committed) tmp.delete();
+                if (!committed) PosixFs.removeIfFileOrSymlink(tmp);
             }
 
             CastWebLogic.InstalledWebMeta meta = new CastWebLogic.InstalledWebMeta(
@@ -555,214 +509,21 @@ public final class CastWebStore {
         AppLogStore.append("", AppLogStore.CAT_EVENT, "aquicast", "Removed cached Aquicast Web Client");
     }
 
-    private static HttpURLConnection openHttpsFollowingRedirects(
-            Context app, String urlStr, boolean allowMirrorHost, Proxy proxy,
-            String accept, String ifNoneMatch, int connectTimeoutMs,
-            HttpClient.CancelToken cancel) throws IOException {
-        if (cancel != null) cancel.check();
-        String cur = MirrorLogic.normalizeUrl(urlStr);
-        if (cur.isEmpty() || !CastWebLogic.isAllowedRedirectUrl(cur, allowMirrorHost)) {
-            throw new IOException(I18n.t(S.distro_err_unsupported_url));
-        }
-        String ua = PrefsStore.effectiveUserAgent(app);
-        String cleanEtag = MirrorLogic.sanitizeHeaderValue(ifNoneMatch);
-        String ghToken = app != null ? PrefsStore.getGithubToken(app) : "";
-        boolean allow304 = !cleanEtag.isEmpty();
-        int connTimeout = connectTimeoutMs > 0 ? connectTimeoutMs : 15000;
-        for (int hops = 0; hops <= CastWebLogic.MAX_REDIRECT_HOPS; hops++) {
-            if (cancel != null) cancel.check();
-            if (!CastWebLogic.isAllowedRedirectUrl(cur, allowMirrorHost)) {
-                throw new IOException("Blocked unsafe redirect URL");
-            }
-            URL u = new URL(cur);
-            if (!"https".equalsIgnoreCase(u.getProtocol())) {
-                throw new IOException("HTTPS required");
-            }
-            validateHostAddresses(u.getHost(), proxy);
-            HttpURLConnection conn = (HttpURLConnection) (proxy != null ? u.openConnection(proxy) : u.openConnection());
-            conn.setConnectTimeout(connTimeout);
-            conn.setReadTimeout(30000);
-            conn.setInstanceFollowRedirects(false);
-            conn.setUseCaches(false);
-            conn.setRequestProperty("User-Agent", ua);
-            conn.setRequestProperty("Accept", accept);
-            boolean attachToken = !ghToken.isEmpty() && GithubMirrorPolicy.shouldAttachGithubToken(cur);
-            if (attachToken) {
-                conn.setRequestProperty("Authorization", "Bearer " + ghToken);
-            }
-            if (!cleanEtag.isEmpty() && hops == 0) conn.setRequestProperty("If-None-Match", cleanEtag);
-            if (cancel != null) {
-                cancel.conn.set(conn);
-                if (cancel.isCancelled()) {
-                    cancel.conn.compareAndSet(conn, null);
-                    conn.disconnect();
-                    throw new HttpClient.CancelledException();
-                }
-            }
-            int code;
-            try {
-                code = conn.getResponseCode();
-            } catch (UnknownHostException e) {
-                conn.disconnect();
-                if (cancel != null) cancel.conn.compareAndSet(conn, null);
-                String hostMsg = (e.getMessage() != null && !e.getMessage().isEmpty()) ? e.getMessage() : u.getHost();
-                throw new IOException(I18n.t(S.distro_err_dns, hostMsg), e);
-            } catch (IOException e) {
-                conn.disconnect();
-                if (cancel != null) {
-                    cancel.conn.compareAndSet(conn, null);
-                    if (cancel.isCancelled()) throw new HttpClient.CancelledException();
-                }
-                throw e;
-            }
-            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                String loc = conn.getHeaderField("Location");
-                conn.disconnect();
-                if (cancel != null) cancel.conn.compareAndSet(conn, null);
-                if (hops >= CastWebLogic.MAX_REDIRECT_HOPS) {
-                    throw new IOException("Too many redirects");
-                }
-                if (loc == null || loc.trim().isEmpty()) {
-                    throw new IOException("Redirect without Location");
-                }
-                String next = new URL(u, loc.trim()).toString();
-                if (!CastWebLogic.isAllowedRedirectUrl(next, allowMirrorHost)) {
-                    throw new IOException("Blocked unsafe redirect target");
-                }
-                cur = next;
-                continue;
-            }
-            if (code == 304 && allow304) {
-                return conn;
-            }
-            if (code != 200) {
-                String rateRem = conn.getHeaderField("X-RateLimit-Remaining");
-                String rateReset = conn.getHeaderField("X-RateLimit-Reset");
-                String retryAfter = conn.getHeaderField("Retry-After");
-                conn.disconnect();
-                if (cancel != null) cancel.conn.compareAndSet(conn, null);
-                if (GithubMirrorPolicy.isRateLimitedResponse(code, rateRem, retryAfter)) {
-                    long waitSec = GithubMirrorPolicy.parseRateLimitWaitSeconds(
-                        retryAfter, rateReset, System.currentTimeMillis() / 1000L);
-                    String waitPart = waitSec > 0L
-                        ? I18n.t(S.distro_err_rate_limit_wait, GithubMirrorPolicy.formatWaitDuration(waitSec))
-                        : "";
-                    throw new IOException(I18n.t(S.distro_err_github_rate_limit, code, waitPart));
-                }
-                if (code == 401 && attachToken) {
-                    throw new IOException(I18n.t(S.distro_err_github_token_401));
-                }
-                if (code == 403) {
-                    throw new IOException(I18n.t(S.distro_err_mirror_403, cur));
-                }
-                throw new IOException("HTTP " + code + " for " + cur);
-            }
-            return conn;
-        }
-        throw new IOException("Too many redirects");
+    private static HttpClient.HopValidator redirectHopValidator(GithubMirrorPolicy.CandidateUrl cand) {
+        boolean allowMirror = cand != null && cand.isMirrored();
+        return (init, cur, next) -> CastWebLogic.isAllowedRedirectUrl(next, allowMirror)
+            ? null : "Blocked unsafe redirect target";
     }
 
-    private static void validateHostAddresses(String host, Proxy proxy) throws IOException {
-        if (host == null || host.isEmpty()) throw new IOException("Empty host");
-        InetAddress[] addrs;
-        try {
-            addrs = InetAddress.getAllByName(host);
-        } catch (UnknownHostException e) {
-            if (proxy != null) return; /* Explicit HTTP proxy handles external DNS */
-            String hostMsg = (e.getMessage() != null && !e.getMessage().isEmpty()) ? e.getMessage() : host;
-            throw new IOException(I18n.t(S.distro_err_dns, hostMsg), e);
+    private static CastWebLogic.WebManifest parseManifestOrThrow(String body) throws IOException {
+        CastWebLogic.WebManifest parsed = CastWebLogic.parseManifest(body);
+        if (parsed != null) return parsed;
+        int badProto = peekIncompatibleProtocolMajor(body);
+        if (badProto > 0) {
+            throw new IOException(I18n.t(
+                S.setsec_cast_web_err_proto, badProto, CastWebLogic.PROTOCOL_MAJOR));
         }
-        if (addrs == null || addrs.length == 0) {
-            throw new IOException(I18n.t(S.distro_err_dns, host));
-        }
-        for (InetAddress addr : addrs) {
-            if (!CastWebLogic.isSafeRedirectAddress(addr)) {
-                throw new IOException("Blocked local/private redirect address for " + host);
-            }
-        }
-    }
-
-    private static HttpClient.FetchTextResult fetchSmallTextHttpsConditional(
-            Context app, String urlStr, boolean allowMirrorHost, Proxy proxy, String accept,
-            String ifNoneMatch, int maxBytes, int connectTimeoutMs,
-            HttpClient.CancelToken cancel) throws IOException {
-        HttpURLConnection conn = openHttpsFollowingRedirects(
-            app, urlStr, allowMirrorHost, proxy, accept, ifNoneMatch, connectTimeoutMs, cancel);
-        try {
-            if (conn.getResponseCode() == 304) {
-                return new HttpClient.FetchTextResult(true, "", MirrorLogic.sanitizeHeaderValue(conn.getHeaderField("ETag")));
-            }
-            String etag = MirrorLogic.sanitizeHeaderValue(conn.getHeaderField("ETag"));
-            try (InputStream in = conn.getInputStream()) {
-                ByteArrayOutputStream bos = new ByteArrayOutputStream(Math.min(maxBytes, 1024));
-                byte[] buf = new byte[4096];
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    if (cancel != null) cancel.check();
-                    if (bos.size() + n > maxBytes) {
-                        throw new IOException(I18n.t(S.distro_err_response_too_large, urlStr));
-                    }
-                    bos.write(buf, 0, n);
-                }
-                if (cancel != null) cancel.check();
-                return new HttpClient.FetchTextResult(false, bos.toString(StandardCharsets.UTF_8.name()), etag);
-            }
-        } catch (IOException e) {
-            if (cancel != null && cancel.isCancelled()) throw new HttpClient.CancelledException();
-            throw e;
-        } finally {
-            if (cancel != null) cancel.conn.compareAndSet(conn, null);
-            conn.disconnect();
-        }
-    }
-
-    private static void downloadBoundedFileSynced(Context app, String url, boolean allowMirrorHost,
-                                                  File dst, Proxy proxy,
-                                                  int connectTimeoutMs, long expectedSize,
-                                                  HttpClient.CancelToken cancel,
-                                                  InstanceProvisioner.InstallListener progress) throws IOException {
-        HttpURLConnection conn = openHttpsFollowingRedirects(
-            app, url, allowMirrorHost, proxy, "text/html, */*;q=0.8", null, connectTimeoutMs, cancel);
-        long contentLen = conn.getContentLengthLong();
-        if (contentLen > CastWebLogic.MAX_BUNDLE_BYTES) {
-            if (cancel != null) cancel.conn.compareAndSet(conn, null);
-            conn.disconnect();
-            throw new IOException(I18n.t(S.setsec_cast_web_err_size));
-        }
-        long denom = contentLen > 0L ? contentLen : expectedSize;
-        try (InputStream in = new BufferedInputStream(conn.getInputStream(), 16384);
-             FileOutputStream fos = new FileOutputStream(dst)) {
-            byte[] buf = new byte[16384];
-            long done = 0L;
-            long lastCb = 0L;
-            int n;
-            while ((n = in.read(buf)) > 0) {
-                if (cancel != null) cancel.check();
-                done += n;
-                if (done > CastWebLogic.MAX_BUNDLE_BYTES) {
-                    throw new IOException(I18n.t(S.setsec_cast_web_err_size));
-                }
-                fos.write(buf, 0, n);
-                if (progress != null && (done - lastCb >= 16384L || done == denom)) {
-                    lastCb = done;
-                    int pct = denom > 0L ? (20 + (int) Math.min(65L, (done * 65L) / denom)) : 40;
-                    String sz = InstanceStore.formatBytes(done)
-                        + (denom > 0L ? (" / " + InstanceStore.formatBytes(denom)) : "");
-                    progress.onStage(I18n.t(S.setsec_cast_web_stage_download, sz), pct);
-                }
-            }
-            if (cancel != null) cancel.check();
-            fos.flush();
-            fos.getFD().sync();
-        } catch (IOException e) {
-            if (cancel != null && cancel.isCancelled()) {
-                throw new HttpClient.CancelledException();
-            }
-            throw e;
-        } finally {
-            if (cancel != null) cancel.conn.compareAndSet(conn, null);
-            conn.disconnect();
-        }
+        throw new IOException(I18n.t(S.setsec_cast_web_err_manifest));
     }
 
     /** Extracts a positive incompatible {@code protocolMajor != PROTOCOL_MAJOR} when present in JSON. */
@@ -788,18 +549,6 @@ public final class CastWebStore {
             return (found > 0 && found != CastWebLogic.PROTOCOL_MAJOR) ? found : 0;
         } catch (Throwable ignored) {
             return 0;
-        }
-    }
-
-    private static void recordMirrorOk(GithubMirrorPolicy.CandidateUrl cand) {
-        if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
-            GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordSuccess(cand.mirrorPrefix);
-        }
-    }
-
-    private static void recordMirrorFail(GithubMirrorPolicy.CandidateUrl cand) {
-        if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
-            GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordFailure(cand.mirrorPrefix, System.currentTimeMillis());
         }
     }
 

@@ -47,16 +47,6 @@ public final class VerifiedFetch {
         }
     }
 
-    public static final class DownloadResult {
-        public final long bytesWritten;
-        public final String sha256Hex;
-
-        public DownloadResult(long bytesWritten, String sha256Hex) {
-            this.bytesWritten = bytesWritten;
-            this.sha256Hex = sha256Hex != null ? sha256Hex : "";
-        }
-    }
-
     /** Thrown when a verified file download completes with a SHA-256 digest mismatch. */
     public static final class DigestMismatchException extends IOException {
         public final String expectedSha256;
@@ -124,7 +114,6 @@ public final class VerifiedFetch {
         public int maxRedirectHops = 8;
         public boolean etagFirstHopOnly;
         public boolean requirePublicDns;
-        public HttpClient.HopValidator hopValidator;
         public Function<GithubMirrorPolicy.CandidateUrl, HttpClient.HopValidator> hopValidatorFactory;
         public HttpClient.DlProgress progress;
         public PayloadValidator payloadValidator;
@@ -142,7 +131,6 @@ public final class VerifiedFetch {
         public FetchOptions maxRedirectHops(int v) { this.maxRedirectHops = v; return this; }
         public FetchOptions etagFirstHopOnly(boolean v) { this.etagFirstHopOnly = v; return this; }
         public FetchOptions requirePublicDns(boolean v) { this.requirePublicDns = v; return this; }
-        public FetchOptions hopValidator(HttpClient.HopValidator v) { this.hopValidator = v; return this; }
         public FetchOptions hopValidatorFactory(Function<GithubMirrorPolicy.CandidateUrl, HttpClient.HopValidator> v) {
             this.hopValidatorFactory = v;
             return this;
@@ -153,19 +141,14 @@ public final class VerifiedFetch {
 
     public static final class DownloadOptions {
         public String accept = MirrorLogic.ACCEPT_ANY;
-        public int connectTimeoutMs = 15000;
         public long maxBytes;
         public long expectedSize;
         public String expectedSha256;
-        public int fileMode = 0600;
-        public boolean allowEmpty;
         public String tooLargeMessage;
         public String sizeMismatchMessage;
         public String sha256MismatchMessage;
         public int maxRedirectHops = 8;
-        public boolean identityEncoding;
         public boolean requirePublicDns;
-        public HttpClient.HopValidator hopValidator;
         public Function<GithubMirrorPolicy.CandidateUrl, HttpClient.HopValidator> hopValidatorFactory;
         public HttpClient.DlProgress progress;
         public long progressStepBytes = 65536L;
@@ -176,18 +159,13 @@ public final class VerifiedFetch {
         }
 
         public DownloadOptions accept(String v) { this.accept = v; return this; }
-        public DownloadOptions connectTimeoutMs(int v) { this.connectTimeoutMs = v; return this; }
         public DownloadOptions expectedSize(long v) { this.expectedSize = v; return this; }
         public DownloadOptions expectedSha256(String v) { this.expectedSha256 = v; return this; }
-        public DownloadOptions fileMode(int v) { this.fileMode = v; return this; }
-        public DownloadOptions allowEmpty(boolean v) { this.allowEmpty = v; return this; }
         public DownloadOptions tooLargeMessage(String v) { this.tooLargeMessage = v; return this; }
         public DownloadOptions sizeMismatchMessage(String v) { this.sizeMismatchMessage = v; return this; }
         public DownloadOptions sha256MismatchMessage(String v) { this.sha256MismatchMessage = v; return this; }
         public DownloadOptions maxRedirectHops(int v) { this.maxRedirectHops = v; return this; }
-        public DownloadOptions identityEncoding(boolean v) { this.identityEncoding = v; return this; }
         public DownloadOptions requirePublicDns(boolean v) { this.requirePublicDns = v; return this; }
-        public DownloadOptions hopValidator(HttpClient.HopValidator v) { this.hopValidator = v; return this; }
         public DownloadOptions hopValidatorFactory(Function<GithubMirrorPolicy.CandidateUrl, HttpClient.HopValidator> v) {
             this.hopValidatorFactory = v;
             return this;
@@ -199,13 +177,13 @@ public final class VerifiedFetch {
 
     /* ======================== COOLDOWN TRACKING ======================== */
 
-    public static void recordMirrorOk(GithubMirrorPolicy.CandidateUrl cand) {
+    private static void recordMirrorOk(GithubMirrorPolicy.CandidateUrl cand) {
         if (cand != null && cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
             GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordSuccess(cand.mirrorPrefix);
         }
     }
 
-    public static void recordMirrorFail(GithubMirrorPolicy.CandidateUrl cand) {
+    private static void recordMirrorFail(GithubMirrorPolicy.CandidateUrl cand) {
         if (cand != null && cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
             GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordFailure(cand.mirrorPrefix, System.currentTimeMillis());
         }
@@ -302,8 +280,7 @@ public final class VerifiedFetch {
                                                     HttpClient.CancelToken cancel) throws IOException {
         Context app = ctx != null ? ctx.getApplicationContext() : null;
         int timeout = (opts != null && opts.connectTimeoutMs > 0) ? opts.connectTimeoutMs : 15000;
-        HttpClient.HopValidator validator = opts != null ? opts.hopValidator : null;
-        return fetchConditionalBytesInternal(app, url, proxy, opts, timeout, validator, cancel);
+        return fetchConditionalBytesInternal(app, url, proxy, opts, timeout, null, cancel);
     }
 
     /** Full GitHub mirror-failover conditional small-payload fetch with optional payload validation per candidate. */
@@ -317,8 +294,7 @@ public final class VerifiedFetch {
         Context app = ctx != null ? ctx.getApplicationContext() : null;
         return runWithMirrors(ctx, targetUrl, mirrorOpts, cancel, (cand, proxy, timeout) -> {
             HttpClient.HopValidator validator = fetchOpts.hopValidatorFactory != null
-                ? fetchOpts.hopValidatorFactory.apply(cand)
-                : fetchOpts.hopValidator;
+                ? fetchOpts.hopValidatorFactory.apply(cand) : null;
             return fetchConditionalBytesInternal(app, cand.url, proxy, fetchOpts, timeout, validator, cancel);
         });
     }
@@ -349,7 +325,7 @@ public final class VerifiedFetch {
             HttpURLConnection conn;
             try {
                 conn = HttpClient.openFollowingRedirects(
-                    app, urlStr, proxy, accept, opts.ifNoneMatch, null, openOpts, cancel);
+                    app, urlStr, proxy, accept, opts.ifNoneMatch, openOpts, cancel);
             } catch (HttpClient.HttpStatusException hse) {
                 boolean retryable = hse.statusCode == 502 || hse.statusCode == 503 || hse.statusCode == 504;
                 if (retryable && attempt + 1 < maxAttempts) {
@@ -436,42 +412,32 @@ public final class VerifiedFetch {
     /* ======================== STREAMING VERIFIED FILE DOWNLOAD ======================== */
 
     /**
-     * Single-URL single-pass streaming download with {@code O_EXCL | O_NOFOLLOW}, size caps,
-     * fsync, constant-time SHA-256 verification, optional post-download file validation, and
-     * unconditional cleanup of {@code dest} on any error or cancel.
+     * Full GitHub mirror-failover single-pass streaming download with {@code O_EXCL | O_NOFOLLOW}
+     * ({@code 0600}), size caps, {@code fsync}, constant-time SHA-256 verification, optional
+     * post-download file validation, and unconditional cleanup of {@code dest} on error or cancel.
+     *
+     * @return verified byte count written to {@code dest}.
      */
-    public static DownloadResult downloadVerifiedFile(Context ctx, String url, File dest, Proxy proxy,
-                                                      DownloadOptions opts,
-                                                      HttpClient.CancelToken cancel) throws IOException {
-        Context app = ctx != null ? ctx.getApplicationContext() : null;
-        int timeout = (opts != null && opts.connectTimeoutMs > 0) ? opts.connectTimeoutMs : 15000;
-        HttpClient.HopValidator validator = opts != null ? opts.hopValidator : null;
-        return downloadVerifiedFileInternal(app, url, dest, proxy, opts, timeout, validator, cancel);
-    }
-
-    /** Full GitHub mirror-failover single-pass streaming verified file download. */
-    public static DownloadResult downloadVerifiedFileWithMirrors(Context ctx, String targetUrl, File dest,
-                                                                 MirrorOptions mirrorOpts,
-                                                                 DownloadOptions downloadOpts,
-                                                                 HttpClient.CancelToken cancel) throws IOException {
+    public static long downloadVerifiedFileWithMirrors(Context ctx, String targetUrl, File dest,
+                                                       MirrorOptions mirrorOpts,
+                                                       DownloadOptions downloadOpts,
+                                                       HttpClient.CancelToken cancel) throws IOException {
         Context app = ctx != null ? ctx.getApplicationContext() : null;
         return runWithMirrors(ctx, targetUrl, mirrorOpts, cancel, (cand, proxy, timeout) -> {
             HttpClient.HopValidator validator = (downloadOpts != null && downloadOpts.hopValidatorFactory != null)
-                ? downloadOpts.hopValidatorFactory.apply(cand)
-                : (downloadOpts != null ? downloadOpts.hopValidator : null);
+                ? downloadOpts.hopValidatorFactory.apply(cand) : null;
             return downloadVerifiedFileInternal(app, cand.url, dest, proxy, downloadOpts, timeout, validator, cancel);
         });
     }
 
-    private static DownloadResult downloadVerifiedFileInternal(Context app, String urlStr, File dest, Proxy proxy,
-                                                               DownloadOptions opts, int connectTimeoutMs,
-                                                               HttpClient.HopValidator hopValidator,
-                                                               HttpClient.CancelToken cancel) throws IOException {
+    private static long downloadVerifiedFileInternal(Context app, String urlStr, File dest, Proxy proxy,
+                                                     DownloadOptions opts, int connectTimeoutMs,
+                                                     HttpClient.HopValidator hopValidator,
+                                                     HttpClient.CancelToken cancel) throws IOException {
         if (cancel != null) cancel.check();
         if (dest == null) throw new IOException("Destination file is null");
         long maxBytes = opts != null ? opts.maxBytes : 0L;
         long expectedSize = opts != null ? opts.expectedSize : 0L;
-        int mode = (opts != null && opts.fileMode > 0) ? opts.fileMode : 0600;
         long step = (opts != null && opts.progressStepBytes > 0L) ? opts.progressStepBytes : 65536L;
 
         String normExpectedSha = "";
@@ -492,7 +458,6 @@ public final class VerifiedFetch {
         HttpClient.OpenOptions openOpts = new HttpClient.OpenOptions()
             .connectTimeoutMs(connectTimeoutMs)
             .maxRedirectHops(opts != null ? opts.maxRedirectHops : 8)
-            .identityEncoding(opts != null && opts.identityEncoding)
             .requirePublicDns(opts != null && opts.requirePublicDns)
             .hopValidator(hopValidator);
 
@@ -501,7 +466,7 @@ public final class VerifiedFetch {
         try {
             PosixFs.removeIfFileOrSymlink(dest);
             conn = HttpClient.openFollowingRedirects(
-                app, urlStr, proxy, accept, null, null, openOpts, cancel);
+                app, urlStr, proxy, accept, null, openOpts, cancel);
 
             long contentLen = conn.getContentLengthLong();
             if (maxBytes > 0L && contentLen > maxBytes) {
@@ -526,7 +491,7 @@ public final class VerifiedFetch {
             long lastCb = 0L;
             HttpClient.DlProgress progress = opts != null ? opts.progress : null;
             try (InputStream in = new BufferedInputStream(conn.getInputStream(), 65536);
-                 FileOutputStream fos = PosixFs.openExclusiveNoFollow(dest, mode);
+                 FileOutputStream fos = PosixFs.openExclusiveNoFollow(dest, 0600);
                  BufferedOutputStream out = new BufferedOutputStream(fos, 65536)) {
                 byte[] buf = new byte[65536];
                 int n;
@@ -552,8 +517,7 @@ public final class VerifiedFetch {
             conn.disconnect();
             conn = null;
 
-            boolean allowEmpty = opts != null && opts.allowEmpty;
-            if (!allowEmpty && done <= 0L) {
+            if (done <= 0L) {
                 throw new IOException(I18n.t(S.distro_err_file_empty));
             }
             if (expectedSize > 0L && done != expectedSize) {
@@ -567,11 +531,10 @@ public final class VerifiedFetch {
             }
 
             byte[] actualDigest = md.digest();
-            String actualSha = PosixFs.hexLower(actualDigest);
             if (expectedDigest != null && !MessageDigest.isEqual(expectedDigest, actualDigest)) {
                 String shaMsg = (opts != null && opts.sha256MismatchMessage != null && !opts.sha256MismatchMessage.isEmpty())
                     ? opts.sha256MismatchMessage : "SHA-256 verification failed";
-                throw new DigestMismatchException(shaMsg, normExpectedSha, actualSha);
+                throw new DigestMismatchException(shaMsg, normExpectedSha, PosixFs.hexLower(actualDigest));
             }
 
             if (opts != null && opts.fileValidator != null) {
@@ -579,7 +542,7 @@ public final class VerifiedFetch {
             }
 
             ok = true;
-            return new DownloadResult(done, actualSha);
+            return done;
         } catch (IOException e) {
             if (cancel != null && cancel.isCancelled()) {
                 throw new HttpClient.CancelledException();

@@ -78,29 +78,6 @@ public final class HttpClient {
         }
     }
 
-    static class RateLimitException extends IOException {
-        final int httpCode;
-        final long waitSeconds;
-
-        RateLimitException(int httpCode, long waitSeconds, String message) {
-            super(message);
-            this.httpCode = httpCode;
-            this.waitSeconds = waitSeconds;
-        }
-    }
-
-    public static class FetchTextResult {
-        public final boolean notModified;
-        public final String body;
-        public final String etag;
-
-        public FetchTextResult(boolean notModified, String body, String etag) {
-            this.notModified = notModified;
-            this.body = body != null ? body : "";
-            this.etag = etag != null ? etag : "";
-        }
-    }
-
     public static final class PostResult {
         public final int code;
         public final String body;
@@ -162,25 +139,7 @@ public final class HttpClient {
     }
 
     public static HttpURLConnection openFollowingRedirects(Context ctx, String urlStr, Proxy proxy,
-                                                    String accept, String ifNoneMatch,
-                                                    String ifModifiedSince, int connectTimeoutMs,
-                                                    CancelToken cancel) throws IOException {
-        return openFollowingRedirects(ctx, urlStr, proxy, accept, ifNoneMatch, ifModifiedSince,
-            new OpenOptions().connectTimeoutMs(connectTimeoutMs), cancel);
-    }
-
-    public static HttpURLConnection openFollowingRedirects(Context ctx, String urlStr, Proxy proxy,
-                                                    String accept, String ifNoneMatch,
-                                                    String ifModifiedSince, int connectTimeoutMs,
-                                                    boolean identityEncoding,
-                                                    CancelToken cancel) throws IOException {
-        return openFollowingRedirects(ctx, urlStr, proxy, accept, ifNoneMatch, ifModifiedSince,
-            new OpenOptions().connectTimeoutMs(connectTimeoutMs).identityEncoding(identityEncoding), cancel);
-    }
-
-    public static HttpURLConnection openFollowingRedirects(Context ctx, String urlStr, Proxy proxy,
-                                                    String accept, String ifNoneMatch,
-                                                    String ifModifiedSince, OpenOptions opts,
+                                                    String accept, String ifNoneMatch, OpenOptions opts,
                                                     CancelToken cancel) throws IOException {
         if (cancel != null) cancel.check();
         String cur = MirrorLogic.normalizeUrl(urlStr);
@@ -202,9 +161,8 @@ public final class HttpClient {
         String ua = PrefsStore.effectiveUserAgent(ctx);
         String lang = MirrorLogic.buildAcceptLanguage(I18n.currentLocale());
         String cleanEtag = MirrorLogic.sanitizeHeaderValue(ifNoneMatch);
-        String cleanMod = MirrorLogic.sanitizeHeaderValue(ifModifiedSince);
         String ghToken = ctx != null ? PrefsStore.getGithubToken(ctx) : "";
-        boolean hasConditionals = !cleanEtag.isEmpty() || !cleanMod.isEmpty();
+        boolean hasConditionals = !cleanEtag.isEmpty();
         for (int hops = 0; hops <= maxHops; hops++) {
             if (cancel != null) cancel.check();
             URL u = new URL(cur);
@@ -228,7 +186,6 @@ public final class HttpClient {
             }
             boolean sendConditionals = !etagFirstHopOnly || hops == 0;
             if (sendConditionals && !cleanEtag.isEmpty()) conn.setRequestProperty("If-None-Match", cleanEtag);
-            if (sendConditionals && !cleanMod.isEmpty()) conn.setRequestProperty("If-Modified-Since", cleanMod);
             if (cancel != null) {
                 cancel.conn.set(conn);
                 if (cancel.isCancelled()) {
@@ -284,8 +241,7 @@ public final class HttpClient {
                     String waitPart = waitSec > 0L
                         ? I18n.t(S.distro_err_rate_limit_wait, GithubMirrorPolicy.formatWaitDuration(waitSec))
                         : "";
-                    throw new RateLimitException(code, waitSec,
-                        I18n.t(S.distro_err_github_rate_limit, code, waitPart));
+                    throw new IOException(I18n.t(S.distro_err_github_rate_limit, code, waitPart));
                 }
                 if (code == 401 && attachToken) {
                     throw new IOException(I18n.t(S.distro_err_github_token_401));
@@ -326,18 +282,14 @@ public final class HttpClient {
 
     public static void downloadWithRedirects(Context ctx, String urlStr, File dest, Proxy proxy,
                                       CancelToken cancel, DlProgress cb) throws IOException {
-        downloadWithRedirects(ctx, urlStr, dest, proxy, 15000, cancel, cb);
-    }
-
-    public static void downloadWithRedirects(Context ctx, String urlStr, File dest, Proxy proxy,
-                                      int connectTimeoutMs, CancelToken cancel, DlProgress cb) throws IOException {
-        downloadWithRedirects(ctx, urlStr, dest, proxy, connectTimeoutMs, 0L, cancel, cb);
+        downloadWithRedirects(ctx, urlStr, dest, proxy, 15000, 0L, cancel, cb);
     }
 
     public static void downloadWithRedirects(Context ctx, String urlStr, File dest, Proxy proxy,
                                       int connectTimeoutMs, long maxBytes, CancelToken cancel, DlProgress cb) throws IOException {
         HttpURLConnection conn = openFollowingRedirects(
-            ctx, urlStr, proxy, MirrorLogic.ACCEPT_ANY, null, null, connectTimeoutMs, cancel);
+            ctx, urlStr, proxy, MirrorLogic.ACCEPT_ANY, null,
+            new OpenOptions().connectTimeoutMs(connectTimeoutMs), cancel);
         long total = conn.getContentLengthLong();
         try {
             if (maxBytes > 0L && total > maxBytes) {
@@ -372,45 +324,13 @@ public final class HttpClient {
         }
     }
 
-    public static void streamUrl(Context ctx, String urlStr, Proxy proxy, CancelToken cancel,
-                          StreamConsumer consumer) throws IOException {
-        HttpURLConnection conn = openFollowingRedirects(
-            ctx, urlStr, proxy, MirrorLogic.ACCEPT_ANY, null, null, (OpenOptions) null, cancel);
-        try (InputStream in = new BufferedInputStream(conn.getInputStream(), 65536)) {
-            if (cancel != null) cancel.check();
-            consumer.accept(in);
-            if (cancel != null) cancel.check();
-        } catch (IOException e) {
-            if (cancel != null && cancel.isCancelled()) throw cancel.newCancelledException();
-            throw e;
-        } finally {
-            if (cancel != null) cancel.conn.compareAndSet(conn, null);
-            conn.disconnect();
-        }
-    }
-
     public static String fetchSmallText(Context ctx, String urlStr, Proxy proxy, int maxBytes,
                                  CancelToken cancel) throws IOException {
-        return fetchSmallTextConditional(
-            ctx, urlStr, proxy, MirrorLogic.ACCEPT_ANY, null, maxBytes, 15000, cancel).body;
-    }
-
-    public static FetchTextResult fetchSmallTextConditional(Context ctx, String urlStr, Proxy proxy, String accept,
-                                                     String ifNoneMatch, int maxBytes, int connectTimeoutMs,
-                                                     CancelToken cancel) throws IOException {
         HttpURLConnection conn = openFollowingRedirects(
-            ctx, urlStr, proxy, accept, ifNoneMatch, null,
-            new OpenOptions().connectTimeoutMs(connectTimeoutMs), cancel);
-        try {
-            if (conn.getResponseCode() == 304) {
-                return new FetchTextResult(true, "", MirrorLogic.sanitizeHeaderValue(conn.getHeaderField("ETag")));
-            }
-            String etag = MirrorLogic.sanitizeHeaderValue(conn.getHeaderField("ETag"));
-            try (InputStream in = conn.getInputStream()) {
-                String body = PosixFs.readCappedUtf8(
-                    in, maxBytes, cancel, I18n.t(S.distro_err_response_too_large, urlStr));
-                return new FetchTextResult(false, body, etag);
-            }
+            ctx, urlStr, proxy, MirrorLogic.ACCEPT_ANY, null, null, cancel);
+        try (InputStream in = conn.getInputStream()) {
+            return PosixFs.readCappedUtf8(
+                in, maxBytes, cancel, I18n.t(S.distro_err_response_too_large, urlStr));
         } catch (IOException e) {
             if (cancel != null && cancel.isCancelled()) throw cancel.newCancelledException();
             throw e;

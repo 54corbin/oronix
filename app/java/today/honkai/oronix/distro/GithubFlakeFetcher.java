@@ -4,7 +4,6 @@ import android.content.Context;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
-import java.net.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -21,6 +20,7 @@ import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.NixCommonLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.core.VerifiedFetch;
 
 /**
  * Host-side GitHub flake archive prefetcher using {@link PrefsStore#githubCandidateUrls} mirror failover.
@@ -193,9 +193,8 @@ public final class GithubFlakeFetcher {
             return null;
         }
 
+        if (!shouldPreferHostMirror(ctx, inst, flakeUrl)) return null;
         String guestProxy = inst.effectiveProxy(ctx);
-        List<GithubMirrorPolicy.CandidateUrl> candidates = PrefsStore.githubCandidateUrls(ctx, archiveUrl, guestProxy);
-        if (!GithubMirrorPolicy.hasMirroredCandidate(candidates)) return null;
 
         String canonRoot;
         try {
@@ -214,21 +213,35 @@ public final class GithubFlakeFetcher {
         SharedNixStore.ensureSharedNix(ctx);
         File tmpTar = new File(tmpDir,
             "oronix-flake-" + System.nanoTime() + "-" + PosixFs.TMP_SEQ.incrementAndGet() + ".tar.gz");
-        Proxy proxy = HttpClient.parseProxy(guestProxy);
         String repoLabel = ref.owner + "/" + ref.repo;
         String refLower = ref.ref.toLowerCase(Locale.ROOT);
         boolean explicitShaRef = NixCommonLogic.isValidRev(refLower);
 
         try {
-            for (GithubMirrorPolicy.CandidateUrl cand : candidates) {
-                if (!cand.isMirrored()) continue;
-                if (cancel != null) cancel.check();
-                PosixFs.removeIfFileOrSymlink(tmpTar);
-                status(onStatus, I18n.t(S.turnip_stage_connect_mirror));
-                try {
+            return VerifiedFetch.runWithMirrors(
+                ctx,
+                archiveUrl,
+                new VerifiedFetch.MirrorOptions()
+                    .mirroredOnly(true)
+                    .proxyOverride(guestProxy)
+                    .nonRetryableError(e -> e instanceof GuestCommandRunner.GuestCommandException
+                        && ((GuestCommandRunner.GuestCommandException) e).exitCode == 137)
+                    .onCandidateStart(cand -> {
+                        PosixFs.removeIfFileOrSymlink(tmpTar);
+                        status(onStatus, I18n.t(S.turnip_stage_connect_mirror));
+                    })
+                    .onCandidateError((cand, e) -> {
+                        String phase = (e instanceof GuestCommandRunner.GuestCommandException) ? "import" : "fetch";
+                        InstanceProvisioner.logDistroEvent(inst.id,
+                            "GitHub flake mirror " + phase + " failed (" + cand.mirrorPrefix
+                                + " for " + repoLabel + "): " + safeErr(e));
+                        PosixFs.removeIfFileOrSymlink(tmpTar);
+                    }),
+                cancel,
+                (cand, proxy, timeout) -> {
                     HttpClient.downloadWithRedirects(
                         ctx, cand.url, tmpTar, proxy,
-                        GithubMirrorPolicy.MIRROR_CONNECT_TIMEOUT_MS,
+                        timeout,
                         NixCommonLogic.MAX_FLAKE_TARBALL_BYTES,
                         cancel,
                         (done, total) -> {
@@ -309,29 +322,20 @@ public final class GithubFlakeFetcher {
                         }
                     }
 
-                    recordMirrorOk(cand);
                     String finalRev = NixCommonLogic.isValidRev(extractedRev)
                         ? extractedRev : NixCommonLogic.fallbackRevFromStorePath(pr.storePath);
                     String lockedUrl = NixCommonLogic.isValidRev(extractedRev)
                         ? ref.lockedFlakeUrl(extractedRev, pr.narHash) : "";
                     return new FetchResult(finalRev, pr.narHash, pr.storePath, lockedUrl, inputStorePaths);
-                } catch (HttpClient.CancelledException ce) {
-                    throw ce;
-                } catch (GuestCommandRunner.GuestCommandException gce) {
-                    if (gce.exitCode == 137) throw gce;
-                    if (cancel != null && cancel.isCancelled()) throw new HttpClient.CancelledException();
-                    recordMirrorFail(cand);
-                    InstanceProvisioner.logDistroEvent(inst.id,
-                        "GitHub flake mirror import failed (" + cand.mirrorPrefix + " for " + repoLabel + "): " + safeErr(gce));
-                    PosixFs.removeIfFileOrSymlink(tmpTar);
-                } catch (IOException e) {
-                    if (cancel != null && cancel.isCancelled()) throw new HttpClient.CancelledException();
-                    recordMirrorFail(cand);
-                    InstanceProvisioner.logDistroEvent(inst.id,
-                        "GitHub flake mirror fetch failed (" + cand.mirrorPrefix + " for " + repoLabel + "): " + safeErr(e));
-                    PosixFs.removeIfFileOrSymlink(tmpTar);
-                }
+                });
+        } catch (HttpClient.CancelledException ce) {
+            throw ce;
+        } catch (IOException e) {
+            if (e instanceof GuestCommandRunner.GuestCommandException
+                    && ((GuestCommandRunner.GuestCommandException) e).exitCode == 137) {
+                throw e;
             }
+            if (cancel != null && cancel.isCancelled()) throw new HttpClient.CancelledException();
             InstanceProvisioner.logDistroEvent(inst.id,
                 "GitHub flake mirror prefetch exhausted for " + repoLabel + "; falling back to direct nix fetch");
             return null;
@@ -379,18 +383,6 @@ public final class GithubFlakeFetcher {
             return NixCommonLogic.parseFlakeLockInputStorePaths(json);
         } catch (IOException e) {
             return Collections.emptyList();
-        }
-    }
-
-    private static void recordMirrorOk(GithubMirrorPolicy.CandidateUrl cand) {
-        if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
-            GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordSuccess(cand.mirrorPrefix);
-        }
-    }
-
-    private static void recordMirrorFail(GithubMirrorPolicy.CandidateUrl cand) {
-        if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
-            GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordFailure(cand.mirrorPrefix, System.currentTimeMillis());
         }
     }
 
