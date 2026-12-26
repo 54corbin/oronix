@@ -333,10 +333,10 @@ public final class TemplateLogicTest {
             "injected allowLocalBuild=true ignored for qrzbing-nur-packages");
 
         /* Direct TemplatePkg constructor also enforces built-in sourceId & glue guard */
-        TemplateLogic.TemplatePkg badSrcPkg = new TemplateLogic.TemplatePkg("third-party", "foo", false, true, null);
+        TemplateLogic.TemplatePkg badSrcPkg = new TemplateLogic.TemplatePkg("third-party", "foo", false, true, null, false);
         check(!badSrcPkg.isValid() && !badSrcPkg.allowLocalBuild, "TemplatePkg rejects non-builtin sourceId");
         TemplateLogic.TemplatePkg untrustedGlue = new TemplateLogic.TemplatePkg(
-            NixStoreLogic.ORONIX_PACKAGES_SOURCE_ID, "llvm", false, true, null);
+            NixStoreLogic.ORONIX_PACKAGES_SOURCE_ID, "llvm", false, true, null, false);
         check(untrustedGlue.isValid() && !untrustedGlue.allowLocalBuild,
             "TemplatePkg refuses allowLocalBuild for non-glue attr");
 
@@ -419,7 +419,7 @@ public final class TemplateLogicTest {
             "formatPackageSummary 2 pkgs en");
         TemplateLogic.TemplateSpec many = new TemplateLogic.TemplateSpec();
         for (int i = 1; i <= 5; i++) {
-            many.packages.add(new TemplateLogic.TemplatePkg(NixStoreLogic.DEFAULT_SOURCE_ID, "pkg" + i, false, false, null));
+            many.packages.add(new TemplateLogic.TemplatePkg(NixStoreLogic.DEFAULT_SOURCE_ID, "pkg" + i, false, false, null, false));
         }
         String manySum = TemplateLogic.formatPackageSummary(many);
         check(manySum.contains("5") && manySum.contains("pkg1") && manySum.contains("pkg3") && !manySum.contains("pkg4"),
@@ -490,7 +490,7 @@ public final class TemplateLogicTest {
         /* 10. Green-light auto-install pure-JVM decision logic */
         TemplateLogic.TemplatePkg starterPkg = starter.packages.get(0);
         TemplateLogic.TemplatePkg freeNixPkg = new TemplateLogic.TemplatePkg(
-            NixStoreLogic.DEFAULT_SOURCE_ID, "hello", false, false, dualSystems);
+            NixStoreLogic.DEFAULT_SOURCE_ID, "hello", false, false, dualSystems, false);
         NixStoreLogic.DryRunPlan cacheHitPlan = new NixStoreLogic.DryRunPlan(
             Collections.emptyList(),
             Collections.singletonList("/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-hello"),
@@ -538,21 +538,21 @@ public final class TemplateLogicTest {
         check(!TemplateLogic.isGreenLightItem(badSrcPkg, cacheHitPlan, false, false),
             "green-light item: invalid pkg rejected");
 
-        check(TemplateLogic.isGreenLightAutoInstall(true, 1, 1, 0, 0, 0, 0, false),
+        check(TemplateLogic.isGreenLightAutoInstall(true, true, 1, 1, 0, 0, 0, 0, false),
             "green-light batch: new instance with all items ready passes");
-        check(!TemplateLogic.isGreenLightAutoInstall(false, 1, 1, 0, 0, 0, 0, false),
+        check(!TemplateLogic.isGreenLightAutoInstall(true, false, 1, 1, 0, 0, 0, 0, false),
             "green-light batch: existing instance NEVER skips confirmation");
-        check(!TemplateLogic.isGreenLightAutoInstall(true, 2, 1, 1, 0, 0, 0, false),
+        check(!TemplateLogic.isGreenLightAutoInstall(true, true, 2, 1, 1, 0, 0, 0, false),
             "green-light batch: any unfree pkg blocks auto-install");
-        check(!TemplateLogic.isGreenLightAutoInstall(true, 1, 0, 0, 1, 0, 0, false),
+        check(!TemplateLogic.isGreenLightAutoInstall(true, true, 1, 0, 0, 1, 0, 0, false),
             "green-light batch: any non-glue local build blocks auto-install");
-        check(!TemplateLogic.isGreenLightAutoInstall(true, 1, 0, 0, 0, 1, 0, false),
+        check(!TemplateLogic.isGreenLightAutoInstall(true, true, 1, 0, 0, 0, 1, 0, false),
             "green-light batch: any preflight error blocks auto-install");
-        check(!TemplateLogic.isGreenLightAutoInstall(true, 1, 1, 0, 0, 0, 1, false),
+        check(!TemplateLogic.isGreenLightAutoInstall(true, true, 1, 1, 0, 0, 0, 1, false),
             "green-light batch: any unsupported-arch skipped pkg blocks auto-install");
-        check(!TemplateLogic.isGreenLightAutoInstall(true, 1, 1, 0, 0, 0, 0, true),
+        check(!TemplateLogic.isGreenLightAutoInstall(true, true, 1, 1, 0, 0, 0, 0, true),
             "green-light batch: blocking warnings block auto-install");
-        check(!TemplateLogic.isGreenLightAutoInstall(true, 0, 0, 0, 0, 0, 0, false),
+        check(!TemplateLogic.isGreenLightAutoInstall(true, true, 0, 0, 0, 0, 0, 0, false),
             "green-light batch: zero packages does not auto-install");
 
         check(TemplateLogic.shouldSkipSummaryDialog(true, false, 1, 0, 0),

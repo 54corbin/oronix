@@ -74,11 +74,11 @@ public final class ConfigBundleLogicTest {
         ib.binds = "/storage/emulated/0:/mnt/sdcard";
         ib.vkIcd = "/opt/custom/icd.json";
 
-        ib.packages.add(new ConfigBundleLogic.PackageSpec("nixos-unstable", "firefox", false));
-        ib.packages.add(new ConfigBundleLogic.PackageSpec("oronix-packages", "preset-starter", false));
-        ib.packages.add(new ConfigBundleLogic.PackageSpec("nixos-unstable", "vscode", true));
+        ib.packages.add(new TemplateLogic.TemplatePkg("nixos-unstable", "firefox", false));
+        ib.packages.add(new TemplateLogic.TemplatePkg("oronix-packages", "preset-starter", false));
+        ib.packages.add(new TemplateLogic.TemplatePkg("nixos-unstable", "vscode", true));
 
-        ConfigBundleLogic.AppOverrideSpec ov = new ConfigBundleLogic.AppOverrideSpec();
+        TemplateLogic.TemplateAppOverride ov = new TemplateLogic.TemplateAppOverride();
         ov.extraArgs = "--ozone-platform=wayland";
         ov.extraEnv = "MOZ_ENABLE_WAYLAND=1";
         ov.compatGlycin = false;
@@ -93,7 +93,7 @@ public final class ConfigBundleLogicTest {
         ov.hidden = false;
         ib.appOverrides.put("firefox.desktop", ov);
 
-        ib.customApps.add(new ConfigBundleLogic.CustomAppSpec(
+        ib.customApps.add(new TemplateLogic.TemplateCustomApp(
             "custom:vkcube", "3D Test", "vkcube --wsi wayland", false, "/home/dev"));
         b.instance = ib;
 
@@ -126,7 +126,7 @@ public final class ConfigBundleLogicTest {
         check(pi.packages.size() == 3 && !pi.packages.get(0).allowUnfree && pi.packages.get(2).allowUnfree,
             "packages and allowUnfree round-tripped");
 
-        ConfigBundleLogic.AppOverrideSpec pov = pi.appOverrides.get("firefox.desktop");
+        TemplateLogic.TemplateAppOverride pov = pi.appOverrides.get("firefox.desktop");
         check(pov != null && "--ozone-platform=wayland".equals(pov.extraArgs)
             && "MOZ_ENABLE_WAYLAND=1".equals(pov.extraEnv)
             && Boolean.FALSE.equals(pov.compatGlycin) && Boolean.TRUE.equals(pov.compatSandbox)
@@ -247,8 +247,8 @@ public final class ConfigBundleLogicTest {
         ib.proxy = "127.0.0.1:1080";
         ib.binds = "/storage/emulated/0/Work:/mnt/work";
         ib.vkIcd = "/opt/work/icd.json";
-        ib.packages.add(new ConfigBundleLogic.PackageSpec("nixos-unstable", "git", false));
-        ib.packages.add(new ConfigBundleLogic.PackageSpec("my-flake", "cooltool", false));
+        ib.packages.add(new TemplateLogic.TemplatePkg("nixos-unstable", "git", false));
+        ib.packages.add(new TemplateLogic.TemplatePkg("my-flake", "cooltool", false));
         b.instances.add(ib);
 
         String json = ConfigBundleLogic.serialize(b);
@@ -383,7 +383,7 @@ public final class ConfigBundleLogicTest {
         ConfigBundleLogic.ImportOptions allOn = ConfigBundleLogic.ImportOptions.defaultFor(parsed);
         allOn.allowCustomApps = true;
         allOn.allowExtraEnvAndArgs = true;
-        TemplateLogic.TemplateSpec spec = ConfigBundleLogic.toTemplateSpec(ib, allOn);
+        TemplateLogic.TemplateSpec spec = ConfigBundleLogic.toTemplateSpec(ib, allOn, null);
         check(spec.packages.size() == 3, "3 builtin packages converted");
         check(!spec.packages.get(0).allowLocalBuild, "nixos-unstable#firefox never gets allowLocalBuild");
         check(!spec.packages.get(1).allowLocalBuild, "oronix-packages#untrusted-pkg never gets allowLocalBuild");
@@ -406,17 +406,17 @@ public final class ConfigBundleLogicTest {
         ConfigBundleLogic.InstanceBundle ib = new ConfigBundleLogic.InstanceBundle();
         ib.name = "Main";
         ib.extraEnv = "EDITOR=vim";
-        ib.packages.add(new ConfigBundleLogic.PackageSpec("nixos-unstable", "htop", false));
-        ib.packages.add(new ConfigBundleLogic.PackageSpec("my-custom-src", "foo", false));
-        ConfigBundleLogic.AppOverrideSpec ov1 = new ConfigBundleLogic.AppOverrideSpec();
+        ib.packages.add(new TemplateLogic.TemplatePkg("nixos-unstable", "htop", false));
+        ib.packages.add(new TemplateLogic.TemplatePkg("my-custom-src", "foo", false));
+        TemplateLogic.TemplateAppOverride ov1 = new TemplateLogic.TemplateAppOverride();
         ov1.orientation = "landscape";
         ov1.extraArgs = "--dark";
         ov1.extraEnv = "APP_FLAG=1";
         ib.appOverrides.put("app1.desktop", ov1);
-        ConfigBundleLogic.AppOverrideSpec ov2 = new ConfigBundleLogic.AppOverrideSpec();
+        TemplateLogic.TemplateAppOverride ov2 = new TemplateLogic.TemplateAppOverride();
         ov2.extraArgs = "--only-args";
         ib.appOverrides.put("app2.desktop", ov2);
-        ib.customApps.add(new ConfigBundleLogic.CustomAppSpec("custom:run", "Run Tool", "mytool --go", true, ""));
+        ib.customApps.add(new TemplateLogic.TemplateCustomApp("custom:run", "Run Tool", "mytool --go", true, ""));
         b.instances.add(ib);
 
         ConfigBundleLogic.ImportRiskReport r = ConfigBundleLogic.inspectRisks(b);
@@ -434,7 +434,7 @@ public final class ConfigBundleLogicTest {
             && !defOpts.allowNetworkAndSources && !defOpts.allowHostBindsAndIcd,
             "all sensitive ImportOptions default to false");
 
-        TemplateLogic.TemplateSpec specOff = ConfigBundleLogic.toTemplateSpec(ib, defOpts);
+        TemplateLogic.TemplateSpec specOff = ConfigBundleLogic.toTemplateSpec(ib, defOpts, null);
         check(specOff.packages.size() == 1 && "htop".equals(specOff.packages.get(0).attr),
             "only builtin packages converted to TemplateSpec");
         check(specOff.extraEnv.isEmpty() && specOff.customApps.isEmpty(),
@@ -449,7 +449,7 @@ public final class ConfigBundleLogicTest {
 
         defOpts.allowCustomApps = true;
         defOpts.allowExtraEnvAndArgs = true;
-        TemplateLogic.TemplateSpec specOn = ConfigBundleLogic.toTemplateSpec(ib, defOpts);
+        TemplateLogic.TemplateSpec specOn = ConfigBundleLogic.toTemplateSpec(ib, defOpts, null);
         check("EDITOR=vim".equals(specOn.extraEnv) && specOn.customApps.size() == 1,
             "sensitive extraEnv & customApps included when opted in");
         check(specOn.appOverrides.size() == 2
@@ -587,8 +587,8 @@ public final class ConfigBundleLogicTest {
                 "community-hub", "Community Hub", "https://example.com/templates/index.json", false));
         ConfigBundleLogic.InstanceBundle ib = new ConfigBundleLogic.InstanceBundle();
         ib.name = "CustomPkgBox";
-        ib.packages.add(new ConfigBundleLogic.PackageSpec("oronix-packages", "box64-wine", false));
-        ib.packages.add(new ConfigBundleLogic.PackageSpec("my-flake", "my-tool", false));
+        ib.packages.add(new TemplateLogic.TemplatePkg("oronix-packages", "box64-wine", false));
+        ib.packages.add(new TemplateLogic.TemplatePkg("my-flake", "my-tool", false));
         b.instances.add(ib);
 
         String json = ConfigBundleLogic.serialize(b);

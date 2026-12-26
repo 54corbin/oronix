@@ -348,19 +348,8 @@ public final class UpdateManifestLogic {
          * Unknown fields are gracefully skipped for forward compatibility.
          */
         public static UpdateManifest parse(String json) {
-            if (json == null || json.trim().isEmpty()) {
-                throw new IllegalArgumentException("empty updates manifest");
-            }
-            String src = json.startsWith("\uFEFF") ? json.substring(1) : json;
-            byte[] raw = src.getBytes(StandardCharsets.UTF_8);
-            if (raw.length > MAX_MANIFEST_BYTES) {
-                throw new IllegalArgumentException("updates manifest exceeds " + MAX_MANIFEST_BYTES + " bytes");
-            }
             try {
-                JsonStream js = new JsonStream(new ByteArrayInputStream(raw));
-                if (js.peekNonWs() != '{') {
-                    throw new IllegalArgumentException("updates manifest root must be a JSON object");
-                }
+                JsonStream js = openManifestObject(json, MAX_MANIFEST_BYTES, "updates manifest");
                 js.expect('{');
 
                 boolean hasSchemaVersion = false;
@@ -432,48 +421,17 @@ public final class UpdateManifestLogic {
         if (expId.isEmpty() || expPkg.isEmpty()) {
             throw new IllegalArgumentException("expectedId and expectedPackageName must be non-empty");
         }
-        if (json == null || json.trim().isEmpty()) {
-            throw new IllegalArgumentException("empty release manifest");
-        }
-        String src = json.startsWith("\uFEFF") ? json.substring(1) : json;
-        byte[] raw = src.getBytes(StandardCharsets.UTF_8);
-        if (raw.length > MAX_SINGLE_MANIFEST_BYTES) {
-            throw new IllegalArgumentException(
-                "release manifest exceeds " + MAX_SINGLE_MANIFEST_BYTES + " bytes");
-        }
         try {
-            JsonStream js = new JsonStream(new ByteArrayInputStream(raw));
-            if (js.peekNonWs() != '{') {
-                throw new IllegalArgumentException("release manifest root must be a JSON object");
-            }
-            js.expect('{');
-
-            boolean hasSchemaVersion = false;
-            int schemaVersion = -1;
-            PackageFields fields = new PackageFields();
-
-            while (!js.tryConsume('}')) {
-                String k = js.readString();
-                js.expect(':');
-                if ("schemaVersion".equals(k)) {
-                    hasSchemaVersion = true;
-                    schemaVersion = readStrictInt(js);
-                } else if (!fields.readField(k, js)) {
-                    js.skipValue(0);
-                }
-                if (!js.tryConsume(',')) {
-                    js.expect('}');
-                    break;
-                }
-            }
+            JsonStream js = openManifestObject(json, MAX_SINGLE_MANIFEST_BYTES, "release manifest");
+            int[] schema = { 0, -1 }; /* [0]=seen, [1]=value */
+            PackageRelease pkg = parsePackageObject(js, "", schema);
             if (js.peekNonWs() >= 0) {
                 throw new IllegalArgumentException("trailing data after release manifest JSON");
             }
-            if (!hasSchemaVersion || schemaVersion != SCHEMA_VERSION) {
+            if (schema[0] == 0 || schema[1] != SCHEMA_VERSION) {
                 throw new IllegalArgumentException(
-                    "unsupported release manifest schemaVersion: " + schemaVersion);
+                    "unsupported release manifest schemaVersion: " + schema[1]);
             }
-            PackageRelease pkg = fields.build("");
             if (!expId.equals(pkg.id)) {
                 throw new IllegalArgumentException("release manifest id mismatch: " + pkg.id);
             }
@@ -493,6 +451,22 @@ public final class UpdateManifestLogic {
     }
 
     /* ======================== STREAMING PARSER HELPERS ======================== */
+
+    private static JsonStream openManifestObject(String json, int maxBytes, String label) throws IOException {
+        if (json == null || json.trim().isEmpty()) {
+            throw new IllegalArgumentException("empty " + label);
+        }
+        String src = json.startsWith("\uFEFF") ? json.substring(1) : json;
+        byte[] raw = src.getBytes(StandardCharsets.UTF_8);
+        if (raw.length > maxBytes) {
+            throw new IllegalArgumentException(label + " exceeds " + maxBytes + " bytes");
+        }
+        JsonStream js = new JsonStream(new ByteArrayInputStream(raw));
+        if (js.peekNonWs() != '{') {
+            throw new IllegalArgumentException(label + " root must be a JSON object");
+        }
+        return js;
+    }
 
     private static BaseRelease parseBaseObject(JsonStream js) throws IOException {
         js.expect('{');
@@ -537,7 +511,7 @@ public final class UpdateManifestLogic {
             String key = sanitizeSingleLine(js.readString(), 64);
             js.expect(':');
             if (!key.isEmpty() && out.size() < MAX_PACKAGE_ENTRIES && js.peekNonWs() == '{') {
-                PackageRelease pkg = parsePackageObject(js, key);
+                PackageRelease pkg = parsePackageObject(js, key, null);
                 if (pkg != null) out.put(key, pkg);
             } else {
                 js.skipValue(0);
@@ -549,7 +523,9 @@ public final class UpdateManifestLogic {
         }
     }
 
-    private static final class PackageFields {
+    private static PackageRelease parsePackageObject(JsonStream js, String defaultId,
+                                                     int[] schemaVersionOut) throws IOException {
+        js.expect('{');
         String explicitId = "";
         String packageName = "";
         int versionCode = 0;
@@ -566,94 +542,48 @@ public final class UpdateManifestLogic {
         String summaryEn = "";
         String summaryZh = "";
 
-        boolean readField(String k, JsonStream js) throws IOException {
-            if ("id".equals(k)) {
-                explicitId = sanitizeSingleLine(readStringOrSkip(js), 64);
-                return true;
-            }
-            if ("packageName".equals(k)) {
-                packageName = readStringOrSkip(js);
-                return true;
-            }
-            if ("versionCode".equals(k)) {
-                versionCode = readNonNegativeInt(js);
-                return true;
-            }
-            if ("versionName".equals(k)) {
-                versionName = readStringOrSkip(js);
-                return true;
-            }
-            if ("sha256".equals(k)) {
-                sha256 = readStringOrSkip(js);
-                return true;
-            }
-            if ("sizeBytes".equals(k)) {
-                hasSizeBytes = true;
-                sizeBytes = readNonNegativeLong(js);
-                return true;
-            }
-            if ("size".equals(k)) {
-                fallbackSize = readNonNegativeLong(js);
-                return true;
-            }
-            if ("apkUrl".equals(k)) {
-                apkUrl = readStringOrSkip(js);
-                return true;
-            }
-            if ("releaseUrl".equals(k)) {
-                releaseUrl = readStringOrSkip(js);
-                return true;
-            }
-            if ("minHostVersionCode".equals(k)) {
-                minHostVersionCode = readNonNegativeInt(js);
-                return true;
-            }
-            if ("protocolVersion".equals(k)) {
-                protocolVersion = readNonNegativeInt(js);
-                return true;
-            }
-            if ("date".equals(k)) {
-                date = readStringOrSkip(js);
-                return true;
-            }
-            if ("summary".equals(k)) {
-                String[] loc = readLocalizedSummary(js);
-                if (!loc[0].isEmpty()) summaryEn = loc[0];
-                if (!loc[1].isEmpty()) summaryZh = loc[1];
-                return true;
-            }
-            if ("summaryEn".equals(k)) {
-                String s = readStringOrSkip(js);
-                if (!s.isEmpty()) summaryEn = s;
-                return true;
-            }
-            if ("summaryZh".equals(k)) {
-                String s = readStringOrSkip(js);
-                if (!s.isEmpty()) summaryZh = s;
-                return true;
-            }
-            return false;
-        }
-
-        PackageRelease build(String defaultId) {
-            String effId = !explicitId.isEmpty() ? explicitId : defaultId;
-            long effSize = hasSizeBytes ? sizeBytes : fallbackSize;
-            return new PackageRelease(
-                effId, packageName, versionCode, versionName,
-                sha256, effSize, apkUrl, releaseUrl,
-                minHostVersionCode, protocolVersion,
-                date, summaryEn, summaryZh);
-        }
-    }
-
-    private static PackageRelease parsePackageObject(JsonStream js, String mapKey) throws IOException {
-        js.expect('{');
-        PackageFields fields = new PackageFields();
-
         while (!js.tryConsume('}')) {
             String k = js.readString();
             js.expect(':');
-            if (!fields.readField(k, js)) {
+            if (schemaVersionOut != null && "schemaVersion".equals(k)) {
+                schemaVersionOut[0] = 1;
+                schemaVersionOut[1] = readStrictInt(js);
+            } else if ("id".equals(k)) {
+                explicitId = sanitizeSingleLine(readStringOrSkip(js), 64);
+            } else if ("packageName".equals(k)) {
+                packageName = readStringOrSkip(js);
+            } else if ("versionCode".equals(k)) {
+                versionCode = readNonNegativeInt(js);
+            } else if ("versionName".equals(k)) {
+                versionName = readStringOrSkip(js);
+            } else if ("sha256".equals(k)) {
+                sha256 = readStringOrSkip(js);
+            } else if ("sizeBytes".equals(k)) {
+                hasSizeBytes = true;
+                sizeBytes = readNonNegativeLong(js);
+            } else if ("size".equals(k)) {
+                fallbackSize = readNonNegativeLong(js);
+            } else if ("apkUrl".equals(k)) {
+                apkUrl = readStringOrSkip(js);
+            } else if ("releaseUrl".equals(k)) {
+                releaseUrl = readStringOrSkip(js);
+            } else if ("minHostVersionCode".equals(k)) {
+                minHostVersionCode = readNonNegativeInt(js);
+            } else if ("protocolVersion".equals(k)) {
+                protocolVersion = readNonNegativeInt(js);
+            } else if ("date".equals(k)) {
+                date = readStringOrSkip(js);
+            } else if ("summary".equals(k)) {
+                String[] loc = readLocalizedSummary(js);
+                if (!loc[0].isEmpty()) summaryEn = loc[0];
+                if (!loc[1].isEmpty()) summaryZh = loc[1];
+            } else if ("summaryEn".equals(k)) {
+                String s = readStringOrSkip(js);
+                if (!s.isEmpty()) summaryEn = s;
+            } else if ("summaryZh".equals(k)) {
+                String s = readStringOrSkip(js);
+                if (!s.isEmpty()) summaryZh = s;
+            } else {
                 js.skipValue(0);
             }
             if (!js.tryConsume(',')) {
@@ -661,7 +591,13 @@ public final class UpdateManifestLogic {
                 break;
             }
         }
-        return fields.build(mapKey);
+        String effId = !explicitId.isEmpty() ? explicitId : defaultId;
+        long effSize = hasSizeBytes ? sizeBytes : fallbackSize;
+        return new PackageRelease(
+            effId, packageName, versionCode, versionName,
+            sha256, effSize, apkUrl, releaseUrl,
+            minHostVersionCode, protocolVersion,
+            date, summaryEn, summaryZh);
     }
 
     /**

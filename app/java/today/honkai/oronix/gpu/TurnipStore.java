@@ -84,67 +84,6 @@ public final class TurnipStore {
         return sha;
     }
 
-    static final class TurnipMeta {
-        final String family;
-        final String repo;
-        final String tag;
-        final String asset;
-        final String variant;
-        final String label;
-        final String sha;
-        final String channel;
-        final String packId;
-        final String version;
-        final String assetSha256;
-        final int minApi;
-        final boolean needsLibHardware;
-        final String source;
-
-        TurnipMeta(String family, String repo, String tag, String asset, String variant, String label, String sha) {
-            this(family, repo, tag, asset, variant, label, sha,
-                "", "", tag != null ? tag : "", "", 0, false,
-                (repo != null && !repo.isEmpty()) ? "catalog" : "local");
-        }
-
-        TurnipMeta(String family, String repo, String tag, String asset, String variant, String label, String sha,
-                   String channel, String packId, String version, String assetSha256,
-                   int minApi, boolean needsLibHardware, String source) {
-            this.family = (family != null && !family.trim().isEmpty())
-                ? family.trim().toLowerCase(Locale.US) : TurnipLogic.FAMILY_TURNIP;
-            this.repo = repo != null ? repo : "";
-            this.tag = tag != null ? tag : "";
-            this.asset = asset != null ? asset : "";
-            this.variant = variant != null ? variant : "";
-            this.label = label != null ? label : "";
-            this.sha = sha != null ? sha : "";
-            this.channel = channel != null ? channel.trim() : "";
-            this.packId = packId != null ? packId.trim() : "";
-            this.version = (version != null && !version.trim().isEmpty()) ? version.trim() : this.tag;
-            this.assetSha256 = assetSha256 != null ? assetSha256.trim().toLowerCase(Locale.US) : "";
-            this.minApi = Math.max(0, minApi);
-            this.needsLibHardware = needsLibHardware;
-            this.source = "catalog".equalsIgnoreCase(source) ? "catalog" : "local";
-        }
-
-        String displayName() {
-            String ver = !version.isEmpty() ? version : tag;
-            if (!ver.isEmpty()) return variant.isEmpty() ? ver : (ver + " \u00b7 " + variant);
-            return label;
-        }
-
-        TurnipMeta withSha(String newSha) {
-            return new TurnipMeta(family, repo, tag, asset, variant, label, newSha,
-                channel, packId, version, assetSha256, minApi, needsLibHardware, source);
-        }
-
-        TurnipMeta withElfInfo(int derivedMinApi, boolean derivedNeedsLibHardware) {
-            int effMinApi = Math.max(minApi, Math.max(0, derivedMinApi));
-            boolean effNeedsHw = needsLibHardware || derivedNeedsLibHardware;
-            return new TurnipMeta(family, repo, tag, asset, variant, label, sha,
-                channel, packId, version, assetSha256, effMinApi, effNeedsHw, source);
-        }
-    }
-
     public static final class InstalledHostInfo {
         public final String family;
         public final String variant;
@@ -159,10 +98,13 @@ public final class TurnipStore {
         public final int minApi;
         public final boolean needsLibHardware;
         public final String source;
+        final String asset;
+        final String label;
 
-        public InstalledHostInfo(String family, String variant, String tag, String fileName, String repo,
-                                 String channel, String packId, String version, String sha256, String assetSha256,
-                                 int minApi, boolean needsLibHardware, String source) {
+        InstalledHostInfo(String family, String variant, String tag, String fileName, String repo,
+                          String channel, String packId, String version, String sha256, String assetSha256,
+                          int minApi, boolean needsLibHardware, String source,
+                          String asset, String label) {
             this.family = family != null ? family.trim().toLowerCase(Locale.US) : "";
             this.variant = variant != null ? variant.trim() : "";
             this.tag = tag != null ? tag.trim() : "";
@@ -176,6 +118,8 @@ public final class TurnipStore {
             this.minApi = Math.max(0, minApi);
             this.needsLibHardware = needsLibHardware;
             this.source = "catalog".equalsIgnoreCase(source) ? "catalog" : "local";
+            this.asset = asset != null ? asset : "";
+            this.label = label != null ? label : "";
         }
 
         public boolean hasVariant() {
@@ -188,6 +132,12 @@ public final class TurnipStore {
 
         public GpuCatalogLogic.InstalledDriverState toDriverState() {
             return new GpuCatalogLogic.InstalledDriverState(true, channel, version, assetSha256, isCustomLocal());
+        }
+
+        String summaryName() {
+            String ver = !version.isEmpty() ? version : tag;
+            if (!ver.isEmpty()) return variant.isEmpty() ? ver : (ver + " \u00b7 " + variant);
+            return label;
         }
 
         public String displayName(GpuCatalogLogic.CatalogV2 catalog) {
@@ -228,21 +178,11 @@ public final class TurnipStore {
     }
 
     private static final class ImportedHostSo {
-        final String family;
-        final Elf64InspectLogic.Report report;
-
-        ImportedHostSo(String family, Elf64InspectLogic.Report report) {
-            this.family = (family != null && !family.isEmpty()) ? family : TurnipLogic.FAMILY_TURNIP;
-            this.report = report;
-        }
-    }
-
-    private static final class ExtractedZip {
         final String metaName;
         final String family;
         final Elf64InspectLogic.Report report;
 
-        ExtractedZip(String metaName, String family, Elf64InspectLogic.Report report) {
+        ImportedHostSo(String metaName, String family, Elf64InspectLogic.Report report) {
             this.metaName = metaName != null ? metaName : "";
             this.family = (family != null && !family.isEmpty()) ? family : TurnipLogic.FAMILY_TURNIP;
             this.report = report;
@@ -306,11 +246,8 @@ public final class TurnipStore {
     }
 
     public static String activeHostDriverFamily(Context ctx) {
-        File f = hostTurnipFile(ctx);
-        if (f == null || !f.isFile() || PosixFs.isSymlink(f)) return "";
-        TurnipMeta meta = getHostTurnipMeta(ctx, f);
-        if (meta != null && !meta.family.isEmpty()) return meta.family;
-        return TurnipLogic.inferFamilyFromFileName(f.getName());
+        InstalledHostInfo info = readInstalledHostDriver(ctx);
+        return info != null ? info.family : "";
     }
 
     /**
@@ -320,24 +257,43 @@ public final class TurnipStore {
      */
     public static InstalledHostInfo readInstalledHostDriver(Context ctx) {
         if (ctx == null) return null;
-        File f = hostTurnipFile(ctx);
-        if (f == null || !f.isFile() || PosixFs.isSymlink(f)) return null;
+        return readInstalledHostDriverForFile(ctx, hostTurnipFile(ctx));
+    }
+
+    private static InstalledHostInfo readInstalledHostDriverForFile(Context ctx, File f) {
+        if (ctx == null || f == null || !f.isFile() || PosixFs.isSymlink(f)) return null;
         String sha = memoizedHostSha256(f);
-        TurnipMeta meta = getHostTurnipMetaForSha(ctx, sha);
-        String fam = (meta != null && !meta.family.isEmpty())
-            ? meta.family : TurnipLogic.inferFamilyFromFileName(f.getName());
-        String variant = meta != null ? meta.variant : "";
-        String tag = meta != null ? meta.tag : "";
-        String repo = meta != null ? meta.repo : "";
-        String channel = meta != null ? meta.channel : "";
-        String packId = meta != null ? meta.packId : "";
-        String version = meta != null ? meta.version : tag;
-        String assetSha256 = meta != null ? meta.assetSha256 : "";
-        int minApi = meta != null ? meta.minApi : 0;
-        boolean needsLibHw = meta != null && meta.needsLibHardware;
-        String source = meta != null ? meta.source : "local";
-        return new InstalledHostInfo(fam, variant, tag, f.getName(), repo,
-            channel, packId, version, sha, assetSha256, minApi, needsLibHw, source);
+        String fileName = f.getName();
+        if (!sha.isEmpty()) {
+            String raw = PrefsStore.prefs(ctx).getString(HOST_META_KEY, "");
+            if (!raw.isEmpty()) {
+                try {
+                    JSONObject o = new JSONObject(raw);
+                    if (sha.equals(o.optString("sha", ""))) {
+                        String repo = o.optString("repo", "");
+                        String tag = o.optString("tag", "");
+                        String asset = o.optString("asset", "");
+                        String variant = o.optString("variant", "");
+                        String label = o.optString("label", "");
+                        String fam = o.optString("family", "").trim();
+                        if (fam.isEmpty()) {
+                            fam = TurnipLogic.inferFamilyFromFileName(asset + " " + variant + " " + repo + " " + label);
+                        }
+                        String channel = o.optString("channel", "");
+                        String packId = o.optString("packId", "");
+                        String version = o.optString("version", tag);
+                        String assetSha256 = o.optString("assetSha256", "");
+                        int minApi = o.optInt("minApi", 0);
+                        boolean needsLibHardware = o.optBoolean("needsLibHardware", false);
+                        String source = o.optString("source", (!channel.isEmpty() || !repo.isEmpty()) ? "catalog" : "local");
+                        return new InstalledHostInfo(fam, variant, tag, fileName, repo,
+                            channel, packId, version, sha, assetSha256, minApi, needsLibHardware, source, asset, label);
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        return new InstalledHostInfo(TurnipLogic.inferFamilyFromFileName(fileName),
+            "", "", fileName, "", "", "", "", sha, "", 0, false, "local", "", "");
     }
 
     /**
@@ -378,54 +334,22 @@ public final class TurnipStore {
         }
     }
 
-    static TurnipMeta getHostTurnipMeta(Context ctx, File f) {
-        if (f == null || !f.isFile() || PosixFs.isSymlink(f)) return null;
-        return getHostTurnipMetaForSha(ctx, memoizedHostSha256(f));
-    }
-
-    private static TurnipMeta getHostTurnipMetaForSha(Context ctx, String fileSha) {
-        if (fileSha == null || fileSha.isEmpty()) return null;
-        String raw = PrefsStore.prefs(ctx).getString(HOST_META_KEY, "");
-        if (raw.isEmpty()) return null;
-        try {
-            JSONObject o = new JSONObject(raw);
-            if (!fileSha.equals(o.optString("sha", ""))) return null;
-            String repo = o.optString("repo", "");
-            String tag = o.optString("tag", "");
-            String asset = o.optString("asset", "");
-            String variant = o.optString("variant", "");
-            String label = o.optString("label", "");
-            String fam = o.optString("family", "").trim();
-            if (fam.isEmpty()) {
-                fam = TurnipLogic.inferFamilyFromFileName(asset + " " + variant + " " + repo + " " + label);
-            }
-            String channel = o.optString("channel", "");
-            String packId = o.optString("packId", "");
-            String version = o.optString("version", tag);
-            String assetSha256 = o.optString("assetSha256", "");
-            int minApi = o.optInt("minApi", 0);
-            boolean needsLibHardware = o.optBoolean("needsLibHardware", false);
-            String source = o.optString("source", (!channel.isEmpty() || !repo.isEmpty()) ? "catalog" : "local");
-            return new TurnipMeta(fam, repo, tag, asset, variant, label, fileSha,
-                channel, packId, version, assetSha256, minApi, needsLibHardware, source);
-        } catch (Throwable ignored) {
-            return null;
-        }
+    private static String formatHostSummary(long bytes, String sha) {
+        return InstanceStore.formatBytes(bytes) + (sha.length() >= 8 ? (" · SHA-256 " + sha.substring(0, 8)) : "");
     }
 
     static String hostTurnipSummary(File f) {
         if (f == null || !f.isFile() || PosixFs.isSymlink(f)) return "";
-        String sha = memoizedHostSha256(f);
-        return InstanceStore.formatBytes(f.length()) + (sha.length() >= 8 ? (" · SHA-256 " + sha.substring(0, 8)) : "");
+        return formatHostSummary(f.length(), memoizedHostSha256(f));
     }
 
     public static String hostTurnipSummaryWithMeta(Context ctx) {
+        if (ctx == null) return "";
         File f = hostTurnipFile(ctx);
-        if (f == null || !f.isFile() || PosixFs.isSymlink(f)) return "";
-        String sha = memoizedHostSha256(f);
-        String base = InstanceStore.formatBytes(f.length()) + (sha.length() >= 8 ? (" · SHA-256 " + sha.substring(0, 8)) : "");
-        TurnipMeta meta = getHostTurnipMetaForSha(ctx, sha);
-        String name = meta != null ? meta.displayName() : "";
+        InstalledHostInfo info = readInstalledHostDriverForFile(ctx, f);
+        if (info == null) return "";
+        String base = formatHostSummary(f.length(), info.sha256);
+        String name = info.summaryName();
         return name.isEmpty() ? base : (name + " · " + base);
     }
 
@@ -463,7 +387,7 @@ public final class TurnipStore {
             try { Os.rename(tmp.getPath(), dst.getPath()); }
             catch (ErrnoException e) { throw new IOException(I18n.t(S.distro_err_write_driver, e.getMessage()), e); }
             committed = true;
-            return new ImportedHostSo(family, report);
+            return new ImportedHostSo("", family, report);
         } finally {
             if (!committed) tmp.delete();
         }
@@ -499,7 +423,7 @@ public final class TurnipStore {
         return TurnipLogic.inferFamilyFromElf(head, headLen, nameHint);
     }
 
-    private static ExtractedZip extractHostTurnipZip(File zipFile, File dst) throws IOException {
+    private static ImportedHostSo extractHostTurnipZip(File zipFile, File dst) throws IOException {
         GuestGpuStore.validateZipContainment(zipFile, 128, GpuCatalogLogic.MAX_PACK_BYTES);
         try (ZipFile zf = new ZipFile(zipFile)) {
             List<String> names = new ArrayList<>();
@@ -534,7 +458,7 @@ public final class TurnipStore {
             try (InputStream in = zf.getInputStream(soEntry)) {
                 imported = importHostTurnipFile(in, dst, metaLib + " " + chosen);
             }
-            return new ExtractedZip(metaName, imported.family, imported.report);
+            return new ImportedHostSo(metaName, imported.family, imported.report);
         } catch (ZipException e) {
             throw new IOException(I18n.t(S.distro_err_zip_invalid), e);
         }
@@ -625,9 +549,10 @@ public final class TurnipStore {
             boolean effNeedsHw = manifest.host.needsLibHardware || report.needsLibHardware;
             String source = releaseOrNull != null ? "catalog" : "local";
 
-            TurnipMeta meta = new TurnipMeta(
-                manifest.family, repo, version, assetName, variantSlug, manifest.id, extractedSoSha,
-                manifest.channel, manifest.id, version, assetSha, effMinApi, effNeedsHw, source);
+            InstalledHostInfo meta = new InstalledHostInfo(
+                manifest.family, variantSlug, version, finalDst.getName(), repo,
+                manifest.channel, manifest.id, version, extractedSoSha, assetSha,
+                effMinApi, effNeedsHw, source, assetName, manifest.id);
             finalizeHostInstall(app, finalDst, meta);
             WaylandServer.clearCachedGpuFlags();
             return readInstalledHostDriver(app);
@@ -651,27 +576,28 @@ public final class TurnipStore {
         return new File(dir, "libvulkan_driver.stage." + PosixFs.TMP_SEQ.incrementAndGet() + ".tmp");
     }
 
-    private static void finalizeHostInstall(Context app, File dst, TurnipMeta meta) {
+    private static void finalizeHostInstall(Context app, File dst, InstalledHostInfo meta) {
         String sha = PosixFs.fileSha256(dst);
+        String fam = (meta != null && !meta.family.isEmpty())
+            ? meta.family : TurnipLogic.inferFamilyFromFileName(dst != null ? dst.getName() : "");
         SharedPreferences.Editor ed = PrefsStore.prefs(app).edit();
         if (meta != null && !sha.isEmpty()) {
             try {
-                TurnipMeta m = meta.withSha(sha);
                 JSONObject o = new JSONObject()
-                    .put("family", m.family)
-                    .put("repo", m.repo)
-                    .put("tag", m.tag)
-                    .put("asset", m.asset)
-                    .put("variant", m.variant)
-                    .put("label", m.label)
-                    .put("sha", m.sha)
-                    .put("channel", m.channel)
-                    .put("packId", m.packId)
-                    .put("version", m.version)
-                    .put("assetSha256", m.assetSha256)
-                    .put("minApi", m.minApi)
-                    .put("needsLibHardware", m.needsLibHardware)
-                    .put("source", m.source);
+                    .put("family", fam)
+                    .put("repo", meta.repo)
+                    .put("tag", meta.tag)
+                    .put("asset", meta.asset)
+                    .put("variant", meta.variant)
+                    .put("label", meta.label)
+                    .put("sha", sha)
+                    .put("channel", meta.channel)
+                    .put("packId", meta.packId)
+                    .put("version", meta.version)
+                    .put("assetSha256", meta.assetSha256)
+                    .put("minApi", meta.minApi)
+                    .put("needsLibHardware", meta.needsLibHardware)
+                    .put("source", meta.source);
                 ed.putString(HOST_META_KEY, o.toString());
             } catch (Throwable ignored) {}
         } else {
@@ -681,8 +607,6 @@ public final class TurnipStore {
             .remove(PrefsStore.KEY_HOST_TURNIP_BLOCKED)
             .remove(PrefsStore.KEY_HOST_TURNIP_ERR)
             .commit();
-        String fam = (meta != null && !meta.family.isEmpty())
-            ? meta.family : TurnipLogic.inferFamilyFromFileName(dst != null ? dst.getName() : "");
         String src = (meta != null && !meta.source.isEmpty()) ? meta.source : "local";
         StringBuilder sb = new StringBuilder("Installed Host GPU driver: ").append(fam);
         sb.append(" (source=").append(src);
@@ -728,7 +652,7 @@ public final class TurnipStore {
                         installHostFromSpecV1Zip(app, tmpZip, null);
                         return;
                     }
-                    ExtractedZip ext = extractHostTurnipZip(tmpZip, stage);
+                    ImportedHostSo ext = extractHostTurnipZip(tmpZip, stage);
                     if (!ext.metaName.isEmpty()) label = ext.metaName;
                     family = ext.family;
                     elfReport = ext.report;
@@ -742,12 +666,12 @@ public final class TurnipStore {
             }
             File finalDst = commitHostTurnipStaged(app, stage, family);
             committed = true;
-            TurnipMeta baseMeta = label.isEmpty()
-                ? new TurnipMeta(family, "", "", "", "", "", "")
-                : new TurnipMeta(family, "", "", "", "", label, "");
-            if (elfReport != null) {
-                baseMeta = baseMeta.withElfInfo(elfReport.derivedMinApi, elfReport.needsLibHardware);
-            }
+            int minApi = elfReport != null ? elfReport.derivedMinApi : 0;
+            boolean needsHw = elfReport != null && elfReport.needsLibHardware;
+            InstalledHostInfo baseMeta = new InstalledHostInfo(
+                family, "", "", finalDst.getName(), "",
+                "", "", "", "", "",
+                minApi, needsHw, "local", "", label);
             finalizeHostInstall(app, finalDst, baseMeta);
             WaylandServer.clearCachedGpuFlags();
         } finally {
@@ -1029,18 +953,11 @@ public final class TurnipStore {
 
     private static boolean shouldPreferSysVkBeforeCustomHostInternal(Context ctx, String hostMode, boolean probeGpu) {
         if (ctx == null || !GuestConfigLogic.HOST_GPU_MODE_AUTO.equals(hostMode)) return false;
-        File f = hostTurnipFile(ctx);
-        if (f == null || !f.isFile() || PosixFs.isSymlink(f)) return false;
-        TurnipMeta meta = getHostTurnipMeta(ctx, f);
-        String fam = (meta != null && !meta.family.isEmpty())
-            ? meta.family : TurnipLogic.inferFamilyFromFileName(f.getName());
-        String variant = meta != null ? meta.variant : "";
-        String fileName = f.getName();
-        String metaLabel = meta != null ? meta.label : "";
-        String metaAsset = meta != null ? meta.asset : "";
+        InstalledHostInfo info = readInstalledHostDriver(ctx);
+        if (info == null) return false;
         /* Fast-path skip before EGL probe when installed custom Host ICD is not PanVK/Mali. */
-        if (!TurnipLogic.isPanvkHostDriver(fam, variant, fileName)
-                && !TurnipLogic.isPanvkHostDriver("", metaLabel, metaAsset)) {
+        if (!TurnipLogic.isPanvkHostDriver(info.family, info.variant, info.fileName)
+                && !TurnipLogic.isPanvkHostDriver("", info.label, info.asset)) {
             return false;
         }
         boolean autoSysVkEligible = probeGpu
@@ -1052,8 +969,8 @@ public final class TurnipStore {
         if (match.supported && !match.effectiveHostPolicy.preferSysVkBeforeCustomHost) {
             return false;
         }
-        return TurnipLogic.shouldPreferSysVkBeforeCustomHost(hostMode, true, fam, variant, fileName)
-            || TurnipLogic.shouldPreferSysVkBeforeCustomHost(hostMode, true, "", metaLabel, metaAsset);
+        return TurnipLogic.shouldPreferSysVkBeforeCustomHost(hostMode, true, info.family, info.variant, info.fileName)
+            || TurnipLogic.shouldPreferSysVkBeforeCustomHost(hostMode, true, "", info.label, info.asset);
     }
 
     /* ======================== 2. GROUND-TRUTH GUEST DRIVER & GPU PROBING ======================== */

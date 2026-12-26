@@ -277,14 +277,14 @@ public final class ConfigTransferHelper {
         for (NixStoreLogic.InstalledPkg pkg : installed) {
             if (pkg == null || !pkg.isManaged()) continue;
             String attr = !pkg.attr.isEmpty() ? pkg.attr : pkg.manifestAttrPath;
-            ConfigBundleLogic.PackageSpec spec = new ConfigBundleLogic.PackageSpec(pkg.sourceId, attr, pkg.unfree);
+            TemplateLogic.TemplatePkg spec = new TemplateLogic.TemplatePkg(pkg.sourceId, attr, pkg.unfree);
             if (spec.isValid()) ib.packages.add(spec);
         }
 
         for (Map.Entry<String, Instance.AppOverride> e : inst.appOverrides.entrySet()) {
             Instance.AppOverride src = e.getValue();
             if (e.getKey() == null || src == null || src.isEmpty()) continue;
-            ConfigBundleLogic.AppOverrideSpec dst = new ConfigBundleLogic.AppOverrideSpec();
+            TemplateLogic.TemplateAppOverride dst = new TemplateLogic.TemplateAppOverride();
             dst.extraArgs = src.extraArgs != null ? src.extraArgs : "";
             dst.extraEnv = src.extraEnv != null ? src.extraEnv : "";
             dst.compatGlycin = src.compatGlycin;
@@ -302,7 +302,7 @@ public final class ConfigTransferHelper {
 
         for (Instance.CustomApp ca : inst.customApps) {
             if (ca == null) continue;
-            ConfigBundleLogic.CustomAppSpec spec = new ConfigBundleLogic.CustomAppSpec(
+            TemplateLogic.TemplateCustomApp spec = new TemplateLogic.TemplateCustomApp(
                 ca.key, ca.name, ca.exec, ca.terminal, ca.workDir);
             if (spec.isValid()) ib.customApps.add(spec);
         }

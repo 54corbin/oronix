@@ -17,6 +17,7 @@ import java.util.Set;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
 import today.honkai.oronix.core.GuestConfigLogic;
+import today.honkai.oronix.core.JsonStream;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.NixCommonLogic;
 import today.honkai.oronix.display.ViewportLayoutLogic;
@@ -45,15 +46,15 @@ public final class TemplateLogic {
 
     private TemplateLogic() {}
 
-    static final class TemplatePkg {
-        final String sourceId;
-        final String attr;
-        final boolean allowUnfree;
-        final boolean allowLocalBuild;
-        final List<String> systems;
+    public static final class TemplatePkg {
+        public final String sourceId;
+        public final String attr;
+        public final boolean allowUnfree;
+        public final boolean allowLocalBuild;
+        public final List<String> systems;
 
-        TemplatePkg(String sourceId, String attr, boolean allowUnfree, boolean allowLocalBuild, List<String> systems) {
-            this(sourceId, attr, allowUnfree, allowLocalBuild, systems, false);
+        public TemplatePkg(String sourceId, String attr, boolean allowUnfree) {
+            this(sourceId, attr, allowUnfree, false, null, true);
         }
 
         TemplatePkg(String sourceId, String attr, boolean allowUnfree, boolean allowLocalBuild,
@@ -72,33 +73,37 @@ public final class TemplateLogic {
             this.systems = sanitizeSystems(systems);
         }
 
-        boolean isValid() {
+        public boolean isValid() {
             return !sourceId.isEmpty()
                 && TemplateSourceLogic.isValidPackageSourceId(sourceId)
                 && NixStoreLogic.isValidAttr(attr);
         }
 
-        boolean supportsSystem(String nixSystem) {
+        public boolean isBuiltinSource() {
+            return NixStoreLogic.isBuiltinSourceId(sourceId);
+        }
+
+        public boolean supportsSystem(String nixSystem) {
             if (systems.isEmpty()) return true;
             return nixSystem != null && !nixSystem.isEmpty() && systems.contains(nixSystem);
         }
     }
 
-    static final class TemplateAppOverride {
-        String extraArgs = "";
-        String extraEnv = "";
-        Boolean compatGlycin;
-        Boolean compatSandbox;
-        int scale120;
-        String orientation = "";
-        String imeMode = "";
-        boolean disableAutoIme;
-        String backMode = "";
-        String windowSize = "";
-        String recipe = "";
-        boolean hidden;
+    public static final class TemplateAppOverride {
+        public String extraArgs = "";
+        public String extraEnv = "";
+        public Boolean compatGlycin;
+        public Boolean compatSandbox;
+        public int scale120;
+        public String orientation = "";
+        public String imeMode = "";
+        public boolean disableAutoIme;
+        public String backMode = "";
+        public String windowSize = "";
+        public String recipe = "";
+        public boolean hidden;
 
-        boolean isEmpty() {
+        public boolean isEmpty() {
             return (extraArgs == null || extraArgs.trim().isEmpty())
                 && (extraEnv == null || extraEnv.trim().isEmpty())
                 && compatGlycin == null && compatSandbox == null
@@ -111,24 +116,47 @@ public final class TemplateLogic {
                 && (recipe == null || recipe.isEmpty())
                 && !hidden;
         }
+
+        TemplateAppOverride copyFiltered(boolean includeEnvAndArgs, boolean filterSafeEnv) {
+            TemplateAppOverride dst = new TemplateAppOverride();
+            if (includeEnvAndArgs) {
+                dst.extraArgs = filterSafeEnv
+                    ? sanitizeSingleLine(extraArgs, 1024)
+                    : (extraArgs != null ? extraArgs : "");
+                dst.extraEnv = filterSafeEnv
+                    ? GuestConfigLogic.filterSafeExtraEnv(extraEnv)
+                    : (extraEnv != null ? extraEnv : "");
+            }
+            dst.compatGlycin = compatGlycin;
+            dst.compatSandbox = compatSandbox;
+            dst.scale120 = ViewportLayoutLogic.clampScale120(scale120);
+            dst.orientation = ViewportLayoutLogic.normalizeOrientation(orientation);
+            dst.imeMode = ImePolicyLogic.normalizeImeModeOverride(imeMode);
+            dst.disableAutoIme = disableAutoIme;
+            dst.backMode = ViewportLayoutLogic.normalizeBackModeOverride(backMode);
+            dst.windowSize = ViewportLayoutLogic.normalizeWindowSize(windowSize);
+            dst.recipe = DesktopEntryLogic.normalizeRecipeOverride(recipe);
+            dst.hidden = hidden;
+            return dst;
+        }
     }
 
-    static final class TemplateCustomApp {
-        final String key;
-        final String name;
-        final String exec;
-        final boolean terminal;
-        final String workDir;
+    public static final class TemplateCustomApp {
+        public final String key;
+        public final String name;
+        public final String exec;
+        public final boolean terminal;
+        public final String workDir;
 
-        TemplateCustomApp(String key, String name, String exec, boolean terminal, String workDir) {
-            this.key = key != null ? key.trim() : "";
-            this.name = name != null ? name.trim() : "";
-            this.exec = exec != null ? exec.trim() : "";
+        public TemplateCustomApp(String key, String name, String exec, boolean terminal, String workDir) {
+            this.key = sanitizeSingleLine(key, 128);
+            this.name = sanitizeSingleLine(name, 128);
+            this.exec = sanitizeSingleLine(exec, 1024);
             this.terminal = terminal;
-            this.workDir = workDir != null ? workDir.trim() : "";
+            this.workDir = sanitizeWorkDir(workDir);
         }
 
-        boolean isValid() {
+        public boolean isValid() {
             return !key.isEmpty() && !name.isEmpty() && !exec.isEmpty();
         }
     }
@@ -272,7 +300,7 @@ public final class TemplateLogic {
         return clean.isEmpty() ? Collections.emptyList() : Collections.unmodifiableList(new ArrayList<>(clean));
     }
 
-    private static String sanitizeShortText(String raw, int maxLen) {
+    static String sanitizeSingleLine(String raw, int maxLen) {
         if (raw == null) return "";
         StringBuilder sb = new StringBuilder();
         String s = raw.trim();
@@ -281,6 +309,12 @@ public final class TemplateLogic {
             if (c >= 0x20 && c != 0x7f) sb.append(c);
         }
         return sb.toString().trim();
+    }
+
+    static String sanitizeWorkDir(String raw) {
+        if (raw == null) return "";
+        String s = sanitizeSingleLine(raw, 256);
+        return s.startsWith("/") ? s : "";
     }
 
     public static String normalizeSizeTier(String raw) {
@@ -416,19 +450,6 @@ public final class TemplateLogic {
             && errorCount == 0
             && skippedUnsupportedCount == 0
             && !hasBlockingWarnings;
-    }
-
-    /** Official-preset convenience overload for {@link #isGreenLightAutoInstall(boolean, boolean, int, int, int, int, int, int, boolean)}. */
-    public static boolean isGreenLightAutoInstall(boolean isNewInstance,
-                                                  int totalToInstall,
-                                                  int greenLightReadyCount,
-                                                  int unfreeCount,
-                                                  int needsBuildCount,
-                                                  int errorCount,
-                                                  int skippedUnsupportedCount,
-                                                  boolean hasBlockingWarnings) {
-        return isGreenLightAutoInstall(true, isNewInstance, totalToInstall, greenLightReadyCount,
-            unfreeCount, needsBuildCount, errorCount, skippedUnsupportedCount, hasBlockingWarnings);
     }
 
     /**
@@ -658,29 +679,13 @@ public final class TemplateLogic {
             String appKey = e.getKey();
             TemplateAppOverride ov = e.getValue();
             if (appKey == null || appKey.isEmpty() || ov == null) continue;
-            TemplateAppOverride copy = new TemplateAppOverride();
-            copy.extraArgs = includeExtraEnvAndArgs && ov.extraArgs != null ? ov.extraArgs : "";
-            copy.extraEnv = includeExtraEnvAndArgs
-                ? (src.official ? (ov.extraEnv != null ? ov.extraEnv : "") : GuestConfigLogic.filterSafeExtraEnv(ov.extraEnv))
-                : "";
-            copy.compatGlycin = ov.compatGlycin;
-            copy.compatSandbox = ov.compatSandbox;
-            copy.scale120 = ov.scale120;
-            copy.orientation = ov.orientation;
-            copy.imeMode = ov.imeMode;
-            copy.disableAutoIme = ov.disableAutoIme;
-            copy.backMode = ov.backMode;
-            copy.windowSize = ov.windowSize;
-            copy.recipe = ov.recipe;
-            copy.hidden = ov.hidden;
+            TemplateAppOverride copy = ov.copyFiltered(includeExtraEnvAndArgs, !src.official);
             if (!copy.isEmpty()) dst.appOverrides.put(appKey, copy);
         }
 
         if (includeCustomApps) {
             for (TemplateCustomApp ca : src.customApps) {
-                if (ca != null && ca.isValid()) {
-                    dst.customApps.add(new TemplateCustomApp(ca.key, ca.name, ca.exec, ca.terminal, ca.workDir));
-                }
+                if (ca != null && ca.isValid()) dst.customApps.add(ca);
             }
         }
         return dst;
@@ -720,7 +725,7 @@ public final class TemplateLogic {
         byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > MAX_CATALOG_JSON_BYTES) throw new IOException(I18n.t(S.tpl_err_json_too_large));
 
-        NixStoreLogic.JsonStream js = new NixStoreLogic.JsonStream(new ByteArrayInputStream(bytes));
+        JsonStream js = new JsonStream(new ByteArrayInputStream(bytes));
         js.expect('{');
         int schemaVer = -1;
         boolean hasPresets = false;
@@ -769,7 +774,7 @@ public final class TemplateLogic {
         return presets;
     }
 
-    private static void readCatalogPresets(NixStoreLogic.JsonStream js, boolean preferChinese,
+    private static void readCatalogPresets(JsonStream js, boolean preferChinese,
                                            TemplateSourceLogic.TemplateSourceSpec customSource,
                                            Set<String> knownSourceIds,
                                            List<TemplateSpec> out) throws IOException {
@@ -789,7 +794,7 @@ public final class TemplateLogic {
         }
     }
 
-    private static TemplateSpec readCatalogPreset(NixStoreLogic.JsonStream js, boolean preferChinese,
+    private static TemplateSpec readCatalogPreset(JsonStream js, boolean preferChinese,
                                                   TemplateSourceLogic.TemplateSourceSpec customSource,
                                                   Set<String> knownSourceIds) throws IOException {
         boolean official = customSource == null;
@@ -814,14 +819,14 @@ public final class TemplateLogic {
                 validId = !safe.isEmpty() && safe.equals(raw) && !BuiltinTemplates.isMinimalId(safe);
                 rawSafeId = validId ? safe : "";
             } else if ("name".equals(k)) {
-                spec.name = sanitizeShortText(readLocalizedText(js, preferChinese), 200);
+                spec.name = sanitizeSingleLine(readLocalizedText(js, preferChinese), 200);
             } else if ("description".equals(k)) {
-                spec.description = sanitizeShortText(readLocalizedText(js, preferChinese), 1000);
+                spec.description = sanitizeSingleLine(readLocalizedText(js, preferChinese), 1000);
             } else if ("author".equals(k) && !official && js.peekNonWs() == '"') {
-                String a = sanitizeShortText(js.readString(), 80);
+                String a = sanitizeSingleLine(js.readString(), 80);
                 if (!a.isEmpty()) spec.author = a;
             } else if ("suggestedName".equals(k) && js.peekNonWs() == '"') {
-                spec.suggestedName = sanitizeShortText(js.readString(), 64);
+                spec.suggestedName = sanitizeSingleLine(js.readString(), 64);
             } else if ("sizeTier".equals(k) && js.peekNonWs() == '"') {
                 spec.sizeTier = normalizeSizeTier(js.readString());
             } else if ("baseProfile".equals(k) && js.peekNonWs() == '"') {
@@ -838,9 +843,10 @@ public final class TemplateLogic {
             } else if ("instance".equals(k) && js.peekNonWs() == '{') {
                 readInstanceFields(js, spec, official);
             } else if ("appOverrides".equals(k) && js.peekNonWs() == '{') {
-                readAppOverrides(js, spec, official);
+                readAppOverrides(js, spec.appOverrides, MAX_PRESET_OVERRIDES, official, 512,
+                    spec.strippedDangerousEnvKeys, null, null);
             } else if ("customApps".equals(k) && js.peekNonWs() == '[') {
-                readCustomApps(js, spec.customApps, official);
+                readCustomApps(js, spec.customApps, MAX_PRESET_CUSTOM_APPS, 512, official);
             } else {
                 js.skipValue(0);
             }
@@ -865,7 +871,7 @@ public final class TemplateLogic {
         return spec;
     }
 
-    private static String readLocalizedText(NixStoreLogic.JsonStream js, boolean preferChinese) throws IOException {
+    static String readLocalizedText(JsonStream js, boolean preferChinese) throws IOException {
         int b = js.peekNonWs();
         if (b == '"') return js.readString().trim();
         if (b != '{') {
@@ -900,7 +906,7 @@ public final class TemplateLogic {
         return !en.isEmpty() ? en : first;
     }
 
-    private static List<String> readSystemsArray(NixStoreLogic.JsonStream js) throws IOException {
+    private static List<String> readSystemsArray(JsonStream js) throws IOException {
         js.expect('[');
         List<String> raw = new ArrayList<>();
         while (!js.tryConsume(']')) {
@@ -911,14 +917,14 @@ public final class TemplateLogic {
         return sanitizeSystems(raw);
     }
 
-    private static Boolean readNullableBool(NixStoreLogic.JsonStream js) throws IOException {
+    static Boolean readNullableBool(JsonStream js) throws IOException {
         int b = js.peekNonWs();
         if (b == 't' || b == 'f') return js.readBooleanOrSkip();
         js.skipValue(0);
         return null;
     }
 
-    private static void readInstanceFields(NixStoreLogic.JsonStream js, TemplateSpec spec,
+    private static void readInstanceFields(JsonStream js, TemplateSpec spec,
                                            boolean official) throws IOException {
         js.expect('{');
         while (!js.tryConsume('}')) {
@@ -956,7 +962,7 @@ public final class TemplateLogic {
         }
     }
 
-    private static void readPackages(NixStoreLogic.JsonStream js, List<TemplatePkg> out,
+    private static void readPackages(JsonStream js, List<TemplatePkg> out,
                                      int[] rawCount, boolean official,
                                      Set<String> knownSourceIds) throws IOException {
         js.expect('[');
@@ -1008,14 +1014,15 @@ public final class TemplateLogic {
         }
     }
 
-    private static void readAppOverrides(NixStoreLogic.JsonStream js, TemplateSpec spec,
-                                         boolean official) throws IOException {
-        Map<String, TemplateAppOverride> out = spec.appOverrides;
+    static void readAppOverrides(JsonStream js, Map<String, TemplateAppOverride> out,
+                                 int maxOverrides, boolean official, int maxArgsLen,
+                                 List<String> strippedEnvKeys,
+                                 String blockedEnvPrefix, List<String> blockedWarnings) throws IOException {
         js.expect('{');
         while (!js.tryConsume('}')) {
-            String appKey = js.readString().trim();
+            String appKey = sanitizeSingleLine(js.readString(), 200);
             js.expect(':');
-            if (!appKey.isEmpty() && out.size() < MAX_PRESET_OVERRIDES && js.peekNonWs() == '{') {
+            if (!appKey.isEmpty() && out.size() < maxOverrides && js.peekNonWs() == '{') {
                 js.expect('{');
                 TemplateAppOverride ov = new TemplateAppOverride();
                 while (!js.tryConsume('}')) {
@@ -1023,11 +1030,14 @@ public final class TemplateLogic {
                     js.expect(':');
                     if ("extraArgs".equals(fk) && js.peekNonWs() == '"') {
                         String rawArgs = js.readString();
-                        ov.extraArgs = official ? rawArgs : sanitizeShortText(rawArgs, 512);
+                        ov.extraArgs = official ? rawArgs : sanitizeSingleLine(rawArgs, maxArgsLen);
                     } else if ("extraEnv".equals(fk) && js.peekNonWs() == '"') {
                         String rawEnv = js.readString();
-                        if (!official) {
-                            TemplateSourceLogic.collectDangerousEnvKeys(rawEnv, spec.strippedDangerousEnvKeys);
+                        if (blockedEnvPrefix != null) {
+                            ov.extraEnv = ConfigBundleLogic.filterAndRecordEnv(
+                                rawEnv, blockedEnvPrefix + "[" + appKey + "]", blockedWarnings);
+                        } else if (!official) {
+                            TemplateSourceLogic.collectDangerousEnvKeys(rawEnv, strippedEnvKeys);
                             ov.extraEnv = GuestConfigLogic.filterSafeExtraEnv(rawEnv);
                         } else {
                             ov.extraEnv = rawEnv;
@@ -1053,22 +1063,22 @@ public final class TemplateLogic {
         }
     }
 
-    private static void readCustomApps(NixStoreLogic.JsonStream js, List<TemplateCustomApp> out,
-                                       boolean official) throws IOException {
+    static void readCustomApps(JsonStream js, List<TemplateCustomApp> out,
+                               int maxApps, int maxExecLen, boolean official) throws IOException {
         js.expect('[');
         Set<String> seen = new HashSet<>();
         while (!js.tryConsume(']')) {
-            if (js.peekNonWs() == '{' && out.size() < MAX_PRESET_CUSTOM_APPS) {
+            if (js.peekNonWs() == '{' && out.size() < maxApps) {
                 js.expect('{');
                 String key = "", name = "", exec = "", workDir = "";
                 boolean terminal = false;
                 while (!js.tryConsume('}')) {
                     String fk = js.readString();
                     js.expect(':');
-                    if ("key".equals(fk) && js.peekNonWs() == '"') key = sanitizeShortText(js.readString(), 128);
-                    else if ("name".equals(fk) && js.peekNonWs() == '"') name = sanitizeShortText(js.readString(), 128);
-                    else if ("exec".equals(fk) && js.peekNonWs() == '"') exec = sanitizeShortText(js.readString(), 512);
-                    else if ("workDir".equals(fk) && js.peekNonWs() == '"') workDir = sanitizeShortText(js.readString(), 256);
+                    if ("key".equals(fk) && js.peekNonWs() == '"') key = sanitizeSingleLine(js.readString(), 128);
+                    else if ("name".equals(fk) && js.peekNonWs() == '"') name = sanitizeSingleLine(js.readString(), 128);
+                    else if ("exec".equals(fk) && js.peekNonWs() == '"') exec = sanitizeSingleLine(js.readString(), maxExecLen);
+                    else if ("workDir".equals(fk) && js.peekNonWs() == '"') workDir = js.readString();
                     else if ("terminal".equals(fk)) terminal = js.readBooleanOrSkip();
                     else js.skipValue(0);
                     if (!js.tryConsume(',')) { js.expect('}'); break; }
