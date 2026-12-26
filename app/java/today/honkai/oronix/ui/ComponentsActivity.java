@@ -14,7 +14,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.util.ArrayList;
@@ -82,38 +81,26 @@ public final class ComponentsActivity extends OronixActivity {
         if (GuestConfigLogic.HOST_GPU_MODE_OFF.equals(g.hostGpuMode)) {
             hostPart = I18n.t(S.main_set_gpu_host_off);
         } else if (GuestConfigLogic.HOST_GPU_MODE_SYSTEM.equals(g.hostGpuMode)) {
-            hostPart = g.sysVkTripped
-                ? I18n.t(S.main_set_gpu_host_tripped)
-                : I18n.t(S.main_set_gpu_host_sysvk);
+            hostPart = I18n.t(g.sysVkTripped ? S.main_set_gpu_host_tripped : S.main_set_gpu_host_sysvk);
         } else if (g.hostTripped) {
             hostPart = I18n.t(S.main_set_gpu_host_tripped);
         } else if (g.hasHostFile) {
             hostPart = I18n.t(S.main_set_gpu_host_installed);
         } else if (GuestConfigLogic.HOST_GPU_MODE_AUTO.equals(g.hostGpuMode) && g.sysVkEligible) {
-            hostPart = g.sysVkTripped
-                ? I18n.t(S.main_set_gpu_host_tripped)
-                : I18n.t(S.main_set_gpu_host_sysvk);
+            hostPart = I18n.t(g.sysVkTripped ? S.main_set_gpu_host_tripped : S.main_set_gpu_host_sysvk);
         } else {
             hostPart = I18n.t(S.main_set_gpu_host_none);
         }
 
         String guestPart;
-        if (g.currentGuestPack != null) {
-            String defName = g.currentGuestPack.displayName(null);
-            if (g.totalInstanceCount > 0) {
-                guestPart = I18n.t(S.turnip_gpu_summary_guest_default_ratio,
-                    defName, g.guestTurnipCount, g.totalInstanceCount);
-            } else {
-                guestPart = I18n.t(S.turnip_gpu_summary_guest_default, defName);
-            }
-        } else if (g.globalDefaultGuest != null) {
-            String defName = g.globalDefaultGuest.displayName(null);
-            if (g.totalInstanceCount > 0) {
-                guestPart = I18n.t(S.turnip_gpu_summary_guest_default_ratio,
-                    defName, g.guestTurnipCount, g.totalInstanceCount);
-            } else {
-                guestPart = I18n.t(S.turnip_gpu_summary_guest_default, defName);
-            }
+        String defName = g.currentGuestPack != null
+            ? g.currentGuestPack.displayName(null)
+            : (g.globalDefaultGuest != null ? g.globalDefaultGuest.displayName(null) : null);
+        if (defName != null) {
+            guestPart = g.totalInstanceCount > 0
+                ? I18n.t(S.turnip_gpu_summary_guest_default_ratio,
+                    defName, g.guestTurnipCount, g.totalInstanceCount)
+                : I18n.t(S.turnip_gpu_summary_guest_default, defName);
         } else if (g.guestTurnipCount > 0) {
             guestPart = I18n.t(S.main_set_gpu_guest_ratio, g.guestTurnipCount, g.totalInstanceCount);
         } else {
@@ -158,22 +145,14 @@ public final class ComponentsActivity extends OronixActivity {
         msgTv.setLineSpacing(UiKit.dp(act, 2), 1f);
         card.addView(msgTv);
 
-        LinearLayout btns = UiKit.buttonRow(act);
-        LinearLayout viewBtn = UiKit.compactTonalButton(act, I18n.t(S.main_home_upd_btn_view), 0,
-            p.accentSoft, p.accentText, p.accentPressed);
-        viewBtn.setOnClickListener(v -> act.startActivity(intent(act)));
-        btns.addView(viewBtn);
-
-        LinearLayout dismissBtn = UiKit.compactTonalButton(act, I18n.t(S.main_home_upd_btn_dismiss), 0,
-            p.surfaceMuted, p.textSecondary, p.surfacePressed);
         String fp = snap.summary.bannerFingerprint;
-        dismissBtn.setOnClickListener(v -> {
-            PrefsStore.setDismissedHomeUpdateFingerprint(act, fp);
-            UpdateHubStore.refreshSnapshotAsync(act);
-            card.setVisibility(View.GONE);
-        });
-        btns.addView(dismissBtn, UiKit.lpWrap(act, 8, 0, 0, 0));
-        card.addView(btns, UiKit.lpMatchWrap(act, 10, 0));
+        card.addView(UiKit.actionButtons(act, p, true,
+            I18n.t(S.main_home_upd_btn_view), 0, () -> act.startActivity(intent(act)),
+            I18n.t(S.main_home_upd_btn_dismiss), () -> {
+                PrefsStore.setDismissedHomeUpdateFingerprint(act, fp);
+                UpdateHubStore.refreshSnapshotAsync(act);
+                card.setVisibility(View.GONE);
+            }), UiKit.lpMatchWrap(act, 10, 0));
         return card;
     }
 
@@ -238,44 +217,28 @@ public final class ComponentsActivity extends OronixActivity {
     }
 
     private static void showCheckFailuresDialog(Activity act, UiKit.Palette p, List<String> failures) {
-        LinearLayout body = new LinearLayout(act);
-        body.setOrientation(LinearLayout.VERTICAL);
-
-        TextView intro = UiKit.text(act, I18n.t(S.setsec_comp_check_fail_msg), 13.5f, p.textSecondary, UiKit.SANS);
-        intro.setLineSpacing(UiKit.dp(act, 2), 1f);
-        intro.setPadding(UiKit.dp(act, 2), 0, UiKit.dp(act, 2), UiKit.dp(act, 10));
-        body.addView(intro);
-
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < failures.size(); i++) {
             if (i > 0) sb.append('\n');
             sb.append("\u2022 ").append(failures.get(i));
         }
-        TextView listTv = UiKit.bannerBox(act, sb.toString(), p.dangerSoft, p.danger);
-        listTv.setLineSpacing(UiKit.dp(act, 2), 1f);
-        ScrollView sv = UiKit.cappedScrollView(act, 0.45f);
-        sv.addView(listTv, new ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        body.addView(sv, UiKit.lpMatchWrap(act, 0, 0));
-
-        UiKit.StyledDialog sd = UiKit.styledDialog(act, p, I18n.t(S.setsec_comp_check_fail_title), body);
-        sd.addSecondaryAction(p, I18n.t(S.common_close), sd::dismiss);
-        sd.addPrimaryAction(p, I18n.t(S.setsec_comp_check_net_btn), () -> {
-            sd.dismiss();
-            act.startActivity(SettingsSectionActivity.intent(act, SettingsSectionActivity.SECTION_NETWORK));
-        });
+        UiKit.StyledDialog sd = UiKit.detailDialog(act, p, I18n.t(S.setsec_comp_check_fail_title), 0.55f)
+            .addInfoText(p, I18n.t(S.setsec_comp_check_fail_msg))
+            .addBanner(sb.toString(), p.dangerSoft, p.danger);
+        sd.addCloseAction(p);
+        sd.addPrimaryActionDismiss(p, I18n.t(S.setsec_comp_check_net_btn),
+            () -> act.startActivity(SettingsSectionActivity.intent(act, SettingsSectionActivity.SECTION_NETWORK)));
         sd.show();
     }
 
     private UpdateHubStore.HubSnapshot snapshot;
     private CastWebLogic.InstalledWebMeta castWebMeta;
     private boolean castMetaLoading;
-    private int pendingScrollY = -1;
     private final Runnable hubListener = () -> {
         if (!isAlive()) return;
         snapshot = UpdateHubStore.getCachedSnapshot();
         refreshCastMetaAsync();
-        render();
+        renderPage();
     };
 
     @Override
@@ -297,18 +260,15 @@ public final class ComponentsActivity extends OronixActivity {
             this, p, R.drawable.ic_refresh, p.textPrimary, I18n.t(S.setsec_comp_check_all));
         refreshBtn.setOnClickListener(v -> runCheckAllUpdates(this, p, report -> {
             if (!isAlive()) return;
-            if (report != null && report.snapshot != null) {
-                snapshot = report.snapshot;
-            } else {
-                snapshot = UpdateHubStore.getCachedSnapshot();
-            }
+            snapshot = (report != null && report.snapshot != null)
+                ? report.snapshot : UpdateHubStore.getCachedSnapshot();
             refreshCastMetaAsync();
-            render();
+            renderPage();
         }));
         page.rightActions.addView(refreshBtn);
 
         snapshot = UpdateHubStore.getCachedSnapshot();
-        render();
+        renderPage();
     }
 
     @Override
@@ -317,7 +277,7 @@ public final class ComponentsActivity extends OronixActivity {
         snapshot = UpdateHubStore.getCachedSnapshot();
         UpdateHubStore.refreshSnapshotAsync(this);
         refreshCastMetaAsync();
-        render();
+        renderPage();
     }
 
     @Override
@@ -341,7 +301,7 @@ public final class ComponentsActivity extends OronixActivity {
                 castMetaLoading = false;
                 boolean changed = !sameCastMeta(castWebMeta, meta);
                 castWebMeta = meta;
-                if (changed && isAlive()) render();
+                if (changed && isAlive()) renderPage();
             },
             err -> castMetaLoading = false);
     }
@@ -354,14 +314,9 @@ public final class ComponentsActivity extends OronixActivity {
 
     /* ======================== RENDER ======================== */
 
-    private void render() {
-        if (page == null) return;
-        final int savedScrollY = pendingScrollY >= 0 ? pendingScrollY : page.scroll.getScrollY();
-        pendingScrollY = savedScrollY;
-        page.col.removeAllViews();
-
+    @Override
+    protected void onRenderPage(FormBuilder form) {
         UpdateHubStore.HubSnapshot snap = snapshot != null ? snapshot : UpdateHubStore.getCachedSnapshot();
-        FormBuilder form = FormBuilder.into(this, p, page.col);
 
         /* Section 0: Available / Skipped Updates (only when present) */
         List<ComponentHubLogic.ComponentStatus> actionable = new ArrayList<>();
@@ -396,14 +351,14 @@ public final class ComponentsActivity extends OronixActivity {
         form.section(I18n.t(S.setsec_comp_sec_extensions), hasUpdatesSection ? 18 : 4, card -> {
             card.row(
                 I18n.t(S.setsec_comp_kb_title),
-                keyBridgeRowSubtitle(kbSt),
+                companionRowSubtitle(kbSt, S.setsec_comp_kb_sub),
                 pillWithChevron(kbSt),
-                () -> showKeyBridgeDialog(kbSt));
+                () -> showApkComponentDialog(UpdateManifestLogic.ID_KEYBRIDGE, kbSt));
             card.row(
                 I18n.t(S.setsec_comp_usb_title),
-                usbBridgeRowSubtitle(usbSt),
+                companionRowSubtitle(usbSt, S.setsec_comp_usb_sub),
                 pillWithChevron(usbSt),
-                () -> showUsbBridgeDialog(usbSt));
+                () -> showApkComponentDialog(UpdateManifestLogic.ID_USBBRIDGE, usbSt));
             card.row(
                 I18n.t(S.setsec_cast_web_title),
                 aquicastRowSubtitle(castSt),
@@ -448,7 +403,7 @@ public final class ComponentsActivity extends OronixActivity {
                 I18n.t(S.setsec_comp_oronix_title),
                 oronixRowSubtitle(selfSt),
                 oronixPillWithChevron(selfSt),
-                () -> showSelfAppDialog(selfSt));
+                () -> showApkComponentDialog(UpdateManifestLogic.ID_ORONIX, selfSt));
         });
 
         /* Section 3: Update Policy */
@@ -457,18 +412,6 @@ public final class ComponentsActivity extends OronixActivity {
                 SettingsSectionActivity.updateSettingsSummary(this),
                 SettingsSectionActivity.updatePolicyShortLabel(this),
                 () -> startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_UPDATES))));
-
-        if (savedScrollY > 0) {
-            page.scroll.post(() -> {
-                int targetY = pendingScrollY;
-                pendingScrollY = -1;
-                if (targetY > 0 && isAlive() && page != null) {
-                    page.scroll.scrollTo(0, targetY);
-                }
-            });
-        } else {
-            pendingScrollY = -1;
-        }
     }
 
     /* ======================== SECTION 0 ROWS ======================== */
@@ -487,11 +430,7 @@ public final class ComponentsActivity extends OronixActivity {
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         tlp.setMarginEnd(dp(8));
         top.addView(titleTv, tlp);
-
-        String pillTxt = !c.availableVersion.isEmpty()
-            ? I18n.t(S.setsec_comp_pill_update_ver, formatVerTag(c.availableVersion, c.id))
-            : I18n.t(S.setsec_comp_pill_update);
-        top.addView(UiKit.pill(this, pillTxt, p.accentSoft, p.accentText, 0, 22, 11f, 999f));
+        top.addView(UiKit.pill(this, updatePillLabel(c), p.accentSoft, p.accentText, 0, 22, 11f, 999f));
         box.addView(top, UiKit.lpMatchWrap(this, 0, 0));
 
         TextView subTv = UiKit.text(this, actionableDeltaSubtitle(c, snap), 12.5f, p.textSecondary, UiKit.SANS);
@@ -499,40 +438,44 @@ public final class ComponentsActivity extends OronixActivity {
         subTv.setLineSpacing(dp(2), 1f);
         box.addView(subTv);
 
-        LinearLayout btns = UiKit.buttonRow(this);
-        LinearLayout updBtn = UiKit.compactTonalButton(this, I18n.t(S.common_update), 0,
-            p.accentSoft, p.accentText, p.accentPressed);
-        updBtn.setOnClickListener(v -> triggerQuickUpdate(c, snap));
-        btns.addView(updBtn);
-
-        if (!c.skipVersionKey.isEmpty()) {
-            LinearLayout skipBtn = UiKit.compactTonalButton(this, I18n.t(S.setsec_comp_skip_btn), 0,
-                p.surfaceMuted, p.textSecondary, p.surfacePressed);
-            skipBtn.setOnClickListener(v -> {
-                PrefsStore.skipUpdateVersion(this, c.id, c.skipVersionKey);
-                Toast.makeText(this, I18n.t(S.setsec_comp_skip_toast), Toast.LENGTH_SHORT).show();
-                UpdateHubStore.refreshSnapshotAsync(this);
-            });
-            btns.addView(skipBtn, UiKit.lpWrap(this, 8, 0, 0, 0));
-        }
-        box.addView(btns, UiKit.lpMatchWrap(this, 10, 0));
+        boolean canSkip = !c.skipVersionKey.isEmpty();
+        box.addView(UiKit.actionButtons(this, p, true,
+            I18n.t(S.common_update), 0, () -> triggerQuickUpdate(c, snap),
+            canSkip ? I18n.t(S.setsec_comp_skip_btn) : null,
+            canSkip ? () -> toggleSkipUpdate(c.id, c.skipVersionKey, true) : null),
+            UiKit.lpMatchWrap(this, 10, 0));
         return box;
     }
 
     private View buildSkippedUpdateRow(ComponentHubLogic.ComponentStatus c) {
         LinearLayout restoreBtn = UiKit.compactTonalButton(this, I18n.t(S.setsec_comp_unskip_btn), 0,
             p.surfaceMuted, p.textPrimary, p.surfacePressed);
-        restoreBtn.setOnClickListener(v -> {
-            PrefsStore.unskipUpdateVersion(this, c.id);
-            Toast.makeText(this, I18n.t(S.setsec_comp_unskip_toast), Toast.LENGTH_SHORT).show();
-            UpdateHubStore.refreshSnapshotAsync(this);
-        });
+        restoreBtn.setOnClickListener(v -> toggleSkipUpdate(c.id, null, false));
         String ver = !c.availableVersion.isEmpty()
             ? formatVerTag(c.availableVersion, c.id) : c.skipVersionKey;
         return UiKit.settingsRowViews(this, p,
             componentDisplayName(c.id),
             I18n.t(S.setsec_comp_skipped_item_sub, ver),
             restoreBtn, null).row;
+    }
+
+    private void toggleSkipUpdate(String id, String skipVersionKey, boolean skip) {
+        if (skip) PrefsStore.skipUpdateVersion(this, id, skipVersionKey);
+        else PrefsStore.unskipUpdateVersion(this, id);
+        Toast.makeText(this, I18n.t(skip ? S.setsec_comp_skip_toast : S.setsec_comp_unskip_toast),
+            Toast.LENGTH_SHORT).show();
+        UpdateHubStore.refreshSnapshotAsync(this);
+    }
+
+    private void addSkipUpdateRow(FormBuilder.CardBuilder cb, String id, ComponentHubLogic.ComponentStatus st) {
+        if (st == null || st.state != ComponentHubLogic.InstallState.UPDATE_AVAILABLE || st.skipVersionKey.isEmpty()) {
+            return;
+        }
+        boolean skip = !st.skipped;
+        cb.action(
+            I18n.t(skip ? S.setsec_comp_action_skip_ver : S.setsec_comp_action_restore_skip),
+            I18n.t(skip ? S.setsec_comp_action_skip_ver_sub : S.setsec_comp_action_restore_skip_sub),
+            false, () -> toggleSkipUpdate(id, st.skipVersionKey, skip));
     }
 
     private String actionableDeltaSubtitle(ComponentHubLogic.ComponentStatus c,
@@ -557,27 +500,17 @@ public final class ComponentsActivity extends OronixActivity {
     private void triggerQuickUpdate(ComponentHubLogic.ComponentStatus c, UpdateHubStore.HubSnapshot snap) {
         switch (c.id) {
             case UpdateManifestLogic.ID_KEYBRIDGE:
-                if (c.hasDirectDownload()) {
-                    startVerifiedApkInstall(c, UpdateManifestLogic.KEYBRIDGE_PACKAGE,
-                        I18n.t(S.setsec_comp_kb_title));
-                } else {
-                    showKeyBridgeDialog(c);
-                }
-                break;
             case UpdateManifestLogic.ID_USBBRIDGE:
-                if (c.hasDirectDownload()) {
-                    startVerifiedApkInstall(c, UpdateManifestLogic.USBBRIDGE_PACKAGE,
-                        I18n.t(S.setsec_comp_usb_title));
-                } else {
-                    showUsbBridgeDialog(c);
-                }
-                break;
             case UpdateManifestLogic.ID_ORONIX:
                 if (c.hasDirectDownload()) {
-                    startVerifiedApkInstall(c, UpdateManifestLogic.HOST_PACKAGE,
-                        I18n.t(S.setsec_comp_oronix_title));
+                    String pkg = UpdateManifestLogic.ID_KEYBRIDGE.equals(c.id)
+                        ? UpdateManifestLogic.KEYBRIDGE_PACKAGE
+                        : (UpdateManifestLogic.ID_USBBRIDGE.equals(c.id)
+                            ? UpdateManifestLogic.USBBRIDGE_PACKAGE
+                            : UpdateManifestLogic.HOST_PACKAGE);
+                    startVerifiedApkInstall(c, pkg, componentDisplayName(c.id));
                 } else {
-                    showSelfAppDialog(c);
+                    showApkComponentDialog(c.id, c);
                 }
                 break;
             case UpdateManifestLogic.ID_AQUICAST:
@@ -596,8 +529,8 @@ public final class ComponentsActivity extends OronixActivity {
 
     /* ======================== ROW SUBTITLES & PILLS ======================== */
 
-    private String keyBridgeRowSubtitle(ComponentHubLogic.ComponentStatus st) {
-        if (st == null) return I18n.t(S.setsec_comp_kb_sub);
+    private String companionRowSubtitle(ComponentHubLogic.ComponentStatus st, int defaultSubRes) {
+        if (st == null) return I18n.t(defaultSubRes);
         if (st.state == ComponentHubLogic.InstallState.REQUIRES_HOST_UPDATE && !st.detailNote.isEmpty()) {
             return st.detailNote;
         }
@@ -606,20 +539,7 @@ public final class ComponentsActivity extends OronixActivity {
             return I18n.t(S.setsec_comp_upd_delta,
                 formatVerTag(st.installedVersion, st.id), formatVerTag(st.availableVersion, st.id));
         }
-        return I18n.t(S.setsec_comp_kb_sub);
-    }
-
-    private String usbBridgeRowSubtitle(ComponentHubLogic.ComponentStatus st) {
-        if (st == null) return I18n.t(S.setsec_comp_usb_sub);
-        if (st.state == ComponentHubLogic.InstallState.REQUIRES_HOST_UPDATE && !st.detailNote.isEmpty()) {
-            return st.detailNote;
-        }
-        if (st.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE
-                && !st.installedVersion.isEmpty() && !st.availableVersion.isEmpty()) {
-            return I18n.t(S.setsec_comp_upd_delta,
-                formatVerTag(st.installedVersion, st.id), formatVerTag(st.availableVersion, st.id));
-        }
-        return I18n.t(S.setsec_comp_usb_sub);
+        return I18n.t(defaultSubRes);
     }
 
     private String aquicastRowSubtitle(ComponentHubLogic.ComponentStatus st) {
@@ -635,12 +555,9 @@ public final class ComponentsActivity extends OronixActivity {
                 curVer, formatVerTag(st.availableVersion, UpdateManifestLogic.ID_AQUICAST));
         }
         if (meta != null) {
-            if (!meta.sha256.isEmpty()) {
-                String shaShort = meta.sha256.length() > 12
-                    ? (meta.sha256.substring(0, 12) + "\u2026") : meta.sha256;
-                return I18n.t(S.setsec_cast_web_installed_sub, InstanceStore.formatBytes(meta.size), shaShort);
-            }
-            return I18n.t(S.setsec_cast_web_local_sub, InstanceStore.formatBytes(meta.size));
+            return !meta.sha256.isEmpty()
+                ? I18n.t(S.setsec_cast_web_installed_sub, InstanceStore.formatBytes(meta.size), shortSha(meta.sha256))
+                : I18n.t(S.setsec_cast_web_local_sub, InstanceStore.formatBytes(meta.size));
         }
         return I18n.t(S.setsec_comp_cast_missing_sub);
     }
@@ -686,39 +603,32 @@ public final class ComponentsActivity extends OronixActivity {
 
     private View pillWithChevron(ComponentHubLogic.ComponentStatus st) {
         if (st == null) {
-            return makePillChevron(I18n.t(S.setsec_comp_pill_not_installed), p.surfaceMuted, p.textSecondary);
+            return UiKit.pillChevron(this, p, I18n.t(S.setsec_comp_pill_not_installed), p.surfaceMuted, p.textSecondary);
         }
-        int amberBg = p.dark ? 0xFF3B2A12 : 0xFFFEF3C7;
-        int amberFg = p.dark ? 0xFFFBBF24 : 0xFFB45309;
         switch (st.state) {
             case INSTALLED_OK: {
                 String lbl = !st.installedVersion.isEmpty()
                     ? I18n.t(S.setsec_comp_pill_installed_ver, formatVerTag(st.installedVersion, st.id))
                     : I18n.t(S.main_installed);
-                return makePillChevron(lbl, p.greenPill, p.greenPillText);
+                return UiKit.pillChevron(this, p, lbl, p.greenPill, p.greenPillText);
             }
-            case UPDATE_AVAILABLE: {
-                if (st.skipped) {
-                    return makePillChevron(I18n.t(S.setsec_comp_pill_skipped), p.surfaceMuted, p.textSecondary);
-                }
-                String lbl = !st.availableVersion.isEmpty()
-                    ? I18n.t(S.setsec_comp_pill_update_ver, formatVerTag(st.availableVersion, st.id))
-                    : I18n.t(S.setsec_comp_pill_update);
-                return makePillChevron(lbl, p.accentSoft, p.accentText);
-            }
+            case UPDATE_AVAILABLE:
+                return st.skipped
+                    ? UiKit.pillChevron(this, p, I18n.t(S.setsec_comp_pill_skipped), p.surfaceMuted, p.textSecondary)
+                    : UiKit.pillChevron(this, p, updatePillLabel(st), p.accentSoft, p.accentText);
             case REQUIRES_HOST_UPDATE:
-                return makePillChevron(I18n.t(S.setsec_comp_pill_req_host), amberBg, amberFg);
+                return UiKit.pillChevron(this, p, I18n.t(S.setsec_comp_pill_req_host), p.amberSoft, p.amberText);
             case SIGNATURE_MISMATCH:
-                return makePillChevron(I18n.t(S.setsec_comp_pill_sig_mismatch), p.dangerSoft, p.danger);
+                return UiKit.pillChevron(this, p, I18n.t(S.setsec_comp_pill_sig_mismatch), p.dangerSoft, p.danger);
             case DISABLED:
-                return makePillChevron(I18n.t(S.setsec_comp_pill_disabled), p.surfaceMuted, p.textSecondary);
+                return UiKit.pillChevron(this, p, I18n.t(S.setsec_comp_pill_disabled), p.surfaceMuted, p.textSecondary);
             case INCOMPATIBLE_PROTOCOL:
-                return makePillChevron(I18n.t(S.setsec_comp_pill_incompat_proto), amberBg, amberFg);
+                return UiKit.pillChevron(this, p, I18n.t(S.setsec_comp_pill_incompat_proto), p.amberSoft, p.amberText);
             case BREAKER_TRIPPED:
-                return makePillChevron(I18n.t(S.setsec_comp_pill_breaker), p.dangerSoft, p.danger);
+                return UiKit.pillChevron(this, p, I18n.t(S.setsec_comp_pill_breaker), p.dangerSoft, p.danger);
             case NOT_INSTALLED:
             default:
-                return makePillChevron(I18n.t(S.setsec_comp_pill_not_installed), p.surfaceMuted, p.textSecondary);
+                return UiKit.pillChevron(this, p, I18n.t(S.setsec_comp_pill_not_installed), p.surfaceMuted, p.textSecondary);
         }
     }
 
@@ -728,9 +638,9 @@ public final class ComponentsActivity extends OronixActivity {
                 String lbl = "local".equalsIgnoreCase(castWebMeta.version)
                     ? I18n.t(S.setsec_cast_web_state_local)
                     : formatVerTag(castWebMeta.version, UpdateManifestLogic.ID_AQUICAST);
-                return makePillChevron(lbl, p.greenPill, p.greenPillText);
+                return UiKit.pillChevron(this, p, lbl, p.greenPill, p.greenPillText);
             }
-            return makePillChevron(I18n.t(S.setsec_comp_pill_not_installed), p.surfaceMuted, p.textSecondary);
+            return UiKit.pillChevron(this, p, I18n.t(S.setsec_comp_pill_not_installed), p.surfaceMuted, p.textSecondary);
         }
         if (st.state == ComponentHubLogic.InstallState.INSTALLED_OK) {
             String ver = !st.installedVersion.isEmpty() ? st.installedVersion
@@ -738,7 +648,7 @@ public final class ComponentsActivity extends OronixActivity {
             String lbl = "local".equalsIgnoreCase(ver)
                 ? I18n.t(S.setsec_cast_web_state_local)
                 : (!ver.isEmpty() ? formatVerTag(ver, st.id) : I18n.t(S.main_installed));
-            return makePillChevron(lbl, p.greenPill, p.greenPillText);
+            return UiKit.pillChevron(this, p, lbl, p.greenPill, p.greenPillText);
         }
         return pillWithChevron(st);
     }
@@ -758,23 +668,18 @@ public final class ComponentsActivity extends OronixActivity {
     private View gpuPillWithChevron(ComponentHubLogic.ComponentStatus st, UpdateHubStore.HubSnapshot snap) {
         if (st == null) return UiKit.chevron(this, p);
         if (st.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE) {
-            if (st.skipped) {
-                return makePillChevron(I18n.t(S.setsec_comp_pill_skipped), p.surfaceMuted, p.textSecondary);
-            }
-            return makePillChevron(I18n.t(S.setsec_comp_pill_update), p.accentSoft, p.accentText);
+            return st.skipped
+                ? UiKit.pillChevron(this, p, I18n.t(S.setsec_comp_pill_skipped), p.surfaceMuted, p.textSecondary)
+                : UiKit.pillChevron(this, p, I18n.t(S.setsec_comp_pill_update), p.accentSoft, p.accentText);
         }
         if (snap != null && snap.gpuSummary != null && snap.gpuSummary.missingWsiInstanceCount > 0) {
-            int amberBg = p.dark ? 0xFF3B2A12 : 0xFFFEF3C7;
-            int amberFg = p.dark ? 0xFFFBBF24 : 0xFFB45309;
-            return makePillChevron(I18n.t(S.turnip_wsi_missing_pill), amberBg, amberFg);
+            return UiKit.pillChevron(this, p, I18n.t(S.turnip_wsi_missing_pill), p.amberSoft, p.amberText);
         }
         if (st.state == ComponentHubLogic.InstallState.NEEDS_SETUP) {
-            int amberBg = p.dark ? 0xFF3B2A12 : 0xFFFEF3C7;
-            int amberFg = p.dark ? 0xFFFBBF24 : 0xFFB45309;
-            return makePillChevron(I18n.t(S.setsec_comp_gpu_setup_pill), amberBg, amberFg);
+            return UiKit.pillChevron(this, p, I18n.t(S.setsec_comp_gpu_setup_pill), p.amberSoft, p.amberText);
         }
         if (st.installed) {
-            return makePillChevron(I18n.t(S.common_ready), p.greenPill, p.greenPillText);
+            return UiKit.pillChevron(this, p, I18n.t(S.common_ready), p.greenPill, p.greenPillText);
         }
         return UiKit.chevron(this, p);
     }
@@ -782,331 +687,150 @@ public final class ComponentsActivity extends OronixActivity {
     private View basePillWithChevron(UpdateHubStore.HubSnapshot snap, ComponentHubLogic.ComponentStatus st) {
         int total = snap != null ? snap.nixInstanceCount : 0;
         if (total == 0) {
-            return makePillChevron(I18n.t(S.common_none), p.surfaceMuted, p.textSecondary);
+            return UiKit.pillChevron(this, p, I18n.t(S.common_none), p.surfaceMuted, p.textSecondary);
         }
         if (st != null && st.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE) {
-            if (st.skipped) {
-                return makePillChevron(I18n.t(S.setsec_comp_pill_skipped), p.surfaceMuted, p.textSecondary);
-            }
-            return makePillChevron(I18n.t(S.setsec_comp_pill_update), p.accentSoft, p.accentText);
+            return st.skipped
+                ? UiKit.pillChevron(this, p, I18n.t(S.setsec_comp_pill_skipped), p.surfaceMuted, p.textSecondary)
+                : UiKit.pillChevron(this, p, I18n.t(S.setsec_comp_pill_update), p.accentSoft, p.accentText);
         }
         if (snap != null && snap.unknownBaseInstanceIds.size() == total) {
-            return makePillChevron(I18n.t(S.main_installed), p.surfaceMuted, p.textSecondary);
+            return UiKit.pillChevron(this, p, I18n.t(S.main_installed), p.surfaceMuted, p.textSecondary);
         }
-        return makePillChevron(I18n.t(S.setsec_comp_pill_up_to_date), p.greenPill, p.greenPillText);
+        return UiKit.pillChevron(this, p, I18n.t(S.setsec_comp_pill_up_to_date), p.greenPill, p.greenPillText);
     }
 
     private View oronixPillWithChevron(ComponentHubLogic.ComponentStatus st) {
         if (st != null && st.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE) {
-            if (st.skipped) {
-                return makePillChevron(I18n.t(S.setsec_comp_pill_skipped), p.surfaceMuted, p.textSecondary);
-            }
-            String lbl = !st.availableVersion.isEmpty()
-                ? I18n.t(S.setsec_comp_pill_update_ver, formatVerTag(st.availableVersion, st.id))
-                : I18n.t(S.setsec_comp_pill_update);
-            return makePillChevron(lbl, p.accentSoft, p.accentText);
+            return st.skipped
+                ? UiKit.pillChevron(this, p, I18n.t(S.setsec_comp_pill_skipped), p.surfaceMuted, p.textSecondary)
+                : UiKit.pillChevron(this, p, updatePillLabel(st), p.accentSoft, p.accentText);
         }
-        return makePillChevron(I18n.t(S.setsec_comp_pill_up_to_date), p.greenPill, p.greenPillText);
+        return UiKit.pillChevron(this, p, I18n.t(S.setsec_comp_pill_up_to_date), p.greenPill, p.greenPillText);
     }
 
-    private LinearLayout makePillChevron(String label, int bg, int fg) {
-        LinearLayout wrap = new LinearLayout(this);
-        wrap.setOrientation(LinearLayout.HORIZONTAL);
-        wrap.setGravity(Gravity.CENTER_VERTICAL);
-        wrap.addView(UiKit.pill(this, label, bg, fg, 0, 22, 11f, 999f));
-        ImageView chev = UiKit.chevron(this, p);
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(18), dp(18));
-        clp.setMarginStart(dp(6));
-        wrap.addView(chev, clp);
-        return wrap;
+    private static String updatePillLabel(ComponentHubLogic.ComponentStatus st) {
+        return !st.availableVersion.isEmpty()
+            ? I18n.t(S.setsec_comp_pill_update_ver, formatVerTag(st.availableVersion, st.id))
+            : I18n.t(S.setsec_comp_pill_update);
+    }
+
+    private static String shortSha(String sha) {
+        return sha.length() > 12 ? (sha.substring(0, 12) + "\u2026") : sha;
+    }
+
+    private static String formatVerWithCode(String ver, String id, int code) {
+        return formatVerTag(ver, id) + (code > 0 ? (" (" + code + ")") : "");
     }
 
     /* ======================== DETAIL / ACTION DIALOGS ======================== */
 
-    private void showKeyBridgeDialog(ComponentHubLogic.ComponentStatus st) {
-        String id = UpdateManifestLogic.ID_KEYBRIDGE;
-        String pkgName = UpdateManifestLogic.KEYBRIDGE_PACKAGE;
-        String title = I18n.t(S.setsec_comp_kb_title);
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
+    /** Shared detail & verified-install dialog for KeyBridge, UsbBridge, and Oronix host APK. */
+    private void showApkComponentDialog(String id, ComponentHubLogic.ComponentStatus st) {
+        boolean isSelf = UpdateManifestLogic.ID_ORONIX.equals(id);
+        boolean isKb = UpdateManifestLogic.ID_KEYBRIDGE.equals(id);
+        String title = componentDisplayName(id);
+        String displayPkg = isSelf
+            ? getPackageName()
+            : (isKb ? UpdateManifestLogic.KEYBRIDGE_PACKAGE : UpdateManifestLogic.USBBRIDGE_PACKAGE);
+        String expectedPkg = isSelf ? UpdateManifestLogic.HOST_PACKAGE : displayPkg;
 
         StringBuilder info = new StringBuilder();
-        info.append(I18n.t(S.setsec_comp_dlg_pkg, pkgName));
-        if (st != null && st.installed && !st.installedVersion.isEmpty()) {
-            String ver = formatVerTag(st.installedVersion, id)
-                + (st.installedCode > 0 ? (" (" + st.installedCode + ")") : "");
-            info.append('\n').append(I18n.t(S.setsec_comp_dlg_inst, ver));
+        info.append(I18n.t(S.setsec_comp_dlg_pkg, displayPkg));
+        if (isSelf) {
+            String curVer = (st != null && !st.installedVersion.isEmpty()) ? st.installedVersion : appVersionName();
+            int curCode = (st != null && st.installedCode > 0) ? st.installedCode : 0;
+            info.append('\n').append(I18n.t(S.setsec_comp_dlg_inst, formatVerWithCode(curVer, id, curCode)));
+        } else if (st != null && st.installed && !st.installedVersion.isEmpty()) {
+            info.append('\n').append(I18n.t(S.setsec_comp_dlg_inst,
+                formatVerWithCode(st.installedVersion, id, st.installedCode)));
         }
         if (st != null && !st.availableVersion.isEmpty()) {
-            String avail = formatVerTag(st.availableVersion, id)
-                + (st.availableCode > 0 ? (" (" + st.availableCode + ")") : "")
+            String avail = formatVerWithCode(st.availableVersion, id, st.availableCode)
                 + (!st.releaseDate.isEmpty() ? (" \u00b7 " + st.releaseDate) : "");
             info.append('\n').append(I18n.t(S.setsec_comp_dlg_avail, avail));
         }
-        info.append('\n').append(I18n.t(S.setsec_comp_dlg_compat_kb,
-            UpdateManifestLogic.HOST_KEYBRIDGE_PROTOCOL_VERSION));
+        if (!isSelf) {
+            info.append('\n').append(I18n.t(
+                isKb ? S.setsec_comp_dlg_compat_kb : S.setsec_comp_dlg_compat_usb,
+                isKb ? UpdateManifestLogic.HOST_KEYBRIDGE_PROTOCOL_VERSION
+                     : UpdateManifestLogic.HOST_USBBRIDGE_PROTOCOL_VERSION));
+        }
         if (st != null && st.hasDirectDownload()) {
-            String shaShort = st.sha256.length() > 12 ? (st.sha256.substring(0, 12) + "\u2026") : st.sha256;
             info.append('\n').append(I18n.t(S.setsec_comp_dlg_size_sha,
-                InstanceStore.formatBytes(st.sizeBytes), shaShort));
+                InstanceStore.formatBytes(st.sizeBytes), shortSha(st.sha256)));
         }
 
-        TextView infoTv = UiKit.text(this, info.toString(), 13f, p.textSecondary, UiKit.SANS);
-        infoTv.setLineSpacing(dp(3), 1f);
-        infoTv.setPadding(dp(2), 0, dp(2), dp(8));
-        body.addView(infoTv);
+        UiKit.StyledDialog sd = UiKit.detailDialog(this, p, title, 0.72f)
+            .addInfoText(p, info.toString());
 
-        int amberBg = p.dark ? 0xFF3B2A12 : 0xFFFEF3C7;
-        int amberFg = p.dark ? 0xFFFBBF24 : 0xFFB45309;
-        if (st != null && !st.detailNote.isEmpty()
-                && (st.state == ComponentHubLogic.InstallState.REQUIRES_HOST_UPDATE
-                    || st.state == ComponentHubLogic.InstallState.NOT_INSTALLED)) {
-            body.addView(UiKit.bannerBox(this, st.detailNote, amberBg, amberFg), UiKit.lpMatchWrap(this, 0, 8));
-        } else if (st != null && st.state == ComponentHubLogic.InstallState.SIGNATURE_MISMATCH) {
-            body.addView(UiKit.bannerBox(this, I18n.t(S.setsec_comp_dlg_sig_mismatch, title),
-                p.dangerSoft, p.danger), UiKit.lpMatchWrap(this, 0, 8));
-        } else if (st != null && st.state == ComponentHubLogic.InstallState.DISABLED) {
-            body.addView(UiKit.bannerBox(this, I18n.t(S.setsec_comp_dlg_disabled, title),
-                amberBg, amberFg), UiKit.lpMatchWrap(this, 0, 8));
-        } else if (st != null && st.state == ComponentHubLogic.InstallState.INCOMPATIBLE_PROTOCOL) {
-            body.addView(UiKit.bannerBox(this, I18n.t(S.setsec_comp_dlg_incompat_proto, title),
-                amberBg, amberFg), UiKit.lpMatchWrap(this, 0, 8));
-        } else if (st != null && st.state == ComponentHubLogic.InstallState.BREAKER_TRIPPED) {
-            body.addView(UiKit.bannerBox(this, I18n.t(S.setsec_comp_dlg_breaker, title),
-                p.dangerSoft, p.danger), UiKit.lpMatchWrap(this, 0, 8));
-        }
-
-        if (st != null && !st.releaseSummary.isEmpty()) {
-            body.addView(UiKit.bannerBox(this, st.releaseSummary, p.surfaceMuted, p.textPrimary),
-                UiKit.lpMatchWrap(this, 0, 8));
-        } else if (st == null || (!st.hasDirectDownload() && st.availableVersion.isEmpty())) {
-            body.addView(UiKit.bannerBox(this, I18n.t(S.setsec_comp_dlg_no_manifest),
-                p.surfaceMuted, p.textSecondary), UiKit.lpMatchWrap(this, 0, 8));
-        }
-
-        String releaseUrl = (st != null && !st.releaseUrl.isEmpty()) ? st.releaseUrl : FALLBACK_RELEASES_KEYBRIDGE;
-        String copyUrl = (st != null && st.hasDirectDownload()) ? st.downloadUrl : releaseUrl;
-        boolean canInstallDirect = st != null && st.hasDirectDownload()
-            && st.state != ComponentHubLogic.InstallState.REQUIRES_HOST_UPDATE
-            && (!st.installed || st.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE
-                || st.state == ComponentHubLogic.InstallState.INCOMPATIBLE_PROTOCOL);
-        boolean kbInstalledVerified = st != null && st.installed
-            && st.state != ComponentHubLogic.InstallState.SIGNATURE_MISMATCH
-            && st.state != ComponentHubLogic.InstallState.DISABLED
-            && st.state != ComponentHubLogic.InstallState.INCOMPATIBLE_PROTOCOL;
-
-        UiKit.StyledDialog[] dlgRef = new UiKit.StyledDialog[1];
-        LinearLayout actionsCard = UiKit.groupedCard(this, p);
-        actionsCard.setBackground(UiKit.roundRectStroke(this, p.bg, p.stroke, 1f, 14f));
-        FormBuilder.CardBuilder cb = new FormBuilder.CardBuilder(this, p, actionsCard);
-
-        if (kbInstalledVerified) {
-            cb.nav(I18n.t(S.setsec_comp_action_a11y), I18n.t(S.setsec_comp_action_a11y_sub), () -> {
-                if (dlgRef[0] != null) dlgRef[0].dismiss();
-                SystemSettingsIntents.openAccessibilitySettings(this);
-            });
-            cb.nav(I18n.t(S.setsec_comp_action_kb_settings), I18n.t(S.setsec_comp_action_kb_settings_sub), () -> {
-                if (dlgRef[0] != null) dlgRef[0].dismiss();
-                startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_KEYBINDINGS));
-            });
-        }
-
-        if (st != null && (st.state == ComponentHubLogic.InstallState.SIGNATURE_MISMATCH
-                || st.state == ComponentHubLogic.InstallState.DISABLED)) {
-            cb.nav(I18n.t(S.setsec_comp_action_app_info), I18n.t(S.setsec_comp_action_app_info_sub), () -> {
-                if (dlgRef[0] != null) dlgRef[0].dismiss();
-                openPackageAppInfo(pkgName);
-            });
-        }
-
-        cb.nav(I18n.t(S.setsec_comp_action_releases), I18n.t(S.setsec_comp_action_releases_sub), () -> {
-            if (dlgRef[0] != null) dlgRef[0].dismiss();
-            openExternalUrl(releaseUrl);
-        });
-        cb.nav(I18n.t(S.setsec_comp_action_copy_link), I18n.t(S.setsec_comp_action_copy_link_sub), () -> {
-            copyToClipboard(title, copyUrl);
-            if (dlgRef[0] != null) dlgRef[0].dismiss();
-        });
-
-        if (st != null && st.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE && !st.skipVersionKey.isEmpty()) {
-            if (st.skipped) {
-                cb.action(I18n.t(S.setsec_comp_action_restore_skip),
-                    I18n.t(S.setsec_comp_action_restore_skip_sub), false, () -> {
-                        if (dlgRef[0] != null) dlgRef[0].dismiss();
-                        PrefsStore.unskipUpdateVersion(this, id);
-                        Toast.makeText(this, I18n.t(S.setsec_comp_unskip_toast), Toast.LENGTH_SHORT).show();
-                        UpdateHubStore.refreshSnapshotAsync(this);
-                    });
-            } else {
-                cb.action(I18n.t(S.setsec_comp_action_skip_ver),
-                    I18n.t(S.setsec_comp_action_skip_ver_sub), false, () -> {
-                        if (dlgRef[0] != null) dlgRef[0].dismiss();
-                        PrefsStore.skipUpdateVersion(this, id, st.skipVersionKey);
-                        Toast.makeText(this, I18n.t(S.setsec_comp_skip_toast), Toast.LENGTH_SHORT).show();
-                        UpdateHubStore.refreshSnapshotAsync(this);
-                    });
+        if (!isSelf && st != null) {
+            if (!st.detailNote.isEmpty()
+                    && (st.state == ComponentHubLogic.InstallState.REQUIRES_HOST_UPDATE
+                        || st.state == ComponentHubLogic.InstallState.NOT_INSTALLED)) {
+                sd.addBanner(st.detailNote, p.amberSoft, p.amberText);
+            } else if (st.state == ComponentHubLogic.InstallState.SIGNATURE_MISMATCH) {
+                sd.addBanner(I18n.t(S.setsec_comp_dlg_sig_mismatch, title), p.dangerSoft, p.danger);
+            } else if (st.state == ComponentHubLogic.InstallState.DISABLED) {
+                sd.addBanner(I18n.t(S.setsec_comp_dlg_disabled, title), p.amberSoft, p.amberText);
+            } else if (st.state == ComponentHubLogic.InstallState.INCOMPATIBLE_PROTOCOL) {
+                sd.addBanner(I18n.t(S.setsec_comp_dlg_incompat_proto, title), p.amberSoft, p.amberText);
+            } else if (st.state == ComponentHubLogic.InstallState.BREAKER_TRIPPED) {
+                sd.addBanner(I18n.t(S.setsec_comp_dlg_breaker, title), p.dangerSoft, p.danger);
             }
         }
 
-        body.addView(actionsCard, UiKit.lpMatchWrap(this, 4, 0));
-
-        ScrollView sv = UiKit.cappedScrollView(this, 0.72f);
-        sv.addView(body, new ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        UiKit.StyledDialog sd = UiKit.styledDialog(this, p, title, sv);
-        dlgRef[0] = sd;
-        sd.addSecondaryAction(p, I18n.t(S.common_close), sd::dismiss);
-        if (canInstallDirect) {
-            String btnLabel = st.installed ? I18n.t(S.common_update) : I18n.t(S.setsec_comp_action_dl_install);
-            sd.addPrimaryAction(p, btnLabel, () -> {
-                sd.dismiss();
-                startVerifiedApkInstall(st, pkgName, title);
-            });
-        }
-        sd.show();
-    }
-
-    private void showUsbBridgeDialog(ComponentHubLogic.ComponentStatus st) {
-        String id = UpdateManifestLogic.ID_USBBRIDGE;
-        String pkgName = UpdateManifestLogic.USBBRIDGE_PACKAGE;
-        String title = I18n.t(S.setsec_comp_usb_title);
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-
-        StringBuilder info = new StringBuilder();
-        info.append(I18n.t(S.setsec_comp_dlg_pkg, pkgName));
-        if (st != null && st.installed && !st.installedVersion.isEmpty()) {
-            String ver = formatVerTag(st.installedVersion, id)
-                + (st.installedCode > 0 ? (" (" + st.installedCode + ")") : "");
-            info.append('\n').append(I18n.t(S.setsec_comp_dlg_inst, ver));
-        }
-        if (st != null && !st.availableVersion.isEmpty()) {
-            String avail = formatVerTag(st.availableVersion, id)
-                + (st.availableCode > 0 ? (" (" + st.availableCode + ")") : "")
-                + (!st.releaseDate.isEmpty() ? (" \u00b7 " + st.releaseDate) : "");
-            info.append('\n').append(I18n.t(S.setsec_comp_dlg_avail, avail));
-        }
-        info.append('\n').append(I18n.t(S.setsec_comp_dlg_compat_usb,
-            UpdateManifestLogic.HOST_USBBRIDGE_PROTOCOL_VERSION));
-        if (st != null && st.hasDirectDownload()) {
-            String shaShort = st.sha256.length() > 12 ? (st.sha256.substring(0, 12) + "\u2026") : st.sha256;
-            info.append('\n').append(I18n.t(S.setsec_comp_dlg_size_sha,
-                InstanceStore.formatBytes(st.sizeBytes), shaShort));
-        }
-
-        TextView infoTv = UiKit.text(this, info.toString(), 13f, p.textSecondary, UiKit.SANS);
-        infoTv.setLineSpacing(dp(3), 1f);
-        infoTv.setPadding(dp(2), 0, dp(2), dp(8));
-        body.addView(infoTv);
-
-        int amberBg = p.dark ? 0xFF3B2A12 : 0xFFFEF3C7;
-        int amberFg = p.dark ? 0xFFFBBF24 : 0xFFB45309;
-        if (st != null && !st.detailNote.isEmpty()
-                && (st.state == ComponentHubLogic.InstallState.REQUIRES_HOST_UPDATE
-                    || st.state == ComponentHubLogic.InstallState.NOT_INSTALLED)) {
-            body.addView(UiKit.bannerBox(this, st.detailNote, amberBg, amberFg), UiKit.lpMatchWrap(this, 0, 8));
-        } else if (st != null && st.state == ComponentHubLogic.InstallState.SIGNATURE_MISMATCH) {
-            body.addView(UiKit.bannerBox(this, I18n.t(S.setsec_comp_dlg_sig_mismatch, title),
-                p.dangerSoft, p.danger), UiKit.lpMatchWrap(this, 0, 8));
-        } else if (st != null && st.state == ComponentHubLogic.InstallState.DISABLED) {
-            body.addView(UiKit.bannerBox(this, I18n.t(S.setsec_comp_dlg_disabled, title),
-                amberBg, amberFg), UiKit.lpMatchWrap(this, 0, 8));
-        } else if (st != null && st.state == ComponentHubLogic.InstallState.INCOMPATIBLE_PROTOCOL) {
-            body.addView(UiKit.bannerBox(this, I18n.t(S.setsec_comp_dlg_incompat_proto, title),
-                amberBg, amberFg), UiKit.lpMatchWrap(this, 0, 8));
-        } else if (st != null && st.state == ComponentHubLogic.InstallState.BREAKER_TRIPPED) {
-            body.addView(UiKit.bannerBox(this, I18n.t(S.setsec_comp_dlg_breaker, title),
-                p.dangerSoft, p.danger), UiKit.lpMatchWrap(this, 0, 8));
-        }
-
         if (st != null && !st.releaseSummary.isEmpty()) {
-            body.addView(UiKit.bannerBox(this, st.releaseSummary, p.surfaceMuted, p.textPrimary),
-                UiKit.lpMatchWrap(this, 0, 8));
-        } else if (st == null || (!st.hasDirectDownload() && st.availableVersion.isEmpty())) {
-            body.addView(UiKit.bannerBox(this, I18n.t(S.setsec_comp_dlg_no_manifest),
-                p.surfaceMuted, p.textSecondary), UiKit.lpMatchWrap(this, 0, 8));
+            sd.addBanner(st.releaseSummary, p.surfaceMuted, p.textPrimary);
+        } else if (!isSelf && (st == null || (!st.hasDirectDownload() && st.availableVersion.isEmpty()))) {
+            sd.addBanner(I18n.t(S.setsec_comp_dlg_no_manifest), p.surfaceMuted, p.textSecondary);
         }
 
-        String releaseUrl = (st != null && !st.releaseUrl.isEmpty()) ? st.releaseUrl : FALLBACK_RELEASES_USBBRIDGE;
+        String fallbackUrl = isSelf
+            ? FALLBACK_RELEASES_ORONIX
+            : (isKb ? FALLBACK_RELEASES_KEYBRIDGE : FALLBACK_RELEASES_USBBRIDGE);
+        String releaseUrl = (st != null && !st.releaseUrl.isEmpty()) ? st.releaseUrl : fallbackUrl;
         String copyUrl = (st != null && st.hasDirectDownload()) ? st.downloadUrl : releaseUrl;
-        boolean canInstallDirect = st != null && st.hasDirectDownload()
-            && st.state != ComponentHubLogic.InstallState.REQUIRES_HOST_UPDATE
-            && (!st.installed || st.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE
-                || st.state == ComponentHubLogic.InstallState.INCOMPATIBLE_PROTOCOL);
-        boolean usbInstalledVerified = st != null && st.installed
-            && st.state != ComponentHubLogic.InstallState.SIGNATURE_MISMATCH
-            && st.state != ComponentHubLogic.InstallState.DISABLED
-            && st.state != ComponentHubLogic.InstallState.INCOMPATIBLE_PROTOCOL;
 
-        UiKit.StyledDialog[] dlgRef = new UiKit.StyledDialog[1];
-        LinearLayout actionsCard = UiKit.groupedCard(this, p);
-        actionsCard.setBackground(UiKit.roundRectStroke(this, p.bg, p.stroke, 1f, 14f));
-        FormBuilder.CardBuilder cb = new FormBuilder.CardBuilder(this, p, actionsCard);
-
-        if (usbInstalledVerified) {
-            cb.nav(I18n.t(S.setsec_comp_action_open_usb), I18n.t(S.setsec_comp_action_open_usb_sub), () -> {
-                if (dlgRef[0] != null) dlgRef[0].dismiss();
-                openUsbBridgeCompanion();
-            });
-            cb.nav(I18n.t(S.setsec_comp_action_usb_settings), I18n.t(S.setsec_comp_action_usb_settings_sub), () -> {
-                if (dlgRef[0] != null) dlgRef[0].dismiss();
-                startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_USB));
-            });
-        }
-
-        if (st != null && (st.state == ComponentHubLogic.InstallState.SIGNATURE_MISMATCH
-                || st.state == ComponentHubLogic.InstallState.DISABLED)) {
-            cb.nav(I18n.t(S.setsec_comp_action_app_info), I18n.t(S.setsec_comp_action_app_info_sub), () -> {
-                if (dlgRef[0] != null) dlgRef[0].dismiss();
-                openPackageAppInfo(pkgName);
-            });
-        }
-
-        cb.nav(I18n.t(S.setsec_comp_action_releases), I18n.t(S.setsec_comp_action_releases_sub), () -> {
-            if (dlgRef[0] != null) dlgRef[0].dismiss();
-            openExternalUrl(releaseUrl);
-        });
-        cb.nav(I18n.t(S.setsec_comp_action_copy_link), I18n.t(S.setsec_comp_action_copy_link_sub), () -> {
-            copyToClipboard(title, copyUrl);
-            if (dlgRef[0] != null) dlgRef[0].dismiss();
-        });
-
-        if (st != null && st.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE && !st.skipVersionKey.isEmpty()) {
-            if (st.skipped) {
-                cb.action(I18n.t(S.setsec_comp_action_restore_skip),
-                    I18n.t(S.setsec_comp_action_restore_skip_sub), false, () -> {
-                        if (dlgRef[0] != null) dlgRef[0].dismiss();
-                        PrefsStore.unskipUpdateVersion(this, id);
-                        Toast.makeText(this, I18n.t(S.setsec_comp_unskip_toast), Toast.LENGTH_SHORT).show();
-                        UpdateHubStore.refreshSnapshotAsync(this);
-                    });
+        FormBuilder.CardBuilder cb = sd.addActionCard(p, 4);
+        if (!isSelf && st != null && st.installed
+                && st.state != ComponentHubLogic.InstallState.SIGNATURE_MISMATCH
+                && st.state != ComponentHubLogic.InstallState.DISABLED
+                && st.state != ComponentHubLogic.InstallState.INCOMPATIBLE_PROTOCOL) {
+            if (isKb) {
+                cb.nav(I18n.t(S.setsec_comp_action_a11y), I18n.t(S.setsec_comp_action_a11y_sub),
+                    () -> SystemSettingsIntents.openAccessibilitySettings(this));
+                cb.nav(I18n.t(S.setsec_comp_action_kb_settings), I18n.t(S.setsec_comp_action_kb_settings_sub),
+                    () -> startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_KEYBINDINGS)));
             } else {
-                cb.action(I18n.t(S.setsec_comp_action_skip_ver),
-                    I18n.t(S.setsec_comp_action_skip_ver_sub), false, () -> {
-                        if (dlgRef[0] != null) dlgRef[0].dismiss();
-                        PrefsStore.skipUpdateVersion(this, id, st.skipVersionKey);
-                        Toast.makeText(this, I18n.t(S.setsec_comp_skip_toast), Toast.LENGTH_SHORT).show();
-                        UpdateHubStore.refreshSnapshotAsync(this);
-                    });
+                cb.nav(I18n.t(S.setsec_comp_action_open_usb), I18n.t(S.setsec_comp_action_open_usb_sub),
+                    this::openUsbBridgeCompanion);
+                cb.nav(I18n.t(S.setsec_comp_action_usb_settings), I18n.t(S.setsec_comp_action_usb_settings_sub),
+                    () -> startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_USB)));
             }
         }
+        if (!isSelf && st != null && (st.state == ComponentHubLogic.InstallState.SIGNATURE_MISMATCH
+                || st.state == ComponentHubLogic.InstallState.DISABLED)) {
+            cb.nav(I18n.t(S.setsec_comp_action_app_info), I18n.t(S.setsec_comp_action_app_info_sub),
+                () -> openPackageAppInfo(displayPkg));
+        }
+        cb.nav(I18n.t(S.setsec_comp_action_releases), I18n.t(S.setsec_comp_action_releases_sub),
+            () -> openExternalUrl(releaseUrl));
+        cb.nav(I18n.t(S.setsec_comp_action_copy_link), I18n.t(S.setsec_comp_action_copy_link_sub),
+            () -> copyToClipboard(title, copyUrl));
+        addSkipUpdateRow(cb, id, st);
 
-        body.addView(actionsCard, UiKit.lpMatchWrap(this, 4, 0));
+        boolean canInstallDirect = st != null && st.hasDirectDownload()
+            && (isSelf
+                ? st.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE
+                : (st.state != ComponentHubLogic.InstallState.REQUIRES_HOST_UPDATE
+                    && (!st.installed || st.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE
+                        || st.state == ComponentHubLogic.InstallState.INCOMPATIBLE_PROTOCOL)));
 
-        ScrollView sv = UiKit.cappedScrollView(this, 0.72f);
-        sv.addView(body, new ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        UiKit.StyledDialog sd = UiKit.styledDialog(this, p, title, sv);
-        dlgRef[0] = sd;
-        sd.addSecondaryAction(p, I18n.t(S.common_close), sd::dismiss);
+        sd.addCloseAction(p);
         if (canInstallDirect) {
-            String btnLabel = st.installed ? I18n.t(S.common_update) : I18n.t(S.setsec_comp_action_dl_install);
-            sd.addPrimaryAction(p, btnLabel, () -> {
-                sd.dismiss();
-                startVerifiedApkInstall(st, pkgName, title);
-            });
+            int btnRes = (!isSelf && st.installed) ? S.common_update : S.setsec_comp_action_dl_install;
+            sd.addPrimaryActionDismiss(p, I18n.t(btnRes), () -> startVerifiedApkInstall(st, expectedPkg, title));
         }
         sd.show();
     }
@@ -1123,102 +847,10 @@ public final class ComponentsActivity extends OronixActivity {
         }
     }
 
-    private void showSelfAppDialog(ComponentHubLogic.ComponentStatus st) {
-        String title = I18n.t(S.setsec_comp_oronix_title);
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-
-        String curVer = (st != null && !st.installedVersion.isEmpty()) ? st.installedVersion : appVersionName();
-        int curCode = (st != null && st.installedCode > 0) ? st.installedCode : 0;
-        StringBuilder info = new StringBuilder();
-        info.append(I18n.t(S.setsec_comp_dlg_pkg, getPackageName()));
-        info.append('\n').append(I18n.t(S.setsec_comp_dlg_inst,
-            curCode > 0 ? ("v" + curVer + " (" + curCode + ")") : ("v" + curVer)));
-        if (st != null && !st.availableVersion.isEmpty()) {
-            String avail = formatVerTag(st.availableVersion, UpdateManifestLogic.ID_ORONIX)
-                + (st.availableCode > 0 ? (" (" + st.availableCode + ")") : "")
-                + (!st.releaseDate.isEmpty() ? (" \u00b7 " + st.releaseDate) : "");
-            info.append('\n').append(I18n.t(S.setsec_comp_dlg_avail, avail));
-        }
-        if (st != null && st.hasDirectDownload()) {
-            String shaShort = st.sha256.length() > 12 ? (st.sha256.substring(0, 12) + "\u2026") : st.sha256;
-            info.append('\n').append(I18n.t(S.setsec_comp_dlg_size_sha,
-                InstanceStore.formatBytes(st.sizeBytes), shaShort));
-        }
-
-        TextView infoTv = UiKit.text(this, info.toString(), 13f, p.textSecondary, UiKit.SANS);
-        infoTv.setLineSpacing(dp(3), 1f);
-        infoTv.setPadding(dp(2), 0, dp(2), dp(8));
-        body.addView(infoTv);
-
-        if (st != null && !st.releaseSummary.isEmpty()) {
-            body.addView(UiKit.bannerBox(this, st.releaseSummary, p.surfaceMuted, p.textPrimary),
-                UiKit.lpMatchWrap(this, 0, 8));
-        }
-
-        String releaseUrl = (st != null && !st.releaseUrl.isEmpty()) ? st.releaseUrl : FALLBACK_RELEASES_ORONIX;
-        String copyUrl = (st != null && st.hasDirectDownload()) ? st.downloadUrl : releaseUrl;
-        boolean canUpdateDirect = st != null
-            && st.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE
-            && st.hasDirectDownload();
-
-        UiKit.StyledDialog[] dlgRef = new UiKit.StyledDialog[1];
-        LinearLayout actionsCard = UiKit.groupedCard(this, p);
-        actionsCard.setBackground(UiKit.roundRectStroke(this, p.bg, p.stroke, 1f, 14f));
-        FormBuilder.CardBuilder cb = new FormBuilder.CardBuilder(this, p, actionsCard);
-
-        cb.nav(I18n.t(S.setsec_comp_action_releases), I18n.t(S.setsec_comp_action_releases_sub), () -> {
-            if (dlgRef[0] != null) dlgRef[0].dismiss();
-            openExternalUrl(releaseUrl);
-        });
-        cb.nav(I18n.t(S.setsec_comp_action_copy_link), I18n.t(S.setsec_comp_action_copy_link_sub), () -> {
-            copyToClipboard(title, copyUrl);
-            if (dlgRef[0] != null) dlgRef[0].dismiss();
-        });
-        if (st != null && st.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE && !st.skipVersionKey.isEmpty()) {
-            if (st.skipped) {
-                cb.action(I18n.t(S.setsec_comp_action_restore_skip),
-                    I18n.t(S.setsec_comp_action_restore_skip_sub), false, () -> {
-                        if (dlgRef[0] != null) dlgRef[0].dismiss();
-                        PrefsStore.unskipUpdateVersion(this, UpdateManifestLogic.ID_ORONIX);
-                        Toast.makeText(this, I18n.t(S.setsec_comp_unskip_toast), Toast.LENGTH_SHORT).show();
-                        UpdateHubStore.refreshSnapshotAsync(this);
-                    });
-            } else {
-                cb.action(I18n.t(S.setsec_comp_action_skip_ver),
-                    I18n.t(S.setsec_comp_action_skip_ver_sub), false, () -> {
-                        if (dlgRef[0] != null) dlgRef[0].dismiss();
-                        PrefsStore.skipUpdateVersion(this, UpdateManifestLogic.ID_ORONIX, st.skipVersionKey);
-                        Toast.makeText(this, I18n.t(S.setsec_comp_skip_toast), Toast.LENGTH_SHORT).show();
-                        UpdateHubStore.refreshSnapshotAsync(this);
-                    });
-            }
-        }
-        body.addView(actionsCard, UiKit.lpMatchWrap(this, 4, 0));
-
-        ScrollView sv = UiKit.cappedScrollView(this, 0.72f);
-        sv.addView(body, new ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        UiKit.StyledDialog sd = UiKit.styledDialog(this, p, title, sv);
-        dlgRef[0] = sd;
-        sd.addSecondaryAction(p, I18n.t(S.common_close), sd::dismiss);
-        if (canUpdateDirect) {
-            sd.addPrimaryAction(p, I18n.t(S.setsec_comp_action_dl_install), () -> {
-                sd.dismiss();
-                startVerifiedApkInstall(st, UpdateManifestLogic.HOST_PACKAGE, title);
-            });
-        }
-        sd.show();
-    }
-
     private void showAquicastDialog(ComponentHubLogic.ComponentStatus st) {
         String title = I18n.t(S.setsec_cast_web_title);
         CastWebLogic.InstalledWebMeta meta = castWebMeta;
         boolean installed = (st != null && st.installed) || meta != null;
-
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
 
         StringBuilder info = new StringBuilder();
         if (installed) {
@@ -1228,15 +860,9 @@ public final class ComponentsActivity extends OronixActivity {
                 : formatVerTag(curVer, UpdateManifestLogic.ID_AQUICAST);
             info.append(I18n.t(S.setsec_comp_dlg_inst, verDisp));
             if (meta != null) {
-                if (!meta.sha256.isEmpty()) {
-                    String shaShort = meta.sha256.length() > 12
-                        ? (meta.sha256.substring(0, 12) + "\u2026") : meta.sha256;
-                    info.append('\n').append(I18n.t(S.setsec_cast_web_installed_sub,
-                        InstanceStore.formatBytes(meta.size), shaShort));
-                } else {
-                    info.append('\n').append(I18n.t(S.setsec_cast_web_local_sub,
-                        InstanceStore.formatBytes(meta.size)));
-                }
+                info.append('\n').append(!meta.sha256.isEmpty()
+                    ? I18n.t(S.setsec_cast_web_installed_sub, InstanceStore.formatBytes(meta.size), shortSha(meta.sha256))
+                    : I18n.t(S.setsec_cast_web_local_sub, InstanceStore.formatBytes(meta.size)));
             }
         } else {
             info.append(I18n.t(S.setsec_cast_web_missing_sub));
@@ -1247,59 +873,21 @@ public final class ComponentsActivity extends OronixActivity {
             info.append('\n').append(I18n.t(S.setsec_comp_dlg_avail, avail));
         }
 
-        TextView infoTv = UiKit.text(this, info.toString(), 13f, p.textSecondary, UiKit.SANS);
-        infoTv.setLineSpacing(dp(3), 1f);
-        infoTv.setPadding(dp(2), 0, dp(2), dp(10));
-        body.addView(infoTv);
-
-        UiKit.StyledDialog[] dlgRef = new UiKit.StyledDialog[1];
-        LinearLayout actionsCard = UiKit.groupedCard(this, p);
-        actionsCard.setBackground(UiKit.roundRectStroke(this, p.bg, p.stroke, 1f, 14f));
-        FormBuilder.CardBuilder cb = new FormBuilder.CardBuilder(this, p, actionsCard);
-
-        cb.nav(I18n.t(S.setsec_comp_action_cast_settings), I18n.t(S.setsec_comp_action_cast_settings_sub), () -> {
-            if (dlgRef[0] != null) dlgRef[0].dismiss();
-            startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_AQUICAST));
-        });
-
-        if (st != null && st.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE && !st.skipVersionKey.isEmpty()) {
-            if (st.skipped) {
-                cb.action(I18n.t(S.setsec_comp_action_restore_skip),
-                    I18n.t(S.setsec_comp_action_restore_skip_sub), false, () -> {
-                        if (dlgRef[0] != null) dlgRef[0].dismiss();
-                        PrefsStore.unskipUpdateVersion(this, UpdateManifestLogic.ID_AQUICAST);
-                        Toast.makeText(this, I18n.t(S.setsec_comp_unskip_toast), Toast.LENGTH_SHORT).show();
-                        UpdateHubStore.refreshSnapshotAsync(this);
-                    });
-            } else {
-                cb.action(I18n.t(S.setsec_comp_action_skip_ver),
-                    I18n.t(S.setsec_comp_action_skip_ver_sub), false, () -> {
-                        if (dlgRef[0] != null) dlgRef[0].dismiss();
-                        PrefsStore.skipUpdateVersion(this, UpdateManifestLogic.ID_AQUICAST, st.skipVersionKey);
-                        Toast.makeText(this, I18n.t(S.setsec_comp_skip_toast), Toast.LENGTH_SHORT).show();
-                        UpdateHubStore.refreshSnapshotAsync(this);
-                    });
-            }
-        }
-
+        UiKit.StyledDialog sd = UiKit.detailDialog(this, p, title, 0.72f)
+            .addInfoText(p, info.toString());
+        FormBuilder.CardBuilder cb = sd.addActionCard(p, 2);
+        cb.nav(I18n.t(S.setsec_comp_action_cast_settings), I18n.t(S.setsec_comp_action_cast_settings_sub),
+            () -> startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_AQUICAST)));
+        addSkipUpdateRow(cb, UpdateManifestLogic.ID_AQUICAST, st);
         if (installed) {
-            cb.action(I18n.t(S.setsec_comp_action_remove_web),
-                I18n.t(S.setsec_comp_action_remove_web_sub), true, () -> {
-                    if (dlgRef[0] != null) dlgRef[0].dismiss();
-                    removeCastWebClient();
-                });
+            cb.action(I18n.t(S.setsec_comp_action_remove_web), I18n.t(S.setsec_comp_action_remove_web_sub),
+                true, this::removeCastWebClient);
         }
-        body.addView(actionsCard, UiKit.lpMatchWrap(this, 0, 0));
 
-        UiKit.StyledDialog sd = UiKit.styledDialog(this, p, title, body);
-        dlgRef[0] = sd;
-        sd.addSecondaryAction(p, I18n.t(S.common_close), sd::dismiss);
-        sd.addPrimaryAction(p,
+        sd.addCloseAction(p);
+        sd.addPrimaryActionDismiss(p,
             I18n.t(installed ? S.common_update : S.setsec_cast_web_btn_download),
-            () -> {
-                sd.dismiss();
-                downloadCastWebClient();
-            });
+            this::downloadCastWebClient);
         sd.show();
     }
 
@@ -1317,71 +905,26 @@ public final class ComponentsActivity extends OronixActivity {
             if (outdatedIds.contains(e.id)) outdatedEntries.add(e);
         }
 
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
+        String info = baseRowSubtitle(snap, st)
+            + (st != null && !st.releaseDate.isEmpty() ? (" \u00b7 " + st.releaseDate) : "");
 
-        StringBuilder info = new StringBuilder();
-        info.append(baseRowSubtitle(snap, st));
-        if (st != null && !st.releaseDate.isEmpty()) {
-            info.append(" \u00b7 ").append(st.releaseDate);
-        }
-        TextView infoTv = UiKit.text(this, info.toString(), 13f, p.textSecondary, UiKit.SANS);
-        infoTv.setLineSpacing(dp(3), 1f);
-        infoTv.setPadding(dp(2), 0, dp(2), dp(8));
-        body.addView(infoTv);
+        UiKit.StyledDialog sd = UiKit.detailDialog(this, p, I18n.t(S.setsec_comp_base_title), 0.72f)
+            .addInfoText(p, info)
+            .addBanner(st != null ? st.releaseSummary : null, p.surfaceMuted, p.textPrimary)
+            .addBanner(I18n.t(S.setsec_comp_base_dlg_note), p.accentSoft, p.accentText);
 
-        if (st != null && !st.releaseSummary.isEmpty()) {
-            body.addView(UiKit.bannerBox(this, st.releaseSummary, p.surfaceMuted, p.textPrimary),
-                UiKit.lpMatchWrap(this, 0, 8));
-        }
+        FormBuilder.CardBuilder cb = sd.addActionCard(p, 2);
+        cb.nav(I18n.t(S.setsec_comp_base_choose_btn), I18n.t(S.setsec_comp_base_choose_sub),
+            () -> showChooseBaseInstancesDialog(entries, outdatedIds, targetRev));
+        addSkipUpdateRow(cb, UpdateManifestLogic.ID_MANAGED_BASE, st);
 
-        body.addView(UiKit.bannerBox(this, I18n.t(S.setsec_comp_base_dlg_note), p.accentSoft, p.accentText),
-            UiKit.lpMatchWrap(this, 0, 8));
-
-        UiKit.StyledDialog[] dlgRef = new UiKit.StyledDialog[1];
-        LinearLayout actionsCard = UiKit.groupedCard(this, p);
-        actionsCard.setBackground(UiKit.roundRectStroke(this, p.bg, p.stroke, 1f, 14f));
-        FormBuilder.CardBuilder cb = new FormBuilder.CardBuilder(this, p, actionsCard);
-
-        cb.nav(I18n.t(S.setsec_comp_base_choose_btn), I18n.t(S.setsec_comp_base_choose_sub), () -> {
-            if (dlgRef[0] != null) dlgRef[0].dismiss();
-            showChooseBaseInstancesDialog(entries, outdatedIds, targetRev);
-        });
-
-        if (st != null && st.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE && !st.skipVersionKey.isEmpty()) {
-            if (st.skipped) {
-                cb.action(I18n.t(S.setsec_comp_action_restore_skip),
-                    I18n.t(S.setsec_comp_action_restore_skip_sub), false, () -> {
-                        if (dlgRef[0] != null) dlgRef[0].dismiss();
-                        PrefsStore.unskipUpdateVersion(this, UpdateManifestLogic.ID_MANAGED_BASE);
-                        Toast.makeText(this, I18n.t(S.setsec_comp_unskip_toast), Toast.LENGTH_SHORT).show();
-                        UpdateHubStore.refreshSnapshotAsync(this);
-                    });
-            } else {
-                cb.action(I18n.t(S.setsec_comp_action_skip_ver),
-                    I18n.t(S.setsec_comp_action_skip_ver_sub), false, () -> {
-                        if (dlgRef[0] != null) dlgRef[0].dismiss();
-                        PrefsStore.skipUpdateVersion(this, UpdateManifestLogic.ID_MANAGED_BASE, st.skipVersionKey);
-                        Toast.makeText(this, I18n.t(S.setsec_comp_skip_toast), Toast.LENGTH_SHORT).show();
-                        UpdateHubStore.refreshSnapshotAsync(this);
-                    });
-            }
-        }
-        body.addView(actionsCard, UiKit.lpMatchWrap(this, 2, 0));
-
-        UiKit.StyledDialog sd = UiKit.styledDialog(this, p, I18n.t(S.setsec_comp_base_title), body);
-        dlgRef[0] = sd;
-        sd.addSecondaryAction(p, I18n.t(S.common_close), sd::dismiss);
+        sd.addCloseAction(p);
         if (!outdatedEntries.isEmpty()) {
-            sd.addPrimaryAction(p, I18n.t(S.setsec_comp_base_upd_outdated_btn, outdatedEntries.size()), () -> {
-                sd.dismiss();
-                runBaseUpdateBatch(resolveInstances(outdatedEntries), targetRev);
-            });
+            sd.addPrimaryActionDismiss(p, I18n.t(S.setsec_comp_base_upd_outdated_btn, outdatedEntries.size()),
+                () -> runBaseUpdateBatch(resolveInstances(outdatedEntries), targetRev));
         } else if (entries.size() == 1) {
-            sd.addPrimaryAction(p, I18n.t(S.common_update), () -> {
-                sd.dismiss();
-                runBaseUpdateBatch(resolveInstances(entries), targetRev);
-            });
+            sd.addPrimaryActionDismiss(p, I18n.t(S.common_update),
+                () -> runBaseUpdateBatch(resolveInstances(entries), targetRev));
         }
         sd.show();
     }
@@ -1504,7 +1047,7 @@ public final class ComponentsActivity extends OronixActivity {
                     ? S.setsec_cast_web_dl_ok : S.setsec_cast_web_up_to_date;
                 Toast.makeText(this, I18n.t(toastKey, ver), Toast.LENGTH_SHORT).show();
                 UpdateHubStore.refreshSnapshotAsync(this);
-                render();
+                renderPage();
             },
             null,
             err -> {
@@ -1527,7 +1070,7 @@ public final class ComponentsActivity extends OronixActivity {
                 castWebMeta = null;
                 Toast.makeText(this, I18n.t(S.setsec_cast_web_removed), Toast.LENGTH_SHORT).show();
                 UpdateHubStore.refreshSnapshotAsync(this);
-                render();
+                renderPage();
             },
             err -> UpdateHubStore.refreshSnapshotAsync(this));
     }
@@ -1563,7 +1106,7 @@ public final class ComponentsActivity extends OronixActivity {
             () -> {
                 Toast.makeText(this, I18n.t(S.setsec_comp_base_upd_done, total), Toast.LENGTH_SHORT).show();
                 UpdateHubStore.refreshSnapshotAsync(this);
-                render();
+                renderPage();
             },
             null, null);
     }

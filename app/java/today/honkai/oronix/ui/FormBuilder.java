@@ -36,14 +36,14 @@ public final class FormBuilder {
         return new FormBuilder(ctx, p, container);
     }
 
-    FormBuilder header(String title) {
+    public FormBuilder header(String title) {
         if (title != null && !title.isEmpty()) {
             container.addView(UiKit.sectionHeader(ctx, p, title));
         }
         return this;
     }
 
-    FormBuilder header(String title, int topMarginDp) {
+    public FormBuilder header(String title, int topMarginDp) {
         if (title != null && !title.isEmpty()) {
             TextView hdr = UiKit.sectionHeader(ctx, p, title);
             ViewGroup.LayoutParams lp = hdr.getLayoutParams();
@@ -65,7 +65,7 @@ public final class FormBuilder {
         return card(0, block);
     }
 
-    FormBuilder card(Consumer<CardBuilder> block) {
+    public FormBuilder card(Consumer<CardBuilder> block) {
         return card(6, block);
     }
 
@@ -80,7 +80,7 @@ public final class FormBuilder {
         return surfaceCard(6, block);
     }
 
-    FormBuilder surfaceCard(int topMarginDp, Consumer<LinearLayout> block) {
+    public FormBuilder surfaceCard(int topMarginDp, Consumer<LinearLayout> block) {
         LinearLayout card = UiKit.surfaceCard(ctx, p);
         if (block != null) block.accept(card);
         container.addView(card, UiKit.lpMatchWrap(ctx, topMarginDp, 0));
@@ -165,7 +165,7 @@ public final class FormBuilder {
         return this;
     }
 
-    FormBuilder banner(String text, int bg, int fg) {
+    public FormBuilder banner(String text, int bg, int fg) {
         return banner(text, bg, fg, 6, 4);
     }
 
@@ -185,8 +185,8 @@ public final class FormBuilder {
         return emptyState(iconRes, title, subtitle, null, 0, null);
     }
 
-    FormBuilder emptyState(int iconRes, String title, String subtitle,
-                           String actionLabel, int actionIconRes, Runnable onAction) {
+    public FormBuilder emptyState(int iconRes, String title, String subtitle,
+                                  String actionLabel, int actionIconRes, Runnable onAction) {
         container.addView(
             UiKit.emptyStateCard(ctx, p, iconRes, title, subtitle, actionLabel, actionIconRes, onAction),
             UiKit.lpMatchWrap(ctx, 0, 0));
@@ -197,7 +197,7 @@ public final class FormBuilder {
         return addView(view, topMarginDp, 0);
     }
 
-    FormBuilder addView(View view, int topMarginDp, int bottomMarginDp) {
+    public FormBuilder addView(View view, int topMarginDp, int bottomMarginDp) {
         if (view != null) container.addView(view, UiKit.lpMatchWrap(ctx, topMarginDp, bottomMarginDp));
         return this;
     }
@@ -277,18 +277,32 @@ public final class FormBuilder {
         private final Context ctx;
         private final UiKit.Palette p;
         private final LinearLayout card;
+        private final Runnable beforeClick;
         private int rowCount;
         private UiKit.SettingsRowViews lastRow;
 
         public CardBuilder(Context ctx, UiKit.Palette p, LinearLayout card) {
+            this(ctx, p, card, null);
+        }
+
+        public CardBuilder(Context ctx, UiKit.Palette p, LinearLayout card, Runnable beforeClick) {
             this.ctx = ctx;
             this.p = p;
             this.card = card;
+            this.beforeClick = beforeClick;
         }
 
         private void beforeRow() {
             if (rowCount > 0) card.addView(UiKit.hairline(ctx, p, 18));
             rowCount++;
+        }
+
+        private View.OnClickListener wrapClick(Runnable onClick) {
+            if (onClick == null) return null;
+            return v -> {
+                if (beforeClick != null) beforeClick.run();
+                onClick.run();
+            };
         }
 
         public CardBuilder toggle(String title, String subtitle, boolean checked, Consumer<Boolean> onChanged) {
@@ -312,8 +326,7 @@ public final class FormBuilder {
             View trailing = (valueOrNull != null && !valueOrNull.isEmpty())
                 ? UiKit.valueChevron(ctx, p, valueOrNull)
                 : UiKit.chevron(ctx, p);
-            lastRow = UiKit.settingsRowViews(ctx, p, title, subtitle, trailing,
-                onClick != null ? v -> onClick.run() : null);
+            lastRow = UiKit.settingsRowViews(ctx, p, title, subtitle, trailing, wrapClick(onClick));
             card.addView(lastRow.row);
             return this;
         }
@@ -333,10 +346,9 @@ public final class FormBuilder {
             return action(title, subtitle, danger, null, onClick);
         }
 
-        CardBuilder action(String title, String subtitle, boolean danger, View trailing, Runnable onClick) {
+        public CardBuilder action(String title, String subtitle, boolean danger, View trailing, Runnable onClick) {
             beforeRow();
-            lastRow = UiKit.settingsRowViews(ctx, p, title, subtitle, trailing,
-                onClick != null ? v -> onClick.run() : null);
+            lastRow = UiKit.settingsRowViews(ctx, p, title, subtitle, trailing, wrapClick(onClick));
             if (danger) lastRow.setTitleColor(p.danger);
             card.addView(lastRow.row);
             return this;
@@ -358,21 +370,23 @@ public final class FormBuilder {
             return this;
         }
 
-        CardBuilder option(String title, String subtitle, boolean selected, Runnable onClick) {
+        public CardBuilder option(String title, String subtitle, boolean selected, Runnable onClick) {
             return option(title, subtitle, selected, null, onClick);
         }
 
-        CardBuilder option(String title, String subtitle, boolean selected, View extraTrailing, Runnable onClick) {
+        public CardBuilder option(String title, String subtitle, boolean selected, View extraTrailing, Runnable onClick) {
             beforeRow();
-            lastRow = UiKit.optionRowViews(ctx, p, title, subtitle, selected, extraTrailing, onClick);
+            Runnable wrapped = (beforeClick != null && onClick != null)
+                ? () -> { beforeClick.run(); onClick.run(); }
+                : onClick;
+            lastRow = UiKit.optionRowViews(ctx, p, title, subtitle, selected, extraTrailing, wrapped);
             card.addView(lastRow.row);
             return this;
         }
 
         public CardBuilder row(String title, String subtitle, View trailing, Runnable onClick) {
             beforeRow();
-            lastRow = UiKit.settingsRowViews(ctx, p, title, subtitle, trailing,
-                onClick != null ? v -> onClick.run() : null);
+            lastRow = UiKit.settingsRowViews(ctx, p, title, subtitle, trailing, wrapClick(onClick));
             card.addView(lastRow.row);
             return this;
         }

@@ -10,7 +10,6 @@ import android.view.View;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
-import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -31,8 +30,6 @@ import today.honkai.oronix.template.TemplateStore;
 
 /** Dedicated page for choosing primary mirrors, managing extra binary caches, and configuring HTTP headers. */
 public final class MirrorsActivity extends OronixActivity {
-    private int pendingScrollY = -1;
-
     @Override
     protected boolean tracksWaylandForeground() {
         return false;
@@ -47,19 +44,16 @@ public final class MirrorsActivity extends OronixActivity {
         add.setOnClickListener(v -> showMirrorDialog(null));
         page.rightActions.addView(add);
 
-        render();
+        renderPage();
     }
 
     @Override
     protected void onOronixResume() {
-        render();
+        renderPage();
     }
 
-    private void render() {
-        if (!isAlive() || page == null) return;
-        final int savedScrollY = pendingScrollY >= 0 ? pendingScrollY : page.scroll.getScrollY();
-        pendingScrollY = savedScrollY;
-        page.col.removeAllViews();
+    @Override
+    protected void onRenderPage(FormBuilder form) {
         MirrorLogic.MirrorSpec active = PrefsStore.activeMirror(this);
         List<MirrorLogic.MirrorSpec> custom = PrefsStore.getCustomMirrors(this);
         List<MirrorLogic.ExtraCacheSpec> extras = PrefsStore.getExtraCaches(this);
@@ -77,8 +71,7 @@ public final class MirrorsActivity extends OronixActivity {
             NixStoreRepo.allSources(this).size(),
             TemplateStore.listSources(this).size());
 
-        FormBuilder.into(this, p, page.col)
-            .section(I18n.t(S.mirror_sec_builtin), card -> {
+        form.section(I18n.t(S.mirror_sec_builtin), card -> {
                 for (MirrorLogic.MirrorSpec m : MirrorLogic.BUILTIN) {
                     addMirrorRow(card, m, active.id);
                 }
@@ -117,18 +110,6 @@ public final class MirrorsActivity extends OronixActivity {
                 .nav(I18n.t(S.source_title), sourcesSub,
                     () -> startActivity(new Intent(this, SourcesActivity.class))))
             .footer(I18n.t(S.mirror_footer_note, PrefsStore.defaultUserAgent()));
-
-        if (savedScrollY > 0) {
-            page.scroll.post(() -> {
-                int targetY = pendingScrollY;
-                pendingScrollY = -1;
-                if (targetY > 0 && isAlive() && page != null) {
-                    page.scroll.scrollTo(0, targetY);
-                }
-            });
-        } else {
-            pendingScrollY = -1;
-        }
     }
 
     private void addMirrorRow(FormBuilder.CardBuilder card, MirrorLogic.MirrorSpec m, String activeId) {
@@ -147,7 +128,7 @@ public final class MirrorsActivity extends OronixActivity {
 
     private void selectMirror(MirrorLogic.MirrorSpec m) {
         PrefsStore.setMirror(this, m.id);
-        render();
+        renderPage();
         String label = MirrorLogic.displayName(m);
         if (PrefsStore.isSyncMirrorsEnabled(this)) {
             syncAllAsync();
@@ -179,7 +160,7 @@ public final class MirrorsActivity extends OronixActivity {
                 } else if (instChanged) {
                     syncAllAsync();
                 }
-                render();
+                renderPage();
             }
             return true;
         });
@@ -187,28 +168,21 @@ public final class MirrorsActivity extends OronixActivity {
     }
 
     private void showMirrorDialog(MirrorLogic.MirrorSpec editing) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-
         UiKit.InputField nameField = UiKit.inputField(this, p, I18n.t(S.mirror_field_name),
             I18n.t(S.mirror_field_name_hint), editing != null ? editing.name : "", false);
-        box.addView(nameField.root, UiKit.lpMatchWrap(this, 0, 0));
-
         UiKit.InputField baseField = UiKit.inputField(this, p, I18n.t(S.mirror_field_base),
             "https://mirrors.example.com", editing != null ? editing.baseUrl : "", false);
         baseField.edit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        box.addView(baseField.root, UiKit.lpMatchWrap(this, 10, 0));
-
         UiKit.InputField nixField = UiKit.inputField(this, p, I18n.t(S.mirror_field_nix),
             "https://.../nix-channels/store", editing != null ? editing.nix : "", false);
         nixField.edit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        box.addView(nixField.root, UiKit.lpMatchWrap(this, 10, 0));
 
-        ScrollView sv = UiKit.cappedScrollView(this, 0.65f);
-        sv.addView(box);
-        UiKit.StyledDialog sd = UiKit.styledDialog(this, p,
-            I18n.t(editing != null ? S.mirror_edit_title : S.mirror_add_custom), sv);
-        sd.addSecondaryAction(p, I18n.t(S.common_cancel), sd::dismiss);
+        UiKit.StyledDialog sd = UiKit.detailDialog(this, p,
+            I18n.t(editing != null ? S.mirror_edit_title : S.mirror_add_custom), 0.65f)
+            .addBodyView(nameField.root, 0, 0)
+            .addBodyView(baseField.root, 10, 0)
+            .addBodyView(nixField.root, 10, 0);
+        sd.addCancelAction(p);
         sd.addPrimaryAction(p, I18n.t(S.common_save), () -> {
             String name = nameField.getTrimmed();
             if (name.isEmpty()) {
@@ -247,7 +221,7 @@ public final class MirrorsActivity extends OronixActivity {
                 if (PrefsStore.isSyncMirrorsEnabled(this)) syncAllAsync();
             }
             sd.dismiss();
-            render();
+            renderPage();
         });
         sd.show();
     }
@@ -296,7 +270,7 @@ public final class MirrorsActivity extends OronixActivity {
                 PrefsStore.saveExtraCaches(this, list);
                 StorePrefs.clearSourceCacheRefs(this, c.id);
                 syncCachesWithNotice(this, I18n.t(S.mirror_extra_deleted));
-                render();
+                renderPage();
             }
             return true;
         });
@@ -304,44 +278,32 @@ public final class MirrorsActivity extends OronixActivity {
     }
 
     private void showExtraCacheDialog(MirrorLogic.ExtraCacheSpec editing) {
-        showExtraCacheDialog(this, p, editing, null, spec -> render());
+        showExtraCacheDialog(this, p, editing, null, spec -> renderPage());
     }
 
     public static void showExtraCacheDialog(Activity act, UiKit.Palette p, MirrorLogic.ExtraCacheSpec editing,
                                      String extraNote, Consumer<MirrorLogic.ExtraCacheSpec> onSaved) {
-        LinearLayout box = new LinearLayout(act);
-        box.setOrientation(LinearLayout.VERTICAL);
-        if (extraNote != null && !extraNote.isEmpty()) {
-            TextView nv = UiKit.text(act, extraNote, 12.5f, p.textSecondary, UiKit.SANS);
-            nv.setPadding(UiKit.dp(act, 2), 0, UiKit.dp(act, 2), UiKit.dp(act, 10));
-            box.addView(nv);
-        }
-
         UiKit.InputField nameField = UiKit.inputField(act, p, I18n.t(S.mirror_extra_field_name),
             I18n.t(S.mirror_extra_field_name_hint), editing != null ? editing.name : "", false);
-        box.addView(nameField.root, UiKit.lpMatchWrap(act, 0, 0));
-
         UiKit.InputField urlField = UiKit.inputField(act, p, I18n.t(S.mirror_extra_field_url),
             "https://xxx.cachix.org", editing != null ? editing.url : "", false);
         urlField.edit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        box.addView(urlField.root, UiKit.lpMatchWrap(act, 10, 0));
-
         UiKit.InputField keyField = UiKit.inputField(act, p, I18n.t(S.mirror_extra_field_key),
             "name-1:base64...", editing != null ? editing.publicKey : "", false);
         keyField.setMonospace();
-        box.addView(keyField.root, UiKit.lpMatchWrap(act, 10, 0));
-
         UiKit.InputField prioField = UiKit.inputField(act, p, I18n.t(S.mirror_extra_field_prio),
             I18n.t(S.mirror_extra_field_prio_hint),
             editing != null && editing.priority > 0 ? String.valueOf(editing.priority) : "", false);
         prioField.edit.setInputType(InputType.TYPE_CLASS_NUMBER);
-        box.addView(prioField.root, UiKit.lpMatchWrap(act, 10, 0));
 
-        ScrollView sv = UiKit.cappedScrollView(act, 0.65f);
-        sv.addView(box);
-        UiKit.StyledDialog sd = UiKit.styledDialog(act, p,
-            I18n.t(editing != null ? S.mirror_extra_edit_title : S.mirror_add_extra_cache), sv);
-        sd.addSecondaryAction(p, I18n.t(S.common_cancel), sd::dismiss);
+        UiKit.StyledDialog sd = UiKit.detailDialog(act, p,
+            I18n.t(editing != null ? S.mirror_extra_edit_title : S.mirror_add_extra_cache), 0.65f)
+            .addInfoText(p, extraNote)
+            .addBodyView(nameField.root, 0, 0)
+            .addBodyView(urlField.root, 10, 0)
+            .addBodyView(keyField.root, 10, 0)
+            .addBodyView(prioField.root, 10, 0);
+        sd.addCancelAction(p);
         sd.addPrimaryAction(p, I18n.t(S.common_save), () -> {
             String url = MirrorLogic.normalizeUrl(urlField.getText());
             if (url.isEmpty()) {
@@ -388,31 +350,27 @@ public final class MirrorsActivity extends OronixActivity {
     }
 
     private void showUserAgentDialog() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-
         UiKit.InputField uaField = UiKit.inputField(this, p, null,
             I18n.t(S.mirror_ua_hint, PrefsStore.defaultUserAgent()), PrefsStore.getCustomUserAgent(this), true);
         uaField.edit.setMinLines(2);
         uaField.edit.setMaxLines(4);
-        box.addView(uaField.root, UiKit.lpMatchWrap(this, 0, 0));
-
         TextView def = UiKit.text(this, I18n.t(S.mirror_ua_current_default, PrefsStore.defaultUserAgent()),
             11.5f, p.textTertiary, UiKit.SANS);
         def.setPadding(dp(2), dp(8), dp(2), 0);
-        box.addView(def);
 
-        UiKit.StyledDialog sd = UiKit.styledDialog(this, p, I18n.t(S.mirror_ua_dialog_title), box);
-        sd.addSecondaryAction(p, I18n.t(S.common_cancel), sd::dismiss);
+        UiKit.StyledDialog sd = UiKit.detailDialog(this, p, I18n.t(S.mirror_ua_dialog_title), 0f)
+            .addBodyView(uaField.root, 0, 0)
+            .addBodyView(def, 0, 0);
+        sd.addCancelAction(p);
         sd.addSecondaryAction(p, I18n.t(S.common_reset_default), () -> {
             PrefsStore.setCustomUserAgent(this, "");
             sd.dismiss();
-            render();
+            renderPage();
         });
         sd.addPrimaryAction(p, I18n.t(S.common_save), () -> {
             PrefsStore.setCustomUserAgent(this, uaField.getText());
             sd.dismiss();
-            render();
+            renderPage();
         });
         sd.show();
     }

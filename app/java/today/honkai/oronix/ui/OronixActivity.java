@@ -6,6 +6,7 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
+import android.widget.ScrollView;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.HttpClient;
@@ -26,6 +27,7 @@ public abstract class OronixActivity extends Activity {
     private HttpClient.CancelToken activeCancel;
     private boolean waylandForegroundTracked;
     private boolean recreating;
+    private int pendingScrollY = -1;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -104,6 +106,60 @@ public abstract class OronixActivity extends Activity {
     protected final UiKit.SubPage initSubPage(String title, String subtitle, boolean allowWide) {
         page = UiKit.subPageScaffold(this, p, title, subtitle, allowWide);
         return page;
+    }
+
+    /** Returns the SubPage vertical ScrollView, or {@code null} before {@link #initSubPage}. */
+    protected final ScrollView subPageScroll() {
+        return page != null ? page.scroll : null;
+    }
+
+    /** Clears {@code page.col}, invokes {@link #onRenderPage(FormBuilder)}, and restores scroll position. */
+    protected final void renderPage() {
+        int saved = beginScrollPreservingRender();
+        if (saved == Integer.MIN_VALUE) return;
+        try {
+            onRenderPage(FormBuilder.into(this, p, page.col));
+        } finally {
+            endScrollPreservingRender(saved);
+        }
+    }
+
+    /** Override alongside {@link #renderPage()} to render a scroll-preserving {@link FormBuilder} SubPage. */
+    protected void onRenderPage(FormBuilder form) {}
+
+    /** Clears {@code page.col}, executes {@code body}, and restores the SubPage scroll offset. */
+    protected final void renderPreservingScroll(Runnable body) {
+        int saved = beginScrollPreservingRender();
+        if (saved == Integer.MIN_VALUE) return;
+        try {
+            if (body != null) body.run();
+        } finally {
+            endScrollPreservingRender(saved);
+        }
+    }
+
+    private int beginScrollPreservingRender() {
+        if (!isAlive() || page == null) return Integer.MIN_VALUE;
+        ScrollView sv = page.scroll;
+        int savedScrollY = pendingScrollY >= 0 ? pendingScrollY : (sv != null ? sv.getScrollY() : 0);
+        pendingScrollY = savedScrollY;
+        page.col.removeAllViews();
+        return savedScrollY;
+    }
+
+    private void endScrollPreservingRender(int savedScrollY) {
+        ScrollView sv = page != null ? page.scroll : null;
+        if (sv != null && savedScrollY > 0) {
+            sv.post(() -> {
+                int targetY = pendingScrollY;
+                pendingScrollY = -1;
+                if (targetY > 0 && isAlive() && page != null) {
+                    sv.scrollTo(0, targetY);
+                }
+            });
+        } else {
+            pendingScrollY = -1;
+        }
     }
 
     protected final void syncI18nVersion() {

@@ -37,6 +37,7 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.IntConsumer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.R;
@@ -51,6 +52,7 @@ public final class UiKit {
         public final int accent, accentSoft, accentText, accentPressed;
         public final int greenBgStart, greenBgEnd, greenSolid, greenPill, greenPillText, greenBtnBg, greenBtnText;
         public final int danger, dangerSoft;
+        public final int amberSoft, amberText, amberStroke;
         public final int navBg, navDivider, watermarkMuted;
 
         public Palette(boolean dark) {
@@ -78,6 +80,9 @@ public final class UiKit {
                 greenBtnText = 0xFF134E2E;
                 danger = 0xFFDC2626;
                 dangerSoft = 0xFFFEE2E2;
+                amberSoft = 0xFFFEF3C7;
+                amberText = 0xFFB45309;
+                amberStroke = 0xFFF59E0B;
                 navBg = 0xFFFFFFFF;
                 navDivider = 0xFFE6E8EC;
                 watermarkMuted = 0xFFE1E4EA;
@@ -104,6 +109,9 @@ public final class UiKit {
                 greenBtnText = 0xFFD1FAE5;
                 danger = 0xFFF87171;
                 dangerSoft = 0xFF3A1A1A;
+                amberSoft = 0xFF3B2A12;
+                amberText = 0xFFFBBF24;
+                amberStroke = 0xFFD97706;
                 navBg = 0xFF14171B;
                 navDivider = 0xFF22262E;
                 watermarkMuted = 0xFF252A34;
@@ -671,6 +679,15 @@ public final class UiKit {
         return card;
     }
 
+    /** Compact stroked inset card for dialog action groups and nested status containers. */
+    public static LinearLayout insetCard(Context ctx, Palette p) {
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(roundRectStroke(ctx, p.bg, p.stroke, 1f, 14f));
+        clipRounded(card, dp(ctx, 14));
+        return card;
+    }
+
     static SettingsRowViews optionRowViews(Context ctx, Palette p, String title, String subtitle,
                                            boolean selected, View extraTrailing, Runnable onClick) {
         View trailing = null;
@@ -712,11 +729,11 @@ public final class UiKit {
         return chk;
     }
 
-    static LinearLayout surfaceCard(Context ctx, Palette p) {
+    public static LinearLayout surfaceCard(Context ctx, Palette p) {
         return surfaceCard(ctx, p, 20f, 16, 16);
     }
 
-    static LinearLayout surfaceCard(Context ctx, Palette p, float radiusDp, int padHDp, int padVDp) {
+    public static LinearLayout surfaceCard(Context ctx, Palette p, float radiusDp, int padHDp, int padVDp) {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(roundRect(ctx, p.surface, radiusDp));
@@ -729,6 +746,93 @@ public final class UiKit {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         return row;
+    }
+
+    /** Horizontal primary (accent) + optional secondary (muted) tonal button row. */
+    public static LinearLayout actionButtons(Context ctx, Palette p, boolean compact,
+                                             String primaryLabel, int primaryIconRes, Runnable onPrimary,
+                                             String secondaryLabel, Runnable onSecondary) {
+        LinearLayout btns = buttonRow(ctx);
+        if (primaryLabel != null && !primaryLabel.isEmpty() && onPrimary != null) {
+            LinearLayout pri = compact
+                ? compactTonalButton(ctx, primaryLabel, primaryIconRes, p.accentSoft, p.accentText, p.accentPressed)
+                : tonalButton(ctx, primaryLabel, primaryIconRes, p.accentSoft, p.accentText, p.accentPressed);
+            pri.setOnClickListener(v -> onPrimary.run());
+            btns.addView(pri);
+        }
+        if (secondaryLabel != null && !secondaryLabel.isEmpty() && onSecondary != null) {
+            LinearLayout sec = compact
+                ? compactTonalButton(ctx, secondaryLabel, 0, p.surfaceMuted, p.textSecondary, p.surfacePressed)
+                : tonalButton(ctx, secondaryLabel, 0, p.surfaceMuted, p.textSecondary, p.surfacePressed);
+            sec.setOnClickListener(v -> onSecondary.run());
+            btns.addView(sec, lpWrap(ctx, btns.getChildCount() > 0 ? 8 : 0, 0, 0, 0));
+        }
+        return btns;
+    }
+
+    /**
+     * Reusable alert/guide/action surface card with optional accent stroke, leading icon,
+     * title + trailing status pill header, body text, and custom action row.
+     */
+    public static LinearLayout actionCard(Context ctx, Palette p, int borderColorOr0,
+                                          int iconRes, int iconTint,
+                                          String title, String pillText, int pillBg, int pillFg,
+                                          String message, View actionsView) {
+        LinearLayout card = surfaceCard(ctx, p, 20f, 16, 14);
+        if (borderColorOr0 != 0) {
+            card.setBackground(roundRectStroke(ctx, p.surface, borderColorOr0, 1.5f, 20f));
+        }
+        boolean hasTitle = title != null && !title.isEmpty();
+        boolean hasPill = pillText != null && !pillText.isEmpty();
+        boolean hasHeader = hasTitle || hasPill || iconRes != 0;
+        if (hasHeader) {
+            LinearLayout head = new LinearLayout(ctx);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            if (iconRes != 0) {
+                ImageView iv = new ImageView(ctx);
+                iv.setImageResource(iconRes);
+                if (iconTint != 0) iv.setImageTintList(ColorStateList.valueOf(iconTint));
+                LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(dp(ctx, 18), dp(ctx, 18));
+                icLp.setMarginEnd(dp(ctx, 8));
+                head.addView(iv, icLp);
+            }
+            TextView titleTv = text(ctx, hasTitle ? title : "", 15f, p.textPrimary, SANS_BOLD);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (hasPill) tlp.setMarginEnd(dp(ctx, 8));
+            head.addView(titleTv, tlp);
+            if (hasPill) {
+                head.addView(pill(ctx, pillText,
+                    pillBg != 0 ? pillBg : p.accentSoft,
+                    pillFg != 0 ? pillFg : p.accentText,
+                    0, 22, 11f, 999f));
+            }
+            card.addView(head, lpMatchWrap(ctx, 0, 0));
+        }
+        boolean hasMsg = message != null && !message.isEmpty();
+        if (hasMsg) {
+            TextView msgTv = text(ctx, message, 12.5f, p.textSecondary, SANS);
+            msgTv.setLineSpacing(dp(ctx, 2f), 1f);
+            msgTv.setPadding(0, hasHeader ? dp(ctx, 6) : 0, 0, actionsView != null ? dp(ctx, 12) : 0);
+            card.addView(msgTv, lpMatchWrap(ctx, 0, 0));
+        }
+        if (actionsView != null) {
+            card.addView(actionsView, lpMatchWrap(ctx, !hasMsg && hasHeader ? 10 : 0, 0));
+        }
+        return card;
+    }
+
+    /** Convenience {@link #actionCard} with a standard primary + optional secondary tonal button row. */
+    public static LinearLayout actionCard(Context ctx, Palette p, int borderColorOr0,
+                                          int iconRes, int iconTint,
+                                          String title, String pillText, int pillBg, int pillFg,
+                                          String message,
+                                          String primaryLabel, int primaryIconRes, Runnable onPrimary,
+                                          String secondaryLabel, Runnable onSecondary) {
+        LinearLayout btns = actionButtons(ctx, p, false,
+            primaryLabel, primaryIconRes, onPrimary, secondaryLabel, onSecondary);
+        return actionCard(ctx, p, borderColorOr0, iconRes, iconTint, title, pillText, pillBg, pillFg,
+            message, btns.getChildCount() > 0 ? btns : null);
     }
 
     /** Lightweight wrapping horizontal flow container with RTL and per-row vertical centering. */
@@ -953,25 +1057,25 @@ public final class UiKit {
         return new FlowLayout(ctx, dp(ctx, hGapDp), dp(ctx, vGapDp));
     }
 
-    static LinearLayout compactTonalButton(Context ctx, String label, int iconRes, int bg, int fg, int ripple) {
+    public static LinearLayout compactTonalButton(Context ctx, String label, int iconRes, int bg, int fg, int ripple) {
         LinearLayout btn = tonalButton(ctx, label, iconRes, bg, fg, ripple);
         btn.setMinimumHeight(dp(ctx, 34));
         btn.setPadding(dp(ctx, 12), dp(ctx, 6), dp(ctx, iconRes != 0 ? 14 : 12), dp(ctx, 6));
         return btn;
     }
 
-    static TextView footerNote(Context ctx, Palette p, String text) {
+    public static TextView footerNote(Context ctx, Palette p, String text) {
         TextView tv = text(ctx, text, 12f, p.textTertiary, SANS);
         tv.setLineSpacing(dp(ctx, 2.5f), 1f);
         tv.setPadding(dp(ctx, 4), dp(ctx, 14), dp(ctx, 4), dp(ctx, 8));
         return tv;
     }
 
-    static LinearLayout valueChevron(Context ctx, Palette p, String text) {
+    public static LinearLayout valueChevron(Context ctx, Palette p, String text) {
         return valueChevron(ctx, p, text, 150);
     }
 
-    static LinearLayout valueChevron(Context ctx, Palette p, String text, int maxWidthDp) {
+    public static LinearLayout valueChevron(Context ctx, Palette p, String text, int maxWidthDp) {
         LinearLayout trail = new LinearLayout(ctx);
         trail.setOrientation(LinearLayout.HORIZONTAL);
         trail.setGravity(Gravity.CENTER_VERTICAL);
@@ -983,7 +1087,18 @@ public final class UiKit {
         return trail;
     }
 
-    static TextView bannerBox(Context ctx, String text, int bg, int fg) {
+    public static LinearLayout pillChevron(Context ctx, Palette p, String label, int bg, int fg) {
+        LinearLayout trail = new LinearLayout(ctx);
+        trail.setOrientation(LinearLayout.HORIZONTAL);
+        trail.setGravity(Gravity.CENTER_VERTICAL);
+        trail.addView(pill(ctx, label, bg, fg, 0, 22, 11f, 999f));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(ctx, 18), dp(ctx, 18));
+        clp.setMarginStart(dp(ctx, 6));
+        trail.addView(chevron(ctx, p), clp);
+        return trail;
+    }
+
+    public static TextView bannerBox(Context ctx, String text, int bg, int fg) {
         TextView tv = text(ctx, text != null ? text : "", 12.5f, fg, SANS_MED);
         tv.setBackground(roundRect(ctx, bg, 12f));
         tv.setPadding(dp(ctx, 14), dp(ctx, 10), dp(ctx, 14), dp(ctx, 10));
@@ -1209,7 +1324,7 @@ public final class UiKit {
         final ImageView backBtn;
         final TextView collapsedTitle;
         public final LinearLayout rightActions;
-        final ScrollView scroll;
+        public final ScrollView scroll;
         final LinearLayout scrollCol;
         final TextView bigTitle;
         final TextView bigSub;
@@ -1385,11 +1500,16 @@ public final class UiKit {
         final LinearLayout card;
         final TextView titleView;
         final LinearLayout bodyHost;
+        final LinearLayout contentBody;
         final android.widget.HorizontalScrollView actionsScroll;
         final LinearLayout actionsRow;
         private final java.lang.ref.WeakReference<Activity> hostAct;
 
         StyledDialog(Activity act, Palette p, String title, View body) {
+            this(act, p, title, body, null);
+        }
+
+        StyledDialog(Activity act, Palette p, String title, View body, LinearLayout contentBody) {
             hostAct = new java.lang.ref.WeakReference<>(act);
             dialog = new Dialog(act, p.dark ? R.style.Theme_Oronix_Dialog_Dark : R.style.Theme_Oronix_Dialog_Light);
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -1407,6 +1527,7 @@ public final class UiKit {
 
             bodyHost = new LinearLayout(act);
             bodyHost.setOrientation(LinearLayout.VERTICAL);
+            this.contentBody = contentBody != null ? contentBody : bodyHost;
             if (body != null) {
                 bodyHost.addView(body, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1436,10 +1557,48 @@ public final class UiKit {
             }
         }
 
-        void setTitle(String title) {
+        public void setTitle(String title) {
             boolean has = title != null && !title.isEmpty();
             titleView.setText(has ? title : "");
             titleView.setVisibility(has ? View.VISIBLE : View.GONE);
+        }
+
+        public LinearLayout body() {
+            return contentBody;
+        }
+
+        public StyledDialog addInfoText(Palette p, String text) {
+            if (text == null || text.isEmpty()) return this;
+            Context ctx = card.getContext();
+            TextView tv = text(ctx, text, 13f, p.textSecondary, SANS);
+            tv.setLineSpacing(dp(ctx, 3), 1f);
+            tv.setPadding(dp(ctx, 2), 0, dp(ctx, 2), dp(ctx, 8));
+            contentBody.addView(tv);
+            return this;
+        }
+
+        public StyledDialog addBanner(String text, int bg, int fg) {
+            if (text == null || text.isEmpty()) return this;
+            Context ctx = card.getContext();
+            TextView tv = bannerBox(ctx, text, bg, fg);
+            tv.setLineSpacing(dp(ctx, 2), 1f);
+            contentBody.addView(tv, lpMatchWrap(ctx, 0, 8));
+            return this;
+        }
+
+        public StyledDialog addBodyView(View view, int topMarginDp, int bottomMarginDp) {
+            if (view != null) {
+                contentBody.addView(view, lpMatchWrap(card.getContext(), topMarginDp, bottomMarginDp));
+            }
+            return this;
+        }
+
+        /** Appends a stroked inset card whose nav/action/row/option clicks auto-dismiss this dialog. */
+        public FormBuilder.CardBuilder addActionCard(Palette p, int topMarginDp) {
+            Context ctx = card.getContext();
+            LinearLayout actionsCard = insetCard(ctx, p);
+            contentBody.addView(actionsCard, lpMatchWrap(ctx, topMarginDp, 0));
+            return new FormBuilder.CardBuilder(ctx, p, actionsCard, this::dismiss);
         }
 
         public LinearLayout addAction(String label, int bg, int fg, int ripple, Runnable onClick) {
@@ -1460,8 +1619,23 @@ public final class UiKit {
             return addAction(label, p.accentSoft, p.accentText, p.accentPressed, onClick);
         }
 
+        public LinearLayout addPrimaryActionDismiss(Palette p, String label, Runnable onClick) {
+            return addPrimaryAction(p, label, () -> {
+                dismiss();
+                if (onClick != null) onClick.run();
+            });
+        }
+
         public LinearLayout addSecondaryAction(Palette p, String label, Runnable onClick) {
             return addAction(label, p.surfaceMuted, p.textSecondary, p.surfacePressed, onClick);
+        }
+
+        public LinearLayout addCloseAction(Palette p) {
+            return addSecondaryAction(p, I18n.t(S.common_close), this::dismiss);
+        }
+
+        public LinearLayout addCancelAction(Palette p) {
+            return addSecondaryAction(p, I18n.t(S.common_cancel), this::dismiss);
         }
 
         public LinearLayout addDangerAction(Palette p, String label, Runnable onClick) {
@@ -1492,6 +1666,46 @@ public final class UiKit {
         return new StyledDialog(act, p, title, body);
     }
 
+    /**
+     * Creates a vertical-body {@link StyledDialog}, optionally wrapped in a {@link #cappedScrollView}
+     * when {@code maxScrollFraction > 0}, ready for {@link StyledDialog#addInfoText},
+     * {@link StyledDialog#addBanner}, {@link StyledDialog#addActionCard}, etc.
+     */
+    public static StyledDialog detailDialog(Activity act, Palette p, String title, float maxScrollFraction) {
+        LinearLayout body = new LinearLayout(act);
+        body.setOrientation(LinearLayout.VERTICAL);
+        View root = body;
+        if (maxScrollFraction > 0f) {
+            ScrollView sv = cappedScrollView(act, maxScrollFraction);
+            sv.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+            sv.addView(body, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            root = sv;
+        }
+        return new StyledDialog(act, p, title, root, body);
+    }
+
+    /**
+     * Shows a Cancel/Save dialog wrapping {@code field}. {@code onSubmit} receives raw text and
+     * returns a non-empty validation error to display on {@code field}, or {@code null} to dismiss.
+     */
+    public static StyledDialog styledInputDialog(Activity act, Palette p, String title,
+                                                 InputField field, String confirmLabel,
+                                                 Function<String, String> onSubmit) {
+        StyledDialog sd = styledDialog(act, p, title, field.root);
+        sd.addCancelAction(p);
+        sd.addPrimaryAction(p, confirmLabel != null ? confirmLabel : I18n.t(S.common_save), () -> {
+            String err = onSubmit != null ? onSubmit.apply(field.getText()) : null;
+            if (err != null && !err.isEmpty()) {
+                field.setError(err);
+            } else {
+                sd.dismiss();
+            }
+        });
+        sd.show();
+        return sd;
+    }
+
     /** Shows a styled confirmation dialog (or single-button alert when {@code onConfirm == null}). */
     public static StyledDialog styledConfirmDialog(Activity act, Palette p, String title, String message,
                                             String confirmLabel, boolean danger, Runnable onConfirm) {
@@ -1500,7 +1714,7 @@ public final class UiKit {
         msgTv.setPadding(dp(act, 2), 0, dp(act, 2), 0);
         StyledDialog sd = styledDialog(act, p, title, msgTv);
         if (onConfirm != null) {
-            sd.addAction(I18n.t(S.common_cancel), p.surfaceMuted, p.textSecondary, p.surfacePressed, sd::dismiss);
+            sd.addCancelAction(p);
             sd.addAction(confirmLabel != null ? confirmLabel : I18n.t(S.common_ok),
                 danger ? p.dangerSoft : p.accentSoft,
                 danger ? p.danger : p.accentText,

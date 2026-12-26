@@ -348,32 +348,17 @@ public final class InstanceDetailActivity extends OronixActivity {
         GuideBanners.maybeAddStorageGuide(this, p, heroHost, inst, this::openStoragePermissionSettings, this::refreshHero);
 
         if (FlakeAssetSync.isRuntimeBaseMissing(this, inst)) {
-            LinearLayout banner = new LinearLayout(this);
-            banner.setOrientation(LinearLayout.VERTICAL);
-            banner.setBackground(UiKit.rippleRound(this, p.dangerSoft, p.surfacePressed, 16f));
-            banner.setPadding(dp(16), dp(12), dp(16), dp(12));
-            banner.setClickable(true);
-            banner.setFocusable(true);
-            banner.addView(UiKit.text(this, I18n.t(S.inst_runtime_missing_title),
-                14f, p.danger, UiKit.SANS_BOLD));
-            TextView sub = UiKit.text(this, I18n.t(S.inst_runtime_missing_sub),
-                12.5f, p.textSecondary, UiKit.SANS);
-            sub.setPadding(0, dp(2), 0, 0);
-            banner.addView(sub);
-            banner.setOnClickListener(v -> installRuntimeBase(inst));
-            heroHost.addView(banner, UiKit.lpMatchWrap(this, 10, 0));
+            addDangerBanner(I18n.t(S.inst_runtime_missing_title), I18n.t(S.inst_runtime_missing_sub),
+                () -> installRuntimeBase(inst));
             return;
         }
 
         if (gpuDetailState.missingWsiLibs) {
-            int amberBg = p.dark ? 0xFF3B2A12 : 0xFFFEF3C7;
-            int amberFg = p.dark ? 0xFFFBBF24 : 0xFFB45309;
-            int amberStroke = p.dark ? 0xFFD97706 : 0xFFF59E0B;
             String missingNames = String.join(", ", gpuDetailState.missingWsiLibNames);
-            LinearLayout wsiCard = GuideBanners.guideCard(this, p,
-                R.drawable.ic_shield, amberFg,
+            LinearLayout wsiCard = UiKit.actionCard(this, p, p.amberStroke,
+                R.drawable.ic_shield, p.amberText,
                 I18n.t(S.turnip_wsi_missing_title),
-                I18n.t(S.turnip_wsi_missing_pill), amberBg, amberFg,
+                I18n.t(S.turnip_wsi_missing_pill), p.amberSoft, p.amberText,
                 I18n.t(S.turnip_wsi_missing_banner_inst, missingNames),
                 I18n.t(S.turnip_wsi_update_base_btn), R.drawable.ic_refresh,
                 () -> {
@@ -382,31 +367,32 @@ public final class InstanceDetailActivity extends OronixActivity {
                 },
                 I18n.t(S.main_set_gpu_drivers),
                 () -> openInstanceTurnip(inst));
-            wsiCard.setBackground(UiKit.roundRectStroke(this, p.surface, amberStroke, 1.5f, 20f));
             heroHost.addView(wsiCard, UiKit.lpMatchWrap(this, 10, 0));
         }
 
         if (gpuDetailState.mismatch.hasMismatch()) {
-            LinearLayout banner = new LinearLayout(this);
-            banner.setOrientation(LinearLayout.VERTICAL);
-            banner.setBackground(UiKit.rippleRound(this, p.dangerSoft, p.surfacePressed, 16f));
-            banner.setPadding(dp(16), dp(12), dp(16), dp(12));
-            banner.setClickable(true);
-            banner.setFocusable(true);
-            banner.addView(UiKit.text(this, I18n.t(S.turnip_channel_mismatch_title),
-                14f, p.danger, UiKit.SANS_BOLD));
-            TextView sub = UiKit.text(this, gpuDetailState.mismatchSummary,
-                12.5f, p.textSecondary, UiKit.SANS);
-            sub.setPadding(0, dp(2), 0, 0);
-            banner.addView(sub);
             boolean openHost = gpuDetailState.mismatch.kind == GpuCatalogLogic.ChannelMismatchKind.HOST_NOT_RECOMMENDED
                 || (gpuDetailState.mismatch.hostNotRecommended && !gpuDetailState.mismatch.guestNotRecommended);
-            banner.setOnClickListener(v -> {
+            addDangerBanner(I18n.t(S.turnip_channel_mismatch_title), gpuDetailState.mismatchSummary, () -> {
                 if (openHost) startActivity(TurnipActivity.intent(this, true, null));
                 else openInstanceTurnip(inst);
             });
-            heroHost.addView(banner, UiKit.lpMatchWrap(this, 10, 0));
         }
+    }
+
+    private void addDangerBanner(String title, String subtitle, Runnable onClick) {
+        LinearLayout banner = new LinearLayout(this);
+        banner.setOrientation(LinearLayout.VERTICAL);
+        banner.setBackground(UiKit.rippleRound(this, p.dangerSoft, p.surfacePressed, 16f));
+        banner.setPadding(dp(16), dp(12), dp(16), dp(12));
+        banner.setClickable(true);
+        banner.setFocusable(true);
+        banner.addView(UiKit.text(this, title, 14f, p.danger, UiKit.SANS_BOLD));
+        TextView sub = UiKit.text(this, subtitle, 12.5f, p.textSecondary, UiKit.SANS);
+        sub.setPadding(0, dp(2), 0, 0);
+        banner.addView(sub);
+        banner.setOnClickListener(v -> onClick.run());
+        heroHost.addView(banner, UiKit.lpMatchWrap(this, 10, 0));
     }
 
     private void refreshGpuMismatchAsync() {
@@ -692,15 +678,7 @@ public final class InstanceDetailActivity extends OronixActivity {
                 } finally {
                     UpdateHubStore.refreshSnapshotAsync(app);
                 }
-            }, () -> {
-            AppCatalog.invalidate(inst.id);
-            iconMap.clear();
-            gpuDetailState = GpuDetailState.EMPTY;
-            refreshHero();
-            refreshGpuMismatchAsync();
-            scanApps(true);
-            Toast.makeText(this, I18n.t(S.inst_runtime_updated), Toast.LENGTH_SHORT).show();
-        });
+            }, () -> onBaseUpdated(inst, S.inst_runtime_updated));
     }
 
     private void updateManagedBase(Instance inst) {
@@ -713,16 +691,17 @@ public final class InstanceDetailActivity extends OronixActivity {
                 } finally {
                     UpdateHubStore.refreshSnapshotAsync(app);
                 }
-            },
-            () -> {
-                AppCatalog.invalidate(inst.id);
-                iconMap.clear();
-                gpuDetailState = GpuDetailState.EMPTY;
-                refreshHero();
-                refreshGpuMismatchAsync();
-                scanApps(true);
-                Toast.makeText(this, I18n.t(S.inst_base_updated), Toast.LENGTH_SHORT).show();
-            }, null, null);
+            }, () -> onBaseUpdated(inst, S.inst_base_updated), null, null);
+    }
+
+    private void onBaseUpdated(Instance inst, int toastRes) {
+        AppCatalog.invalidate(inst.id);
+        iconMap.clear();
+        gpuDetailState = GpuDetailState.EMPTY;
+        refreshHero();
+        refreshGpuMismatchAsync();
+        scanApps(true);
+        Toast.makeText(this, I18n.t(toastRes), Toast.LENGTH_SHORT).show();
     }
 
     private void runProgress(String title, AsyncActionRunner.VoidProgressTask body, Runnable onDone) {
