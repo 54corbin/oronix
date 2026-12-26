@@ -1514,6 +1514,14 @@ public final class ConfigBundleLogicTest {
 
             if ((f.flags & ConfigBundleLogic.FLAG_SENSITIVE) != 0) {
                 actualSensitiveKeys.add(f.jsonKey);
+                check(f.importHook == ConfigBundleLogic.IMP_PLAIN,
+                    "sensitive scalar " + f.jsonKey + " uses IMP_PLAIN (gated only by sensitive batch)");
+            }
+            if (f.section == ConfigBundleLogic.SEC_NETWORK_SENSITIVE) {
+                check(f.type == ConfigBundleLogic.TYPE_BOOL && Boolean.FALSE.equals(f.defaultVal)
+                        && (f.flags & ConfigBundleLogic.FLAG_SENSITIVE) != 0
+                        && f.exportHook == ConfigBundleLogic.EXP_PLAIN,
+                    "SEC_NETWORK_SENSITIVE scalar " + f.jsonKey + " is a false-default sensitive boolean");
             }
         }
         check(ConfigBundleLogic.SCALAR_BY_KEY.size() == 62, "SCALAR_BY_KEY.size() == 62");

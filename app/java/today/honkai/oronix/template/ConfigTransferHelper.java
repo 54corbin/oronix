@@ -172,6 +172,7 @@ public final class ConfigTransferHelper {
     private static void exportGlobalScalars(Context app, ConfigBundleLogic.GlobalSettings gs) {
         SharedPreferences sp = PrefsStore.prefs(app);
         for (ConfigBundleLogic.ScalarField f : ConfigBundleLogic.SCALAR_FIELDS) {
+            if (f.section == ConfigBundleLogic.SEC_NETWORK_SENSITIVE) continue;
             switch (f.exportHook) {
                 case ConfigBundleLogic.EXP_PLAIN:
                     gs.setAt(f.index, readPlainExportScalar(sp, f));
@@ -188,24 +189,26 @@ public final class ConfigTransferHelper {
                 case ConfigBundleLogic.EXP_GH_MIRROR_MODE:
                     gs.setAt(f.index, PrefsStore.getGithubMirrorMode(app));
                     break;
-                case ConfigBundleLogic.EXP_CAST_ALLOW_GROUP: {
-                    boolean allowProxy = PrefsStore.isCastAllowRemoteProxy(app);
-                    boolean allowLanHttp = PrefsStore.isCastAllowLanHttp(app);
-                    boolean allowLanLauncher = PrefsStore.isCastAllowLanLauncher(app);
-                    if (allowProxy || allowLanHttp || allowLanLauncher) {
-                        gs.setScalar("castAllowRemoteProxy", allowProxy);
-                        gs.setScalar("castAllowLanHttp", allowLanHttp);
-                        gs.setScalar("castAllowLanLauncher", allowLanLauncher);
-                    }
-                    break;
-                }
-                case ConfigBundleLogic.EXP_CAST_ALLOW_MEMBER:
-                    break;
                 case ConfigBundleLogic.EXP_BINDS:
                     gs.setAt(f.index, PrefsStore.getBindsRaw(app));
                     break;
                 default:
                     break;
+            }
+        }
+        /* Aquicast sensitive flags are exported together only when at least one is enabled. */
+        int cs = ConfigBundleLogic.SECTION_START[ConfigBundleLogic.SEC_NETWORK_SENSITIVE];
+        int ce = ConfigBundleLogic.SECTION_END[ConfigBundleLogic.SEC_NETWORK_SENSITIVE];
+        boolean anyCast = false;
+        for (int i = cs; i < ce; i++) {
+            if (sp.getBoolean(ConfigBundleLogic.SCALAR_FIELDS[i].prefKey, false)) {
+                anyCast = true;
+                break;
+            }
+        }
+        if (anyCast) {
+            for (int i = cs; i < ce; i++) {
+                gs.setAt(i, sp.getBoolean(ConfigBundleLogic.SCALAR_FIELDS[i].prefKey, false));
             }
         }
     }
@@ -981,42 +984,33 @@ public final class ConfigTransferHelper {
 
         /* 1. Display & Input */
         if (doDisplay) {
-            runSpecialImportHooks(app, gs, ConfigBundleLogic.SEC_DISPLAY, false);
+            runSpecialImportHooks(app, gs, ConfigBundleLogic.SEC_DISPLAY);
             appliedCats++;
         }
 
         /* 2. Network & Mirrors — Sensitive FIRST (customMirrors must merge before safe mirror check) */
-        boolean netTouched = false;
         if (doNetSens) {
             if (!gs.customMirrors.isEmpty()) mergeCustomMirrors(app, gs.customMirrors);
             mergeExtraCaches(app, gs.extraCaches, false, true);
             if (!gs.customSources.isEmpty()) mergeCustomSources(app, gs.customSources);
             if (!gs.customTemplateSources.isEmpty()) TemplateStore.mergeCustomSources(app, gs.customTemplateSources);
-            needSyncAll = true;
-            netTouched = true;
         }
         /* 3. Network & Mirrors — Safe SECOND */
         if (doNetSafe) {
             mergeExtraCaches(app, gs.extraCaches, true, false);
-            runSpecialImportHooks(app, gs, ConfigBundleLogic.SEC_NETWORK, false);
-            needSyncAll = true;
-            netTouched = true;
+            runSpecialImportHooks(app, gs, ConfigBundleLogic.SEC_NETWORK);
         }
-        if (netTouched) appliedCats++;
+        if (doNetSens || doNetSafe) {
+            needSyncAll = true;
+            appliedCats++;
+        }
 
-        /* 4. GPU & System — Safe */
-        boolean gpuTouched = false;
-        if (doGpuSafe) {
-            runSpecialImportHooks(app, gs, ConfigBundleLogic.SEC_GPU, false);
+        /* 4. GPU & System (Safe hooks + Sensitive plain scalars already flushed above) */
+        if (doGpuSafe) runSpecialImportHooks(app, gs, ConfigBundleLogic.SEC_GPU);
+        if (doGpuSafe || doGpuSens) {
             needSyncAll = true;
-            gpuTouched = true;
+            appliedCats++;
         }
-        /* 5. GPU & System — Sensitive */
-        if (doGpuSens) {
-            needSyncAll = true;
-            gpuTouched = true;
-        }
-        if (gpuTouched) appliedCats++;
 
         if (needSyncAll) FlakeAssetSync.syncAllInstalledAsync(app);
         return appliedCats;
@@ -1030,51 +1024,49 @@ public final class ConfigTransferHelper {
         int end = ConfigBundleLogic.SECTION_END[section];
         for (int i = start; i < end; i++) {
             ConfigBundleLogic.ScalarField f = ConfigBundleLogic.SCALAR_FIELDS[i];
-            if (f.importHook != ConfigBundleLogic.IMP_PLAIN) continue;
-            if (((f.flags & ConfigBundleLogic.FLAG_SENSITIVE) != 0) != sensitive) continue;
+            if (f.importHook != ConfigBundleLogic.IMP_PLAIN
+                    || ((f.flags & ConfigBundleLogic.FLAG_SENSITIVE) != 0) != sensitive) continue;
             Object val = gs.getAt(i);
             if (val == null) continue;
-            if (applyPlainScalar(ed, f, val)) dirty = true;
+            switch (f.type) {
+                case ConfigBundleLogic.TYPE_STRING: {
+                    String s = (String) val;
+                    if (sensitive) {
+                        if (s.isEmpty()) continue;
+                        ed.putString(f.prefKey, (f.flags & ConfigBundleLogic.FLAG_TRIM_EXPORT) != 0 ? s.trim() : s);
+                    } else {
+                        ed.putString(f.prefKey, ConfigBundleLogic.normalizeString(f.normId, s, null));
+                    }
+                    dirty = true;
+                    break;
+                }
+                case ConfigBundleLogic.TYPE_BOOL:
+                    ed.putBoolean(f.prefKey, (Boolean) val);
+                    dirty = true;
+                    break;
+                case ConfigBundleLogic.TYPE_INT:
+                    ed.putInt(f.prefKey, ConfigBundleLogic.normalizeInt(f.normId, (Integer) val));
+                    dirty = true;
+                    break;
+                case ConfigBundleLogic.TYPE_FLOAT:
+                    ed.putFloat(f.prefKey, ConfigBundleLogic.normalizeFloat(f.normId, (Float) val));
+                    dirty = true;
+                    break;
+                default:
+                    break;
+            }
         }
         return dirty;
     }
 
-    private static boolean applyPlainScalar(SharedPreferences.Editor ed,
-                                            ConfigBundleLogic.ScalarField f, Object val) {
-        switch (f.type) {
-            case ConfigBundleLogic.TYPE_STRING: {
-                String s = (String) val;
-                if ((f.flags & ConfigBundleLogic.FLAG_SENSITIVE) != 0) {
-                    if (s.isEmpty()) return false;
-                    ed.putString(f.prefKey, (f.flags & ConfigBundleLogic.FLAG_TRIM_EXPORT) != 0 ? s.trim() : s);
-                    return true;
-                }
-                ed.putString(f.prefKey, ConfigBundleLogic.normalizeString(f.normId, s, null));
-                return true;
-            }
-            case ConfigBundleLogic.TYPE_BOOL:
-                ed.putBoolean(f.prefKey, (Boolean) val);
-                return true;
-            case ConfigBundleLogic.TYPE_INT:
-                ed.putInt(f.prefKey, ConfigBundleLogic.normalizeInt(f.normId, (Integer) val));
-                return true;
-            case ConfigBundleLogic.TYPE_FLOAT:
-                ed.putFloat(f.prefKey, ConfigBundleLogic.normalizeFloat(f.normId, (Float) val));
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    private static void runSpecialImportHooks(Context app, ConfigBundleLogic.GlobalSettings gs,
-                                              int section, boolean sensitive) {
+    private static void runSpecialImportHooks(Context app, ConfigBundleLogic.GlobalSettings gs, int section) {
         boolean ghMirrorDone = false;
         int start = ConfigBundleLogic.SECTION_START[section];
         int end = ConfigBundleLogic.SECTION_END[section];
         for (int i = start; i < end; i++) {
             ConfigBundleLogic.ScalarField f = ConfigBundleLogic.SCALAR_FIELDS[i];
-            if (f.importHook == ConfigBundleLogic.IMP_PLAIN) continue;
-            if (((f.flags & ConfigBundleLogic.FLAG_SENSITIVE) != 0) != sensitive) continue;
+            if (f.importHook == ConfigBundleLogic.IMP_PLAIN
+                    || (f.flags & ConfigBundleLogic.FLAG_SENSITIVE) != 0) continue;
             Object val = gs.getAt(i);
             if (val == null) continue;
             switch (f.importHook) {

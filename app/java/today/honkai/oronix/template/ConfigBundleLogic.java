@@ -80,10 +80,7 @@ public final class ConfigBundleLogic {
     static final int FLAG_OMIT_EMPTY_RAW      = 1 << 1;
     static final int FLAG_OMIT_EMPTY_NORM     = 1 << 2;
     static final int FLAG_KEEP_PREV_ON_NULL   = 1 << 3;
-    static final int FLAG_TRUE_ONLY_SENSITIVE = 1 << 4;
-    static final int FLAG_RECORD_BLOCKED      = 1 << 5;
-    static final int FLAG_LEGACY_IN_NETWORK   = 1 << 6;
-    static final int FLAG_TRIM_EXPORT         = 1 << 7;
+    static final int FLAG_TRIM_EXPORT         = 1 << 4;
 
     static final int NORM_NONE = 0;
     /* Dense string normalizer IDs (1..30) for compact tableswitch dispatch. */
@@ -128,9 +125,7 @@ public final class ConfigBundleLogic {
     static final int EXP_KEYBINDINGS = 2;
     static final int EXP_MIRROR = 3;
     static final int EXP_GH_MIRROR_MODE = 4;
-    static final int EXP_CAST_ALLOW_GROUP = 5;
-    static final int EXP_CAST_ALLOW_MEMBER = 6;
-    static final int EXP_BINDS = 7;
+    static final int EXP_BINDS = 5;
 
     static final int IMP_PLAIN = 0;
     static final int IMP_APP_LANG = 1;
@@ -146,8 +141,8 @@ public final class ConfigBundleLogic {
     static final int IMP_ALLOW_DATA_CONTROL = 11;
 
     static final class ScalarField {
-        final int index;
-        final int section;
+        int index;
+        int section;
         final String jsonKey;
         final String prefKey;
         final int type;
@@ -157,10 +152,8 @@ public final class ConfigBundleLogic {
         final int exportHook;
         final int importHook;
 
-        ScalarField(int index, int section, String jsonKey, String prefKey, int type,
-                    Object defaultVal, int normId, int flags, int exportHook, int importHook) {
-            this.index = index;
-            this.section = section;
+        ScalarField(String jsonKey, String prefKey, int type, Object defaultVal,
+                    int normId, int flags, int exportHook, int importHook) {
             this.jsonKey = jsonKey;
             this.prefKey = prefKey;
             this.type = type;
@@ -177,139 +170,123 @@ public final class ConfigBundleLogic {
     static final int[] SECTION_END = new int[SECTION_COUNT];
     static final Map<String, ScalarField> SCALAR_BY_KEY;
 
+    private static void addStr(List<ScalarField> out, String jsonKey, String prefKey, String defVal,
+                               int normId, int flags, int expHook, int impHook) {
+        out.add(new ScalarField(jsonKey, prefKey, TYPE_STRING, defVal, normId, flags, expHook, impHook));
+    }
+
+    private static void addStr(List<ScalarField> out, String jsonKey, String prefKey, String defVal, int normId) {
+        out.add(new ScalarField(jsonKey, prefKey, TYPE_STRING, defVal, normId, 0, EXP_PLAIN, IMP_PLAIN));
+    }
+
+    private static void addBool(List<ScalarField> out, String jsonKey, String prefKey, boolean defVal,
+                                int flags, int impHook) {
+        out.add(new ScalarField(jsonKey, prefKey, TYPE_BOOL, defVal, NORM_NONE, flags, EXP_PLAIN, impHook));
+    }
+
+    private static void addBool(List<ScalarField> out, String jsonKey, String prefKey, boolean defVal) {
+        out.add(new ScalarField(jsonKey, prefKey, TYPE_BOOL, defVal, NORM_NONE, 0, EXP_PLAIN, IMP_PLAIN));
+    }
+
+    private static void addFlt(List<ScalarField> out, String jsonKey, String prefKey, float defVal, int normId) {
+        out.add(new ScalarField(jsonKey, prefKey, TYPE_FLOAT, defVal, normId, 0, EXP_PLAIN, IMP_PLAIN));
+    }
+
     static {
-        List<ScalarField> list = new ArrayList<>(64);
-        SECTION_START[SEC_DISPLAY] = list.size();
-        addDisplayFields(list);
-        SECTION_END[SEC_DISPLAY] = list.size();
+        int omitBoth = FLAG_OMIT_EMPTY_RAW | FLAG_OMIT_EMPTY_NORM;
+        List<ScalarField> o = new ArrayList<>(64);
 
-        SECTION_START[SEC_NETWORK] = list.size();
-        addNetworkFields(list);
-        SECTION_END[SEC_NETWORK] = list.size();
+        /* SEC_DISPLAY (42) */
+        SECTION_START[SEC_DISPLAY] = o.size();
+        addStr(o, "appLang", "app_lang", "", NORM_APP_LANG, 0, EXP_PLAIN, IMP_APP_LANG);
+        addStr(o, "theme", "theme", THEME_SYSTEM, NORM_THEME, 0, EXP_PLAIN, IMP_THEME);
+        addStr(o, "statusBarMode", "wayland_status_bar", ViewportLayoutLogic.STATUS_BAR_LANDSCAPE, NORM_STATUS_BAR_MODE);
+        o.add(new ScalarField("cutoutMaxDp", "wayland_cutout_max_dp", TYPE_INT, 0, NORM_CUTOUT_MAX_DP, 0, EXP_PLAIN, IMP_PLAIN));
+        addStr(o, "imeMode", "wayland_ime_mode", ImePolicyLogic.IME_MODE_RESIZE, NORM_IME_MODE);
+        addStr(o, "backMode", "wayland_back_mode", ViewportLayoutLogic.BACK_MODE_ESC, NORM_BACK_MODE);
+        addBool(o, "hudEnabled", "wayland_hud_enabled", false);
+        addStr(o, "hudPosition", "wayland_hud_position", HudLogic.POS_TOP_END, NORM_HUD_POSITION);
+        addStr(o, "extDisplayMode", "ext_display_mode", ExternalDisplayLogic.EXT_MODE_AUTO, NORM_EXT_DISPLAY_MODE);
+        addBool(o, "extAutoProject", "ext_display_auto_project", false);
+        addStr(o, "extResolution", "ext_display_resolution", ExternalDisplayLogic.MODE_AUTO, NORM_EXT_RESOLUTION);
+        addBool(o, "extOledDim", "ext_display_oled_dim", false);
+        addBool(o, "extModBarRight", "ext_display_mod_bar_right", false);
+        addStr(o, "extDockPos", "ext_display_dock_pos", ExternalDisplayLogic.DOCK_POS_BOTTOM, NORM_EXT_DOCK_POS);
+        addStr(o, "extHwKbdMode", "ext_display_hw_kbd_mode", ExternalDisplayLogic.HW_KBD_DIRECT, NORM_HW_KBD_MODE);
+        addStr(o, "localHwKbdMode", "wayland_local_hw_kbd_mode", ExternalDisplayLogic.HW_KBD_ANDROID_IME, NORM_HW_KBD_MODE);
+        addStr(o, "localHwKbdImeWindow", "wayland_local_hw_kbd_ime_window", ImePolicyLogic.DEFAULT_HW_KBD_IME_WIN, NORM_LOCAL_HW_KBD_IME_WIN);
+        addStr(o, "fileDialogMode", "file_dialog_mode", ExternalDisplayLogic.DEFAULT_FILE_DIALOG_MODE, NORM_FILE_DIALOG_MODE, 0, EXP_FILE_DIALOG, IMP_FILE_DIALOG);
+        addStr(o, "castCodec", "aquicast_codec", CastProtocolLogic.CODEC_PREF_AUTO, NORM_CAST_CODEC);
+        addStr(o, "castResCap", "aquicast_res_cap", CastAtlasLogic.RES_CAP_AUTO, NORM_CAST_RES_CAP);
+        addStr(o, "touchMode", "wayland_touch_mode", TOUCH_DIRECT, NORM_TOUCH_MODE);
+        addFlt(o, "trackpadSensitivity", "wayland_trackpad_sensitivity", 1.0f, NORM_TRACKPAD_SENSITIVITY);
+        addBool(o, "trackpadNaturalScroll", "wayland_trackpad_natural_scroll", true);
+        addBool(o, "trackpadTapClick", "wayland_trackpad_tap_click", true);
+        addBool(o, "modRailEnabled", "wayland_mod_rail_enabled", false);
+        addBool(o, "modRailRight", "wayland_mod_rail_right", false);
+        addFlt(o, "modRailY", "wayland_mod_rail_y", 0.5f, NORM_MOD_RAIL_Y);
+        addBool(o, "threeFingerMmb", "wayland_three_finger_mmb", false);
+        addStr(o, "keybindings", "wayland_keybindings", "", NORM_KEYBINDINGS, 0, EXP_KEYBINDINGS, IMP_KEYBINDINGS);
+        addStr(o, "keyBridgeScope", "keybridge_scope", KeyBridgeLogic.DEFAULT_SCOPE, NORM_KEYBRIDGE_SCOPE);
+        addBool(o, "gamepadEnabled", "gamepad_enabled", true);
+        addBool(o, "gamepadRumbleEnabled", "gamepad_rumble_enabled", true);
+        addStr(o, "audioFocusPolicy", "audio_focus_policy", AudioFocusLogic.POLICY_STANDARD, NORM_AUDIO_FOCUS_POLICY, 0, EXP_PLAIN, IMP_AUDIO_FOCUS);
+        addBool(o, "micEnabled", "audio_mic_enabled", false, 0, IMP_MIC_ENABLED);
+        addStr(o, "micPreset", "audio_mic_preset", AudioFocusLogic.MIC_PRESET_VOICE_COMM, NORM_MIC_PRESET, 0, EXP_PLAIN, IMP_MIC_PRESET);
+        addStr(o, "extTabletMode", "ext_tablet_mode", GraphicsTabletLogic.DEFAULT_MODE, NORM_EXT_TABLET_MODE);
+        addBool(o, "extTabletProportions", "ext_tablet_proportions", GraphicsTabletLogic.DEFAULT_FORCE_PROPORTIONS);
+        addFlt(o, "extTabletAreaScale", "ext_tablet_area_scale", GraphicsTabletLogic.DEFAULT_AREA_SCALE, NORM_EXT_TABLET_AREA_SCALE);
+        addStr(o, "extTabletCursorStyle", "ext_tablet_cursor_style", GraphicsTabletLogic.DEFAULT_CURSOR_STYLE, NORM_EXT_TABLET_CURSOR_STYLE);
+        addBool(o, "extTabletLeftHanded", "ext_tablet_left_handed", GraphicsTabletLogic.DEFAULT_LEFT_HANDED);
+        addBool(o, "extTabletHideDock", "ext_tablet_hide_dock", GraphicsTabletLogic.DEFAULT_HIDE_DOCK_IN_PEN_ONLY);
+        addBool(o, "keepCpuAwake", "keep_cpu_awake", false, 0, IMP_KEEP_CPU_AWAKE);
+        SECTION_END[SEC_DISPLAY] = o.size();
 
-        SECTION_START[SEC_NETWORK_SENSITIVE] = list.size();
-        addNetworkSensitiveFields(list);
-        SECTION_END[SEC_NETWORK_SENSITIVE] = list.size();
+        /* SEC_NETWORK (8) */
+        SECTION_START[SEC_NETWORK] = o.size();
+        addStr(o, "mirror", "mirror", "", NORM_MIRROR, FLAG_OMIT_EMPTY_RAW, EXP_MIRROR, IMP_MIRROR);
+        addBool(o, "syncMirrors", "sync_mirrors", true);
+        addStr(o, "githubMirrorMode", "github_mirror_mode", GithubMirrorPolicy.GH_MIRROR_MODE_AUTO, NORM_GH_MIRROR_MODE, 0, EXP_GH_MIRROR_MODE, IMP_GH_MIRROR_PAIR);
+        addStr(o, "githubCustomMirror", "github_mirror", "", NORM_GH_CUSTOM_MIRROR, omitBoth, EXP_PLAIN, IMP_GH_MIRROR_PAIR);
+        addStr(o, "userAgent", "user_agent", "", NORM_USER_AGENT, omitBoth, EXP_PLAIN, IMP_PLAIN);
+        addBool(o, "autoCheckUpdates", "auto_check_updates", true);
+        addBool(o, "updatesWifiOnly", "updates_wifi_only", true);
+        addStr(o, "proxy", "proxy", "", NORM_PROXY,
+            FLAG_SENSITIVE | omitBoth | FLAG_KEEP_PREV_ON_NULL | FLAG_TRIM_EXPORT, EXP_PLAIN, IMP_PLAIN);
+        SECTION_END[SEC_NETWORK] = o.size();
 
-        SECTION_START[SEC_GPU] = list.size();
-        addGpuFields(list);
-        SECTION_END[SEC_GPU] = list.size();
+        /* SEC_NETWORK_SENSITIVE (3; true-only sensitive, also accepted in legacy networkAndMirrors) */
+        SECTION_START[SEC_NETWORK_SENSITIVE] = o.size();
+        addBool(o, "castAllowRemoteProxy", "aquicast_allow_proxy", false, FLAG_SENSITIVE, IMP_PLAIN);
+        addBool(o, "castAllowLanHttp", "aquicast_allow_lan_http", false, FLAG_SENSITIVE, IMP_PLAIN);
+        addBool(o, "castAllowLanLauncher", "aquicast_allow_lan_launcher", false, FLAG_SENSITIVE, IMP_PLAIN);
+        SECTION_END[SEC_NETWORK_SENSITIVE] = o.size();
 
-        SCALAR_FIELDS = list.toArray(new ScalarField[0]);
+        /* SEC_GPU (9) */
+        SECTION_START[SEC_GPU] = o.size();
+        addStr(o, "hostGpuMode", "host_gpu_mode", GuestConfigLogic.HOST_GPU_MODE_AUTO, NORM_HOST_GPU_MODE);
+        addBool(o, "zink", "zink", true);
+        addBool(o, "compatGlycin", "compat_glycin", true);
+        addBool(o, "compatSandbox", "compat_sandbox", true);
+        addBool(o, "experimentalVgbm", "experimental_vgbm", false);
+        addBool(o, "allowDataControl", "allow_data_control", false, 0, IMP_ALLOW_DATA_CONTROL);
+        addStr(o, "lang", "lang", "", NORM_LANG);
+        addStr(o, "vkIcd", "vk_icd", "", NORM_VK_ICD,
+            FLAG_SENSITIVE | omitBoth | FLAG_KEEP_PREV_ON_NULL | FLAG_TRIM_EXPORT, EXP_PLAIN, IMP_PLAIN);
+        addStr(o, "binds", "binds", "", NORM_BINDS, FLAG_SENSITIVE | omitBoth, EXP_BINDS, IMP_PLAIN);
+        SECTION_END[SEC_GPU] = o.size();
+
+        SCALAR_FIELDS = o.toArray(new ScalarField[0]);
         Map<String, ScalarField> byKey = new HashMap<>(SCALAR_FIELDS.length * 2);
-        for (ScalarField f : SCALAR_FIELDS) {
-            byKey.put(f.jsonKey, f);
+        for (int sec = 0; sec < SECTION_COUNT; sec++) {
+            for (int i = SECTION_START[sec]; i < SECTION_END[sec]; i++) {
+                ScalarField f = SCALAR_FIELDS[i];
+                f.index = i;
+                f.section = sec;
+                byKey.put(f.jsonKey, f);
+            }
         }
-        SCALAR_BY_KEY = Collections.unmodifiableMap(byKey);
-    }
-
-    private static void addStr(List<ScalarField> out, int sec, String jsonKey, String prefKey,
-                               String defVal, int normId, int flags, int expHook, int impHook) {
-        out.add(new ScalarField(out.size(), sec, jsonKey, prefKey, TYPE_STRING, defVal, normId, flags, expHook, impHook));
-    }
-
-    private static void addStr(List<ScalarField> out, int sec, String jsonKey, String prefKey,
-                               String defVal, int normId) {
-        addStr(out, sec, jsonKey, prefKey, defVal, normId, 0, EXP_PLAIN, IMP_PLAIN);
-    }
-
-    private static void addBool(List<ScalarField> out, int sec, String jsonKey, String prefKey,
-                                boolean defVal, int flags, int expHook, int impHook) {
-        out.add(new ScalarField(out.size(), sec, jsonKey, prefKey, TYPE_BOOL, defVal, NORM_NONE, flags, expHook, impHook));
-    }
-
-    private static void addBool(List<ScalarField> out, int sec, String jsonKey, String prefKey, boolean defVal) {
-        addBool(out, sec, jsonKey, prefKey, defVal, 0, EXP_PLAIN, IMP_PLAIN);
-    }
-
-    private static void addInt(List<ScalarField> out, int sec, String jsonKey, String prefKey,
-                               int defVal, int normId) {
-        out.add(new ScalarField(out.size(), sec, jsonKey, prefKey, TYPE_INT, defVal, normId, 0, EXP_PLAIN, IMP_PLAIN));
-    }
-
-    private static void addFlt(List<ScalarField> out, int sec, String jsonKey, String prefKey,
-                               float defVal, int normId) {
-        out.add(new ScalarField(out.size(), sec, jsonKey, prefKey, TYPE_FLOAT, defVal, normId, 0, EXP_PLAIN, IMP_PLAIN));
-    }
-
-    private static void addDisplayFields(List<ScalarField> o) {
-        addStr(o, SEC_DISPLAY, "appLang", "app_lang", "", NORM_APP_LANG, 0, EXP_PLAIN, IMP_APP_LANG);
-        addStr(o, SEC_DISPLAY, "theme", "theme", THEME_SYSTEM, NORM_THEME, 0, EXP_PLAIN, IMP_THEME);
-        addStr(o, SEC_DISPLAY, "statusBarMode", "wayland_status_bar", ViewportLayoutLogic.STATUS_BAR_LANDSCAPE, NORM_STATUS_BAR_MODE);
-        addInt(o, SEC_DISPLAY, "cutoutMaxDp", "wayland_cutout_max_dp", 0, NORM_CUTOUT_MAX_DP);
-        addStr(o, SEC_DISPLAY, "imeMode", "wayland_ime_mode", ImePolicyLogic.IME_MODE_RESIZE, NORM_IME_MODE);
-        addStr(o, SEC_DISPLAY, "backMode", "wayland_back_mode", ViewportLayoutLogic.BACK_MODE_ESC, NORM_BACK_MODE);
-        addBool(o, SEC_DISPLAY, "hudEnabled", "wayland_hud_enabled", false);
-        addStr(o, SEC_DISPLAY, "hudPosition", "wayland_hud_position", HudLogic.POS_TOP_END, NORM_HUD_POSITION);
-        addStr(o, SEC_DISPLAY, "extDisplayMode", "ext_display_mode", ExternalDisplayLogic.EXT_MODE_AUTO, NORM_EXT_DISPLAY_MODE);
-        addBool(o, SEC_DISPLAY, "extAutoProject", "ext_display_auto_project", false);
-        addStr(o, SEC_DISPLAY, "extResolution", "ext_display_resolution", ExternalDisplayLogic.MODE_AUTO, NORM_EXT_RESOLUTION);
-        addBool(o, SEC_DISPLAY, "extOledDim", "ext_display_oled_dim", false);
-        addBool(o, SEC_DISPLAY, "extModBarRight", "ext_display_mod_bar_right", false);
-        addStr(o, SEC_DISPLAY, "extDockPos", "ext_display_dock_pos", ExternalDisplayLogic.DOCK_POS_BOTTOM, NORM_EXT_DOCK_POS);
-        addStr(o, SEC_DISPLAY, "extHwKbdMode", "ext_display_hw_kbd_mode", ExternalDisplayLogic.HW_KBD_DIRECT, NORM_HW_KBD_MODE);
-        addStr(o, SEC_DISPLAY, "localHwKbdMode", "wayland_local_hw_kbd_mode", ExternalDisplayLogic.HW_KBD_ANDROID_IME, NORM_HW_KBD_MODE);
-        addStr(o, SEC_DISPLAY, "localHwKbdImeWindow", "wayland_local_hw_kbd_ime_window", ImePolicyLogic.DEFAULT_HW_KBD_IME_WIN, NORM_LOCAL_HW_KBD_IME_WIN);
-        addStr(o, SEC_DISPLAY, "fileDialogMode", "file_dialog_mode", ExternalDisplayLogic.DEFAULT_FILE_DIALOG_MODE, NORM_FILE_DIALOG_MODE, 0, EXP_FILE_DIALOG, IMP_FILE_DIALOG);
-        addStr(o, SEC_DISPLAY, "castCodec", "aquicast_codec", CastProtocolLogic.CODEC_PREF_AUTO, NORM_CAST_CODEC);
-        addStr(o, SEC_DISPLAY, "castResCap", "aquicast_res_cap", CastAtlasLogic.RES_CAP_AUTO, NORM_CAST_RES_CAP);
-        addStr(o, SEC_DISPLAY, "touchMode", "wayland_touch_mode", TOUCH_DIRECT, NORM_TOUCH_MODE);
-        addFlt(o, SEC_DISPLAY, "trackpadSensitivity", "wayland_trackpad_sensitivity", 1.0f, NORM_TRACKPAD_SENSITIVITY);
-        addBool(o, SEC_DISPLAY, "trackpadNaturalScroll", "wayland_trackpad_natural_scroll", true);
-        addBool(o, SEC_DISPLAY, "trackpadTapClick", "wayland_trackpad_tap_click", true);
-        addBool(o, SEC_DISPLAY, "modRailEnabled", "wayland_mod_rail_enabled", false);
-        addBool(o, SEC_DISPLAY, "modRailRight", "wayland_mod_rail_right", false);
-        addFlt(o, SEC_DISPLAY, "modRailY", "wayland_mod_rail_y", 0.5f, NORM_MOD_RAIL_Y);
-        addBool(o, SEC_DISPLAY, "threeFingerMmb", "wayland_three_finger_mmb", false);
-        addStr(o, SEC_DISPLAY, "keybindings", "wayland_keybindings", "", NORM_KEYBINDINGS, 0, EXP_KEYBINDINGS, IMP_KEYBINDINGS);
-        addStr(o, SEC_DISPLAY, "keyBridgeScope", "keybridge_scope", KeyBridgeLogic.DEFAULT_SCOPE, NORM_KEYBRIDGE_SCOPE);
-        addBool(o, SEC_DISPLAY, "gamepadEnabled", "gamepad_enabled", true);
-        addBool(o, SEC_DISPLAY, "gamepadRumbleEnabled", "gamepad_rumble_enabled", true);
-        addStr(o, SEC_DISPLAY, "audioFocusPolicy", "audio_focus_policy", AudioFocusLogic.POLICY_STANDARD, NORM_AUDIO_FOCUS_POLICY, 0, EXP_PLAIN, IMP_AUDIO_FOCUS);
-        addBool(o, SEC_DISPLAY, "micEnabled", "audio_mic_enabled", false, 0, EXP_PLAIN, IMP_MIC_ENABLED);
-        addStr(o, SEC_DISPLAY, "micPreset", "audio_mic_preset", AudioFocusLogic.MIC_PRESET_VOICE_COMM, NORM_MIC_PRESET, 0, EXP_PLAIN, IMP_MIC_PRESET);
-        addStr(o, SEC_DISPLAY, "extTabletMode", "ext_tablet_mode", GraphicsTabletLogic.DEFAULT_MODE, NORM_EXT_TABLET_MODE);
-        addBool(o, SEC_DISPLAY, "extTabletProportions", "ext_tablet_proportions", GraphicsTabletLogic.DEFAULT_FORCE_PROPORTIONS);
-        addFlt(o, SEC_DISPLAY, "extTabletAreaScale", "ext_tablet_area_scale", GraphicsTabletLogic.DEFAULT_AREA_SCALE, NORM_EXT_TABLET_AREA_SCALE);
-        addStr(o, SEC_DISPLAY, "extTabletCursorStyle", "ext_tablet_cursor_style", GraphicsTabletLogic.DEFAULT_CURSOR_STYLE, NORM_EXT_TABLET_CURSOR_STYLE);
-        addBool(o, SEC_DISPLAY, "extTabletLeftHanded", "ext_tablet_left_handed", GraphicsTabletLogic.DEFAULT_LEFT_HANDED);
-        addBool(o, SEC_DISPLAY, "extTabletHideDock", "ext_tablet_hide_dock", GraphicsTabletLogic.DEFAULT_HIDE_DOCK_IN_PEN_ONLY);
-        addBool(o, SEC_DISPLAY, "keepCpuAwake", "keep_cpu_awake", false, 0, EXP_PLAIN, IMP_KEEP_CPU_AWAKE);
-    }
-
-    private static void addNetworkFields(List<ScalarField> o) {
-        int omitBoth = FLAG_OMIT_EMPTY_RAW | FLAG_OMIT_EMPTY_NORM;
-        addStr(o, SEC_NETWORK, "mirror", "mirror", "", NORM_MIRROR, FLAG_OMIT_EMPTY_RAW, EXP_MIRROR, IMP_MIRROR);
-        addBool(o, SEC_NETWORK, "syncMirrors", "sync_mirrors", true);
-        addStr(o, SEC_NETWORK, "githubMirrorMode", "github_mirror_mode", GithubMirrorPolicy.GH_MIRROR_MODE_AUTO, NORM_GH_MIRROR_MODE, 0, EXP_GH_MIRROR_MODE, IMP_GH_MIRROR_PAIR);
-        addStr(o, SEC_NETWORK, "githubCustomMirror", "github_mirror", "", NORM_GH_CUSTOM_MIRROR, omitBoth, EXP_PLAIN, IMP_GH_MIRROR_PAIR);
-        addStr(o, SEC_NETWORK, "userAgent", "user_agent", "", NORM_USER_AGENT, omitBoth, EXP_PLAIN, IMP_PLAIN);
-        addBool(o, SEC_NETWORK, "autoCheckUpdates", "auto_check_updates", true);
-        addBool(o, SEC_NETWORK, "updatesWifiOnly", "updates_wifi_only", true);
-        addStr(o, SEC_NETWORK, "proxy", "proxy", "", NORM_PROXY,
-            FLAG_SENSITIVE | omitBoth | FLAG_KEEP_PREV_ON_NULL | FLAG_TRIM_EXPORT, EXP_PLAIN, IMP_PLAIN);
-    }
-
-    private static void addNetworkSensitiveFields(List<ScalarField> o) {
-        int castFlags = FLAG_SENSITIVE | FLAG_TRUE_ONLY_SENSITIVE | FLAG_LEGACY_IN_NETWORK;
-        addBool(o, SEC_NETWORK_SENSITIVE, "castAllowRemoteProxy", "aquicast_allow_proxy", false, castFlags, EXP_CAST_ALLOW_GROUP, IMP_PLAIN);
-        addBool(o, SEC_NETWORK_SENSITIVE, "castAllowLanHttp", "aquicast_allow_lan_http", false, castFlags, EXP_CAST_ALLOW_MEMBER, IMP_PLAIN);
-        addBool(o, SEC_NETWORK_SENSITIVE, "castAllowLanLauncher", "aquicast_allow_lan_launcher", false, castFlags, EXP_CAST_ALLOW_MEMBER, IMP_PLAIN);
-    }
-
-    private static void addGpuFields(List<ScalarField> o) {
-        int omitBoth = FLAG_OMIT_EMPTY_RAW | FLAG_OMIT_EMPTY_NORM;
-        addStr(o, SEC_GPU, "hostGpuMode", "host_gpu_mode", GuestConfigLogic.HOST_GPU_MODE_AUTO, NORM_HOST_GPU_MODE);
-        addBool(o, SEC_GPU, "zink", "zink", true);
-        addBool(o, SEC_GPU, "compatGlycin", "compat_glycin", true);
-        addBool(o, SEC_GPU, "compatSandbox", "compat_sandbox", true);
-        addBool(o, SEC_GPU, "experimentalVgbm", "experimental_vgbm", false);
-        addBool(o, SEC_GPU, "allowDataControl", "allow_data_control", false, 0, EXP_PLAIN, IMP_ALLOW_DATA_CONTROL);
-        addStr(o, SEC_GPU, "lang", "lang", "", NORM_LANG);
-        addStr(o, SEC_GPU, "vkIcd", "vk_icd", "", NORM_VK_ICD,
-            FLAG_SENSITIVE | omitBoth | FLAG_KEEP_PREV_ON_NULL | FLAG_TRIM_EXPORT, EXP_PLAIN, IMP_PLAIN);
-        addStr(o, SEC_GPU, "binds", "binds", "", NORM_BINDS,
-            FLAG_SENSITIVE | omitBoth | FLAG_RECORD_BLOCKED, EXP_BINDS, IMP_PLAIN);
+        SCALAR_BY_KEY = byKey;
     }
 
     static String normalizeString(int normId, String raw, List<String> blocked) {
@@ -379,9 +356,8 @@ public final class ConfigBundleLogic {
 
     private static boolean isSensitiveValueActive(ScalarField f, Object val) {
         if (val == null) return false;
-        if ((f.flags & FLAG_TRUE_ONLY_SENSITIVE) != 0) return Boolean.TRUE.equals(val);
-        if (f.type == TYPE_STRING) return !((String) val).isEmpty();
-        return true;
+        if (f.section == SEC_NETWORK_SENSITIVE) return Boolean.TRUE.equals(val);
+        return f.type != TYPE_STRING || !((String) val).isEmpty();
     }
 
     private static final DateTimeFormatter FILE_DATE_FMT =
@@ -468,37 +444,18 @@ public final class ConfigBundleLogic {
             values[f.index] = value;
         }
 
-        public String getString(String jsonKey) {
+        private Object getScalar(String jsonKey, int expectedType) {
             ScalarField f = requireScalarField(jsonKey);
-            if (f.type != TYPE_STRING) {
-                throw new IllegalArgumentException("Global scalar \"" + jsonKey + "\" is not a String");
+            if (f.type != expectedType) {
+                throw new IllegalArgumentException("Type mismatch for global scalar \"" + jsonKey + "\"");
             }
-            return (String) values[f.index];
+            return values[f.index];
         }
 
-        public Boolean getBool(String jsonKey) {
-            ScalarField f = requireScalarField(jsonKey);
-            if (f.type != TYPE_BOOL) {
-                throw new IllegalArgumentException("Global scalar \"" + jsonKey + "\" is not a Boolean");
-            }
-            return (Boolean) values[f.index];
-        }
-
-        public Integer getInt(String jsonKey) {
-            ScalarField f = requireScalarField(jsonKey);
-            if (f.type != TYPE_INT) {
-                throw new IllegalArgumentException("Global scalar \"" + jsonKey + "\" is not an Integer");
-            }
-            return (Integer) values[f.index];
-        }
-
-        public Float getFloat(String jsonKey) {
-            ScalarField f = requireScalarField(jsonKey);
-            if (f.type != TYPE_FLOAT) {
-                throw new IllegalArgumentException("Global scalar \"" + jsonKey + "\" is not a Float");
-            }
-            return (Float) values[f.index];
-        }
+        public String getString(String jsonKey) { return (String) getScalar(jsonKey, TYPE_STRING); }
+        public Boolean getBool(String jsonKey) { return (Boolean) getScalar(jsonKey, TYPE_BOOL); }
+        public Integer getInt(String jsonKey) { return (Integer) getScalar(jsonKey, TYPE_INT); }
+        public Float getFloat(String jsonKey) { return (Float) getScalar(jsonKey, TYPE_FLOAT); }
 
         Object getAt(int idx) { return values[idx]; }
         void setAt(int idx, Object value) { values[idx] = value; }
@@ -1244,8 +1201,7 @@ public final class ConfigBundleLogic {
         switch (f.type) {
             case TYPE_STRING:
                 if (js.peekNonWs() == '"') {
-                    List<String> blk = (f.flags & FLAG_RECORD_BLOCKED) != 0 ? blocked : null;
-                    String norm = normalizeString(f.normId, js.readString(), blk);
+                    String norm = normalizeString(f.normId, js.readString(), blocked);
                     if (norm != null || (f.flags & FLAG_KEEP_PREV_ON_NULL) == 0) {
                         gs.values[f.index] = norm;
                     }
@@ -1287,7 +1243,7 @@ public final class ConfigBundleLogic {
                 readCustomTemplateSources(js, gs.customTemplateSources);
             } else {
                 ScalarField f = SCALAR_BY_KEY.get(k);
-                if (f != null && (f.section == SEC_NETWORK || (f.flags & FLAG_LEGACY_IN_NETWORK) != 0)) {
+                if (f != null && (f.section == SEC_NETWORK || f.section == SEC_NETWORK_SENSITIVE)) {
                     readScalarValue(js, gs, f, null);
                 } else {
                     js.skipValue(0);
