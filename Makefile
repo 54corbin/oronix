@@ -315,6 +315,22 @@ test-jni: $(JNI_TEST_BINS) $(HOST_ZINK_SO) $(HOST_VGBM_SO) $(HOST_MOCK_VK_SO) $(
 
 test-java:
 	./tools/check-arch.sh
+	@set -e; \
+	found=0; \
+	for f in app/assets/scripts/*/*.sh; do \
+		[ -f "$$f" ] || continue; \
+		found=1; \
+		if ! tr -d '\r' < "$$f" | cmp -s - "$$f"; then \
+			echo "ERROR: CR/CRLF line ending in $$f" >&2; \
+			exit 1; \
+		fi; \
+		/bin/sh -n "$$f"; \
+	done; \
+	if [ "$$found" -eq 0 ]; then \
+		echo "ERROR: no .sh scripts found under app/assets/scripts/*/*.sh" >&2; \
+		exit 1; \
+	fi; \
+	echo "Shell script asset syntax gate PASSED"
 	@if [ "$(SKIP_JAVA_TESTS)" = "1" ]; then \
 		echo "Skipping Java tests (SKIP_JAVA_TESTS=1)"; \
 	else \
@@ -338,6 +354,7 @@ test-java:
 			app/java/today/honkai/oronix/core/ComponentHubLogic.java \
 			app/java/today/honkai/oronix/core/GithubMirrorPolicy.java \
 			app/java/today/honkai/oronix/core/GuestConfigLogic.java \
+			app/java/today/honkai/oronix/core/GuestScriptAssets.java \
 			app/java/today/honkai/oronix/core/JsonStream.java \
 			app/java/today/honkai/oronix/core/MirrorLogic.java \
 			app/java/today/honkai/oronix/core/NixCommonLogic.java \
@@ -389,6 +406,7 @@ test-java:
 			app/test/today/honkai/oronix/core/ComponentHubLogicTest.java \
 			app/test/today/honkai/oronix/core/GithubMirrorPolicyTest.java \
 			app/test/today/honkai/oronix/core/GuestConfigLogicTest.java \
+			app/test/today/honkai/oronix/core/GuestScriptAssetsTest.java \
 			app/test/today/honkai/oronix/core/MirrorLogicTest.java \
 			app/test/today/honkai/oronix/core/NixCommonLogicTest.java \
 			app/test/today/honkai/oronix/core/TarGzLogicTest.java \
@@ -437,6 +455,7 @@ test-java:
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.ComponentHubLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.GithubMirrorPolicyTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.GuestConfigLogicTest && \
+		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.GuestScriptAssetsTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.MirrorLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.NixCommonLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.TarGzLogicTest && \

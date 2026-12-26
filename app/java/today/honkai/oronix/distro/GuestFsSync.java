@@ -25,6 +25,7 @@ import java.util.TimeZone;
 import java.util.UUID;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.GuestPathResolver;
+import today.honkai.oronix.core.GuestScriptSync;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.NixCommonLogic;
 import today.honkai.oronix.core.PosixFs;
@@ -340,6 +341,7 @@ public final class GuestFsSync {
         syncGuestGpu(vk.path, vk.custom, inst.effectiveZink(ctx), vk.guestEnv, inst, rootfs);
         syncGuestCompat(inst.effectiveCompatGlycin(ctx), inst.effectiveCompatSandbox(ctx), rootfs);
         syncInstanceEnv(inst.extraEnv, rootfs);
+        GuestScriptSync.ensureGuestScriptsSynced(ctx, rootfs);
         for (String spec : inst.effectiveBinds(ctx)) {
             String guest = spec.substring(spec.indexOf(':') + 1);
             if (guest.equals("/proc") || guest.startsWith("/proc/")

@@ -1,4 +1,4 @@
-<!-- owns: app/java/today/honkai/oronix/core/, app/java/today/honkai/oronix/platform/, app/assets/term/ -->
+<!-- owns: app/java/today/honkai/oronix/core/, app/java/today/honkai/oronix/platform/, app/assets/term/, app/assets/scripts/ -->
 <!-- tests: make test-java -->
 
 # Service, Terminal, Reliability & Diagnostics
@@ -8,17 +8,18 @@
 | Area | Path & Key Files |
 | :--- | :--- |
 | Root Anchors | `app/java/today/honkai/oronix/OronixApp.java`, `app/java/today/honkai/oronix/LinuxService.java`, `app/java/today/honkai/oronix/ShortcutLaunchActivity.java`, `app/java/today/honkai/oronix/WaylandServer.java`, `app/java/today/honkai/oronix/PulseServer.java`, `app/java/today/honkai/oronix/GamepadServer.java`, `app/java/today/honkai/oronix/PtyBridge.java` |
-| Core Utilities | `app/java/today/honkai/oronix/core/` — `AppLogStore.java`, `PrefsStore.java`, `HttpClient.java`, `VerifiedFetch.java`, `PosixFs.java`, `JsonStream.java`, `GuestCommandRunner.java`, `GuestPathResolver.java`, `SystemSettingsIntents.java`, `CompanionPackageVerifier.java` |
+| Core Utilities | `app/java/today/honkai/oronix/core/` — `AppLogStore.java`, `PrefsStore.java`, `HttpClient.java`, `VerifiedFetch.java`, `PosixFs.java`, `JsonStream.java`, `GuestCommandRunner.java`, `GuestPathResolver.java`, `GuestScriptAssets.java`, `GuestScriptSync.java`, `SystemSettingsIntents.java`, `CompanionPackageVerifier.java`; `app/assets/scripts/` (`app/assets/scripts/bin/patchelf-driver.sh`) |
 | Sessions & Terminal | `app/java/today/honkai/oronix/platform/` — `SessionManager.java`, `AppProcessRunner.java`, `TerminalSessionManager.java`, `TerminalActivity.java`, `TermServer.java`; `app/assets/term/` (`index.html`, `xterm.min.js`, `xterm.css`, `addon-fit.min.js`) |
 | Reliability & Diagnostics | `app/java/today/honkai/oronix/platform/` — `WakeLockController.java`, `ProcInstanceMapper.java`, `ReliabilityMonitor.java`, `ReliabilityLogic.java`, `ReliabilityUi.java`, `DiagnosticsCollector.java`, `DiagnosticsLogic.java` |
-| Native & Tests | `app/jni/wayland/wl_log.c`, `app/jni/pty/ptybridge.c`, `app/test/today/honkai/oronix/platform/ReliabilityLogicTest.java`, `app/test/today/honkai/oronix/platform/DiagnosticsLogicTest.java`, `app/test/wl_log_test.c`, `app/test/ptybridge_test.c` |
+| Native & Tests | `app/jni/wayland/wl_log.c`, `app/jni/pty/ptybridge.c`, `app/test/today/honkai/oronix/core/GuestScriptAssetsTest.java`, `app/test/today/honkai/oronix/platform/ReliabilityLogicTest.java`, `app/test/today/honkai/oronix/platform/DiagnosticsLogicTest.java`, `app/test/wl_log_test.c`, `app/test/ptybridge_test.c` |
 
 Note: `platform/` sibling subsystems are documented in `.agents/maps/portal-x11-clipboard.md` (`XwaylandSupervisor`), `.agents/maps/updates-security-release.md` (`UpdateHubStore`, `CompanionApkInstaller`), and the dedicated Cast/Audio maps.
 
 ## 2. Runtime Flow & Contracts
 
 ### App Startup, `LinuxService` & Lazy JNI Bridges
-- `OronixApp` initializes `I18nAndroid` and forwards system config updates; it loads zero JNI `.so` libraries at startup.
+- `OronixApp` initializes `I18nAndroid` and `GuestScriptSync` (zero cold-start I/O) and forwards system config updates; it loads zero JNI `.so` libraries at startup.
+- `GuestScriptSync.ensureGuestScriptsSynced()` atomically syncs `app/assets/scripts/bin/*.sh` into guest `/etc/oronix/scripts/` (`0755`, pruning stale `*.sh`) before `GuestCommandRunner.spawnGuestPipe()` and during `GuestFsSync.syncRuntimeConfig()`.
 - `WaylandServer`, `PulseServer`, and `GamepadServer` defer `System.loadLibrary()` into private lazy holders / guards (`WaylandServer.nativeLoaded`, `PulseServer.Native`, `GamepadServer.Native`) so `MainActivity` cold start maps zero bridge `.so`s.
 - `LinuxService` (`foregroundServiceType="specialUse|microphone"`) supervises per-instance sessions (`SessionManager`, `AppProcessRunner`, `PortalBridge`, `XwaylandSupervisor`), dynamic least-privilege FGS types (`AudioFocusLogic.desiredFgsMode`), and `WakeLockController`.
 - `LinuxService` exposes foreground notification kill-switches: `ACTION_STOP_ALL`, `ACTION_DISABLE_MIC`, `ACTION_DISABLE_USB` (calling `UsbServer.disconnectAllSessions()` + `UsbStorageManager.disconnectAllSessions()`), `ACTION_CAST_STOP` (`NOTIF_ID_CAST = 1003`), and `ACTION_RESTORE_AUDIO`.
@@ -53,7 +54,7 @@ Note: `platform/` sibling subsystems are documented in `.agents/maps/portal-x11-
 - **Mandatory redaction**: every report/upload passes through `DiagnosticsLogic.redact()`, stripping URL userinfo, auth/cookie/token/password/secret/proxy values, Nix `(extra-)?access-tokens=` lines, literal `gh[pousr]_*`/`github_pat_*` tokens, `/home/<username>`, and external storage subpaths.
 - Redaction preserves `/nix/store/...`, `/etc/...`, `/proc/...`, `today.honkai.oronix`, and stack traces so diagnostics remain actionable.
 - **Sanitized GPU & distro events**: `TurnipStore`, `GuestGpuStore`, `InstanceProvisioner`, and `GuestCommandRunner` log sanitized events (`AppLogStore.CAT_EVENT` / `Oronix.Distro`) outside locks, omitting raw local user paths.
-- **Pure-JVM boundary (Gate 5)**: `AppLogStore`, `JsonStream`, `DiagnosticsLogic`, and `ReliabilityLogic` must contain zero `android.*` references.
+- **Pure-JVM boundary (Gate 5)**: `AppLogStore`, `GuestScriptAssets`, `JsonStream`, `DiagnosticsLogic`, and `ReliabilityLogic` must contain zero `android.*` references.
 
 ## 4. Why & Footguns
 
@@ -66,7 +67,7 @@ Note: `platform/` sibling subsystems are documented in `.agents/maps/portal-x11-
 ## 5. Verification
 
 ```bash
-# Architecture gates (incl. Gate 2 anchors & Gate 3 core/ boundary) + all 48 pure-JVM Java tests
+# Architecture gates (incl. Gate 2 anchors & Gate 3 core/ boundary) + all pure-JVM Java tests
 make test-java
 
 # Focused pure-JVM tests

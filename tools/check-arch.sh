@@ -234,6 +234,7 @@ PURE_JVM_FILES=(
     "$JAVA_ROOT/core/ComponentHubLogic.java"
     "$JAVA_ROOT/core/GithubMirrorPolicy.java"
     "$JAVA_ROOT/core/GuestConfigLogic.java"
+    "$JAVA_ROOT/core/GuestScriptAssets.java"
     "$JAVA_ROOT/core/JsonStream.java"
     "$JAVA_ROOT/core/MirrorLogic.java"
     "$JAVA_ROOT/core/NixCommonLogic.java"

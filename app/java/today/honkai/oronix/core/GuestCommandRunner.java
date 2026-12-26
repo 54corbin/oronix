@@ -68,6 +68,7 @@ public final class GuestCommandRunner {
                 + " https_proxy=\"$http_proxy\" HTTP_PROXY=\"$http_proxy\" HTTPS_PROXY=\"$http_proxy\"; " + cmd)
             : cmd;
         String[] binds = SharedNixStore.withSharedNixBind(ctx, rootfs, extraBinds != null ? extraBinds : new String[0]);
+        GuestScriptSync.ensureGuestScriptsSynced(ctx, rootfs);
         int[] pair = PtyBridge.spawnPipe(janux, rootfs.getAbsolutePath(), "/bin/sh", full, binds, true, null);
         if (pair == null || pair.length < 2 || pair[0] < 0) {
             String msg = "PtyBridge.spawnPipe failed (januxExists=" + new File(janux).isFile() + ")";

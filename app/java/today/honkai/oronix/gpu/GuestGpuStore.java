@@ -38,6 +38,7 @@ import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.GuestCommandRunner;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.GuestPathResolver;
+import today.honkai.oronix.core.GuestScriptAssets;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
@@ -1005,29 +1006,17 @@ public final class GuestGpuStore {
             copyFileSynced(tempSo, stagedSo);
             chmodSafe(stagedSo, 0644);
 
-            StringBuilder cmd = new StringBuilder();
-            cmd.append("set -e\n");
-            cmd.append("PATCHELF=\"\"\n");
-            cmd.append("for p in ")
-                .append(InstanceProvisioner.RUNTIME_STATE).append("/bin/patchelf ")
-                .append("/root/.nix-profile/bin/patchelf ")
-                .append("/nix/var/nix/profiles/default/bin/patchelf ")
-                .append("/usr/bin/patchelf; do\n");
-            cmd.append("  if [ -x \"$p\" ]; then PATCHELF=\"$p\"; break; fi\n");
-            cmd.append("done\n");
-            cmd.append("[ -n \"$PATCHELF\" ] || PATCHELF=\"$(command -v patchelf 2>/dev/null || true)\"\n");
-            cmd.append("[ -n \"$PATCHELF\" ] || { echo 'patchelf binary not found in guest instance' >&2; exit 127; }\n");
-            cmd.append("\"$PATCHELF\" --page-size 65536 --set-rpath ")
-                .append(GuestConfigLogic.shQuote(Elf64InspectLogic.CANONICAL_GUEST_RUNPATH));
+            List<String> args = new ArrayList<>(4);
+            args.add(guestMountPath + "/driver.so");
+            args.add(Elf64InspectLogic.CANONICAL_GUEST_RUNPATH);
             if (replaceSpirvTools) {
-                cmd.append(" --replace-needed ")
-                    .append(Elf64InspectLogic.RAW_SPIRV_TOOLS_NEEDED).append(' ')
-                    .append(Elf64InspectLogic.SHARED_SPIRV_TOOLS_NEEDED);
+                args.add(Elf64InspectLogic.RAW_SPIRV_TOOLS_NEEDED);
+                args.add(Elf64InspectLogic.SHARED_SPIRV_TOOLS_NEEDED);
             }
-            cmd.append(' ').append(GuestConfigLogic.shQuote(guestMountPath + "/driver.so")).append('\n');
+            String cmd = GuestScriptAssets.buildExecCmd("patchelf-driver.sh", args);
 
             String[] extraBinds = { workDir.getAbsolutePath() + ":" + guestMountPath };
-            GuestCommandRunner.runGuestCmdChecked(app, rootfs, "", cmd.toString(), extraBinds, null, null);
+            GuestCommandRunner.runGuestCmdChecked(app, rootfs, "", cmd, extraBinds, null, null);
 
             if (!stagedSo.isFile() || PosixFs.isSymlink(stagedSo)
                     || stagedSo.length() < 64L || stagedSo.length() > GpuCatalogLogic.MAX_PACK_BYTES) {
