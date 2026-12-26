@@ -245,35 +245,7 @@ public final class CastWebLogic {
 
     /** Rejects loopback, link-local, site-local, any-local, multicast, IPv6 ULA, and private IPv4-mapped addresses. */
     public static boolean isSafeRedirectAddress(InetAddress addr) {
-        if (addr == null) return false;
-        if (addr.isAnyLocalAddress()
-                || addr.isLoopbackAddress()
-                || addr.isLinkLocalAddress()
-                || addr.isSiteLocalAddress()
-                || addr.isMulticastAddress()) {
-            return false;
-        }
-        byte[] raw = addr.getAddress();
-        if (raw == null) return false;
-        if (raw.length == 4) {
-            return isPublicIpv4Bytes(raw[0] & 0xff, raw[1] & 0xff);
-        }
-        if (raw.length == 16) {
-            int b0 = raw[0] & 0xff;
-            int b1 = raw[1] & 0xff;
-            if ((b0 & 0xfe) == 0xfc) return false; /* IPv6 ULA fc00::/7 */
-            if (b0 == 0xfe && (b1 & 0xc0) == 0x80) return false; /* IPv6 link-local fe80::/10 */
-            if (b0 == 0xff) return false; /* IPv6 multicast ff00::/8 */
-            boolean ipv4Mapped = true;
-            for (int i = 0; i < 10; i++) {
-                if (raw[i] != 0) { ipv4Mapped = false; break; }
-            }
-            if (ipv4Mapped && (raw[10] & 0xff) == 0xff && (raw[11] & 0xff) == 0xff) {
-                return isPublicIpv4Bytes(raw[12] & 0xff, raw[13] & 0xff);
-            }
-            return true;
-        }
-        return false;
+        return MirrorLogic.isPublicIpAddress(addr);
     }
 
     private static boolean isOfficialGithubAssetHost(String host) {
@@ -320,15 +292,7 @@ public final class CastWebLogic {
         }
         if (part != 3 || digits == 0) return false;
         oct[3] = val;
-        return isPublicIpv4Bytes(oct[0], oct[1]);
-    }
-
-    private static boolean isPublicIpv4Bytes(int b0, int b1) {
-        if (b0 == 0 || b0 == 127 || b0 == 10 || b0 >= 224) return false;
-        if (b0 == 169 && b1 == 254) return false;
-        if (b0 == 172 && b1 >= 16 && b1 <= 31) return false;
-        if (b0 == 192 && b1 == 168) return false;
-        return true;
+        return MirrorLogic.isPublicIpv4Bytes(oct[0], oct[1]);
     }
 
     public static boolean isUpdateAvailable(InstalledWebMeta installed, WebManifest remote) {

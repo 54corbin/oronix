@@ -1,5 +1,6 @@
 package today.honkai.oronix.core;
 
+import java.net.InetAddress;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -172,6 +173,58 @@ public final class MirrorLogic {
         } catch (MalformedURLException e) {
             return "";
         }
+    }
+
+    /** Returns {@code true} if the IPv4 address octets {@code b0.b1.*.*} are globally routable (non-private/non-special). */
+    public static boolean isPublicIpv4Bytes(int b0, int b1) {
+        if (b0 < 0 || b0 > 255 || b1 < 0 || b1 > 255) return false;
+        if (b0 == 0 || b0 == 127 || b0 == 10 || b0 >= 224) return false;
+        if (b0 == 169 && b1 == 254) return false;
+        if (b0 == 172 && b1 >= 16 && b1 <= 31) return false;
+        if (b0 == 192 && b1 == 168) return false;
+        return true;
+    }
+
+    /**
+     * Rejects null, any-local, loopback, link-local, site-local, multicast, non-public IPv4
+     * ({@code 0/8}, {@code 10/8}, {@code 127/8}, {@code 169.254/16}, {@code 172.16/12},
+     * {@code 192.168/16}, {@code >=224}), IPv6 ULA ({@code fc00::/7}), link-local
+     * ({@code fe80::/10}), multicast ({@code ff00::/8}), and private/non-public IPv4-mapped
+     * ({@code ::ffff:a.b.c.d}) or IPv4-compatible ({@code ::a.b.c.d}) addresses.
+     */
+    public static boolean isPublicIpAddress(InetAddress addr) {
+        if (addr == null) return false;
+        if (addr.isAnyLocalAddress()
+                || addr.isLoopbackAddress()
+                || addr.isLinkLocalAddress()
+                || addr.isSiteLocalAddress()
+                || addr.isMulticastAddress()) {
+            return false;
+        }
+        byte[] raw = addr.getAddress();
+        if (raw == null) return false;
+        if (raw.length == 4) {
+            return isPublicIpv4Bytes(raw[0] & 0xff, raw[1] & 0xff);
+        }
+        if (raw.length == 16) {
+            int b0 = raw[0] & 0xff;
+            int b1 = raw[1] & 0xff;
+            if ((b0 & 0xfe) == 0xfc) return false; /* IPv6 ULA fc00::/7 */
+            if (b0 == 0xfe && (b1 & 0xc0) == 0x80) return false; /* IPv6 link-local fe80::/10 */
+            if (b0 == 0xff) return false; /* IPv6 multicast ff00::/8 */
+            boolean first10Zero = true;
+            for (int i = 0; i < 10; i++) {
+                if (raw[i] != 0) { first10Zero = false; break; }
+            }
+            if (first10Zero && (raw[10] & 0xff) == 0xff && (raw[11] & 0xff) == 0xff) {
+                return isPublicIpv4Bytes(raw[12] & 0xff, raw[13] & 0xff);
+            }
+            if (first10Zero && raw[10] == 0 && raw[11] == 0) {
+                return isPublicIpv4Bytes(raw[12] & 0xff, raw[13] & 0xff);
+            }
+            return true;
+        }
+        return false;
     }
 
     public static boolean isLoopbackOrUnspecifiedHost(String rawHost) {

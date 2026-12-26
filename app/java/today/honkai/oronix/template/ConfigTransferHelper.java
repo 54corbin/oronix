@@ -24,8 +24,6 @@ import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -36,12 +34,12 @@ import today.honkai.oronix.I18nAndroid;
 import today.honkai.oronix.R;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
-import today.honkai.oronix.core.GithubMirrorPolicy;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.HttpClient;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.core.VerifiedFetch;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.FlakeAssetSync;
 import today.honkai.oronix.distro.Instance;
@@ -1185,44 +1183,15 @@ public final class ConfigTransferHelper {
 
     private static String downloadConfigWithMirrors(Context app, String normUrl,
                                                     HttpClient.CancelToken cancel) throws IOException {
-        String rawProxy = PrefsStore.getProxy(app);
-        Proxy proxy = HttpClient.parseProxy(rawProxy);
-        List<GithubMirrorPolicy.CandidateUrl> candidates = PrefsStore.githubCandidateUrls(app, normUrl, rawProxy);
-        if (candidates.isEmpty()) {
-            throw new IOException(I18n.t(S.setsec_backup_url_err_invalid));
-        }
-        IOException lastErr = null;
-        for (GithubMirrorPolicy.CandidateUrl cand : candidates) {
-            if (cancel != null) cancel.check();
-            int connectTimeout = cand.isMirrored() ? GithubMirrorPolicy.MIRROR_CONNECT_TIMEOUT_MS : 15000;
-            HttpURLConnection conn = null;
-            try {
-                conn = HttpClient.openFollowingRedirects(
-                    app, cand.url, proxy, MirrorLogic.ACCEPT_ANY, null, null, connectTimeout, cancel);
-                String body;
-                try (InputStream in = new BufferedInputStream(conn.getInputStream(), 16384)) {
-                    body = PosixFs.readCappedUtf8(in, ConfigBundleLogic.MAX_BUNDLE_BYTES, cancel,
-                        I18n.t(S.setsec_backup_err_too_large));
-                }
-                if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
-                    GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordSuccess(cand.mirrorPrefix);
-                }
-                return body;
-            } catch (IOException e) {
-                if (cancel != null && cancel.isCancelled()) throw new HttpClient.CancelledException();
-                if (e instanceof HttpClient.CancelledException) throw e;
-                lastErr = e;
-                if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
-                    GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordFailure(cand.mirrorPrefix, System.currentTimeMillis());
-                }
-            } finally {
-                if (conn != null) {
-                    if (cancel != null) cancel.conn.compareAndSet(conn, null);
-                    conn.disconnect();
-                }
-            }
-        }
-        throw lastErr != null ? lastErr : new IOException("Download failed");
+        return VerifiedFetch.fetchConditionalBytesWithMirrors(
+            app,
+            normUrl,
+            new VerifiedFetch.MirrorOptions()
+                .emptyCandidatesMessage(I18n.t(S.setsec_backup_url_err_invalid))
+                .allFailedMessage("Download failed"),
+            new VerifiedFetch.FetchOptions(ConfigBundleLogic.MAX_BUNDLE_BYTES)
+                .tooLargeMessage(I18n.t(S.setsec_backup_err_too_large)),
+            cancel).utf8();
     }
 
     private static String resolveAppVersion(Context ctx) {

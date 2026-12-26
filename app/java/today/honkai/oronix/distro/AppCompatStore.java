@@ -1,22 +1,16 @@
 package today.honkai.oronix.distro;
 
 import android.content.Context;
-import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.Proxy;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import today.honkai.oronix.core.GithubMirrorPolicy;
 import today.honkai.oronix.core.HttpClient;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PosixFs;
-import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.core.VerifiedFetch;
 
 /**
  * Hot-updatable app compatibility rules cache ({@code <filesDir>/app-recipes.json} + ETag),
@@ -83,11 +77,10 @@ public final class AppCompatStore {
     }
 
     private static AppCompatLogic.Rules loadFromCacheOrAssetLocked(Context app) {
-        File cf = cacheFile(app);
-        if (PosixFs.isValidRegularFile(cf, AppCompatLogic.MAX_JSON_BYTES)) {
+        byte[] cached = PosixFs.readPrivateBytesNoFollow(cacheFile(app), AppCompatLogic.MAX_JSON_BYTES);
+        if (cached != null) {
             try {
-                byte[] raw = Files.readAllBytes(cf.toPath());
-                return AppCompatLogic.parseJson(raw);
+                return AppCompatLogic.parseJson(cached);
             } catch (Throwable ignored) {}
         }
         try (InputStream in = app.getAssets().open(AppCompatLogic.ASSET_PATH)) {
@@ -108,80 +101,51 @@ public final class AppCompatStore {
         Context app = ctx.getApplicationContext();
         String ifNoneMatch = "";
         synchronized (LOCK) {
-            File cf = cacheFile(app);
-            if (PosixFs.isValidRegularFile(cf, AppCompatLogic.MAX_JSON_BYTES)) {
+            byte[] cached = PosixFs.readPrivateBytesNoFollow(cacheFile(app), AppCompatLogic.MAX_JSON_BYTES);
+            if (cached != null) {
                 try {
-                    AppCompatLogic.parseJson(Files.readAllBytes(cf.toPath()));
-                    File ef = etagFile(app);
-                    if (PosixFs.isValidRegularFile(ef, 4096)) {
-                        String raw = new String(Files.readAllBytes(ef.toPath()), StandardCharsets.UTF_8);
-                        ifNoneMatch = MirrorLogic.sanitizeHeaderValue(raw);
+                    AppCompatLogic.parseJson(cached);
+                    String rawEtag = PosixFs.readPrivateTextNoFollow(etagFile(app), 4096);
+                    if (rawEtag != null) {
+                        ifNoneMatch = MirrorLogic.sanitizeHeaderValue(rawEtag);
                     }
                 } catch (Throwable ignored) {}
             }
         }
 
-        String rawProxy = PrefsStore.getProxy(app);
-        Proxy proxy = HttpClient.parseProxy(rawProxy);
-        List<GithubMirrorPolicy.CandidateUrl> candidates = PrefsStore.githubCandidateUrls(
-            app, AppCompatLogic.REMOTE_URL, rawProxy);
-        if (candidates.isEmpty()) {
-            throw new IOException("No candidate URL for app-recipes.json");
+        final AppCompatLogic.Rules[] parsedHolder = { null };
+        VerifiedFetch.FetchResult res = VerifiedFetch.fetchConditionalBytesWithMirrors(
+            app,
+            AppCompatLogic.REMOTE_URL,
+            new VerifiedFetch.MirrorOptions()
+                .emptyCandidatesMessage("No candidate URL for app-recipes.json")
+                .allFailedMessage("Failed to refresh app-recipes.json"),
+            new VerifiedFetch.FetchOptions(AppCompatLogic.MAX_JSON_BYTES)
+                .ifNoneMatch(ifNoneMatch.isEmpty() ? null : ifNoneMatch)
+                .tooLargeMessage("app-recipes.json exceeds " + AppCompatLogic.MAX_JSON_BYTES + " byte limit")
+                .payloadValidator(r -> {
+                    if (!r.notModified) {
+                        parsedHolder[0] = AppCompatLogic.parseJson(r.bytes);
+                    }
+                }),
+            cancel);
+        if (res.notModified) {
+            ensureLoaded(app);
+            return false;
         }
-
-        IOException lastErr = null;
-        for (GithubMirrorPolicy.CandidateUrl cand : candidates) {
-            if (cancel != null) cancel.check();
-            int connectTimeout = cand.isMirrored() ? GithubMirrorPolicy.MIRROR_CONNECT_TIMEOUT_MS : 15000;
-            HttpURLConnection conn = null;
-            try {
-                conn = HttpClient.openFollowingRedirects(
-                    app, cand.url, proxy, MirrorLogic.ACCEPT_ANY, ifNoneMatch, null, connectTimeout, cancel);
-                if (conn.getResponseCode() == 304) {
-                    if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
-                        GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordSuccess(cand.mirrorPrefix);
-                    }
-                    ensureLoaded(app);
-                    return false;
-                }
-                String etag = MirrorLogic.sanitizeHeaderValue(conn.getHeaderField("ETag"));
-                byte[] raw;
-                try (InputStream in = new BufferedInputStream(conn.getInputStream(), 16384)) {
-                    raw = PosixFs.readCappedBytes(in, AppCompatLogic.MAX_JSON_BYTES, cancel,
-                        "app-recipes.json exceeds " + AppCompatLogic.MAX_JSON_BYTES + " byte limit");
-                }
-                AppCompatLogic.Rules parsed = AppCompatLogic.parseJson(raw);
-                synchronized (LOCK) {
-                    PosixFs.writePrivateBytesAtomic(cacheFile(app), raw, 0600);
-                    File ef = etagFile(app);
-                    if (!etag.isEmpty()) {
-                        PosixFs.writePrivateBytesAtomic(ef, (etag + "\n").getBytes(StandardCharsets.UTF_8), 0600);
-                    } else {
-                        PosixFs.removeIfFileOrSymlink(ef);
-                    }
-                    DesktopEntryLogic.setActiveRules(parsed);
-                    loaded = true;
-                }
-                AppCatalog.invalidateAll();
-                if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
-                    GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordSuccess(cand.mirrorPrefix);
-                }
-                return true;
-            } catch (IOException e) {
-                if (cancel != null && cancel.isCancelled()) throw new HttpClient.CancelledException();
-                if (e instanceof HttpClient.CancelledException) throw e;
-                lastErr = e;
-                if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
-                    GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordFailure(cand.mirrorPrefix, System.currentTimeMillis());
-                }
-            } finally {
-                if (conn != null) {
-                    if (cancel != null) cancel.conn.compareAndSet(conn, null);
-                    conn.disconnect();
-                }
+        synchronized (LOCK) {
+            PosixFs.writePrivateBytesAtomic(cacheFile(app), res.bytes, 0600);
+            File ef = etagFile(app);
+            if (!res.etag.isEmpty()) {
+                PosixFs.writePrivateBytesAtomic(ef, (res.etag + "\n").getBytes(StandardCharsets.UTF_8), 0600);
+            } else {
+                PosixFs.removeIfFileOrSymlink(ef);
             }
+            DesktopEntryLogic.setActiveRules(parsedHolder[0]);
+            loaded = true;
         }
-        throw lastErr != null ? lastErr : new IOException("Failed to refresh app-recipes.json");
+        AppCatalog.invalidateAll();
+        return true;
     }
 
     /**

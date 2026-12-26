@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.URL;
@@ -113,6 +114,35 @@ public final class HttpClient {
     public interface DlProgress { void onBytes(long done, long total); }
     public interface StreamConsumer { void accept(InputStream in) throws IOException; }
 
+    /**
+     * Validates an HTTP request/redirect hop URL.
+     * When configured on {@link OpenOptions}, called for the initial URL ({@code (initialUrl, initialUrl, initialUrl)})
+     * and for every redirect target ({@code (initialUrl, currentUrl, nextUrl)}).
+     * Returns {@code null} when allowed, or a non-empty error message when rejected.
+     */
+    public interface HopValidator {
+        String validate(String initialUrl, String currentUrl, String nextUrl);
+    }
+
+    /** Optional per-request security, redirect, encoding, and timeout policy for {@link #openFollowingRedirects}. */
+    public static final class OpenOptions {
+        public int connectTimeoutMs = 15000;
+        public int maxRedirectHops = 8;
+        public boolean identityEncoding;
+        public boolean etagFirstHopOnly;
+        public boolean requirePublicDns;
+        public HopValidator hopValidator;
+
+        public OpenOptions() {}
+
+        public OpenOptions connectTimeoutMs(int ms) { this.connectTimeoutMs = ms; return this; }
+        public OpenOptions maxRedirectHops(int hops) { this.maxRedirectHops = hops; return this; }
+        public OpenOptions identityEncoding(boolean v) { this.identityEncoding = v; return this; }
+        public OpenOptions etagFirstHopOnly(boolean v) { this.etagFirstHopOnly = v; return this; }
+        public OpenOptions requirePublicDns(boolean v) { this.requirePublicDns = v; return this; }
+        public OpenOptions hopValidator(HopValidator v) { this.hopValidator = v; return this; }
+    }
+
     /** Returns null when unset so URL.openConnection() honors Android's system/Wi-Fi proxy. */
     public static Proxy parseProxy(String spec) {
         if (spec == null || spec.trim().isEmpty()) return null;
@@ -131,23 +161,12 @@ public final class HttpClient {
         }
     }
 
-    static HttpURLConnection openFollowingRedirects(Context ctx, String urlStr, Proxy proxy,
-                                                    String accept, CancelToken cancel) throws IOException {
-        return openFollowingRedirects(ctx, urlStr, proxy, accept, null, null, 15000, cancel);
-    }
-
-    static HttpURLConnection openFollowingRedirects(Context ctx, String urlStr, Proxy proxy,
-                                                    String accept, String ifNoneMatch,
-                                                    String ifModifiedSince, CancelToken cancel) throws IOException {
-        return openFollowingRedirects(ctx, urlStr, proxy, accept, ifNoneMatch, ifModifiedSince, 15000, cancel);
-    }
-
     public static HttpURLConnection openFollowingRedirects(Context ctx, String urlStr, Proxy proxy,
                                                     String accept, String ifNoneMatch,
                                                     String ifModifiedSince, int connectTimeoutMs,
                                                     CancelToken cancel) throws IOException {
         return openFollowingRedirects(ctx, urlStr, proxy, accept, ifNoneMatch, ifModifiedSince,
-            connectTimeoutMs, false, cancel);
+            new OpenOptions().connectTimeoutMs(connectTimeoutMs), cancel);
     }
 
     public static HttpURLConnection openFollowingRedirects(Context ctx, String urlStr, Proxy proxy,
@@ -155,27 +174,50 @@ public final class HttpClient {
                                                     String ifModifiedSince, int connectTimeoutMs,
                                                     boolean identityEncoding,
                                                     CancelToken cancel) throws IOException {
+        return openFollowingRedirects(ctx, urlStr, proxy, accept, ifNoneMatch, ifModifiedSince,
+            new OpenOptions().connectTimeoutMs(connectTimeoutMs).identityEncoding(identityEncoding), cancel);
+    }
+
+    public static HttpURLConnection openFollowingRedirects(Context ctx, String urlStr, Proxy proxy,
+                                                    String accept, String ifNoneMatch,
+                                                    String ifModifiedSince, OpenOptions opts,
+                                                    CancelToken cancel) throws IOException {
         if (cancel != null) cancel.check();
         String cur = MirrorLogic.normalizeUrl(urlStr);
         if (cur.isEmpty()) throw new IOException(I18n.t(S.distro_err_unsupported_url));
         String initialUrl = cur;
+        int connTimeout = (opts != null && opts.connectTimeoutMs > 0) ? opts.connectTimeoutMs : 15000;
+        int maxHops = (opts != null && opts.maxRedirectHops >= 0) ? opts.maxRedirectHops : 8;
+        boolean identityEncoding = opts != null && opts.identityEncoding;
+        boolean etagFirstHopOnly = opts != null && opts.etagFirstHopOnly;
+        boolean requirePublicDns = opts != null && opts.requirePublicDns;
+        HopValidator hopValidator = opts != null ? opts.hopValidator : null;
+        if (hopValidator != null) {
+            String initErr = hopValidator.validate(initialUrl, initialUrl, cur);
+            if (initErr != null) {
+                throw new IOException(initErr);
+            }
+        }
+        String effAccept = (accept != null && !accept.isEmpty()) ? accept : MirrorLogic.ACCEPT_ANY;
         String ua = PrefsStore.effectiveUserAgent(ctx);
         String lang = MirrorLogic.buildAcceptLanguage(I18n.currentLocale());
         String cleanEtag = MirrorLogic.sanitizeHeaderValue(ifNoneMatch);
         String cleanMod = MirrorLogic.sanitizeHeaderValue(ifModifiedSince);
         String ghToken = ctx != null ? PrefsStore.getGithubToken(ctx) : "";
-        boolean allow304 = !cleanEtag.isEmpty() || !cleanMod.isEmpty();
-        int connTimeout = connectTimeoutMs > 0 ? connectTimeoutMs : 15000;
-        for (int hops = 0; hops < 8; hops++) {
+        boolean hasConditionals = !cleanEtag.isEmpty() || !cleanMod.isEmpty();
+        for (int hops = 0; hops <= maxHops; hops++) {
             if (cancel != null) cancel.check();
             URL u = new URL(cur);
+            if (requirePublicDns) {
+                validatePublicHostAddresses(u.getHost(), proxy);
+            }
             HttpURLConnection conn = (HttpURLConnection) (proxy != null ? u.openConnection(proxy) : u.openConnection());
             conn.setConnectTimeout(connTimeout);
             conn.setReadTimeout(30000);
             conn.setInstanceFollowRedirects(false);
             conn.setUseCaches(false);
             conn.setRequestProperty("User-Agent", ua);
-            conn.setRequestProperty("Accept", accept);
+            conn.setRequestProperty("Accept", effAccept);
             conn.setRequestProperty("Accept-Language", lang);
             if (identityEncoding) {
                 conn.setRequestProperty("Accept-Encoding", "identity");
@@ -184,8 +226,9 @@ public final class HttpClient {
             if (attachToken) {
                 conn.setRequestProperty("Authorization", "Bearer " + ghToken);
             }
-            if (!cleanEtag.isEmpty()) conn.setRequestProperty("If-None-Match", cleanEtag);
-            if (!cleanMod.isEmpty()) conn.setRequestProperty("If-Modified-Since", cleanMod);
+            boolean sendConditionals = !etagFirstHopOnly || hops == 0;
+            if (sendConditionals && !cleanEtag.isEmpty()) conn.setRequestProperty("If-None-Match", cleanEtag);
+            if (sendConditionals && !cleanMod.isEmpty()) conn.setRequestProperty("If-Modified-Since", cleanMod);
             if (cancel != null) {
                 cancel.conn.set(conn);
                 if (cancel.isCancelled()) {
@@ -214,16 +257,19 @@ public final class HttpClient {
                 String loc = conn.getHeaderField("Location");
                 conn.disconnect();
                 if (cancel != null) cancel.conn.compareAndSet(conn, null);
-                if (loc == null) throw new IOException("Redirect without Location");
-                String next = new URL(u, loc).toString();
-                String redirErr = MirrorLogic.validateHttpRedirect(initialUrl, cur, next);
+                if (hops >= maxHops) throw new IOException("Too many redirects");
+                if (loc == null || loc.trim().isEmpty()) throw new IOException("Redirect without Location");
+                String next = new URL(u, loc.trim()).toString();
+                String redirErr = hopValidator != null
+                    ? hopValidator.validate(initialUrl, cur, next)
+                    : MirrorLogic.validateHttpRedirect(initialUrl, cur, next);
                 if (redirErr != null) {
                     throw new IOException(redirErr);
                 }
                 cur = next;
                 continue;
             }
-            if (code == 304 && allow304) {
+            if (code == 304 && hasConditionals && sendConditionals) {
                 return conn;
             }
             if (code != 200) {
@@ -252,6 +298,30 @@ public final class HttpClient {
             return conn;
         }
         throw new IOException("Too many redirects");
+    }
+
+    private static void validatePublicHostAddresses(String rawHost, Proxy proxy) throws IOException {
+        if (rawHost == null || rawHost.trim().isEmpty()) throw new IOException("Empty host");
+        String host = rawHost.trim();
+        if (host.startsWith("[") && host.endsWith("]") && host.length() >= 2) {
+            host = host.substring(1, host.length() - 1);
+        }
+        InetAddress[] addrs;
+        try {
+            addrs = InetAddress.getAllByName(host);
+        } catch (UnknownHostException e) {
+            if (proxy != null) return; /* Explicit HTTP proxy handles external DNS */
+            String hostMsg = (e.getMessage() != null && !e.getMessage().isEmpty()) ? e.getMessage() : host;
+            throw new IOException(I18n.t(S.distro_err_dns, hostMsg), e);
+        }
+        if (addrs == null || addrs.length == 0) {
+            throw new IOException(I18n.t(S.distro_err_dns, host));
+        }
+        for (InetAddress addr : addrs) {
+            if (!MirrorLogic.isPublicIpAddress(addr)) {
+                throw new IOException("Blocked local/private redirect address for " + host);
+            }
+        }
     }
 
     public static void downloadWithRedirects(Context ctx, String urlStr, File dest, Proxy proxy,
@@ -304,7 +374,8 @@ public final class HttpClient {
 
     public static void streamUrl(Context ctx, String urlStr, Proxy proxy, CancelToken cancel,
                           StreamConsumer consumer) throws IOException {
-        HttpURLConnection conn = openFollowingRedirects(ctx, urlStr, proxy, MirrorLogic.ACCEPT_ANY, cancel);
+        HttpURLConnection conn = openFollowingRedirects(
+            ctx, urlStr, proxy, MirrorLogic.ACCEPT_ANY, null, null, (OpenOptions) null, cancel);
         try (InputStream in = new BufferedInputStream(conn.getInputStream(), 65536)) {
             if (cancel != null) cancel.check();
             consumer.accept(in);
@@ -320,35 +391,25 @@ public final class HttpClient {
 
     public static String fetchSmallText(Context ctx, String urlStr, Proxy proxy, int maxBytes,
                                  CancelToken cancel) throws IOException {
-        return fetchSmallText(ctx, urlStr, proxy, MirrorLogic.ACCEPT_ANY, maxBytes, cancel);
-    }
-
-    static String fetchSmallText(Context ctx, String urlStr, Proxy proxy, String accept, int maxBytes,
-                                 CancelToken cancel) throws IOException {
-        return fetchSmallTextConditional(ctx, urlStr, proxy, accept, null, maxBytes, 15000, cancel).body;
+        return fetchSmallTextConditional(
+            ctx, urlStr, proxy, MirrorLogic.ACCEPT_ANY, null, maxBytes, 15000, cancel).body;
     }
 
     public static FetchTextResult fetchSmallTextConditional(Context ctx, String urlStr, Proxy proxy, String accept,
                                                      String ifNoneMatch, int maxBytes, int connectTimeoutMs,
                                                      CancelToken cancel) throws IOException {
         HttpURLConnection conn = openFollowingRedirects(
-            ctx, urlStr, proxy, accept, ifNoneMatch, null, connectTimeoutMs, cancel);
+            ctx, urlStr, proxy, accept, ifNoneMatch, null,
+            new OpenOptions().connectTimeoutMs(connectTimeoutMs), cancel);
         try {
             if (conn.getResponseCode() == 304) {
                 return new FetchTextResult(true, "", MirrorLogic.sanitizeHeaderValue(conn.getHeaderField("ETag")));
             }
             String etag = MirrorLogic.sanitizeHeaderValue(conn.getHeaderField("ETag"));
             try (InputStream in = conn.getInputStream()) {
-                ByteArrayOutputStream bos = new ByteArrayOutputStream(Math.min(maxBytes, 1024));
-                byte[] buf = new byte[4096];
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    if (cancel != null) cancel.check();
-                    if (bos.size() + n > maxBytes) throw new IOException(I18n.t(S.distro_err_response_too_large, urlStr));
-                    bos.write(buf, 0, n);
-                }
-                if (cancel != null) cancel.check();
-                return new FetchTextResult(false, bos.toString(StandardCharsets.UTF_8.name()), etag);
+                String body = PosixFs.readCappedUtf8(
+                    in, maxBytes, cancel, I18n.t(S.distro_err_response_too_large, urlStr));
+                return new FetchTextResult(false, body, etag);
             }
         } catch (IOException e) {
             if (cancel != null && cancel.isCancelled()) throw cancel.newCancelledException();

@@ -1,14 +1,10 @@
 package today.honkai.oronix.template;
 
 import android.content.Context;
-import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.Proxy;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -17,11 +13,11 @@ import java.util.Set;
 import java.util.function.Consumer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
-import today.honkai.oronix.core.GithubMirrorPolicy;
 import today.honkai.oronix.core.HttpClient;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.core.VerifiedFetch;
 import today.honkai.oronix.display.ViewportLayoutLogic;
 import today.honkai.oronix.distro.DesktopEntryLogic;
 import today.honkai.oronix.distro.Instance;
@@ -96,18 +92,6 @@ public final class TemplateStore {
             this.upToDateSources = upToDateSources;
             this.failedSources = failedSources;
             this.totalUpdatedPresets = totalUpdatedPresets;
-        }
-    }
-
-    private static final class FetchedRemotePayload {
-        final boolean notModified;
-        final String body;
-        final String etag;
-
-        FetchedRemotePayload(boolean notModified, String body, String etag) {
-            this.notModified = notModified;
-            this.body = body != null ? body : "";
-            this.etag = etag != null ? etag : "";
         }
     }
 
@@ -251,10 +235,10 @@ public final class TemplateStore {
             previewSpec = prepareNewCustomSourceLocked(app, name, rawUrl, cur);
         }
 
-        FetchedRemotePayload payload = fetchRemoteJson(app, previewSpec.url, "", cancel);
+        VerifiedFetch.FetchResult payload = fetchRemoteJson(app, previewSpec.url, "", cancel);
         Set<String> knownPkgSources = knownPackageSourceIds(app);
         List<TemplateLogic.TemplateSpec> parsed = TemplateLogic.parseCustomCatalogJson(
-            payload.body, I18n.isChinese(), previewSpec, knownPkgSources);
+            payload.utf8(), I18n.isChinese(), previewSpec, knownPkgSources);
 
         synchronized (LOCK) {
             List<TemplateSourceLogic.TemplateSourceSpec> cur = listCustomSources(app);
@@ -264,7 +248,7 @@ public final class TemplateStore {
             if (catFile == null || ef == null) {
                 throw new IOException(I18n.t(S.tpl_src_err_url_invalid));
             }
-            PosixFs.writePrivateBytesAtomic(catFile, payload.body.getBytes(StandardCharsets.UTF_8), 0600);
+            PosixFs.writePrivateBytesAtomic(catFile, payload.bytes, 0600);
             writeOrDeleteEtagLocked(ef, payload.etag);
             cur.add(finalSpec);
             saveCustomSourcesLocked(app, cur);
@@ -402,12 +386,7 @@ public final class TemplateStore {
 
     private static String readCachedFileUtf8(File f) {
         synchronized (LOCK) {
-            if (!PosixFs.isValidRegularFile(f, TemplateLogic.MAX_CATALOG_JSON_BYTES)) return null;
-            try {
-                return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
-            } catch (Throwable ignored) {
-                return null;
-            }
+            return PosixFs.readPrivateTextNoFollow(f, TemplateLogic.MAX_CATALOG_JSON_BYTES);
         }
     }
 
@@ -427,17 +406,17 @@ public final class TemplateStore {
             }
         }
 
-        FetchedRemotePayload payload = fetchRemoteJson(app, TemplateLogic.CATALOG_URL, ifNoneMatch, cancel);
+        VerifiedFetch.FetchResult payload = fetchRemoteJson(app, TemplateLogic.CATALOG_URL, ifNoneMatch, cancel);
         if (payload.notModified) {
             int count = loadOfficialPresets(app, I18n.isChinese()).size();
             return new RefreshResult(true, count, lastUpdatedAtMs(app));
         }
 
-        List<TemplateLogic.TemplateSpec> parsed = TemplateLogic.parseCatalogJson(payload.body, I18n.isChinese());
+        List<TemplateLogic.TemplateSpec> parsed = TemplateLogic.parseCatalogJson(payload.utf8(), I18n.isChinese());
         long updatedAt;
         synchronized (LOCK) {
             File catFile = catalogFile(app);
-            PosixFs.writePrivateBytesAtomic(catFile, payload.body.getBytes(StandardCharsets.UTF_8), 0600);
+            PosixFs.writePrivateBytesAtomic(catFile, payload.bytes, 0600);
             writeOrDeleteEtagLocked(etagFile(app), payload.etag);
             updatedAt = catFile.lastModified();
             if (updatedAt <= 0L) updatedAt = System.currentTimeMillis();
@@ -471,14 +450,14 @@ public final class TemplateStore {
             }
         }
 
-        FetchedRemotePayload payload = fetchRemoteJson(app, source.url, ifNoneMatch, cancel);
+        VerifiedFetch.FetchResult payload = fetchRemoteJson(app, source.url, ifNoneMatch, cancel);
         if (payload.notModified) {
             int count = loadCustomSourcePresets(app, source, I18n.isChinese(), knownPkgSources).size();
             return new RefreshResult(true, count, sourceLastUpdatedAtMs(app, source.id));
         }
 
         List<TemplateLogic.TemplateSpec> parsed = TemplateLogic.parseCustomCatalogJson(
-            payload.body, I18n.isChinese(), source, knownPkgSources);
+            payload.utf8(), I18n.isChinese(), source, knownPkgSources);
         long updatedAt;
         synchronized (LOCK) {
             /* Guard against race where the user deleted this source while refresh was in flight. */
@@ -492,7 +471,7 @@ public final class TemplateStore {
             if (!stillPresent) {
                 return new RefreshResult(false, parsed.size(), System.currentTimeMillis());
             }
-            PosixFs.writePrivateBytesAtomic(catFile, payload.body.getBytes(StandardCharsets.UTF_8), 0600);
+            PosixFs.writePrivateBytesAtomic(catFile, payload.bytes, 0600);
             writeOrDeleteEtagLocked(ef, payload.etag);
             updatedAt = catFile.lastModified();
             if (updatedAt <= 0L) updatedAt = System.currentTimeMillis();
@@ -535,72 +514,32 @@ public final class TemplateStore {
         return new AllRefreshResult(outcomes, updatedSources, upToDateSources, failedSources, totalUpdatedPresets);
     }
 
-    private static FetchedRemotePayload fetchRemoteJson(Context app, String targetUrl, String ifNoneMatch,
-                                                        HttpClient.CancelToken cancel) throws IOException {
+    private static VerifiedFetch.FetchResult fetchRemoteJson(Context app, String targetUrl, String ifNoneMatch,
+                                                             HttpClient.CancelToken cancel) throws IOException {
         String normUrl = TemplateSourceLogic.normalizeCatalogUrl(targetUrl);
         if (normUrl.isEmpty()) {
             throw new IOException(I18n.t(S.tpl_src_err_url_invalid));
         }
-        String rawProxy = PrefsStore.getProxy(app);
-        Proxy proxy = HttpClient.parseProxy(rawProxy);
-        List<GithubMirrorPolicy.CandidateUrl> candidates = PrefsStore.githubCandidateUrls(app, normUrl, rawProxy);
-        if (candidates.isEmpty()) {
-            throw new IOException(I18n.t(S.tpl_err_catalog_refresh));
-        }
-
-        IOException lastErr = null;
-        for (GithubMirrorPolicy.CandidateUrl cand : candidates) {
-            if (cancel != null) cancel.check();
-            int connectTimeout = cand.isMirrored() ? GithubMirrorPolicy.MIRROR_CONNECT_TIMEOUT_MS : 15000;
-            HttpURLConnection conn = null;
-            try {
-                conn = HttpClient.openFollowingRedirects(
-                    app, cand.url, proxy, MirrorLogic.ACCEPT_ANY, ifNoneMatch, null, connectTimeout, cancel);
-                if (conn.getResponseCode() == 304) {
-                    if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
-                        GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordSuccess(cand.mirrorPrefix);
+        return VerifiedFetch.fetchConditionalBytesWithMirrors(
+            app,
+            normUrl,
+            new VerifiedFetch.MirrorOptions()
+                .emptyCandidatesMessage(I18n.t(S.tpl_err_catalog_refresh))
+                .allFailedMessage(I18n.t(S.tpl_err_catalog_refresh)),
+            new VerifiedFetch.FetchOptions(TemplateLogic.MAX_CATALOG_JSON_BYTES)
+                .ifNoneMatch(ifNoneMatch != null && !ifNoneMatch.isEmpty() ? ifNoneMatch : null)
+                .tooLargeMessage(I18n.t(S.tplstore_err_file_mb_limit, TemplateLogic.MAX_CATALOG_JSON_BYTES / 1048576))
+                .payloadValidator(r -> {
+                    if (!r.notModified && r.utf8().trim().isEmpty()) {
+                        throw new IOException(I18n.t(S.tplstore_err_remote_empty));
                     }
-                    return new FetchedRemotePayload(true, "", "");
-                }
-
-                String etag = MirrorLogic.sanitizeHeaderValue(conn.getHeaderField("ETag"));
-                String json;
-                try (InputStream in = new BufferedInputStream(conn.getInputStream(), 16384)) {
-                    json = PosixFs.readCappedUtf8(in, TemplateLogic.MAX_CATALOG_JSON_BYTES, cancel,
-                        I18n.t(S.tplstore_err_file_mb_limit, TemplateLogic.MAX_CATALOG_JSON_BYTES / 1048576));
-                }
-                if (json.trim().isEmpty()) {
-                    throw new IOException(I18n.t(S.tplstore_err_remote_empty));
-                }
-                if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
-                    GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordSuccess(cand.mirrorPrefix);
-                }
-                return new FetchedRemotePayload(false, json, etag);
-            } catch (IOException e) {
-                if (cancel != null && cancel.isCancelled()) throw new HttpClient.CancelledException();
-                if (e instanceof HttpClient.CancelledException) throw e;
-                lastErr = e;
-                if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
-                    GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordFailure(cand.mirrorPrefix, System.currentTimeMillis());
-                }
-            } finally {
-                if (conn != null) {
-                    if (cancel != null) cancel.conn.compareAndSet(conn, null);
-                    conn.disconnect();
-                }
-            }
-        }
-        throw lastErr != null ? lastErr : new IOException(I18n.t(S.tpl_err_catalog_refresh));
+                }),
+            cancel);
     }
 
     private static String readEtagLocked(File ef) {
-        if (!PosixFs.isValidRegularFile(ef, 4096)) return "";
-        try {
-            String raw = new String(Files.readAllBytes(ef.toPath()), StandardCharsets.UTF_8);
-            return MirrorLogic.sanitizeHeaderValue(raw);
-        } catch (Throwable ignored) {
-            return "";
-        }
+        String raw = PosixFs.readPrivateTextNoFollow(ef, 4096);
+        return raw != null ? MirrorLogic.sanitizeHeaderValue(raw) : "";
     }
 
     private static void writeOrDeleteEtagLocked(File ef, String etag) throws IOException {

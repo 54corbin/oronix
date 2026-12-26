@@ -12,7 +12,6 @@ import android.os.Handler;
 import android.os.Looper;
 import java.io.File;
 import java.io.IOException;
-import java.net.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -29,13 +28,13 @@ import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
 import today.honkai.oronix.core.CompanionPackageVerifier;
 import today.honkai.oronix.core.ComponentHubLogic;
-import today.honkai.oronix.core.GithubMirrorPolicy;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.HttpClient;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.UpdateManifestLogic;
+import today.honkai.oronix.core.VerifiedFetch;
 import today.honkai.oronix.distro.AppCompatStore;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
@@ -343,8 +342,27 @@ public final class UpdateHubStore {
         }
     }
 
-    private static String readCachedEtag(Context app) {
-        File ef = etagFile(app);
+    private interface ManifestParser<T> {
+        T parse(String json);
+    }
+
+    private static final class FetchedManifestEntry<T> {
+        final ManifestFetchStatus status;
+        final T parsed;
+        final String body;
+        final String etag;
+        final String error;
+
+        FetchedManifestEntry(ManifestFetchStatus status, T parsed, String body, String etag, String error) {
+            this.status = status;
+            this.parsed = parsed;
+            this.body = body;
+            this.etag = etag != null ? etag : "";
+            this.error = error != null ? error : "";
+        }
+    }
+
+    private static String readCachedEtagFile(File ef) {
         String raw;
         synchronized (MANIFEST_LOCK) {
             raw = PosixFs.readPrivateTextNoFollow(ef, 4096);
@@ -352,9 +370,7 @@ public final class UpdateHubStore {
         return raw != null ? MirrorLogic.sanitizeHeaderValue(raw.trim()) : "";
     }
 
-    private static void saveManifestAtomic(Context app, String body, String etag) throws IOException {
-        File mf = manifestFile(app);
-        File ef = etagFile(app);
+    private static void saveJsonAndEtagAtomic(File mf, File ef, String body, String etag) throws IOException {
         String cleanEtag = MirrorLogic.sanitizeHeaderValue(etag);
         synchronized (MANIFEST_LOCK) {
             PosixFs.writePrivateTextIfChanged(mf, body, 0600);
@@ -366,13 +382,100 @@ public final class UpdateHubStore {
         }
     }
 
-    private static void saveEtagOnlyBestEffort(Context app, String etag) {
+    private static void saveEtagOnlyBestEffort(File ef, String etag) {
         String cleanEtag = MirrorLogic.sanitizeHeaderValue(etag);
         if (cleanEtag.isEmpty()) return;
         synchronized (MANIFEST_LOCK) {
             try {
-                PosixFs.writePrivateTextIfChanged(etagFile(app), cleanEtag + "\n", 0600);
+                PosixFs.writePrivateTextIfChanged(ef, cleanEtag + "\n", 0600);
             } catch (Throwable ignored) {}
+        }
+    }
+
+    private static <T> FetchedManifestEntry<T> fetchManifestEntryOnline(
+            Context app,
+            String url,
+            int maxBytes,
+            File dataFile,
+            File etagFile,
+            T cached,
+            String defaultErrorMsg,
+            ManifestParser<T> parser,
+            HttpClient.CancelToken cancel) {
+        if (cancel != null && cancel.isCancelled()) {
+            return new FetchedManifestEntry<>(ManifestFetchStatus.FAILED, cached, null, "", I18n.t(S.distro_err_cancelled));
+        }
+        String savedEtag = cached != null ? readCachedEtagFile(etagFile) : "";
+        boolean[] sawMirror404 = { false };
+        FetchedManifestEntry<T> entry;
+        try {
+            entry = VerifiedFetch.runWithMirrors(
+                app,
+                url,
+                new VerifiedFetch.MirrorOptions()
+                    .requireHttpsCandidate(true)
+                    .skipCooldownOnError(e -> e instanceof HttpClient.HttpStatusException
+                        && ((HttpClient.HttpStatusException) e).statusCode == 404)
+                    .emptyCandidatesMessage("No candidate URL")
+                    .allFailedMessage(defaultErrorMsg),
+                cancel,
+                (cand, proxy, timeout) -> {
+                    try {
+                        VerifiedFetch.FetchResult res = VerifiedFetch.fetchConditionalBytes(
+                            app, cand.url, proxy,
+                            new VerifiedFetch.FetchOptions(maxBytes)
+                                .accept("application/json, */*;q=0.8")
+                                .ifNoneMatch(savedEtag.isEmpty() ? null : savedEtag)
+                                .connectTimeoutMs(timeout),
+                            cancel);
+                        if (res.notModified && cached != null) {
+                            return new FetchedManifestEntry<>(ManifestFetchStatus.NOT_MODIFIED, cached, null, res.etag, "");
+                        }
+                        String body = res.utf8();
+                        T parsed;
+                        try {
+                            parsed = parser.parse(body);
+                        } catch (IllegalArgumentException iae) {
+                            throw new IOException(safeErr(iae), iae);
+                        }
+                        return new FetchedManifestEntry<>(ManifestFetchStatus.UPDATED, parsed, body, res.etag, "");
+                    } catch (HttpClient.HttpStatusException hse) {
+                        if (hse.statusCode == 404) {
+                            if (!cand.isMirrored()) {
+                                return new FetchedManifestEntry<>(ManifestFetchStatus.NOT_PUBLISHED_404, cached, null, "", "");
+                            }
+                            sawMirror404[0] = true;
+                        }
+                        throw hse;
+                    }
+                });
+        } catch (HttpClient.CancelledException ce) {
+            return new FetchedManifestEntry<>(ManifestFetchStatus.FAILED, cached, null, "", I18n.t(S.distro_err_cancelled));
+        } catch (Throwable t) {
+            if (cancel != null && cancel.isCancelled()) {
+                return new FetchedManifestEntry<>(ManifestFetchStatus.FAILED, cached, null, "", I18n.t(S.distro_err_cancelled));
+            }
+            if (sawMirror404[0]) {
+                return new FetchedManifestEntry<>(ManifestFetchStatus.NOT_PUBLISHED_404, cached, null, "", "");
+            }
+            String msg = safeErr(t);
+            return new FetchedManifestEntry<>(ManifestFetchStatus.FAILED, cached, null, "",
+                msg.isEmpty() ? defaultErrorMsg : msg);
+        }
+        if (entry.status == ManifestFetchStatus.NOT_MODIFIED) {
+            saveEtagOnlyBestEffort(etagFile, entry.etag);
+            return entry;
+        }
+        if (entry.status == ManifestFetchStatus.NOT_PUBLISHED_404) {
+            return entry;
+        }
+        try {
+            saveJsonAndEtagAtomic(dataFile, etagFile, entry.body, entry.etag);
+            return entry;
+        } catch (Throwable t) {
+            String msg = safeErr(t);
+            return new FetchedManifestEntry<>(ManifestFetchStatus.FAILED, cached, null, "",
+                msg.isEmpty() ? defaultErrorMsg : msg);
         }
     }
 
@@ -387,68 +490,17 @@ public final class UpdateHubStore {
         }
         Context app = ctx.getApplicationContext();
         UpdateManifestLogic.UpdateManifest cached = readCachedManifest(app);
-        if (cancel != null && cancel.isCancelled()) {
-            return new ManifestFetchResult(ManifestFetchStatus.FAILED, cached, I18n.t(S.distro_err_cancelled));
-        }
-
-        String savedEtag = cached != null ? readCachedEtag(app) : "";
-        String effProxy = PrefsStore.getProxy(app);
-        Proxy proxy = HttpClient.parseProxy(effProxy);
-        List<GithubMirrorPolicy.CandidateUrl> candidates = PrefsStore.githubCandidateUrls(
-            app, UpdateManifestLogic.UPDATES_MANIFEST_URL, effProxy);
-        if (candidates.isEmpty()) {
-            return new ManifestFetchResult(ManifestFetchStatus.FAILED, cached, "No candidate URL");
-        }
-
-        boolean sawMirror404 = false;
-        String lastErr = "";
-        for (GithubMirrorPolicy.CandidateUrl cand : candidates) {
-            if (cancel != null && cancel.isCancelled()) {
-                return new ManifestFetchResult(ManifestFetchStatus.FAILED, cached, I18n.t(S.distro_err_cancelled));
-            }
-            if (MirrorLogic.validateHttpRedirect("https://github.com/", "https://github.com/", cand.url) != null) {
-                continue;
-            }
-            int timeout = cand.isMirrored() ? GithubMirrorPolicy.MIRROR_CONNECT_TIMEOUT_MS : 15000;
-            try {
-                HttpClient.FetchTextResult res = HttpClient.fetchSmallTextConditional(
-                    app, cand.url, proxy, "application/json, */*;q=0.8",
-                    savedEtag.isEmpty() ? null : savedEtag,
-                    UpdateManifestLogic.MAX_MANIFEST_BYTES, timeout, cancel);
-                if (res.notModified && cached != null) {
-                    recordMirrorOk(cand);
-                    saveEtagOnlyBestEffort(app, res.etag);
-                    return new ManifestFetchResult(ManifestFetchStatus.NOT_MODIFIED, cached, "");
-                }
-                UpdateManifestLogic.UpdateManifest parsed = UpdateManifestLogic.parse(res.body);
-                saveManifestAtomic(app, res.body, res.etag);
-                recordMirrorOk(cand);
-                return new ManifestFetchResult(ManifestFetchStatus.UPDATED, parsed, "");
-            } catch (HttpClient.CancelledException ce) {
-                return new ManifestFetchResult(ManifestFetchStatus.FAILED, cached, I18n.t(S.distro_err_cancelled));
-            } catch (HttpClient.HttpStatusException hse) {
-                if (hse.statusCode == 404) {
-                    if (!cand.isMirrored()) {
-                        return new ManifestFetchResult(ManifestFetchStatus.NOT_PUBLISHED_404, cached, "");
-                    }
-                    sawMirror404 = true;
-                    continue;
-                }
-                lastErr = safeErr(hse);
-                recordMirrorFail(cand);
-            } catch (Throwable t) {
-                if (cancel != null && cancel.isCancelled()) {
-                    return new ManifestFetchResult(ManifestFetchStatus.FAILED, cached, I18n.t(S.distro_err_cancelled));
-                }
-                lastErr = safeErr(t);
-                recordMirrorFail(cand);
-            }
-        }
-        if (sawMirror404) {
-            return new ManifestFetchResult(ManifestFetchStatus.NOT_PUBLISHED_404, cached, "");
-        }
-        return new ManifestFetchResult(
-            ManifestFetchStatus.FAILED, cached, lastErr.isEmpty() ? "Failed to fetch updates manifest" : lastErr);
+        FetchedManifestEntry<UpdateManifestLogic.UpdateManifest> res = fetchManifestEntryOnline(
+            app,
+            UpdateManifestLogic.UPDATES_MANIFEST_URL,
+            UpdateManifestLogic.MAX_MANIFEST_BYTES,
+            manifestFile(app),
+            etagFile(app),
+            cached,
+            "Failed to fetch updates manifest",
+            UpdateManifestLogic::parse,
+            cancel);
+        return new ManifestFetchResult(res.status, res.parsed, res.error);
     }
 
     private static File directManifestFile(Context app, String id) {
@@ -481,40 +533,6 @@ public final class UpdateHubStore {
         }
     }
 
-    private static String readCachedDirectEtag(Context app, String id) {
-        File ef = directEtagFile(app, id);
-        String raw;
-        synchronized (MANIFEST_LOCK) {
-            raw = PosixFs.readPrivateTextNoFollow(ef, 4096);
-        }
-        return raw != null ? MirrorLogic.sanitizeHeaderValue(raw.trim()) : "";
-    }
-
-    private static void saveDirectPackageAtomic(Context app, String id, String body, String etag)
-            throws IOException {
-        File mf = directManifestFile(app, id);
-        File ef = directEtagFile(app, id);
-        String cleanEtag = MirrorLogic.sanitizeHeaderValue(etag);
-        synchronized (MANIFEST_LOCK) {
-            PosixFs.writePrivateTextIfChanged(mf, body, 0600);
-            if (!cleanEtag.isEmpty()) {
-                PosixFs.writePrivateTextIfChanged(ef, cleanEtag + "\n", 0600);
-            } else {
-                PosixFs.removeIfFileOrSymlink(ef);
-            }
-        }
-    }
-
-    private static void saveDirectEtagOnlyBestEffort(Context app, String id, String etag) {
-        String cleanEtag = MirrorLogic.sanitizeHeaderValue(etag);
-        if (cleanEtag.isEmpty()) return;
-        synchronized (MANIFEST_LOCK) {
-            try {
-                PosixFs.writePrivateTextIfChanged(directEtagFile(app, id), cleanEtag + "\n", 0600);
-            } catch (Throwable ignored) {}
-        }
-    }
-
     /**
      * Fetches a single component's per-repository {@code release-meta/release-manifest.json}
      * with proxy, GitHub mirror failover, PAT, conditional {@code If-None-Match} ETag, and strict
@@ -533,69 +551,17 @@ public final class UpdateHubStore {
         }
         Context app = ctx.getApplicationContext();
         UpdateManifestLogic.PackageRelease cached = readCachedDirectPackage(app, id);
-        if (cancel != null && cancel.isCancelled()) {
-            return new PackageFetchResult(ManifestFetchStatus.FAILED, cached, I18n.t(S.distro_err_cancelled));
-        }
-
-        String savedEtag = cached != null ? readCachedDirectEtag(app, id) : "";
-        String effProxy = PrefsStore.getProxy(app);
-        Proxy proxy = HttpClient.parseProxy(effProxy);
-        List<GithubMirrorPolicy.CandidateUrl> candidates = PrefsStore.githubCandidateUrls(app, url, effProxy);
-        if (candidates.isEmpty()) {
-            return new PackageFetchResult(ManifestFetchStatus.FAILED, cached, "No candidate URL");
-        }
-
-        boolean sawMirror404 = false;
-        String lastErr = "";
-        for (GithubMirrorPolicy.CandidateUrl cand : candidates) {
-            if (cancel != null && cancel.isCancelled()) {
-                return new PackageFetchResult(ManifestFetchStatus.FAILED, cached, I18n.t(S.distro_err_cancelled));
-            }
-            if (MirrorLogic.validateHttpRedirect("https://github.com/", "https://github.com/", cand.url) != null) {
-                continue;
-            }
-            int timeout = cand.isMirrored() ? GithubMirrorPolicy.MIRROR_CONNECT_TIMEOUT_MS : 15000;
-            try {
-                HttpClient.FetchTextResult res = HttpClient.fetchSmallTextConditional(
-                    app, cand.url, proxy, "application/json, */*;q=0.8",
-                    savedEtag.isEmpty() ? null : savedEtag,
-                    UpdateManifestLogic.MAX_SINGLE_MANIFEST_BYTES, timeout, cancel);
-                if (res.notModified && cached != null) {
-                    recordMirrorOk(cand);
-                    saveDirectEtagOnlyBestEffort(app, id, res.etag);
-                    return new PackageFetchResult(ManifestFetchStatus.NOT_MODIFIED, cached, "");
-                }
-                UpdateManifestLogic.PackageRelease parsed =
-                    UpdateManifestLogic.parseSinglePackageManifest(res.body, id, expectedPkg);
-                saveDirectPackageAtomic(app, id, res.body, res.etag);
-                recordMirrorOk(cand);
-                return new PackageFetchResult(ManifestFetchStatus.UPDATED, parsed, "");
-            } catch (HttpClient.CancelledException ce) {
-                return new PackageFetchResult(ManifestFetchStatus.FAILED, cached, I18n.t(S.distro_err_cancelled));
-            } catch (HttpClient.HttpStatusException hse) {
-                if (hse.statusCode == 404) {
-                    if (!cand.isMirrored()) {
-                        return new PackageFetchResult(ManifestFetchStatus.NOT_PUBLISHED_404, cached, "");
-                    }
-                    sawMirror404 = true;
-                    continue;
-                }
-                lastErr = safeErr(hse);
-                recordMirrorFail(cand);
-            } catch (Throwable t) {
-                if (cancel != null && cancel.isCancelled()) {
-                    return new PackageFetchResult(ManifestFetchStatus.FAILED, cached, I18n.t(S.distro_err_cancelled));
-                }
-                lastErr = safeErr(t);
-                recordMirrorFail(cand);
-            }
-        }
-        if (sawMirror404) {
-            return new PackageFetchResult(ManifestFetchStatus.NOT_PUBLISHED_404, cached, "");
-        }
-        return new PackageFetchResult(
-            ManifestFetchStatus.FAILED, cached,
-            lastErr.isEmpty() ? ("Failed to fetch release-meta for " + id) : lastErr);
+        FetchedManifestEntry<UpdateManifestLogic.PackageRelease> res = fetchManifestEntryOnline(
+            app,
+            url,
+            UpdateManifestLogic.MAX_SINGLE_MANIFEST_BYTES,
+            directManifestFile(app, id),
+            directEtagFile(app, id),
+            cached,
+            "Failed to fetch release-meta for " + id,
+            body -> UpdateManifestLogic.parseSinglePackageManifest(body, id, expectedPkg),
+            cancel);
+        return new PackageFetchResult(res.status, res.parsed, res.error);
     }
 
     /* ======================== LOCAL SNAPSHOT BUILDER ======================== */
@@ -1293,18 +1259,6 @@ public final class UpdateHubStore {
     private static void notifyStage(Consumer<String> onStage, String stage) {
         if (onStage != null && stage != null) {
             try { onStage.accept(stage); } catch (Throwable ignored) {}
-        }
-    }
-
-    private static void recordMirrorOk(GithubMirrorPolicy.CandidateUrl cand) {
-        if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
-            GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordSuccess(cand.mirrorPrefix);
-        }
-    }
-
-    private static void recordMirrorFail(GithubMirrorPolicy.CandidateUrl cand) {
-        if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
-            GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordFailure(cand.mirrorPrefix, System.currentTimeMillis());
         }
     }
 

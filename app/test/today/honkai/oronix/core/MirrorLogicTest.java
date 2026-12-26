@@ -3,6 +3,7 @@ package today.honkai.oronix.core;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.StringReader;
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -935,6 +936,86 @@ public final class MirrorLogicTest {
         check("Unsafe redirect downgrade".equals(MirrorLogic.validateHttpRedirect(
             "https://127.0.0.1:8443/a", "https://127.0.0.1:8443/a", "http://127.0.0.1:8080/b")),
             "blocks https -> http downgrade even on loopback origin");
+
+        /* 19. Pure-JVM DNS/IP SSRF public-address validation (IPv4, IPv6, ULA, IPv4-mapped) */
+        check(!MirrorLogic.isPublicIpv4Bytes(-1, 0) && !MirrorLogic.isPublicIpv4Bytes(256, 0)
+            && !MirrorLogic.isPublicIpv4Bytes(1, -1) && !MirrorLogic.isPublicIpv4Bytes(1, 256),
+            "isPublicIpv4Bytes rejects out-of-range octets");
+        check(!MirrorLogic.isPublicIpv4Bytes(0, 0) && !MirrorLogic.isPublicIpv4Bytes(127, 0)
+            && !MirrorLogic.isPublicIpv4Bytes(10, 0) && !MirrorLogic.isPublicIpv4Bytes(169, 254)
+            && !MirrorLogic.isPublicIpv4Bytes(172, 16) && !MirrorLogic.isPublicIpv4Bytes(172, 31)
+            && !MirrorLogic.isPublicIpv4Bytes(192, 168) && !MirrorLogic.isPublicIpv4Bytes(224, 0)
+            && !MirrorLogic.isPublicIpv4Bytes(240, 0) && !MirrorLogic.isPublicIpv4Bytes(255, 255),
+            "isPublicIpv4Bytes blocks private/special/multicast/reserved ranges");
+        check(MirrorLogic.isPublicIpv4Bytes(1, 1) && MirrorLogic.isPublicIpv4Bytes(8, 8)
+            && MirrorLogic.isPublicIpv4Bytes(140, 82) && MirrorLogic.isPublicIpv4Bytes(169, 253)
+            && MirrorLogic.isPublicIpv4Bytes(169, 255) && MirrorLogic.isPublicIpv4Bytes(172, 15)
+            && MirrorLogic.isPublicIpv4Bytes(172, 32) && MirrorLogic.isPublicIpv4Bytes(192, 167)
+            && MirrorLogic.isPublicIpv4Bytes(192, 169) && MirrorLogic.isPublicIpv4Bytes(223, 255),
+            "isPublicIpv4Bytes allows public ranges and boundary neighbors");
+
+        try {
+            check(!MirrorLogic.isPublicIpAddress(null), "isPublicIpAddress rejects null");
+            byte[][] blockedIps = {
+                { 0, 0, 0, 0 },
+                { 0, 1, 2, 3 },
+                { 127, 0, 0, 1 },
+                { 127, (byte) 255, (byte) 255, (byte) 254 },
+                { 10, 0, 0, 1 },
+                { 10, (byte) 255, (byte) 255, (byte) 255 },
+                { (byte) 169, (byte) 254, (byte) 169, (byte) 254 },
+                { (byte) 172, 16, 0, 1 },
+                { (byte) 172, 31, (byte) 255, (byte) 255 },
+                { (byte) 192, (byte) 168, 0, 1 },
+                { (byte) 224, 0, 0, 1 },
+                { (byte) 240, 0, 0, 1 },
+                { (byte) 255, (byte) 255, (byte) 255, (byte) 255 },
+                /* IPv6 ::, ::1, fe80::1, febf::1, fc00::1, fd12::1, ff02::1 */
+                { 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0 },
+                { 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 },
+                { (byte) 0xfe, (byte) 0x80, 0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 },
+                { (byte) 0xfe, (byte) 0xbf, 0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 },
+                { (byte) 0xfc, 0, 0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 },
+                { (byte) 0xfd, 0x12, 0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 },
+                { (byte) 0xff, 0x02, 0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 },
+                /* IPv4-mapped ::ffff:a.b.c.d private/non-public */
+                { 0,0,0,0, 0,0,0,0, 0,0,(byte) 0xff,(byte) 0xff, 0,0,0,0 },
+                { 0,0,0,0, 0,0,0,0, 0,0,(byte) 0xff,(byte) 0xff, 127,0,0,1 },
+                { 0,0,0,0, 0,0,0,0, 0,0,(byte) 0xff,(byte) 0xff, 10,0,0,1 },
+                { 0,0,0,0, 0,0,0,0, 0,0,(byte) 0xff,(byte) 0xff, (byte) 169,(byte) 254,1,1 },
+                { 0,0,0,0, 0,0,0,0, 0,0,(byte) 0xff,(byte) 0xff, (byte) 172,16,0,1 },
+                { 0,0,0,0, 0,0,0,0, 0,0,(byte) 0xff,(byte) 0xff, (byte) 192,(byte) 168,1,5 },
+                { 0,0,0,0, 0,0,0,0, 0,0,(byte) 0xff,(byte) 0xff, (byte) 224,0,0,1 },
+                /* IPv4-compatible ::a.b.c.d private/loopback */
+                { 0,0,0,0, 0,0,0,0, 0,0,0,0, 127,0,0,1 },
+                { 0,0,0,0, 0,0,0,0, 0,0,0,0, 10,0,0,1 }
+            };
+            for (byte[] raw : blockedIps) {
+                InetAddress addr = InetAddress.getByAddress(raw);
+                check(!MirrorLogic.isPublicIpAddress(addr), "blocks non-public IP: " + addr.getHostAddress());
+            }
+
+            byte[][] publicIps = {
+                { 1, 1, 1, 1 },
+                { 8, 8, 8, 8 },
+                { (byte) 140, 82, 121, 4 },
+                { (byte) 172, 15, (byte) 255, (byte) 255 },
+                { (byte) 172, 32, 0, 1 },
+                { (byte) 192, (byte) 167, 1, 1 },
+                { (byte) 192, (byte) 169, 1, 1 },
+                { (byte) 223, (byte) 255, (byte) 255, (byte) 255 },
+                { 0x26, 0x06, 0x47, 0, 0,0,0,0, 0,0,0,0, 0,0,0x11,0x11 },
+                { 0x20, 0x01, 0x48, 0x60, 0x48, 0x60, 0,0, 0,0,0,0, 0,0,(byte) 0x88,(byte) 0x88 },
+                { 0,0,0,0, 0,0,0,0, 0,0,(byte) 0xff,(byte) 0xff, 1,1,1,1 },
+                { 0,0,0,0, 0,0,0,0, 0,0,(byte) 0xff,(byte) 0xff, (byte) 140,82,121,4 }
+            };
+            for (byte[] raw : publicIps) {
+                InetAddress addr = InetAddress.getByAddress(raw);
+                check(MirrorLogic.isPublicIpAddress(addr), "allows public IP: " + addr.getHostAddress());
+            }
+        } catch (Exception e) {
+            throw new AssertionError("FAIL: isPublicIpAddress test: " + e.getMessage(), e);
+        }
 
         System.out.println("MirrorLogicTest: ALL PASSED");
     }
