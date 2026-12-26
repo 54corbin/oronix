@@ -4,6 +4,7 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import today.honkai.oronix.core.GuestConfigLogic;
+import today.honkai.oronix.core.GuestScriptAssets;
 
 public final class DesktopEntryLogicTest {
     private static int passed = 0;
@@ -440,6 +441,21 @@ public final class DesktopEntryLogicTest {
         check(termWmPe != null && termWmPe.terminal && !termWmPe.desktopWm,
             "Terminal=true takes precedence over X-Oronix-Desktop-WM=true");
 
+        /* 11. Packaged DesktopEntryLogic templates align with GuestConfigLogic constants */
+        String tplX11 = GuestScriptAssets.load("tpl/x11-lvp-fallback.sh");
+        check(tplX11.contains(GuestConfigLogic.LVP_VK_ICD)
+                && !tplX11.contains("LD_PRELOAD")
+                && !tplX11.contains(GuestConfigLogic.ZINK_SHIM_GUEST),
+            "tpl/x11-lvp-fallback.sh references GuestConfigLogic.LVP_VK_ICD and never touches LD_PRELOAD");
+        for (String tplName : new String[]{ "tpl/electron-vgbm.sh", "tpl/electron-paseo-vgbm.sh" }) {
+            String tpl = GuestScriptAssets.load(tplName);
+            check(tpl.contains("/run/user/0/" + GuestConfigLogic.WL_DMABUF_MARKER)
+                    && tpl.contains("/run/user/0/" + GuestConfigLogic.WL_DMABUF_HEAP_MARKER)
+                    && tpl.contains(GuestConfigLogic.VGBM_SHIM_GUEST)
+                    && tpl.contains(GuestConfigLogic.VGBM_RENDER_NODE),
+                tplName + " aligns with GuestConfigLogic vGBM constants");
+        }
+
         System.out.println("DesktopEntryLogicTest: " + passed + " checks passed");
     }
 
@@ -505,6 +521,15 @@ public final class DesktopEntryLogicTest {
             check(rPerAppOff.startsWith("LD=" + zinkPath + "|") && !rPerAppOff.contains("libvgbm.so")
                 && !rPerAppOff.contains("--render-node-override"),
                 "per-app ORONIX_DISABLE_VGBM=1 suppresses both LD_PRELOAD and render-node-override: " + rPerAppOff);
+
+            /* 4b. experimentalVgbm=true stays active even if ORONIX_ENABLE_VGBM=0 (only ORONIX_DISABLE_VGBM=1 disables it) */
+            String perAppEnableZero = DesktopEntryLogic.buildLaunchScript(
+                probeCmd, "chromium", "Chromium", "chromium.desktop",
+                DesktopEntryLogic.RECIPE_ELECTRON, "", false, true, true, "", "ORONIX_ENABLE_VGBM=0\n", true);
+            String rEnableZero = runSandboxedLaunch(tmp, fakeDev, fakeDri, fakeHeap, perAppEnableZero, zinkPath, icd);
+            check(rEnableZero.startsWith("LD=" + vgbmPath + ":" + zinkPath + "|")
+                && rEnableZero.contains("[--render-node-override=/dev/dri/renderD191]"),
+                "experimentalVgbm=true ignores ORONIX_ENABLE_VGBM=0 unless ORONIX_DISABLE_VGBM=1: " + rEnableZero);
 
             /* 5. Per-app extraEnv VK_DRIVER_FILES works even when inherited VK_DRIVER_FILES is unset */
             String perAppVk = DesktopEntryLogic.buildLaunchScript(

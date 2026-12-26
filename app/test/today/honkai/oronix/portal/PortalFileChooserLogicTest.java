@@ -15,6 +15,8 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import today.honkai.oronix.core.GuestConfigLogic;
+import today.honkai.oronix.core.GuestScriptAssets;
 import today.honkai.oronix.display.ExternalDisplayLogic;
 
 public final class PortalFileChooserLogicTest {
@@ -381,47 +383,96 @@ public final class PortalFileChooserLogicTest {
     private static void testShellScriptSafetyEnvPathAndFallback() throws Exception {
         if (!new File("/bin/sh").canExecute()) return;
 
+        /* Validation errors on buildBackendScript */
+        boolean threwNullBackend = false;
+        try {
+            PortalFileChooserLogic.buildBackendScript(null, null, "/root", "", "/run/user/0/portal/a.out");
+        } catch (IllegalArgumentException expected) {
+            threwNullBackend = true;
+        }
+        check(threwNullBackend, "buildBackendScript rejects null backend");
+
+        boolean threwBadOut = false;
+        try {
+            PortalFileChooserLogic.buildBackendScript(
+                PortalFileChooserLogic.Backend.ZENITY, null, "/root", "", "/tmp/not-portal.out");
+        } catch (IllegalArgumentException expected) {
+            threwBadOut = true;
+        }
+        check(threwBadOut, "buildBackendScript rejects output path outside /run/user/0/portal/");
+
+        /* Packaged script content checks */
+        String scriptAsset = GuestScriptAssets.load("bin/portal-filechooser.sh");
+        check(scriptAsset.contains("export GTK_USE_PORTAL='0'"), "script asset sets GTK_USE_PORTAL=0");
+        check(scriptAsset.contains("export GDK_DEBUG='no-portals'"), "script asset sets GDK_DEBUG=no-portals");
+        check(scriptAsset.contains("unset QT_QPA_PLATFORMTHEME"), "script asset unsets QT_QPA_PLATFORMTHEME");
+        check(scriptAsset.contains("export GDK_BACKEND='wayland,x11'"), "script asset sets GDK_BACKEND=wayland,x11");
+        check(scriptAsset.contains("export QT_QPA_PLATFORM='wayland;xcb'"), "script asset sets QT_QPA_PLATFORM=wayland;xcb");
+        check(scriptAsset.contains("if [ -z \"${HOME:-}\" ]; then"), "script asset guards HOME fallback");
+
+        File localScript = new File("app/assets/scripts/bin/portal-filechooser.sh").getAbsoluteFile();
+        check(localScript.isFile(), "local portal-filechooser.sh asset exists");
+        String guestScriptQuoted = GuestConfigLogic.shQuote(GuestScriptAssets.guestBinPath("portal-filechooser.sh"));
+        String localScriptQuoted = GuestConfigLogic.shQuote(localScript.getAbsolutePath());
+
         Path tmp = Files.createTempDirectory("oronix-fc-test-");
         try {
             Path profDir = tmp.resolve("nix-prof");
             Path profBin = profDir.resolve("bin");
+            Path profShare = profDir.resolve("share");
+            Path profSchemaParent = profShare.resolve("gsettings-schemas/gtk3-prof");
+            Path profSchemaDir = profSchemaParent.resolve("glib-2.0/schemas");
             Path homeDir = tmp.resolve("o'neil home");
             Path homeNixBin = homeDir.resolve(".nix-profile/bin");
             Path homeLocalBin = homeDir.resolve(".local/bin");
+            Path homeLocalShare = homeDir.resolve(".local/share");
+            Path homeNixShare = homeDir.resolve(".nix-profile/share");
             Files.createDirectories(profBin);
+            Files.createDirectories(profSchemaDir);
             Files.createDirectories(homeNixBin);
             Files.createDirectories(homeLocalBin);
+            Files.createDirectories(homeLocalShare);
+            Files.createDirectories(homeNixShare);
 
             Path outZ = tmp.resolve("native-1-zenity.out");
             Path outK = tmp.resolve("native-1-kdialog.out");
             Path pwnFile = tmp.resolve("pwned");
             Path argsDump = tmp.resolve("args.dump");
 
-            /* Adversarial payload attempting command substitution, backticks, quote breakout, var expansion */
+            /* Adversarial payload attempting command substitution, backticks, quote breakout, var expansion, NUL */
             String evilTitle = "Open $(touch " + pwnFile + ") `touch " + pwnFile + "` 'q' \"dq\" ; $HOME";
+            String evilTitleWithNul = "Open\0$(touch " + pwnFile + ") `touch " + pwnFile + "` 'q' \"dq\" ; $HOME";
             String evilFolder = "/root/dir 'with' $(touch " + pwnFile + ") $HOME";
             PortalFileChooserLogic.ChooserRequest req = new PortalFileChooserLogic.ChooserRequest(
-                false, evilTitle, "", true, false, "", evilFolder, "",
+                false, evilTitleWithNul, "", true, false, "", evilFolder, "",
                 Collections.singletonList(new DbusCodec.FileFilter("Code $(id)", Collections.singletonList("*.rs"), null)));
 
             String zScript = PortalFileChooserLogic.buildBackendScript(
-                PortalFileChooserLogic.Backend.ZENITY, req, homeDir.toString(),
-                profDir.toString(), "/run/user/0/portal/native-1-zenity.out");
+                PortalFileChooserLogic.Backend.ZENITY, req, homeDir.toString() + "/",
+                profDir.toString() + "/", "/run/user/0/portal/native-1-zenity.out");
             String kScript = PortalFileChooserLogic.buildBackendScript(
-                PortalFileChooserLogic.Backend.KDIALOG, req, homeDir.toString(),
-                profDir.toString(), "/run/user/0/portal/native-1-kdialog.out");
+                PortalFileChooserLogic.Backend.KDIALOG, req, homeDir.toString() + "/",
+                profDir.toString() + "/", "/run/user/0/portal/native-1-kdialog.out");
 
-            check(zScript.contains("export GTK_USE_PORTAL='0'"), "script sets GTK_USE_PORTAL=0");
-            check(zScript.contains("export GDK_DEBUG='no-portals'"), "script sets GDK_DEBUG=no-portals");
-            check(zScript.contains("unset QT_QPA_PLATFORMTHEME"), "script unsets QT_QPA_PLATFORMTHEME");
-            check(zScript.contains("export GDK_BACKEND='wayland,x11'"), "script sets GDK_BACKEND=wayland,x11");
-            check(zScript.contains("export QT_QPA_PLATFORM='wayland;xcb'"), "script sets QT_QPA_PLATFORM=wayland;xcb");
-            check(zScript.contains("if [ -z \"${HOME:-}\" ]; then export HOME="), "HOME fallback uses POSIX if guard");
+            check(zScript.startsWith("exec /bin/sh " + guestScriptQuoted + " ") && zScript.endsWith("\n"),
+                "zenity command delegates to /etc/oronix/scripts/portal-filechooser.sh");
+            check(kScript.startsWith("exec /bin/sh " + guestScriptQuoted + " ") && kScript.endsWith("\n"),
+                "kdialog command delegates to /etc/oronix/scripts/portal-filechooser.sh");
+            check(zScript.contains(" '/run/user/0/portal/native-1-zenity.out' 'zenity' '--' "),
+                "zenity command passes explicit out path, backend, and -- delimiter");
+            check(kScript.contains(" '/run/user/0/portal/native-1-kdialog.out' 'kdialog' '--' "),
+                "kdialog command passes explicit out path, backend, and -- delimiter");
+            check(zScript.indexOf('\0') < 0 && kScript.indexOf('\0') < 0,
+                "emitted commands contain zero NUL bytes");
 
-            String zRunnable = zScript.replace("'/run/user/0/portal/native-1-zenity.out'",
-                "'" + outZ.toAbsolutePath().toString().replace("'", "'\\''") + "'");
-            String kRunnable = kScript.replace("'/run/user/0/portal/native-1-kdialog.out'",
-                "'" + outK.toAbsolutePath().toString().replace("'", "'\\''") + "'");
+            String zRunnable = zScript
+                .replace(guestScriptQuoted, localScriptQuoted)
+                .replace("'/run/user/0/portal/native-1-zenity.out'",
+                    GuestConfigLogic.shQuote(outZ.toAbsolutePath().toString()));
+            String kRunnable = kScript
+                .replace(guestScriptQuoted, localScriptQuoted)
+                .replace("'/run/user/0/portal/native-1-kdialog.out'",
+                    GuestConfigLogic.shQuote(outK.toAbsolutePath().toString()));
 
             /* 1. Put a shadowing zenity in homeLocalBin and preferred zenity in profBin to prove PATH precedence! */
             Path shadowZenity = homeLocalBin.resolve("zenity");
@@ -433,22 +484,27 @@ public final class PortalFileChooserLogicTest {
                 + "{\n"
                 + "  printf 'HOME=[%s]\\n' \"${HOME:-}\"\n"
                 + "  printf 'PATH=[%s]\\n' \"${PATH:-}\"\n"
+                + "  printf 'XDG_DATA_DIRS=[%s]\\n' \"${XDG_DATA_DIRS:-}\"\n"
+                + "  printf 'WAYLAND_DISPLAY=%s\\n' \"${WAYLAND_DISPLAY:-}\"\n"
+                + "  printf 'XDG_RUNTIME_DIR=%s\\n' \"${XDG_RUNTIME_DIR:-}\"\n"
+                + "  printf 'XDG_SESSION_TYPE=%s\\n' \"${XDG_SESSION_TYPE:-}\"\n"
+                + "  printf 'XDG_CURRENT_DESKTOP=%s\\n' \"${XDG_CURRENT_DESKTOP:-}\"\n"
                 + "  printf 'GTK_USE_PORTAL=%s\\n' \"${GTK_USE_PORTAL:-}\"\n"
                 + "  printf 'GDK_DEBUG=%s\\n' \"${GDK_DEBUG:-}\"\n"
                 + "  printf 'QT_QPA_PLATFORMTHEME=%s\\n' \"${QT_QPA_PLATFORMTHEME:-UNSET}\"\n"
                 + "  printf 'GDK_BACKEND=%s\\n' \"${GDK_BACKEND:-}\"\n"
                 + "  printf 'QT_QPA_PLATFORM=%s\\n' \"${QT_QPA_PLATFORM:-}\"\n"
                 + "  for a in \"$@\"; do printf 'ARG:[%s]\\n' \"$a\"; done\n"
-                + "} > '" + argsDump.toAbsolutePath().toString().replace("'", "'\\''") + "'\n"
+                + "} > " + GuestConfigLogic.shQuote(argsDump.toAbsolutePath().toString()) + "\n"
                 + "printf 'Gtk-Message: noisy stderr warning\\n' >&2\n"
                 + "printf '/root/hello world.rs\\n/mnt/sdcard/文档.txt\\n'\n"
                 + "exit 0\n";
             Files.write(mockZenity, zenityBody.getBytes(StandardCharsets.UTF_8));
             mockZenity.toFile().setExecutable(true);
 
-            /* Run with HOME UNSET to verify MEDIUM-1 fix (no literal single quotes around HOME!) */
-            ProcRes r1 = runSh(zRunnable, "/usr/bin:/bin", null);
-            checkEq(r1.exitCode, 0, "preferred profBin zenity ran instead of homeLocalBin shadow");
+            /* Run with HOME and XDG_DATA_DIRS UNSET to verify fallback, PATH priority, XDG_DATA_DIRS, and gsettings-schemas */
+            ProcRes r1 = runSh(zRunnable, "/usr/bin:/bin", null, null);
+            checkEq(r1.exitCode, 0, "preferred profBin zenity ran instead of homeLocalBin shadow: " + r1.stderr);
             check(!Files.exists(pwnFile), "zero shell injection executed");
             check(r1.stderr.contains("Gtk-Message: noisy stderr warning"), "stderr captured on pipe");
             String out1 = new String(Files.readAllBytes(outZ), StandardCharsets.UTF_8);
@@ -465,17 +521,81 @@ public final class PortalFileChooserLogicTest {
             int idxHomeLocal = dumped.indexOf(homeLocalBin.toString());
             check(idxProf > 0 && idxHomeNix > idxProf && idxHomeLocal > idxHomeNix,
                 "PATH precedence: profBin > homeNixBin > homeLocalBin");
+
+            String xdgLine = extractBracketValue(dumped, "XDG_DATA_DIRS");
+            List<String> xdgParts = Arrays.asList(xdgLine.split(":", -1));
+            int idxSchema = xdgParts.indexOf(profSchemaParent.toString());
+            int idxHomeLocalShare = xdgParts.indexOf(homeLocalShare.toString());
+            int idxHomeNixShare = xdgParts.indexOf(homeNixShare.toString());
+            int idxProfShare = xdgParts.indexOf(profShare.toString());
+            check(idxSchema == 0
+                && idxHomeLocalShare > idxSchema
+                && idxHomeNixShare > idxHomeLocalShare
+                && idxProfShare > idxHomeNixShare,
+                "XDG_DATA_DIRS precedence: prof gsettings-schema > homeLocalShare > homeNixShare > profShare: " + xdgLine);
+            checkEq(Collections.frequency(xdgParts, profShare.toString()), 1,
+                "XDG_DATA_DIRS has no duplicate profShare");
+
+            check(dumped.contains("WAYLAND_DISPLAY=wayland-0\n"), "child env WAYLAND_DISPLAY=wayland-0");
+            check(dumped.contains("XDG_RUNTIME_DIR=/run/user/0\n"), "child env XDG_RUNTIME_DIR=/run/user/0");
+            check(dumped.contains("XDG_SESSION_TYPE=wayland\n"), "child env XDG_SESSION_TYPE=wayland");
+            check(dumped.contains("XDG_CURRENT_DESKTOP=Oronix\n"), "child env XDG_CURRENT_DESKTOP=Oronix");
             check(dumped.contains("GTK_USE_PORTAL=0\n"), "child env GTK_USE_PORTAL=0");
             check(dumped.contains("GDK_DEBUG=no-portals\n"), "child env GDK_DEBUG=no-portals");
             check(dumped.contains("QT_QPA_PLATFORMTHEME=UNSET\n"), "child env QT_QPA_PLATFORMTHEME unset");
             check(dumped.contains("GDK_BACKEND=wayland,x11\n"), "child env GDK_BACKEND=wayland,x11");
             check(dumped.contains("QT_QPA_PLATFORM=wayland;xcb\n"), "child env QT_QPA_PLATFORM=wayland;xcb");
-            check(dumped.contains("ARG:[--title=" + evilTitle + "]\n"), "literal evil title delivered verbatim");
+            check(dumped.contains("ARG:[--title=" + evilTitle + "]\n"), "literal evil title (NUL-stripped) delivered verbatim");
             check(dumped.contains("ARG:[--filename=" + evilFolder + "/]\n"), "literal evil folder delivered verbatim");
             check(dumped.contains("ARG:[--separator=\n]\n"), "literal LF separator delivered verbatim");
 
+            /* 1b. Pre-populated XDG_DATA_DIRS deduplicates existing entries cleanly */
+            ProcRes rDedup = runSh(zRunnable, "/usr/bin:/bin", null, homeNixShare.toString());
+            checkEq(rDedup.exitCode, 0, "pre-populated XDG_DATA_DIRS exit 0");
+            String xdgDedup = extractBracketValue(new String(Files.readAllBytes(argsDump), StandardCharsets.UTF_8), "XDG_DATA_DIRS");
+            checkEq(Collections.frequency(Arrays.asList(xdgDedup.split(":", -1)), homeNixShare.toString()), 1,
+                "XDG_DATA_DIRS does not duplicate pre-existing homeNixShare: " + xdgDedup);
+
+            /* 1c. Profile gsettings-schemas win over runtime gsettings-schemas; unmatched globs stay safe under set -eu */
+            Path fakeRt = tmp.resolve("fake-runtime");
+            Path rtSchemaParent = fakeRt.resolve("share/gsettings-schemas/gtk3-rt");
+            Files.createDirectories(rtSchemaParent.resolve("glib-2.0/schemas"));
+            Path rtCopyScript = tmp.resolve("portal-filechooser-rt.sh");
+            Files.write(rtCopyScript, scriptAsset
+                .replace("/root/.local/state/oronix/runtime", fakeRt.toAbsolutePath().toString())
+                .getBytes(StandardCharsets.UTF_8));
+            String zRtRunnable = zRunnable.replace(localScriptQuoted, GuestConfigLogic.shQuote(rtCopyScript.toAbsolutePath().toString()));
+            ProcRes rRt = runSh(zRtRunnable, "/usr/bin:/bin", null, null);
+            checkEq(rRt.exitCode, 0, "runtime + profile gsettings-schemas exit 0: " + rRt.stderr);
+            String xdgRt = extractBracketValue(new String(Files.readAllBytes(argsDump), StandardCharsets.UTF_8), "XDG_DATA_DIRS");
+            List<String> xdgRtParts = Arrays.asList(xdgRt.split(":", -1));
+            int idxProfSch = xdgRtParts.indexOf(profSchemaParent.toString());
+            int idxRtSch = xdgRtParts.indexOf(rtSchemaParent.toString());
+            check(idxProfSch >= 0 && idxRtSch > idxProfSch,
+                "profile gsettings-schemas precede runtime gsettings-schemas: " + xdgRt);
+
+            /* Unmatched glob (empty gsettings-schemas dir) must not fail under set -eu or add literal '*' */
+            deleteTree(profSchemaParent.toFile());
+            deleteTree(rtSchemaParent.toFile());
+            ProcRes rNoGlob = runSh(zRtRunnable, "/usr/bin:/bin", null, null);
+            checkEq(rNoGlob.exitCode, 0, "unmatched gsettings-schemas glob succeeds under set -eu: " + rNoGlob.stderr);
+            String xdgNoGlob = extractBracketValue(new String(Files.readAllBytes(argsDump), StandardCharsets.UTF_8), "XDG_DATA_DIRS");
+            check(!xdgNoGlob.contains("*"), "unmatched gsettings-schemas glob never added to XDG_DATA_DIRS: " + xdgNoGlob);
+
+            /* 1d. Empty nixProfileDir and nonexistent home subdirs work cleanly under set -eu */
+            Path plainHome = tmp.resolve("plain-home");
+            Files.createDirectories(plainHome);
+            String zNoProf = PortalFileChooserLogic.buildBackendScript(
+                PortalFileChooserLogic.Backend.ZENITY, req, plainHome.toString(),
+                "", "/run/user/0/portal/native-1-zenity.out")
+                .replace(guestScriptQuoted, localScriptQuoted)
+                .replace("'/run/user/0/portal/native-1-zenity.out'",
+                    GuestConfigLogic.shQuote(outZ.toAbsolutePath().toString()));
+            ProcRes rNoProf = runSh(zNoProf, profBin.toString() + ":/usr/bin:/bin", null, null);
+            checkEq(rNoProf.exitCode, 0, "empty nixProfileDir succeeds under set -eu: " + rNoProf.stderr);
+
             /* Preset HOME is preserved */
-            ProcRes rHomeKeep = runSh(zRunnable, "/usr/bin:/bin", "/custom/preset");
+            ProcRes rHomeKeep = runSh(zRunnable, "/usr/bin:/bin", "/custom/preset", null);
             checkEq(rHomeKeep.exitCode, 0, "preset HOME run exit 0");
             String dumpedKeep = new String(Files.readAllBytes(argsDump), StandardCharsets.UTF_8);
             check(dumpedKeep.contains("HOME=[/custom/preset]\n"), "preset HOME preserved unchanged");
@@ -484,25 +604,34 @@ public final class PortalFileChooserLogicTest {
             Files.write(mockZenity,
                 "#!/bin/sh\necho 'Gtk-WARNING **: Failed to open display' >&2\nexit 1\n".getBytes(StandardCharsets.UTF_8));
             Path mockKdialog = profBin.resolve("kdialog");
-            Files.write(mockKdialog,
-                "#!/bin/sh\nprintf '/home/alice/from-kdialog.rs\\n'\nexit 0\n".getBytes(StandardCharsets.UTF_8));
+            String kdialogBody = "#!/bin/sh\n"
+                + "{\n"
+                + "  for a in \"$@\"; do printf 'KARG:[%s]\\n' \"$a\"; done\n"
+                + "} > " + GuestConfigLogic.shQuote(argsDump.toAbsolutePath().toString()) + "\n"
+                + "printf '/home/alice/from-kdialog.rs\\n'\n"
+                + "exit 0\n";
+            Files.write(mockKdialog, kdialogBody.getBytes(StandardCharsets.UTF_8));
             mockKdialog.toFile().setExecutable(true);
             Files.deleteIfExists(outZ);
             Files.deleteIfExists(outK);
 
-            ProcRes rZFail = runSh(zRunnable, "/usr/bin:/bin", null);
+            ProcRes rZFail = runSh(zRunnable, "/usr/bin:/bin", null, null);
             PortalFileChooserLogic.NativeResult nrZFail =
                 PortalFileChooserLogic.classifyResult(rZFail.exitCode, "", rZFail.stderr, true);
             checkEq(nrZFail.kind, PortalFileChooserLogic.ResultKind.ERROR, "zenity exit-1 display failure -> ERROR");
             check(PortalFileChooserLogic.shouldTryNextBackend(nrZFail.kind), "zenity exit-1 ERROR triggers kdialog retry");
 
-            ProcRes rKOk = runSh(kRunnable, "/usr/bin:/bin", null);
-            checkEq(rKOk.exitCode, 0, "kdialog fallback exit 0");
+            ProcRes rKOk = runSh(kRunnable, "/usr/bin:/bin", null, null);
+            checkEq(rKOk.exitCode, 0, "kdialog fallback exit 0: " + rKOk.stderr);
+            check(!Files.exists(pwnFile), "zero shell injection executed on kdialog");
             String out2 = new String(Files.readAllBytes(outK), StandardCharsets.UTF_8);
             PortalFileChooserLogic.NativeResult nrKOk =
                 PortalFileChooserLogic.classifyResult(rKOk.exitCode, out2, rKOk.stderr, true);
             checkEq(nrKOk.kind, PortalFileChooserLogic.ResultKind.SELECTED, "kdialog fallback SELECTED");
             checkEq(nrKOk.paths, Collections.singletonList("/home/alice/from-kdialog.rs"), "kdialog output captured");
+            String kDumped = new String(Files.readAllBytes(argsDump), StandardCharsets.UTF_8);
+            check(kDumped.contains("KARG:[" + evilTitle + "]\n") && kDumped.contains("KARG:[" + evilFolder + "/]\n"),
+                "kdialog receives literal evil title and folder verbatim: " + kDumped);
 
             /* 3. Neither zenity nor kdialog present -> both exit 127 (use empty PATH so host /usr/bin/zenity is never invoked) */
             Files.deleteIfExists(mockZenity);
@@ -510,17 +639,32 @@ public final class PortalFileChooserLogicTest {
             Files.deleteIfExists(mockKdialog);
             Path emptyBin = tmp.resolve("empty-bin");
             Files.createDirectories(emptyBin);
-            ProcRes rZMiss = runSh(zRunnable, emptyBin.toString(), null);
-            ProcRes rKMiss = runSh(kRunnable, emptyBin.toString(), null);
+            ProcRes rZMiss = runSh(zRunnable, emptyBin.toString(), null, null);
+            ProcRes rKMiss = runSh(kRunnable, emptyBin.toString(), null, null);
             checkEq(rZMiss.exitCode, 127, "missing zenity -> exit 127");
             checkEq(rKMiss.exitCode, 127, "missing kdialog -> exit 127");
             checkEq(PortalFileChooserLogic.classifyResult(rZMiss.exitCode, "", rZMiss.stderr, true).kind,
                 PortalFileChooserLogic.ResultKind.NOT_INSTALLED, "zenity 127 -> NOT_INSTALLED");
             checkEq(PortalFileChooserLogic.classifyResult(rKMiss.exitCode, "", rKMiss.stderr, true).kind,
                 PortalFileChooserLogic.ResultKind.NOT_INSTALLED, "kdialog 127 -> NOT_INSTALLED");
+
+            /* 4. Bad script usage exits 2 */
+            ProcRes rBadArgs = runSh("exec /bin/sh " + localScriptQuoted + " '/root' '' '/tmp/o' 'zenity'",
+                emptyBin.toString(), null, null);
+            checkEq(rBadArgs.exitCode, 2, "portal-filechooser.sh exits 2 when -- delimiter missing");
         } finally {
             deleteTree(tmp.toFile());
         }
+    }
+
+    private static String extractBracketValue(String dump, String key) {
+        String prefix = key + "=[";
+        int start = dump.indexOf(prefix);
+        check(start >= 0, "dump contains " + key + ": " + dump);
+        int valStart = start + prefix.length();
+        int end = dump.indexOf("]\n", valStart);
+        check(end >= valStart, "dump closes bracket for " + key + ": " + dump);
+        return dump.substring(valStart, end);
     }
 
     private static final class ProcRes {
@@ -529,12 +673,15 @@ public final class PortalFileChooserLogicTest {
         ProcRes(int exitCode, String stderr) { this.exitCode = exitCode; this.stderr = stderr; }
     }
 
-    private static ProcRes runSh(String script, String pathEnv, String homeEnv) throws Exception {
+    private static ProcRes runSh(String script, String pathEnv, String homeEnv, String xdgDataDirsEnv) throws Exception {
         ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-c", script);
         pb.environment().put("PATH", pathEnv);
         pb.environment().remove("DISPLAY");
         pb.environment().remove("WAYLAND_DISPLAY");
         pb.environment().remove("XDG_RUNTIME_DIR");
+        pb.environment().remove("XDG_CURRENT_DESKTOP");
+        if (xdgDataDirsEnv == null) pb.environment().remove("XDG_DATA_DIRS");
+        else pb.environment().put("XDG_DATA_DIRS", xdgDataDirsEnv);
         if (homeEnv == null) pb.environment().remove("HOME");
         else pb.environment().put("HOME", homeEnv);
         pb.environment().put("GTK_USE_PORTAL", "1");

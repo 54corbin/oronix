@@ -46,6 +46,7 @@ import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
+import today.honkai.oronix.core.GuestScriptSync;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.platform.CastServer;
 import today.honkai.oronix.platform.ReliabilityMonitor;
@@ -489,6 +490,8 @@ final class PortalFileChooser {
                 -1, String.valueOf(t.getMessage()));
         }
         if (req.finished.get() || req.cancelled || dbus.isClosed()) return null;
+
+        GuestScriptSync.ensureGuestScriptsSynced(dbus.ctx, new File(dbus.rootfsPath));
 
         /* Always invoke POSIX /bin/sh (never user's login shell like zsh/fish). */
         int[] pair = PtyBridge.spawnPipe(

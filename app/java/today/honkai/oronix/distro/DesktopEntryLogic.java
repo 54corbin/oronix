@@ -6,6 +6,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 import today.honkai.oronix.core.GuestConfigLogic;
+import today.honkai.oronix.core.GuestScriptAssets;
 
 /** Pure-JVM .desktop parsing, app compatibility recipe matching, and launch script generation. */
 public final class DesktopEntryLogic {
@@ -489,21 +490,7 @@ public final class DesktopEntryLogic {
              * zinkkopper's KGSL VK_KHR_display filter stays active while EGL hooks go inert.
              * Also append Mesa Lavapipe fallback when VK_DRIVER_FILES/VK_ICD_FILENAMES pins a
              * hardware ICD, since xwayland-satellite -glamor none lacks DRI3 for hardware WSI. */
-            sb.append("unset MESA_LOADER_DRIVER_OVERRIDE GALLIUM_DRIVER\n");
-            sb.append("if [ -r ").append(GuestConfigLogic.LVP_VK_ICD).append(" ]; then\n")
-                .append("  if [ -n \"${VK_DRIVER_FILES:-}\" ]; then\n")
-                .append("    case \":${VK_DRIVER_FILES}:\" in\n")
-                .append("      *:").append(GuestConfigLogic.LVP_VK_ICD).append(":*) ;;\n")
-                .append("      *) export VK_DRIVER_FILES=\"${VK_DRIVER_FILES}:").append(GuestConfigLogic.LVP_VK_ICD).append("\" ;;\n")
-                .append("    esac\n")
-                .append("  fi\n")
-                .append("  if [ -n \"${VK_ICD_FILENAMES:-}\" ]; then\n")
-                .append("    case \":${VK_ICD_FILENAMES}:\" in\n")
-                .append("      *:").append(GuestConfigLogic.LVP_VK_ICD).append(":*) ;;\n")
-                .append("      *) export VK_ICD_FILENAMES=\"${VK_ICD_FILENAMES}:").append(GuestConfigLogic.LVP_VK_ICD).append("\" ;;\n")
-                .append("    esac\n")
-                .append("  fi\n")
-                .append("fi\n");
+            sb.append(GuestScriptAssets.load("tpl/x11-lvp-fallback.sh"));
         }
 
         if (extraEnv != null && !extraEnv.trim().isEmpty()) {
@@ -554,39 +541,9 @@ public final class DesktopEntryLogic {
                 sb.append("if [ \"$_oronix_hw_vk\" -eq 1 ]; then ORONIX_GPU_ARGS='--use-gl=angle --use-angle=vulkan'; fi\n");
             }
             if (electronWantRenderNode) {
-                if (!electronPaseo) {
-                    sb.append("ORONIX_VGBM_ARGS=''\n");
-                }
-                String enableCond = experimentalVgbm
-                    ? "[ \"${ORONIX_DISABLE_VGBM:-0}\" != 1 ]"
-                    : "[ \"${ORONIX_ENABLE_VGBM:-0}\" = 1 ] && [ \"${ORONIX_DISABLE_VGBM:-0}\" != 1 ]";
-                sb.append("if ").append(enableCond)
-                    .append(" && [ \"$_oronix_hw_vk\" -eq 1 ]")
-                    .append(" && [ ! -r /dev/dri/renderD128 ]")
-                    .append(" && [ -e /run/user/0/").append(GuestConfigLogic.WL_DMABUF_MARKER).append(" ]")
-                    .append(" && [ -e /run/user/0/").append(GuestConfigLogic.WL_DMABUF_HEAP_MARKER).append(" ]")
-                    .append(" && { [ -r /dev/kgsl-3d0 ] || [ -r /dev/mali0 ]; }")
-                    .append(" && [ -r /dev/dma_heap/system ]")
-                    .append(" && [ -r ").append(GuestConfigLogic.VGBM_SHIM_GUEST).append(" ]; then\n");
-                if (electronPaseo) {
-                    sb.append("  case \" ${PASEO_ELECTRON_FLAGS:-} \" in\n")
-                        .append("    *\" --render-node-override \"*|*\" --render-node-override=\"*|*\" --disable-gpu \"*|*\" --ozone-platform=x11 \"*|*\" --ozone-platform x11 \"*) ;;\n")
-                        .append("    *\" --use-angle=vulkan \"*|*\" --use-angle vulkan \"*)\n")
-                        .append("      case \":${LD_PRELOAD:-}:\" in\n")
-                        .append("        *:").append(GuestConfigLogic.VGBM_SHIM_GUEST).append(":*) ;;\n")
-                        .append("        *) export LD_PRELOAD=\"").append(GuestConfigLogic.VGBM_SHIM_GUEST).append("${LD_PRELOAD:+:$LD_PRELOAD}\" ;;\n")
-                        .append("      esac\n")
-                        .append("      export PASEO_ELECTRON_FLAGS=\"${PASEO_ELECTRON_FLAGS:+$PASEO_ELECTRON_FLAGS }--render-node-override=").append(GuestConfigLogic.VGBM_RENDER_NODE).append("\"\n")
-                        .append("      ;;\n")
-                        .append("  esac\n");
-                } else {
-                    sb.append("  case \":${LD_PRELOAD:-}:\" in\n")
-                        .append("    *:").append(GuestConfigLogic.VGBM_SHIM_GUEST).append(":*) ;;\n")
-                        .append("    *) export LD_PRELOAD=\"").append(GuestConfigLogic.VGBM_SHIM_GUEST).append("${LD_PRELOAD:+:$LD_PRELOAD}\" ;;\n")
-                        .append("  esac\n")
-                        .append("  ORONIX_VGBM_ARGS='--render-node-override=").append(GuestConfigLogic.VGBM_RENDER_NODE).append("'\n");
-                }
-                sb.append("fi\n");
+                sb.append("_oronix_vgbm_default=").append(experimentalVgbm ? '1' : '0').append('\n');
+                sb.append(GuestScriptAssets.load(
+                    electronPaseo ? "tpl/electron-paseo-vgbm.sh" : "tpl/electron-vgbm.sh"));
             }
         }
 
