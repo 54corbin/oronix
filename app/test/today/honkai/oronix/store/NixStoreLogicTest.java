@@ -2,6 +2,7 @@ package today.honkai.oronix.store;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -11,6 +12,8 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import today.honkai.oronix.core.GuestConfigLogic;
+import today.honkai.oronix.core.GuestScriptAssets;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.NixCommonLogic;
 
@@ -165,42 +168,39 @@ public final class NixStoreLogicTest {
         /* 5. CLI builders & dry-run parser */
         String dryCmd = NixStoreLogic.buildDryRunCmd(def.flakeRef(true), "foot",
             "https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=10", false);
-        check(dryCmd.contains("--dry-run --no-link --option flake-registry ''")
-            && dryCmd.contains("--option always-allow-substitutes true")
-            && dryCmd.contains("--option connect-timeout 5 --option download-attempts 1")
-            && dryCmd.contains("--option substituters 'https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=10'")
-            && !dryCmd.contains("ALLOW_UNFREE"), "primary dry-run cmd keeps snappy 5s timeout");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-query.sh' 'dry-run' '0'"
+                + " 'https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=10'"
+                + " '" + def.flakeRef(true) + "#foot'\n").equals(dryCmd),
+            "primary dry-run cmd delegates cleanly to nix-query.sh: " + dryCmd);
         String dryUnfree = NixStoreLogic.buildDryRunCmd(def.flakeRef(true), "unrar", null, true);
-        check(dryUnfree.contains("NIXPKGS_ALLOW_UNFREE=1") && dryUnfree.contains("--impure")
-            && dryUnfree.contains("--option always-allow-substitutes true")
-            && dryUnfree.contains("--option connect-timeout 8 --option download-attempts 2")
-            && !dryUnfree.contains("--option substituters"), "stage-2 fallback dry-run cmd relaxes timeout to 8s/2 attempts");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-query.sh' 'dry-run' '1' ''"
+                + " '" + def.flakeRef(true) + "#unrar'\n").equals(dryUnfree),
+            "stage-2 unfree dry-run cmd delegates cleanly to nix-query.sh: " + dryUnfree);
 
         String inst0 = NixStoreLogic.buildInstallCmd("nix", def.flakeRef(true), "hello", false, false,
             "https://m.local/store?priority=10", false, "", "");
-        check(inst0.contains("nix build --max-jobs 0")
-            && inst0.contains("--option always-allow-substitutes true")
-            && inst0.contains("nix profile install --max-jobs 0 --offline --option flake-registry '' --profile \"$PROF\" '" + def.flakeRef(true) + "#hello'")
-            && !inst0.contains("--option fallback true")
-            && !inst0.contains("--option substituters")
-            && !inst0.contains("--option extra-substituters")
-            && inst0.contains("/nix/var/nix/profiles/oronix/nix/profile")
-            && inst0.contains("ORONIX_STORE_PATH="), "zero-build install cmd never strips fallback substituters");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-profile-op.sh' 'install'"
+                + " '--profile' '/nix/var/nix/profiles/oronix/nix/profile'"
+                + " '--target' '" + def.flakeRef(true) + "#hello'"
+                + " '--mode' 'cached'\n").equals(inst0),
+            "zero-build install cmd never strips fallback substituters: " + inst0);
         String inst0Fb = NixStoreLogic.buildInstallCmd("nix", def.flakeRef(true), "hello", false, false,
             "https://m.local/store?priority=10", true, "", "");
-        check(inst0Fb.contains("nix build --max-jobs 0")
-            && inst0Fb.contains("--option fallback true --option connect-timeout 8 --option download-attempts 2")
-            && !inst0Fb.contains("--option substituters")
-            && !inst0Fb.contains("--option extra-substituters"), "zero-build fallback install preserves nix.conf substituters with 8s/2 attempts");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-profile-op.sh' 'install'"
+                + " '--profile' '/nix/var/nix/profiles/oronix/nix/profile'"
+                + " '--target' '" + def.flakeRef(true) + "#hello'"
+                + " '--mode' 'cached' '--fallback'\n").equals(inst0Fb),
+            "zero-build fallback install passes --fallback without substituter override: " + inst0Fb);
         String inst1 = NixStoreLogic.buildInstallCmd("nix", def.flakeRef(true), "unrar", true, true,
             null, true, "unrar", "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-unrar-7.0");
-        check(inst1.contains("nix build --max-jobs 1") && inst1.contains("NIXPKGS_ALLOW_UNFREE=1")
-            && inst1.contains("--option always-allow-substitutes true")
-            && !inst1.contains("--option fallback true")
-            && !inst1.contains("--option substituters")
-            && inst1.contains("NIXPKGS_ALLOW_UNFREE=1 nix profile install --max-jobs 0 --offline --option flake-registry '' --impure")
-            && inst1.contains("nix profile remove --profile \"$PROF\" 'unrar'"),
-            "local-build upgrade cmd never combines --max-jobs 1 with --option fallback true");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-profile-op.sh' 'install'"
+                + " '--profile' '/nix/var/nix/profiles/oronix/nix/profile'"
+                + " '--target' '" + def.flakeRef(true) + "#unrar'"
+                + " '--mode' 'local' '--unfree'"
+                + " '--replace-key' 'unrar'"
+                + " '--existing-path' '/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-unrar-7.0'\n").equals(inst1)
+            && !inst1.contains("--fallback"),
+            "local-build upgrade cmd never passes --fallback with --mode local: " + inst1);
 
         String instGlue = NixStoreLogic.buildInstallCmd("nix", NixStoreLogic.ORONIX_PACKAGES_FLAKE_URL, "box64-wine",
             true, true, Arrays.asList(
@@ -208,22 +208,28 @@ public final class NixStoreLogicTest {
                 "/nix/store/22222222222222222222222222222222-should-ignore.drv",
                 "bad/path"),
             false, "https://m.local/store?priority=10", true, "", "");
-        int fetchIdx = instGlue.indexOf("nix-store -r --option max-jobs 0");
-        int glueBuildIdx = instGlue.indexOf("nix build --max-jobs 1 --offline");
-        check(fetchIdx > 0 && glueBuildIdx > fetchIdx
-            && instGlue.contains("/nix/store/11111111111111111111111111111111-wine-wow64-11.0")
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-profile-op.sh' 'install'"
+                + " '--profile' '/nix/var/nix/profiles/oronix/nix/profile'"
+                + " '--target' '" + NixStoreLogic.ORONIX_PACKAGES_FLAKE_URL + "#box64-wine'"
+                + " '--mode' 'glue-offline' '--fallback'"
+                + " '--' '/nix/store/11111111111111111111111111111111-wine-wow64-11.0'\n").equals(instGlue)
             && !instGlue.contains("should-ignore.drv") && !instGlue.contains("bad/path")
-            && instGlue.substring(fetchIdx, glueBuildIdx).contains("--option fallback true --option connect-timeout 8 --option download-attempts 2")
-            && !instGlue.substring(fetchIdx, glueBuildIdx).contains("--option substituters")
-            && !instGlue.substring(glueBuildIdx).contains("--option fallback true"),
-            "two-phase oronix-glue install pre-realizes upstream with --max-jobs 0 + full fallback chain then builds glue --offline");
+            && !instGlue.contains("m.local"),
+            "two-phase oronix-glue install filters invalid/.drv paths and never overrides substituters: " + instGlue);
 
         String instGlueNoFetch = NixStoreLogic.buildInstallCmd("nix", NixStoreLogic.ORONIX_PACKAGES_FLAKE_URL, "box64-wine",
             true, true, Collections.emptyList(), false, null, true, "", "");
-        check(!instGlueNoFetch.contains("nix-store -r")
-            && instGlueNoFetch.contains("nix build --max-jobs 1 --offline")
-            && !instGlueNoFetch.contains("--option fallback true"),
-            "two-phase oronix-glue install skips nix-store -r when toFetch is empty");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-profile-op.sh' 'install'"
+                + " '--profile' '/nix/var/nix/profiles/oronix/nix/profile'"
+                + " '--target' '" + NixStoreLogic.ORONIX_PACKAGES_FLAKE_URL + "#box64-wine'"
+                + " '--mode' 'glue-offline' '--fallback'\n").equals(instGlueNoFetch),
+            "two-phase oronix-glue install omits -- when preFetchPaths is empty: " + instGlueNoFetch);
+
+        String instGlueNoFb = NixStoreLogic.buildInstallCmd("nix", NixStoreLogic.ORONIX_PACKAGES_FLAKE_URL, "box64-wine",
+            true, true, Collections.singletonList("/nix/store/11111111111111111111111111111111-wine-wow64-11.0"),
+            false, null, false, "", "");
+        check(!instGlueNoFb.contains("--fallback") && instGlueNoFb.contains("'--mode' 'glue-offline'"),
+            "two-phase oronix-glue install omits --fallback when allowFallback=false");
 
         String pluralOut = "these 4 paths will be fetched (0.46 MiB download, 1.52 MiB unpacked):\n"
             + "  /nix/store/7sqwgvr7lqp57k9nq6jkzynvydhdxrjp-fcft-3.3.3\n"
@@ -364,10 +370,11 @@ public final class NixStoreLogicTest {
             "mergeInstalled preserves stripped attrPath & url for CLI-installed pkgs");
 
         /* 8. Custom flake / NUR sources, flat/search index trimming, flake metadata & extra-substituters */
-        check(dryCmd.contains("--option extra-substituters ''"), "stage-1 dry-run isolates primary mirror from extra-substituters");
-        check(!dryUnfree.contains("extra-substituters"), "stage-2 dry-run preserves extra-substituters");
-        check(!inst0.contains("extra-substituters"), "install never strips extra-substituters even if primary arg passed");
-        check(!inst1.contains("extra-substituters"), "fallback install preserves extra-substituters");
+        check(dryCmd.contains("'https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=10'"),
+            "stage-1 dry-run passes primary mirror to nix-query.sh");
+        check(dryUnfree.contains("'dry-run' '1' ''"), "stage-2 dry-run passes empty substituter to nix-query.sh");
+        check(!inst0.contains("m.local"), "install never passes substituter overrides even if primary arg passed");
+        check(!inst1.contains("substituters"), "fallback install preserves nix.conf substituters");
 
         /* 8a. Stage-1 probe error short-circuit classification */
         check(NixStoreLogic.isFatalOrEvalProbeError(pKill), "SIGKILL (137) short-circuits stage-1 probe");
@@ -612,17 +619,18 @@ public final class NixStoreLogicTest {
             "parseFlakeLockInputStorePaths deduplicates locked store paths");
         String prePrimary = NixStoreLogic.buildPrefetchStorePathsCmd(
             Arrays.asList(NixStoreLogic.DEFAULT_STORE_PATH, "bad/path"), "https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=10");
-        check(prePrimary.contains("nix-store -r --ignore-unknown")
-            && prePrimary.contains("--option substituters 'https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=10'")
-            && prePrimary.contains("--option extra-substituters ''")
-            && prePrimary.contains(NixStoreLogic.DEFAULT_STORE_PATH) && !prePrimary.contains("bad/path"),
-            "buildPrefetchStorePathsCmd isolates primary mirror and drops invalid paths");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-query.sh' 'prefetch-store-paths'"
+                + " 'https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=10'"
+                + " '" + NixStoreLogic.DEFAULT_STORE_PATH + "'\n").equals(prePrimary),
+            "buildPrefetchStorePathsCmd delegates to nix-query.sh and drops invalid paths: " + prePrimary);
         String preAll = NixStoreLogic.buildPrefetchStorePathsCmd(Collections.singletonList(NixStoreLogic.DEFAULT_STORE_PATH), "");
-        check(preAll.contains("nix-store -r --ignore-unknown") && !preAll.contains("--option substituters"),
-            "buildPrefetchStorePathsCmd uses nix.conf substituters when primary is empty");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-query.sh' 'prefetch-store-paths' ''"
+                + " '" + NixStoreLogic.DEFAULT_STORE_PATH + "'\n").equals(preAll),
+            "buildPrefetchStorePathsCmd passes empty substituters when primary is empty: " + preAll);
         String searchCmd = NixStoreLogic.buildFlakeSearchCmd("path:/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source", "/tmp/s.json");
-        check(searchCmd.contains("nix search --json ") && searchCmd.contains("> '/tmp/s.json'") && !searchCmd.contains("2>/dev/null"),
-            "buildFlakeSearchCmd writes JSON to file without silencing stderr progress");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-query.sh' 'flake-search'"
+                + " 'path:/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source' '/tmp/s.json'\n").equals(searchCmd),
+            "buildFlakeSearchCmd delegates to nix-query.sh: " + searchCmd);
         NixStoreLogic.FlakeMeta fmLocal = NixStoreLogic.parseFlakeMetadataJson(
             "{\"path\":\"/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-source\","
             + "\"locked\":{\"narHash\":\"sha256-HdEanAha7Eka0V3X9gimwgH+rRwNQfgO/2MKego1Xoc=\",\"lastModified\":1797402201}}\n");
@@ -631,15 +639,14 @@ public final class NixStoreLogicTest {
 
         /* Refresh flag, offline metadata cmd, rev-diff suppression, source history, package history, batch TSV lookup, and restore commands */
         String metaCmd = NixStoreLogic.buildFlakeMetadataCmd("github:qrzbing/nur-packages");
-        check(metaCmd.contains("nix flake metadata --refresh ")
-            && metaCmd.contains("--option connect-timeout 15 --option stalled-download-timeout 30")
-            && metaCmd.contains("'github:qrzbing/nur-packages'"),
-            "buildFlakeMetadataCmd passes --refresh and relaxed 15s/30s timeouts");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-query.sh' 'flake-metadata' 'refresh' '1' '15' '30'"
+                + " 'github:qrzbing/nur-packages'\n").equals(metaCmd),
+            "buildFlakeMetadataCmd delegates to nix-query.sh with refresh, no-write-lock, and 15s/30s timeouts: " + metaCmd);
         String offMetaCmd = NixStoreLogic.buildOfflineFlakeMetadataCmd(
             "path:/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source");
-        check(offMetaCmd.contains("nix flake metadata --offline --json ")
-            && offMetaCmd.contains("'path:/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source'"),
-            "buildOfflineFlakeMetadataCmd passes --offline");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-query.sh' 'flake-metadata' 'offline' '1' '0' '0'"
+                + " 'path:/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source'\n").equals(offMetaCmd),
+            "buildOfflineFlakeMetadataCmd delegates to nix-query.sh with offline mode: " + offMetaCmd);
         NixStoreLogic.SourceSpec oronixSpec = NixStoreLogic.SourceSpec.oronixPackages();
         NixStoreLogic.SourceState oronixState = new NixStoreLogic.SourceState(
             NixStoreLogic.ORONIX_PACKAGES_SOURCE_ID, "1234567890abcdef1234567890abcdef12345678",
@@ -741,12 +748,23 @@ public final class NixStoreLogicTest {
 
         String rfCmd = NixStoreLogic.buildRestoreFlakeCmd("nix", "path:/nix/store/11111111111111111111111111111111-source",
             "htop", true, "htop");
-        check(rfCmd.contains("--offline") && rfCmd.contains("NIXPKGS_ALLOW_UNFREE=1")
-            && rfCmd.indexOf("nix build") < rfCmd.indexOf("nix profile remove"),
-            "buildRestoreFlakeCmd builds offline before removing old profile element");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-profile-op.sh' 'restore-flake'"
+                + " '--profile' '/nix/var/nix/profiles/oronix/nix/profile'"
+                + " '--target' 'path:/nix/store/11111111111111111111111111111111-source#htop'"
+                + " '--unfree' '--replace-key' 'htop'\n").equals(rfCmd),
+            "buildRestoreFlakeCmd delegates cleanly to nix-profile-op.sh: " + rfCmd);
         String spCmd = NixStoreLogic.buildInstallStorePathCmd("nix",
             "/nix/store/ffffffffffffffffffffffffffffffff-htop-3.5.3", "htop");
-        check(spCmd.contains("--offline") && spCmd.contains("htop-3.5.3"), "buildInstallStorePathCmd offline");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-profile-op.sh' 'install-store-path'"
+                + " '--profile' '/nix/var/nix/profiles/oronix/nix/profile'"
+                + " '--store-path' '/nix/store/ffffffffffffffffffffffffffffffff-htop-3.5.3'"
+                + " '--replace-key' 'htop'\n").equals(spCmd),
+            "buildInstallStorePathCmd delegates cleanly to nix-profile-op.sh: " + spCmd);
+        String rmCmd = NixStoreLogic.buildRemoveCmd("nix", "htop");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-profile-op.sh' 'remove'"
+                + " '--profile' '/nix/var/nix/profiles/oronix/nix/profile'"
+                + " '--key' 'htop'\n").equals(rmCmd),
+            "buildRemoveCmd delegates cleanly to nix-profile-op.sh: " + rmCmd);
 
         check("vscode".equals(NixStoreLogic.fhsBaseAttr("vscode-fhs")), "fhsBaseAttr strips -fhs");
         check("antigravity-ide".equals(NixStoreLogic.fhsBaseAttr("antigravity-ide-fhs")), "fhsBaseAttr antigravity");
@@ -888,35 +906,113 @@ public final class NixStoreLogicTest {
 
         String prioInst = NixStoreLogic.buildInstallCmd("nix", def.flakeRef(true), "flutter",
             false, false, null, false, null, false, "", "", 4);
-        check(prioInst.contains("nix profile install --max-jobs 0 --offline --option flake-registry '' --priority 4 --profile \"$PROF\"")
-            && !prioInst.contains("--priority=4"),
-            "buildInstallCmd emits space-separated --priority 4");
+        check(prioInst.contains("'--priority' '4'") && !prioInst.contains("--priority=4"),
+            "buildInstallCmd emits space-separated --priority 4: " + prioInst);
+
+        String clampedHighInst = NixStoreLogic.buildInstallCmd("nix", def.flakeRef(true), "flutter",
+            false, false, null, false, null, false, "", "", Integer.MAX_VALUE);
+        check(clampedHighInst.contains("'--priority' '1000000'"), "buildInstallCmd clamps high priority");
 
         String negPrioInst = NixStoreLogic.buildInstallCmd("nix", def.flakeRef(true), "flutter",
             false, false, null, false, null, false, "flutter",
             "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-flutter-3.49.0", -1);
-        check(negPrioInst.contains("--priority -1 --profile \"$PROF\"")
-            && negPrioInst.contains("OLD_PROF=$(readlink \"$PROF\" 2>/dev/null || true)")
-            && negPrioInst.contains("nix profile rollback --profile \"$PROF\""),
-            "buildInstallCmd supports negative priority and rollback guard on failed replacement");
+        check(negPrioInst.contains("'--priority' '-1'")
+            && negPrioInst.contains("'--replace-key' 'flutter'")
+            && negPrioInst.contains("'--existing-path' '/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-flutter-3.49.0'"),
+            "buildInstallCmd supports negative priority and safe replace args: " + negPrioInst);
 
         String prioRestore = NixStoreLogic.buildRestoreFlakeCmd("nix", def.flakeRef(true), "flutter",
             false, "flutter", 6);
-        check(prioRestore.contains("--priority 6 --profile \"$PROF\"")
-            && prioRestore.contains("nix profile rollback --profile \"$PROF\""),
-            "buildRestoreFlakeCmd emits --priority and rollback guard");
+        check(prioRestore.contains("'restore-flake'") && prioRestore.contains("'--priority' '6'")
+            && prioRestore.contains("'--replace-key' 'flutter'"),
+            "buildRestoreFlakeCmd emits --priority and --replace-key: " + prioRestore);
 
         String prioStorePath = NixStoreLogic.buildInstallStorePathCmd("nix",
             "/nix/store/ffffffffffffffffffffffffffffffff-flutter-3.50.3", "flutter", 6);
-        check(prioStorePath.contains("--priority 6 --profile \"$PROF\"")
-            && prioStorePath.contains("nix profile rollback --profile \"$PROF\""),
-            "buildInstallStorePathCmd emits --priority and rollback guard");
+        check(prioStorePath.contains("'install-store-path'") && prioStorePath.contains("'--priority' '6'")
+            && prioStorePath.contains("'--replace-key' 'flutter'"),
+            "buildInstallStorePathCmd emits --priority and --replace-key: " + prioStorePath);
+
+        /* Input validation rejections across all builders */
+        String[] badLabels = {
+            "buildFlakeMetadataCmd empty", "buildOfflineFlakeMetadataCmd null",
+            "buildFlakeSearchCmd empty flakeRef", "buildFlakeSearchCmd empty guestOutPath",
+            "buildDryRunCmd empty flakeRef", "buildDryRunCmd # in attr",
+            "buildInstallCmd empty flakeRef", "buildInstallCmd ^ in attr",
+            "buildRestoreFlakeCmd empty flakeRef", "buildRestoreFlakeCmd space in attr",
+            "buildInstallStorePathCmd non-store path",
+            "buildRemoveCmd empty key", "buildRemoveCmd newline key", "buildRemoveCmd NUL key"
+        };
+        List<Runnable> badCalls = Arrays.<Runnable>asList(
+            () -> NixStoreLogic.buildFlakeMetadataCmd(""),
+            () -> NixStoreLogic.buildOfflineFlakeMetadataCmd(null),
+            () -> NixStoreLogic.buildFlakeSearchCmd("", "/tmp/s.json"),
+            () -> NixStoreLogic.buildFlakeSearchCmd("path:/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source", ""),
+            () -> NixStoreLogic.buildDryRunCmd("", "foot", null, false),
+            () -> NixStoreLogic.buildDryRunCmd(def.flakeRef(true), "bad#attr", null, false),
+            () -> NixStoreLogic.buildInstallCmd("nix", "", "hello", false, false, null, false, null, false, "", "", null),
+            () -> NixStoreLogic.buildInstallCmd("nix", def.flakeRef(true), "bad^attr", false, false, null, false, null, false, "", "", null),
+            () -> NixStoreLogic.buildRestoreFlakeCmd("nix", "", "htop", false, "", null),
+            () -> NixStoreLogic.buildRestoreFlakeCmd("nix", def.flakeRef(true), "bad attr", false, "", null),
+            () -> NixStoreLogic.buildInstallStorePathCmd("nix", "/tmp/not-store", "", null),
+            () -> NixStoreLogic.buildRemoveCmd("nix", ""),
+            () -> NixStoreLogic.buildRemoveCmd("nix", "bad\nkey"),
+            () -> NixStoreLogic.buildRemoveCmd("nix", "bad\0key"));
+        for (int i = 0; i < badCalls.size(); i++) {
+            boolean threw = false;
+            try { badCalls.get(i).run(); } catch (IllegalArgumentException e) { threw = true; }
+            check(threw, "NixStoreLogic rejects invalid input: " + badLabels[i]);
+        }
 
         if (Files.isExecutable(Path.of("/bin/sh"))) {
             verifyReplaceRollbackShell(negPrioInst);
+            verifyNixProfileOpBranches(def.flakeRef(true), inst0, inst0Fb, inst1, instGlue, instGlueNoFetch,
+                instGlueNoFb, prioInst, prioRestore, prioStorePath, rfCmd, spCmd, rmCmd);
+            verifyNixQueryStoreBranches(dryCmd, dryUnfree, metaCmd, offMetaCmd, searchCmd);
         }
 
         System.out.println("NixStoreLogicTest: ALL PASSED");
+    }
+
+    private static String rewriteGuestScriptToRepo(String cmd, String scriptName) {
+        String guest = GuestConfigLogic.shQuote(GuestScriptAssets.guestBinPath(scriptName));
+        String local = GuestConfigLogic.shQuote(new File("app/assets/scripts/bin/" + scriptName).getAbsolutePath());
+        String rewritten = cmd.replace(guest, local);
+        check(!rewritten.equals(cmd), "rewrote guest script path for " + scriptName);
+        return rewritten;
+    }
+
+    private static final class ShellRes {
+        final int rc;
+        final String stdout;
+        final String stderr;
+
+        ShellRes(int rc, String stdout, String stderr) {
+            this.rc = rc;
+            this.stdout = stdout;
+            this.stderr = stderr;
+        }
+    }
+
+    private static ShellRes runSh(String cmd, Path binDir, Map<String, String> extraEnv) throws Exception {
+        ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-c", cmd);
+        pb.environment().put("PATH", binDir + ":" + pb.environment().getOrDefault("PATH", "/usr/bin:/bin"));
+        pb.environment().remove("NIXPKGS_ALLOW_UNFREE");
+        if (extraEnv != null) pb.environment().putAll(extraEnv);
+        Process p = pb.start();
+        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        String err = new String(p.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+        int rc = p.waitFor();
+        return new ShellRes(rc, out, err);
+    }
+
+    private static void deleteTree(File f) {
+        if (f == null) return;
+        if (f.isDirectory() && !Files.isSymbolicLink(f.toPath())) {
+            File[] kids = f.listFiles();
+            if (kids != null) for (File k : kids) deleteTree(k);
+        }
+        f.delete();
     }
 
     private static void verifyReplaceRollbackShell(String cmdTemplate) throws Exception {
@@ -925,18 +1021,22 @@ public final class NixStoreLogicTest {
             Path bin = Files.createDirectory(tmp.resolve("bin"));
             Path prof = tmp.resolve("profile");
             Path log = tmp.resolve("nix.log");
-            String cmd = cmdTemplate.replace("/nix/var/nix/profiles/oronix/nix/profile", prof.toString());
+            String cmd = rewriteGuestScriptToRepo(cmdTemplate, "nix-profile-op.sh")
+                .replace("'/nix/var/nix/profiles/oronix/nix/profile'", GuestConfigLogic.shQuote(prof.toString()));
 
             Path stub = bin.resolve("nix");
             String stubScript = "#!/bin/sh\n"
-                + "echo \"$*\" >> " + log + "\n"
+                + "line='nix'\n"
+                + "for a in \"$@\"; do line=\"$line [$a]\"; done\n"
+                + "printf '%s\\n' \"$line\" >> " + GuestConfigLogic.shQuote(log.toString()) + "\n"
                 + "if [ \"$1\" = \"build\" ]; then\n"
+                + "  echo /nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-flutter-3.50.3-man\n"
                 + "  echo /nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-flutter-3.50.3\n"
                 + "  exit 0\n"
                 + "fi\n"
                 + "if [ \"$1\" = \"profile\" ] && [ \"$2\" = \"remove\" ]; then\n"
                 + "  if [ \"${SIM_REMOVE_NOOP:-0}\" != \"1\" ]; then\n"
-                + "    ln -sfn profile-2-link " + prof + "\n"
+                + "    ln -sfn profile-2-link " + GuestConfigLogic.shQuote(prof.toString()) + "\n"
                 + "  fi\n"
                 + "  exit 0\n"
                 + "fi\n"
@@ -944,7 +1044,7 @@ public final class NixStoreLogicTest {
                 + "  exit \"${SIM_INSTALL_RC:-0}\"\n"
                 + "fi\n"
                 + "if [ \"$1\" = \"profile\" ] && [ \"$2\" = \"rollback\" ]; then\n"
-                + "  ln -sfn profile-1-link " + prof + "\n"
+                + "  ln -sfn profile-1-link " + GuestConfigLogic.shQuote(prof.toString()) + "\n"
                 + "  exit 0\n"
                 + "fi\n"
                 + "exit 0\n";
@@ -955,56 +1055,350 @@ public final class NixStoreLogicTest {
             Files.deleteIfExists(prof);
             Files.createSymbolicLink(prof, Path.of("profile-1-link"));
             Files.deleteIfExists(log);
-            ProcessBuilder pbA = new ProcessBuilder("/bin/sh", "-c", cmd);
-            pbA.environment().put("PATH", bin + ":" + pbA.environment().getOrDefault("PATH", "/usr/bin:/bin"));
-            pbA.environment().put("SIM_INSTALL_RC", "42");
-            pbA.redirectErrorStream(true);
-            Process pA = pbA.start();
-            pA.getInputStream().readAllBytes();
-            int rcA = pA.waitFor();
+            ShellRes resA = runSh(cmd, bin, Collections.singletonMap("SIM_INSTALL_RC", "42"));
             String logA = Files.readString(log);
-            check(rcA == 42 && logA.contains("profile rollback --profile " + prof)
+            check(resA.rc == 42 && logA.contains("nix [profile] [rollback] [--profile] [" + prof + "]")
                 && "profile-1-link".equals(Files.readSymbolicLink(prof).toString()),
-                "failed replace rolls back changed profile and preserves exact exit code (rc=" + rcA + ")");
+                "failed replace rolls back changed profile and preserves exact exit code (rc=" + resA.rc + "): " + logA);
 
             /* Case B: remove is no-op, install fails with rc=1 -> rollback MUST NOT run */
             Files.deleteIfExists(prof);
             Files.createSymbolicLink(prof, Path.of("profile-1-link"));
             Files.deleteIfExists(log);
-            ProcessBuilder pbB = new ProcessBuilder("/bin/sh", "-c", cmd);
-            pbB.environment().put("PATH", bin + ":" + pbB.environment().getOrDefault("PATH", "/usr/bin:/bin"));
-            pbB.environment().put("SIM_REMOVE_NOOP", "1");
-            pbB.environment().put("SIM_INSTALL_RC", "1");
-            pbB.redirectErrorStream(true);
-            Process pB = pbB.start();
-            pB.getInputStream().readAllBytes();
-            int rcB = pB.waitFor();
+            Map<String, String> envB = new LinkedHashMap<>();
+            envB.put("SIM_REMOVE_NOOP", "1");
+            envB.put("SIM_INSTALL_RC", "1");
+            ShellRes resB = runSh(cmd, bin, envB);
             String logB = Files.readString(log);
-            check(rcB == 1 && !logB.contains("profile rollback"),
-                "failed replace skips rollback when remove did not change profile");
+            check(resB.rc == 1 && !logB.contains("[rollback]"),
+                "failed replace skips rollback when remove did not change profile: " + logB);
 
-            /* Case C: install succeeds -> no rollback, passes --priority -1, prints storePath marker */
+            /* Case C: install succeeds -> no rollback, passes space-separated [--priority] [-1], prints all storePath markers */
             Files.deleteIfExists(prof);
             Files.createSymbolicLink(prof, Path.of("profile-1-link"));
             Files.deleteIfExists(log);
-            ProcessBuilder pbC = new ProcessBuilder("/bin/sh", "-c", cmd);
-            pbC.environment().put("PATH", bin + ":" + pbC.environment().getOrDefault("PATH", "/usr/bin:/bin"));
-            pbC.environment().put("SIM_INSTALL_RC", "0");
-            pbC.redirectErrorStream(true);
-            Process pC = pbC.start();
-            String outC = new String(pC.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            int rcC = pC.waitFor();
+            ShellRes resC = runSh(cmd, bin, Collections.singletonMap("SIM_INSTALL_RC", "0"));
             String logC = Files.readString(log);
-            check(rcC == 0 && !logC.contains("profile rollback")
-                && logC.contains("--priority -1")
-                && outC.contains("ORONIX_STORE_PATH=/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-flutter-3.50.3"),
-                "successful replace passes --priority -1, skips rollback, and prints store path");
+            check(resC.rc == 0 && !logC.contains("[rollback]")
+                && logC.contains("[--priority] [-1]") && !logC.contains("--priority=")
+                && resC.stdout.contains("ORONIX_STORE_PATH=/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-flutter-3.50.3-man\n")
+                && resC.stdout.contains("ORONIX_STORE_PATH=/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-flutter-3.50.3\n"),
+                "successful replace passes space-separated --priority -1, skips rollback, and prints all store paths: "
+                    + logC + " / " + resC.stdout);
         } finally {
-            Files.deleteIfExists(tmp.resolve("nix.log"));
-            Files.deleteIfExists(tmp.resolve("profile"));
-            Files.deleteIfExists(tmp.resolve("bin/nix"));
-            Files.deleteIfExists(tmp.resolve("bin"));
-            Files.deleteIfExists(tmp);
+            deleteTree(tmp.toFile());
+        }
+    }
+
+    private static void verifyNixProfileOpBranches(String flakeRef, String inst0, String inst0Fb, String inst1,
+                                                   String instGlue, String instGlueNoFetch, String instGlueNoFb,
+                                                   String prioInst, String prioRestore, String prioStorePath,
+                                                   String rfCmd, String spCmd, String rmCmd) throws Exception {
+        Path tmp = Files.createTempDirectory("oronix-profile-op-");
+        try {
+            Path bin = Files.createDirectory(tmp.resolve("bin"));
+            Path prof = tmp.resolve("nested/dir/profile");
+            Path log = tmp.resolve("nix.log");
+            Path buildOutFile = tmp.resolve("build.out");
+
+            String nixStub = "#!/bin/sh\n"
+                + "printf 'env NIX_REMOTE=%s SSL_CERT_FILE=%s NIX_SSL_CERT_FILE=%s UNFREE=%s\\n'"
+                + " \"${NIX_REMOTE-UNSET}\" \"${SSL_CERT_FILE-UNSET}\" \"${NIX_SSL_CERT_FILE-UNSET}\" \"${NIXPKGS_ALLOW_UNFREE-UNSET}\" >> "
+                + GuestConfigLogic.shQuote(log.toString()) + "\n"
+                + "line='nix'\n"
+                + "for a in \"$@\"; do line=\"$line [$a]\"; done\n"
+                + "printf '%s\\n' \"$line\" >> " + GuestConfigLogic.shQuote(log.toString()) + "\n"
+                + "if [ \"$1\" = \"build\" ]; then\n"
+                + "  cat " + GuestConfigLogic.shQuote(buildOutFile.toString()) + "\n"
+                + "  exit 0\n"
+                + "fi\n"
+                + "if [ \"$1\" = \"profile\" ] && [ \"$2\" = \"remove\" ]; then\n"
+                + "  ln -sfn profile-2-link " + GuestConfigLogic.shQuote(prof.toString()) + "\n"
+                + "  exit 0\n"
+                + "fi\n"
+                + "if [ \"$1\" = \"profile\" ] && [ \"$2\" = \"install\" ]; then\n"
+                + "  exit \"${SIM_INSTALL_RC:-0}\"\n"
+                + "fi\n"
+                + "if [ \"$1\" = \"profile\" ] && [ \"$2\" = \"rollback\" ]; then\n"
+                + "  ln -sfn profile-1-link " + GuestConfigLogic.shQuote(prof.toString()) + "\n"
+                + "  exit 0\n"
+                + "fi\n"
+                + "exit 0\n";
+            String storeStub = "#!/bin/sh\n"
+                + "line='nix-store'\n"
+                + "for a in \"$@\"; do line=\"$line [$a]\"; done\n"
+                + "printf '%s\\n' \"$line\" >> " + GuestConfigLogic.shQuote(log.toString()) + "\n";
+            Path nixBin = bin.resolve("nix");
+            Path storeBin = bin.resolve("nix-store");
+            Files.write(nixBin, nixStub.getBytes(StandardCharsets.UTF_8));
+            Files.write(storeBin, storeStub.getBytes(StandardCharsets.UTF_8));
+            nixBin.toFile().setExecutable(true);
+            storeBin.toFile().setExecutable(true);
+
+            String profToken = "'/nix/var/nix/profiles/oronix/nix/profile'";
+            String profRepl = GuestConfigLogic.shQuote(prof.toString());
+
+            /* 1. 1-phase max-jobs 0 (cached, no fallback), verifies mkdir -p creates nested parent dir */
+            Files.write(buildOutFile, "/nix/store/11111111111111111111111111111111-hello-2.12\n".getBytes(StandardCharsets.UTF_8));
+            String cmd0 = rewriteGuestScriptToRepo(inst0, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes r0 = runSh(cmd0, bin, null);
+            String l0 = Files.readString(log);
+            check(r0.rc == 0 && Files.isDirectory(prof.getParent())
+                && l0.contains("env NIX_REMOTE= SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt NIX_SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt UNFREE=UNSET")
+                && l0.contains("nix [build] [--max-jobs] [0] [--no-link] [--print-out-paths] [--option] [flake-registry] []"
+                    + " [--option] [always-allow-substitutes] [true] [" + flakeRef + "#hello]")
+                && l0.contains("nix [profile] [install] [--max-jobs] [0] [--offline] [--option] [flake-registry] []"
+                    + " [--profile] [" + prof + "] [" + flakeRef + "#hello]")
+                && !l0.contains("[fallback]") && !l0.contains("[substituters]") && !l0.contains("[extra-substituters]")
+                && r0.stdout.contains("ORONIX_STORE_PATH=/nix/store/11111111111111111111111111111111-hello-2.12\n"),
+                "1-phase cached install: " + l0);
+
+            /* 2. 1-phase max-jobs 0 + fallback */
+            Files.deleteIfExists(log);
+            String cmd0Fb = rewriteGuestScriptToRepo(inst0Fb, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes r0Fb = runSh(cmd0Fb, bin, null);
+            String l0Fb = Files.readString(log);
+            check(r0Fb.rc == 0
+                && l0Fb.contains("nix [build] [--max-jobs] [0] [--no-link] [--print-out-paths] [--option] [flake-registry] []"
+                    + " [--option] [always-allow-substitutes] [true]"
+                    + " [--option] [fallback] [true] [--option] [connect-timeout] [8] [--option] [download-attempts] [2]"
+                    + " [" + flakeRef + "#hello]")
+                && !l0Fb.contains("[substituters]") && !l0Fb.contains("[extra-substituters]"),
+                "1-phase cached+fallback install: " + l0Fb);
+
+            /* 3. 1-phase max-jobs 1 (local + unfree + replace): NEVER passes fallback true */
+            Files.deleteIfExists(log);
+            Files.write(buildOutFile, "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-unrar-7.1\n".getBytes(StandardCharsets.UTF_8));
+            String cmd1 = rewriteGuestScriptToRepo(inst1, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes r1 = runSh(cmd1, bin, null);
+            String l1 = Files.readString(log);
+            check(r1.rc == 0
+                && l1.contains("UNFREE=1")
+                && l1.contains("nix [build] [--max-jobs] [1] [--no-link] [--print-out-paths] [--option] [flake-registry] []"
+                    + " [--option] [always-allow-substitutes] [true] [--impure] [" + flakeRef + "#unrar]")
+                && l1.contains("nix [profile] [remove] [--profile] [" + prof + "] [unrar]")
+                && l1.contains("nix [profile] [install] [--max-jobs] [0] [--offline] [--option] [flake-registry] []"
+                    + " [--impure] [--profile] [" + prof + "] [" + flakeRef + "#unrar]")
+                && !l1.contains("[fallback]") && !l1.contains("[substituters]"),
+                "1-phase local install never passes fallback true: " + l1);
+
+            /* 3b. Direct script refusal: --mode local + --fallback MUST exit 2 */
+            String localProfileOp = new File("app/assets/scripts/bin/nix-profile-op.sh").getAbsolutePath();
+            ShellRes rBadLocalFb = runSh("exec /bin/sh " + GuestConfigLogic.shQuote(localProfileOp)
+                + " install --profile " + profRepl + " --target " + GuestConfigLogic.shQuote(flakeRef + "#unrar")
+                + " --mode local --fallback", bin, null);
+            check(rBadLocalFb.rc == 2 && rBadLocalFb.stderr.contains("--max-jobs 1"),
+                "nix-profile-op.sh refuses --mode local with --fallback");
+
+            /* 4. 2-phase offline glue build with preFetchPaths + fallback */
+            Files.deleteIfExists(log);
+            Files.write(buildOutFile, "/nix/store/cccccccccccccccccccccccccccccccc-oronix-box64-wine\n".getBytes(StandardCharsets.UTF_8));
+            String cmdGlue = rewriteGuestScriptToRepo(instGlue, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes rGlue = runSh(cmdGlue, bin, null);
+            String lGlue = Files.readString(log);
+            int idxStore = lGlue.indexOf("nix-store [-r] [--option] [max-jobs] [0] [--option] [always-allow-substitutes] [true]"
+                + " [--option] [fallback] [true] [--option] [connect-timeout] [8] [--option] [download-attempts] [2]"
+                + " [/nix/store/11111111111111111111111111111111-wine-wow64-11.0]");
+            int idxBuild = lGlue.indexOf("nix [build] [--max-jobs] [1] [--offline] [--no-link] [--print-out-paths]"
+                + " [--option] [flake-registry] [] [" + NixStoreLogic.ORONIX_PACKAGES_FLAKE_URL + "#box64-wine]");
+            check(rGlue.rc == 0 && idxStore >= 0 && idxBuild > idxStore
+                && !lGlue.substring(idxBuild).contains("[fallback]")
+                && !lGlue.contains("[substituters]") && !lGlue.contains("[extra-substituters]"),
+                "2-phase glue build pre-fetches with max-jobs 0 then builds offline with max-jobs 1: " + lGlue);
+
+            /* 4b. 2-phase glue build with empty preFetchPaths skips nix-store -r */
+            Files.deleteIfExists(log);
+            String cmdGlueNoFetch = rewriteGuestScriptToRepo(instGlueNoFetch, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes rGlueNoFetch = runSh(cmdGlueNoFetch, bin, null);
+            String lGlueNoFetch = Files.readString(log);
+            check(rGlueNoFetch.rc == 0 && !lGlueNoFetch.contains("nix-store")
+                && lGlueNoFetch.contains("nix [build] [--max-jobs] [1] [--offline]")
+                && !lGlueNoFetch.contains("[fallback]"),
+                "2-phase glue build skips nix-store -r when preFetchPaths empty: " + lGlueNoFetch);
+
+            /* 4c. 2-phase glue build without fallback omits fallback flags on nix-store -r */
+            Files.deleteIfExists(log);
+            String cmdGlueNoFb = rewriteGuestScriptToRepo(instGlueNoFb, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes rGlueNoFb = runSh(cmdGlueNoFb, bin, null);
+            String lGlueNoFb = Files.readString(log);
+            check(rGlueNoFb.rc == 0
+                && lGlueNoFb.contains("nix-store [-r] [--option] [max-jobs] [0] [--option] [always-allow-substitutes] [true]"
+                    + " [/nix/store/11111111111111111111111111111111-wine-wow64-11.0]")
+                && !lGlueNoFb.contains("[fallback]"),
+                "2-phase glue build without fallback omits fallback flags: " + lGlueNoFb);
+
+            /* 5. Priority 4 space-separated */
+            Files.deleteIfExists(log);
+            Files.write(buildOutFile, "/nix/store/dddddddddddddddddddddddddddddddd-flutter-3.50\n".getBytes(StandardCharsets.UTF_8));
+            String cmdPrio4 = rewriteGuestScriptToRepo(prioInst, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes rPrio4 = runSh(cmdPrio4, bin, null);
+            String lPrio4 = Files.readString(log);
+            check(rPrio4.rc == 0 && lPrio4.contains("[--priority] [4] [--profile] [" + prof + "]")
+                && !lPrio4.contains("--priority="),
+                "priority 4 emitted as two tokens: " + lPrio4);
+
+            /* 6. Skip replace when PRIMARY == existingStorePath (ignoring leading -man output) */
+            Files.deleteIfExists(log);
+            Files.write(buildOutFile, (
+                "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-unrar-7.0-man\n"
+                + "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-unrar-7.0\n"
+            ).getBytes(StandardCharsets.UTF_8));
+            ShellRes rSkip = runSh(cmd1, bin, null);
+            String lSkip = Files.readString(log);
+            check(rSkip.rc == 0 && !lSkip.contains("[profile] [remove]") && !lSkip.contains("[profile] [install]")
+                && rSkip.stdout.contains("ORONIX_STORE_PATH=/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-unrar-7.0-man\n")
+                && rSkip.stdout.contains("ORONIX_STORE_PATH=/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-unrar-7.0\n"),
+                "install skips replace when PRIMARY == existingStorePath while still emitting markers: "
+                    + lSkip + " / " + rSkip.stdout);
+
+            /* 7. restore-flake: offline build -> safe replace -> priority 6 -> rollback on failure */
+            Files.deleteIfExists(log);
+            Files.deleteIfExists(prof);
+            Files.createSymbolicLink(prof, Path.of("profile-1-link"));
+            Files.write(buildOutFile, "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-htop-3.5.3\n".getBytes(StandardCharsets.UTF_8));
+            String cmdRf = rewriteGuestScriptToRepo(rfCmd, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes rRf = runSh(cmdRf, bin, null);
+            String lRf = Files.readString(log);
+            int rfBuild = lRf.indexOf("nix [build] [--max-jobs] [0] [--offline] [--no-link] [--print-out-paths]"
+                + " [--option] [flake-registry] [] [--impure]");
+            int rfRem = lRf.indexOf("nix [profile] [remove] [--profile] [" + prof + "] [htop]");
+            int rfInst = lRf.indexOf("nix [profile] [install] [--max-jobs] [0] [--offline] [--option] [flake-registry] []"
+                + " [--impure] [--profile] [" + prof + "]");
+            check(rRf.rc == 0 && rfBuild >= 0 && rfRem > rfBuild && rfInst > rfRem
+                && rRf.stdout.contains("ORONIX_STORE_PATH=/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-htop-3.5.3\n"),
+                "restore-flake builds offline before removing and reinstalling: " + lRf);
+
+            Files.deleteIfExists(log);
+            Files.deleteIfExists(prof);
+            Files.createSymbolicLink(prof, Path.of("profile-1-link"));
+            String cmdPrioRf = rewriteGuestScriptToRepo(prioRestore, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes rPrioRfFail = runSh(cmdPrioRf, bin, Collections.singletonMap("SIM_INSTALL_RC", "7"));
+            String lPrioRfFail = Files.readString(log);
+            check(rPrioRfFail.rc == 7 && lPrioRfFail.contains("[--priority] [6]")
+                && lPrioRfFail.contains("[profile] [rollback]")
+                && "profile-1-link".equals(Files.readSymbolicLink(prof).toString()),
+                "restore-flake passes --priority 6 and rolls back on failure: " + lPrioRfFail);
+
+            /* 8. install-store-path: offline install + priority 6 + rollback on failure */
+            Files.deleteIfExists(log);
+            Files.deleteIfExists(prof);
+            Files.createSymbolicLink(prof, Path.of("profile-1-link"));
+            String cmdSp = rewriteGuestScriptToRepo(spCmd, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes rSp = runSh(cmdSp, bin, null);
+            String lSp = Files.readString(log);
+            check(rSp.rc == 0 && !lSp.contains("nix [build]")
+                && lSp.contains("nix [profile] [remove] [--profile] [" + prof + "] [htop]")
+                && lSp.contains("nix [profile] [install] [--max-jobs] [0] [--offline] [--option] [flake-registry] []"
+                    + " [--profile] [" + prof + "] [/nix/store/ffffffffffffffffffffffffffffffff-htop-3.5.3]")
+                && rSp.stdout.contains("ORONIX_STORE_PATH=/nix/store/ffffffffffffffffffffffffffffffff-htop-3.5.3\n"),
+                "install-store-path removes and installs store path offline: " + lSp);
+
+            Files.deleteIfExists(log);
+            Files.deleteIfExists(prof);
+            Files.createSymbolicLink(prof, Path.of("profile-1-link"));
+            String cmdPrioSp = rewriteGuestScriptToRepo(prioStorePath, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes rPrioSpFail = runSh(cmdPrioSp, bin, Collections.singletonMap("SIM_INSTALL_RC", "9"));
+            String lPrioSpFail = Files.readString(log);
+            check(rPrioSpFail.rc == 9 && lPrioSpFail.contains("[--priority] [6]")
+                && lPrioSpFail.contains("[profile] [rollback]")
+                && "profile-1-link".equals(Files.readSymbolicLink(prof).toString()),
+                "install-store-path passes --priority 6 and rolls back on failure: " + lPrioSpFail);
+
+            /* 9. remove */
+            Files.deleteIfExists(log);
+            String cmdRm = rewriteGuestScriptToRepo(rmCmd, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes rRm = runSh(cmdRm, bin, null);
+            String lRm = Files.readString(log);
+            check(rRm.rc == 0 && lRm.contains("nix [profile] [remove] [--profile] [" + prof + "] [htop]"),
+                "remove invokes nix profile remove: " + lRm);
+        } finally {
+            deleteTree(tmp.toFile());
+        }
+    }
+
+    private static void verifyNixQueryStoreBranches(String dryCmd, String dryUnfree, String metaCmd,
+                                                    String offMetaCmd, String searchCmd) throws Exception {
+        Path tmp = Files.createTempDirectory("oronix-nix-query-store-");
+        try {
+            Path bin = Files.createDirectory(tmp.resolve("bin"));
+            Path log = tmp.resolve("nix.log");
+            Path searchOut = tmp.resolve("search.json");
+
+            String nixStub = "#!/bin/sh\n"
+                + "printf 'env NIX_REMOTE=%s SSL_CERT_FILE=%s NIX_SSL_CERT_FILE=%s UNFREE=%s\\n'"
+                + " \"${NIX_REMOTE-UNSET}\" \"${SSL_CERT_FILE-UNSET}\" \"${NIX_SSL_CERT_FILE-UNSET}\" \"${NIXPKGS_ALLOW_UNFREE-UNSET}\" >> "
+                + GuestConfigLogic.shQuote(log.toString()) + "\n"
+                + "line='nix'\n"
+                + "for a in \"$@\"; do line=\"$line [$a]\"; done\n"
+                + "printf '%s\\n' \"$line\" >> " + GuestConfigLogic.shQuote(log.toString()) + "\n"
+                + "if [ \"$1\" = \"search\" ]; then\n"
+                + "  printf 'evaluating...\\n' >&2\n"
+                + "  printf '{\"packages.aarch64-linux.demo\":{}}\\n'\n"
+                + "fi\n";
+            Path nixBin = bin.resolve("nix");
+            Files.write(nixBin, nixStub.getBytes(StandardCharsets.UTF_8));
+            nixBin.toFile().setExecutable(true);
+
+            /* 1. dry-run Stage 1 (primary mirror, 5s / 1 attempt, unfree=0) */
+            ShellRes rDry1 = runSh(rewriteGuestScriptToRepo(dryCmd, "nix-query.sh"), bin, null);
+            String lDry1 = Files.readString(log);
+            check(rDry1.rc == 0
+                && lDry1.contains("env NIX_REMOTE= SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt NIX_SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt UNFREE=UNSET")
+                && lDry1.contains("nix [build] [--dry-run] [--no-link] [--option] [flake-registry] []"
+                    + " [--option] [always-allow-substitutes] [true] [--option] [fallback] [true]"
+                    + " [--option] [connect-timeout] [5] [--option] [download-attempts] [1]"
+                    + " [--option] [substituters] [https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=10]"
+                    + " [--option] [extra-substituters] []")
+                && !lDry1.contains("[--impure]"),
+                "dry-run stage 1: " + lDry1);
+
+            /* 2. dry-run Stage 2 (fallback chain, 8s / 2 attempts, unfree=1) */
+            Files.deleteIfExists(log);
+            ShellRes rDry2 = runSh(rewriteGuestScriptToRepo(dryUnfree, "nix-query.sh"), bin, null);
+            String lDry2 = Files.readString(log);
+            check(rDry2.rc == 0
+                && lDry2.contains("UNFREE=1")
+                && lDry2.contains("nix [build] [--dry-run] [--no-link] [--option] [flake-registry] []"
+                    + " [--option] [always-allow-substitutes] [true] [--option] [fallback] [true]"
+                    + " [--option] [connect-timeout] [8] [--option] [download-attempts] [2] [--impure]")
+                && !lDry2.contains("[substituters]") && !lDry2.contains("[extra-substituters]"),
+                "dry-run stage 2 unfree: " + lDry2);
+
+            /* 3. flake-metadata refresh (no_write_lock=1, 15s / 30s) */
+            Files.deleteIfExists(log);
+            ShellRes rMeta = runSh(rewriteGuestScriptToRepo(metaCmd, "nix-query.sh"), bin, null);
+            String lMeta = Files.readString(log);
+            check(rMeta.rc == 0
+                && lMeta.contains("nix [flake] [metadata] [--refresh] [--json] [--no-write-lock-file]"
+                    + " [--option] [flake-registry] [] [--option] [connect-timeout] [15]"
+                    + " [--option] [stalled-download-timeout] [30] [github:qrzbing/nur-packages]"),
+                "store flake-metadata refresh: " + lMeta);
+
+            /* 4. flake-metadata offline (no_write_lock=1, no connect-timeout) */
+            Files.deleteIfExists(log);
+            ShellRes rOff = runSh(rewriteGuestScriptToRepo(offMetaCmd, "nix-query.sh"), bin, null);
+            String lOff = Files.readString(log);
+            check(rOff.rc == 0
+                && lOff.contains("nix [flake] [metadata] [--offline] [--json] [--no-write-lock-file]"
+                    + " [--option] [flake-registry] [] [path:/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source]")
+                && !lOff.contains("[connect-timeout]"),
+                "store flake-metadata offline: " + lOff);
+
+            /* 5. flake-search writes JSON to output file without silencing stderr progress */
+            Files.deleteIfExists(log);
+            String cmdSearch = rewriteGuestScriptToRepo(searchCmd, "nix-query.sh")
+                .replace("'/tmp/s.json'", GuestConfigLogic.shQuote(searchOut.toString()));
+            ShellRes rSearch = runSh(cmdSearch, bin, null);
+            String lSearch = Files.readString(log);
+            check(rSearch.rc == 0
+                && lSearch.contains("UNFREE=1")
+                && lSearch.contains("nix [search] [--json] [--no-write-lock-file] [--option] [flake-registry] []"
+                    + " [path:/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source] [^]")
+                && Files.readString(searchOut).contains("packages.aarch64-linux.demo")
+                && rSearch.stderr.contains("evaluating..."),
+                "flake-search writes JSON file and preserves stderr progress: " + lSearch + " err=" + rSearch.stderr);
+        } finally {
+            deleteTree(tmp.toFile());
         }
     }
 }

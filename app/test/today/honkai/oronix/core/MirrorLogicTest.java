@@ -59,6 +59,14 @@ public final class MirrorLogicTest {
         return out;
     }
 
+    private static String rewriteGuestScriptToRepo(String cmd, String scriptName) {
+        String guest = GuestConfigLogic.shQuote(GuestScriptAssets.guestBinPath(scriptName));
+        String local = GuestConfigLogic.shQuote(new File("app/assets/scripts/bin/" + scriptName).getAbsolutePath());
+        String rewritten = cmd.replace(guest, local);
+        check(!rewritten.equals(cmd), "test rewrites guest script path for " + scriptName);
+        return rewritten;
+    }
+
     private static void verifyManagedBaseInstallBranches() {
         if (!new File("/bin/sh").canExecute()) return;
         String storePath = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source";
@@ -72,8 +80,10 @@ public final class MirrorLogicTest {
             Path logFile = tmp.resolve("nix-args.log");
             Path dryFile = tmp.resolve("dry.txt");
             Path dryRcFile = tmp.resolve("dry.rc");
+            Path outOverrideFile = tmp.resolve("out.override");
 
             String nixStub = "#!/bin/sh\n"
+                + "printf 'env NIX_REMOTE=%s SSL_CERT_FILE=%s NIX_SSL_CERT_FILE=%s\\n' \"${NIX_REMOTE-UNSET}\" \"${SSL_CERT_FILE-UNSET}\" \"${NIX_SSL_CERT_FILE-UNSET}\" >> " + GuestConfigLogic.shQuote(logFile.toString()) + "\n"
                 + "printf 'nix %s\\n' \"$*\" >> " + GuestConfigLogic.shQuote(logFile.toString()) + "\n"
                 + "case \"$*\" in\n"
                 + "  *--dry-run*)\n"
@@ -81,6 +91,10 @@ public final class MirrorLogicTest {
                 + "    if [ -f " + GuestConfigLogic.shQuote(dryRcFile.toString()) + " ]; then exit \"$(cat " + GuestConfigLogic.shQuote(dryRcFile.toString()) + ")\"; fi\n"
                 + "    ;;\n"
                 + "  *)\n"
+                + "    if [ -f " + GuestConfigLogic.shQuote(outOverrideFile.toString()) + " ]; then\n"
+                + "      cat " + GuestConfigLogic.shQuote(outOverrideFile.toString()) + "\n"
+                + "      exit 0\n"
+                + "    fi\n"
                 + "    for arg in \"$@\"; do\n"
                 + "      case \"$arg\" in\n"
                 + "        *#bases.desktop.runtime) printf '/nix/store/11111111111111111111111111111111-oronix-runtime-desktop\\n' ;;\n"
@@ -102,24 +116,30 @@ public final class MirrorLogicTest {
             fakeNix.toFile().setExecutable(true);
             fakeStore.toFile().setExecutable(true);
 
-            String deskScript = desktopCmd.replace("'/nix/var/nix/gcroots/oronix/nix-2'",
-                GuestConfigLogic.shQuote(gcDir.toString()));
-            String cliScript = cliCmd.replace("'/nix/var/nix/gcroots/oronix/nix-2'",
-                GuestConfigLogic.shQuote(gcDir.toString()));
-            check(!deskScript.equals(desktopCmd) && !cliScript.equals(cliCmd), "test rewrites GC dir cleanly");
+            String deskScript = rewriteGuestScriptToRepo(desktopCmd, "managed-base-install.sh")
+                .replace("'/nix/var/nix/gcroots/oronix/nix-2'", GuestConfigLogic.shQuote(gcDir.toString()));
+            String cliScript = rewriteGuestScriptToRepo(cliCmd, "managed-base-install.sh")
+                .replace("'/nix/var/nix/gcroots/oronix/nix-2'", GuestConfigLogic.shQuote(gcDir.toString()));
+            check(!deskScript.contains("'/nix/var/nix/gcroots/oronix/nix-2'")
+                && !cliScript.contains("'/nix/var/nix/gcroots/oronix/nix-2'"), "test rewrites GC dir cleanly");
 
             check(new ProcessBuilder("/bin/sh", "-n", "-c", deskScript).start().waitFor() == 0,
                 "desktop managed base cmd passes POSIX sh syntax check");
             check(new ProcessBuilder("/bin/sh", "-n", "-c", cliScript).start().waitFor() == 0,
                 "cli managed base cmd passes POSIX sh syntax check");
 
-            /* Branch 1: fresh desktop install -> dry-run glue allowlist + nix-store -r max-jobs 0 + offline build -> 4 GC roots */
+            /* Branch 1: fresh desktop install -> all 9 allowlisted glue drvs + nix-store -r max-jobs 0 + offline build -> 4 GC roots */
             Files.write(dryFile, (
-                "these 4 derivations will be built:\n"
+                "these 9 derivations will be built:\n"
                 + "  /nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-oronix-runtime-desktop.drv\n"
                 + "  /nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-oronix-config-desktop.drv\n"
                 + "  /nix/store/cccccccccccccccccccccccccccccccc-oronix-fonts.conf.drv\n"
                 + "  /nix/store/dddddddddddddddddddddddddddddddd-oronix-opengl-driver.drv\n"
+                + "  /nix/store/11111111111111111111111111111112-oronix-runtime-cli.drv\n"
+                + "  /nix/store/11111111111111111111111111111113-oronix-config-cli.drv\n"
+                + "  /nix/store/11111111111111111111111111111114-oronix-nix-ld-libraries.drv\n"
+                + "  /nix/store/11111111111111111111111111111115-oronix-alsa-pulse.drv\n"
+                + "  /nix/store/11111111111111111111111111111116-builder.pl.drv\n"
                 + "this path will be fetched (20 MiB):\n"
                 + "  /nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-mesa-26.0.0\n"
             ).getBytes(StandardCharsets.UTF_8));
@@ -135,14 +155,16 @@ public final class MirrorLogicTest {
                 "fresh desktop links runtime, config, fonts-conf, and opengl-driver");
             String log1 = new String(Files.readAllBytes(logFile), StandardCharsets.UTF_8);
             String relaxedOpts = "--option connect-timeout 15 --option stalled-download-timeout 30";
-            check(log1.contains("nix build --dry-run")
+            check(log1.contains("env NIX_REMOTE= SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt NIX_SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt")
+                && log1.contains("nix build --dry-run")
                 && log1.contains("nix-store -r --option max-jobs 0 --option always-allow-substitutes true " + relaxedOpts)
-                && log1.contains("nix build --max-jobs 1 --offline")
+                && log1.contains("nix build --max-jobs 1 --offline --no-link --print-out-paths")
+                && !log1.contains("--option fallback true")
                 && log1.contains("#bases.desktop.runtime")
                 && log1.contains("#bases.desktop.config")
                 && log1.contains("#bases.desktop.fonts-conf")
                 && log1.contains("#bases.desktop.opengl-driver"),
-                "fresh desktop runs two-phase guard with 15s/30s timeouts even when needNetwork=false: " + log1);
+                "fresh desktop runs two-phase guard with Nix env and 15s/30s timeouts even when needNetwork=false: " + log1);
 
             /* Branch 2: desktop with external Turnip opengl-driver -> preserves opengl-driver and builds 3 targets */
             String extTurnipTarget = "/nix/store/99999999999999999999999999999999-oronix-opengl-driver-turnip-standard-v27.0.0";
@@ -219,7 +241,8 @@ public final class MirrorLogicTest {
                 && err5.contains("refusing on-device compilation of /nix/store/cccccccccccccccccccccccccccccccc-gcc-14.2.0.drv"),
                 "managed base refusal emits bounded $DRY diagnostics to stderr: " + err5);
             String log5 = new String(Files.readAllBytes(logFile), StandardCharsets.UTF_8);
-            check(!log5.contains("--offline"), "refused non-allowlisted drv never reaches offline build");
+            check(!log5.contains("--offline") && !log5.contains("nix-store -r"),
+                "refused non-allowlisted drv never reaches nix-store -r or offline build");
 
             /* Branch 6: dry-run non-zero failure preserves $DRY output on stderr and exact exit code */
             Files.deleteIfExists(logFile);
@@ -230,6 +253,39 @@ public final class MirrorLogicTest {
             check(failRc == 137 && out6.toString().contains("error: mock dry-run failure"),
                 "managed base dry-run preserves stderr and exit code 137: rc=" + failRc + " out=" + out6);
             Files.deleteIfExists(dryRcFile);
+
+            /* Branch 7: invalid store path in $DRY (slash or space in basename) rejected before fetch/build */
+            for (String badPath : new String[]{
+                    "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-sub/oronix-runtime-desktop.drv",
+                    "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-oronix runtime.drv" }) {
+                Files.deleteIfExists(logFile);
+                Files.write(dryFile, ("this derivation will be built:\n  " + badPath + "\n").getBytes(StandardCharsets.UTF_8));
+                StringBuilder out7 = new StringBuilder();
+                int rc7 = runTestShellRc(deskScript, binDir, out7);
+                String log7 = new String(Files.readAllBytes(logFile), StandardCharsets.UTF_8);
+                check(rc7 == 1 && out7.toString().contains("invalid store path:") && !log7.contains("--offline"),
+                    "managed-base-install.sh rejects invalid store path: " + badPath);
+            }
+
+            /* Branch 8: unexpected Phase 2 output count fails cleanly */
+            Files.deleteIfExists(logFile);
+            Files.write(dryFile, "".getBytes(StandardCharsets.UTF_8));
+            Files.write(outOverrideFile, "/nix/store/11111111111111111111111111111111-only-one\n".getBytes(StandardCharsets.UTF_8));
+            StringBuilder out8 = new StringBuilder();
+            int rc8 = runTestShellRc(cliScript, binDir, out8);
+            check(rc8 == 1 && out8.toString().contains("unexpected nix build outputs: 1"),
+                "managed-base-install.sh rejects wrong output count: rc=" + rc8 + " out=" + out8);
+            Files.deleteIfExists(outOverrideFile);
+
+            /* Branch 9: direct script CLI argument validation exits 2 */
+            String localScript = new File("app/assets/scripts/bin/managed-base-install.sh").getAbsolutePath();
+            StringBuilder out9 = new StringBuilder();
+            int rcBadArgc = runTestShellRc("exec /bin/sh " + GuestConfigLogic.shQuote(localScript) + " /tmp/gc", binDir, out9);
+            check(rcBadArgc == 2, "managed-base-install.sh exits 2 on bad argc");
+            int rcBadProfile = runTestShellRc("exec /bin/sh " + GuestConfigLogic.shQuote(localScript)
+                + " " + GuestConfigLogic.shQuote(gcDir.toString()) + " " + GuestConfigLogic.shQuote("path:" + storePath)
+                + " bogus 15 30", binDir, out9);
+            check(rcBadProfile == 2, "managed-base-install.sh exits 2 on invalid profile");
         } catch (Exception e) {
             throw new AssertionError("FAIL: managed base install branch test: " + e.getMessage(), e);
         } finally {
@@ -499,33 +555,30 @@ public final class MirrorLogicTest {
         check(!MirrorLogic.isOnlyBaseGlueBuilds(Collections.singletonList("bad-path.drv")), "rejects invalid store path");
 
         String baseStore = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source";
-        String relaxedOpts = "--option connect-timeout 15 --option stalled-download-timeout 30";
         String deskCmd = MirrorLogic.buildManagedBaseInstallCmd("nix-2", baseStore, "desktop", false);
-        int deskDryIdx = deskCmd.indexOf(relaxedOpts);
-        int deskStoreIdx = deskCmd.indexOf(relaxedOpts, deskDryIdx + 1);
-        check(deskCmd.contains("nix build --dry-run")
-            && deskCmd.contains("nix-store -r --option max-jobs 0 --option always-allow-substitutes true " + relaxedOpts)
-            && deskCmd.contains("nix build --max-jobs 1 --offline --no-link --print-out-paths")
-            && !deskCmd.contains("--option fallback true")
-            && deskDryIdx > 0 && deskStoreIdx > deskDryIdx
-            && deskCmd.contains("path:" + baseStore + "#bases.desktop.runtime")
-            && deskCmd.contains("path:" + baseStore + "#bases.desktop.config")
-            && deskCmd.contains("path:" + baseStore + "#bases.desktop.fonts-conf")
-            && deskCmd.contains("path:" + baseStore + "#bases.desktop.opengl-driver")
-            && deskCmd.contains(MirrorLogic.EXTERNAL_TURNIP_GL_TOKEN)
-            && deskCmd.contains(MirrorLogic.EXTERNAL_PANVK_GL_TOKEN),
-            "desktop managed base install command structure always relaxes binary-cache timeouts");
+        check(("exec /bin/sh '/etc/oronix/scripts/managed-base-install.sh'"
+                + " '/nix/var/nix/gcroots/oronix/nix-2'"
+                + " 'path:" + baseStore + "' 'desktop' '15' '30'\n").equals(deskCmd),
+            "desktop managed base install emits clean exec invocation with 15s/30s timeouts: " + deskCmd);
         String cliCmd = MirrorLogic.buildManagedBaseInstallCmd("nix-2", baseStore, "cli", true);
-        check(cliCmd.contains("path:" + baseStore + "#bases.cli.runtime")
-            && cliCmd.contains("path:" + baseStore + "#bases.cli.config")
-            && cliCmd.contains("rm -f \"$GC/fonts-conf\"")
-            && cliCmd.contains("--option connect-timeout 15 --option stalled-download-timeout 30")
-            && !cliCmd.contains("--option fallback true"),
-            "cli managed base install command structure");
-        boolean badSafeId = false;
-        try { MirrorLogic.buildManagedBaseInstallCmd("../evil", baseStore, "desktop", false); }
-        catch (IllegalArgumentException e) { badSafeId = true; }
-        check(badSafeId, "buildManagedBaseInstallCmd rejects traversal safeId");
+        check(("exec /bin/sh '/etc/oronix/scripts/managed-base-install.sh'"
+                + " '/nix/var/nix/gcroots/oronix/nix-2'"
+                + " 'path:" + baseStore + "' 'cli' '15' '30'\n").equals(cliCmd),
+            "cli managed base install emits clean exec invocation: " + cliCmd);
+        String normProfileCmd = MirrorLogic.buildManagedBaseInstallCmd("nix-2", baseStore, "unknown-profile", false);
+        check(normProfileCmd.contains(" 'desktop' '15' '30'\n"),
+            "unknown base profile normalizes to desktop");
+        String baseScriptAsset = GuestScriptAssets.load("bin/managed-base-install.sh");
+        check(baseScriptAsset.contains(MirrorLogic.EXTERNAL_TURNIP_GL_TOKEN)
+            && baseScriptAsset.contains(MirrorLogic.EXTERNAL_PANVK_GL_TOKEN)
+            && !baseScriptAsset.contains("--option fallback true"),
+            "managed-base-install.sh preserves external GL tokens and never uses --option fallback true");
+        for (String badId : new String[]{ null, "", ".", "..", "../evil", "a/b", "a b" }) {
+            boolean badSafeId = false;
+            try { MirrorLogic.buildManagedBaseInstallCmd(badId, baseStore, "desktop", false); }
+            catch (IllegalArgumentException e) { badSafeId = true; }
+            check(badSafeId, "buildManagedBaseInstallCmd rejects bad safeId: " + badId);
+        }
         boolean badStorePath = false;
         try { MirrorLogic.buildManagedBaseInstallCmd("nix-2", "/etc/oronix/flake", "desktop", false); }
         catch (IllegalArgumentException e) { badStorePath = true; }

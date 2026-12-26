@@ -23,7 +23,7 @@ import java.util.Set;
 import java.util.function.IntConsumer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
-import today.honkai.oronix.core.GuestConfigLogic;
+import today.honkai.oronix.core.GuestScriptAssets;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.NixCommonLogic;
 
@@ -75,7 +75,6 @@ public final class NixStoreLogic {
 
     static final String NIXPKGS_GCROOT_PREFIX = NixCommonLogic.NIXPKGS_GCROOT_PREFIX;
     static final String STORE_PATH_MARKER = "ORONIX_STORE_PATH=";
-    public static final String NIX_ENV_PREFIX = NixCommonLogic.NIX_ENV_PREFIX;
     public static final int DEFAULT_PROFILE_PRIORITY = NixCommonLogic.DEFAULT_PROFILE_PRIORITY;
 
     private static final byte[] K_PACKAGES = utf8("packages");
@@ -1404,29 +1403,31 @@ public final class NixStoreLogic {
         if (flakeUrl == null || flakeUrl.isEmpty()) throw new IllegalArgumentException("empty flakeUrl");
         /* --refresh bypasses Nix's default 1-hour tarball-ttl so updated remote commits appear immediately.
          * Relax connect/stall timeouts above nix.conf's 5s domestic-cache default for GitHub/codeload redirects. */
-        return "set -eu\n"
-            + NIX_ENV_PREFIX + "\n"
-            + "nix flake metadata --refresh --json --no-write-lock-file --option flake-registry ''"
-            + " --option connect-timeout " + NixCommonLogic.FLAKE_FETCH_CONNECT_TIMEOUT_SEC
-            + " --option stalled-download-timeout " + NixCommonLogic.FLAKE_FETCH_STALLED_TIMEOUT_SEC + " "
-            + GuestConfigLogic.shQuote(flakeUrl) + "\n";
+        return GuestScriptAssets.buildExecCmd("nix-query.sh", Arrays.asList(
+            "flake-metadata",
+            "refresh",
+            "1",
+            Integer.toString(NixCommonLogic.FLAKE_FETCH_CONNECT_TIMEOUT_SEC),
+            Integer.toString(NixCommonLogic.FLAKE_FETCH_STALLED_TIMEOUT_SEC),
+            flakeUrl));
     }
 
     static String buildOfflineFlakeMetadataCmd(String flakeUrl) {
         if (flakeUrl == null || flakeUrl.isEmpty()) throw new IllegalArgumentException("empty flakeUrl");
-        return "set -eu\n"
-            + NIX_ENV_PREFIX + "\n"
-            + "nix flake metadata --offline --json --no-write-lock-file --option flake-registry '' "
-            + GuestConfigLogic.shQuote(flakeUrl) + "\n";
+        return GuestScriptAssets.buildExecCmd("nix-query.sh", Arrays.asList(
+            "flake-metadata",
+            "offline",
+            "1",
+            "0",
+            "0",
+            flakeUrl));
     }
 
     static String buildFlakeSearchCmd(String flakeRef, String guestOutPath) {
         if (flakeRef == null || flakeRef.isEmpty()) throw new IllegalArgumentException("empty flakeRef");
         if (guestOutPath == null || guestOutPath.isEmpty()) throw new IllegalArgumentException("empty guestOutPath");
-        return "set -eu\n"
-            + NIX_ENV_PREFIX + "\n"
-            + "NIXPKGS_ALLOW_UNFREE=1 nix search --json --no-write-lock-file --option flake-registry '' "
-            + GuestConfigLogic.shQuote(flakeRef) + " '^' > " + GuestConfigLogic.shQuote(guestOutPath) + "\n";
+        return GuestScriptAssets.buildExecCmd("nix-query.sh",
+            Arrays.asList("flake-search", flakeRef, guestOutPath));
     }
 
     /** Opportunistically substitutes locked flake inputs before `nix search` (whose readOnlyMode disables substitution). */
@@ -1437,25 +1438,11 @@ public final class NixStoreLogic {
     static String buildDryRunCmd(String flakeRef, String attr, String substitutersOrNull, boolean allowUnfree) {
         if (flakeRef == null || flakeRef.isEmpty()) throw new IllegalArgumentException("empty flakeRef");
         if (!isValidAttr(attr)) throw new IllegalArgumentException("invalid attr: " + attr);
-        boolean primaryOnlyStage = substitutersOrNull != null && !substitutersOrNull.isEmpty();
-        StringBuilder sb = new StringBuilder();
-        sb.append(NIX_ENV_PREFIX).append('\n');
-        if (allowUnfree) sb.append("NIXPKGS_ALLOW_UNFREE=1 ");
-        /* fallback=true on --dry-run skips unreachable caches (e.g. cache.nixos.org without proxy) instead of aborting.
-         * always-allow-substitutes=true fetches cached symlinkJoin/wrapQtAppsHook wrappers (e.g. prismlauncher, krita)
-         * instead of flagging them as local builds and pulling hundreds of build-time -dev dependencies.
-         * Stage 1 (primary mirror) stays snappy (5s / 1 attempt); Stage 2 (fallback chain incl. cache.nixos.org) uses 8s / 2 attempts. */
-        sb.append("nix build --dry-run --no-link --option flake-registry ''"
-            + " --option always-allow-substitutes true"
-            + " --option fallback true --option connect-timeout ")
-            .append(primaryOnlyStage ? "5 --option download-attempts 1" : "8 --option download-attempts 2");
-        if (allowUnfree) sb.append(" --impure");
-        if (primaryOnlyStage) {
-            sb.append(" --option substituters ").append(GuestConfigLogic.shQuote(substitutersOrNull))
-                .append(" --option extra-substituters ''");
-        }
-        sb.append(' ').append(GuestConfigLogic.shQuote(flakeRef + "#" + attr)).append('\n');
-        return sb.toString();
+        return GuestScriptAssets.buildExecCmd("nix-query.sh", Arrays.asList(
+            "dry-run",
+            allowUnfree ? "1" : "0",
+            substitutersOrNull != null ? substitutersOrNull : "",
+            flakeRef + "#" + attr));
     }
 
     /**
@@ -1520,87 +1507,42 @@ public final class NixStoreLogic {
         if (flakeRef == null || flakeRef.isEmpty()) throw new IllegalArgumentException("empty flakeRef");
         if (!isValidAttr(attr)) throw new IllegalArgumentException("invalid attr: " + attr);
         String profile = MirrorLogic.nixInstanceProfilePath(safeId);
-        String target = GuestConfigLogic.shQuote(flakeRef + "#" + attr);
         boolean twoPhaseOffline = allowLocalBuild && localGlueOffline;
-        StringBuilder sb = new StringBuilder();
-        sb.append("set -eu\n");
-        sb.append(NIX_ENV_PREFIX).append('\n');
-        sb.append("PROF=").append(GuestConfigLogic.shQuote(profile)).append('\n');
-        sb.append("mkdir -p \"$(dirname \"$PROF\")\"\n");
-        if (twoPhaseOffline) {
-            if (preFetchPaths != null && !preFetchPaths.isEmpty()) {
-                StringBuilder fetchArgs = new StringBuilder();
-                for (String p : preFetchPaths) {
-                    if (isValidStorePath(p) && !p.endsWith(".drv")) {
-                        fetchArgs.append(' ').append(GuestConfigLogic.shQuote(p));
-                    }
-                }
-                if (fetchArgs.length() > 0) {
-                    /* Always preserve nix.conf priority-ordered fallback substituters during install (never strip them). */
-                    sb.append("nix-store -r --option max-jobs 0 --option always-allow-substitutes true");
-                    if (allowFallback) {
-                        sb.append(" --option fallback true --option connect-timeout 8 --option download-attempts 2");
-                    }
-                    sb.append(fetchArgs).append(" >/dev/null\n");
-                }
-            }
-            sb.append("OUT=$(");
-            if (allowUnfree) sb.append("NIXPKGS_ALLOW_UNFREE=1 ");
-            sb.append("nix build --max-jobs 1 --offline --no-link --print-out-paths --option flake-registry ''");
-            if (allowUnfree) sb.append(" --impure");
-            sb.append(' ').append(target).append(")\n");
-        } else {
-            sb.append("OUT=$(");
-            if (allowUnfree) sb.append("NIXPKGS_ALLOW_UNFREE=1 ");
-            sb.append("nix build --max-jobs ").append(allowLocalBuild ? '1' : '0')
-                .append(" --no-link --print-out-paths --option flake-registry ''"
-                    + " --option always-allow-substitutes true");
-            if (allowUnfree) sb.append(" --impure");
-            if (allowFallback && !allowLocalBuild) {
-                /* NEVER combine --max-jobs 1 with --option fallback true; strictly bounded by --max-jobs 0. */
-                sb.append(" --option fallback true --option connect-timeout 8 --option download-attempts 2");
-            }
-            /* Never override --option substituters / --option extra-substituters here: rely on nix.conf's
-             * priority ordering (primary -> backup domestic -> cache.nixos.org + extra caches) so a missing
-             * .nar.xz payload on the primary mirror falls back cleanly instead of failing the install. */
-            sb.append(' ').append(target).append(")\n");
-        }
-        sb.append("set -- $OUT\n");
-        sb.append("[ \"$#\" -ge 1 ] || { echo \"nix build returned no valid store path\" >&2; exit 1; }\n");
-        sb.append("PRIMARY=\"$1\"\n");
-        sb.append("for p in \"$@\"; do case \"$p\" in *-man|*-doc|*-dev|*-info|*-debug) ;; *) PRIMARY=\"$p\"; break ;; esac; done\n");
-        StringBuilder inst = new StringBuilder();
-        if (allowUnfree) inst.append("NIXPKGS_ALLOW_UNFREE=1 ");
-        inst.append("nix profile install --max-jobs 0 --offline --option flake-registry ''");
-        if (allowUnfree) inst.append(" --impure");
+        List<String> args = new ArrayList<>();
+        args.add("install");
+        args.add("--profile");
+        args.add(profile);
+        args.add("--target");
+        args.add(flakeRef + "#" + attr);
+        args.add("--mode");
+        args.add(twoPhaseOffline ? "glue-offline" : (allowLocalBuild ? "local" : "cached"));
+        if (allowUnfree) args.add("--unfree");
+        /* NEVER combine --max-jobs 1 with --option fallback true; allow fallback only for cached or glue pre-fetch. */
+        if (allowFallback && (twoPhaseOffline || !allowLocalBuild)) args.add("--fallback");
         if (profilePriority != null) {
-            inst.append(" --priority ").append(NixCommonLogic.clampProfilePriority(profilePriority));
+            args.add("--priority");
+            args.add(Integer.toString(NixCommonLogic.clampProfilePriority(profilePriority)));
         }
-        inst.append(" --profile \"$PROF\" ").append(target);
         if (replaceProfileKey != null && !replaceProfileKey.isEmpty() && isValidStorePath(existingStorePath)) {
-            sb.append("if [ \"$PRIMARY\" != ").append(GuestConfigLogic.shQuote(existingStorePath)).append(" ]; then\n");
-            appendSafeReplaceProfileInstall(sb, "  ", replaceProfileKey, inst.toString());
-            sb.append("fi\n");
-        } else {
-            sb.append(inst).append('\n');
+            args.add("--replace-key");
+            args.add(replaceProfileKey);
+            args.add("--existing-path");
+            args.add(existingStorePath);
         }
-        sb.append("for p in \"$@\"; do printf '").append(STORE_PATH_MARKER).append("%s\\n' \"$p\"; done\n");
-        return sb.toString();
-    }
-
-    private static void appendSafeReplaceProfileInstall(StringBuilder sb, String indent,
-                                                        String replaceProfileKey, String installCmd) {
-        sb.append(indent).append("OLD_PROF=$(readlink \"$PROF\" 2>/dev/null || true)\n");
-        sb.append(indent).append("nix profile remove --profile \"$PROF\" ")
-            .append(GuestConfigLogic.shQuote(replaceProfileKey)).append(" || true\n");
-        sb.append(indent).append("rc=0\n");
-        sb.append(indent).append(installCmd).append(" || rc=$?\n");
-        sb.append(indent).append("if [ \"$rc\" -ne 0 ]; then\n");
-        sb.append(indent).append("  if [ -n \"$OLD_PROF\" ] && [ \"$(readlink \"$PROF\" 2>/dev/null || true)\" != \"$OLD_PROF\" ]; then\n");
-        sb.append(indent).append("    nix profile rollback --profile \"$PROF\" >/dev/null 2>&1 || true\n");
-        sb.append(indent).append("  fi\n");
-        sb.append(indent).append("  exit \"$rc\"\n");
-        sb.append(indent).append("fi\n");
+        /* Never override --option substituters / --option extra-substituters here: rely on nix.conf priority order. */
+        if (twoPhaseOffline && preFetchPaths != null && !preFetchPaths.isEmpty()) {
+            List<String> validFetch = new ArrayList<>();
+            for (String p : preFetchPaths) {
+                if (isValidStorePath(p) && !p.endsWith(".drv")) {
+                    validFetch.add(p);
+                }
+            }
+            if (!validFetch.isEmpty()) {
+                args.add("--");
+                args.addAll(validFetch);
+            }
+        }
+        return GuestScriptAssets.buildExecCmd("nix-profile-op.sh", args);
     }
 
     static String buildRestoreFlakeCmd(String safeId, String flakeRef, String attr,
@@ -1613,29 +1555,22 @@ public final class NixStoreLogic {
                                        Integer profilePriority) {
         if (flakeRef == null || flakeRef.isEmpty()) throw new IllegalArgumentException("empty flakeRef");
         if (!isValidAttr(attr)) throw new IllegalArgumentException("invalid attr: " + attr);
-        String profile = MirrorLogic.nixInstanceProfilePath(safeId);
-        String target = GuestConfigLogic.shQuote(flakeRef + "#" + attr);
-        String env = allowUnfree ? "NIXPKGS_ALLOW_UNFREE=1 " : "";
-        String imp = allowUnfree ? " --impure" : "";
-        String prio = profilePriority != null
-            ? (" --priority " + NixCommonLogic.clampProfilePriority(profilePriority)) : "";
-        StringBuilder sb = new StringBuilder();
-        sb.append("set -eu\n").append(NIX_ENV_PREFIX).append('\n');
-        sb.append("PROF=").append(GuestConfigLogic.shQuote(profile)).append('\n');
-        sb.append("mkdir -p \"$(dirname \"$PROF\")\"\n");
-        sb.append("OUT=$(").append(env).append("nix build --max-jobs 0 --offline --no-link --print-out-paths"
-            + " --option flake-registry ''").append(imp).append(' ').append(target).append(")\n");
-        sb.append("set -- $OUT\n");
-        sb.append("[ \"$#\" -ge 1 ] || { echo \"nix build returned no valid store path\" >&2; exit 1; }\n");
-        String instCmd = env + "nix profile install --max-jobs 0 --offline --option flake-registry ''"
-            + imp + prio + " --profile \"$PROF\" " + target;
-        if (replaceProfileKey != null && !replaceProfileKey.isEmpty()) {
-            appendSafeReplaceProfileInstall(sb, "", replaceProfileKey, instCmd);
-        } else {
-            sb.append(instCmd).append('\n');
+        List<String> args = new ArrayList<>();
+        args.add("restore-flake");
+        args.add("--profile");
+        args.add(MirrorLogic.nixInstanceProfilePath(safeId));
+        args.add("--target");
+        args.add(flakeRef + "#" + attr);
+        if (allowUnfree) args.add("--unfree");
+        if (profilePriority != null) {
+            args.add("--priority");
+            args.add(Integer.toString(NixCommonLogic.clampProfilePriority(profilePriority)));
         }
-        sb.append("for p in \"$@\"; do printf '").append(STORE_PATH_MARKER).append("%s\\n' \"$p\"; done\n");
-        return sb.toString();
+        if (replaceProfileKey != null && !replaceProfileKey.isEmpty()) {
+            args.add("--replace-key");
+            args.add(replaceProfileKey);
+        }
+        return GuestScriptAssets.buildExecCmd("nix-profile-op.sh", args);
     }
 
     static String buildInstallStorePathCmd(String safeId, String storePath, String replaceProfileKey) {
@@ -1645,33 +1580,31 @@ public final class NixStoreLogic {
     static String buildInstallStorePathCmd(String safeId, String storePath, String replaceProfileKey,
                                            Integer profilePriority) {
         if (!isValidStorePath(storePath)) throw new IllegalArgumentException("invalid storePath");
-        String profile = MirrorLogic.nixInstanceProfilePath(safeId);
-        String prio = profilePriority != null
-            ? (" --priority " + NixCommonLogic.clampProfilePriority(profilePriority)) : "";
-        StringBuilder sb = new StringBuilder();
-        sb.append("set -eu\n").append(NIX_ENV_PREFIX).append('\n');
-        sb.append("PROF=").append(GuestConfigLogic.shQuote(profile)).append('\n');
-        sb.append("mkdir -p \"$(dirname \"$PROF\")\"\n");
-        String instCmd = "nix profile install --max-jobs 0 --offline --option flake-registry ''"
-            + prio + " --profile \"$PROF\" " + GuestConfigLogic.shQuote(storePath);
-        if (replaceProfileKey != null && !replaceProfileKey.isEmpty()) {
-            appendSafeReplaceProfileInstall(sb, "", replaceProfileKey, instCmd);
-        } else {
-            sb.append(instCmd).append('\n');
+        List<String> args = new ArrayList<>();
+        args.add("install-store-path");
+        args.add("--profile");
+        args.add(MirrorLogic.nixInstanceProfilePath(safeId));
+        args.add("--store-path");
+        args.add(storePath);
+        if (profilePriority != null) {
+            args.add("--priority");
+            args.add(Integer.toString(NixCommonLogic.clampProfilePriority(profilePriority)));
         }
-        sb.append("printf '").append(STORE_PATH_MARKER).append("%s\\n' ").append(GuestConfigLogic.shQuote(storePath)).append('\n');
-        return sb.toString();
+        if (replaceProfileKey != null && !replaceProfileKey.isEmpty()) {
+            args.add("--replace-key");
+            args.add(replaceProfileKey);
+        }
+        return GuestScriptAssets.buildExecCmd("nix-profile-op.sh", args);
     }
 
     static String buildRemoveCmd(String safeId, String profileKey) {
         if (profileKey == null || profileKey.isEmpty() || profileKey.indexOf('\n') >= 0 || profileKey.indexOf('\0') >= 0) {
             throw new IllegalArgumentException("invalid profileKey");
         }
-        String profile = MirrorLogic.nixInstanceProfilePath(safeId);
-        return "set -eu\n"
-            + NIX_ENV_PREFIX + "\n"
-            + "nix profile remove --profile " + GuestConfigLogic.shQuote(profile)
-            + " " + GuestConfigLogic.shQuote(profileKey) + "\n";
+        return GuestScriptAssets.buildExecCmd("nix-profile-op.sh", Arrays.asList(
+            "remove",
+            "--profile", MirrorLogic.nixInstanceProfilePath(safeId),
+            "--key", profileKey));
     }
 
     private static int parsePositiveCount(String raw) {

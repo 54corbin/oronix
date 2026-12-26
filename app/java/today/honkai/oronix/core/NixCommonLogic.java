@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -37,9 +38,6 @@ public final class NixCommonLogic {
     public static final String DEFAULT_OPENGL_DRIVER_GCROOT_NAME = "default-opengl-driver";
     public static final String DEFAULT_OPENGL_DRIVER_GCROOT_PATH =
         MirrorLogic.NIX_GCROOTS_ROOT + "/" + DEFAULT_OPENGL_DRIVER_GCROOT_NAME;
-    public static final String NIX_ENV_PREFIX =
-        "export NIX_REMOTE= SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"
-        + " NIX_SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt";
     public static final long MAX_FLAKE_TARBALL_BYTES = 64L * 1024L * 1024L;
     public static final int FLAKE_FETCH_CONNECT_TIMEOUT_SEC = 15;
     public static final int FLAKE_FETCH_STALLED_TIMEOUT_SEC = 30;
@@ -105,25 +103,6 @@ public final class NixCommonLogic {
             }
             return sb.toString();
         }
-    }
-
-    /** Relaxed remote binary-cache / flake timeout flags (overrides {@code nix.conf}'s 5s default). */
-    public static String relaxedFetchTimeoutOpts() {
-        return " --option connect-timeout " + FLAKE_FETCH_CONNECT_TIMEOUT_SEC
-            + " --option stalled-download-timeout " + FLAKE_FETCH_STALLED_TIMEOUT_SEC;
-    }
-
-    /**
-     * POSIX {@code sh} snippet emitting up to 6 {@code warning:}/{@code error:} lines from {@code $DRY}
-     * to stderr (safe under {@code set -eu} and {@code set -f}) so cache timeouts remain visible on refusal.
-     */
-    public static String dryDiagStderrSnippet() {
-        return "W_CNT=0; IFS=$NL; for WLINE in $DRY; do "
-            + "case \"$WLINE\" in "
-            + "warning:*|error:*|Warning:*|Error:*|*\"warning:\"*|*\"error:\"*) "
-            + "printf '%s\\n' \"$WLINE\" >&2; W_CNT=$((W_CNT + 1)); "
-            + "if [ \"$W_CNT\" -ge 6 ]; then break; fi ;; "
-            + "esac; done; IFS=$OLD_IFS";
     }
 
     private static final String NIX32_ALPHABET = "0123456789abcdfghijklmnpqrsvwxyz";
@@ -445,34 +424,21 @@ public final class NixCommonLogic {
                 || name.indexOf('\0') >= 0 || name.indexOf('\n') >= 0 || name.indexOf('/') >= 0) {
             throw new IllegalArgumentException("invalid prefetch name");
         }
-        return "set -eu\n"
-            + NIX_ENV_PREFIX + "\n"
-            + "nix store prefetch-file --unpack --json --name " + GuestConfigLogic.shQuote(name)
-            + " " + GuestConfigLogic.shQuote("file://" + guestTarPath) + "\n";
+        return GuestScriptAssets.buildExecCmd("nix-query.sh",
+            Arrays.asList("prefetch-tarball", name, "file://" + guestTarPath));
     }
 
     /** Opportunistically substitutes locked flake inputs from binary caches before evaluating a local flake. */
     public static String buildPrefetchStorePathsCmd(List<String> storePaths, String substitutersOrNull) {
         if (storePaths == null || storePaths.isEmpty()) return "";
-        StringBuilder paths = new StringBuilder();
+        List<String> args = new ArrayList<>(storePaths.size() + 2);
+        args.add("prefetch-store-paths");
+        args.add(substitutersOrNull != null ? substitutersOrNull : "");
         for (String p : storePaths) {
-            if (!isValidStorePath(p)) continue;
-            paths.append(' ').append(GuestConfigLogic.shQuote(p));
+            if (isValidStorePath(p)) args.add(p);
         }
-        if (paths.length() == 0) return "";
-        StringBuilder sb = new StringBuilder();
-        sb.append(NIX_ENV_PREFIX).append('\n');
-        sb.append("rc=0\n");
-        sb.append("nix-store -r --ignore-unknown --option max-jobs 0 --option fallback true"
-            + " --option connect-timeout 3 --option download-attempts 1");
-        if (substitutersOrNull != null && !substitutersOrNull.isEmpty()) {
-            sb.append(" --option substituters ").append(GuestConfigLogic.shQuote(substitutersOrNull))
-                .append(" --option extra-substituters ''");
-        }
-        sb.append(paths).append(" >/dev/null || rc=$?\n");
-        sb.append("[ \"$rc\" -eq 137 ] && exit 137\n");
-        sb.append("exit 0\n");
-        return sb.toString();
+        if (args.size() <= 2) return "";
+        return GuestScriptAssets.buildExecCmd("nix-query.sh", args);
     }
 
     /** Extracts hash and storePath from {@code nix store prefetch-file --json} (ignoring stderr warning lines). */
@@ -547,12 +513,13 @@ public final class NixCommonLogic {
     public static String buildFlakeMetadataCmd(String flakeUrl) {
         String norm = normalizeFlakeUrl(flakeUrl);
         if (norm.isEmpty()) throw new IllegalArgumentException("invalid flakeUrl");
-        return "set -eu\n"
-            + NIX_ENV_PREFIX + "\n"
-            + "nix flake metadata --refresh --json --option flake-registry ''"
-            + " --option connect-timeout " + FLAKE_FETCH_CONNECT_TIMEOUT_SEC
-            + " --option stalled-download-timeout " + FLAKE_FETCH_STALLED_TIMEOUT_SEC
-            + " " + GuestConfigLogic.shQuote(norm) + "\n";
+        return GuestScriptAssets.buildExecCmd("nix-query.sh", Arrays.asList(
+            "flake-metadata",
+            "refresh",
+            "0",
+            Integer.toString(FLAKE_FETCH_CONNECT_TIMEOUT_SEC),
+            Integer.toString(FLAKE_FETCH_STALLED_TIMEOUT_SEC),
+            norm));
     }
 
     /** Extracts a validated {@code /nix/store/...} {@code path} from {@code nix flake metadata --json} output. */

@@ -906,123 +906,14 @@ public final class MirrorLogic {
             throw new IllegalArgumentException("invalid oronixPackagesStorePath");
         }
         String profile = GuestConfigLogic.normalizeBaseProfile(baseProfile);
-        boolean isCli = GuestConfigLogic.BASE_PROFILE_CLI.equals(profile);
-        String gcDir = GuestConfigLogic.shQuote(NIX_GCROOTS_ROOT + "/" + safeId);
-        String flakeBase = "path:" + oronixPackagesStorePath;
         /* Always relax binary-cache timeouts even when flake inputs are already local:
          * --dry-run and nix-store -r still query remote substituters for binary packages. */
-        String timeoutOpts = NixCommonLogic.relaxedFetchTimeoutOpts();
-
-        StringBuilder sb = new StringBuilder();
-        sb.append("set -eu\n")
-            .append("set -f\n")
-            .append(NixCommonLogic.NIX_ENV_PREFIX).append('\n')
-            .append("GC=").append(gcDir).append('\n')
-            .append("mkdir -p \"$GC\"\n");
-
-        if (isCli) {
-            sb.append("set -- ")
-                .append(GuestConfigLogic.shQuote(flakeBase + "#bases.cli.runtime")).append(' ')
-                .append(GuestConfigLogic.shQuote(flakeBase + "#bases.cli.config")).append('\n');
-        } else {
-            sb.append("KEEP_EXT_GL=0\n")
-                .append("if [ -L \"$GC/opengl-driver\" ]; then\n")
-                .append("  GL_TARGET=$(readlink \"$GC/opengl-driver\" 2>/dev/null || true)\n")
-                .append("  case \"$GL_TARGET\" in\n")
-                .append("    *").append(EXTERNAL_TURNIP_GL_TOKEN).append("*|*")
-                .append(EXTERNAL_PANVK_GL_TOKEN).append("*) KEEP_EXT_GL=1 ;;\n")
-                .append("  esac\n")
-                .append("fi\n")
-                .append("if [ \"$KEEP_EXT_GL\" -eq 1 ]; then\n")
-                .append("  set -- ")
-                .append(GuestConfigLogic.shQuote(flakeBase + "#bases.desktop.runtime")).append(' ')
-                .append(GuestConfigLogic.shQuote(flakeBase + "#bases.desktop.config")).append(' ')
-                .append(GuestConfigLogic.shQuote(flakeBase + "#bases.desktop.fonts-conf")).append('\n')
-                .append("else\n")
-                .append("  set -- ")
-                .append(GuestConfigLogic.shQuote(flakeBase + "#bases.desktop.runtime")).append(' ')
-                .append(GuestConfigLogic.shQuote(flakeBase + "#bases.desktop.config")).append(' ')
-                .append(GuestConfigLogic.shQuote(flakeBase + "#bases.desktop.fonts-conf")).append(' ')
-                .append(GuestConfigLogic.shQuote(flakeBase + "#bases.desktop.opengl-driver")).append('\n')
-                .append("fi\n");
-        }
-
-        sb.append("DRY=$(nix build --dry-run --no-link --option flake-registry ''"
-                + " --option always-allow-substitutes true").append(timeoutOpts).append(" \"$@\" 2>&1)"
-                + " || { rc=$?; printf '%s\\n' \"$DRY\" >&2; exit \"$rc\"; }\n")
-            .append("MODE=none\n")
-            .append("FETCH_LIST=\"\"\n")
-            .append("NL='\n'\n")
-            .append("OLD_IFS=$IFS\n")
-            .append("IFS=$NL\n")
-            .append("for LINE in $DRY; do\n")
-            .append("  IFS=$OLD_IFS\n")
-            .append("  case \"$LINE\" in\n")
-            .append("    \"this derivation will be built:\"|\"these \"*\" derivations will be built:\") MODE=build ;;\n")
-            .append("    \"this path will be fetched\"*|\"these \"*\" paths will be fetched\"*) MODE=fetch ;;\n")
-            .append("    \"  /nix/store/\"*)\n")
-            .append("      P=${LINE#  }\n")
-            .append("      BASE=${P#/nix/store/}\n")
-            .append("      case \"$BASE\" in */*|*\" \"*) echo \"invalid store path: $P\" >&2; exit 1 ;; esac\n")
-            .append("      if [ \"$MODE\" = build ]; then\n")
-            .append("        NAME=${BASE#*-}\n")
-            .append("        case \"$NAME\" in\n")
-            .append("          oronix-runtime-desktop.drv|oronix-config-desktop.drv|oronix-runtime-cli.drv|oronix-config-cli.drv|oronix-fonts.conf.drv|oronix-opengl-driver.drv|oronix-nix-ld-libraries.drv|oronix-alsa-pulse.drv|builder.pl.drv) ;;\n")
-            .append("          *) ").append(NixCommonLogic.dryDiagStderrSnippet())
-            .append("; echo \"refusing on-device compilation of $P (prebuilt cache miss; check mirrors)\" >&2; exit 1 ;;\n")
-            .append("        esac\n")
-            .append("      elif [ \"$MODE\" = fetch ]; then\n")
-            .append("        FETCH_LIST=\"$FETCH_LIST$P$NL\"\n")
-            .append("      fi\n")
-            .append("      ;;\n")
-            .append("    *) MODE=none ;;\n")
-            .append("  esac\n")
-            .append("  IFS=$NL\n")
-            .append("done\n")
-            .append("IFS=$OLD_IFS\n")
-            .append("if [ -n \"$FETCH_LIST\" ]; then\n")
-            .append("  TARGETS_SAVE=\"\"\n")
-            .append("  for T in \"$@\"; do TARGETS_SAVE=\"$TARGETS_SAVE$T$NL\"; done\n")
-            .append("  set --\n")
-            .append("  IFS=$NL\n")
-            .append("  for P in $FETCH_LIST; do\n")
-            .append("    [ -n \"$P\" ] && set -- \"$@\" \"$P\"\n")
-            .append("  done\n")
-            .append("  IFS=$OLD_IFS\n")
-            .append("  if [ \"$#\" -gt 0 ]; then\n")
-            .append("    nix-store -r --option max-jobs 0 --option always-allow-substitutes true")
-            .append(timeoutOpts).append(" \"$@\" >/dev/null\n")
-            .append("  fi\n")
-            .append("  set --\n")
-            .append("  IFS=$NL\n")
-            .append("  for T in $TARGETS_SAVE; do\n")
-            .append("    [ -n \"$T\" ] && set -- \"$@\" \"$T\"\n")
-            .append("  done\n")
-            .append("  IFS=$OLD_IFS\n")
-            .append("fi\n")
-            .append("OUT=$(nix build --max-jobs 1 --offline --no-link --print-out-paths --option flake-registry '' \"$@\")\n")
-            .append("set -- $OUT\n");
-
-        if (isCli) {
-            sb.append("[ \"$#\" -eq 2 ] || { echo \"unexpected nix build outputs: $#\" >&2; exit 1; }\n")
-                .append("ln -sfn \"$1\" \"$GC/runtime\"\n")
-                .append("ln -sfn \"$2\" \"$GC/config\"\n")
-                .append("rm -f \"$GC/fonts-conf\"\n");
-        } else {
-            sb.append("if [ \"$KEEP_EXT_GL\" -eq 1 ]; then\n")
-                .append("  [ \"$#\" -eq 3 ] || { echo \"unexpected nix build outputs: $#\" >&2; exit 1; }\n")
-                .append("  ln -sfn \"$1\" \"$GC/runtime\"\n")
-                .append("  ln -sfn \"$2\" \"$GC/config\"\n")
-                .append("  ln -sfn \"$3\" \"$GC/fonts-conf\"\n")
-                .append("else\n")
-                .append("  [ \"$#\" -eq 4 ] || { echo \"unexpected nix build outputs: $#\" >&2; exit 1; }\n")
-                .append("  ln -sfn \"$1\" \"$GC/runtime\"\n")
-                .append("  ln -sfn \"$2\" \"$GC/config\"\n")
-                .append("  ln -sfn \"$3\" \"$GC/fonts-conf\"\n")
-                .append("  ln -sfn \"$4\" \"$GC/opengl-driver\"\n")
-                .append("fi\n");
-        }
-        return sb.toString();
+        return GuestScriptAssets.buildExecCmd("managed-base-install.sh", Arrays.asList(
+            NIX_GCROOTS_ROOT + "/" + safeId,
+            "path:" + oronixPackagesStorePath,
+            profile,
+            Integer.toString(NixCommonLogic.FLAKE_FETCH_CONNECT_TIMEOUT_SEC),
+            Integer.toString(NixCommonLogic.FLAKE_FETCH_STALLED_TIMEOUT_SEC)));
     }
 
     /** Returns the user drop-in profile path ({@code <effectiveHome>/.config/oronix/profile.sh}). */

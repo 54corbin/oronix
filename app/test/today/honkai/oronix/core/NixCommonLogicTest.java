@@ -90,7 +90,6 @@ public final class NixCommonLogicTest {
         check("default-opengl-driver".equals(NixCommonLogic.DEFAULT_OPENGL_DRIVER_GCROOT_NAME), "default opengl-driver gcroot name");
         check("/nix/var/nix/gcroots/oronix/default-opengl-driver".equals(NixCommonLogic.DEFAULT_OPENGL_DRIVER_GCROOT_PATH),
             "default opengl-driver gcroot path");
-        check(NixCommonLogic.NIX_ENV_PREFIX.contains("SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"), "env prefix");
 
         check(NixCommonLogic.isValidStorePath("/nix/store/vgmdc5mrvn9byp027m0pyj4rixgciw5r-source"), "valid store path");
         check(!NixCommonLogic.isValidStorePath(null), "null store path");
@@ -218,8 +217,13 @@ public final class NixCommonLogicTest {
 
         /* Shared prefetch & flake.lock helpers */
         String preCmd = NixCommonLogic.buildPrefetchTarballCmd("/tmp/oronix-flake-1.tar.gz", "source");
-        check(preCmd.contains("nix store prefetch-file --unpack --json --name 'source' 'file:///tmp/oronix-flake-1.tar.gz'"),
-            "buildPrefetchTarballCmd quotes name and file:// url");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-query.sh' 'prefetch-tarball' 'source'"
+                + " 'file:///tmp/oronix-flake-1.tar.gz'\n").equals(preCmd),
+            "buildPrefetchTarballCmd delegates to nix-query.sh with quoted name and file:// url: " + preCmd);
+        String preQuotedCmd = NixCommonLogic.buildPrefetchTarballCmd("/tmp/dir with space/a'b.tar.gz", "src-1");
+        check(preQuotedCmd.startsWith("exec /bin/sh '/etc/oronix/scripts/nix-query.sh' 'prefetch-tarball' 'src-1' ")
+            && preQuotedCmd.contains("a'\\''b.tar.gz"),
+            "buildPrefetchTarballCmd safely quotes spaces and apostrophes");
         for (String[] badPre : new String[][]{
                 { null, "source" }, { " ", "source" }, { "/tmp/a\nb", "source" }, { "/tmp/a\0b", "source" },
                 { "/tmp/a", null }, { "/tmp/a", "" }, { "/tmp/a", "a/b" }, { "/tmp/a", "a\nb" } }) {
@@ -243,35 +247,146 @@ public final class NixCommonLogicTest {
         String prePathsCmd = NixCommonLogic.buildPrefetchStorePathsCmd(
             Arrays.asList("/nix/store/vgmdc5mrvn9byp027m0pyj4rixgciw5r-source", "bad/path"),
             "https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=10");
-        check(prePathsCmd.contains("nix-store -r --ignore-unknown")
-            && prePathsCmd.contains("[ \"$rc\" -eq 137 ] && exit 137")
-            && prePathsCmd.contains("/nix/store/vgmdc5mrvn9byp027m0pyj4rixgciw5r-source")
-            && !prePathsCmd.contains("bad/path"),
-            "NixCommonLogic.buildPrefetchStorePathsCmd preserves exit 137 and filters invalid paths");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-query.sh' 'prefetch-store-paths'"
+                + " 'https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=10'"
+                + " '/nix/store/vgmdc5mrvn9byp027m0pyj4rixgciw5r-source'\n").equals(prePathsCmd),
+            "NixCommonLogic.buildPrefetchStorePathsCmd delegates to nix-query.sh and filters invalid paths: " + prePathsCmd);
+        String prePathsNoSubCmd = NixCommonLogic.buildPrefetchStorePathsCmd(
+            Collections.singletonList("/nix/store/vgmdc5mrvn9byp027m0pyj4rixgciw5r-source"), null);
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-query.sh' 'prefetch-store-paths' ''"
+                + " '/nix/store/vgmdc5mrvn9byp027m0pyj4rixgciw5r-source'\n").equals(prePathsNoSubCmd),
+            "buildPrefetchStorePathsCmd passes empty substituter arg when null");
         check(NixCommonLogic.buildPrefetchStorePathsCmd(Collections.emptyList(), "").isEmpty(),
             "buildPrefetchStorePathsCmd empty on empty list");
+        check(NixCommonLogic.buildPrefetchStorePathsCmd(Collections.singletonList("bad/path"), "").isEmpty(),
+            "buildPrefetchStorePathsCmd empty when all paths invalid");
         if (new File("/bin/sh").canExecute()) {
-            verifyPrefetchStorePathsExitCodes(prePathsCmd);
+            verifyNixQueryCommonShell(preCmd, preQuotedCmd, prePathsCmd, prePathsNoSubCmd);
         }
     }
 
-    private static void verifyPrefetchStorePathsExitCodes(String cmd) throws Exception {
-        Path tmp = Files.createTempDirectory("oronix-prefetch-rc-");
+    private static String rewriteNixQueryToRepo(String cmd) {
+        String guest = GuestConfigLogic.shQuote(GuestScriptAssets.guestBinPath("nix-query.sh"));
+        String local = GuestConfigLogic.shQuote(new File("app/assets/scripts/bin/nix-query.sh").getAbsolutePath());
+        String out = cmd.replace(guest, local);
+        check(!out.equals(cmd), "rewrote guest nix-query.sh path");
+        return out;
+    }
+
+    private static void verifyNixQueryCommonShell(String preCmd, String preQuotedCmd,
+                                                  String prePathsCmd, String prePathsNoSubCmd) throws Exception {
+        Path tmp = Files.createTempDirectory("oronix-nix-query-common-");
         try {
             Path bin = Files.createDirectory(tmp.resolve("bin"));
-            Path stub = bin.resolve("nix-store");
+            Path log = tmp.resolve("cmd.log");
+            Path rcFile = tmp.resolve("store.rc");
+
+            String nixStub = "#!/bin/sh\n"
+                + "printf 'env NIX_REMOTE=%s SSL_CERT_FILE=%s NIX_SSL_CERT_FILE=%s\\n'"
+                + " \"${NIX_REMOTE-UNSET}\" \"${SSL_CERT_FILE-UNSET}\" \"${NIX_SSL_CERT_FILE-UNSET}\" >> "
+                + GuestConfigLogic.shQuote(log.toString()) + "\n"
+                + "line='nix'\n"
+                + "for a in \"$@\"; do line=\"$line [$a]\"; done\n"
+                + "printf '%s\\n' \"$line\" >> " + GuestConfigLogic.shQuote(log.toString()) + "\n"
+                + "printf '{\"ok\":true}\\n'\n";
+            String storeStub = "#!/bin/sh\n"
+                + "printf 'env NIX_REMOTE=%s SSL_CERT_FILE=%s NIX_SSL_CERT_FILE=%s\\n'"
+                + " \"${NIX_REMOTE-UNSET}\" \"${SSL_CERT_FILE-UNSET}\" \"${NIX_SSL_CERT_FILE-UNSET}\" >> "
+                + GuestConfigLogic.shQuote(log.toString()) + "\n"
+                + "line='nix-store'\n"
+                + "for a in \"$@\"; do line=\"$line [$a]\"; done\n"
+                + "printf '%s\\n' \"$line\" >> " + GuestConfigLogic.shQuote(log.toString()) + "\n"
+                + "if [ -f " + GuestConfigLogic.shQuote(rcFile.toString()) + " ]; then exit \"$(cat "
+                + GuestConfigLogic.shQuote(rcFile.toString()) + ")\"; fi\n"
+                + "exit 0\n";
+            Path nixBin = bin.resolve("nix");
+            Path storeBin = bin.resolve("nix-store");
+            Files.write(nixBin, nixStub.getBytes(StandardCharsets.UTF_8));
+            Files.write(storeBin, storeStub.getBytes(StandardCharsets.UTF_8));
+            nixBin.toFile().setExecutable(true);
+            storeBin.toFile().setExecutable(true);
+
+            /* 1. prefetch-tarball execution, env, and safe quoting */
+            ProcessBuilder pbPre = new ProcessBuilder("/bin/sh", "-c", rewriteNixQueryToRepo(preCmd));
+            pbPre.environment().put("PATH", bin + ":" + pbPre.environment().getOrDefault("PATH", "/usr/bin:/bin"));
+            Process pPre = pbPre.start();
+            String outPre = new String(pPre.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            int rcPre = pPre.waitFor();
+            String logPre = Files.readString(log);
+            check(rcPre == 0 && outPre.contains("{\"ok\":true}")
+                && logPre.contains("env NIX_REMOTE= SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt NIX_SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt")
+                && logPre.contains("nix [store] [prefetch-file] [--unpack] [--json] [--name] [source] [file:///tmp/oronix-flake-1.tar.gz]"),
+                "nix-query.sh prefetch-tarball passes exact argv and Nix env: " + logPre);
+
+            Files.deleteIfExists(log);
+            ProcessBuilder pbQ = new ProcessBuilder("/bin/sh", "-c", rewriteNixQueryToRepo(preQuotedCmd));
+            pbQ.environment().put("PATH", bin + ":" + pbQ.environment().getOrDefault("PATH", "/usr/bin:/bin"));
+            Process pQ = pbQ.start();
+            pQ.getInputStream().readAllBytes();
+            check(pQ.waitFor() == 0
+                && Files.readString(log).contains("[file:///tmp/dir with space/a'b.tar.gz]"),
+                "nix-query.sh preserves spaces and apostrophes in tarball path");
+
+            /* 2. prefetch-store-paths with substituters vs without, and exit code 0 / 1->0 / 137->137 */
+            String rewPreSub = rewriteNixQueryToRepo(prePathsCmd);
             for (int[] tc : new int[][]{ { 0, 0 }, { 1, 0 }, { 137, 137 } }) {
-                Files.write(stub, ("#!/bin/sh\nexit " + tc[0] + "\n").getBytes(StandardCharsets.UTF_8));
-                stub.toFile().setExecutable(true);
-                ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-c", cmd);
+                Files.deleteIfExists(log);
+                Files.write(rcFile, (tc[0] + "\n").getBytes(StandardCharsets.UTF_8));
+                ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-c", rewPreSub);
                 pb.environment().put("PATH", bin + ":" + pb.environment().getOrDefault("PATH", "/usr/bin:/bin"));
                 pb.redirectErrorStream(true);
                 Process p = pb.start();
                 p.getInputStream().readAllBytes();
                 int got = p.waitFor();
-                check(got == tc[1], "buildPrefetchStorePathsCmd nix-store exit " + tc[0] + " -> " + tc[1] + " (got " + got + ")");
+                String gotLog = Files.readString(log);
+                check(got == tc[1]
+                    && gotLog.contains("nix-store [-r] [--ignore-unknown] [--option] [max-jobs] [0] [--option] [fallback] [true]"
+                        + " [--option] [connect-timeout] [3] [--option] [download-attempts] [1]"
+                        + " [--option] [substituters] [https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=10]"
+                        + " [--option] [extra-substituters] [] [/nix/store/vgmdc5mrvn9byp027m0pyj4rixgciw5r-source]"),
+                    "prefetch-store-paths (with sub) nix-store exit " + tc[0] + " -> " + tc[1] + " (got " + got + "): " + gotLog);
             }
+
+            Files.deleteIfExists(log);
+            Files.write(rcFile, "0\n".getBytes(StandardCharsets.UTF_8));
+            ProcessBuilder pbNoSub = new ProcessBuilder("/bin/sh", "-c", rewriteNixQueryToRepo(prePathsNoSubCmd));
+            pbNoSub.environment().put("PATH", bin + ":" + pbNoSub.environment().getOrDefault("PATH", "/usr/bin:/bin"));
+            Process pNoSub = pbNoSub.start();
+            pNoSub.getInputStream().readAllBytes();
+            int rcNoSub = pNoSub.waitFor();
+            String logNoSub = Files.readString(log);
+            check(rcNoSub == 0
+                && logNoSub.contains("nix-store [-r] [--ignore-unknown] [--option] [max-jobs] [0] [--option] [fallback] [true]"
+                    + " [--option] [connect-timeout] [3] [--option] [download-attempts] [1]"
+                    + " [/nix/store/vgmdc5mrvn9byp027m0pyj4rixgciw5r-source]")
+                && !logNoSub.contains("[substituters]") && !logNoSub.contains("[extra-substituters]"),
+                "prefetch-store-paths (empty sub) relies on nix.conf substituters: " + logNoSub);
+
+            /* 3. NixCommonLogic.buildFlakeMetadataCmd (refresh, no_write_lock=0) */
+            Files.deleteIfExists(log);
+            String fmCmd = NixCommonLogic.buildFlakeMetadataCmd(NixCommonLogic.ORONIX_PACKAGES_FLAKE_URL);
+            ProcessBuilder pbFm = new ProcessBuilder("/bin/sh", "-c", rewriteNixQueryToRepo(fmCmd));
+            pbFm.environment().put("PATH", bin + ":" + pbFm.environment().getOrDefault("PATH", "/usr/bin:/bin"));
+            Process pFm = pbFm.start();
+            pFm.getInputStream().readAllBytes();
+            int rcFm = pFm.waitFor();
+            String logFm = Files.readString(log);
+            check(rcFm == 0
+                && logFm.contains("nix [flake] [metadata] [--refresh] [--json] [--option] [flake-registry] []"
+                    + " [--option] [connect-timeout] [15] [--option] [stalled-download-timeout] [30]"
+                    + " [github:Era-Nova/oronix-packages]")
+                && !logFm.contains("[--no-write-lock-file]"),
+                "nix-query.sh flake-metadata (refresh, no_write_lock=0): " + logFm);
+
+            /* 4. Unknown subcommand exits 2 */
+            String localQuery = new File("app/assets/scripts/bin/nix-query.sh").getAbsolutePath();
+            Process pBad = new ProcessBuilder("/bin/sh", localQuery, "bogus-op").start();
+            pBad.getInputStream().readAllBytes();
+            pBad.getErrorStream().readAllBytes();
+            check(pBad.waitFor() == 2, "nix-query.sh exits 2 on unknown subcommand");
         } finally {
+            Files.deleteIfExists(tmp.resolve("cmd.log"));
+            Files.deleteIfExists(tmp.resolve("store.rc"));
             File[] kids = tmp.resolve("bin").toFile().listFiles();
             if (kids != null) for (File k : kids) k.delete();
             tmp.resolve("bin").toFile().delete();
@@ -577,10 +692,13 @@ public final class NixCommonLogicTest {
             "parseFlakeLockGithubInputs extracts locked github input and skips non-github nodes");
 
         String fmCmd = NixCommonLogic.buildFlakeMetadataCmd(NixCommonLogic.ORONIX_PACKAGES_FLAKE_URL);
-        check(fmCmd.contains("nix flake metadata --refresh --json")
-            && fmCmd.contains("--option connect-timeout 15 --option stalled-download-timeout 30")
-            && fmCmd.contains("'github:Era-Nova/oronix-packages'"),
-            "NixCommonLogic.buildFlakeMetadataCmd emits refresh + relaxed timeouts");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-query.sh' 'flake-metadata' 'refresh' '0' '15' '30'"
+                + " 'github:Era-Nova/oronix-packages'\n").equals(fmCmd),
+            "NixCommonLogic.buildFlakeMetadataCmd delegates to nix-query.sh with refresh + relaxed timeouts: " + fmCmd);
+        boolean badFm = false;
+        try { NixCommonLogic.buildFlakeMetadataCmd("file:///etc/passwd"); }
+        catch (IllegalArgumentException e) { badFm = true; }
+        check(badFm, "buildFlakeMetadataCmd rejects invalid flakeUrl");
         String parsedPath = NixCommonLogic.parseFlakeMetadataStorePath(
             "warning: ignoring untrusted\n{\"path\":\"/nix/store/vgmdc5mrvn9byp027m0pyj4rixgciw5r-source\",\"locked\":{}}\n");
         check("/nix/store/vgmdc5mrvn9byp027m0pyj4rixgciw5r-source".equals(parsedPath),
