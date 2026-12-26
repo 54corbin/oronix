@@ -7,12 +7,10 @@ import android.graphics.Typeface;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
-import android.view.ViewParent;
 import android.widget.CheckBox;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.io.File;
@@ -91,7 +89,6 @@ public final class SourcesActivity extends OronixActivity {
     private Map<String, Integer> tplCounts = new HashMap<>();
     private Map<String, Long> tplUpdatedMs = new HashMap<>();
     private boolean tplMetaLoaded;
-    private int pendingScrollY = -1;
 
     @Override
     protected boolean tracksWaylandForeground() {
@@ -121,15 +118,8 @@ public final class SourcesActivity extends OronixActivity {
 
     @Override
     protected void onOronixResume() {
-        render();
+        renderPage();
         reloadStatusesAsync();
-    }
-
-    private ScrollView pageScrollView() {
-        if (page == null || page.col == null) return null;
-        ViewParent p1 = page.col.getParent();
-        ViewParent p2 = p1 != null ? p1.getParent() : null;
-        return p2 instanceof ScrollView ? (ScrollView) p2 : null;
     }
 
     private void reloadStatusesAsync() {
@@ -175,12 +165,11 @@ public final class SourcesActivity extends OronixActivity {
     }
 
     private void render() {
-        if (!isAlive() || page == null) return;
-        ScrollView sv = pageScrollView();
-        final int savedScrollY = pendingScrollY >= 0 ? pendingScrollY : (sv != null ? sv.getScrollY() : 0);
-        pendingScrollY = savedScrollY;
-        page.col.removeAllViews();
+        renderPage();
+    }
 
+    @Override
+    protected void onRenderPage(FormBuilder fb) {
         List<NixStoreLogic.SourceSpec> custom = StorePrefs.getCustomSources(this);
         List<MirrorLogic.ExtraCacheSpec> extras = PrefsStore.getExtraCaches(this);
         List<NixStoreLogic.SourceSpec> builtins = NixStoreLogic.builtinSources();
@@ -198,66 +187,51 @@ public final class SourcesActivity extends OronixActivity {
             proxy.isEmpty() ? I18n.t(S.common_follow_system) : proxy,
             PrefsStore.githubMirrorSummaryLabel(this, proxy));
 
-        FormBuilder fb = FormBuilder.into(this, p, page.col);
-
         /* 1. Built-in Nix Package Sources (+ one-tap update all Nix sources) */
         addSectionHeaderWithAction(I18n.t(S.source_sec_builtin), I18n.t(S.source_refresh_all_nix_btn),
             () -> refreshBatchSources(true, false));
-        fb.card(0, card -> {
-            for (NixStoreLogic.SourceSpec b : builtins) {
-                card.row(b.name, formatNixSourceSubtitle(b, extras, true),
-                    makeRefreshButton(() -> refreshSingleNixSource(b)), () -> showBuiltinInfo(b));
-            }
-        });
+        FormBuilder.CardBuilder builtinCard = fb.addCard(0);
+        for (NixStoreLogic.SourceSpec b : builtins) {
+            builtinCard.row(b.name, formatNixSourceSubtitle(b, extras, true),
+                makeRefreshButton(() -> refreshSingleNixSource(b)), () -> showBuiltinInfo(b));
+        }
 
         /* 2. Custom Nix Flake Sources */
-        fb.section(I18n.t(S.source_sec_custom), card -> {
-            for (NixStoreLogic.SourceSpec spec : custom) {
-                LinearLayout trailing = makeTrailingActions(
-                    () -> refreshSingleNixSource(spec), v -> showSourceMenu(v, spec));
-                card.row(spec.name, formatNixSourceSubtitle(spec, extras, false), trailing, () -> showSourceDialog(spec));
-            }
-            card.nav(I18n.t(S.source_add_flake), custom.isEmpty() ? I18n.t(S.source_add_flake_sub) : null,
-                () -> showSourceDialog(null));
-        });
+        FormBuilder.CardBuilder customCard = fb.addSectionCard(I18n.t(S.source_sec_custom));
+        for (NixStoreLogic.SourceSpec spec : custom) {
+            LinearLayout trailing = makeTrailingActions(
+                () -> refreshSingleNixSource(spec), v -> showSourceMenu(v, spec));
+            customCard.row(spec.name, formatNixSourceSubtitle(spec, extras, false), trailing, () -> showSourceDialog(spec));
+        }
+        customCard.nav(I18n.t(S.source_add_flake), custom.isEmpty() ? I18n.t(S.source_add_flake_sub) : null,
+            () -> showSourceDialog(null));
 
         /* 3. Template & Preset Sources (+ one-tap update all template sources) */
         addSectionHeaderWithAction(I18n.t(S.source_sec_template_sources), I18n.t(S.source_refresh_all_tpl_btn),
             () -> refreshBatchSources(false, true));
-        fb.card(0, card -> {
-            card.custom(buildTemplateSourceRow(TemplateSourceLogic.officialSource(), true));
-            for (TemplateSourceLogic.TemplateSourceSpec src : customTemplateSources) {
-                card.custom(buildTemplateSourceRow(src, false));
-            }
-            if (customTemplateSources.size() < TemplateSourceLogic.MAX_CUSTOM_SOURCES) {
-                String addTplSub = customTemplateSources.isEmpty()
-                    ? I18n.t(S.tpl_src_add_security_note)
-                    : I18n.t(S.tpl_src_sec_custom_n, customTemplateSources.size(), TemplateSourceLogic.MAX_CUSTOM_SOURCES);
-                card.nav(I18n.t(S.tpl_src_add_title), addTplSub, this::showAddTemplateSourceDialog);
-            } else {
-                card.info(
-                    I18n.t(S.tpl_src_sec_custom_n, customTemplateSources.size(), TemplateSourceLogic.MAX_CUSTOM_SOURCES),
-                    I18n.t(S.tpl_src_err_max_sources, TemplateSourceLogic.MAX_CUSTOM_SOURCES));
-            }
-        });
+        FormBuilder.CardBuilder tplCard = fb.addCard(0);
+        tplCard.custom(buildTemplateSourceRow(TemplateSourceLogic.officialSource(), true));
+        for (TemplateSourceLogic.TemplateSourceSpec src : customTemplateSources) {
+            tplCard.custom(buildTemplateSourceRow(src, false));
+        }
+        if (customTemplateSources.size() < TemplateSourceLogic.MAX_CUSTOM_SOURCES) {
+            String addTplSub = customTemplateSources.isEmpty()
+                ? I18n.t(S.tpl_src_add_security_note)
+                : I18n.t(S.tpl_src_sec_custom_n, customTemplateSources.size(), TemplateSourceLogic.MAX_CUSTOM_SOURCES);
+            tplCard.nav(I18n.t(S.tpl_src_add_title), addTplSub, this::showAddTemplateSourceDialog);
+        } else {
+            tplCard.info(
+                I18n.t(S.tpl_src_sec_custom_n, customTemplateSources.size(), TemplateSourceLogic.MAX_CUSTOM_SOURCES),
+                I18n.t(S.tpl_src_err_max_sources, TemplateSourceLogic.MAX_CUSTOM_SOURCES));
+        }
 
         /* 4. Download Acceleration */
-        fb.section(I18n.t(S.source_sec_download_accel), card -> card
-                .nav(I18n.t(S.mirror_title), cacheSub,
-                    () -> startActivity(new Intent(this, MirrorsActivity.class)))
-                .nav(I18n.t(S.source_proxy_github_title), netSub,
-                    () -> startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_NETWORK))))
-            .footer(I18n.t(S.source_footer_note));
-
-        if (sv != null && savedScrollY > 0) {
-            sv.post(() -> {
-                int targetY = pendingScrollY;
-                pendingScrollY = -1;
-                if (targetY > 0 && isAlive()) sv.scrollTo(0, targetY);
-            });
-        } else {
-            pendingScrollY = -1;
-        }
+        fb.addSectionCard(I18n.t(S.source_sec_download_accel))
+            .nav(I18n.t(S.mirror_title), cacheSub,
+                () -> startActivity(new Intent(this, MirrorsActivity.class)))
+            .nav(I18n.t(S.source_proxy_github_title), netSub,
+                () -> startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_NETWORK)));
+        fb.footer(I18n.t(S.source_footer_note));
     }
 
     private void addSectionHeaderWithAction(String title, String actionLabel, Runnable onAction) {

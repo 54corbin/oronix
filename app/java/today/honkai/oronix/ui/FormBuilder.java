@@ -70,10 +70,22 @@ public final class FormBuilder {
     }
 
     public FormBuilder card(int topMarginDp, Consumer<CardBuilder> block) {
-        LinearLayout card = UiKit.groupedCard(ctx, p);
-        if (block != null) block.accept(new CardBuilder(ctx, p, card));
-        container.addView(card, UiKit.lpMatchWrap(ctx, topMarginDp, 0));
+        CardBuilder cb = addCard(topMarginDp);
+        if (block != null) block.accept(cb);
         return this;
+    }
+
+    /** Appends a grouped card and returns its {@link CardBuilder} directly (avoids lambda capture overhead). */
+    public CardBuilder addCard(int topMarginDp) {
+        LinearLayout card = UiKit.groupedCard(ctx, p);
+        container.addView(card, UiKit.lpMatchWrap(ctx, topMarginDp, 0));
+        return new CardBuilder(ctx, p, card);
+    }
+
+    /** Appends a section header + grouped card and returns its {@link CardBuilder} directly. */
+    public CardBuilder addSectionCard(String title) {
+        header(title);
+        return addCard(0);
     }
 
     FormBuilder surfaceCard(Consumer<LinearLayout> block) {

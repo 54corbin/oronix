@@ -13,7 +13,6 @@ import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewParent;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.HorizontalScrollView;
@@ -146,7 +145,6 @@ public final class TurnipActivity extends OronixActivity {
     private boolean guestCatalogExpanded;
     private boolean opRunning;
     private boolean localStateLoaded;
-    private int pendingScrollY = -1;
     private String instanceId;
     private String pendingGuestImportInstId;
     private String gpuRenderer = "";
@@ -451,83 +449,58 @@ public final class TurnipActivity extends OronixActivity {
     /* ======================== RENDER PIPELINE ======================== */
 
     private void render() {
-        if (!isAlive() || page == null) return;
+        renderPage();
+    }
+
+    @Override
+    protected void onRenderPage(FormBuilder form) {
         Instance inst = currentInstance();
         if (instanceId != null && inst == null) {
             finish();
             return;
         }
 
-        ScrollView sv = pageScrollView();
-        final int savedScrollY = pendingScrollY >= 0 ? pendingScrollY : (sv != null ? sv.getScrollY() : 0);
-        pendingScrollY = savedScrollY;
-        page.col.removeAllViews();
+        page.setTitle(I18n.t(S.turnip_title_unified));
+        page.setSubtitle(inst != null
+            ? I18n.t(S.turnip_sub_unified_v2_inst, inst.name)
+            : I18n.t(S.turnip_sub_unified_v2_global));
 
-        try {
-            page.setTitle(I18n.t(S.turnip_title_unified));
-            page.setSubtitle(inst != null
-                ? I18n.t(S.turnip_sub_unified_v2_inst, inst.name)
-                : I18n.t(S.turnip_sub_unified_v2_global));
-
-            FormBuilder form = FormBuilder.into(this, p, page.col);
-            if (!isArm64) {
-                addCard(form, 4).info(I18n.t(S.turnip_unsupported_arch),
-                    I18n.t(S.turnip_unsupported_arch_sub, InstanceProvisioner.deviceAbi()));
-                return;
-            }
-
-            LocalGpuState ls = localState;
-            if (catalog != null && localStateLoaded) initSelectedFamiliesIfNeeded(ls);
-
-            String hostMode = PrefsStore.getHostGpuMode(this);
-            GpuCatalogLogic.InstalledDriverState hostDriverState = ls.hostInfo != null
-                ? ls.hostInfo.toDriverState()
-                : (ls.hasHostFile
-                    ? new GpuCatalogLogic.InstalledDriverState(true, "", "", "", true)
-                    : GpuCatalogLogic.InstalledDriverState.none());
-            GpuCatalogLogic.InstalledDriverState guestDriverState = ls.currentGuestPack != null
-                ? ls.currentGuestPack.toDriverState()
-                : GpuCatalogLogic.InstalledDriverState.none();
-
-            GpuCatalogLogic.OneTapGpuPlan plan = GpuCatalogLogic.planOneTapGpu(
-                catalog,
-                new GpuCatalogLogic.OneTapGpuInput(
-                    deviceMatch, hostMode, Build.VERSION.SDK_INT, ls.hostVersionCode,
-                    ls.autoSysVkEligible && ls.hasSystemVulkanFeature,
-                    !ls.sysBlockedErr.isEmpty(),
-                    ls.hasHostFile && !ls.hostBlockedErr.isEmpty(),
-                    hostDriverState, guestDriverState,
-                    ls.hasAnyGuestConsumer, !ls.missingWsiRows.isEmpty()));
-
-            renderDeviceAndCatalogHeader(form, inst, ls);
-            renderWsiMissingBannerIfNeeded(form, inst, ls);
-            renderOneTapSection(form, plan, ls);
-            renderHostSection(form, ls, hostMode);
-            renderGuestSection(form, inst, ls);
-
-            form.footer(I18n.t(S.turnip_catalog_v2_footer) + "\n" + I18n.t(S.turnip_footer_host));
-        } finally {
-            restoreScrollPosition(sv, savedScrollY);
+        if (!isArm64) {
+            form.addCard(4).info(I18n.t(S.turnip_unsupported_arch),
+                I18n.t(S.turnip_unsupported_arch_sub, InstanceProvisioner.deviceAbi()));
+            return;
         }
-    }
 
-    private ScrollView pageScrollView() {
-        if (page == null || page.col == null) return null;
-        ViewParent p1 = page.col.getParent();
-        ViewParent p2 = p1 != null ? p1.getParent() : null;
-        return p2 instanceof ScrollView ? (ScrollView) p2 : null;
-    }
+        LocalGpuState ls = localState;
+        if (catalog != null && localStateLoaded) initSelectedFamiliesIfNeeded(ls);
 
-    private void restoreScrollPosition(ScrollView sv, int savedScrollY) {
-        if (sv != null && savedScrollY > 0) {
-            sv.post(() -> {
-                int targetY = pendingScrollY;
-                pendingScrollY = -1;
-                if (targetY > 0 && isAlive()) sv.scrollTo(0, targetY);
-            });
-        } else {
-            pendingScrollY = -1;
-        }
+        String hostMode = PrefsStore.getHostGpuMode(this);
+        GpuCatalogLogic.InstalledDriverState hostDriverState = ls.hostInfo != null
+            ? ls.hostInfo.toDriverState()
+            : (ls.hasHostFile
+                ? new GpuCatalogLogic.InstalledDriverState(true, "", "", "", true)
+                : GpuCatalogLogic.InstalledDriverState.none());
+        GpuCatalogLogic.InstalledDriverState guestDriverState = ls.currentGuestPack != null
+            ? ls.currentGuestPack.toDriverState()
+            : GpuCatalogLogic.InstalledDriverState.none();
+
+        GpuCatalogLogic.OneTapGpuPlan plan = GpuCatalogLogic.planOneTapGpu(
+            catalog,
+            new GpuCatalogLogic.OneTapGpuInput(
+                deviceMatch, hostMode, Build.VERSION.SDK_INT, ls.hostVersionCode,
+                ls.autoSysVkEligible && ls.hasSystemVulkanFeature,
+                !ls.sysBlockedErr.isEmpty(),
+                ls.hasHostFile && !ls.hostBlockedErr.isEmpty(),
+                hostDriverState, guestDriverState,
+                ls.hasAnyGuestConsumer, !ls.missingWsiRows.isEmpty()));
+
+        renderDeviceAndCatalogHeader(form, inst, ls);
+        renderWsiMissingBannerIfNeeded(form, inst, ls);
+        renderOneTapSection(form, plan, ls);
+        renderHostSection(form, ls, hostMode);
+        renderGuestSection(form, inst, ls);
+
+        form.footer(I18n.t(S.turnip_catalog_v2_footer) + "\n" + I18n.t(S.turnip_footer_host));
     }
 
     /* ======================== SECTION 1: DEVICE & CATALOG V2 HEADER ======================== */
@@ -551,7 +524,7 @@ public final class TurnipActivity extends OronixActivity {
             ? pill(deviceMatch.channelId, p.accentSoft, p.accentText)
             : (deviceMatch.isExplicitlyUnsupported() ? pill(S.turnip_pill_off, p.dangerSoft, p.danger) : null);
 
-        FormBuilder.CardBuilder card = addCard(form, 4);
+        FormBuilder.CardBuilder card = form.addCard(4);
         card.info(hwRenderer.isEmpty() ? "ARM64 GPU" : hwRenderer, devSub.toString(), recPill);
 
         StringBuilder catSub = new StringBuilder();
@@ -631,16 +604,6 @@ public final class TurnipActivity extends OronixActivity {
         }
         if (affected.isEmpty()) return;
 
-        int amberBg = amberBg();
-        int amberFg = amberFg();
-        int amberStroke = p.dark ? 0xFFD97706 : 0xFFF59E0B;
-
-        LinearLayout card = UiKit.groupedCard(this, p);
-        card.setBackground(UiKit.roundRectStroke(this, p.surface, amberStroke, 1.5f, 20f));
-        card.setPadding(dp(16), dp(14), dp(16), dp(14));
-        addFull(card, cardHeaderRow(R.drawable.ic_shield, amberFg, I18n.t(S.turnip_wsi_missing_title), 15f,
-            pill(S.turnip_wsi_missing_pill, amberBg, amberFg)));
-
         StringBuilder msg = new StringBuilder();
         if (affected.size() == 1) {
             InstanceGpuRowState one = affected.get(0);
@@ -653,16 +616,15 @@ public final class TurnipActivity extends OronixActivity {
                     .append(String.join(", ", r.wsiCheck.missingLibs));
             }
         }
-        addFull(card, bodyText(msg.toString(), 12.5f, 2f, 6, 12));
 
         List<Instance> targets = new ArrayList<>(affected.size());
         for (InstanceGpuRowState r : affected) targets.add(r.inst);
         LinearLayout btn = UiKit.tonalButton(this, I18n.t(S.turnip_wsi_update_base_btn),
-            R.drawable.ic_refresh, amberBg, amberFg, p.surfacePressed);
+            R.drawable.ic_refresh, p.amberSoft, p.amberText, p.surfacePressed);
         btn.setOnClickListener(v -> runUpdateManagedBases(targets));
-        addFull(card, btn);
-
-        form.addView(card, 10);
+        form.addView(UiKit.actionCard(this, p, p.amberStroke, R.drawable.ic_shield, p.amberText,
+            I18n.t(S.turnip_wsi_missing_title), I18n.t(S.turnip_wsi_missing_pill), p.amberSoft, p.amberText,
+            msg.toString(), btn), 10);
     }
 
     private void runUpdateManagedBases(List<Instance> targets) {
@@ -765,7 +727,7 @@ public final class TurnipActivity extends OronixActivity {
                 break;
             }
             case UP_TO_DATE:
-                addCard(form, 10).info(
+                form.addCard(10).info(
                     I18n.t(S.turnip_onetap_uptodate_title),
                     I18n.t(S.turnip_onetap_uptodate_sub, plan.familyDisplayName(zh), chName(plan.recommendedChannelId)),
                     UiKit.pill(this, I18n.t(S.turnip_onetap_uptodate_pill),
@@ -797,7 +759,7 @@ public final class TurnipActivity extends OronixActivity {
     }
 
     private void renderCatalogMissingCard(FormBuilder form) {
-        FormBuilder.CardBuilder card = addCard(form, 10);
+        FormBuilder.CardBuilder card = form.addCard(10);
         if (loading) {
             LinearLayout row = UiKit.buttonRow(this);
             row.setPadding(dp(18), dp(16), dp(18), dp(16));
@@ -1074,7 +1036,7 @@ public final class TurnipActivity extends OronixActivity {
         String liveGpuLine = !ls.liveWaylandGpuLabel.isEmpty() ? ("\n" + ls.liveWaylandGpuLabel) : "";
         TurnipStore.InstalledHostInfo hi = ls.hostInfo;
 
-        FormBuilder.CardBuilder card = addSectionCard(form, I18n.t(S.turnip_sec_host_driver));
+        FormBuilder.CardBuilder card = form.addSectionCard(I18n.t(S.turnip_sec_host_driver));
         String title, sub;
         int pillRes, pillBg = p.surfaceMuted, pillFg = p.textSecondary;
         if (GuestConfigLogic.HOST_GPU_MODE_OFF.equals(hostMode)) {
@@ -1206,7 +1168,7 @@ public final class TurnipActivity extends OronixActivity {
         /* For Guest, include host-only channels so they can be explicitly rendered as disabled. */
         List<GpuCatalogLogic.GpuChannel> channels = channelsForFamily(famId, target, !forHost);
         if (channels.isEmpty()) {
-            addCard(form, 6).info(I18n.t(S.turnip_no_matching_releases), null);
+            form.addCard(6).info(I18n.t(S.turnip_no_matching_releases), null);
             return;
         }
 
@@ -1247,7 +1209,7 @@ public final class TurnipActivity extends OronixActivity {
             if (matched.isEmpty()) continue;
 
             addChannelMiniHeader(form, ch, zh);
-            FormBuilder.CardBuilder card = addCard(form, 0);
+            FormBuilder.CardBuilder card = form.addCard(0);
             if (ch.isYanked()) {
                 card.info(I18n.t(S.turnip_badge_yanked), formatYankNote(ch.yankReason))
                     .lastRow().setTitleColor(p.danger);
@@ -1300,7 +1262,7 @@ public final class TurnipActivity extends OronixActivity {
 
         /* Strictly disable Host-only channels (e.g. turnip/mrpurple) in Guest browser with clear explanation. */
         if (!forHost && !hostOnlyChannels.isEmpty()) {
-            FormBuilder.CardBuilder card = addCard(form, 10);
+            FormBuilder.CardBuilder card = form.addCard(10);
             for (GpuCatalogLogic.GpuChannel ch : hostOnlyChannels) {
                 card.info(ch.displayName + " (" + ch.id + ")", I18n.t(S.turnip_channel_host_only_note),
                     smallPill(S.turnip_badge_host_only, p.surfaceMuted, p.textTertiary, 22))
@@ -1467,7 +1429,7 @@ public final class TurnipActivity extends OronixActivity {
         if (focusedInst != null) renderFocusedInstanceCard(form, focusedInst, ls.findRow(focusedInst.id), ls);
 
         GuestGpuStore.InstalledPack curPack = ls.currentGuestPack;
-        FormBuilder.CardBuilder card = addSectionCard(form, I18n.t(S.turnip_sec_guest_global_default));
+        FormBuilder.CardBuilder card = form.addSectionCard(I18n.t(S.turnip_sec_guest_global_default));
         String gTitle, gSub;
         int gPillRes, gPillBg = p.surfaceMuted, gPillFg = p.textSecondary;
         if (curPack != null) {
@@ -1518,7 +1480,7 @@ public final class TurnipActivity extends OronixActivity {
             : GuestConfigLogic.normalizeGuestGpuMode(inst.guestGpuMode, inst.effectiveBaseProfile());
         GuestGpuStore.InstalledPack activePack = row != null ? row.resolvedPack : null;
 
-        FormBuilder.CardBuilder card = addSectionCard(form, I18n.t(S.turnip_sec_guest_driver_inst, inst.name));
+        FormBuilder.CardBuilder card = form.addSectionCard(I18n.t(S.turnip_sec_guest_driver_inst, inst.name));
         if (!customIcd.isEmpty()) {
             card.info(I18n.t(S.turnip_guest_custom_icd_title), I18n.t(S.turnip_guest_custom_icd_sub, customIcd),
                 pill(S.turnip_pill_custom_icd, p.accentSoft, p.accentText));
@@ -1584,7 +1546,7 @@ public final class TurnipActivity extends OronixActivity {
             }
         }
 
-        FormBuilder.CardBuilder card = addSectionCard(form, I18n.t(S.turnip_sec_guest_packs));
+        FormBuilder.CardBuilder card = form.addSectionCard(I18n.t(S.turnip_sec_guest_packs));
         if (packs.isEmpty()) {
             card.info(I18n.t(S.turnip_guest_packs_empty), I18n.t(S.turnip_guest_packs_empty_sub));
             return;
@@ -1671,10 +1633,8 @@ public final class TurnipActivity extends OronixActivity {
     private void renderAllInstancesGuestSection(FormBuilder form, LocalGpuState ls) {
         String mesaShort = I18n.t(S.turnip_mode_mesa_short);
         String globalDisp = packOrLegacyName(ls.currentGuestPack, ls.legacyGlobalGuest, mesaShort);
-        int amberBg = amberBg();
-        int amberFg = amberFg();
 
-        FormBuilder.CardBuilder card = addSectionCard(form, I18n.t(S.turnip_sec_guest_instances));
+        FormBuilder.CardBuilder card = form.addSectionCard(I18n.t(S.turnip_sec_guest_instances));
         for (InstanceGpuRowState row : ls.instanceRows) {
             Instance item = row.inst;
             String sub;
@@ -1694,7 +1654,7 @@ public final class TurnipActivity extends OronixActivity {
             View wsiBadge = null;
             if (row.hasNix) {
                 if (missingWsi) {
-                    LinearLayout wsiPill = smallPill(S.turnip_wsi_missing_pill, amberBg, amberFg, 22);
+                    LinearLayout wsiPill = smallPill(S.turnip_wsi_missing_pill, p.amberSoft, p.amberText, 22);
                     wsiPill.setOnClickListener(v -> runUpdateManagedBases(Collections.singletonList(item)));
                     wsiBadge = wsiPill;
                 } else {
@@ -2228,17 +2188,6 @@ public final class TurnipActivity extends OronixActivity {
         return tv;
     }
 
-    private FormBuilder.CardBuilder addCard(FormBuilder form, int topMarginDp) {
-        LinearLayout card = UiKit.groupedCard(this, p);
-        form.addView(card, topMarginDp);
-        return new FormBuilder.CardBuilder(this, p, card);
-    }
-
-    private FormBuilder.CardBuilder addSectionCard(FormBuilder form, String title) {
-        page.col.addView(UiKit.sectionHeader(this, p, title));
-        return addCard(form, 0);
-    }
-
     private LinearLayout pill(int resId, int bg, int fg) {
         return pill(I18n.t(resId), bg, fg);
     }
@@ -2277,9 +2226,6 @@ public final class TurnipActivity extends OronixActivity {
         sd.addSecondaryAction(p, secondaryLabel, sd::dismiss);
         return sd;
     }
-
-    private int amberBg() { return p.dark ? 0xFF3B2A12 : 0xFFFEF3C7; }
-    private int amberFg() { return p.dark ? 0xFFFBBF24 : 0xFFB45309; }
 
     private void toast(String msg, boolean longDur) {
         Toast.makeText(this, msg, longDur ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show();

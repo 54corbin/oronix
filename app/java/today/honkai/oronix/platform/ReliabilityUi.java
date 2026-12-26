@@ -110,8 +110,8 @@ public final class ReliabilityUi {
         if (lvl == ReliabilityLogic.ComputeHealth.LOW_RAM || lvl == ReliabilityLogic.ComputeHealth.THROTTLING) {
             bg = p.dangerSoft; fg = p.danger;
         } else if (lvl == ReliabilityLogic.ComputeHealth.WARM) {
-            bg = p.dark ? 0xFF3B2A12 : 0xFFFEF3C7;
-            fg = p.dark ? 0xFFFBBF24 : 0xFFB45309;
+            bg = p.amberSoft;
+            fg = p.amberText;
         } else {
             bg = p.greenPill; fg = p.greenPillText;
         }
@@ -154,16 +154,16 @@ public final class ReliabilityUi {
     public static boolean maybeAddIncidentCard(Activity act, UiKit.Palette p, LinearLayout col, Runnable onChanged) {
         ReliabilityMonitor.Incident inc = actionableIncident();
         if (inc == null) return false;
-        addHomeGuideCard(act, p, col, true,
+        col.addView(UiKit.actionCard(act, p, p.danger, 0, 0,
             verdictTitle(inc.diagnosis, inc.appExitHint),
             I18n.t(inc.isAppPostMortem() ? S.rel_home_postmortem_badge : S.rel_home_incident_badge),
             p.dangerSoft, p.danger,
             I18n.t(S.rel_home_incident_sub, inc.sourceLabel, inc.diagnosis.telemetrySummary),
-            I18n.t(S.rel_btn_diagnose_fix), v -> showSigkillDialog(act, p, inc, onChanged),
-            I18n.t(S.rel_btn_dismiss), v -> {
+            I18n.t(S.rel_btn_diagnose_fix), R.drawable.ic_shield, () -> showSigkillDialog(act, p, inc, onChanged),
+            I18n.t(S.rel_btn_dismiss), () -> {
                 ReliabilityMonitor.acknowledgeIncident(inc.id);
                 if (onChanged != null) onChanged.run();
-            });
+            }), UiKit.lpMatchWrap(act, 12, 0));
         return true;
     }
 
@@ -177,54 +177,18 @@ public final class ReliabilityUi {
                 instanceCount, runningCount, hasStorageGuide, hasTurnipGuide)) {
             return false;
         }
-        addHomeGuideCard(act, p, col, false,
+        col.addView(UiKit.actionCard(act, p, 0, 0, 0,
             I18n.t(S.rel_battery_guide_title), I18n.t(S.rel_battery_guide_badge),
             p.accentSoft, p.accentText, I18n.t(S.rel_battery_guide_msg),
-            I18n.t(S.main_go_enable), v -> {
+            I18n.t(S.main_go_enable), R.drawable.ic_shield, () -> {
                 if (onOpenSettings != null) onOpenSettings.run();
                 else SystemSettingsIntents.openBatteryOptimizationSettings(act);
             },
-            I18n.t(S.main_not_now), v -> {
+            I18n.t(S.main_not_now), () -> {
                 PrefsStore.setBatteryHintDismissed(act, true);
                 if (onDismissed != null) onDismissed.run();
-            });
+            }), UiKit.lpMatchWrap(act, 12, 0));
         return true;
-    }
-
-    private static void addHomeGuideCard(Activity act, UiKit.Palette p, LinearLayout col, boolean dangerStroke,
-                                         String title, String badge, int badgeBg, int badgeFg, String subText,
-                                         String primaryLabel, View.OnClickListener onPrimary,
-                                         String dismissLabel, View.OnClickListener onDismiss) {
-        LinearLayout card = vBox(act);
-        card.setBackground(dangerStroke
-            ? UiKit.roundRectStroke(act, p.surface, p.danger, 1f, 20f)
-            : UiKit.roundRect(act, p.surface, 20f));
-        card.setPadding(dp(act, 16), dp(act, 14), dp(act, 16), dp(act, 14));
-
-        LinearLayout head = UiKit.buttonRow(act);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.setMarginEnd(dp(act, 8));
-        head.addView(UiKit.text(act, title, 15f, p.textPrimary, UiKit.SANS_BOLD), tlp);
-        head.addView(UiKit.pill(act, badge, badgeBg, badgeFg, 0, 22, 11f, 999f));
-        card.addView(head);
-
-        TextView sub = UiKit.text(act, subText, 12.5f, p.textSecondary, UiKit.SANS);
-        sub.setPadding(0, dp(act, 6), 0, dp(act, 12));
-        card.addView(sub);
-
-        LinearLayout btns = UiKit.buttonRow(act);
-        LinearLayout primaryBtn = UiKit.tonalButton(act, primaryLabel, R.drawable.ic_shield,
-            p.accentSoft, p.accentText, p.accentPressed);
-        primaryBtn.setOnClickListener(onPrimary);
-        btns.addView(primaryBtn);
-
-        LinearLayout dismissBtn = UiKit.tonalButton(act, dismissLabel, 0,
-            p.surfaceMuted, p.textSecondary, p.surfacePressed);
-        dismissBtn.setOnClickListener(onDismiss);
-        btns.addView(dismissBtn, UiKit.lpWrap(act, 8, 0, 0, 0));
-        card.addView(btns);
-
-        col.addView(card, UiKit.lpMatchWrap(act, 12, 0));
     }
 
     /* ======================== DIAGNOSIS & ERROR DIALOGS ======================== */
@@ -599,7 +563,7 @@ public final class ReliabilityUi {
         tv.setPadding(0, dp(act, 4), 0, 0);
         card.addView(tv);
         if (btnLabel != null && onBtn != null) {
-            LinearLayout btn = compactButton(act, btnLabel, p.accentSoft, p.accentText, p.accentPressed);
+            LinearLayout btn = UiKit.compactTonalButton(act, btnLabel, 0, p.accentSoft, p.accentText, p.accentPressed);
             btn.setOnClickListener(onBtn);
             card.addView(btn, UiKit.lpWrap(act, 0, 10, 0, 0));
         }
@@ -612,7 +576,7 @@ public final class ReliabilityUi {
         LinearLayout row = UiKit.buttonRow(act);
         if (showDevOpts) {
             LinearLayout devBtn = compact
-                ? compactButton(act, I18n.t(S.rel_btn_open_dev_opts), p.accentSoft, p.accentText, p.accentPressed)
+                ? UiKit.compactTonalButton(act, I18n.t(S.rel_btn_open_dev_opts), 0, p.accentSoft, p.accentText, p.accentPressed)
                 : UiKit.tonalButton(act, I18n.t(S.rel_btn_open_dev_opts), 0, p.accentSoft, p.accentText, p.accentPressed);
             devBtn.setOnClickListener(v -> openDeveloperOptionsOrGuide(act, p));
             row.addView(devBtn);
@@ -622,7 +586,7 @@ public final class ReliabilityUi {
         int copyFg = copyPrimary ? p.accentText : p.textPrimary;
         int copyRipple = copyPrimary ? p.accentPressed : p.surfacePressed;
         LinearLayout copyBtn = compact
-            ? compactButton(act, I18n.t(S.rel_btn_copy_adb), copyBg, copyFg, copyRipple)
+            ? UiKit.compactTonalButton(act, I18n.t(S.rel_btn_copy_adb), 0, copyBg, copyFg, copyRipple)
             : UiKit.tonalButton(act, I18n.t(S.rel_btn_copy_adb), R.drawable.ic_copy, copyBg, copyFg, copyRipple);
         copyBtn.setOnClickListener(v -> copyAdbCommand(act, cmdSdk));
         row.addView(copyBtn, UiKit.lpWrap(act, row.getChildCount() > 0 ? 8 : 0, 0, 0, 0));
@@ -652,13 +616,6 @@ public final class ReliabilityUi {
             ptv.setText(capActive ? (liveStr + " / " + ReliabilityLogic.PHANTOM_PROCESS_LIMIT) : liveStr);
             ptv.setTextColor(fg);
         }
-    }
-
-    private static LinearLayout compactButton(Activity act, String label, int bg, int fg, int ripple) {
-        LinearLayout btn = UiKit.tonalButton(act, label, 0, bg, fg, ripple);
-        btn.setMinimumHeight(dp(act, 34));
-        btn.setPadding(dp(act, 12), dp(act, 6), dp(act, 12), dp(act, 6));
-        return btn;
     }
 
     private static int dp(Context ctx, float v) {
