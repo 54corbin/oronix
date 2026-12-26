@@ -19,6 +19,25 @@ public final class ConfigBundleLogicTest {
         passed++;
     }
 
+    private static void checkExact(String expected, String actual, String msg) {
+        if (!expected.equals(actual)) {
+            int idx = 0;
+            int minLen = Math.min(expected.length(), actual.length());
+            while (idx < minLen && expected.charAt(idx) == actual.charAt(idx)) idx++;
+            int line = 1;
+            for (int i = 0; i < idx; i++) {
+                if (expected.charAt(i) == '\n') line++;
+            }
+            int expEnd = Math.min(expected.length(), idx + 80);
+            int actEnd = Math.min(actual.length(), idx + 80);
+            throw new AssertionError("FAIL: " + msg + " (first diff at char " + idx + ", line " + line
+                + ", expectedLen=" + expected.length() + ", actualLen=" + actual.length()
+                + ")\n  expected: " + expected.substring(idx, expEnd).replace("\n", "\\n")
+                + "\n  actual:   " + actual.substring(idx, actEnd).replace("\n", "\\n"));
+        }
+        passed++;
+    }
+
     private static void expectParseFail(String json, String msg) {
         try {
             ConfigBundleLogic.parseJson(json, false);
@@ -44,6 +63,9 @@ public final class ConfigBundleLogicTest {
         testCrossStageIntegration();
         testUpdatePrefsRoundTripAndLegacyCompat();
         testGuestGpuModeBundlePortability();
+        testGoldenFull62ScalarsByteExact();
+        testGoldenScalarEdgeCasesNormalizationAndWarnings();
+        testGoldenCastAllowEdgeCasesAndImportOptions();
 
         System.out.println("ConfigBundleLogicTest: ALL " + passed + " CHECKS PASSED");
     }
@@ -807,5 +829,613 @@ public final class ConfigBundleLogicTest {
         String reserPack = ConfigBundleLogic.serialize(parsedPack);
         check(!reserPack.contains("guestGpuPackId") && !reserPack.contains("passwd"),
             "machine-local guestGpuPackId is never retained or re-serialized");
+    }
+
+    private static void testGoldenFull62ScalarsByteExact() throws Exception {
+        ConfigBundleLogic.ConfigBundle b = new ConfigBundleLogic.ConfigBundle();
+        b.kind = ConfigBundleLogic.KIND_BACKUP;
+        b.exportedAtMs = 1766654600000L;
+        b.appVersion = "0.5.11";
+
+        /* All 42 displayAndInput scalar fields */
+        ConfigBundleLogic.DisplayAndInputSettings d = b.globalSettings.displayAndInput;
+        d.appLang = "zh-CN";
+        d.theme = "dark";
+        d.statusBarMode = "hide";
+        d.cutoutMaxDp = 48;
+        d.imeMode = "overlay";
+        d.backMode = "double_close";
+        d.hudEnabled = true;
+        d.hudPosition = "top_start";
+        d.extDisplayMode = "presentation";
+        d.extAutoProject = true;
+        d.extResolution = "1080p_fit";
+        d.extOledDim = true;
+        d.extModBarRight = true;
+        d.extDockPos = "left";
+        d.extHwKbdMode = "direct";
+        d.localHwKbdMode = "direct";
+        d.localHwKbdImeWindow = "auto";
+        d.fileDialogMode = "android_saf";
+        d.castCodec = "hevc";
+        d.castResCap = "4k";
+        d.touchMode = "trackpad";
+        d.trackpadSensitivity = 1.75f;
+        d.trackpadNaturalScroll = false;
+        d.trackpadTapClick = true;
+        d.modRailEnabled = true;
+        d.modRailRight = true;
+        d.modRailY = 0.5f;
+        d.threeFingerMmb = true;
+        d.keybindings = KeybindingLogic.Config.DEFAULT.encode();
+        d.keyBridgeScope = "extended";
+        d.gamepadEnabled = true;
+        d.gamepadRumbleEnabled = false;
+        d.audioFocusPolicy = "duck_only";
+        d.micEnabled = true;
+        d.micPreset = "unprocessed";
+        d.extTabletMode = "pen_only";
+        d.extTabletProportions = true;
+        d.extTabletAreaScale = 1.0f;
+        d.extTabletCursorStyle = "reticle";
+        d.extTabletLeftHanded = true;
+        d.extTabletHideDock = false;
+        d.keepCpuAwake = true;
+
+        /* All 11 networkAndMirrors (8) + networkSensitive (3) scalar fields */
+        ConfigBundleLogic.NetworkAndMirrorsSettings n = b.globalSettings.networkAndMirrors;
+        n.mirror = "tuna";
+        n.syncMirrors = false;
+        n.githubMirrorMode = "custom";
+        n.githubCustomMirror = "https://gh.example.com";
+        n.userAgent = "OronixGolden/1.0";
+        n.autoCheckUpdates = false;
+        n.updatesWifiOnly = true;
+        n.proxy = "http://10.0.0.2:7890";
+        n.castAllowRemoteProxy = true;
+        n.castAllowLanHttp = false;
+        n.castAllowLanLauncher = true;
+
+        /* All 9 gpuAndSystem scalar fields */
+        ConfigBundleLogic.GpuAndSystemSettings g = b.globalSettings.gpuAndSystem;
+        g.hostGpuMode = "system";
+        g.zink = false;
+        g.compatGlycin = false;
+        g.compatSandbox = true;
+        g.experimentalVgbm = true;
+        g.allowDataControl = true;
+        g.lang = "en_US.UTF-8";
+        g.vkIcd = "/opt/turnip/custom_icd.json";
+        g.binds = "/storage/emulated/0:/mnt/sdcard\n/system/fonts:/usr/share/fonts/android";
+
+        String expectedJson =
+            "{\n"
+            + "  \"schemaVersion\": 1,\n"
+            + "  \"format\": \"oronix-config\",\n"
+            + "  \"kind\": \"backup\",\n"
+            + "  \"exportedAtMs\": 1766654600000,\n"
+            + "  \"appVersion\": \"0.5.11\",\n"
+            + "  \"globalSettings\": {\n"
+            + "    \"displayAndInput\": {\n"
+            + "      \"appLang\": \"zh-CN\",\n"
+            + "      \"theme\": \"dark\",\n"
+            + "      \"statusBarMode\": \"hide\",\n"
+            + "      \"cutoutMaxDp\": 48,\n"
+            + "      \"imeMode\": \"overlay\",\n"
+            + "      \"backMode\": \"double_close\",\n"
+            + "      \"hudEnabled\": true,\n"
+            + "      \"hudPosition\": \"top_start\",\n"
+            + "      \"extDisplayMode\": \"presentation\",\n"
+            + "      \"extAutoProject\": true,\n"
+            + "      \"extResolution\": \"1080p_fit\",\n"
+            + "      \"extOledDim\": true,\n"
+            + "      \"extModBarRight\": true,\n"
+            + "      \"extDockPos\": \"left\",\n"
+            + "      \"extHwKbdMode\": \"direct\",\n"
+            + "      \"localHwKbdMode\": \"direct\",\n"
+            + "      \"localHwKbdImeWindow\": \"auto\",\n"
+            + "      \"fileDialogMode\": \"android_saf\",\n"
+            + "      \"castCodec\": \"hevc\",\n"
+            + "      \"castResCap\": \"4k\",\n"
+            + "      \"touchMode\": \"trackpad\",\n"
+            + "      \"trackpadSensitivity\": 1.75,\n"
+            + "      \"trackpadNaturalScroll\": false,\n"
+            + "      \"trackpadTapClick\": true,\n"
+            + "      \"modRailEnabled\": true,\n"
+            + "      \"modRailRight\": true,\n"
+            + "      \"modRailY\": 0.5,\n"
+            + "      \"threeFingerMmb\": true,\n"
+            + "      \"keybindings\": \"\",\n"
+            + "      \"keyBridgeScope\": \"extended\",\n"
+            + "      \"gamepadEnabled\": true,\n"
+            + "      \"gamepadRumbleEnabled\": false,\n"
+            + "      \"audioFocusPolicy\": \"duck_only\",\n"
+            + "      \"micEnabled\": true,\n"
+            + "      \"micPreset\": \"unprocessed\",\n"
+            + "      \"extTabletMode\": \"pen_only\",\n"
+            + "      \"extTabletProportions\": true,\n"
+            + "      \"extTabletAreaScale\": 1.0,\n"
+            + "      \"extTabletCursorStyle\": \"reticle\",\n"
+            + "      \"extTabletLeftHanded\": true,\n"
+            + "      \"extTabletHideDock\": false,\n"
+            + "      \"keepCpuAwake\": true\n"
+            + "    },\n"
+            + "    \"networkAndMirrors\": {\n"
+            + "      \"mirror\": \"tuna\",\n"
+            + "      \"syncMirrors\": false,\n"
+            + "      \"githubMirrorMode\": \"custom\",\n"
+            + "      \"githubCustomMirror\": \"https://gh.example.com\",\n"
+            + "      \"userAgent\": \"OronixGolden/1.0\",\n"
+            + "      \"autoCheckUpdates\": false,\n"
+            + "      \"updatesWifiOnly\": true,\n"
+            + "      \"proxy\": \"http://10.0.0.2:7890\"\n"
+            + "    },\n"
+            + "    \"networkSensitive\": {\n"
+            + "      \"castAllowRemoteProxy\": true,\n"
+            + "      \"castAllowLanHttp\": false,\n"
+            + "      \"castAllowLanLauncher\": true\n"
+            + "    },\n"
+            + "    \"gpuAndSystem\": {\n"
+            + "      \"hostGpuMode\": \"system\",\n"
+            + "      \"zink\": false,\n"
+            + "      \"compatGlycin\": false,\n"
+            + "      \"compatSandbox\": true,\n"
+            + "      \"experimentalVgbm\": true,\n"
+            + "      \"allowDataControl\": true,\n"
+            + "      \"lang\": \"en_US.UTF-8\",\n"
+            + "      \"vkIcd\": \"/opt/turnip/custom_icd.json\",\n"
+            + "      \"binds\": \"/storage/emulated/0:/mnt/sdcard\\n/system/fonts:/usr/share/fonts/android\"\n"
+            + "    }\n"
+            + "  },\n"
+            + "  \"instances\": []\n"
+            + "}\n";
+
+        String actualJson = ConfigBundleLogic.serialize(b);
+        checkExact(expectedJson, actualJson, "full 62-scalar backup matches byte-exact schema v1 golden JSON");
+
+        /* Parse and re-serialize must remain byte-for-byte identical */
+        ConfigBundleLogic.ConfigBundle parsed = ConfigBundleLogic.parseJson(actualJson, false);
+        checkExact(expectedJson, ConfigBundleLogic.serialize(parsed),
+            "full 62-scalar round-trip re-serialization matches byte-exact golden JSON");
+
+        /* Verify category predicates, default ImportOptions, and exact inspectRisks lines */
+        check(parsed.globalSettings.safeCategoryCount() == 3
+            && parsed.globalSettings.hasDisplayAndInput()
+            && parsed.globalSettings.hasNetworkAndMirrors()
+            && parsed.globalSettings.hasGpuAndSystem()
+            && parsed.globalSettings.networkAndMirrors.hasSensitiveFields()
+            && parsed.globalSettings.gpuAndSystem.hasSensitiveFields(),
+            "full 62-scalar bundle satisfies all safe & sensitive category predicates");
+
+        ConfigBundleLogic.ImportOptions defOpts = ConfigBundleLogic.ImportOptions.defaultFor(parsed);
+        check(defOpts.applyDisplayAndInput && defOpts.applyNetworkAndMirrors && defOpts.applyGpuAndSystem
+            && !defOpts.allowCustomApps && !defOpts.allowExtraEnvAndArgs
+            && !defOpts.allowNetworkAndSources && !defOpts.allowHostBindsAndIcd,
+            "ImportOptions.defaultFor enables all 3 safe categories and disables all 4 sensitive opt-ins");
+
+        ConfigBundleLogic.ImportRiskReport risks = ConfigBundleLogic.inspectRisks(parsed);
+        check(risks.networkAndSources.size() == 3
+            && "[Global] proxy: http://10.0.0.2:7890".equals(risks.networkAndSources.get(0))
+            && "[Global] Aquicast: castAllowRemoteProxy=true".equals(risks.networkAndSources.get(1))
+            && "[Global] Aquicast: castAllowLanLauncher=true".equals(risks.networkAndSources.get(2)),
+            "inspectRisks networkAndSources exact strings & order for 62-scalar backup");
+        check(risks.hostBindsAndIcd.size() == 3
+            && "[Global] bind: /storage/emulated/0:/mnt/sdcard".equals(risks.hostBindsAndIcd.get(0))
+            && "[Global] bind: /system/fonts:/usr/share/fonts/android".equals(risks.hostBindsAndIcd.get(1))
+            && "[Global] vkIcd: /opt/turnip/custom_icd.json".equals(risks.hostBindsAndIcd.get(2)),
+            "inspectRisks hostBindsAndIcd exact strings & order (binds before vkIcd)");
+    }
+
+    private static void testGoldenScalarEdgeCasesNormalizationAndWarnings() throws Exception {
+        /* 1. Empty-string omission (mirror, githubCustomMirror, userAgent, proxy, vkIcd, binds)
+              vs explicit empty-string retention (appLang, keybindings, lang) */
+        ConfigBundleLogic.ConfigBundle emptyBundle = new ConfigBundleLogic.ConfigBundle();
+        emptyBundle.kind = ConfigBundleLogic.KIND_BACKUP;
+        emptyBundle.globalSettings.displayAndInput.appLang = "";
+        emptyBundle.globalSettings.displayAndInput.keybindings = "";
+        emptyBundle.globalSettings.networkAndMirrors.mirror = "";
+        emptyBundle.globalSettings.networkAndMirrors.syncMirrors = true;
+        emptyBundle.globalSettings.networkAndMirrors.githubCustomMirror = "";
+        emptyBundle.globalSettings.networkAndMirrors.userAgent = "";
+        emptyBundle.globalSettings.networkAndMirrors.proxy = "";
+        emptyBundle.globalSettings.gpuAndSystem.lang = "";
+        emptyBundle.globalSettings.gpuAndSystem.vkIcd = "";
+        emptyBundle.globalSettings.gpuAndSystem.binds = "";
+
+        check(!emptyBundle.globalSettings.networkAndMirrors.hasSensitiveFields(),
+            "empty proxy string is not counted as sensitive");
+        check(!emptyBundle.globalSettings.gpuAndSystem.hasSensitiveFields(),
+            "empty vkIcd and binds strings are not counted as sensitive");
+
+        String expectedEmptyOmit =
+            "{\n"
+            + "  \"schemaVersion\": 1,\n"
+            + "  \"format\": \"oronix-config\",\n"
+            + "  \"kind\": \"backup\",\n"
+            + "  \"globalSettings\": {\n"
+            + "    \"displayAndInput\": {\n"
+            + "      \"appLang\": \"\",\n"
+            + "      \"keybindings\": \"\"\n"
+            + "    },\n"
+            + "    \"networkAndMirrors\": {\n"
+            + "      \"syncMirrors\": true\n"
+            + "    },\n"
+            + "    \"gpuAndSystem\": {\n"
+            + "      \"lang\": \"\"\n"
+            + "    }\n"
+            + "  },\n"
+            + "  \"instances\": []\n"
+            + "}\n";
+        checkExact(expectedEmptyOmit, ConfigBundleLogic.serialize(emptyBundle),
+            "empty-string omission vs retention matches byte-exact golden JSON");
+
+        /* Also verify invalid values that normalize to empty/null are omitted on write */
+        ConfigBundleLogic.ConfigBundle invalidOmit = new ConfigBundleLogic.ConfigBundle();
+        invalidOmit.kind = ConfigBundleLogic.KIND_BACKUP;
+        invalidOmit.globalSettings.networkAndMirrors.syncMirrors = false;
+        invalidOmit.globalSettings.networkAndMirrors.githubCustomMirror = "not-a-valid-url";
+        invalidOmit.globalSettings.networkAndMirrors.userAgent = "\r\n\t ";
+        invalidOmit.globalSettings.networkAndMirrors.proxy = "not a proxy at all";
+        invalidOmit.globalSettings.gpuAndSystem.zink = true;
+        invalidOmit.globalSettings.gpuAndSystem.vkIcd = "relative/invalid.json";
+        invalidOmit.globalSettings.gpuAndSystem.binds = "# comment only\nmissing_colon\n";
+
+        String expectedInvalidOmit =
+            "{\n"
+            + "  \"schemaVersion\": 1,\n"
+            + "  \"format\": \"oronix-config\",\n"
+            + "  \"kind\": \"backup\",\n"
+            + "  \"globalSettings\": {\n"
+            + "    \"networkAndMirrors\": {\n"
+            + "      \"syncMirrors\": false\n"
+            + "    },\n"
+            + "    \"gpuAndSystem\": {\n"
+            + "      \"zink\": true\n"
+            + "    }\n"
+            + "  },\n"
+            + "  \"instances\": []\n"
+            + "}\n";
+        checkExact(expectedInvalidOmit, ConfigBundleLogic.serialize(invalidOmit),
+            "fields normalizing to empty/null are omitted byte-exact on serialize");
+
+        /* 2. Out-of-range & invalid scalar normalization on serialize (high clamp, low clamp, NaN/Inf, invalid enums) */
+        ConfigBundleLogic.ConfigBundle highClamp = new ConfigBundleLogic.ConfigBundle();
+        highClamp.kind = ConfigBundleLogic.KIND_BACKUP;
+        highClamp.globalSettings.displayAndInput.theme = "sepia";
+        highClamp.globalSettings.displayAndInput.cutoutMaxDp = 9999;
+        highClamp.globalSettings.displayAndInput.touchMode = "stylus_magic";
+        highClamp.globalSettings.displayAndInput.trackpadSensitivity = 9.5f;
+        highClamp.globalSettings.displayAndInput.modRailY = 2.5f;
+        highClamp.globalSettings.displayAndInput.extTabletAreaScale = 5.0f;
+        highClamp.globalSettings.networkAndMirrors.githubMirrorMode = "unknown_mode";
+
+        String expectedHighClamp =
+            "{\n"
+            + "  \"schemaVersion\": 1,\n"
+            + "  \"format\": \"oronix-config\",\n"
+            + "  \"kind\": \"backup\",\n"
+            + "  \"globalSettings\": {\n"
+            + "    \"displayAndInput\": {\n"
+            + "      \"theme\": \"system\",\n"
+            + "      \"cutoutMaxDp\": 200,\n"
+            + "      \"touchMode\": \"direct\",\n"
+            + "      \"trackpadSensitivity\": 2.5,\n"
+            + "      \"modRailY\": 1.0,\n"
+            + "      \"extTabletAreaScale\": 1.0\n"
+            + "    },\n"
+            + "    \"networkAndMirrors\": {\n"
+            + "      \"githubMirrorMode\": \"auto\"\n"
+            + "    }\n"
+            + "  },\n"
+            + "  \"instances\": []\n"
+            + "}\n";
+        checkExact(expectedHighClamp, ConfigBundleLogic.serialize(highClamp),
+            "high out-of-range & invalid enum normalization matches byte-exact golden JSON");
+
+        ConfigBundleLogic.ConfigBundle lowClamp = new ConfigBundleLogic.ConfigBundle();
+        lowClamp.kind = ConfigBundleLogic.KIND_BACKUP;
+        lowClamp.globalSettings.displayAndInput.cutoutMaxDp = -50;
+        lowClamp.globalSettings.displayAndInput.trackpadSensitivity = 0.1f;
+        lowClamp.globalSettings.displayAndInput.modRailY = -0.5f;
+        lowClamp.globalSettings.displayAndInput.extTabletAreaScale = 0.01f;
+
+        String expectedLowClamp =
+            "{\n"
+            + "  \"schemaVersion\": 1,\n"
+            + "  \"format\": \"oronix-config\",\n"
+            + "  \"kind\": \"backup\",\n"
+            + "  \"globalSettings\": {\n"
+            + "    \"displayAndInput\": {\n"
+            + "      \"cutoutMaxDp\": -1,\n"
+            + "      \"trackpadSensitivity\": 0.5,\n"
+            + "      \"modRailY\": 0.0,\n"
+            + "      \"extTabletAreaScale\": 0.35\n"
+            + "    }\n"
+            + "  },\n"
+            + "  \"instances\": []\n"
+            + "}\n";
+        checkExact(expectedLowClamp, ConfigBundleLogic.serialize(lowClamp),
+            "low out-of-range normalization matches byte-exact golden JSON");
+
+        ConfigBundleLogic.ConfigBundle nonFinite = new ConfigBundleLogic.ConfigBundle();
+        nonFinite.kind = ConfigBundleLogic.KIND_BACKUP;
+        nonFinite.globalSettings.displayAndInput.trackpadSensitivity = Float.NaN;
+        nonFinite.globalSettings.displayAndInput.modRailY = Float.POSITIVE_INFINITY;
+        nonFinite.globalSettings.displayAndInput.extTabletAreaScale = Float.NEGATIVE_INFINITY;
+
+        String expectedNonFinite =
+            "{\n"
+            + "  \"schemaVersion\": 1,\n"
+            + "  \"format\": \"oronix-config\",\n"
+            + "  \"kind\": \"backup\",\n"
+            + "  \"globalSettings\": {\n"
+            + "    \"displayAndInput\": {\n"
+            + "      \"trackpadSensitivity\": 1.0,\n"
+            + "      \"modRailY\": 0.5,\n"
+            + "      \"extTabletAreaScale\": 1.0\n"
+            + "    }\n"
+            + "  },\n"
+            + "  \"instances\": []\n"
+            + "}\n";
+        checkExact(expectedNonFinite, ConfigBundleLogic.serialize(nonFinite),
+            "non-finite float fallbacks match byte-exact golden JSON");
+
+        /* Parse out-of-range JSON + wrong-typed tokens + invalid bind lines recording blockedWarnings */
+        String rawEdgeJson =
+            "{\n"
+            + "  \"schemaVersion\": 1,\n"
+            + "  \"format\": \"oronix-config\",\n"
+            + "  \"kind\": \"backup\",\n"
+            + "  \"globalSettings\": {\n"
+            + "    \"displayAndInput\": {\n"
+            + "      \"theme\": \"invalid_theme\",\n"
+            + "      \"cutoutMaxDp\": 9999,\n"
+            + "      \"hudEnabled\": \"not_bool\",\n"
+            + "      \"touchMode\": \"bad_touch\",\n"
+            + "      \"trackpadSensitivity\": 0.05,\n"
+            + "      \"modRailY\": 3.0,\n"
+            + "      \"extTabletAreaScale\": \"not_float\"\n"
+            + "    },\n"
+            + "    \"networkAndMirrors\": {\n"
+            + "      \"githubMirrorMode\": \"bogus\",\n"
+            + "      \"proxy\": \"not a proxy\"\n"
+            + "    },\n"
+            + "    \"gpuAndSystem\": {\n"
+            + "      \"vkIcd\": \"relative/bad.json\",\n"
+            + "      \"binds\": \"# comment ignored\\n/storage/emulated/0:/mnt/sdcard\\n/storage/emulated/0:/mnt/sdcard\\nno_colon_line\\n/storage/emulated/0:relative/guest\"\n"
+            + "    }\n"
+            + "  },\n"
+            + "  \"instances\": []\n"
+            + "}\n";
+        ConfigBundleLogic.ConfigBundle parsedEdge = ConfigBundleLogic.parseJson(rawEdgeJson, false);
+        check(parsedEdge.globalSettings.displayAndInput.hudEnabled == null
+            && parsedEdge.globalSettings.displayAndInput.extTabletAreaScale == null
+            && parsedEdge.globalSettings.networkAndMirrors.proxy == null
+            && parsedEdge.globalSettings.gpuAndSystem.vkIcd == null,
+            "wrong-typed tokens and invalid proxy/vkIcd leave fields null on parse");
+
+        check(parsedEdge.blockedWarnings.size() == 2
+            && "globalSettings.binds: invalid bind \"no_colon_line\"".equals(parsedEdge.blockedWarnings.get(0))
+            && "globalSettings.binds: invalid bind \"/storage/emulated/0:relative/guest\"".equals(parsedEdge.blockedWarnings.get(1)),
+            "invalid bind lines recorded verbatim in blockedWarnings: " + parsedEdge.blockedWarnings);
+
+        ConfigBundleLogic.ImportRiskReport edgeRisks = ConfigBundleLogic.inspectRisks(parsedEdge);
+        check(edgeRisks.hasBlockedWarnings() && edgeRisks.blockedWarnings.size() == 2,
+            "inspectRisks surfaces bind blockedWarnings");
+        check(edgeRisks.hostBindsAndIcd.size() == 1
+            && "[Global] bind: /storage/emulated/0:/mnt/sdcard".equals(edgeRisks.hostBindsAndIcd.get(0)),
+            "valid deduplicated bind retained in hostBindsAndIcd");
+
+        String expectedParsedEdge =
+            "{\n"
+            + "  \"schemaVersion\": 1,\n"
+            + "  \"format\": \"oronix-config\",\n"
+            + "  \"kind\": \"backup\",\n"
+            + "  \"globalSettings\": {\n"
+            + "    \"displayAndInput\": {\n"
+            + "      \"theme\": \"system\",\n"
+            + "      \"cutoutMaxDp\": 200,\n"
+            + "      \"touchMode\": \"direct\",\n"
+            + "      \"trackpadSensitivity\": 0.5,\n"
+            + "      \"modRailY\": 1.0\n"
+            + "    },\n"
+            + "    \"networkAndMirrors\": {\n"
+            + "      \"githubMirrorMode\": \"auto\"\n"
+            + "    },\n"
+            + "    \"gpuAndSystem\": {\n"
+            + "      \"binds\": \"/storage/emulated/0:/mnt/sdcard\"\n"
+            + "    }\n"
+            + "  },\n"
+            + "  \"instances\": []\n"
+            + "}\n";
+        checkExact(expectedParsedEdge, ConfigBundleLogic.serialize(parsedEdge),
+            "parsed edge-case backup re-serializes to byte-exact normalized JSON");
+    }
+
+    private static void testGoldenCastAllowEdgeCasesAndImportOptions() throws Exception {
+        /* 1. All 3 castAllow* set to false (and nothing else):
+              isEmpty()==false, hasSafeFields()==false, hasSensitiveFields()==false,
+              networkAndMirrors emitted as {} + networkSensitive emitted with all false */
+        ConfigBundleLogic.ConfigBundle allFalse = new ConfigBundleLogic.ConfigBundle();
+        allFalse.kind = ConfigBundleLogic.KIND_BACKUP;
+        allFalse.globalSettings.networkAndMirrors.castAllowRemoteProxy = false;
+        allFalse.globalSettings.networkAndMirrors.castAllowLanHttp = false;
+        allFalse.globalSettings.networkAndMirrors.castAllowLanLauncher = false;
+
+        check(!allFalse.globalSettings.networkAndMirrors.isEmpty(),
+            "all-false castAllow* keeps networkAndMirrors.isEmpty() == false");
+        check(!allFalse.globalSettings.networkAndMirrors.hasSafeFields(),
+            "all-false castAllow* has hasSafeFields() == false");
+        check(!allFalse.globalSettings.networkAndMirrors.hasSensitiveFields(),
+            "all-false castAllow* has hasSensitiveFields() == false");
+        check(!allFalse.globalSettings.isEmpty()
+            && !allFalse.globalSettings.hasNetworkAndMirrors()
+            && allFalse.globalSettings.safeCategoryCount() == 0,
+            "all-false castAllow* keeps globalSettings non-empty with 0 safe categories");
+        check(!ConfigBundleLogic.inspectRisks(allFalse).hasSensitiveItems(),
+            "all-false castAllow* triggers zero sensitive risk items");
+
+        ConfigBundleLogic.ImportOptions allFalseOpts = ConfigBundleLogic.ImportOptions.defaultFor(allFalse);
+        check(!allFalseOpts.applyDisplayAndInput && !allFalseOpts.applyNetworkAndMirrors
+            && !allFalseOpts.applyGpuAndSystem && !allFalseOpts.allowCustomApps
+            && !allFalseOpts.allowExtraEnvAndArgs && !allFalseOpts.allowNetworkAndSources
+            && !allFalseOpts.allowHostBindsAndIcd,
+            "ImportOptions.defaultFor keeps all flags false for all-false castAllow* backup");
+
+        String expectedAllFalseJson =
+            "{\n"
+            + "  \"schemaVersion\": 1,\n"
+            + "  \"format\": \"oronix-config\",\n"
+            + "  \"kind\": \"backup\",\n"
+            + "  \"globalSettings\": {\n"
+            + "    \"networkAndMirrors\": {},\n"
+            + "    \"networkSensitive\": {\n"
+            + "      \"castAllowRemoteProxy\": false,\n"
+            + "      \"castAllowLanHttp\": false,\n"
+            + "      \"castAllowLanLauncher\": false\n"
+            + "    }\n"
+            + "  },\n"
+            + "  \"instances\": []\n"
+            + "}\n";
+        String actualAllFalseJson = ConfigBundleLogic.serialize(allFalse);
+        checkExact(expectedAllFalseJson, actualAllFalseJson,
+            "all-false castAllow* serializes byte-exact with empty networkAndMirrors + networkSensitive");
+
+        ConfigBundleLogic.ConfigBundle parsedAllFalse = ConfigBundleLogic.parseJson(actualAllFalseJson, false);
+        check(Boolean.FALSE.equals(parsedAllFalse.globalSettings.networkAndMirrors.castAllowRemoteProxy)
+            && Boolean.FALSE.equals(parsedAllFalse.globalSettings.networkAndMirrors.castAllowLanHttp)
+            && Boolean.FALSE.equals(parsedAllFalse.globalSettings.networkAndMirrors.castAllowLanLauncher)
+            && !parsedAllFalse.globalSettings.networkAndMirrors.isEmpty()
+            && !parsedAllFalse.globalSettings.networkAndMirrors.hasSensitiveFields(),
+            "all-false castAllow* round-trips with non-null FALSE values");
+        checkExact(expectedAllFalseJson, ConfigBundleLogic.serialize(parsedAllFalse),
+            "all-false castAllow* re-serialization remains byte-exact");
+
+        /* 2. Partial castAllow* with one true (castAllowLanHttp=true, castAllowRemoteProxy=false, castAllowLanLauncher=null) */
+        ConfigBundleLogic.ConfigBundle oneTrue = new ConfigBundleLogic.ConfigBundle();
+        oneTrue.kind = ConfigBundleLogic.KIND_BACKUP;
+        oneTrue.globalSettings.networkAndMirrors.castAllowRemoteProxy = false;
+        oneTrue.globalSettings.networkAndMirrors.castAllowLanHttp = true;
+
+        check(oneTrue.globalSettings.networkAndMirrors.hasSensitiveFields()
+            && !oneTrue.globalSettings.networkAndMirrors.hasSafeFields()
+            && !oneTrue.globalSettings.networkAndMirrors.isEmpty(),
+            "single true castAllowLanHttp sets hasSensitiveFields()=true and hasSafeFields()=false");
+
+        ConfigBundleLogic.ImportRiskReport oneTrueRisk = ConfigBundleLogic.inspectRisks(oneTrue);
+        check(oneTrueRisk.hasSensitiveItems()
+            && oneTrueRisk.networkAndSources.size() == 1
+            && "[Global] Aquicast: castAllowLanHttp=true".equals(oneTrueRisk.networkAndSources.get(0)),
+            "single true castAllowLanHttp produces exact inspectRisks line");
+
+        ConfigBundleLogic.ImportOptions oneTrueOpts = ConfigBundleLogic.ImportOptions.defaultFor(oneTrue);
+        check(!oneTrueOpts.applyNetworkAndMirrors && !oneTrueOpts.allowNetworkAndSources,
+            "ImportOptions.defaultFor leaves both applyNetworkAndMirrors and allowNetworkAndSources false");
+
+        String expectedOneTrueJson =
+            "{\n"
+            + "  \"schemaVersion\": 1,\n"
+            + "  \"format\": \"oronix-config\",\n"
+            + "  \"kind\": \"backup\",\n"
+            + "  \"globalSettings\": {\n"
+            + "    \"networkAndMirrors\": {},\n"
+            + "    \"networkSensitive\": {\n"
+            + "      \"castAllowRemoteProxy\": false,\n"
+            + "      \"castAllowLanHttp\": true\n"
+            + "    }\n"
+            + "  },\n"
+            + "  \"instances\": []\n"
+            + "}\n";
+        checkExact(expectedOneTrueJson, ConfigBundleLogic.serialize(oneTrue),
+            "partial castAllow* (false + true + null) matches byte-exact golden JSON");
+
+        /* 3. Legacy castAllow* parsed inside networkAndMirrors canonicalizes into networkSensitive */
+        String legacyInNetJson =
+            "{\n"
+            + "  \"schemaVersion\": 1,\n"
+            + "  \"format\": \"oronix-config\",\n"
+            + "  \"kind\": \"backup\",\n"
+            + "  \"globalSettings\": {\n"
+            + "    \"networkAndMirrors\": {\n"
+            + "      \"mirror\": \"tuna\",\n"
+            + "      \"castAllowRemoteProxy\": true,\n"
+            + "      \"castAllowLanHttp\": false,\n"
+            + "      \"castAllowLanLauncher\": true\n"
+            + "    }\n"
+            + "  },\n"
+            + "  \"instances\": []\n"
+            + "}\n";
+        ConfigBundleLogic.ConfigBundle parsedLegacy = ConfigBundleLogic.parseJson(legacyInNetJson, false);
+        check(Boolean.TRUE.equals(parsedLegacy.globalSettings.networkAndMirrors.castAllowRemoteProxy)
+            && Boolean.FALSE.equals(parsedLegacy.globalSettings.networkAndMirrors.castAllowLanHttp)
+            && Boolean.TRUE.equals(parsedLegacy.globalSettings.networkAndMirrors.castAllowLanLauncher)
+            && parsedLegacy.globalSettings.networkAndMirrors.hasSafeFields()
+            && parsedLegacy.globalSettings.networkAndMirrors.hasSensitiveFields(),
+            "legacy castAllow* inside networkAndMirrors parsed accurately");
+        ConfigBundleLogic.ImportRiskReport legacyRisk = ConfigBundleLogic.inspectRisks(parsedLegacy);
+        check(legacyRisk.networkAndSources.size() == 2
+            && "[Global] Aquicast: castAllowRemoteProxy=true".equals(legacyRisk.networkAndSources.get(0))
+            && "[Global] Aquicast: castAllowLanLauncher=true".equals(legacyRisk.networkAndSources.get(1)),
+            "legacy castAllow* produces exact inspectRisks lines for true flags only");
+        ConfigBundleLogic.ImportOptions legacyOpts = ConfigBundleLogic.ImportOptions.defaultFor(parsedLegacy);
+        check(!legacyOpts.applyDisplayAndInput && legacyOpts.applyNetworkAndMirrors
+            && !legacyOpts.applyGpuAndSystem && !legacyOpts.allowNetworkAndSources,
+            "ImportOptions.defaultFor enables safe applyNetworkAndMirrors while keeping allowNetworkAndSources false");
+
+        String expectedCanonicalFromLegacy =
+            "{\n"
+            + "  \"schemaVersion\": 1,\n"
+            + "  \"format\": \"oronix-config\",\n"
+            + "  \"kind\": \"backup\",\n"
+            + "  \"globalSettings\": {\n"
+            + "    \"networkAndMirrors\": {\n"
+            + "      \"mirror\": \"tuna\"\n"
+            + "    },\n"
+            + "    \"networkSensitive\": {\n"
+            + "      \"castAllowRemoteProxy\": true,\n"
+            + "      \"castAllowLanHttp\": false,\n"
+            + "      \"castAllowLanLauncher\": true\n"
+            + "    }\n"
+            + "  },\n"
+            + "  \"instances\": []\n"
+            + "}\n";
+        checkExact(expectedCanonicalFromLegacy, ConfigBundleLogic.serialize(parsedLegacy),
+            "legacy castAllow* canonicalizes into networkSensitive byte-exact");
+
+        /* 4. When both networkAndMirrors and networkSensitive carry castAllowLanHttp, later networkSensitive wins */
+        String bothObjectsJson =
+            "{\n"
+            + "  \"schemaVersion\": 1,\n"
+            + "  \"format\": \"oronix-config\",\n"
+            + "  \"kind\": \"backup\",\n"
+            + "  \"globalSettings\": {\n"
+            + "    \"networkAndMirrors\": {\n"
+            + "      \"castAllowLanHttp\": true\n"
+            + "    },\n"
+            + "    \"networkSensitive\": {\n"
+            + "      \"castAllowLanHttp\": false\n"
+            + "    }\n"
+            + "  },\n"
+            + "  \"instances\": []\n"
+            + "}\n";
+        ConfigBundleLogic.ConfigBundle parsedBoth = ConfigBundleLogic.parseJson(bothObjectsJson, false);
+        check(Boolean.FALSE.equals(parsedBoth.globalSettings.networkAndMirrors.castAllowLanHttp)
+            && !parsedBoth.globalSettings.networkAndMirrors.hasSensitiveFields()
+            && !ConfigBundleLogic.inspectRisks(parsedBoth).hasSensitiveItems(),
+            "networkSensitive overrides earlier legacy castAllowLanHttp inside networkAndMirrors");
+
+        /* 5. ImportOptions.defaultFor on null and instance bundles always returns all-false */
+        ConfigBundleLogic.ImportOptions nullOpts = ConfigBundleLogic.ImportOptions.defaultFor(null);
+        check(!nullOpts.applyDisplayAndInput && !nullOpts.applyNetworkAndMirrors && !nullOpts.applyGpuAndSystem
+            && !nullOpts.allowCustomApps && !nullOpts.allowExtraEnvAndArgs
+            && !nullOpts.allowNetworkAndSources && !nullOpts.allowHostBindsAndIcd,
+            "ImportOptions.defaultFor(null) has all flags false");
+
+        ConfigBundleLogic.ConfigBundle instOnly = new ConfigBundleLogic.ConfigBundle();
+        instOnly.kind = ConfigBundleLogic.KIND_INSTANCE;
+        instOnly.globalSettings.displayAndInput.theme = "dark";
+        ConfigBundleLogic.ImportOptions instOpts = ConfigBundleLogic.ImportOptions.defaultFor(instOnly);
+        check(!instOpts.applyDisplayAndInput && !instOpts.applyNetworkAndMirrors && !instOpts.applyGpuAndSystem,
+            "ImportOptions.defaultFor ignores globalSettings on kind=instance bundle");
     }
 }
