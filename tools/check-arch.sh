@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Zero-dependency static architecture boundary gate for Oronix Java sources.
-# Enforces (8 gates):
+# Enforces (9 gates):
 #   1. Package-directory consistency & no wildcard internal imports
 #   2. Root Manifest/JNI anchor pinning
 #   3. core/ package boundary (no ui/store/template/gpu/portal/x11/desktop/usb/api imports)
@@ -11,6 +11,7 @@ set -euo pipefail
 #   6. Zero AndroidX & zero legacy AlertDialog/Spinner widgets
 #   7. Manifest & Accessibility hygiene (main APK zero BIND_ACCESSIBILITY_SERVICE / AccessibilityService)
 #   8. Agent docs gate (AGENTS.md / CLAUDE.md / .agents/maps/*.md budgets, prose wall, liveness & ownership)
+#   9. Architecture ratchet (core dependencies, cycles, file/constructor limits & LinuxService facades)
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
@@ -374,6 +375,15 @@ if [ "$c8_err" -ne 0 ]; then
     fi
 else
     pass "[8/8] Agent docs gate ($c8_out)"
+fi
+
+# ---------------------------------------------------------------------------
+# 9. Architecture ratchet (Python stdlib only, also runs without a JDK)
+# ---------------------------------------------------------------------------
+if python3 "$ROOT_DIR/tools/check-arch-ratchet.py" --root "$ROOT_DIR"; then
+    pass "[9/9] Architecture ratchet"
+else
+    fail "[9/9] Architecture ratchet"
 fi
 
 if [ "$FAILURES" -gt 0 ]; then
