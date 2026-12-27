@@ -14,7 +14,7 @@
 
 ## Instance ownership
 
-- `InstanceLifecycleState` publishes only `RUNNING` sessions to launches and notifications. A stop during `STARTING` cancels publication. The starter rolls back its `SessionResources` before aborting. Each instance owns one lease per shared bridge.
+- `InstanceLifecycleState` publishes only `RUNNING` sessions to launches and notifications; a stop during `STARTING` cancels publication. `SessionSubsystems` builds sessions on `SessionResourceStack` (two-phase LIFO: bridges/dirs, orphan-kill barrier, then daemons) so rollback and stop share one reverse drain. Each instance owns one lease per shared bridge (`SharedServiceLease`, via `BridgeEndpointRegistry` for USB/API).
 - `SessionManager` detaches a running session into `STOPPING` once. Service destruction queues teardown after any in-flight worker command. Only the matching session can finish teardown. If cleanup throws, wake the waiter with failure and retain the busy slot. Never infer filesystem safety from the running count.
 - Reset and delete reserve the next stopped transition through `runExclusiveInstanceMutation`. Abort on contention, interruption or a 15-second stop timeout. Hold `MUTATING` through all rootfs and store changes.
 - Route microphone, audio focus and CPU wake lock writes through `LinuxService`, including notification actions and config imports. `PrefsStore` and `PlatformPrefs` setters only persist values.
@@ -47,8 +47,7 @@
 
 ## Known Debt (Do Not Imitate)
 
-- `SessionManager` still coordinates bridge setup and filesystem policy. Trace portal, Xwayland and USB storage through partial failure and shutdown. Pair acquisition and release in `SessionResources`.
-- `UsbServer` and `ApiServer` still manage raw reference counts. Migrate them to `SharedServiceLease` with host tests for failure and cleanup. Android orchestration remains outside the host suites.
+- While `InstanceLifecycleState`, `SessionResourceStack`, `SharedServiceLease`, and `BridgeEndpointRegistry` are host-tested on pure JVM, end-to-end Android service orchestration and runtime filesystem projections remain outside the host suites. Keep extracting pure-JVM state transitions when adding new lifecycle logic.
 
 ## Verification
 

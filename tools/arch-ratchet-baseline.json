@@ -1,6 +1,6 @@
 {
-  "bidirectional_class_pairs": 86,
-  "bidirectional_package_pairs": 33,
+  "bidirectional_class_pairs": 85,
+  "bidirectional_package_pairs": 32,
   "core_dependencies": [],
   "ctor_param_caps": {
     "WaylandServer.java:WaylandServer.WindowSnapshot": 20,
@@ -68,7 +68,7 @@
     "ui/UiKit.java": 1653
   },
   "linux_service_static_facades": 0,
-  "max_class_scc_size": 121,
+  "max_class_scc_size": 120,
   "max_new_ctor_params": 8,
   "max_new_file_sloc": 1200,
   "max_new_method_params": 10,
@@ -137,7 +137,6 @@
     "(root) -> x11",
     "api -> (root)",
     "api -> core",
-    "api -> platform",
     "core -> (root)",
     "desktop -> (root)",
     "desktop -> core",

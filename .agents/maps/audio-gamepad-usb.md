@@ -7,7 +7,7 @@
 
 Pinned `PulseServer` and `GamepadServer` lazy-load 16 KB aligned `libpabridge.so` and `libgpbridge.so` from `app/jni/audio/` and `app/jni/gamepad/`. `usb/` owns companion IPC, device projection, tools and storage. Keep it independent of `store/`. Follow policy changes through `LinuxService`, instance registration, Janux and guest clients.
 
-Wayland, Pulse and Gamepad use `SharedServiceLease` with one holder per instance ID. Native restart preserves every holder even on failure. Only the last release stops a running bridge. Read running state without taking the lifecycle lock in input and JNI callbacks.
+All five shared bridges use `SharedServiceLease` with one holder per instance ID: Wayland, Pulse and Gamepad directly, and `UsbServer`/`ApiServer` via `BridgeEndpointRegistry` (single-entry registration, lock-free teardown and per-generation companion activation). Native restart preserves holders even on failure; only the last release stops a bridge. Read running state without the lifecycle lock in input and JNI callbacks.
 
 ## PulseAudio and microphone privacy
 
@@ -25,7 +25,7 @@ Wayland, Pulse and Gamepad use `SharedServiceLease` with one holder per instance
 
 - Main APK declares no USB permissions. Query only `today.honkai.oronix.usbbridge` for USB. The same-cert, zero-network companion owns the Binder v1 policy ceiling (`off`, `ask`, `allow_attach`).
 - Require both global and instance switches. New instances default off. Migrate existing instances once if the legacy global setting was on. Allocate no broker threads, sockets or Binder connections until enabled and registered. Inactive storage needs no threads or receivers.
-- Route global toggles and `ACTION_DISABLE_USB` through one transition. For each OFF, pause serial daemons and wipe their directories exactly once, disconnect all device and storage sessions, and recheck global state at both session and broker registration commit to defeat in-flight startup.
+- Route global toggles and `ACTION_DISABLE_USB` through one transition. For each OFF, pause serial daemons and wipe their directories exactly once, disconnect all device and storage sessions, and recheck global state at session, broker and storage registration commit to defeat in-flight startup.
 - `janux/include/jx_vusb_proto.h` defines USB1 at `/run/user/0/usb.sock` (per-instance seqpacket with SCM_RIGHTS). Preserve OPEN, LIST, REQ_PERM, STATUS and SUBSCRIBE_UEVENT. Deliver NETLINK_KOBJECT_UEVENT without blocking to at most 16 subscribers per instance.
 - Project symlink-safe `/dev/bus/usb` and `/sys/bus/usb/devices`. Prune only `c189:*` in `/run/udev/data` and `189:*` in `/sys/dev/char` to preserve gamepads.
 - Hot-plug validated `/storage/<UUID>` via `/mnt/.android-storage` and atomic symlinks in `<no_backup>/usb-storage/<runtimeId>:/mnt/usb`. Never hold the storage leaf lock across StorageManager, receiver registration, filesystem I/O or callbacks.
@@ -40,7 +40,7 @@ Wayland, Pulse and Gamepad use `SharedServiceLease` with one holder per instance
 
 ## Known Debt (Do Not Imitate)
 
-USB and API duplicate companion verification, extraction and lifecycle code. Extract shared mechanics before adding another bridge. Keep permission ceilings separate. The `usb-sdl-hid` runtime marker currently tells PTY to export `SDL_HINT_HIDAPI_LIBUSB=1` on opt-in. Trace both ends before consolidating launch policy.
+Companion Binder clients (`UsbBridgeClient`, `ApiBridgeClient`, `KeyBridgeClient`) still duplicate connection, rebind and idle-unbind mechanics; verification, tool extraction and endpoint leasing now live in `core/`. Extract shared Binder client mechanics before adding another companion while keeping permission ceilings separate. The `usb-sdl-hid` marker still tells PTY to export `SDL_HINT_HIDAPI_LIBUSB=1`; trace both ends before consolidating launch policy.
 
 ## Verification
 

@@ -48,11 +48,10 @@ Before coding on any **Known Debt**, cross-domain lifecycle, or repeat bug, chec
 
 | Current debt | Direction when touched |
 | :--- | :--- |
-| `SessionManager` static bridge orchestration & `UsbServer`/`ApiServer` raw `refCount` | Keep pairing acquisition/release in `SessionResources` and migrate remaining bridges to `SharedServiceLease`. |
 | Process-wide static locks in runtime, GPU and Nix code | Narrow synchronization around the protected state and preserve the lock order below. |
 | `OronixActivity` `removeAllViews()` rebuilds and switch redraw deferral | Update persistent rows in place while preserving focus and scroll. |
 | Scattered `/run/` marker files | Trace readers and writers together before consolidating guest launch policy. |
-| Duplicated `usb/` and `api/` bridge/extractor code & untested Android orchestration | Share mechanics and extract host-testable transitions while preserving each companion's permission checks. |
+| Duplicated `*BridgeClient` Binder transport code & Android runtime orchestration | Share companion Binder connection mechanics while preserving each companion's permission checks, and keep extracting host-testable transitions. |
 
 ## 3. True Hard Invariants (Non-Negotiable)
 

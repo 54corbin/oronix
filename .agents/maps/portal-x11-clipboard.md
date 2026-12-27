@@ -19,9 +19,9 @@
 
 ## Oronix API
 
-- Per-instance `/run/user/0/api.sock` uses `SOCK_SEQPACKET` and `SCM_RIGHTS`. Require global enablement and verify exclusive UID and sole signer SHA-256 of zero-network `today.honkai.oronix.api` before binding. Disabled means zero threads or Binder wakeups. Close ParcelFileDescriptors on every broker and async client path.
-- Respect all five companion policy ceilings from `DOMAIN_DEVICE` through `DOMAIN_NEARBY`. Present `EVENT_ACTION_REQUIRED` only while foreground and unlocked.
-- Verify embedded `oronix-api-tools` offline (≤4 MiB static arm64 ELF64, no PT_INTERP or DT_NEEDED). Bind `/run/oronix/api-tools:ro` with `oronix-api` and only enable the 24 `termux-*` symlinks when compatibility is on.
+- Per-instance `/run/user/0/api.sock` uses `SOCK_SEQPACKET` and `SCM_RIGHTS` under `BridgeEndpointRegistry` (`SharedServiceLease`). Require global enablement and verify exclusive UID and sole signer SHA-256 of zero-network `today.honkai.oronix.api` before binding. Disabled means zero threads or Binder wakeups. Close ParcelFileDescriptors on every broker and async client path.
+- Keep `api/` free of `platform/` imports. Inject host foreground and privacy-lock checks per endpoint/call via `ApiHostPolicy` (fail-closed when absent). Respect all five companion policy ceilings from `DOMAIN_DEVICE` through `DOMAIN_NEARBY`. Present `EVENT_ACTION_REQUIRED` only for a matching pending call while foreground and unlocked.
+- Verify embedded `oronix-api-tools` offline through `core/` `CompanionToolsExtractor` (≤4 MiB static arm64 ELF64, no PT_INTERP or DT_NEEDED, exact `0555` binary and symlink inventory). Bind `/run/oronix/api-tools:ro` with `oronix-api` and only enable the 24 `termux-*` symlinks when compatibility is on.
 
 ## X11, drops and clipboard
 
@@ -36,7 +36,7 @@
 
 - Janux can silently restore Zink. Until launch policy is unified, Xwayland needs `ORONIX_DISABLE_ZINK_SHIM=1` and must unset `LD_PRELOAD`, `MESA_LOADER_DRIVER_OVERRIDE`, `GALLIUM_DRIVER` and `DISPLAY`. Avoid more counteracting flags.
 - Trace marker readers before replacing `<rtDir>/xwayland-display` or `/run/user/0/portal-use-android-filechooser`. Only the chooser opt-in marker with no external projection permits `GTK_USE_PORTAL=1` and `GDK_DEBUG=portals`.
-- Keep XDND serialized under `X11_DND_LOCK` while it exists. Consolidate duplicated API and USB bridge/extraction mechanics without sharing permission decisions.
+- Keep XDND serialized under `X11_DND_LOCK` while it exists. Consolidate duplicated companion Binder client mechanics (`ApiBridgeClient`/`UsbBridgeClient`/`KeyBridgeClient`) without sharing permission decisions.
 
 ## Verification
 
