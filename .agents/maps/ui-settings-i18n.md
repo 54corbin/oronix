@@ -19,10 +19,12 @@
 ### Global Settings (7 Sections) & Live Search
 - `MainActivity` organizes Global Settings into 7 concise LSPosed-style sections: **1. Appearance**, **2. Window & Display**, **3. Input & Keyboard**, **4. Components, Drivers & Extensions**, **5. Network, Mirrors & Sources**, **6. Instance Defaults & Data**, and **7. Service, Permissions & About**.
 - A persistent top live search bar queries `SettingsSearchLogic.buildDefaultCatalog()` (primary targets incl. `TARGET_PRIVACY` plus deep sub-settings with bilingual EN/`zh-CN` new and legacy aliases) and routes taps via `MainActivity.openSettingsSearchTarget()`.
+- `MainActivity` coalesces listener redraws per frame while preserving scroll offset (skipping background rebuilds during active Settings search), and dynamically registers `OnBackInvokedCallback` only on the Settings tab (clear search → return Home → unregister for native predictive back-to-home).
 - `SettingsSectionActivity` renders each `SECTION_*` subpage through `SettingsAppSection`, `SettingsDisplaySection`, `SettingsInputSection`, `SettingsNetworkSection`, `SettingsSystemSection`, `SettingsPrivacySection`, and `SettingsUsbSection` using `FormBuilder` and `UiKit`.
 
 ### Instance Screens, Flow Chips & Actionable Badges
-- Home cards and `InstanceDetailActivity`'s hero use `UiKit.flowRow()` (`UiKit.FlowLayout`) + `ChipLinearLayout` so multi-chip status bars wrap cleanly without ellipsizing pills.
+- Home cards and `InstanceDetailActivity`'s hero use `UiKit.flowRow()` (`UiKit.FlowLayout`) + `ChipLinearLayout` so multi-chip status bars wrap cleanly without ellipsizing pills; `InstanceDetailActivity` debounces app search (100ms, immediate on clear) and coalesces `refreshHero()`.
+- `UiKit` exposes lightweight platform micro-transitions (`beginSmoothTransition`, `fadeIn`, `rotateTo`) respecting `ValueAnimator.areAnimatorsEnabled()` for tab swaps and persistent visibility toggles (e.g. `CreateInstanceActivity` advanced options).
 - Clickable GPU and status chips (`UiKit.clickableGpuChip` / `UiKit.clickableMetaChip`) route directly to fix/management screens via pure-JVM `TurnipLogic.gpuBadgeClickTarget()` and `isGpuStateActionNeeded()`.
 - `InstanceSettingsActivity` provides a unified 5-section instant-save page: **Tools**, **General & Environment**, **Graphics/Display/Compat**, **Maintenance & Backup** (including **Update Base & Default Config** via `InstanceProvisioner.updateManagedBase()`), and **Danger Zone**.
 - `ConfigEditorActivity` places `${XDG_CONFIG_HOME:-$HOME/.config}/oronix/profile.sh` first for zero-rebuild per-instance shell customization.
@@ -57,6 +59,7 @@
   - Sync GPU/security → `docs/gpu-acceleration.md`, `docs/zh-CN/gpu-acceleration.md`, `docs/security-and-limitations.md`, `docs/zh-CN/security-and-limitations.md`.
   - Leave historical archives untouched (`CHANGELOG.md` past `## v*` entries, `docs/comparisons/`) and grep `AGENTS.md`, `README.md`, `README_zh.md`, and `docs/` for stale EN/`zh-CN` setting names before committing.
 - **Never run blocking I/O on the UI thread**: `/proc` scans, logcat reads, `ApplicationExitInfo`, EGL/Vulkan probes, and Nix calls must always run inside `AsyncActionRunner`.
+- **Never apply `UiKit.beginSmoothTransition()` to `removeAllViews()` rebuilds**: `AutoTransition` tracks View identity/ID, so calling it before `renderPage()` (e.g. `TurnipActivity`) flashes the whole page and fights scroll restoration; use it only for persistent views toggled via `VISIBLE`/`GONE`.
 - **`S.class` is intentionally stripped before R8/D8**: all `S.*` fields are compile-time `static final int` constants inlined by `javac`, so `Makefile` removes `S.class` to save DEX space.
 
 ## 5. Verification

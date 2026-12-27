@@ -289,9 +289,11 @@ public final class CreateInstanceActivity extends OronixActivity {
     }
 
     private void setAdvancedExpanded(boolean expanded) {
+        if (advancedExpanded == expanded) return;
         advancedExpanded = expanded;
+        if (page != null) UiKit.beginSmoothTransition(page.col);
         if (advancedBody != null) advancedBody.setVisibility(expanded ? View.VISIBLE : View.GONE);
-        if (advancedChevron != null) advancedChevron.setRotation(expanded ? 90f : 0f);
+        if (advancedChevron != null) UiKit.rotateTo(advancedChevron, expanded ? 90f : 0f, true);
     }
 
     private String formatAdvancedSummary() {

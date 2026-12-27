@@ -1,5 +1,6 @@
 package today.honkai.oronix.ui;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
@@ -20,6 +21,8 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.transition.AutoTransition;
+import android.transition.TransitionManager;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -29,6 +32,7 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.animation.PathInterpolator;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -1779,5 +1783,43 @@ public final class UiKit {
         }
         sd.show();
         return new ProgressDialog(sd, msg, pb);
+    }
+
+    private static final PathInterpolator EASE_STANDARD = new PathInterpolator(0.2f, 0f, 0f, 1f);
+
+    /**
+     * Begins a short layout/visibility transition on {@code sceneRoot} for persistent views
+     * toggled via visibility changes. Respects system animator scale and skips pre-layout calls.
+     */
+    public static void beginSmoothTransition(ViewGroup sceneRoot) {
+        if (sceneRoot == null || !sceneRoot.isLaidOut() || !ValueAnimator.areAnimatorsEnabled()) return;
+        TransitionManager.endTransitions(sceneRoot);
+        AutoTransition transition = new AutoTransition();
+        transition.setDuration(160L);
+        transition.setInterpolator(EASE_STANDARD);
+        TransitionManager.beginDelayedTransition(sceneRoot, transition);
+    }
+
+    /** Lightweight alpha fade-in for tab/content swaps; never leaves the view hidden. */
+    public static void fadeIn(View view) {
+        if (view == null) return;
+        view.animate().cancel();
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            view.setAlpha(1f);
+            return;
+        }
+        view.setAlpha(0f);
+        view.animate().alpha(1f).setDuration(120L).setInterpolator(EASE_STANDARD).start();
+    }
+
+    /** Smoothly rotates a view (e.g. disclosure chevron), falling back to instant setRotation. */
+    public static void rotateTo(View view, float degrees, boolean animate) {
+        if (view == null) return;
+        view.animate().cancel();
+        if (!animate || !view.isLaidOut() || !ValueAnimator.areAnimatorsEnabled()) {
+            view.setRotation(degrees);
+            return;
+        }
+        view.animate().rotation(degrees).setDuration(160L).setInterpolator(EASE_STANDARD).start();
     }
 }

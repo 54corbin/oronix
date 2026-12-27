@@ -9,6 +9,8 @@ import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -17,6 +19,8 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -93,30 +97,36 @@ public final class MainActivity extends OronixActivity {
     private final ImageView[] navIcons = new ImageView[2];
     private final TextView[] navLabels = new TextView[2];
     private View settingsNavBadge;
-    private final Runnable stateListener = this::renderCurrentTab;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private boolean renderPending;
+    private final Runnable pendingRenderTask = this::runPendingRender;
+    private int pendingScrollY = -1;
+    private Object backCb;
+
+    private final Runnable stateListener = this::scheduleRenderCurrentTab;
     private final Consumer<ReliabilityMonitor.Incident> incidentListener = inc -> {
-        if (isAlive() && activeTab == 0) renderCurrentTab();
+        if (isAlive() && activeTab == 0) scheduleRenderCurrentTab();
     };
     private final WaylandServer.WindowListener winListener = new WaylandServer.WindowListener() {
         @Override public void onWindowOpened(int winId, String title, String appId, String instanceId) {}
         @Override public void onWindowClosed(int winId) {}
         @Override public void onWindowChanged(int winId) {
-            if (isAlive()) renderCurrentTab();
+            if (isAlive()) scheduleRenderCurrentTab();
         }
     };
     private final ExternalDisplayController.ExternalDisplayListener extDisplayListener = () -> {
-        if (isAlive()) renderCurrentTab();
+        if (isAlive()) scheduleRenderCurrentTab();
     };
     private boolean resumed = false;
     private final Runnable gamepadListener = () -> {
         if (resumed && isAlive() && activeTab == 1) {
-            renderCurrentTab();
+            scheduleRenderCurrentTab();
         }
     };
     private final Runnable updateHubListener = () -> {
         if (resumed && isAlive()) {
             refreshSettingsTabBadge();
-            renderCurrentTab();
+            scheduleRenderCurrentTab();
         }
     };
 
@@ -136,7 +146,7 @@ public final class MainActivity extends OronixActivity {
             getWindow().getDecorView().post(() -> {
                 if (isAlive() && activeTab == 1) {
                     refreshSettingsColumnPadding();
-                    renderCurrentTab();
+                    renderCurrentTab(true);
                 }
             });
         }
@@ -204,7 +214,7 @@ public final class MainActivity extends OronixActivity {
             item.setFocusable(true);
             item.setBackground(UiKit.rippleRound(this, Color.TRANSPARENT, p.surfacePressed, 12f));
             item.setPadding(0, dp(7), 0, dp(6));
-            item.setOnClickListener(v -> selectTab(idx));
+            item.setOnClickListener(v -> selectTab(idx, true));
 
             FrameLayout iconHost = new FrameLayout(this);
             ImageView iv = new ImageView(this);
@@ -242,7 +252,7 @@ public final class MainActivity extends OronixActivity {
 
         applyMainWindowInsets(root, topBar, navWrap);
 
-        selectTab(activeTab);
+        selectTab(activeTab, false);
         refreshSettingsTabBadge();
         syncRecommendedTurnip(true);
         ReliabilityMonitor.inspectPreviousAppExit(this);
@@ -307,7 +317,7 @@ public final class MainActivity extends OronixActivity {
                     || !match.channelId.equals(deviceMatch.channelId)
                     || !match.quirkIds.equals(deviceMatch.quirkIds))) {
                 deviceMatch = match;
-                if (activeTab == 0) renderCurrentTab();
+                if (activeTab == 0) scheduleRenderCurrentTab();
             }
         }, null);
     }
@@ -349,8 +359,8 @@ public final class MainActivity extends OronixActivity {
         }
         syncRecommendedTurnip(false);
         LinuxService.syncMicPolicy(this);
-        renderCurrentTab();
-        NixGcHelper.maybePromptPendingGc(this, p, this::renderCurrentTab);
+        renderCurrentTab(true);
+        NixGcHelper.maybePromptPendingGc(this, p, this::scheduleRenderCurrentTab);
     }
 
     @Override
@@ -360,18 +370,72 @@ public final class MainActivity extends OronixActivity {
 
     @Override
     protected void onDestroy() {
+        unregisterBackCallback();
         unregisterListeners();
         super.onDestroy();
     }
 
     private void unregisterListeners() {
         resumed = false;
+        renderPending = false;
+        mainHandler.removeCallbacks(pendingRenderTask);
         LinuxService.removeStateListener(stateListener);
         WaylandServer.removeWindowListener(winListener);
         ReliabilityMonitor.removeIncidentListener(incidentListener);
         ExternalDisplayController.getInstance().removeListener(extDisplayListener);
         GamepadServer.removeDeviceListener(gamepadListener);
         UpdateHubStore.removeListener(updateHubListener);
+    }
+
+    private boolean shouldInterceptBack() {
+        return activeTab == 1;
+    }
+
+    private void handleBack() {
+        if (activeTab != 1) return;
+        if (!settingsSearchQuery.isEmpty()) {
+            hideKeyboard();
+            if (settingsSearchEt != null) {
+                settingsSearchEt.setText("");
+            } else {
+                settingsSearchQuery = "";
+                renderSettingsList();
+            }
+            return;
+        }
+        selectTab(0, true);
+    }
+
+    private void syncBackCallback() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        if (shouldInterceptBack()) {
+            if (backCb == null && !isDestroyed()) {
+                OnBackInvokedCallback cb = this::handleBack;
+                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb);
+                backCb = cb;
+            }
+        } else {
+            unregisterBackCallback();
+        }
+    }
+
+    private void unregisterBackCallback() {
+        if (Build.VERSION.SDK_INT < 33 || backCb == null) return;
+        try {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((OnBackInvokedCallback) backCb);
+        } catch (Throwable ignored) {}
+        backCb = null;
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    public void onBackPressed() {
+        if (shouldInterceptBack()) {
+            handleBack();
+            return;
+        }
+        super.onBackPressed();
     }
 
     private void refreshSettingsTabBadge() {
@@ -381,13 +445,15 @@ public final class MainActivity extends OronixActivity {
         settingsNavBadge.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
-    private void selectTab(int idx) {
+    private void selectTab(int idx, boolean animate) {
+        boolean tabChanged = idx != activeTab;
         if (activeTab == 1 && idx != 1) {
             hideKeyboard();
             settingsSearchQuery = "";
             detachSettingsTabViews();
         }
         activeTab = idx;
+        syncBackCallback();
         int[] offIcons = { R.drawable.ic_home, R.drawable.ic_settings };
         int[] onIcons = { R.drawable.ic_home_filled, R.drawable.ic_settings_filled };
         for (int i = 0; i < 2; i++) {
@@ -405,22 +471,68 @@ public final class MainActivity extends OronixActivity {
             topAddBtn.setVisibility(View.GONE);
         }
         scrollView.scrollTo(0, 0);
-        renderCurrentTab();
+        renderCurrentTab(false);
+        if (animate && tabChanged) {
+            UiKit.fadeIn(scrollHost);
+        } else if (scrollHost != null) {
+            scrollHost.animate().cancel();
+            scrollHost.setAlpha(1f);
+        }
     }
 
-    private void renderCurrentTab() {
+    private void scheduleRenderCurrentTab() {
+        if (!isAlive() || scrollHost == null || renderPending) return;
+        renderPending = true;
+        mainHandler.post(pendingRenderTask);
+    }
+
+    private void runPendingRender() {
+        renderPending = false;
+        if (!isAlive() || scrollHost == null) return;
+        /* Avoid rebuilding static Settings search results on unrelated background service/window events. */
+        if (activeTab == 1 && !SettingsSearchLogic.normalizeQuery(settingsSearchQuery).isEmpty()) {
+            return;
+        }
+        renderCurrentTab(true);
+    }
+
+    private void renderCurrentTab(boolean preserveScroll) {
+        if (!isAlive() || scrollHost == null || scrollView == null) return;
+        renderPending = false;
+        mainHandler.removeCallbacks(pendingRenderTask);
+        final int savedScrollY;
+        if (preserveScroll) {
+            savedScrollY = pendingScrollY >= 0 ? pendingScrollY : scrollView.getScrollY();
+            pendingScrollY = savedScrollY;
+        } else {
+            savedScrollY = 0;
+            pendingScrollY = -1;
+        }
+
         if (activeTab == 0) {
             detachSettingsTabViews();
             scrollHost.removeAllViews();
             scrollHost.addView(buildHomeTab());
-            return;
+        } else {
+            if (settingsTabRoot == null || settingsTabRoot.getParent() != scrollHost) {
+                scrollHost.removeAllViews();
+                buildSettingsTabRoot();
+                scrollHost.addView(settingsTabRoot);
+            }
+            renderSettingsList();
         }
-        if (settingsTabRoot == null || settingsTabRoot.getParent() != scrollHost) {
-            scrollHost.removeAllViews();
-            buildSettingsTabRoot();
-            scrollHost.addView(settingsTabRoot);
+
+        if (preserveScroll && savedScrollY > 0) {
+            scrollView.post(() -> {
+                int targetY = pendingScrollY;
+                pendingScrollY = -1;
+                if (targetY > 0 && isAlive() && scrollView != null) {
+                    scrollView.scrollTo(0, targetY);
+                }
+            });
+        } else {
+            pendingScrollY = -1;
         }
-        renderSettingsList();
     }
 
     private void detachSettingsTabViews() {
@@ -481,20 +593,21 @@ public final class MainActivity extends OronixActivity {
         banner.addView(bannerInner, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
         banner.setClickable(true);
-        banner.setOnClickListener(v -> selectTab(1));
+        banner.setOnClickListener(v -> selectTab(1, true));
         col.addView(banner, UiKit.lpMatchWrap(this, 4, 0));
 
         GuideBanners.maybeAddUnsupportedAbiBanner(this, p, col);
         GuideBanners.maybeAddExternalDisplayBanner(this, p, col);
         maybeAddHomeUpdateBanner(col);
         GuideBanners.maybeAddWsiMissingBanner(this, p, col, UpdateHubStore.getCachedSnapshot());
-        ReliabilityUi.maybeAddIncidentCard(this, p, col, this::renderCurrentTab);
+        Runnable rerenderPreservingScroll = () -> renderCurrentTab(true);
+        ReliabilityUi.maybeAddIncidentCard(this, p, col, rerenderPreservingScroll);
         boolean hasStorageGuide = GuideBanners.maybeAddStorageGuide(
-            this, p, col, null, this::openStoragePermissionSettings, this::renderCurrentTab);
+            this, p, col, null, this::openStoragePermissionSettings, rerenderPreservingScroll);
         boolean hasTurnipGuide = GuideBanners.maybeAddTurnipGuide(
-            this, p, col, deviceMatch, instances, this::renderCurrentTab);
+            this, p, col, deviceMatch, instances, rerenderPreservingScroll);
         ReliabilityUi.maybeAddBatteryGuide(this, p, col, instances.size(), running,
-            hasStorageGuide, hasTurnipGuide, this::openBatterySettings, this::renderCurrentTab);
+            hasStorageGuide, hasTurnipGuide, this::openBatterySettings, rerenderPreservingScroll);
         if (instances.isEmpty()) {
             addFirstRunEmptyState(col);
             return col;
@@ -805,6 +918,7 @@ public final class MainActivity extends OronixActivity {
             if (settingsSearchClearBtn != null) {
                 settingsSearchClearBtn.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE);
             }
+            pendingScrollY = -1;
             if (scrollView != null && scrollView.getScrollY() != 0) {
                 scrollView.scrollTo(0, 0);
             }
@@ -892,7 +1006,7 @@ public final class MainActivity extends OronixActivity {
             I18n.t(S.main_restart_wl_msg),
             I18n.t(S.main_restart_btn), true, () -> {
                 WaylandServer.restart(this);
-                renderCurrentTab();
+                renderCurrentTab(true);
             });
     }
 
@@ -1224,7 +1338,7 @@ public final class MainActivity extends OronixActivity {
                     Toast.makeText(this, I18n.t(S.main_storage_denied_legacy), Toast.LENGTH_LONG).show();
                 }
             }
-            renderCurrentTab();
+            renderCurrentTab(true);
         }
     }
 }

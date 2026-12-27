@@ -22,6 +22,9 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 - 全面精简设置页布局与全站中英文 i18n 文案，提升移动端可读性
   - 收短主设置页全部行标题至单行（避免窄屏折行），主设置页常驻副标题由 17 项减至 4 项，并移除「代理与加速」「镜像源」「软件源」及各设置子页的冗长底部注脚与自明选项副标题
   - 全站 10 组双语 i18n 文案瘦身约一半（清理 183 个无效 key，中文总字数 -49.0%、英文总字符数 -52.1%，80 字以上中文长段落清零），同时完整保留占位符、关键安全提示与设置搜索排序
+- 优化主界面与实例详情页的刷新流畅度、交互微动效与预测性返回体验
+  - 为 `MainActivity` 监听器引入合帧重绘与滚动位置保留（并在设置搜索结果态屏蔽无关后台事件重绘），为 `InstanceDetailActivity` 补齐 100ms 应用搜索防抖与顶部卡片合帧刷新
+  - 在 `MainActivity` 仅于「设置」标签页动态注册原生预测性返回回调（有搜索词先清搜索、再回首页，回到首页即注销以保留 Android 14+ 原生缩回桌面动效），并基于平台 `TransitionManager` / `ViewPropertyAnimator` 在 `UiKit` 补齐轻量切页淡入与新建实例高级选项平滑展开动效
 
 #### Bug 修复
 - 改善 IPv6 出口异常网络下 Stage-0 `apk` 引导超时卡死的问题
@@ -47,6 +50,9 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 - Streamline Settings screens and condense all bilingual i18n copy across the app
   - Shortens main Settings row titles to prevent two-line wrapping, cuts persistent main-list subtitles from 17 to 4, and removes verbose textbook footers and self-explanatory option subtitles across Network/Proxy, Mirrors, Sources, and settings subpages
   - Cuts total i18n copy roughly in half across all 10 domain files (-183 unused keys, -49.0% zh-CN chars, -52.1% en chars, zero >80-char Chinese walls) while preserving format specifiers, safety notices, and search ranking
+- Improve Home/Instance UI responsiveness, micro-transitions, and predictive back navigation
+  - Coalesces `MainActivity` listener redraws per frame while preserving scroll offsets (skipping redundant rebuilds while viewing Settings search results), and adds 100ms app-search debouncing plus coalesced hero refreshes in `InstanceDetailActivity`
+  - Dynamically registers native `OnBackInvokedCallback` in `MainActivity` only while on the Settings tab (clearing search first, then returning Home and unregistering to preserve Android 14+ predictive back-to-home animation), and adds lightweight platform `UiKit` micro-transitions for tab cross-fades and smooth advanced-options expansion in `CreateInstanceActivity`
 
 #### Fixed
 - Improve Stage-0 `apk` bootstrap resilience on networks with blackholed IPv6 egress

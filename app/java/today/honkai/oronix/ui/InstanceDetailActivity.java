@@ -7,6 +7,8 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
@@ -59,6 +61,7 @@ public final class InstanceDetailActivity extends OronixActivity {
     private static final int REQ_IMPORT_TURNIP = 304;
     private static final int REQ_STORAGE = 305;
     private static final int REQ_INSTANCE_SETTINGS = 306;
+    private static final long SEARCH_DEBOUNCE_MS = 100L;
 
     private String instanceId;
     private int lastCols = 1;
@@ -111,12 +114,16 @@ public final class InstanceDetailActivity extends OronixActivity {
     private final Map<String, Bitmap> iconMap = new HashMap<>();
     private GpuDetailState gpuDetailState = GpuDetailState.EMPTY;
     private int gpuMismatchGen;
-    private final Runnable stateListener = this::refreshHero;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private boolean heroRefreshPending;
+    private final Runnable pendingHeroRefresh = this::runPendingHeroRefresh;
+    private final Runnable pendingSearchRender = this::renderApps;
+    private final Runnable stateListener = this::scheduleRefreshHero;
     private final WaylandServer.WindowListener winListener = new WaylandServer.WindowListener() {
         @Override public void onWindowOpened(int winId, String title, String appId, String instanceId) {}
         @Override public void onWindowClosed(int winId) {}
         @Override public void onWindowChanged(int winId) {
-            if (isAlive()) refreshHero();
+            if (isAlive()) scheduleRefreshHero();
         }
     };
 
@@ -208,9 +215,17 @@ public final class InstanceDetailActivity extends OronixActivity {
         searchEt.setTypeface(UiKit.SANS);
         searchEt.setPadding(dp(10), dp(6), dp(6), dp(6));
         UiKit.watchText(searchEt, s -> {
-            searchQuery = s.trim().toLowerCase(I18n.currentLocale());
+            String next = s.trim().toLowerCase(I18n.currentLocale());
+            boolean changed = !next.equals(searchQuery);
+            searchQuery = next;
             clearSearchBtn.setVisibility(searchQuery.isEmpty() ? View.GONE : View.VISIBLE);
-            renderApps();
+            if (!changed) return;
+            mainHandler.removeCallbacks(pendingSearchRender);
+            if (searchQuery.isEmpty()) {
+                renderApps();
+            } else {
+                mainHandler.postDelayed(pendingSearchRender, SEARCH_DEBOUNCE_MS);
+            }
         });
         searchBar.addView(searchEt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -257,15 +272,31 @@ public final class InstanceDetailActivity extends OronixActivity {
 
     @Override
     protected void onOronixPause() {
+        heroRefreshPending = false;
+        mainHandler.removeCallbacks(pendingHeroRefresh);
         LinuxService.removeStateListener(stateListener);
         WaylandServer.removeWindowListener(winListener);
     }
 
     @Override
     protected void onDestroy() {
+        heroRefreshPending = false;
+        mainHandler.removeCallbacks(pendingHeroRefresh);
+        mainHandler.removeCallbacks(pendingSearchRender);
         LinuxService.removeStateListener(stateListener);
         WaylandServer.removeWindowListener(winListener);
         super.onDestroy();
+    }
+
+    private void scheduleRefreshHero() {
+        if (!isAlive() || heroHost == null || heroRefreshPending) return;
+        heroRefreshPending = true;
+        mainHandler.post(pendingHeroRefresh);
+    }
+
+    private void runPendingHeroRefresh() {
+        heroRefreshPending = false;
+        if (isAlive()) refreshHero();
     }
 
     private static String formatSubtitle(Instance inst) {
@@ -281,6 +312,9 @@ public final class InstanceDetailActivity extends OronixActivity {
     }
 
     private void refreshHero() {
+        heroRefreshPending = false;
+        mainHandler.removeCallbacks(pendingHeroRefresh);
+        if (!isAlive() || heroHost == null) return;
         Instance inst = InstanceStore.find(this, instanceId);
         if (inst == null) { finish(); return; }
         page.setTitle(inst.name);
@@ -471,6 +505,8 @@ public final class InstanceDetailActivity extends OronixActivity {
     }
 
     private void renderApps() {
+        mainHandler.removeCallbacks(pendingSearchRender);
+        if (!isAlive() || appsContainer == null) return;
         Instance inst = InstanceStore.find(this, instanceId);
         if (inst == null) return;
         List<AppCatalog.LinuxApp> filtered = new ArrayList<>();
