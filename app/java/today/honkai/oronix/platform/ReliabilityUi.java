@@ -44,7 +44,11 @@ public final class ReliabilityUi {
         if (hint != null) {
             switch (hint) {
                 case OOM: return explain ? S.rel_diag_explain_app_oom : S.rel_verdict_app_oom;
-                case BATTERY_OR_FREEZER: return explain ? S.rel_diag_explain_app_battery : S.rel_verdict_app_battery;
+                case BATTERY_OR_FREEZER:
+                    if (diag != null && diag.confidence == ReliabilityLogic.Confidence.LOW) {
+                        break;
+                    }
+                    return explain ? S.rel_diag_explain_app_battery : S.rel_verdict_app_battery;
                 case OEM_BG_KILL: return explain ? S.rel_diag_explain_app_oem_bg : S.rel_verdict_app_oem_bg;
                 case OEM_WAKELOCK_KILL: return explain ? S.rel_diag_explain_app_oem_wakelock : S.rel_verdict_app_oem_wakelock;
                 case OEM_SWIPE_FORCE_STOP: return explain ? S.rel_diag_explain_app_oem_swipe : S.rel_verdict_app_oem_swipe;
@@ -289,7 +293,9 @@ public final class ReliabilityUi {
         telHdr.setPadding(dp(act, 2), dp(act, 4), dp(act, 2), dp(act, 4));
         body.addView(telHdr);
 
-        String telText = inc.detailNote.isEmpty() ? diag.telemetrySummary
+        boolean noteAlreadyInSummary = !inc.detailNote.isEmpty()
+            && diag.telemetrySummary.endsWith("exitDesc=" + inc.detailNote);
+        String telText = (inc.detailNote.isEmpty() || noteAlreadyInSummary) ? diag.telemetrySummary
             : (diag.telemetrySummary.isEmpty() ? inc.detailNote : diag.telemetrySummary + "\n\n" + inc.detailNote);
         body.addView(monoBox(act, telText, 11f, p.textSecondary, p.bg, 10f, 10, 8), UiKit.lpMatchWrap(act, 0, 0));
 

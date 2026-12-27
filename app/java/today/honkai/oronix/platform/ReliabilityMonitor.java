@@ -504,6 +504,7 @@ public final class ReliabilityMonitor {
                     info.getTimestamp(),
                     info.getReason(),
                     info.getStatus(),
+                    info.getImportance(),
                     info.getDescription()));
             }
             if (records.isEmpty()) return;
@@ -528,10 +529,10 @@ public final class ReliabilityMonitor {
 
             boolean batteryIgnored = SystemSettingsIntents.isIgnoringBatteryOptimizations(app);
             int phantomSetting = readPhantomMonitorSetting(app);
-            MemSnapshot mem = readMemSnapshot(app);
+            MemSnapshot postRestartMem = readMemSnapshot(app);
             ReliabilityLogic.Diagnosis diag = ReliabilityLogic.buildAppExitDiagnosis(
-                hint, reason, status, Build.VERSION.SDK_INT, phantomSetting, batteryIgnored,
-                mem.availBytes, mem.totalBytes);
+                hint, chosen, Build.VERSION.SDK_INT, phantomSetting, batteryIgnored,
+                postRestartMem.availBytes, postRestartMem.totalBytes);
 
             boolean wasSignaled = reason == ReliabilityLogic.EXIT_REASON_SIGNALED;
             Incident inc = new Incident(
@@ -546,7 +547,9 @@ public final class ReliabilityMonitor {
                 trimNote(desc, 300));
 
             AppLogStore.append("", AppLogStore.CAT_EVENT, "reliability",
-                "Previous app exit: hint=" + hint + " reason=" + reason + " status=" + status
+                "Previous app exit: hint=" + hint + " verdict=" + diag.verdict
+                + " (" + diag.confidence + ") reason=" + reason + " status=" + status
+                + (chosen.importance > 0 ? (" imp=" + chosen.importance) : "")
                 + (desc.isEmpty() ? "" : (" (" + desc + ")")));
 
             if (LATEST_INCIDENT.compareAndSet(null, inc)) {

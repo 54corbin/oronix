@@ -402,21 +402,21 @@ public final class ReliabilityLogicTest {
             && line.contains("lowMem=yes") && line.contains("trimCrit=yes"), "telemetry line fields: " + line);
 
         checkEq(ReliabilityLogic.AppExitHint.OOM,
-            ReliabilityLogic.classifyAppExitReason(ReliabilityLogic.EXIT_REASON_LOW_MEMORY, 0), "LOW_MEMORY -> OOM");
+            ReliabilityLogic.classifyAppExitReason(ReliabilityLogic.EXIT_REASON_LOW_MEMORY, 0, ""), "LOW_MEMORY -> OOM");
         checkEq(ReliabilityLogic.AppExitHint.BATTERY_OR_FREEZER,
-            ReliabilityLogic.classifyAppExitReason(ReliabilityLogic.EXIT_REASON_FREEZER, 0), "FREEZER -> BATTERY_OR_FREEZER");
+            ReliabilityLogic.classifyAppExitReason(ReliabilityLogic.EXIT_REASON_FREEZER, 0, ""), "FREEZER -> BATTERY_OR_FREEZER");
         checkEq(ReliabilityLogic.AppExitHint.BATTERY_OR_FREEZER,
-            ReliabilityLogic.classifyAppExitReason(ReliabilityLogic.EXIT_REASON_EXCESSIVE_RESOURCE_USAGE, 0), "EXCESSIVE_RESOURCE -> BATTERY_OR_FREEZER");
+            ReliabilityLogic.classifyAppExitReason(ReliabilityLogic.EXIT_REASON_EXCESSIVE_RESOURCE_USAGE, 0, ""), "EXCESSIVE_RESOURCE -> BATTERY_OR_FREEZER");
         checkEq(ReliabilityLogic.AppExitHint.BATTERY_OR_FREEZER,
-            ReliabilityLogic.classifyAppExitReason(ReliabilityLogic.EXIT_REASON_SIGNALED, 9), "SIGNALED 9 -> BATTERY_OR_FREEZER");
+            ReliabilityLogic.classifyAppExitReason(ReliabilityLogic.EXIT_REASON_SIGNALED, 9, ""), "SIGNALED 9 -> BATTERY_OR_FREEZER");
         checkEq(ReliabilityLogic.AppExitHint.NONE,
-            ReliabilityLogic.classifyAppExitReason(ReliabilityLogic.EXIT_REASON_SIGNALED, 11), "SIGSEGV -> NONE");
+            ReliabilityLogic.classifyAppExitReason(ReliabilityLogic.EXIT_REASON_SIGNALED, 11, ""), "SIGSEGV -> NONE");
         checkEq(ReliabilityLogic.AppExitHint.NONE,
-            ReliabilityLogic.classifyAppExitReason(ReliabilityLogic.EXIT_REASON_USER_REQUESTED, 0), "USER_REQUESTED -> NONE");
+            ReliabilityLogic.classifyAppExitReason(ReliabilityLogic.EXIT_REASON_USER_REQUESTED, 0, ""), "USER_REQUESTED -> NONE");
         checkEq(ReliabilityLogic.AppExitHint.NONE,
-            ReliabilityLogic.classifyAppExitReason(ReliabilityLogic.EXIT_REASON_USER_STOPPED, 0), "USER_STOPPED -> NONE");
+            ReliabilityLogic.classifyAppExitReason(ReliabilityLogic.EXIT_REASON_USER_STOPPED, 0, ""), "USER_STOPPED -> NONE");
         checkEq(ReliabilityLogic.AppExitHint.NONE,
-            ReliabilityLogic.classifyAppExitReason(ReliabilityLogic.EXIT_REASON_CRASH, 0), "CRASH -> NONE");
+            ReliabilityLogic.classifyAppExitReason(ReliabilityLogic.EXIT_REASON_CRASH, 0, ""), "CRASH -> NONE");
 
         /* 3-arg classifyAppExitReason: Honor/Huawei MagicOS/EMUI iAwareF vs real user actions */
         checkEq(ReliabilityLogic.AppExitHint.OEM_BG_KILL,
@@ -739,6 +739,125 @@ public final class ReliabilityLogicTest {
                 ReliabilityLogic.EXIT_REASON_SIGNALED, 11,
                 "SwipeUpClean"),
             "SIGNALED(11) SIGSEGV stays NONE even if desc mentions SwipeUpClean");
+
+        /* OX-7E58DD: benign "remove task" across SIGNALED(9/137) and USER_REQUESTED must stay NONE */
+        checkEq(ReliabilityLogic.AppExitHint.NONE,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_SIGNALED, 9,
+                "remove task"),
+            "SIGNALED(9) remove task -> NONE");
+        checkEq(ReliabilityLogic.AppExitHint.NONE,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_SIGNALED, 137,
+                "remove task"),
+            "SIGNALED(137) remove task -> NONE");
+        checkEq(ReliabilityLogic.AppExitHint.NONE,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_SIGNALED, 9,
+                "Remove Task"),
+            "SIGNALED(9) case-insensitive Remove Task -> NONE");
+        checkEq(ReliabilityLogic.AppExitHint.NONE,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_SIGNALED, 9,
+                "remove task (from recents)"),
+            "SIGNALED(9) remove task prefix -> NONE");
+        checkEq(ReliabilityLogic.AppExitHint.NONE,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_SIGNALED, 9,
+                "remove_task"),
+            "SIGNALED(9) remove_task -> NONE");
+        checkEq(ReliabilityLogic.AppExitHint.NONE,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_SIGNALED, 9,
+                "[FORCE STOP] stop today.honkai.oronix due to remove task"),
+            "SIGNALED(9) FORCE STOP remove task -> NONE");
+        checkEq(ReliabilityLogic.AppExitHint.NONE,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_SIGNALED, 9,
+                "stop today.honkai.oronix due to clear data"),
+            "SIGNALED(9) clear data -> NONE");
+        checkEq(ReliabilityLogic.AppExitHint.NONE,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_SIGNALED, 9,
+                "stop today.honkai.oronix due to package update"),
+            "SIGNALED(9) package update -> NONE");
+        checkEq(ReliabilityLogic.AppExitHint.NONE,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_USER_REQUESTED, 0,
+                "remove task"),
+            "USER_REQUESTED remove task -> NONE");
+        checkEq(ReliabilityLogic.AppExitHint.NONE,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_USER_REQUESTED, 0,
+                "Remove Task: user swiped"),
+            "USER_REQUESTED case-insensitive Remove Task -> NONE");
+
+        /* OX-918C55: vivo OriginOS/FuntouchOS single-cleaner classification & negative guards */
+        checkEq(ReliabilityLogic.AppExitHint.OEM_SWIPE_FORCE_STOP,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_USER_REQUESTED, 0,
+                "single-cleaner"),
+            "USER_REQUESTED vivo single-cleaner -> OEM_SWIPE_FORCE_STOP");
+        checkEq(ReliabilityLogic.AppExitHint.OEM_SWIPE_FORCE_STOP,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_USER_REQUESTED, 0,
+                "[FORCE STOP] stop today.honkai.oronix due to single-cleaner"),
+            "USER_REQUESTED vivo FORCE STOP single-cleaner -> OEM_SWIPE_FORCE_STOP");
+        checkEq(ReliabilityLogic.AppExitHint.OEM_SWIPE_FORCE_STOP,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_USER_REQUESTED, 0,
+                "SINGLE-CLEANER"),
+            "case-insensitive USER_REQUESTED SINGLE-CLEANER -> OEM_SWIPE_FORCE_STOP");
+        checkEq(ReliabilityLogic.AppExitHint.OEM_SWIPE_FORCE_STOP,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_USER_REQUESTED, 0,
+                "stop today.honkai.oronix due to single_cleaner"),
+            "USER_REQUESTED single_cleaner -> OEM_SWIPE_FORCE_STOP");
+        checkEq(ReliabilityLogic.AppExitHint.OEM_SWIPE_FORCE_STOP,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_SIGNALED, 9,
+                "single-cleaner"),
+            "SIGNALED(9) vivo single-cleaner -> OEM_SWIPE_FORCE_STOP");
+        checkEq(ReliabilityLogic.AppExitHint.OEM_SWIPE_FORCE_STOP,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_SIGNALED, 137,
+                "remove task by single-cleaner"),
+            "SIGNALED(137) remove task by single-cleaner -> OEM_SWIPE_FORCE_STOP");
+        checkEq(ReliabilityLogic.AppExitHint.OEM_SWIPE_FORCE_STOP,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_OTHER, 0,
+                "single-cleaner"),
+            "OTHER vivo single-cleaner -> OEM_SWIPE_FORCE_STOP");
+        checkEq(ReliabilityLogic.AppExitHint.NONE,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_USER_REQUESTED, 0,
+                "stop today.honkai.oronix due to single-cleaner clear data"),
+            "benign clear data takes precedence over single-cleaner");
+        checkEq(ReliabilityLogic.AppExitHint.NONE,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_USER_REQUESTED, 0,
+                "stop today.honkai.oronix due to single-cleaner package update"),
+            "benign package update takes precedence over single-cleaner");
+        checkEq(ReliabilityLogic.AppExitHint.NONE,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_USER_REQUESTED, 0,
+                "[ISOLATED NOT NEEDED] single-cleaner"),
+            "benign [ISOLATED NOT NEEDED] takes precedence over single-cleaner");
+        checkEq(ReliabilityLogic.AppExitHint.NONE,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_USER_REQUESTED, 0,
+                "stop today.honkai.oronix due to cleaner"),
+            "USER_REQUESTED bare cleaner stays NONE");
+        checkEq(ReliabilityLogic.AppExitHint.NONE,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_CRASH, 0,
+                "single-cleaner"),
+            "CRASH with single-cleaner stays NONE");
+        checkEq(ReliabilityLogic.AppExitHint.NONE,
+            ReliabilityLogic.classifyAppExitReason(
+                ReliabilityLogic.EXIT_REASON_SIGNALED, 11,
+                "single-cleaner"),
+            "SIGNALED(11) SIGSEGV with single-cleaner stays NONE");
     }
 
     private static void testMainAppProcessAndSelectPreviousAppExit() {
@@ -761,14 +880,15 @@ public final class ReliabilityLogicTest {
         /* Record-level isolated-not-needed defense even with null or matching processName */
         check(!ReliabilityLogic.isMainAppProcess(pkg,
             new ReliabilityLogic.AppExitRecord(null, 1000L, ReliabilityLogic.EXIT_REASON_OTHER, 0,
-                "[ISOLATED NOT NEEDED] isolated not needed")),
+                ReliabilityLogic.IMPORTANCE_CACHED, "[ISOLATED NOT NEEDED] isolated not needed")),
             "null proc + ISOLATED NOT NEEDED is not main");
         check(!ReliabilityLogic.isMainAppProcess(pkg,
             new ReliabilityLogic.AppExitRecord(pkg, 1000L, ReliabilityLogic.EXIT_REASON_OTHER, 0,
-                "[ISOLATED NOT NEEDED] isolated not needed")),
+                ReliabilityLogic.IMPORTANCE_CACHED, "[ISOLATED NOT NEEDED] isolated not needed")),
             "matching proc + OTHER + ISOLATED NOT NEEDED is not main");
         check(ReliabilityLogic.isMainAppProcess(pkg,
-            new ReliabilityLogic.AppExitRecord("", 1000L, ReliabilityLogic.EXIT_REASON_LOW_MEMORY, 0, "low memory")),
+            new ReliabilityLogic.AppExitRecord("", 1000L, ReliabilityLogic.EXIT_REASON_LOW_MEMORY, 0,
+                ReliabilityLogic.IMPORTANCE_CACHED, "low memory")),
             "empty proc + non-isolated description is main");
 
         /* Exact OX-F72A67 5-record trace */
@@ -779,18 +899,21 @@ public final class ReliabilityLogicTest {
 
         ReliabilityLogic.AppExitRecord rec0IsoSwipe = new ReliabilityLogic.AppExitRecord(
             webviewProc, ts235915, ReliabilityLogic.EXIT_REASON_OTHER, 0,
-            "[ISOLATED NOT NEEDED] isolated not needed");
+            ReliabilityLogic.IMPORTANCE_CACHED, "[ISOLATED NOT NEEDED] isolated not needed");
         ReliabilityLogic.AppExitRecord rec1MainSwipe = new ReliabilityLogic.AppExitRecord(
             pkg, ts235915, ReliabilityLogic.EXIT_REASON_USER_REQUESTED, 0,
+            ReliabilityLogic.IMPORTANCE_FOREGROUND_SERVICE,
             "[FORCE STOP] stop today.honkai.oronix due to from pid 3187 (system) iAwareF[SystemManagerSwipeUp] 272ms");
         ReliabilityLogic.AppExitRecord rec2ClearData = new ReliabilityLogic.AppExitRecord(
             pkg, ts232642, ReliabilityLogic.EXIT_REASON_USER_REQUESTED, 0,
+            ReliabilityLogic.IMPORTANCE_CACHED,
             "[FORCE STOP] stop today.honkai.oronix due to clear data");
         ReliabilityLogic.AppExitRecord rec3IsoBg = new ReliabilityLogic.AppExitRecord(
             webviewProc, ts232635, ReliabilityLogic.EXIT_REASON_OTHER, 0,
-            "[ISOLATED NOT NEEDED] isolated not needed");
+            ReliabilityLogic.IMPORTANCE_CACHED, "[ISOLATED NOT NEEDED] isolated not needed");
         ReliabilityLogic.AppExitRecord rec4MainBg = new ReliabilityLogic.AppExitRecord(
             pkg, ts232635, ReliabilityLogic.EXIT_REASON_USER_REQUESTED, 0,
+            ReliabilityLogic.IMPORTANCE_CACHED,
             "[FORCE STOP] stop today.honkai.oronix due to from pid 3187 (system) iAwareF[SystemManager] 312ms");
 
         List<ReliabilityLogic.AppExitRecord> oxTrace = Arrays.asList(
@@ -827,9 +950,10 @@ public final class ReliabilityLogicTest {
         long tsKill = 1_700_000_000_000L;
         ReliabilityLogic.AppExitRecord isoLater = new ReliabilityLogic.AppExitRecord(
             webviewProc, tsKill + 50L, ReliabilityLogic.EXIT_REASON_OTHER, 0,
-            "[ISOLATED NOT NEEDED] isolated not needed");
+            ReliabilityLogic.IMPORTANCE_CACHED, "[ISOLATED NOT NEEDED] isolated not needed");
         ReliabilityLogic.AppExitRecord mainOom = new ReliabilityLogic.AppExitRecord(
-            pkg, tsKill, ReliabilityLogic.EXIT_REASON_LOW_MEMORY, 0, "low memory");
+            pkg, tsKill, ReliabilityLogic.EXIT_REASON_LOW_MEMORY, 0,
+            ReliabilityLogic.IMPORTANCE_CACHED, "low memory");
         ReliabilityLogic.AppExitSelection selOom = ReliabilityLogic.selectPreviousAppExit(
             Arrays.asList(isoLater, mainOom), pkg, 0L, tsKill + 10_000L, maxAge);
         checkEq(tsKill, selOom.newestMainExitTs, "newestMainExitTs ignores +50ms isolated timestamp");
@@ -837,7 +961,8 @@ public final class ReliabilityLogicTest {
         checkEq(ReliabilityLogic.AppExitHint.OOM, selOom.hint, "LOW_MEMORY -> OOM");
 
         ReliabilityLogic.AppExitRecord mainSig9 = new ReliabilityLogic.AppExitRecord(
-            pkg, tsKill, ReliabilityLogic.EXIT_REASON_SIGNALED, 9, "");
+            pkg, tsKill, ReliabilityLogic.EXIT_REASON_SIGNALED, 9,
+            ReliabilityLogic.IMPORTANCE_FOREGROUND_SERVICE, "");
         ReliabilityLogic.AppExitSelection selSig9 = ReliabilityLogic.selectPreviousAppExit(
             Arrays.asList(isoLater, mainSig9), pkg, 0L, tsKill + 10_000L, maxAge);
         checkEq(tsKill, selSig9.newestMainExitTs, "SIGNALED(9) newestMainExitTs");
@@ -858,22 +983,92 @@ public final class ReliabilityLogicTest {
         checkEq(null, selStale.selectedRecord, "stale exit returns null selectedRecord");
         checkEq(ReliabilityLogic.AppExitHint.NONE, selStale.hint, "stale exit returns NONE");
 
+        /* OX-7E58DD (API 30 SMARTISAN DT2002C): same-timestamp main remove task + isolated :sandboxed_process0 */
+        long tsRemoveTask = 1798301128000L; /* 2026-12-26T16:05:28Z */
+        ReliabilityLogic.AppExitRecord isoSameTsSig9 = new ReliabilityLogic.AppExitRecord(
+            webviewProc, tsRemoveTask, ReliabilityLogic.EXIT_REASON_SIGNALED, 9,
+            ReliabilityLogic.IMPORTANCE_CACHED, "");
+        ReliabilityLogic.AppExitRecord mainRemoveTaskSig9 = new ReliabilityLogic.AppExitRecord(
+            pkg, tsRemoveTask, ReliabilityLogic.EXIT_REASON_SIGNALED, 9,
+            ReliabilityLogic.IMPORTANCE_FOREGROUND_SERVICE, "remove task");
+        ReliabilityLogic.AppExitRecord olderOom = new ReliabilityLogic.AppExitRecord(
+            pkg, tsRemoveTask - 60_000L, ReliabilityLogic.EXIT_REASON_LOW_MEMORY, 0,
+            ReliabilityLogic.IMPORTANCE_CACHED, "low memory");
+
+        /* Order A: isolated before main at same timestamp -> advances watermark to tsRemoveTask, zero false alert */
+        ReliabilityLogic.AppExitSelection selRmIsoFirst = ReliabilityLogic.selectPreviousAppExit(
+            Arrays.asList(isoSameTsSig9, mainRemoveTaskSig9, olderOom),
+            pkg, 0L, tsRemoveTask + 8_000L, maxAge);
+        checkEq(tsRemoveTask, selRmIsoFirst.newestMainExitTs, "OX-7E58DD iso-first advances newestMainExitTs");
+        checkEq(null, selRmIsoFirst.selectedRecord, "OX-7E58DD iso-first suppresses remove task & older OOM");
+        checkEq(ReliabilityLogic.AppExitHint.NONE, selRmIsoFirst.hint, "OX-7E58DD iso-first hint is NONE");
+
+        /* Order B: main before isolated at same timestamp -> identical result */
+        ReliabilityLogic.AppExitSelection selRmMainFirst = ReliabilityLogic.selectPreviousAppExit(
+            Arrays.asList(mainRemoveTaskSig9, isoSameTsSig9, olderOom),
+            pkg, 0L, tsRemoveTask + 8_000L, maxAge);
+        checkEq(tsRemoveTask, selRmMainFirst.newestMainExitTs, "OX-7E58DD main-first advances newestMainExitTs");
+        checkEq(null, selRmMainFirst.selectedRecord, "OX-7E58DD main-first returns null record");
+        checkEq(ReliabilityLogic.AppExitHint.NONE, selRmMainFirst.hint, "OX-7E58DD main-first hint is NONE");
+
+        /* Isolated :sandboxed_process0 SIGNALED(9) arriving +50ms after main remove task must not advance watermark */
+        ReliabilityLogic.AppExitRecord isoLaterSig9 = new ReliabilityLogic.AppExitRecord(
+            pkg + ":sandboxed_process0", tsRemoveTask + 50L, ReliabilityLogic.EXIT_REASON_SIGNALED, 9,
+            ReliabilityLogic.IMPORTANCE_CACHED, "");
+        ReliabilityLogic.AppExitSelection selRmIsoLater = ReliabilityLogic.selectPreviousAppExit(
+            Arrays.asList(isoLaterSig9, mainRemoveTaskSig9),
+            pkg, 0L, tsRemoveTask + 8_000L, maxAge);
+        checkEq(tsRemoveTask, selRmIsoLater.newestMainExitTs, "isolated +50ms SIGNALED(9) does not shift watermark");
+        checkEq(null, selRmIsoLater.selectedRecord, "isolated +50ms SIGNALED(9) does not trigger false alert");
+        checkEq(ReliabilityLogic.AppExitHint.NONE, selRmIsoLater.hint, "isolated +50ms SIGNALED(9) hint is NONE");
+
+        /* Isolated-only SIGNALED(9) must leave newestMainExitTs == 0 */
+        ReliabilityLogic.AppExitSelection selIsoSig9Only = ReliabilityLogic.selectPreviousAppExit(
+            Collections.singletonList(isoSameTsSig9), pkg, 0L, tsRemoveTask + 8_000L, maxAge);
+        checkEq(0L, selIsoSig9Only.newestMainExitTs, "isolated-only SIGNALED(9) leaves watermark 0");
+        checkEq(null, selIsoSig9Only.selectedRecord, "isolated-only SIGNALED(9) returns null record");
+        checkEq(ReliabilityLogic.AppExitHint.NONE, selIsoSig9Only.hint, "isolated-only SIGNALED(9) hint is NONE");
+
+        /* OX-918C55 (vivo V2207A, API 34): same-timestamp isolated + vivo single-cleaner in both list orders */
+        long tsVivo = 1798310000000L;
+        ReliabilityLogic.AppExitRecord vivoIsoSameTs = new ReliabilityLogic.AppExitRecord(
+            webviewProc, tsVivo, ReliabilityLogic.EXIT_REASON_SIGNALED, 9,
+            ReliabilityLogic.IMPORTANCE_CACHED, "");
+        ReliabilityLogic.AppExitRecord vivoMainSingleCleaner = new ReliabilityLogic.AppExitRecord(
+            pkg, tsVivo, ReliabilityLogic.EXIT_REASON_USER_REQUESTED, 0,
+            ReliabilityLogic.IMPORTANCE_FOREGROUND_SERVICE,
+            "stop today.honkai.oronix due to single-cleaner");
+        ReliabilityLogic.AppExitSelection selVivoIsoFirst = ReliabilityLogic.selectPreviousAppExit(
+            Arrays.asList(vivoIsoSameTs, vivoMainSingleCleaner), pkg, 0L, tsVivo + 20_000L, maxAge);
+        checkEq(tsVivo, selVivoIsoFirst.newestMainExitTs, "OX-918C55 iso-first newestMainExitTs");
+        checkEq(vivoMainSingleCleaner, selVivoIsoFirst.selectedRecord, "OX-918C55 iso-first selects main single-cleaner");
+        checkEq(ReliabilityLogic.AppExitHint.OEM_SWIPE_FORCE_STOP, selVivoIsoFirst.hint,
+            "OX-918C55 single-cleaner -> OEM_SWIPE_FORCE_STOP");
+
+        ReliabilityLogic.AppExitSelection selVivoMainFirst = ReliabilityLogic.selectPreviousAppExit(
+            Arrays.asList(vivoMainSingleCleaner, vivoIsoSameTs), pkg, 0L, tsVivo + 20_000L, maxAge);
+        checkEq(tsVivo, selVivoMainFirst.newestMainExitTs, "OX-918C55 main-first newestMainExitTs");
+        checkEq(vivoMainSingleCleaner, selVivoMainFirst.selectedRecord, "OX-918C55 main-first selects main single-cleaner");
+        checkEq(ReliabilityLogic.AppExitHint.OEM_SWIPE_FORCE_STOP, selVivoMainFirst.hint,
+            "OX-918C55 main-first hint is OEM_SWIPE_FORCE_STOP");
+
         /* Exact OX-CD3EA7 Xiaomi Pad 7S Pro HyperOS (API 37) trace */
         long ts064910 = 1798181350000L; /* 2026-12-25T06:49:10Z */
         long ts045626 = 1798174586000L; /* 2026-12-25T04:56:26Z */
 
         ReliabilityLogic.AppExitRecord miRec0IsoUpdate = new ReliabilityLogic.AppExitRecord(
             webviewProc, ts064910, ReliabilityLogic.EXIT_REASON_OTHER, 0,
-            "[ISOLATED NOT NEEDED] isolated not needed");
+            ReliabilityLogic.IMPORTANCE_CACHED, "[ISOLATED NOT NEEDED] isolated not needed");
         ReliabilityLogic.AppExitRecord miRec1PkgUpdate = new ReliabilityLogic.AppExitRecord(
             pkg, ts064910, 16, 0,
+            ReliabilityLogic.IMPORTANCE_FOREGROUND_SERVICE,
             "stop today.honkai.oronix due to killDueToPackageUpdate");
         ReliabilityLogic.AppExitRecord miRec2IsoWakeLock = new ReliabilityLogic.AppExitRecord(
             webviewProc, ts045626, ReliabilityLogic.EXIT_REASON_OTHER, 0,
-            "UserDefined:MiResMonitor:wakelock");
+            ReliabilityLogic.IMPORTANCE_CACHED, "UserDefined:MiResMonitor:wakelock");
         ReliabilityLogic.AppExitRecord miRec3MainWakeLock = new ReliabilityLogic.AppExitRecord(
             pkg, ts045626, ReliabilityLogic.EXIT_REASON_OTHER, 0,
-            "UserDefined:MiResMonitor:wakelock");
+            ReliabilityLogic.IMPORTANCE_FOREGROUND_SERVICE, "UserDefined:MiResMonitor:wakelock");
 
         /* Snapshot right after 04:56:26Z MiResMonitor:wakelock: paired [isolated] + main picks main -> OEM_WAKELOCK_KILL */
         ReliabilityLogic.AppExitSelection selMiWake = ReliabilityLogic.selectPreviousAppExit(
@@ -887,7 +1082,7 @@ public final class ReliabilityLogicTest {
         /* Isolated MiResMonitor:wakelock arriving +50ms later must neither mask main nor advance newestMainExitTs */
         ReliabilityLogic.AppExitRecord miIsoWakeLater = new ReliabilityLogic.AppExitRecord(
             webviewProc, ts045626 + 50L, ReliabilityLogic.EXIT_REASON_OTHER, 0,
-            "UserDefined:MiResMonitor:wakelock");
+            ReliabilityLogic.IMPORTANCE_CACHED, "UserDefined:MiResMonitor:wakelock");
         ReliabilityLogic.AppExitSelection selMiWakeLater = ReliabilityLogic.selectPreviousAppExit(
             Arrays.asList(miIsoWakeLater, miRec3MainWakeLock), pkg, 0L, ts045626 + 30_000L, maxAge);
         checkEq(ts045626, selMiWakeLater.newestMainExitTs, "isolated +50ms MiResMonitor does not shift newestMainExitTs");
@@ -913,12 +1108,14 @@ public final class ReliabilityLogicTest {
         long tsK70Latest = 1798256000000L;
         ReliabilityLogic.AppExitRecord k70Iso = new ReliabilityLogic.AppExitRecord(
             webviewProc, tsK70Latest + 20L, ReliabilityLogic.EXIT_REASON_OTHER, 0,
-            "[ISOLATED NOT NEEDED] isolated not needed");
+            ReliabilityLogic.IMPORTANCE_CACHED, "[ISOLATED NOT NEEDED] isolated not needed");
         ReliabilityLogic.AppExitRecord k70Swipe0 = new ReliabilityLogic.AppExitRecord(
             pkg, tsK70Latest, ReliabilityLogic.EXIT_REASON_USER_REQUESTED, 0,
+            ReliabilityLogic.IMPORTANCE_FOREGROUND_SERVICE,
             "[FORCE STOP] stop today.honkai.oronix due to SwipeUpClean");
         ReliabilityLogic.AppExitRecord k70Swipe1 = new ReliabilityLogic.AppExitRecord(
             pkg, tsK70Latest - 600_000L, ReliabilityLogic.EXIT_REASON_USER_REQUESTED, 0,
+            ReliabilityLogic.IMPORTANCE_CACHED,
             "[FORCE STOP] stop today.honkai.oronix due to SwipeUpClean");
         ReliabilityLogic.AppExitSelection selK70 = ReliabilityLogic.selectPreviousAppExit(
             Arrays.asList(k70Iso, k70Swipe0, k70Swipe1), pkg, 0L, tsK70Latest + 30_000L, maxAge);
@@ -927,18 +1124,56 @@ public final class ReliabilityLogicTest {
         checkEq(ReliabilityLogic.AppExitHint.OEM_SWIPE_FORCE_STOP, selK70.hint,
             "K70 Pro SwipeUpClean hint is OEM_SWIPE_FORCE_STOP");
 
-        /* Post-mortem Diagnosis builder checks */
+        /* Importance -> background state mapping checks */
+        checkEq(ReliabilityLogic.BG_NO,
+            ReliabilityLogic.bgStateFromImportance(ReliabilityLogic.IMPORTANCE_FOREGROUND),
+            "IMPORTANCE_FOREGROUND -> BG_NO");
+        checkEq(ReliabilityLogic.BG_NO,
+            ReliabilityLogic.bgStateFromImportance(ReliabilityLogic.IMPORTANCE_FOREGROUND_SERVICE),
+            "IMPORTANCE_FOREGROUND_SERVICE -> BG_NO");
+        checkEq(ReliabilityLogic.BG_NO,
+            ReliabilityLogic.bgStateFromImportance(ReliabilityLogic.IMPORTANCE_VISIBLE),
+            "IMPORTANCE_VISIBLE -> BG_NO");
+        checkEq(ReliabilityLogic.BG_YES,
+            ReliabilityLogic.bgStateFromImportance(ReliabilityLogic.IMPORTANCE_PERCEPTIBLE),
+            "IMPORTANCE_PERCEPTIBLE -> BG_YES");
+        checkEq(ReliabilityLogic.BG_YES,
+            ReliabilityLogic.bgStateFromImportance(ReliabilityLogic.IMPORTANCE_SERVICE),
+            "IMPORTANCE_SERVICE -> BG_YES");
+        checkEq(ReliabilityLogic.BG_YES,
+            ReliabilityLogic.bgStateFromImportance(ReliabilityLogic.IMPORTANCE_TOP_SLEEPING),
+            "IMPORTANCE_TOP_SLEEPING -> BG_YES");
+        checkEq(ReliabilityLogic.BG_YES,
+            ReliabilityLogic.bgStateFromImportance(ReliabilityLogic.IMPORTANCE_CACHED),
+            "IMPORTANCE_CACHED -> BG_YES");
+        checkEq(ReliabilityLogic.BG_YES,
+            ReliabilityLogic.bgStateFromImportance(ReliabilityLogic.IMPORTANCE_GONE),
+            "IMPORTANCE_GONE -> BG_YES");
+        checkEq(ReliabilityLogic.BG_UNKNOWN,
+            ReliabilityLogic.bgStateFromImportance(ReliabilityLogic.IMPORTANCE_UNKNOWN),
+            "IMPORTANCE_UNKNOWN -> BG_UNKNOWN");
+        checkEq(ReliabilityLogic.BG_UNKNOWN,
+            ReliabilityLogic.bgStateFromImportance(0),
+            "importance 0 -> BG_UNKNOWN");
+
+        /* Post-mortem Diagnosis builder checks: OEM, OOM, FREEZER/EXCESSIVE vs generic SIGNALED(9) */
         ReliabilityLogic.Diagnosis dOemBg = ReliabilityLogic.buildAppExitDiagnosis(
-            ReliabilityLogic.AppExitHint.OEM_BG_KILL, ReliabilityLogic.EXIT_REASON_USER_REQUESTED, 0,
+            ReliabilityLogic.AppExitHint.OEM_BG_KILL, rec4MainBg,
             36, ReliabilityLogic.PHANTOM_SETTING_ENABLED_OR_DEFAULT, true, 4L * GIB, 12L * GIB);
         checkEq(ReliabilityLogic.Verdict.OEM_BG_KILL, dOemBg.verdict, "OEM_BG_KILL verdict");
         checkEq(ReliabilityLogic.Confidence.HIGH, dOemBg.confidence, "OEM_BG_KILL HIGH confidence");
         check(!dOemBg.showPhantomFix && !dOemBg.showBatteryOptFix && !dOemBg.showOomTips,
             "OEM_BG_KILL with battery unrestricted hides unrelated phantom/battery/oom cards");
-        check(dOemBg.telemetrySummary.contains("exitReason=10 status=0"), "OEM_BG_KILL telemetry summary");
+        check(dOemBg.telemetrySummary.contains("postRestartMem=4096/12288 MiB")
+                && !dOemBg.telemetrySummary.contains(" · mem=")
+                && dOemBg.telemetrySummary.contains("bg=yes")
+                && dOemBg.telemetrySummary.contains("imp=400")
+                && dOemBg.telemetrySummary.contains("exitReason=10 status=0")
+                && dOemBg.telemetrySummary.contains("exitDesc=[FORCE STOP] stop today.honkai.oronix"),
+            "OEM_BG_KILL telemetry summary: " + dOemBg.telemetrySummary);
 
         ReliabilityLogic.Diagnosis dOemWakeUnrestricted = ReliabilityLogic.buildAppExitDiagnosis(
-            ReliabilityLogic.AppExitHint.OEM_WAKELOCK_KILL, ReliabilityLogic.EXIT_REASON_OTHER, 0,
+            ReliabilityLogic.AppExitHint.OEM_WAKELOCK_KILL, miRec3MainWakeLock,
             37, ReliabilityLogic.PHANTOM_SETTING_ENABLED_OR_DEFAULT, true, 6L * GIB, 16L * GIB);
         checkEq(ReliabilityLogic.Verdict.OEM_WAKELOCK_KILL, dOemWakeUnrestricted.verdict,
             "OEM_WAKELOCK_KILL verdict");
@@ -948,13 +1183,17 @@ public final class ReliabilityLogicTest {
                 && !dOemWakeUnrestricted.showBatteryOptFix && !dOemWakeUnrestricted.showOomTips,
             "OEM_WAKELOCK_KILL with battery unrestricted hides phantom/battery/oom cards");
         check(dOemWakeUnrestricted.telemetrySummary.contains("API 37")
+                && dOemWakeUnrestricted.telemetrySummary.contains("postRestartMem=6144/16384 MiB")
+                && dOemWakeUnrestricted.telemetrySummary.contains("bg=no")
+                && dOemWakeUnrestricted.telemetrySummary.contains("imp=125")
                 && dOemWakeUnrestricted.telemetrySummary.contains("battery=unrestricted")
                 && dOemWakeUnrestricted.telemetrySummary.contains("exitReason=13 status=0")
+                && dOemWakeUnrestricted.telemetrySummary.contains("exitDesc=UserDefined:MiResMonitor:wakelock")
                 && !dOemWakeUnrestricted.telemetrySummary.contains("lowMem=yes"),
             "OEM_WAKELOCK_KILL telemetry summary: " + dOemWakeUnrestricted.telemetrySummary);
 
         ReliabilityLogic.Diagnosis dOemWakeOptimized = ReliabilityLogic.buildAppExitDiagnosis(
-            ReliabilityLogic.AppExitHint.OEM_WAKELOCK_KILL, ReliabilityLogic.EXIT_REASON_OTHER, 0,
+            ReliabilityLogic.AppExitHint.OEM_WAKELOCK_KILL, miRec3MainWakeLock,
             31, ReliabilityLogic.PHANTOM_SETTING_UNKNOWN, false, 6L * GIB, 16L * GIB);
         checkEq(ReliabilityLogic.Verdict.OEM_WAKELOCK_KILL, dOemWakeOptimized.verdict,
             "OEM_WAKELOCK_KILL optimized verdict");
@@ -967,20 +1206,111 @@ public final class ReliabilityLogicTest {
             "OEM_WAKELOCK_KILL optimized telemetry summary");
 
         ReliabilityLogic.Diagnosis dOemSwipe = ReliabilityLogic.buildAppExitDiagnosis(
-            ReliabilityLogic.AppExitHint.OEM_SWIPE_FORCE_STOP, ReliabilityLogic.EXIT_REASON_USER_REQUESTED, 0,
-            36, ReliabilityLogic.PHANTOM_SETTING_ENABLED_OR_DEFAULT, false, 4L * GIB, 12L * GIB);
-        checkEq(ReliabilityLogic.Verdict.OEM_SWIPE_FORCE_STOP, dOemSwipe.verdict, "OEM_SWIPE_FORCE_STOP verdict");
-        checkEq(ReliabilityLogic.Confidence.HIGH, dOemSwipe.confidence, "OEM_SWIPE_FORCE_STOP HIGH confidence");
-        check(!dOemSwipe.showPhantomFix && dOemSwipe.showBatteryOptFix && !dOemSwipe.showOomTips,
-            "OEM_SWIPE_FORCE_STOP with battery optimized still surfaces battery fix, hides phantom fix");
+            ReliabilityLogic.AppExitHint.OEM_SWIPE_FORCE_STOP, vivoMainSingleCleaner,
+            34, ReliabilityLogic.PHANTOM_SETTING_ENABLED_OR_DEFAULT, false, 4L * GIB, 12L * GIB);
+        checkEq(ReliabilityLogic.Verdict.OEM_SWIPE_FORCE_STOP, dOemSwipe.verdict, "vivo single-cleaner verdict");
+        checkEq(ReliabilityLogic.Confidence.HIGH, dOemSwipe.confidence, "vivo single-cleaner HIGH confidence");
+        check(!dOemSwipe.showPhantomFix && !dOemSwipe.useLegacyApi31Adb
+                && dOemSwipe.showBatteryOptFix && !dOemSwipe.showOomTips,
+            "vivo single-cleaner with battery optimized shows battery fix, hides phantom/oom cards");
+        check(dOemSwipe.telemetrySummary.contains("bg=no")
+                && dOemSwipe.telemetrySummary.contains("imp=125")
+                && dOemSwipe.telemetrySummary.contains("exitDesc=stop today.honkai.oronix due to single-cleaner"),
+            "vivo single-cleaner telemetry summary: " + dOemSwipe.telemetrySummary);
 
         ReliabilityLogic.Diagnosis dOom = ReliabilityLogic.buildAppExitDiagnosis(
-            ReliabilityLogic.AppExitHint.OOM, ReliabilityLogic.EXIT_REASON_LOW_MEMORY, 0,
+            ReliabilityLogic.AppExitHint.OOM, mainOom,
             34, ReliabilityLogic.PHANTOM_SETTING_ENABLED_OR_DEFAULT, false, 300L * MIB, 8L * GIB);
         checkEq(ReliabilityLogic.Verdict.OOM_LMKD_LIKELY, dOom.verdict, "OOM verdict");
+        checkEq(ReliabilityLogic.Confidence.HIGH, dOom.confidence, "OOM HIGH confidence");
         check(dOom.showOomTips && dOom.showBatteryOptFix && dOom.showPhantomFix, "OOM action flags");
-        check(dOom.telemetrySummary.contains("lowMem=yes") && dOom.telemetrySummary.contains("exitReason=3 status=0"),
-            "OOM telemetry summary");
+        check(dOom.telemetrySummary.contains("postRestartMem=300/8192 MiB")
+                && dOom.telemetrySummary.contains("bg=yes")
+                && dOom.telemetrySummary.contains("lowMem=yes")
+                && dOom.telemetrySummary.contains("exitReason=3 status=0"),
+            "OOM telemetry summary: " + dOom.telemetrySummary);
+
+        /* Generic SIGNALED(9/137) confidence downgrade (LOW) vs confirmed FREEZER(14) & EXCESSIVE_RESOURCE(9) (HIGH) */
+        ReliabilityLogic.AppExitRecord fgSig9 = new ReliabilityLogic.AppExitRecord(
+            pkg, tsKill, ReliabilityLogic.EXIT_REASON_SIGNALED, 9,
+            ReliabilityLogic.IMPORTANCE_FOREGROUND, "killed by\nsystem\t\u001b[31mwatchdog\u001b[0m");
+        ReliabilityLogic.Diagnosis dSig9Api30 = ReliabilityLogic.buildAppExitDiagnosis(
+            ReliabilityLogic.AppExitHint.BATTERY_OR_FREEZER, fgSig9,
+            30, ReliabilityLogic.PHANTOM_SETTING_UNKNOWN, false, 2L * GIB, 8L * GIB);
+        checkEq(ReliabilityLogic.Verdict.SIGKILL_UNKNOWN, dSig9Api30.verdict, "generic SIGNALED(9) verdict");
+        checkEq(ReliabilityLogic.Confidence.LOW, dSig9Api30.confidence,
+            "generic SIGNALED(9) downgraded to LOW confidence");
+        check(!dSig9Api30.showPhantomFix && !dSig9Api30.useLegacyApi31Adb
+                && dSig9Api30.showBatteryOptFix && !dSig9Api30.showOomTips,
+            "API 30 generic SIGNALED(9) hides phantom fix");
+        check(dSig9Api30.telemetrySummary.contains("API 30")
+                && dSig9Api30.telemetrySummary.contains("postRestartMem=2048/8192 MiB")
+                && !dSig9Api30.telemetrySummary.contains(" · mem=")
+                && !dSig9Api30.telemetrySummary.contains("phantom=")
+                && dSig9Api30.telemetrySummary.contains("bg=no")
+                && dSig9Api30.telemetrySummary.contains("imp=100")
+                && dSig9Api30.telemetrySummary.contains("exitReason=2 status=9")
+                && dSig9Api30.telemetrySummary.contains("exitDesc=killed by system watchdog"),
+            "API 30 foreground SIGNALED(9) telemetry: " + dSig9Api30.telemetrySummary);
+
+        ReliabilityLogic.AppExitRecord unknownImpSig137 = new ReliabilityLogic.AppExitRecord(
+            pkg, tsKill, ReliabilityLogic.EXIT_REASON_SIGNALED, 137,
+            ReliabilityLogic.IMPORTANCE_UNKNOWN, "");
+        ReliabilityLogic.Diagnosis dSig137Api34 = ReliabilityLogic.buildAppExitDiagnosis(
+            ReliabilityLogic.AppExitHint.BATTERY_OR_FREEZER, unknownImpSig137,
+            34, ReliabilityLogic.PHANTOM_SETTING_ENABLED_OR_DEFAULT, true, 3L * GIB, -1L);
+        checkEq(ReliabilityLogic.Verdict.SIGKILL_UNKNOWN, dSig137Api34.verdict, "generic SIGNALED(137) verdict");
+        checkEq(ReliabilityLogic.Confidence.LOW, dSig137Api34.confidence,
+            "generic SIGNALED(137) downgraded to LOW confidence");
+        check(dSig137Api34.showPhantomFix && !dSig137Api34.useLegacyApi31Adb && !dSig137Api34.showBatteryOptFix,
+            "API 34 generic SIGNALED(137) shows phantom fix when enabled");
+        check(dSig137Api34.telemetrySummary.contains("postRestartMem=3072 MiB")
+                && dSig137Api34.telemetrySummary.contains("bg=?")
+                && !dSig137Api34.telemetrySummary.contains("imp=")
+                && !dSig137Api34.telemetrySummary.contains("exitDesc="),
+            "unknown importance & empty desc telemetry: " + dSig137Api34.telemetrySummary);
+
+        ReliabilityLogic.AppExitRecord freezerRec = new ReliabilityLogic.AppExitRecord(
+            pkg, tsKill, ReliabilityLogic.EXIT_REASON_FREEZER, 0,
+            ReliabilityLogic.IMPORTANCE_CACHED, "binder transaction while frozen");
+        ReliabilityLogic.Diagnosis dFreezer = ReliabilityLogic.buildAppExitDiagnosis(
+            ReliabilityLogic.AppExitHint.BATTERY_OR_FREEZER, freezerRec,
+            34, ReliabilityLogic.PHANTOM_SETTING_DISABLED, false, 4L * GIB, 8L * GIB);
+        checkEq(ReliabilityLogic.Verdict.SIGKILL_UNKNOWN, dFreezer.verdict, "FREEZER verdict");
+        checkEq(ReliabilityLogic.Confidence.HIGH, dFreezer.confidence,
+            "explicit FREEZER(14) keeps HIGH confidence");
+        check(!dFreezer.showPhantomFix && dFreezer.showBatteryOptFix,
+            "FREEZER with phantom disabled hides phantom fix");
+        check(dFreezer.telemetrySummary.contains("bg=yes")
+                && dFreezer.telemetrySummary.contains("imp=400")
+                && dFreezer.telemetrySummary.contains("exitReason=14 status=0")
+                && dFreezer.telemetrySummary.contains("exitDesc=binder transaction while frozen"),
+            "FREEZER telemetry: " + dFreezer.telemetrySummary);
+
+        ReliabilityLogic.AppExitRecord excessiveRec = new ReliabilityLogic.AppExitRecord(
+            pkg, tsKill, ReliabilityLogic.EXIT_REASON_EXCESSIVE_RESOURCE_USAGE, 0,
+            ReliabilityLogic.IMPORTANCE_SERVICE, "excessive cpu usage");
+        ReliabilityLogic.Diagnosis dExcessive = ReliabilityLogic.buildAppExitDiagnosis(
+            ReliabilityLogic.AppExitHint.BATTERY_OR_FREEZER, excessiveRec,
+            31, ReliabilityLogic.PHANTOM_SETTING_UNKNOWN, false, 4L * GIB, 8L * GIB);
+        checkEq(ReliabilityLogic.Verdict.SIGKILL_UNKNOWN, dExcessive.verdict, "EXCESSIVE_RESOURCE verdict");
+        checkEq(ReliabilityLogic.Confidence.HIGH, dExcessive.confidence,
+            "explicit EXCESSIVE_RESOURCE_USAGE(9) keeps HIGH confidence");
+        check(dExcessive.showPhantomFix && dExcessive.useLegacyApi31Adb,
+            "API 31 EXCESSIVE_RESOURCE sets showPhantomFix + legacy ADB");
+        check(dExcessive.telemetrySummary.contains("bg=yes")
+                && dExcessive.telemetrySummary.contains("imp=300"),
+            "EXCESSIVE_RESOURCE telemetry: " + dExcessive.telemetrySummary);
+
+        /* sanitizeExitDescription edge cases */
+        checkEq("", ReliabilityLogic.sanitizeExitDescription(null, 80), "sanitize null -> empty");
+        checkEq("", ReliabilityLogic.sanitizeExitDescription("  \r\n\t ", 80), "sanitize whitespace -> empty");
+        checkEq("hello world",
+            ReliabilityLogic.sanitizeExitDescription("\u001b[33m  hello\n\tworld  \u001b[0m", 80),
+            "sanitize strips ANSI and collapses whitespace");
+        checkEq("abcdefg...",
+            ReliabilityLogic.sanitizeExitDescription("abcdefghijklm", 10),
+            "sanitize truncates long string with ellipsis");
     }
 
     private static void testComputeHealthClassification() {

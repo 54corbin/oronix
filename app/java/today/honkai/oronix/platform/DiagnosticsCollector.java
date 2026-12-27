@@ -708,7 +708,8 @@ public final class DiagnosticsCollector {
                 String rawDesc = info.getDescription() != null ? info.getDescription().trim() : "";
                 String desc = rawDesc.length() > 160 ? (rawDesc.substring(0, 160) + "...") : rawDesc;
                 ReliabilityLogic.AppExitRecord rec = new ReliabilityLogic.AppExitRecord(
-                    info.getProcessName(), info.getTimestamp(), info.getReason(), info.getStatus(), rawDesc);
+                    info.getProcessName(), info.getTimestamp(), info.getReason(), info.getStatus(),
+                    info.getImportance(), rawDesc);
                 String procTag = ReliabilityLogic.isMainAppProcess(pkg, rec) ? "" : "isolated";
                 out.add(new DiagnosticsLogic.ExitSummary(
                     info.getTimestamp() > 0L ? formatUtcIso(info.getTimestamp()) : "",
