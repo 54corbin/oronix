@@ -62,6 +62,7 @@
 - **Never bypass `--check-downgrade-against`**: re-running CI on an older stable tag makes `tools/gen-release-manifest.py` exit `10` so `release-meta` never rolls newer users backward.
 - **Legacy `updates-v1.json` role**: `Era-Nova/oronix-packages/catalog/updates-v1.json` is needed only as a bridge for `<= v0.5.9` installs and `Managed Base` metadata.
 - **Clean up failed `PackageInstaller` sessions**: always call `abandonSession()` on error/cancel and delete staged APK files in `finally` to avoid Android session-quota exhaustion.
+- **Never hardcode repo versions in release tests**: tests invoking `tools/gen-release-manifest.py` against a live `AndroidManifest.xml` must parse the manifest dynamically or use temp fixtures so version bumps never break release CI.
 
 ## 5. Verification
 

@@ -98,6 +98,12 @@ PtyBridge.java -> libptybridge.so (pre-fork argv/envp + --ro-root/-w + PTY/pipes
 - This covers stacked parent `SECCOMP_RET_TRAP` > `SECCOMP_RET_ERRNO` priority without invoking host `statx` or spamming stderr.
 - `janux/src/jx_dispatch.c` returns silent `-ENOSYS` for optional 5.x+ syscalls: `pidfd_open`, `close_range`, `pidfd_send_signal`, `pidfd_getfd`, `process_madvise`, `epoll_pwait2`, `landlock_*`, `memfd_secret`, `futex_waitv`.
 
+### Guest `PATH`, Virtual Devices & `/dev` View Traps
+
+- **Never inject guest `PATH` in `app/jni/pty/ptybridge.c`**: `janux/src/jx_main.c` unconditionally discards host `PATH=` and synthesizes the default guest `PATH`. Always gate conditional guest `PATH` entries (e.g. `/run/oronix/usb-tools`) in `janux/src/jx_main.c` by exact bind match, paired with `/etc/profile.d/*.sh` for login shells.
+- **Reuse `janux/src/jx_vdev.c` & bind indices**: new virtual device families must reuse shared `vdev_*` helpers and store relocation-free `g_binds[]` integer indices instead of cloning `connect_unix`/`stat` code or adding `PATH_MAX_LEN` static `.bss` buffers.
+- **Keep `/dev` directory overlays conditional & merged**: omit `<vttyDir>/dev-view` at 0 active ports so `opendir("/dev")` transparently falls back to real `/dev`; when active, snapshot real `/dev` + probe virtual binds (e.g. `/dev/input`) before atomic `rename` so existing nodes never vanish from directory enumeration.
+
 ### Ubuntu CI `_FORTIFY_SOURCE=3` & ARM64 glibc Test Traps
 
 - `janux/test/run.sh` builds tests with `-O2 -Wall -Wextra -Werror`; Ubuntu CI triggers strictness that default NixOS GCC misses:

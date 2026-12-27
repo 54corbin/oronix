@@ -93,7 +93,12 @@ Storage: Android StorageManager/media -> UsbStorageManager -> /mnt/.android-stor
 - **PulseAudio `PA_SOURCE_DYNAMIC_LATENCY` flag bit**: source `DYNAMIC_LATENCY` is `0x0040U`, NOT sink's `0x0080U` (`app/jni/audio/pabridge_priv.h`).
 - **Shared `vinput` / `vusb` dir cleanup**: `UsbVfsManager` shares `/run/udev/data` and `/sys/dev/char` with gamepad `vinput`; only prune USB `c189:*` / `189:*` entries so active gamepad nodes stay intact.
 - **Companion sync drift**: changes to `UsbBridgeLogic`, `UsbBridgeProtocol`, `UsbBridgeVerifier`, `CompanionPackageVerifier`, `janux/include/jx_vusb_proto.h`, or `janux/include/jx_vtty_proto.h` must be synced to `Era-Nova/oronix-usbbridge` (`make check-sync` & `make verify-apk`).
-- **Single-owner `VttySupervisor` serialization**: never replace `InstanceSession.vtty` or spawn overlapping disable/reenable threads on `<vttyDir>` — always route global ON/OFF through `LinuxService.setUsbBridgeEnabled` -> `SessionManager`'s serial `vttyExec` and `VttySupervisor.lifecycleLock` (and keep `VttySupervisor.stop()` awaiting reap/reader exit + `<vttyDir>` cleanup before any restart).
+### Companion Tools & Virtual Daemon Pitfalls
+
+- **Companion-embedded static tools over Nix**: bundle companion-coupled CLIs as static `aarch64-linux-musl` ELFs in companion APK `assets/` (never run by companion Android process; 0 permissions / 0 `.so` / 0 `NATIVE` DEX), extracted offline after sole-signer + static ELF64 checks and mounted `:ro` only for opted-in instances.
+- **Single-owner `VttySupervisor` serialization**: never replace `InstanceSession.vtty` or spawn overlapping disable/reenable threads on `<vttyDir>` — route global ON/OFF via `LinuxService.setUsbBridgeEnabled` -> `SessionManager` `vttyExec` -> `VttySupervisor.lifecycleLock` (awaiting reap, reader exit & cleanup before restart).
+- **Kill-switch commit & dedup**: recheck `PrefsStore.isUsbBridgeEnabled` on `SESSIONS.put()` / `UsbServer.registerInstance()` commit, and never fire `onUsbBridgeDisabled()` twice via redundant hooks.
+- **Daemon power & directory lock invariants**: `vtty-daemon` must sleep in `poll()` until the earliest real deadline (no 50 ms idle clamps), hold non-blocking `flock` on `<vttyDir>/.lock`, and verify socket `(st_dev, st_ino)` before unlinking on exit.
 
 ## 5. Verification
 

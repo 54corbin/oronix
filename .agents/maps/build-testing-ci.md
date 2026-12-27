@@ -28,7 +28,7 @@
 
 ### Multi-Layer Test Pyramid & CI Jobs
 - `make test` runs `test-janux`, `test-jni`, and `test-java` in order.
-- `make test-janux` builds host `build/janux` and invokes `janux/test/run.sh` (`SUITE=fs|proc|sig|sysv|execmod|android|vinput|vusb|mount|robind|all`; `make bench-janux` passes `--bench`).
+- `make test-janux` builds host `build/janux` and invokes `janux/test/run.sh` (`SUITE=fs|proc|sig|sysv|execmod|android|vinput|vusb|vtty|mount|robind|all`; `make bench-janux` passes `--bench`).
 - `make test-jni` builds cached `.o` files (`-MMD -MP` + `build/libwlcore_host.a` + `app/test/stubs/` + mock `.so`s) and executes all host C test binaries registered in `Makefile`.
 - `make test-java` runs `./tools/check-arch.sh`, regenerates i18n, compiles all `PURE_JVM_FILES` classes + plain-`main()` tests (zero JUnit) with `--release 11 -Xlint:deprecation`, and runs every test.
 - `.github/workflows/ci.yml` runs two jobs: `build` (`ubuntu-latest`: `setup-android`, `make test`, signed release+debug or debug APK + `apksigner verify`) and `test-janux-arm64` (`ubuntu-24.04-arm`: GCC/Clang `-Werror` + `JANUX_ENABLE_{VINPUT,BINFMT,SYSV,TEST_HOOKS}=0` matrix + `make CC=gcc SKIP_JAVA_TESTS=1 test`).
@@ -56,6 +56,11 @@
   - When CI fails, inspect BOTH x86_64 (`build`/`release`) and ARM64 (`test-janux-arm64`) logs before fixing.
 - **Host shim ABI checks**: `Makefile` runs the same 0-`DT_NEEDED`, 0-RELR, and 0-internal-`JUMP_SLOT` `readelf` gates on `libzinkkopper_host.so` and `libvgbm_host.so` during `make test-jni`, catching ABI regressions without NDK.
 - **ARM64 CI runs with `SKIP_JAVA_TESTS=1`**: Java and APK builds run only on `ubuntu-latest`; `test-janux-arm64` focuses on native ARM64 `janux` + host C tests.
+
+### Multi-Agent Integration & Cross-Toolchain Pitfalls
+
+- **Cross-boundary audit before merge**: after merging parallel worktrees, always verify end-to-end boundary behavior (non-login `PATH`, `/dev` enumeration, idle wakeups, toggle races) and remove duplicated helpers or test-only compat overloads without sacrificing single-bind self-containment or low-cost security checks.
+- **Multi-line `Makefile` recipes & Ubuntu ARM64 `musl-tools`**: always start multi-line `@if ...; fi` blocks with `set -eu;`; on Ubuntu ARM64, `aarch64-linux-musl-gcc` wraps `musl-gcc.specs` (probe `musl-gcc.specs` for `-static -no-pie` instead of checking basename) and lacks kernel UAPI headers (stage only `/usr/include/{linux,asm-generic}` + `asm` via `-idirafter`, never `-I/usr/include`).
 
 ## 5. Verification
 
