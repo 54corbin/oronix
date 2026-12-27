@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
@@ -16,11 +17,11 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.util.concurrent.atomic.AtomicLong;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.R;
 import today.honkai.oronix.S;
-import today.honkai.oronix.core.GuestCommandRunner;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.SystemSettingsIntents;
 import today.honkai.oronix.distro.InstanceStore;
@@ -34,6 +35,9 @@ import today.honkai.oronix.ui.UiKit;
  * operation error diagnosis routing, and the Settings -> Reliability section.
  */
 public final class ReliabilityUi {
+    private static final long HEAVY_WARN_COOLDOWN_MS = 60_000L;
+    private static final AtomicLong LAST_HEAVY_WARN_MS = new AtomicLong(0L);
+
     private ReliabilityUi() {}
 
     public static String verdictTitle(ReliabilityLogic.Diagnosis diag, ReliabilityLogic.AppExitHint hint) {
@@ -120,6 +124,30 @@ public final class ReliabilityUi {
             bg = p.greenPill; fg = p.greenPillText;
         }
         return UiKit.pill(ctx, computeHealthBadgeLabel(st), bg, fg, 0, 22, 11f, 999f);
+    }
+
+    static void maybeWarnHeavyWorkload(Context ctx) {
+        Context c = ctx.getApplicationContext();
+        if (c == null) return;
+        ReliabilityLogic.ComputeStatus st = ReliabilityMonitor.sampleComputeHealth(c);
+        if (st == null || !st.shouldWarn()) return;
+        long now = SystemClock.elapsedRealtime();
+        long prev = LAST_HEAVY_WARN_MS.get();
+        if (prev > 0L && (now - prev) < HEAVY_WARN_COOLDOWN_MS) return;
+        if (!LAST_HEAVY_WARN_MS.compareAndSet(prev, now)) return;
+
+        final String msg;
+        if (st.lowRam) {
+            String free = st.availMemBytes > 0L ? InstanceStore.formatBytes(st.availMemBytes) : "?";
+            msg = I18n.t(st.thermalThrottling ? S.rel_warn_low_ram_and_thermal : S.rel_warn_low_ram, free);
+        } else {
+            msg = I18n.t(S.rel_warn_thermal_throttling);
+        }
+        c.getMainExecutor().execute(() -> {
+            try {
+                Toast.makeText(c, msg, Toast.LENGTH_LONG).show();
+            } catch (Throwable ignored) {}
+        });
     }
 
     public static String formatComputeHealthSummary(ReliabilityLogic.ComputeStatus st, boolean compact) {

@@ -67,7 +67,7 @@ import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.PosixFs;
-import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.display.DisplayPrefs;
 import today.honkai.oronix.display.ExternalDisplayLogic;
 import today.honkai.oronix.display.ViewportLayoutLogic;
 import today.honkai.oronix.display.WaylandTaskController;
@@ -76,6 +76,7 @@ import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.input.ImePolicyLogic;
+import today.honkai.oronix.input.InputPrefs;
 import today.honkai.oronix.input.WaylandImeController;
 import today.honkai.oronix.input.WaylandImeHost;
 import today.honkai.oronix.input.WaylandInputController;
@@ -705,7 +706,7 @@ public final class DesktopHostActivity extends Activity implements
         Window win = getWindow();
         if (win == null) return;
         boolean hideStatus = WaylandTaskController.shouldHideStatusBar(
-            PrefsStore.getStatusBarMode(this), cfg != null && cfg.orientation == Configuration.ORIENTATION_LANDSCAPE, isInMultiWindowMode());
+            DisplayPrefs.getStatusBarMode(this), cfg != null && cfg.orientation == Configuration.ORIENTATION_LANDSCAPE, isInMultiWindowMode());
         WindowManager.LayoutParams lp = win.getAttributes();
         if (Build.VERSION.SDK_INT >= 30) {
             win.setDecorFitsSystemWindows(false);
@@ -720,7 +721,7 @@ public final class DesktopHostActivity extends Activity implements
                 else c.show(WindowInsets.Type.statusBars());
             }
         } else {
-            int want = PrefsStore.getCutoutMaxDp(this) != 0
+            int want = DisplayPrefs.getCutoutMaxDp(this) != 0
                 ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
             if (lp.layoutInDisplayCutoutMode != want) { lp.layoutInDisplayCutoutMode = want; win.setAttributes(lp); }
@@ -741,7 +742,7 @@ public final class DesktopHostActivity extends Activity implements
                 Insets imeIns = insets.getInsets(WindowInsets.Type.ime());
                 Insets gest = insets.getInsets(WindowInsets.Type.systemGestures());
                 Insets cut = insets.getInsets(WindowInsets.Type.displayCutout());
-                int maxCutDp = PrefsStore.getCutoutMaxDp(this);
+                int maxCutDp = DisplayPrefs.getCutoutMaxDp(this);
                 float d = getResources().getDisplayMetrics().density;
                 safeLeftPx = Math.max(sys.left, WaylandTaskController.effectiveCutoutInset(cut.left, maxCutDp, d));
                 safeTopPx = Math.max(sys.top, WaylandTaskController.effectiveCutoutInset(cut.top, maxCutDp, d));
@@ -1123,12 +1124,12 @@ public final class DesktopHostActivity extends Activity implements
     @Override public String getHwKbdMode() {
         Display d = resolveActivityDisplay();
         return (d != null && d.getDisplayId() != Display.DEFAULT_DISPLAY)
-            ? PrefsStore.getExtHwKbdMode(this) : ExternalDisplayLogic.HW_KBD_ANDROID_IME;
+            ? DisplayPrefs.getExtHwKbdMode(this) : ExternalDisplayLogic.HW_KBD_ANDROID_IME;
     }
     @Override public String getHwKbdImeWindowMode() {
         Display d = resolveActivityDisplay();
         return (d != null && d.getDisplayId() != Display.DEFAULT_DISPLAY)
-            ? ImePolicyLogic.HW_KBD_IME_WIN_OFF : PrefsStore.getLocalHwKbdImeWindowMode(this);
+            ? ImePolicyLogic.HW_KBD_IME_WIN_OFF : InputPrefs.getLocalHwKbdImeWindowMode(this);
     }
 
     @Override public Context getHostContext() { return this; }

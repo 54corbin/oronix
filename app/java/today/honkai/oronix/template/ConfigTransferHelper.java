@@ -42,11 +42,13 @@ import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.VerifiedFetch;
+import today.honkai.oronix.display.DisplayPrefs;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.FlakeAssetSync;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
+import today.honkai.oronix.input.InputPrefs;
 import today.honkai.oronix.input.KeybindingLogic;
 import today.honkai.oronix.portal.PortalBridge;
 import today.honkai.oronix.store.NixStoreLogic;
@@ -178,10 +180,10 @@ public final class ConfigTransferHelper {
                     gs.setAt(f.index, readPlainExportScalar(sp, f));
                     break;
                 case ConfigBundleLogic.EXP_FILE_DIALOG:
-                    gs.setAt(f.index, PrefsStore.getFileDialogMode(app));
+                    gs.setAt(f.index, DisplayPrefs.getFileDialogMode(app));
                     break;
                 case ConfigBundleLogic.EXP_KEYBINDINGS:
-                    gs.setAt(f.index, PrefsStore.getKeybindings(app).encode());
+                    gs.setAt(f.index, InputPrefs.getKeybindings(app).encode());
                     break;
                 case ConfigBundleLogic.EXP_MIRROR:
                     gs.setAt(f.index, PrefsStore.getMirror(app));
@@ -1060,10 +1062,10 @@ public final class ConfigTransferHelper {
                     PortalBridge.notifyThemeChanged(app, null);
                     break;
                 case ConfigBundleLogic.IMP_FILE_DIALOG:
-                    PrefsStore.setFileDialogMode(app, (String) val);
+                    DisplayPrefs.setFileDialogMode(app, (String) val);
                     break;
                 case ConfigBundleLogic.IMP_KEYBINDINGS:
-                    PrefsStore.setKeybindings(app, KeybindingLogic.Config.decode((String) val));
+                    InputPrefs.setKeybindings(app, KeybindingLogic.Config.decode((String) val));
                     break;
                 case ConfigBundleLogic.IMP_AUDIO_FOCUS:
                     LinuxService.setAudioFocusPolicy(app, (String) val);

@@ -37,6 +37,7 @@ import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.SystemSettingsIntents;
 import today.honkai.oronix.core.UpdateManifestLogic;
+import today.honkai.oronix.display.DisplayPrefs;
 import today.honkai.oronix.display.ExternalDisplayController;
 import today.honkai.oronix.display.WindowTaskMatcher;
 import today.honkai.oronix.distro.Instance;
@@ -49,6 +50,8 @@ import today.honkai.oronix.gpu.TurnipActivity;
 import today.honkai.oronix.gpu.TurnipLogic;
 import today.honkai.oronix.gpu.TurnipRepo;
 import today.honkai.oronix.gpu.TurnipStore;
+import today.honkai.oronix.input.InputPrefs;
+import today.honkai.oronix.platform.PlatformPrefs;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.ReliabilityUi;
 import today.honkai.oronix.platform.UpdateHubStore;
@@ -897,12 +900,6 @@ public final class MainActivity extends OronixActivity {
         return card;
     }
 
-    private String extDisplaySummary() {
-        if (ExternalDisplayController.isProjecting()) return I18n.t(S.ext_status_projecting);
-        if (ExternalDisplayController.getInstance().hasAvailableDisplay()) return I18n.t(S.ext_status_connected);
-        return SettingsSectionActivity.extResolutionShortLabel(PrefsStore.getExtResolution(this));
-    }
-
     private void openStoragePermissionSettings() {
         pendingStorageCheck = !SystemSettingsIntents.hasAllFilesAccess(this);
         SystemSettingsIntents.openAllFilesAccessSettings(this, REQ_STORAGE);
@@ -1313,13 +1310,13 @@ public final class MainActivity extends OronixActivity {
             /* 2. Window & Display */
             .section(I18n.t(S.main_sec_window_display), card -> card
                 .nav(I18n.t(S.main_set_status_bar), null,
-                    PrefsStore.statusBarModeLabel(PrefsStore.getStatusBarMode(this)),
+                    DisplayPrefs.statusBarModeLabel(DisplayPrefs.getStatusBarMode(this)),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_STATUS_BAR))
                 .nav(I18n.t(S.main_set_cutout), cutSub,
-                    PrefsStore.cutoutMaxDpLabel(PrefsStore.getCutoutMaxDp(this)),
+                    DisplayPrefs.cutoutMaxDpLabel(DisplayPrefs.getCutoutMaxDp(this)),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_CUTOUT))
                 .nav(I18n.t(S.main_set_ext_display), null,
-                    extDisplaySummary(),
+                    SettingsSectionActivity.extDisplaySummary(this),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_EXT_DISPLAY)))
             /* 3. Input & Keyboard */
             .section(I18n.t(S.main_sec_input_keyboard), card -> card
@@ -1330,13 +1327,13 @@ public final class MainActivity extends OronixActivity {
                     SettingsSectionActivity.keybindingsSummary(this),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_KEYBINDINGS))
                 .nav(I18n.t(S.main_set_ime_mode), null,
-                    PrefsStore.imeModeLabel(PrefsStore.getImeMode(this)),
+                    InputPrefs.imeModeLabel(InputPrefs.getImeMode(this)),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_IME_MODE))
                 .nav(I18n.t(S.main_set_back_mode), null,
-                    PrefsStore.backModeLabel(PrefsStore.getBackMode(this)),
+                    DisplayPrefs.backModeLabel(DisplayPrefs.getBackMode(this)),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_BACK_MODE))
                 .nav(I18n.t(S.main_set_gamepad), null,
-                    PrefsStore.gamepadSummary(this),
+                    SettingsSectionActivity.gamepadSummary(this),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_GAMEPAD)))
             /* 4. Components, Drivers & Extensions */
             .section(I18n.t(S.main_sec_components_ext), card -> card
@@ -1352,7 +1349,7 @@ public final class MainActivity extends OronixActivity {
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_API))
                 .nav(I18n.t(S.main_set_hud), null,
                     PrefsStore.isHudEnabled(this)
-                        ? PrefsStore.hudPositionLabel(PrefsStore.getHudPosition(this))
+                        ? DisplayPrefs.hudPositionLabel(DisplayPrefs.getHudPosition(this))
                         : I18n.t(S.common_disabled),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_HUD))
                 .nav(I18n.t(S.main_set_compat_render), null,
@@ -1382,7 +1379,7 @@ public final class MainActivity extends OronixActivity {
                     lang.isEmpty() ? GuestConfigLogic.DEFAULT_LANG : lang,
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_LANG))
                 .nav(I18n.t(S.main_set_file_dialog), null,
-                    PrefsStore.fileDialogModeLabel(PrefsStore.getFileDialogMode(this)),
+                    DisplayPrefs.fileDialogModeLabel(DisplayPrefs.getFileDialogMode(this)),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_FILE_DIALOG))
                 .nav(I18n.t(S.main_set_storage), storageSub,
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_STORAGE))
@@ -1399,7 +1396,7 @@ public final class MainActivity extends OronixActivity {
                         UiKit.text(this, WaylandServer.gpuShortLabel(this), 13.5f, p.textSecondary, UiKit.SANS_MED));
                 }
                 card.nav(I18n.t(S.main_set_audio), null,
-                        PrefsStore.audioSettingsSummary(this),
+                        PlatformPrefs.audioSettingsSummary(this),
                         () -> openSettingsSection(SettingsSectionActivity.SECTION_AUDIO))
                     .nav(I18n.t(S.main_set_permissions),
                         pendingPerms > 0 ? I18n.t(S.main_set_permissions_sub_pending, pendingPerms) : null,

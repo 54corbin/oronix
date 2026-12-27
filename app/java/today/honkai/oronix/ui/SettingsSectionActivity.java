@@ -13,13 +13,19 @@ import android.widget.Toast;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import today.honkai.oronix.GamepadServer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
 import today.honkai.oronix.api.ApiBridgeClient;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.SystemSettingsIntents;
+import today.honkai.oronix.display.DisplayPrefs;
+import today.honkai.oronix.display.ExternalDisplayController;
+import today.honkai.oronix.display.ExternalDisplayLogic;
+import today.honkai.oronix.distro.DistroPrefs;
 import today.honkai.oronix.distro.FlakeAssetSync;
 import today.honkai.oronix.distro.InstanceStore;
+import today.honkai.oronix.input.InputPrefs;
 import today.honkai.oronix.input.KeybindingLogic;
 import today.honkai.oronix.usb.UsbBridgeClient;
 
@@ -100,19 +106,30 @@ public final class SettingsSectionActivity extends OronixActivity {
         return i;
     }
 
-    public static String extResolutionShortLabel(String mode) {
-        switch (PrefsStore.normalizeExtResolution(mode)) {
-            case PrefsStore.EXT_RES_NATIVE_1X: return I18n.t(S.setsec_ext_res_native_1x_short);
-            case PrefsStore.EXT_RES_NATIVE_2X: return I18n.t(S.setsec_ext_res_native_2x_short);
-            case PrefsStore.EXT_RES_1080P_FIT: return I18n.t(S.setsec_ext_res_1080p_short);
-            case PrefsStore.EXT_RES_720P_FIT:  return I18n.t(S.setsec_ext_res_720p_short);
-            case PrefsStore.EXT_RES_AUTO:
-            default:                       return I18n.t(S.setsec_ext_res_auto_short);
+    public static String extDisplaySummary(Context ctx) {
+        if (ExternalDisplayController.isProjecting()) return I18n.t(S.ext_status_projecting);
+        if (ExternalDisplayController.getInstance().hasAvailableDisplay()) return I18n.t(S.ext_status_connected);
+        switch (DisplayPrefs.getExtResolution(ctx)) {
+            case ExternalDisplayLogic.MODE_NATIVE_1X: return I18n.t(S.setsec_ext_res_native_1x_short);
+            case ExternalDisplayLogic.MODE_NATIVE_2X: return I18n.t(S.setsec_ext_res_native_2x_short);
+            case ExternalDisplayLogic.MODE_1080P_FIT: return I18n.t(S.setsec_ext_res_1080p_short);
+            case ExternalDisplayLogic.MODE_720P_FIT: return I18n.t(S.setsec_ext_res_720p_short);
+            case ExternalDisplayLogic.MODE_AUTO:
+            default: return I18n.t(S.setsec_ext_res_auto_short);
         }
     }
 
+    public static String gamepadSummary(Context ctx) {
+        if (!PrefsStore.isGamepadEnabled(ctx)) return I18n.t(S.common_disabled);
+        int count = GamepadServer.listDevices().size();
+        if (count > 0) {
+            return I18n.p(S.setsec_gamepad_connected_one, S.setsec_gamepad_connected_other, count);
+        }
+        return I18n.t(S.common_enabled);
+    }
+
     public static String keybindingsSummary(Context ctx) {
-        KeybindingLogic.Config cfg = PrefsStore.getKeybindings(ctx);
+        KeybindingLogic.Config cfg = InputPrefs.getKeybindings(ctx);
         if (cfg.isDefault()) return I18n.t(S.setsec_kbd_summary_default);
         return I18n.p(S.setsec_kbd_summary_custom_one, S.setsec_kbd_summary_custom_other, cfg.customCount());
     }
@@ -175,7 +192,7 @@ public final class SettingsSectionActivity extends OronixActivity {
         if (ctx == null) return 0;
         int cnt = 0;
         if (!SystemSettingsIntents.hasAllFilesAccess(ctx)
-                && PrefsStore.usesExternalStorageBinds(ctx, null)) {
+                && DistroPrefs.usesExternalStorageBinds(ctx, null)) {
             cnt++;
         }
         if (Build.VERSION.SDK_INT >= 33

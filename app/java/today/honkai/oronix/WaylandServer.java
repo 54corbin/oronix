@@ -31,6 +31,7 @@ import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.gpu.TurnipLogic;
 import today.honkai.oronix.gpu.TurnipStore;
 import today.honkai.oronix.input.GraphicsTabletLogic;
+import today.honkai.oronix.input.InputPrefs;
 import today.honkai.oronix.x11.DndLogic;
 import today.honkai.oronix.x11.WaylandClipboardBridge;
 
@@ -506,7 +507,7 @@ public final class WaylandServer {
             try {
                 lastGpuFlags = nativeGpuStatus();
                 nativeSetTabletCursorMode(
-                    GraphicsTabletLogic.cursorStyleToNativeInt(PrefsStore.getExtTabletCursorStyle(appCtx)));
+                    GraphicsTabletLogic.cursorStyleToNativeInt(InputPrefs.getExtTabletCursorStyle(appCtx)));
                 boolean wantHud;
                 synchronized (HUD_LOCK) { wantHud = hudActiveCount > 0; }
                 if (wantHud) nativeSetHudEnabled(true);

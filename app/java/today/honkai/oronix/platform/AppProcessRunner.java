@@ -232,7 +232,7 @@ public final class AppProcessRunner {
             System.currentTimeMillis(), SystemClock.elapsedRealtime());
         synchronized (RUNNING_APPS) { RUNNING_APPS.add(ra); }
         SessionManager.notifyStateChanged();
-        ReliabilityMonitor.maybeWarnHeavyWorkload(ctx);
+        ReliabilityUi.maybeWarnHeavyWorkload(ctx);
 
         final Context appCtx = ctx.getApplicationContext();
         Thread reader = new Thread(() -> {

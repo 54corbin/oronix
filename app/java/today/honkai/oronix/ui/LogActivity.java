@@ -19,11 +19,11 @@ import today.honkai.oronix.I18n;
 import today.honkai.oronix.R;
 import today.honkai.oronix.S;
 import today.honkai.oronix.core.AppLogStore;
-import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.platform.DiagnosticsCollector;
 import today.honkai.oronix.platform.DiagnosticsLogic;
+import today.honkai.oronix.platform.PlatformPrefs;
 import today.honkai.oronix.platform.PrivacyController;
 
 public final class LogActivity extends OronixActivity {
@@ -183,7 +183,7 @@ public final class LogActivity extends OronixActivity {
     }
 
     private void onUploadDiagnosticsClicked() {
-        String url = PrefsStore.getDiagUploadUrl(this);
+        String url = PlatformPrefs.getDiagUploadUrl(this);
         if (url.isEmpty()) {
             showConfigureDiagEndpointDialog(true);
         } else {
@@ -207,7 +207,7 @@ public final class LogActivity extends OronixActivity {
         box.addView(msg);
 
         UiKit.InputField field = UiKit.inputField(this, p, I18n.t(S.rel_diag_upload_url_label),
-            I18n.t(S.rel_diag_upload_url_hint), PrefsStore.getDiagUploadUrl(this), false);
+            I18n.t(S.rel_diag_upload_url_hint), PlatformPrefs.getDiagUploadUrl(this), false);
         field.edit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         field.setMonospace();
         box.addView(field.root, UiKit.lpMatchWrap(this, 0, 0));
@@ -220,7 +220,7 @@ public final class LogActivity extends OronixActivity {
             });
         } else {
             sd.addSecondaryAction(p, I18n.t(S.common_clear), () -> {
-                PrefsStore.setDiagUploadUrl(this, "");
+                PlatformPrefs.setDiagUploadUrl(this, "");
                 sd.dismiss();
                 Toast.makeText(this, I18n.t(S.rel_diag_upload_url_cleared), Toast.LENGTH_SHORT).show();
             });
@@ -229,7 +229,7 @@ public final class LogActivity extends OronixActivity {
             I18n.t(uploadAfterSave ? S.rel_diag_upload_url_save_upload : S.common_save), () -> {
                 String raw = field.getTrimmed();
                 if (raw.isEmpty() && !uploadAfterSave) {
-                    PrefsStore.setDiagUploadUrl(this, "");
+                    PlatformPrefs.setDiagUploadUrl(this, "");
                     sd.dismiss();
                     Toast.makeText(this, I18n.t(S.rel_diag_upload_url_cleared), Toast.LENGTH_SHORT).show();
                     return;
@@ -239,7 +239,7 @@ public final class LogActivity extends OronixActivity {
                     field.setError(I18n.t(S.rel_diag_upload_url_invalid));
                     return;
                 }
-                PrefsStore.setDiagUploadUrl(this, resolved);
+                PlatformPrefs.setDiagUploadUrl(this, resolved);
                 sd.dismiss();
                 if (uploadAfterSave) {
                     confirmUploadDiagnostics(resolved);

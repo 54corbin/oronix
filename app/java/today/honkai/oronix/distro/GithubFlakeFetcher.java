@@ -14,13 +14,13 @@ import java.util.function.Consumer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
 import today.honkai.oronix.core.GithubMirrorPolicy;
-import today.honkai.oronix.core.GuestCommandRunner;
 import today.honkai.oronix.core.HttpClient;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.NixCommonLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.VerifiedFetch;
+import today.honkai.oronix.platform.GuestCommandRunner;
 
 /**
  * Host-side GitHub flake archive prefetcher using {@link PrefsStore#githubCandidateUrls} mirror failover.
@@ -128,12 +128,8 @@ public final class GithubFlakeFetcher {
         List<String> missing = findMissingStorePaths(ctx, inputStorePaths);
         if (missing.isEmpty()) return true;
 
-        String substitutersOrNull = null;
-        if (!PrefsStore.isManualMirror(ctx, inst) && !PrefsStore.hasEnabledExtraCache(ctx)) {
-            String primary = MirrorLogic.nixPrimarySubstituter(PrefsStore.effectiveMirror(ctx, inst));
-            if (!primary.isEmpty()) substitutersOrNull = primary;
-        }
-        String preCmd = NixCommonLogic.buildPrefetchStorePathsCmd(missing, substitutersOrNull);
+        String primary = DistroPrefs.primarySubstituterIfFastPath(ctx, inst, true);
+        String preCmd = NixCommonLogic.buildPrefetchStorePathsCmd(missing, primary);
         if (!preCmd.isEmpty()) {
             status(onStatus, I18n.t(S.repo_stage_prefetch_deps));
             GuestCommandRunner.CmdResult r = GuestCommandRunner.runGuestCmdFull(

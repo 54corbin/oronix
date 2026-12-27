@@ -1,4 +1,4 @@
-package today.honkai.oronix.core;
+package today.honkai.oronix.platform;
 
 import android.content.Context;
 import java.io.ByteArrayOutputStream;
@@ -7,14 +7,17 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.S;
+import today.honkai.oronix.core.AppLogStore;
+import today.honkai.oronix.core.GuestConfigLogic;
+import today.honkai.oronix.core.GuestScriptSync;
+import today.honkai.oronix.core.HttpClient;
+import today.honkai.oronix.core.NixCommonLogic;
 import today.honkai.oronix.distro.SharedNixStore;
-import today.honkai.oronix.platform.DiagnosticsLogic;
-import today.honkai.oronix.platform.ReliabilityLogic;
-import today.honkai.oronix.platform.ReliabilityMonitor;
 
 /**
  * Guest process execution over {@link PtyBridge} pipes, ANSI status-line extraction,
@@ -120,11 +123,6 @@ public final class GuestCommandRunner {
             out.toString(StandardCharsets.UTF_8.name()), truncated[0], PtyBridge.wasSignaled(detailed));
     }
 
-    static int runGuestCmdStream(Context ctx, File rootfs, String proxy, String cmd,
-                                 HttpClient.CancelToken cancel, HttpClient.StreamConsumer consumer) throws IOException {
-        return PtyBridge.exitCodeOf(runGuestCmdStreamDetailed(ctx, rootfs, proxy, cmd, cancel, consumer));
-    }
-
     public static long runGuestCmdStreamDetailed(Context ctx, File rootfs, String proxy, String cmd,
                                           HttpClient.CancelToken cancel,
                                           HttpClient.StreamConsumer consumer) throws IOException {
@@ -138,14 +136,13 @@ public final class GuestCommandRunner {
         if (cancel != null) cancel.check();
         int[] pair = spawnGuestPipe(ctx, rootfs, proxy, cmd, extraBinds);
         int fd = pair[0], pid = pair[1];
-        if (cancel != null) {
-            cancel.pid.set(pid);
-            if (cancel.isCancelled()) {
-                ReliabilityMonitor.markUserKilledPid(pid);
-                PtyBridge.killGroup(pid, false);
-            }
-        }
-        boolean aborted = false;
+        // A consumer failure can race a queued cancellation, even after waitPid returns.
+        AtomicBoolean killable = new AtomicBoolean(true);
+        Runnable stopChild = () -> {
+            if (!killable.compareAndSet(true, false)) return;
+            ReliabilityMonitor.markUserKilledPid(pid);
+            PtyBridge.killGroup(pid, false);
+        };
         InputStream pipeIn = new InputStream() {
             private byte[] scratch;
             private long lastSampleUi = 0L;
@@ -156,7 +153,7 @@ public final class GuestCommandRunner {
             }
             @Override public int read(byte[] b, int off, int len) throws IOException {
                 if (len <= 0) return 0;
-                if (cancel != null && cancel.isCancelled()) throw cancel.newCancelledException();
+                if (cancel != null) cancel.check();
                 long now = System.currentTimeMillis();
                 if (now - lastSampleUi >= 200L) {
                     lastSampleUi = now;
@@ -171,33 +168,30 @@ public final class GuestCommandRunner {
                     n = PtyBridge.readFd(fd, scratch);
                     if (n > 0) System.arraycopy(scratch, 0, b, off, n);
                 }
-                if (cancel != null && cancel.isCancelled()) throw cancel.newCancelledException();
+                if (cancel != null) cancel.check();
                 return n <= 0 ? -1 : n;
             }
         };
+        long detailed;
         try {
+            if (cancel != null) cancel.setCancelAction(stopChild);
             consumer.accept(pipeIn);
         } catch (Throwable t) {
-            aborted = true;
-            ReliabilityMonitor.markUserKilledPid(pid);
-            PtyBridge.killGroup(pid, false);
-            if (cancel != null && cancel.isCancelled()) throw cancel.newCancelledException();
+            stopChild.run();
+            if (cancel != null) cancel.check();
             if (t instanceof IOException) throw (IOException) t;
             if (t instanceof RuntimeException) throw (RuntimeException) t;
             throw new IOException(t);
         } finally {
-            PtyBridge.closeFd(fd);
-            if (cancel != null) {
-                cancel.pid.compareAndSet(pid, -1);
-                if (!aborted && cancel.isCancelled()) {
-                    ReliabilityMonitor.markUserKilledPid(pid);
-                    PtyBridge.killGroup(pid, false);
-                }
+            try {
+                PtyBridge.closeFd(fd);
+                detailed = PtyBridge.waitPidDetailed(pid);
+            } finally {
+                killable.set(false);
+                if (cancel != null) cancel.clearCancelAction(stopChild);
             }
-            if (aborted) PtyBridge.waitPid(pid);
         }
-        long detailed = PtyBridge.waitPidDetailed(pid);
-        if (cancel != null && cancel.isCancelled()) throw cancel.newCancelledException();
+        if (cancel != null) cancel.check();
         return detailed;
     }
 

@@ -20,6 +20,7 @@ import today.honkai.oronix.core.SystemSettingsIntents;
 import today.honkai.oronix.display.ExternalDisplayController;
 import today.honkai.oronix.display.ExternalDisplayLogic;
 import today.honkai.oronix.display.TouchpadControllerActivity;
+import today.honkai.oronix.distro.DistroPrefs;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.gpu.GpuCatalogLogic;
@@ -128,7 +129,7 @@ public final class GuideBanners {
     public static boolean maybeAddStorageGuide(Activity act, UiKit.Palette p, LinearLayout parent,
                                         Instance instOrNull, Runnable onEnable, Runnable onDismissed) {
         if (SystemSettingsIntents.hasAllFilesAccess(act) || PrefsStore.isStorageHintDismissed(act)
-                || !PrefsStore.usesExternalStorageBinds(act, instOrNull)) {
+                || !DistroPrefs.usesExternalStorageBinds(act, instOrNull)) {
             return false;
         }
         boolean isGlobal = instOrNull == null;

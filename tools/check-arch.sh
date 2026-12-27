@@ -5,7 +5,7 @@ set -euo pipefail
 # Enforces (9 gates):
 #   1. Package-directory consistency & no wildcard internal imports
 #   2. Root Manifest/JNI anchor pinning
-#   3. core/ package boundary (no ui/store/template/gpu/portal/x11/desktop/usb/api imports)
+#   3. core/ Oronix reference allowlist (core.*, I18n and S only)
 #   4. store/ (NixStore) isolation from core/distro/gpu/display/input/x11/portal/platform/desktop/usb/api
 #   5. Pure-JVM zero-Android boundary across all pure-JVM classes
 #   6. Zero AndroidX & zero legacy AlertDialog/Spinner widgets
@@ -189,19 +189,31 @@ if [ "$c2_err" -eq 0 ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 3. core/ boundary: no imports or FQN refs to ui|store|template|gpu|portal|x11|desktop|usb|api
+# 3. core/ boundary: only core.*, I18n and S in imports and qualified references
 # ---------------------------------------------------------------------------
-c3_err=0
-mapfile -t CORE_FILES < <(find "$JAVA_ROOT/core" -name '*.java' | sort)
-matches="$(scan_java_files '(^|[^A-Za-z0-9_$.])today\.honkai\.oronix\.(ui|store|template|gpu|portal|x11|desktop|usb|api)\.' "${CORE_FILES[@]}")"
+matches="$(python3 - <<'PY'
+import re
+import runpy
+
+# Share Gate 9's Java lexer and root exceptions, independent of its debt baseline.
+arch = runpy.run_path("tools/check-arch-ratchet.py")
+allowed = {"core", *arch["CORE_ALLOWED_ROOT_LEAVES"]}
+reference = re.compile(r"(?<![\w$.])today\s*\.\s*honkai\s*\.\s*oronix\s*\.\s*([\w$]+|\*)")
+for path in sorted((arch["JAVA_ROOT"] / "core").rglob("*.java")):
+    source = path.read_text(encoding="utf-8")
+    code = arch["NON_CODE"].sub(lambda m: " " + "\n" * m[0].count("\n"), source)
+    for match in reference.finditer(code):
+        if match[1] not in allowed:
+            line = code.count("\n", 0, match.start()) + 1
+            print(f"{path}:{line}: {arch['PREFIX']}{match[1]}")
+PY
+)"
 if [ -n "$matches" ]; then
     while IFS= read -r m; do
         fail "core/ boundary violation in $m"
     done <<< "$matches"
-    c3_err=1
-fi
-if [ "$c3_err" -eq 0 ]; then
-    pass "[3/9] core/ boundary (no dependency on ui/store/template/gpu/portal/x11/desktop/usb/api)"
+else
+    pass "[3/9] core/ boundary (only core.*, I18n and S allowed within Oronix)"
 fi
 
 # ---------------------------------------------------------------------------

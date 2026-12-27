@@ -217,12 +217,12 @@ public final class ExternalStylusController {
         hwStylusDetected = scanHardwareStylus();
         if (act != null) {
             stylusEverSeen = PrefsStore.hasExtStylusBeenSeen(act);
-            configuredMode = PrefsStore.getExtTabletMode(act);
-            forceProportions = PrefsStore.isExtTabletForceProportions(act);
-            areaScale = PrefsStore.getExtTabletAreaScale(act);
-            cursorStyle = PrefsStore.getExtTabletCursorStyle(act);
-            leftHanded = PrefsStore.isExtTabletLeftHanded(act);
-            hideDockInPenOnly = PrefsStore.isExtTabletHideDockInPenOnly(act);
+            configuredMode = InputPrefs.getExtTabletMode(act);
+            forceProportions = InputPrefs.isExtTabletForceProportions(act);
+            areaScale = InputPrefs.getExtTabletAreaScale(act);
+            cursorStyle = InputPrefs.getExtTabletCursorStyle(act);
+            leftHanded = InputPrefs.isExtTabletLeftHanded(act);
+            hideDockInPenOnly = InputPrefs.isExtTabletHideDockInPenOnly(act);
         }
         penOnlyLocked = GraphicsTabletLogic.MODE_PEN_ONLY.equals(configuredMode);
         sessionUnlockedFromPenOnly = false;
@@ -268,17 +268,17 @@ public final class ExternalStylusController {
 
         hwStylusDetected = scanHardwareStylus();
         if (!stylusEverSeen && PrefsStore.hasExtStylusBeenSeen(act)) stylusEverSeen = true;
-        String newCfgMode = PrefsStore.getExtTabletMode(act);
+        String newCfgMode = InputPrefs.getExtTabletMode(act);
         if (!newCfgMode.equals(configuredMode)) {
             configuredMode = newCfgMode;
             penOnlyLocked = GraphicsTabletLogic.MODE_PEN_ONLY.equals(configuredMode);
             sessionUnlockedFromPenOnly = false;
         }
-        forceProportions = PrefsStore.isExtTabletForceProportions(act);
-        areaScale = PrefsStore.getExtTabletAreaScale(act);
-        cursorStyle = PrefsStore.getExtTabletCursorStyle(act);
-        leftHanded = PrefsStore.isExtTabletLeftHanded(act);
-        hideDockInPenOnly = PrefsStore.isExtTabletHideDockInPenOnly(act);
+        forceProportions = InputPrefs.isExtTabletForceProportions(act);
+        areaScale = InputPrefs.getExtTabletAreaScale(act);
+        cursorStyle = InputPrefs.getExtTabletCursorStyle(act);
+        leftHanded = InputPrefs.isExtTabletLeftHanded(act);
+        hideDockInPenOnly = InputPrefs.isExtTabletHideDockInPenOnly(act);
         effectiveMode = computeEffectiveMode();
         syncNativeCursorMode();
 

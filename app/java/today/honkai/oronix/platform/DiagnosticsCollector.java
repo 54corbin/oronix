@@ -563,7 +563,7 @@ public final class DiagnosticsCollector {
             .pulseRunning(PulseServer.isRunning())
             .micPrefEnabled(PrefsStore.isMicEnabled(app))
             .recordAudioGranted(SystemSettingsIntents.hasRecordAudioPermission(app))
-            .micPreset(PrefsStore.getMicPreset(app))
+            .micPreset(PlatformPrefs.getMicPreset(app))
             .micFgsDeferred(LinuxService.isMicFgsDeferred())
             .activeRecordStreams(PulseServer.hasActiveRecordStreams())
             .gamepadRunning(GamepadServer.isRunning())

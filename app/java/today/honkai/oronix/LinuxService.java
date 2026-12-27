@@ -25,6 +25,7 @@ import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.platform.AppProcessRunner;
 import today.honkai.oronix.platform.AudioFocusController;
 import today.honkai.oronix.platform.AudioFocusLogic;
+import today.honkai.oronix.platform.PlatformPrefs;
 import today.honkai.oronix.platform.PrivacyController;
 import today.honkai.oronix.platform.ProcInstanceMapper;
 import today.honkai.oronix.platform.SessionManager;
@@ -144,7 +145,7 @@ public final class LinuxService extends Service {
     /* ---------------- Service runtime controllers ---------------- */
 
     public static void setAudioFocusPolicy(Context ctx, String policy) {
-        PrefsStore.setAudioFocusPolicy(ctx, policy);
+        PlatformPrefs.setAudioFocusPolicy(ctx, policy);
         LinuxService svc = instance;
         if (svc != null && !svc.destroyed) svc.audioFocus.onPolicyChanged();
     }
@@ -155,7 +156,7 @@ public final class LinuxService extends Service {
     }
 
     public static void setMicPreset(Context ctx, String preset) {
-        PrefsStore.setMicPreset(ctx, preset);
+        PlatformPrefs.setMicPreset(ctx, preset);
         syncMicPolicy(ctx);
     }
 
@@ -190,7 +191,7 @@ public final class LinuxService extends Service {
             userEnabled, hasPermission, serviceActive, micFgsGranted);
         micFgsDeferred = state.fgsDeferred;
         PulseServer.setMicConfig(state.pulseMicEnabled,
-            AudioFocusLogic.micPresetNativeCode(PrefsStore.getMicPreset(ctx)));
+            AudioFocusLogic.micPresetNativeCode(PlatformPrefs.getMicPreset(ctx)));
     }
 
     public static void setKeepCpuAwakeEnabled(Context ctx, boolean enabled) {

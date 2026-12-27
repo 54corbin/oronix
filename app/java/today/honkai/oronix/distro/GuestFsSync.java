@@ -952,8 +952,8 @@ public final class GuestFsSync {
         if (!rootfs.isDirectory()) return;
         String instId = inst.id != null ? inst.id : "";
         try {
-            if (PrefsStore.isManualMirror(ctx, inst)) return;
-            MirrorLogic.MirrorSpec m = PrefsStore.effectiveMirror(ctx, inst);
+            if (DistroPrefs.isManualMirror(ctx, inst)) return;
+            MirrorLogic.MirrorSpec m = DistroPrefs.effectiveMirror(ctx, inst);
             File etc = new File(rootfs, "etc");
             if (PosixFs.isSymlink(etc) || (etc.exists() && !etc.isDirectory())) {
                 logFsSyncWarn(instId, "Skipped /etc/nix/nix.conf: /etc is not a directory", null);

@@ -35,7 +35,7 @@ import today.honkai.oronix.R;
 import today.honkai.oronix.S;
 import today.honkai.oronix.core.HttpClient;
 import today.honkai.oronix.core.MirrorLogic;
-import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.distro.DistroPrefs;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.distro.SharedNixStore;
@@ -481,7 +481,7 @@ public final class StoreActivity extends OronixActivity {
         String rev = sourceState != null ? sourceState.shortRev() : I18n.t(S.nix_rev_unpinned);
         String origin = (sourceSpec != null && sourceSpec.isFlake())
             ? sourceSpec.flakeUrl
-            : MirrorLogic.displayName(PrefsStore.effectiveMirror(this, instance));
+            : MirrorLogic.displayName(DistroPrefs.effectiveMirror(this, instance));
         String histTag = (sourceState != null && !sourceState.history.isEmpty()) ? " ▾" : "";
         metaLine.setText(rev + histTag + " · " + StoreUi.formatPackageCount(indexedCount) + " · " + origin);
     }

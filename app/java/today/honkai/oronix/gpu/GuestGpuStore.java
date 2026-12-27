@@ -35,7 +35,6 @@ import org.json.JSONObject;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
 import today.honkai.oronix.core.AppLogStore;
-import today.honkai.oronix.core.GuestCommandRunner;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.GuestPathResolver;
 import today.honkai.oronix.core.GuestScriptAssets;
@@ -47,6 +46,7 @@ import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.distro.SharedNixStore;
+import today.honkai.oronix.platform.GuestCommandRunner;
 
 /**
  * Zero-Nix immutable Linux Guest GPU driver pack store mounted read-only at {@code /run/oronix/gpu}.

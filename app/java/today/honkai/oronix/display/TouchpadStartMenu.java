@@ -39,10 +39,10 @@ import today.honkai.oronix.I18n;
 import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.R;
 import today.honkai.oronix.S;
-import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
+import today.honkai.oronix.input.InputPrefs;
 import today.honkai.oronix.input.KeybindingLogic;
 import today.honkai.oronix.input.WaylandKeyboardController;
 import today.honkai.oronix.ui.UiKit;
@@ -457,7 +457,7 @@ final class TouchpadStartMenu {
         int action = ev.getAction();
         boolean isVirtual = ev.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD;
         int rawEvdev = isVirtual ? 0 : WaylandKeyboardController.resolveRawEvdev(ev);
-        KeybindingLogic.Config cfg = PrefsStore.getKeybindings(act);
+        KeybindingLogic.Config cfg = InputPrefs.getKeybindings(act);
         boolean isEffectiveEsc = (isVirtual || rawEvdev <= 0)
             ? (kc == KeyEvent.KEYCODE_ESCAPE)
             : (cfg.remapFor(rawEvdev) == KeybindingLogic.EVDEV_ESC);

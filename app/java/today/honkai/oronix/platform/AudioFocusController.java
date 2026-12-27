@@ -20,7 +20,6 @@ import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.PulseServer;
 import today.honkai.oronix.R;
 import today.honkai.oronix.S;
-import today.honkai.oronix.core.PrefsStore;
 
 /**
  * Coordinates Android {@link AudioFocusRequest}, {@link AudioManager#ACTION_AUDIO_BECOMING_NOISY}
@@ -83,7 +82,7 @@ public final class AudioFocusController {
         this.service = svc;
         this.restoreAction = restoreAudioAction != null ? restoreAudioAction : "";
         this.audioManager = (AudioManager) svc.getSystemService(Context.AUDIO_SERVICE);
-        this.logic = new AudioFocusLogic(PrefsStore.getAudioFocusPolicy(svc));
+        this.logic = new AudioFocusLogic(PlatformPrefs.getAudioFocusPolicy(svc));
         PulseServer.setActiveStreamsListener(active -> main.post(() -> {
             if (service == svc) apply(logic.onActiveStreamsChanged(active));
         }));
@@ -100,7 +99,7 @@ public final class AudioFocusController {
             return;
         }
         if (service == null) return;
-        apply(logic.onPolicyChanged(PrefsStore.getAudioFocusPolicy(service)));
+        apply(logic.onPolicyChanged(PlatformPrefs.getAudioFocusPolicy(service)));
     }
 
     public void onUserRestoreAudio() {

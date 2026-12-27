@@ -39,6 +39,7 @@ import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.input.CapturedMouseController;
 import today.honkai.oronix.input.ExternalStylusController;
 import today.honkai.oronix.input.GraphicsTabletLogic;
+import today.honkai.oronix.input.InputPrefs;
 import today.honkai.oronix.input.KeyBridgeClient;
 import today.honkai.oronix.input.KeyBridgeHost;
 import today.honkai.oronix.input.KeyBridgeLogic;
@@ -181,7 +182,7 @@ public final class TouchpadControllerActivity extends Activity
         new ExternalDisplayController.ExternalDisplayListener() {
             @Override public void onExternalStateChanged() {
                 if (!isAlive()) return;
-                String curMode = PrefsStore.getExtHwKbdMode(TouchpadControllerActivity.this);
+                String curMode = DisplayPrefs.getExtHwKbdMode(TouchpadControllerActivity.this);
                 if (!curMode.equals(lastObservedHwKbdMode)) {
                     lastObservedHwKbdMode = curMode;
                     if (ime != null) ime.syncHardwareKeyboardPolicy();
@@ -214,8 +215,8 @@ public final class TouchpadControllerActivity extends Activity
         wideLandscape = ExternalDisplayLogic.isWideLandscapeLayout(initCfg.screenWidthDp, isLandscape);
         modBarRight = PrefsStore.isExtModBarRight(this);
         oledDimmed = PrefsStore.isExtOledDimEnabled(this);
-        String initDockPos = PrefsStore.getExtDockPos(this);
-        lastObservedHwKbdMode = PrefsStore.getExtHwKbdMode(this);
+        String initDockPos = DisplayPrefs.getExtDockPos(this);
+        lastObservedHwKbdMode = DisplayPrefs.getExtHwKbdMode(this);
 
         railLogic = new ModifierRailLogic(railListener);
         railLogic.setEnabled(true);
@@ -350,14 +351,14 @@ public final class TouchpadControllerActivity extends Activity
             WaylandServer.setSoftCursor(activeWinId, true);
             if (hasWindowFocus() && !isStartMenuOpen()) WaylandServer.setFocus(activeWinId, true);
         }
-        String curHwKbd = PrefsStore.getExtHwKbdMode(this);
+        String curHwKbd = DisplayPrefs.getExtHwKbdMode(this);
         boolean hwKbdChanged = !curHwKbd.equals(lastObservedHwKbdMode);
         lastObservedHwKbdMode = curHwKbd;
         ime.onResume();
         if (hwKbdChanged) ime.syncHardwareKeyboardPolicy();
         ime.syncHwX11Ime(getResources().getConfiguration());
         ime.syncManualImeButton();
-        dockView.applyPosition(PrefsStore.getExtDockPos(this), false, attachedToController, activeWinId);
+        dockView.applyPosition(DisplayPrefs.getExtDockPos(this), false, attachedToController, activeWinId);
         if (stylusController != null) stylusController.onResume();
         syncHudState(false);
         applyOledDimState();
@@ -896,7 +897,7 @@ public final class TouchpadControllerActivity extends Activity
     }
     @Override public float getImeCursorDensity() { return ExternalDisplayController.getInstance().externalDispPxPerLogicalPx(); }
     @Override public void onImeButtonStateChanged(boolean s, boolean active, boolean en, boolean ad) { imeBtnActive = active; syncKbdButton(); }
-    @Override public String getHwKbdMode() { return PrefsStore.getExtHwKbdMode(this); }
+    @Override public String getHwKbdMode() { return DisplayPrefs.getExtHwKbdMode(this); }
     @Override public int getActiveVirtualModMask() { return railLogic != null ? railLogic.getActiveVirtualModMask() : 0; }
 
     @Override public int getKeyWinId() { return activeWinId; }
@@ -909,7 +910,7 @@ public final class TouchpadControllerActivity extends Activity
     @Override public boolean shouldSuppressMouseNavKey(int keyCode, long nowMs) { return mouseController != null && mouseController.shouldSuppressMouseNavKey(keyCode, nowMs); }
     @Override public void onStylusEraserToggle() { if (stylusController != null) stylusController.toggleStylusEraser(); }
     @Override public boolean onExternalAltTab(boolean reverse) { return ExternalDisplayController.getInstance().cycleWindow(reverse); }
-    @Override public KeybindingLogic.Config getKeybindingConfig() { return PrefsStore.getKeybindings(this); }
+    @Override public KeybindingLogic.Config getKeybindingConfig() { return InputPrefs.getKeybindings(this); }
     @Override public int getKeyContextFlags() {
         return KeybindingLogic.CTX_EXTERNAL_DISPLAY
             | (isPointerLockedOrCaptured() ? KeybindingLogic.CTX_POINTER_LOCKED : 0)

@@ -22,8 +22,11 @@ import today.honkai.oronix.core.ComponentHubLogic;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.SystemSettingsIntents;
 import today.honkai.oronix.core.UpdateManifestLogic;
+import today.honkai.oronix.display.DisplayPrefs;
+import today.honkai.oronix.display.ExternalDisplayLogic;
 import today.honkai.oronix.display.ViewportLayoutLogic;
 import today.honkai.oronix.input.ImePolicyLogic;
+import today.honkai.oronix.input.InputPrefs;
 import today.honkai.oronix.input.KeyBridgeClient;
 import today.honkai.oronix.input.KeyBridgeLogic;
 import today.honkai.oronix.input.KeybindingLogic;
@@ -186,8 +189,8 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
             FormBuilder.RadioOption.of(ImePolicyLogic.IME_MODE_OVERLAY,
                 I18n.t(S.distro_ime_overlay), I18n.t(S.setsec_ime_overlay_sub))
         );
-        form.radioCard(6, opts, PrefsStore.getImeMode(act), key -> {
-            PrefsStore.setImeMode(act, key);
+        form.radioCard(6, opts, InputPrefs.getImeMode(act), key -> {
+            InputPrefs.setImeMode(act, key);
             WaylandServer.refreshDisplaySettings();
             host.render();
         });
@@ -212,8 +215,8 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
             FormBuilder.RadioOption.of(ViewportLayoutLogic.BACK_MODE_IGNORE,
                 I18n.t(S.distro_back_ignore), null)
         );
-        form.radioCard(6, opts, PrefsStore.getBackMode(act), key -> {
-            PrefsStore.setBackMode(act, key);
+        form.radioCard(6, opts, DisplayPrefs.getBackMode(act), key -> {
+            DisplayPrefs.setBackMode(act, key);
             host.render();
         });
     }
@@ -343,7 +346,7 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
 
     private void saveKeybindings(KeybindingLogic.Config nextCfg) {
         Activity act = host.activity();
-        PrefsStore.setKeybindings(act, nextCfg);
+        InputPrefs.setKeybindings(act, nextCfg);
         KeyBridgeClient.getInstance().onConfigChanged(act);
         host.render();
     }
@@ -501,13 +504,13 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
                     I18n.t(S.setsec_kb_scope_all_confirm_title),
                     I18n.t(S.setsec_kb_scope_all_confirm_msg),
                     I18n.t(S.setsec_kb_scope_all_confirm_btn), false, () -> {
-                        PrefsStore.setKeyBridgeScope(act, key);
+                        InputPrefs.setKeyBridgeScope(act, key);
                         KeyBridgeClient.getInstance().onConfigChanged(act);
                         host.render();
                     });
                 return;
             }
-            PrefsStore.setKeyBridgeScope(act, key);
+            InputPrefs.setKeyBridgeScope(act, key);
             KeyBridgeClient.getInstance().onConfigChanged(act);
             host.render();
         });
@@ -519,23 +522,23 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
         host.page().setTitle(I18n.t(S.main_set_keybindings));
         host.page().setSubtitle(null);
 
-        KeybindingLogic.Config cfg = PrefsStore.getKeybindings(act);
+        KeybindingLogic.Config cfg = InputPrefs.getKeybindings(act);
 
         /* 1. Local Physical Keyboard Input Mode */
-        String localHwKbdMode = PrefsStore.getLocalHwKbdMode(act);
+        String localHwKbdMode = DisplayPrefs.getLocalHwKbdMode(act);
         List<FormBuilder.RadioOption> hwKbdOpts = Arrays.asList(
-            FormBuilder.RadioOption.of(PrefsStore.EXT_HW_KBD_ANDROID_IME,
+            FormBuilder.RadioOption.of(ExternalDisplayLogic.HW_KBD_ANDROID_IME,
                 I18n.t(S.setsec_ime_hw_kbd_android_title), I18n.t(S.setsec_ime_hw_kbd_android_sub)),
-            FormBuilder.RadioOption.of(PrefsStore.EXT_HW_KBD_DIRECT,
+            FormBuilder.RadioOption.of(ExternalDisplayLogic.HW_KBD_DIRECT,
                 I18n.t(S.setsec_ime_hw_kbd_direct_title), I18n.t(S.setsec_ime_hw_kbd_direct_sub))
         );
         form.radioSection(I18n.t(S.setsec_ime_sec_hw_kbd), hwKbdOpts, localHwKbdMode, key -> {
-            PrefsStore.setLocalHwKbdMode(act, key);
+            DisplayPrefs.setLocalHwKbdMode(act, key);
             WaylandServer.refreshDisplaySettings();
             host.render();
         });
 
-        if (PrefsStore.EXT_HW_KBD_ANDROID_IME.equals(localHwKbdMode)) {
+        if (ExternalDisplayLogic.HW_KBD_ANDROID_IME.equals(localHwKbdMode)) {
             List<FormBuilder.RadioOption> imeWinOpts = Arrays.asList(
                 FormBuilder.RadioOption.of(ImePolicyLogic.HW_KBD_IME_WIN_OFF,
                     I18n.t(S.setsec_ime_hw_win_off_title), null),
@@ -545,8 +548,8 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
                     I18n.t(S.setsec_ime_hw_win_auto_title), I18n.t(S.setsec_ime_hw_win_auto_sub))
             );
             form.radioSection(I18n.t(S.setsec_ime_sec_hw_win), imeWinOpts,
-                PrefsStore.getLocalHwKbdImeWindowMode(act), key -> {
-                    PrefsStore.setLocalHwKbdImeWindowMode(act, key);
+                InputPrefs.getLocalHwKbdImeWindowMode(act), key -> {
+                    InputPrefs.setLocalHwKbdImeWindowMode(act, key);
                     WaylandServer.refreshDisplaySettings();
                     host.render();
                 });
@@ -607,7 +610,7 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
                     I18n.t(S.setsec_kbd_reset_confirm_title),
                     I18n.t(S.setsec_kbd_reset_confirm_msg),
                     I18n.t(S.common_reset), true, () -> {
-                        PrefsStore.resetKeybindings(act);
+                        InputPrefs.resetKeybindings(act);
                         KeyBridgeClient.getInstance().onConfigChanged(act);
                         Toast.makeText(act, I18n.t(S.setsec_kbd_reset_done), Toast.LENGTH_SHORT).show();
                         host.render();

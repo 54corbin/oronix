@@ -9,26 +9,10 @@ import java.util.List;
 import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import today.honkai.oronix.GamepadServer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
-import today.honkai.oronix.display.ExternalDisplayLogic;
-import today.honkai.oronix.display.HudLogic;
-import today.honkai.oronix.display.ViewportLayoutLogic;
-import today.honkai.oronix.distro.Instance;
-import today.honkai.oronix.distro.InstanceStore;
-import today.honkai.oronix.input.GraphicsTabletLogic;
-import today.honkai.oronix.input.ImePolicyLogic;
-import today.honkai.oronix.input.KeyBridgeLogic;
-import today.honkai.oronix.input.KeybindingLogic;
-import today.honkai.oronix.platform.AudioFocusLogic;
-import today.honkai.oronix.platform.DiagnosticsLogic;
 
-/**
- * Core {@link SharedPreferences} keys, getters, setters, and display summaries grouped by domain
- * (general/theme/lang, mirror/network/proxy, display/viewport/HUD, input/trackpad/tablet/gamepad,
- * and GPU/Turnip/compat). NixStore-specific preferences are isolated in {@link StorePrefs}.
- */
+/** Shared preference keys and domain-independent access to Oronix settings. */
 public final class PrefsStore {
     static final String PREFS = "oronix_prefs";
     private static final String SECRET_PREFS = "oronix_secrets";
@@ -61,40 +45,24 @@ public final class PrefsStore {
     static final String MIRROR_TUNA = MirrorLogic.ID_TUNA;
 
     /* --- Display / Viewport / HUD / External Display --- */
-    static final String KEY_STATUS_BAR_MODE = "wayland_status_bar";
-    static final String KEY_CUTOUT_MAX_DP = "wayland_cutout_max_dp";
-    static final String KEY_IME_MODE = "wayland_ime_mode";
-    static final String KEY_BACK_MODE = "wayland_back_mode";
+    public static final String KEY_STATUS_BAR_MODE = "wayland_status_bar";
+    public static final String KEY_CUTOUT_MAX_DP = "wayland_cutout_max_dp";
+    public static final String KEY_IME_MODE = "wayland_ime_mode";
+    public static final String KEY_BACK_MODE = "wayland_back_mode";
     static final String KEY_HUD_ENABLED = "wayland_hud_enabled";
-    static final String KEY_HUD_POSITION = "wayland_hud_position";
+    public static final String KEY_HUD_POSITION = "wayland_hud_position";
 
-    public static final String EXT_RES_AUTO = ExternalDisplayLogic.MODE_AUTO;
-    public static final String EXT_RES_NATIVE_1X = ExternalDisplayLogic.MODE_NATIVE_1X;
-    public static final String EXT_RES_NATIVE_2X = ExternalDisplayLogic.MODE_NATIVE_2X;
-    public static final String EXT_RES_1080P_FIT = ExternalDisplayLogic.MODE_1080P_FIT;
-    public static final String EXT_RES_720P_FIT = ExternalDisplayLogic.MODE_720P_FIT;
-    public static final String EXT_MODE_AUTO = ExternalDisplayLogic.EXT_MODE_AUTO;
-    public static final String EXT_MODE_PRESENTATION = ExternalDisplayLogic.EXT_MODE_PRESENTATION;
-    public static final String EXT_MODE_NATIVE_DESKTOP = ExternalDisplayLogic.EXT_MODE_NATIVE_DESKTOP;
-    static final String KEY_EXT_DISPLAY_MODE = "ext_display_mode";
+    public static final String KEY_EXT_DISPLAY_MODE = "ext_display_mode";
     static final String KEY_EXT_AUTO_PROJECT = "ext_display_auto_project";
-    static final String KEY_EXT_RESOLUTION = "ext_display_resolution";
+    public static final String KEY_EXT_RESOLUTION = "ext_display_resolution";
     static final String KEY_EXT_OLED_DIM = "ext_display_oled_dim";
     static final String KEY_EXT_MOD_BAR_RIGHT = "ext_display_mod_bar_right";
-    static final String EXT_DOCK_BOTTOM = ExternalDisplayLogic.DOCK_POS_BOTTOM;
-    static final String EXT_DOCK_TOP = ExternalDisplayLogic.DOCK_POS_TOP;
-    static final String EXT_DOCK_LEFT = ExternalDisplayLogic.DOCK_POS_LEFT;
-    static final String EXT_DOCK_RIGHT = ExternalDisplayLogic.DOCK_POS_RIGHT;
-    static final String KEY_EXT_DOCK_POS = "ext_display_dock_pos";
-    public static final String EXT_HW_KBD_DIRECT = ExternalDisplayLogic.HW_KBD_DIRECT;
-    public static final String EXT_HW_KBD_ANDROID_IME = ExternalDisplayLogic.HW_KBD_ANDROID_IME;
-    static final String KEY_EXT_HW_KBD_MODE = "ext_display_hw_kbd_mode";
-    static final String KEY_LOCAL_HW_KBD_MODE = "wayland_local_hw_kbd_mode";
-    static final String KEY_LOCAL_HW_KBD_IME_WINDOW = "wayland_local_hw_kbd_ime_window";
-    public static final String FILE_DIALOG_LINUX = ExternalDisplayLogic.FILE_DIALOG_LINUX_NATIVE;
-    public static final String FILE_DIALOG_ANDROID = ExternalDisplayLogic.FILE_DIALOG_ANDROID_SAF;
-    static final String KEY_FILE_DIALOG_MODE = "file_dialog_mode";
-    static final String KEY_EXT_FILE_DIALOG = "ext_display_file_dialog";
+    public static final String KEY_EXT_DOCK_POS = "ext_display_dock_pos";
+    public static final String KEY_EXT_HW_KBD_MODE = "ext_display_hw_kbd_mode";
+    public static final String KEY_LOCAL_HW_KBD_MODE = "wayland_local_hw_kbd_mode";
+    public static final String KEY_LOCAL_HW_KBD_IME_WINDOW = "wayland_local_hw_kbd_ime_window";
+    public static final String KEY_FILE_DIALOG_MODE = "file_dialog_mode";
+    public static final String KEY_EXT_FILE_DIALOG = "ext_display_file_dialog";
 
     /* --- Input / Trackpad / Modifier Rail / Tablet / Gamepad --- */
     public static final String TOUCH_MODE_DIRECT = "direct";
@@ -108,26 +76,24 @@ public final class PrefsStore {
     static final String KEY_MOD_RAIL_Y = "wayland_mod_rail_y";
     static final String KEY_THREE_FINGER_MMB = "wayland_three_finger_mmb";
     public static final String KEY_KEYBINDINGS = "wayland_keybindings";
-    static final String KEY_KEYBRIDGE_SCOPE = "keybridge_scope";
+    public static final String KEY_KEYBRIDGE_SCOPE = "keybridge_scope";
     static final String KEY_USB_BRIDGE_ENABLED = "usb_bridge_enabled";
     static final String KEY_USB_PER_INSTANCE_MIGRATED = "usb_per_instance_migrated";
     static final String KEY_USB_STORAGE_MOUNT = "usb_storage_mount";
     static final String KEY_USB_SDL_HID_LIBUSB = "usb_sdl_hid_libusb";
     static final String KEY_API_BRIDGE_ENABLED = "api_bridge_enabled";
     static final String KEY_API_TERMUX_COMPAT = "api_termux_compat";
-    private static final Object KEYBINDINGS_LOCK = new Object();
-    private static volatile KeybindingLogic.Config cachedKeybindings;
     static final String KEY_GAMEPAD_ENABLED = "gamepad_enabled";
     static final String KEY_GAMEPAD_RUMBLE_ENABLED = "gamepad_rumble_enabled";
-    static final String KEY_AUDIO_FOCUS_POLICY = "audio_focus_policy";
+    public static final String KEY_AUDIO_FOCUS_POLICY = "audio_focus_policy";
     static final String KEY_MIC_ENABLED = "audio_mic_enabled";
-    static final String KEY_MIC_PRESET = "audio_mic_preset";
-    static final String KEY_EXT_TABLET_MODE = "ext_tablet_mode";
-    static final String KEY_EXT_TABLET_PROPORTIONS = "ext_tablet_proportions";
-    static final String KEY_EXT_TABLET_AREA_SCALE = "ext_tablet_area_scale";
-    static final String KEY_EXT_TABLET_CURSOR_STYLE = "ext_tablet_cursor_style";
-    static final String KEY_EXT_TABLET_LEFT_HANDED = "ext_tablet_left_handed";
-    static final String KEY_EXT_TABLET_HIDE_DOCK = "ext_tablet_hide_dock";
+    public static final String KEY_MIC_PRESET = "audio_mic_preset";
+    public static final String KEY_EXT_TABLET_MODE = "ext_tablet_mode";
+    public static final String KEY_EXT_TABLET_PROPORTIONS = "ext_tablet_proportions";
+    public static final String KEY_EXT_TABLET_AREA_SCALE = "ext_tablet_area_scale";
+    public static final String KEY_EXT_TABLET_CURSOR_STYLE = "ext_tablet_cursor_style";
+    public static final String KEY_EXT_TABLET_LEFT_HANDED = "ext_tablet_left_handed";
+    public static final String KEY_EXT_TABLET_HIDE_DOCK = "ext_tablet_hide_dock";
     static final String KEY_EXT_STYLUS_SEEN = "ext_stylus_seen";
 
     /* --- GPU / Turnip / Compat --- */
@@ -145,8 +111,7 @@ public final class PrefsStore {
     public static final String KEY_HOST_SYSVK_PENDING = "host_sysvk_pending";
     public static final String KEY_HOST_SYSVK_BLOCKED_FP = "host_sysvk_blocked_fp";
     public static final String KEY_HOST_SYSVK_BLOCKED_ERR = "host_sysvk_blocked_err";
-    static final String KEY_DIAG_UPLOAD_URL = "diag_upload_url";
-    public static final String DEFAULT_DIAG_UPLOAD_URL = "https://oronix-doctor.honkai.today/diag";
+    public static final String KEY_DIAG_UPLOAD_URL = "diag_upload_url";
 
     /* --- Update & Component Hub --- */
     static final String KEY_AUTO_CHECK_UPDATES = "auto_check_updates";
@@ -222,18 +187,6 @@ public final class PrefsStore {
             out.add(s);
         }
         return out.toArray(new String[0]);
-    }
-
-    public static boolean usesExternalStorageBinds(Context ctx, Instance instOrNull) {
-        String extRoot = Environment.getExternalStorageDirectory().getAbsolutePath();
-        if (instOrNull != null) {
-            return GuestConfigLogic.usesExternalStorageBind(instOrNull.effectiveBinds(ctx), extRoot);
-        }
-        if (GuestConfigLogic.usesExternalStorageBind(parseBinds(getBindsRaw(ctx)), extRoot)) return true;
-        for (Instance inst : InstanceStore.list(ctx)) {
-            if (GuestConfigLogic.usesExternalStorageBind(inst.effectiveBinds(ctx), extRoot)) return true;
-        }
-        return false;
     }
 
     public static boolean isTurnipHintDismissed(Context ctx) { return prefs(ctx).getBoolean(KEY_TURNIP_HINT_DISMISSED, false); }
@@ -469,164 +422,27 @@ public final class PrefsStore {
         return false;
     }
 
-    public static int countManualMirrorInstances(Context ctx) {
-        int n = 0;
-        for (Instance inst : InstanceStore.list(ctx)) {
-            if (MirrorLogic.MIRROR_MANUAL.equals(inst.mirrorId)) n++;
-        }
-        return n;
-    }
-
     public static MirrorLogic.MirrorSpec activeMirror(Context ctx) {
         MirrorCatalogStore.activeCatalog(ctx);
         return MirrorLogic.find(getCustomMirrors(ctx), getMirror(ctx));
-    }
-
-    public static MirrorLogic.MirrorSpec effectiveMirror(Context ctx, Instance inst) {
-        MirrorCatalogStore.activeCatalog(ctx);
-        if (inst != null && inst.mirrorId != null && !inst.mirrorId.isEmpty()
-                && !MirrorLogic.MIRROR_MANUAL.equals(inst.mirrorId)) {
-            return MirrorLogic.find(getCustomMirrors(ctx), inst.mirrorId);
-        }
-        return activeMirror(ctx);
-    }
-
-    public static boolean isManualMirror(Context ctx, Instance inst) {
-        if (inst != null && MirrorLogic.MIRROR_MANUAL.equals(inst.mirrorId)) return true;
-        if (inst != null && inst.mirrorId != null && !inst.mirrorId.isEmpty()) return false;
-        return !isSyncMirrorsEnabled(ctx);
     }
 
     public static String mirrorLabel(Context ctx) {
         return MirrorLogic.displayName(activeMirror(ctx));
     }
 
-    /* ======================== DISPLAY / VIEWPORT / HUD / EXT ======================== */
-
-    public static String getStatusBarMode(Context ctx) {
-        return ViewportLayoutLogic.normalizeStatusBarMode(
-            prefs(ctx).getString(KEY_STATUS_BAR_MODE, ViewportLayoutLogic.STATUS_BAR_LANDSCAPE));
-    }
-    public static void setStatusBarMode(Context ctx, String v) {
-        prefs(ctx).edit().putString(KEY_STATUS_BAR_MODE, ViewportLayoutLogic.normalizeStatusBarMode(v)).apply();
-    }
-    public static String statusBarModeLabel(String mode) {
-        String m = ViewportLayoutLogic.normalizeStatusBarMode(mode);
-        if (ViewportLayoutLogic.STATUS_BAR_SHOW.equals(m)) return I18n.t(S.distro_status_bar_show);
-        if (ViewportLayoutLogic.STATUS_BAR_HIDE.equals(m)) return I18n.t(S.distro_status_bar_hide);
-        return I18n.t(S.distro_status_bar_landscape);
-    }
-
-    public static int getCutoutMaxDp(Context ctx) {
-        return ViewportLayoutLogic.normalizeCutoutMaxDp(prefs(ctx).getInt(KEY_CUTOUT_MAX_DP, 0));
-    }
-    public static void setCutoutMaxDp(Context ctx, int dp) {
-        prefs(ctx).edit().putInt(KEY_CUTOUT_MAX_DP, ViewportLayoutLogic.normalizeCutoutMaxDp(dp)).apply();
-    }
-    public static String cutoutMaxDpLabel(int dp) {
-        int v = ViewportLayoutLogic.normalizeCutoutMaxDp(dp);
-        if (v == ViewportLayoutLogic.CUTOUT_IGNORE_ALL) return I18n.t(S.distro_cutout_ignore_all);
-        if (v == 0) return I18n.t(S.distro_cutout_avoid);
-        return I18n.t(S.distro_cutout_max_dp, v);
-    }
-
-    public static String getImeMode(Context ctx) {
-        return ImePolicyLogic.normalizeImeMode(prefs(ctx).getString(KEY_IME_MODE, ImePolicyLogic.IME_MODE_RESIZE));
-    }
-    public static void setImeMode(Context ctx, String v) {
-        prefs(ctx).edit().putString(KEY_IME_MODE, ImePolicyLogic.normalizeImeMode(v)).apply();
-    }
-    public static String imeModeLabel(String mode) {
-        return ImePolicyLogic.isImeOverlay(ImePolicyLogic.normalizeImeMode(mode))
-            ? I18n.t(S.distro_ime_overlay) : I18n.t(S.distro_ime_resize);
-    }
-
-    public static String getBackMode(Context ctx) {
-        return ViewportLayoutLogic.normalizeBackMode(prefs(ctx).getString(KEY_BACK_MODE, ViewportLayoutLogic.BACK_MODE_ESC));
-    }
-    public static void setBackMode(Context ctx, String v) {
-        prefs(ctx).edit().putString(KEY_BACK_MODE, ViewportLayoutLogic.normalizeBackMode(v)).apply();
-    }
-    public static String backModeLabel(String mode) {
-        String m = ViewportLayoutLogic.normalizeBackMode(mode);
-        if (ViewportLayoutLogic.BACK_MODE_NAV_BACK.equals(m)) return I18n.t(S.distro_back_nav_back);
-        if (ViewportLayoutLogic.BACK_MODE_BACKGROUND.equals(m)) return I18n.t(S.distro_back_background);
-        if (ViewportLayoutLogic.BACK_MODE_DOUBLE_CLOSE.equals(m)) return I18n.t(S.distro_back_double_close);
-        if (ViewportLayoutLogic.BACK_MODE_IGNORE.equals(m)) return I18n.t(S.distro_back_ignore);
-        return I18n.t(S.distro_back_esc);
-    }
+    /* ======================== DISPLAY / HUD / EXT ======================== */
 
     public static boolean isHudEnabled(Context ctx) { return prefs(ctx).getBoolean(KEY_HUD_ENABLED, false); }
     public static void setHudEnabled(Context ctx, boolean enabled) { prefs(ctx).edit().putBoolean(KEY_HUD_ENABLED, enabled).apply(); }
-    public static String getHudPosition(Context ctx) {
-        return HudLogic.normalizePosition(prefs(ctx).getString(KEY_HUD_POSITION, HudLogic.POS_TOP_END));
-    }
-    public static void setHudPosition(Context ctx, String pos) {
-        prefs(ctx).edit().putString(KEY_HUD_POSITION, HudLogic.normalizePosition(pos)).apply();
-    }
-    public static String hudPositionLabel(String pos) {
-        return HudLogic.POS_TOP_START.equals(HudLogic.normalizePosition(pos))
-            ? I18n.t(S.distro_hud_pos_top_start)
-            : I18n.t(S.distro_hud_pos_top_end);
-    }
 
-    public static String getExtDisplayMode(Context ctx) {
-        return ExternalDisplayLogic.normalizeExtDisplayMode(prefs(ctx).getString(KEY_EXT_DISPLAY_MODE, EXT_MODE_AUTO));
-    }
-    public static void setExtDisplayMode(Context ctx, String mode) {
-        prefs(ctx).edit().putString(KEY_EXT_DISPLAY_MODE, ExternalDisplayLogic.normalizeExtDisplayMode(mode)).apply();
-    }
     public static boolean isExtAutoProjectEnabled(Context ctx) { return prefs(ctx).getBoolean(KEY_EXT_AUTO_PROJECT, false); }
     public static void setExtAutoProjectEnabled(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_EXT_AUTO_PROJECT, v).apply(); }
-    public static String normalizeExtResolution(String raw) { return ExternalDisplayLogic.normalizeResMode(raw); }
-    public static String getExtResolution(Context ctx) { return normalizeExtResolution(prefs(ctx).getString(KEY_EXT_RESOLUTION, EXT_RES_AUTO)); }
-    public static void setExtResolution(Context ctx, String mode) { prefs(ctx).edit().putString(KEY_EXT_RESOLUTION, normalizeExtResolution(mode)).apply(); }
+
     public static boolean isExtOledDimEnabled(Context ctx) { return prefs(ctx).getBoolean(KEY_EXT_OLED_DIM, false); }
     public static void setExtOledDimEnabled(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_EXT_OLED_DIM, v).apply(); }
     public static boolean isExtModBarRight(Context ctx) { return prefs(ctx).getBoolean(KEY_EXT_MOD_BAR_RIGHT, false); }
     public static void setExtModBarRight(Context ctx, boolean right) { prefs(ctx).edit().putBoolean(KEY_EXT_MOD_BAR_RIGHT, right).apply(); }
-    static String normalizeExtDockPos(String raw) { return ExternalDisplayLogic.normalizeDockPos(raw); }
-    public static String getExtDockPos(Context ctx) { return normalizeExtDockPos(prefs(ctx).getString(KEY_EXT_DOCK_POS, EXT_DOCK_BOTTOM)); }
-    public static void setExtDockPos(Context ctx, String pos) { prefs(ctx).edit().putString(KEY_EXT_DOCK_POS, normalizeExtDockPos(pos)).apply(); }
-    static String normalizeExtHwKbdMode(String raw) { return ExternalDisplayLogic.normalizeHwKbdMode(raw); }
-    public static String getExtHwKbdMode(Context ctx) { return normalizeExtHwKbdMode(prefs(ctx).getString(KEY_EXT_HW_KBD_MODE, EXT_HW_KBD_DIRECT)); }
-    public static void setExtHwKbdMode(Context ctx, String mode) { prefs(ctx).edit().putString(KEY_EXT_HW_KBD_MODE, normalizeExtHwKbdMode(mode)).apply(); }
-    public static String getLocalHwKbdMode(Context ctx) {
-        return normalizeExtHwKbdMode(prefs(ctx).getString(KEY_LOCAL_HW_KBD_MODE, EXT_HW_KBD_ANDROID_IME));
-    }
-    public static void setLocalHwKbdMode(Context ctx, String mode) {
-        prefs(ctx).edit().putString(KEY_LOCAL_HW_KBD_MODE, normalizeExtHwKbdMode(mode)).apply();
-    }
-    public static String getLocalHwKbdImeWindowMode(Context ctx) {
-        return ImePolicyLogic.normalizeHwKbdImeWindowMode(
-            prefs(ctx).getString(KEY_LOCAL_HW_KBD_IME_WINDOW, ImePolicyLogic.DEFAULT_HW_KBD_IME_WIN));
-    }
-    public static void setLocalHwKbdImeWindowMode(Context ctx, String mode) {
-        prefs(ctx).edit().putString(
-            KEY_LOCAL_HW_KBD_IME_WINDOW, ImePolicyLogic.normalizeHwKbdImeWindowMode(mode)).apply();
-    }
-    public static String getFileDialogMode(Context ctx) {
-        if (ctx == null) return ExternalDisplayLogic.DEFAULT_FILE_DIALOG_MODE;
-        SharedPreferences sp = prefs(ctx);
-        return ExternalDisplayLogic.migrateFileDialogMode(
-            sp.contains(KEY_FILE_DIALOG_MODE),
-            sp.getString(KEY_FILE_DIALOG_MODE, ""),
-            sp.contains(KEY_EXT_FILE_DIALOG),
-            sp.getString(KEY_EXT_FILE_DIALOG, ""));
-    }
-    public static void setFileDialogMode(Context ctx, String mode) {
-        if (ctx == null) return;
-        String norm = ExternalDisplayLogic.normalizeFileDialogMode(mode);
-        prefs(ctx).edit()
-            .putString(KEY_FILE_DIALOG_MODE, norm)
-            .remove(KEY_EXT_FILE_DIALOG)
-            .apply();
-    }
-    public static String fileDialogModeLabel(String mode) {
-        return FILE_DIALOG_ANDROID.equals(ExternalDisplayLogic.normalizeFileDialogMode(mode))
-            ? I18n.t(S.setsec_file_dialog_android_short)
-            : I18n.t(S.setsec_file_dialog_linux_short);
-    }
 
     /** Removes retired Aquicast preference keys from SharedPreferences once on cold start. */
     public static void pruneLegacyCastPrefs(Context ctx) {
@@ -693,51 +509,6 @@ public final class PrefsStore {
     public static boolean isThreeFingerMmbEnabled(Context ctx) { return prefs(ctx).getBoolean(KEY_THREE_FINGER_MMB, false); }
     public static void setThreeFingerMmbEnabled(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_THREE_FINGER_MMB, v).apply(); }
 
-    public static KeybindingLogic.Config getKeybindings(Context ctx) {
-        KeybindingLogic.Config cached = cachedKeybindings;
-        if (cached != null) return cached;
-        if (ctx == null) return KeybindingLogic.Config.DEFAULT;
-        synchronized (KEYBINDINGS_LOCK) {
-            cached = cachedKeybindings;
-            if (cached != null) return cached;
-            KeybindingLogic.Config decoded = KeybindingLogic.Config.decode(prefs(ctx).getString(KEY_KEYBINDINGS, ""));
-            cachedKeybindings = decoded;
-            return decoded;
-        }
-    }
-
-    public static void setKeybindings(Context ctx, KeybindingLogic.Config cfg) {
-        if (ctx == null) return;
-        KeybindingLogic.Config effective = cfg != null ? cfg : KeybindingLogic.Config.DEFAULT;
-        synchronized (KEYBINDINGS_LOCK) {
-            cachedKeybindings = effective;
-            String encoded = effective.encode();
-            SharedPreferences.Editor ed = prefs(ctx).edit();
-            if (encoded.isEmpty()) {
-                ed.remove(KEY_KEYBINDINGS);
-            } else {
-                ed.putString(KEY_KEYBINDINGS, encoded);
-            }
-            ed.apply();
-        }
-    }
-
-    public static void resetKeybindings(Context ctx) {
-        setKeybindings(ctx, KeybindingLogic.Config.DEFAULT);
-    }
-
-    public static String getKeyBridgeScope(Context ctx) {
-        return ctx != null
-            ? KeyBridgeLogic.normalizeScope(prefs(ctx).getString(KEY_KEYBRIDGE_SCOPE, KeyBridgeLogic.DEFAULT_SCOPE))
-            : KeyBridgeLogic.DEFAULT_SCOPE;
-    }
-
-    public static void setKeyBridgeScope(Context ctx, String scope) {
-        if (ctx != null) {
-            prefs(ctx).edit().putString(KEY_KEYBRIDGE_SCOPE, KeyBridgeLogic.normalizeScope(scope)).apply();
-        }
-    }
-
     public static boolean isUsbBridgeEnabled(Context ctx) {
         return ctx != null && prefs(ctx).getBoolean(KEY_USB_BRIDGE_ENABLED, false);
     }
@@ -802,32 +573,6 @@ public final class PrefsStore {
     public static void setGamepadEnabled(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_GAMEPAD_ENABLED, v).apply(); }
     public static boolean isGamepadRumbleEnabled(Context ctx) { return prefs(ctx).getBoolean(KEY_GAMEPAD_RUMBLE_ENABLED, true); }
     public static void setGamepadRumbleEnabled(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_GAMEPAD_RUMBLE_ENABLED, v).apply(); }
-    public static String gamepadSummary(Context ctx) {
-        if (!isGamepadEnabled(ctx)) return I18n.t(S.common_disabled);
-        int count = GamepadServer.listDevices().size();
-        if (count > 0) {
-            return I18n.p(S.setsec_gamepad_connected_one, S.setsec_gamepad_connected_other, count);
-        }
-        return I18n.t(S.common_enabled);
-    }
-
-    public static String getAudioFocusPolicy(Context ctx) {
-        return ctx != null
-            ? AudioFocusLogic.normalizePolicy(prefs(ctx).getString(KEY_AUDIO_FOCUS_POLICY, AudioFocusLogic.POLICY_STANDARD))
-            : AudioFocusLogic.POLICY_STANDARD;
-    }
-
-    public static void setAudioFocusPolicy(Context ctx, String policy) {
-        if (ctx == null) return;
-        prefs(ctx).edit().putString(KEY_AUDIO_FOCUS_POLICY, AudioFocusLogic.normalizePolicy(policy)).apply();
-    }
-
-    public static String audioFocusPolicyLabel(String policy) {
-        String norm = AudioFocusLogic.normalizePolicy(policy);
-        if (AudioFocusLogic.POLICY_DUCK_ONLY.equals(norm)) return I18n.t(S.setsec_audio_focus_duck_short);
-        if (AudioFocusLogic.POLICY_IGNORE.equals(norm)) return I18n.t(S.setsec_audio_focus_ignore_short);
-        return I18n.t(S.setsec_audio_focus_std_short);
-    }
 
     public static boolean isMicEnabled(Context ctx) {
         return ctx != null && prefs(ctx).getBoolean(KEY_MIC_ENABLED, false);
@@ -838,67 +583,6 @@ public final class PrefsStore {
         prefs(ctx).edit().putBoolean(KEY_MIC_ENABLED, enabled).apply();
     }
 
-    public static String getMicPreset(Context ctx) {
-        return ctx != null
-            ? AudioFocusLogic.normalizeMicPreset(prefs(ctx).getString(KEY_MIC_PRESET, AudioFocusLogic.MIC_PRESET_VOICE_COMM))
-            : AudioFocusLogic.MIC_PRESET_VOICE_COMM;
-    }
-
-    public static void setMicPreset(Context ctx, String preset) {
-        if (ctx == null) return;
-        prefs(ctx).edit().putString(KEY_MIC_PRESET, AudioFocusLogic.normalizeMicPreset(preset)).apply();
-    }
-
-    public static boolean isMicEffectivelyEnabled(Context ctx) {
-        return ctx != null && AudioFocusLogic.isEffectiveMicEnabled(
-            isMicEnabled(ctx), SystemSettingsIntents.hasRecordAudioPermission(ctx));
-    }
-
-    public static String audioSettingsSummary(Context ctx) {
-        String focus = audioFocusPolicyLabel(getAudioFocusPolicy(ctx));
-        if (isMicEffectivelyEnabled(ctx)) {
-            return focus + " · " + I18n.t(S.setsec_audio_mic_short_on);
-        }
-        return focus;
-    }
-
-    public static String getExtTabletMode(Context ctx) {
-        return GraphicsTabletLogic.normalizeMode(prefs(ctx).getString(KEY_EXT_TABLET_MODE, GraphicsTabletLogic.DEFAULT_MODE));
-    }
-    public static void setExtTabletMode(Context ctx, String mode) {
-        prefs(ctx).edit().putString(KEY_EXT_TABLET_MODE, GraphicsTabletLogic.normalizeMode(mode)).apply();
-    }
-    public static boolean isExtTabletForceProportions(Context ctx) {
-        return prefs(ctx).getBoolean(KEY_EXT_TABLET_PROPORTIONS, GraphicsTabletLogic.DEFAULT_FORCE_PROPORTIONS);
-    }
-    public static void setExtTabletForceProportions(Context ctx, boolean v) {
-        prefs(ctx).edit().putBoolean(KEY_EXT_TABLET_PROPORTIONS, v).apply();
-    }
-    public static float getExtTabletAreaScale(Context ctx) {
-        return GraphicsTabletLogic.clampAreaScale(prefs(ctx).getFloat(KEY_EXT_TABLET_AREA_SCALE, GraphicsTabletLogic.DEFAULT_AREA_SCALE));
-    }
-    public static void setExtTabletAreaScale(Context ctx, float scale) {
-        prefs(ctx).edit().putFloat(KEY_EXT_TABLET_AREA_SCALE, GraphicsTabletLogic.clampAreaScale(scale)).apply();
-    }
-    public static String getExtTabletCursorStyle(Context ctx) {
-        return GraphicsTabletLogic.normalizeCursorStyle(
-            prefs(ctx).getString(KEY_EXT_TABLET_CURSOR_STYLE, GraphicsTabletLogic.DEFAULT_CURSOR_STYLE));
-    }
-    public static void setExtTabletCursorStyle(Context ctx, String style) {
-        prefs(ctx).edit().putString(KEY_EXT_TABLET_CURSOR_STYLE, GraphicsTabletLogic.normalizeCursorStyle(style)).apply();
-    }
-    public static boolean isExtTabletLeftHanded(Context ctx) {
-        return prefs(ctx).getBoolean(KEY_EXT_TABLET_LEFT_HANDED, GraphicsTabletLogic.DEFAULT_LEFT_HANDED);
-    }
-    public static void setExtTabletLeftHanded(Context ctx, boolean v) {
-        prefs(ctx).edit().putBoolean(KEY_EXT_TABLET_LEFT_HANDED, v).apply();
-    }
-    public static boolean isExtTabletHideDockInPenOnly(Context ctx) {
-        return prefs(ctx).getBoolean(KEY_EXT_TABLET_HIDE_DOCK, GraphicsTabletLogic.DEFAULT_HIDE_DOCK_IN_PEN_ONLY);
-    }
-    public static void setExtTabletHideDockInPenOnly(Context ctx, boolean v) {
-        prefs(ctx).edit().putBoolean(KEY_EXT_TABLET_HIDE_DOCK, v).apply();
-    }
     public static boolean hasExtStylusBeenSeen(Context ctx) { return prefs(ctx).getBoolean(KEY_EXT_STYLUS_SEEN, false); }
     public static void markExtStylusSeen(Context ctx) {
         if (!hasExtStylusBeenSeen(ctx)) {
@@ -946,18 +630,6 @@ public final class PrefsStore {
         if (GuestConfigLogic.HOST_GPU_MODE_CUSTOM.equals(norm)) return I18n.t(S.turnip_host_mode_custom_sub);
         if (GuestConfigLogic.HOST_GPU_MODE_OFF.equals(norm)) return I18n.t(S.turnip_host_mode_off_sub);
         return I18n.t(S.turnip_host_mode_auto_sub);
-    }
-
-    public static String getDiagUploadUrl(Context ctx) {
-        String saved = ctx != null ? prefs(ctx).getString(KEY_DIAG_UPLOAD_URL, "") : "";
-        String norm = DiagnosticsLogic.resolveDiagEndpointUrl(saved);
-        return !norm.isEmpty() ? norm : DiagnosticsLogic.resolveDiagEndpointUrl(DEFAULT_DIAG_UPLOAD_URL);
-    }
-
-    public static void setDiagUploadUrl(Context ctx, String url) {
-        if (ctx == null) return;
-        String norm = DiagnosticsLogic.resolveDiagEndpointUrl(url);
-        prefs(ctx).edit().putString(KEY_DIAG_UPLOAD_URL, norm).apply();
     }
 
     /* ======================== UPDATE & COMPONENT HUB ======================== */

@@ -19,12 +19,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import today.honkai.oronix.I18n;
-import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.S;
-import today.honkai.oronix.platform.ReliabilityMonitor;
 
 /**
  * HTTP redirect handling, ETag conditional requests, streaming downloads, proxy parsing,
@@ -38,13 +35,13 @@ public final class HttpClient {
     }
 
     public static class CancelToken {
-        final AtomicBoolean cancelled = new AtomicBoolean();
-        final AtomicInteger pid = new AtomicInteger(-1);
+        private final AtomicBoolean cancelled = new AtomicBoolean();
+        private final AtomicReference<Runnable> cancelAction = new AtomicReference<>();
         public final AtomicReference<HttpURLConnection> conn = new AtomicReference<>();
 
         public boolean isCancelled() { return cancelled.get(); }
 
-        CancelledException newCancelledException() {
+        private CancelledException newCancelledException() {
             return new CancelledException();
         }
 
@@ -52,17 +49,28 @@ public final class HttpClient {
             if (cancelled.get()) throw newCancelledException();
         }
 
+        /** Register the current operation's cleanup. Late registration runs on the caller. */
+        public void setCancelAction(Runnable action) {
+            cancelAction.set(action);
+            // Only the thread that removes this registration may invoke it.
+            if (isCancelled() && cancelAction.compareAndSet(action, null)) action.run();
+        }
+
+        public void clearCancelAction(Runnable action) {
+            cancelAction.compareAndSet(action, null);
+        }
+
         public void cancel() {
             if (!cancelled.compareAndSet(false, true)) return;
-            int p = pid.getAndSet(-1);
+            Runnable action = cancelAction.getAndSet(null);
             HttpURLConnection c = conn.getAndSet(null);
-            if (p <= 0 && c == null) return;
+            if (action == null && c == null) return;
             Thread t = new Thread(() -> {
-                if (p > 0) {
-                    ReliabilityMonitor.markUserKilledPid(p);
-                    PtyBridge.killGroup(p, false);
+                try {
+                    if (action != null) action.run();
+                } finally {
+                    if (c != null) try { c.disconnect(); } catch (Throwable ignored) {}
                 }
-                if (c != null) try { c.disconnect(); } catch (Throwable ignored) {}
             }, "CancelOronixOp");
             t.setDaemon(true);
             t.start();

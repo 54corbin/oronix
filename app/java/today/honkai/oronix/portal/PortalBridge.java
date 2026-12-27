@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.display.DisplayPrefs;
 import today.honkai.oronix.display.ExternalDisplayController;
 import today.honkai.oronix.display.ExternalDisplayLogic;
 import today.honkai.oronix.distro.Instance;
@@ -93,13 +94,13 @@ public final class PortalBridge {
     }
 
     static boolean shouldUseNativeFileChooser(Context ctx) {
-        String mode = ctx != null ? PrefsStore.getFileDialogMode(ctx) : ExternalDisplayLogic.DEFAULT_FILE_DIALOG_MODE;
+        String mode = ctx != null ? DisplayPrefs.getFileDialogMode(ctx) : ExternalDisplayLogic.DEFAULT_FILE_DIALOG_MODE;
         return PortalFileChooserLogic.shouldUseNativeChooser(
             mode, ExternalDisplayController.isProjecting());
     }
 
     static boolean shouldExportGtkUsePortal(Context ctx) {
-        String mode = ctx != null ? PrefsStore.getFileDialogMode(ctx) : ExternalDisplayLogic.DEFAULT_FILE_DIALOG_MODE;
+        String mode = ctx != null ? DisplayPrefs.getFileDialogMode(ctx) : ExternalDisplayLogic.DEFAULT_FILE_DIALOG_MODE;
         return PortalFileChooserLogic.shouldExportGtkUsePortal(
             mode, ExternalDisplayController.isProjecting());
     }

@@ -23,7 +23,6 @@ import android.widget.FrameLayout;
 import java.util.ArrayList;
 import java.util.List;
 import today.honkai.oronix.WaylandServer;
-import today.honkai.oronix.core.PrefsStore;
 
 /**
  * Manages WaylandActivity viewport sizing, surface attachment, window chrome,
@@ -172,7 +171,7 @@ final class WaylandViewportController {
                 rawCutoutLeft = cut.left;
                 rawCutoutTop = cut.top;
                 rawCutoutRight = cut.right;
-                int maxCutDp = PrefsStore.getCutoutMaxDp(act);
+                int maxCutDp = DisplayPrefs.getCutoutMaxDp(act);
                 float density = act.getResources().getDisplayMetrics().density;
                 int left = Math.max(sys.left, ViewportLayoutLogic.effectiveCutoutInset(cut.left, maxCutDp, density));
                 int top = Math.max(sys.top, ViewportLayoutLogic.effectiveCutoutInset(cut.top, maxCutDp, density));
@@ -365,7 +364,7 @@ final class WaylandViewportController {
         if (win == null) return;
         boolean landscape = cfg != null && cfg.orientation == Configuration.ORIENTATION_LANDSCAPE;
         boolean hideStatus = ViewportLayoutLogic.shouldHideStatusBar(
-            PrefsStore.getStatusBarMode(act), landscape, act.isInMultiWindowMode());
+            DisplayPrefs.getStatusBarMode(act), landscape, act.isInMultiWindowMode());
         if (Build.VERSION.SDK_INT >= 30) {
             win.setDecorFitsSystemWindows(false);
             WindowManager.LayoutParams lp = win.getAttributes();
@@ -388,7 +387,7 @@ final class WaylandViewportController {
             if (win.getAttributes().softInputMode != wantSoft) win.setSoftInputMode(wantSoft);
             /* shortcut: API 29 lacks separate WindowInsets.Type.displayCutout; dp threshold toggles SHORT_EDGES vs DEFAULT. */
             WindowManager.LayoutParams lp = win.getAttributes();
-            int want = PrefsStore.getCutoutMaxDp(act) != 0
+            int want = DisplayPrefs.getCutoutMaxDp(act) != 0
                 ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
             if (lp.layoutInDisplayCutoutMode != want) {

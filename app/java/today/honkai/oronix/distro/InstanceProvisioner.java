@@ -16,7 +16,6 @@ import java.util.function.Consumer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
 import today.honkai.oronix.core.AppLogStore;
-import today.honkai.oronix.core.GuestCommandRunner;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.HttpClient;
 import today.honkai.oronix.core.MirrorLogic;
@@ -27,6 +26,7 @@ import today.honkai.oronix.core.TarGzExtractor;
 import today.honkai.oronix.core.UpdateManifestLogic;
 import today.honkai.oronix.gpu.TurnipLogic;
 import today.honkai.oronix.platform.DiagnosticsLogic;
+import today.honkai.oronix.platform.GuestCommandRunner;
 
 /**
  * Instance lifecycle provisioning: ABI checks, bootstrap tarball cache, shared {@code ~/.ssh}
@@ -674,7 +674,7 @@ public final class InstanceProvisioner {
         /* Configure Alpine apk repositories once for the frozen Stage-0 bootstrap. */
         File repo = new File(rootfs, "etc/apk/repositories");
         if (repo.getParentFile() != null) repo.getParentFile().mkdirs();
-        String base = MirrorLogic.alpineBase(PrefsStore.effectiveMirror(ctx, inst));
+        String base = MirrorLogic.alpineBase(DistroPrefs.effectiveMirror(ctx, inst));
         PosixFs.writeTextIfChanged(repo, base + "/v3.21/main\n" + base + "/v3.21/community\n");
 
         inst.shell = InstanceStore.detectShell(rootfs, "/bin/sh");

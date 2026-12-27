@@ -459,7 +459,7 @@ public final class MirrorLogic {
         return v;
     }
 
-    static MirrorSpec find(List<MirrorSpec> custom, String id) {
+    public static MirrorSpec find(List<MirrorSpec> custom, String id) {
         List<MirrorSpec> builtins = builtinMirrors();
         if (id != null && !id.isEmpty()) {
             for (MirrorSpec m : builtins) {

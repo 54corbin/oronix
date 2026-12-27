@@ -13,11 +13,13 @@ import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.display.DisplayPrefs;
 import today.honkai.oronix.display.ExternalDisplayController;
 import today.honkai.oronix.display.ExternalDisplayLogic;
 import today.honkai.oronix.display.HudLogic;
 import today.honkai.oronix.display.ViewportLayoutLogic;
 import today.honkai.oronix.input.GraphicsTabletLogic;
+import today.honkai.oronix.input.InputPrefs;
 import today.honkai.oronix.portal.PortalBridge;
 
 /**
@@ -42,7 +44,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
     @Override
     public void onCreate(String section) {
         if (SettingsSectionActivity.SECTION_CUTOUT.equals(section)) {
-            int cut = PrefsStore.getCutoutMaxDp(host.activity());
+            int cut = DisplayPrefs.getCutoutMaxDp(host.activity());
             if (cut > 0 && cut != 36 && cut != 48 && cut != 64) {
                 cutoutDraft = Integer.toString(cut);
             }
@@ -113,7 +115,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
         host.page().setTitle(I18n.t(S.main_set_status_bar));
         host.page().setSubtitle(null);
 
-        String cur = PrefsStore.getStatusBarMode(act);
+        String cur = DisplayPrefs.getStatusBarMode(act);
         List<FormBuilder.RadioOption> opts = Arrays.asList(
             FormBuilder.RadioOption.of(ViewportLayoutLogic.STATUS_BAR_LANDSCAPE,
                 I18n.t(S.setsec_sb_land_title), null),
@@ -123,7 +125,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
                 I18n.t(S.distro_status_bar_show), null)
         );
         form.radioCard(6, opts, cur, key -> {
-            PrefsStore.setStatusBarMode(act, key);
+            DisplayPrefs.setStatusBarMode(act, key);
             WaylandServer.refreshDisplaySettings();
             host.render();
         });
@@ -137,7 +139,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
         host.page().setTitle(I18n.t(S.main_set_cutout));
         host.page().setSubtitle(null);
 
-        int cur = PrefsStore.getCutoutMaxDp(act);
+        int cur = DisplayPrefs.getCutoutMaxDp(act);
 
         form.surfaceCard(6, infoCard -> {
             LinearLayout head = new LinearLayout(act);
@@ -145,7 +147,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
             head.setGravity(Gravity.CENTER_VERTICAL);
             head.addView(UiKit.text(act, I18n.t(S.setsec_cut_detect_title), 14.5f, p.textPrimary, UiKit.SANS_BOLD),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            head.addView(UiKit.pill(act, PrefsStore.cutoutMaxDpLabel(cur), p.accentSoft, p.accentText, 0, 24, 11.5f, 999f));
+            head.addView(UiKit.pill(act, DisplayPrefs.cutoutMaxDpLabel(cur), p.accentSoft, p.accentText, 0, 24, 11.5f, 999f));
             infoCard.addView(head);
 
             cutoutDetectTv = UiKit.text(act, formatCutoutDetectText(), 13f, p.textSecondary, UiKit.SANS);
@@ -162,7 +164,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
                 I18n.t(S.distro_cutout_ignore_all), null)
         );
         form.radioSection(I18n.t(S.setsec_cut_sec_presets), presets, Integer.toString(cur), key -> {
-            PrefsStore.setCutoutMaxDp(act, Integer.parseInt(key));
+            DisplayPrefs.setCutoutMaxDp(act, Integer.parseInt(key));
             WaylandServer.refreshDisplaySettings();
             host.render();
         });
@@ -189,9 +191,9 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
                         return I18n.t(S.setsec_cut_err_range, ViewportLayoutLogic.CUTOUT_MAX_DP_LIMIT);
                     }
                     cutoutDraft = Integer.toString(parsed);
-                    PrefsStore.setCutoutMaxDp(act, parsed);
+                    DisplayPrefs.setCutoutMaxDp(act, parsed);
                     WaylandServer.refreshDisplaySettings();
-                    Toast.makeText(act, I18n.t(S.setsec_cut_applied, PrefsStore.cutoutMaxDpLabel(parsed)),
+                    Toast.makeText(act, I18n.t(S.setsec_cut_applied, DisplayPrefs.cutoutMaxDpLabel(parsed)),
                         Toast.LENGTH_SHORT).show();
                     host.render();
                     return null;
@@ -222,21 +224,21 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
 
         /* External Display Mode (Auto / Presentation / Native Desktop) */
         List<FormBuilder.RadioOption> extModeOpts = Arrays.asList(
-            FormBuilder.RadioOption.of(PrefsStore.EXT_MODE_AUTO,
+            FormBuilder.RadioOption.of(ExternalDisplayLogic.EXT_MODE_AUTO,
                 I18n.t(S.setsec_ext_mode_auto_title), I18n.t(S.setsec_ext_mode_auto_sub)),
-            FormBuilder.RadioOption.of(PrefsStore.EXT_MODE_PRESENTATION,
+            FormBuilder.RadioOption.of(ExternalDisplayLogic.EXT_MODE_PRESENTATION,
                 I18n.t(S.setsec_ext_mode_pres_title), I18n.t(S.setsec_ext_mode_pres_sub)),
-            FormBuilder.RadioOption.of(PrefsStore.EXT_MODE_NATIVE_DESKTOP,
+            FormBuilder.RadioOption.of(ExternalDisplayLogic.EXT_MODE_NATIVE_DESKTOP,
                 I18n.t(S.setsec_ext_mode_native_title), I18n.t(S.setsec_ext_mode_native_sub))
         );
-        form.radioSection(I18n.t(S.setsec_ext_sec_mode), extModeOpts, PrefsStore.getExtDisplayMode(act), key -> {
-            PrefsStore.setExtDisplayMode(act, key);
+        form.radioSection(I18n.t(S.setsec_ext_sec_mode), extModeOpts, DisplayPrefs.getExtDisplayMode(act), key -> {
+            DisplayPrefs.setExtDisplayMode(act, key);
             ExternalDisplayController.getInstance().notifySettingsChanged();
             host.render();
         });
 
         /* Behavior */
-        String curDockPos = PrefsStore.getExtDockPos(act);
+        String curDockPos = DisplayPrefs.getExtDockPos(act);
         String[] dockLabels = {
             I18n.t(S.ext_dock_pos_bottom),
             I18n.t(S.ext_dock_pos_top),
@@ -253,7 +255,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
             .segmented(I18n.t(S.setsec_ext_dock_pos_title), dockLabels, dockSel, idx -> {
                 String nextPos = ExternalDisplayLogic.DOCK_POSITIONS[idx];
                 if (!nextPos.equals(curDockPos)) {
-                    PrefsStore.setExtDockPos(act, nextPos);
+                    DisplayPrefs.setExtDockPos(act, nextPos);
                     ExternalDisplayController.getInstance().onDockSettingsChanged();
                     host.render();
                 }
@@ -261,13 +263,13 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
 
         /* Physical Keyboard */
         List<FormBuilder.RadioOption> hwKbdOpts = Arrays.asList(
-            FormBuilder.RadioOption.of(PrefsStore.EXT_HW_KBD_DIRECT,
+            FormBuilder.RadioOption.of(ExternalDisplayLogic.HW_KBD_DIRECT,
                 I18n.t(S.setsec_ext_hw_kbd_direct_title), I18n.t(S.setsec_ext_hw_kbd_direct_sub)),
-            FormBuilder.RadioOption.of(PrefsStore.EXT_HW_KBD_ANDROID_IME,
+            FormBuilder.RadioOption.of(ExternalDisplayLogic.HW_KBD_ANDROID_IME,
                 I18n.t(S.setsec_ext_hw_kbd_android_title), I18n.t(S.setsec_ext_hw_kbd_android_sub))
         );
-        form.radioSection(I18n.t(S.setsec_ext_sec_hw_kbd), hwKbdOpts, PrefsStore.getExtHwKbdMode(act), key -> {
-            PrefsStore.setExtHwKbdMode(act, key);
+        form.radioSection(I18n.t(S.setsec_ext_sec_hw_kbd), hwKbdOpts, DisplayPrefs.getExtHwKbdMode(act), key -> {
+            DisplayPrefs.setExtHwKbdMode(act, key);
             ExternalDisplayController.getInstance().onHwKbdSettingsChanged();
             host.render();
         });
@@ -278,7 +280,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
                 () -> act.startActivity(SettingsSectionActivity.intent(act, SettingsSectionActivity.SECTION_KEYBINDINGS))));
 
         /* Graphics Tablet (Stylus) */
-        String curTabletMode = PrefsStore.getExtTabletMode(act);
+        String curTabletMode = InputPrefs.getExtTabletMode(act);
         String[] tabletModeLabels = {
             I18n.t(S.setsec_ext_tablet_mode_hybrid),
             I18n.t(S.setsec_ext_tablet_mode_pen_only),
@@ -286,11 +288,11 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
         };
         int tabletModeSel = indexOf(GraphicsTabletLogic.MODES, curTabletMode);
 
-        float curAreaScale = PrefsStore.getExtTabletAreaScale(act);
+        float curAreaScale = InputPrefs.getExtTabletAreaScale(act);
         String[] areaLabels = { "100%", "75%", "50%" };
         int areaSel = nearestIndex(GraphicsTabletLogic.AREA_SCALE_PRESETS, curAreaScale);
 
-        String curCursorStyle = PrefsStore.getExtTabletCursorStyle(act);
+        String curCursorStyle = InputPrefs.getExtTabletCursorStyle(act);
         String[] cursorLabels = {
             I18n.t(S.setsec_ext_tablet_cursor_auto),
             I18n.t(S.setsec_ext_tablet_cursor_reticle)
@@ -302,20 +304,20 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
                 tabletModeLabels, tabletModeSel, idx -> {
                     String nextMode = GraphicsTabletLogic.MODES[idx];
                     if (!nextMode.equals(curTabletMode)) {
-                        PrefsStore.setExtTabletMode(act, nextMode);
+                        InputPrefs.setExtTabletMode(act, nextMode);
                         ExternalDisplayController.getInstance().notifySettingsChanged();
                         host.render();
                     }
                 })
             .toggle(I18n.t(S.setsec_ext_tablet_prop_title), I18n.t(S.setsec_ext_tablet_prop_sub),
-                PrefsStore.isExtTabletForceProportions(act), on -> {
+                InputPrefs.isExtTabletForceProportions(act), on -> {
                     host.deferBackgroundRendersForSwitch();
-                    PrefsStore.setExtTabletForceProportions(act, on);
+                    InputPrefs.setExtTabletForceProportions(act, on);
                     ExternalDisplayController.getInstance().notifySettingsChanged();
                 })
             .segmented(I18n.t(S.setsec_ext_tablet_area_title), areaLabels, areaSel, idx -> {
                 if (idx != areaSel) {
-                    PrefsStore.setExtTabletAreaScale(act, GraphicsTabletLogic.AREA_SCALE_PRESETS[idx]);
+                    InputPrefs.setExtTabletAreaScale(act, GraphicsTabletLogic.AREA_SCALE_PRESETS[idx]);
                     ExternalDisplayController.getInstance().notifySettingsChanged();
                     host.render();
                 }
@@ -323,40 +325,40 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
             .segmented(I18n.t(S.setsec_ext_tablet_cursor_title), cursorLabels, cursorSel, idx -> {
                 String nextStyle = GraphicsTabletLogic.CURSOR_STYLES[idx];
                 if (!nextStyle.equals(curCursorStyle)) {
-                    PrefsStore.setExtTabletCursorStyle(act, nextStyle);
+                    InputPrefs.setExtTabletCursorStyle(act, nextStyle);
                     WaylandServer.setTabletCursorMode(GraphicsTabletLogic.cursorStyleToNativeInt(nextStyle));
                     ExternalDisplayController.getInstance().notifySettingsChanged();
                     host.render();
                 }
             })
             .toggle(I18n.t(S.setsec_ext_tablet_hide_dock_title), null,
-                PrefsStore.isExtTabletHideDockInPenOnly(act), on -> {
+                InputPrefs.isExtTabletHideDockInPenOnly(act), on -> {
                     host.deferBackgroundRendersForSwitch();
-                    PrefsStore.setExtTabletHideDockInPenOnly(act, on);
+                    InputPrefs.setExtTabletHideDockInPenOnly(act, on);
                     ExternalDisplayController.getInstance().notifySettingsChanged();
                 })
             .toggle(I18n.t(S.setsec_ext_tablet_left_handed_title), null,
-                PrefsStore.isExtTabletLeftHanded(act), on -> {
+                InputPrefs.isExtTabletLeftHanded(act), on -> {
                     host.deferBackgroundRendersForSwitch();
-                    PrefsStore.setExtTabletLeftHanded(act, on);
+                    InputPrefs.setExtTabletLeftHanded(act, on);
                     ExternalDisplayController.getInstance().notifySettingsChanged();
                 }));
 
         /* Resolution & Scaling Presets */
         List<FormBuilder.RadioOption> resOpts = Arrays.asList(
-            FormBuilder.RadioOption.of(PrefsStore.EXT_RES_AUTO,
+            FormBuilder.RadioOption.of(ExternalDisplayLogic.MODE_AUTO,
                 I18n.t(S.setsec_ext_res_auto_title), I18n.t(S.setsec_ext_res_auto_sub)),
-            FormBuilder.RadioOption.of(PrefsStore.EXT_RES_NATIVE_1X,
+            FormBuilder.RadioOption.of(ExternalDisplayLogic.MODE_NATIVE_1X,
                 I18n.t(S.setsec_ext_res_native_1x_title), null),
-            FormBuilder.RadioOption.of(PrefsStore.EXT_RES_NATIVE_2X,
+            FormBuilder.RadioOption.of(ExternalDisplayLogic.MODE_NATIVE_2X,
                 I18n.t(S.setsec_ext_res_native_2x_title), null),
-            FormBuilder.RadioOption.of(PrefsStore.EXT_RES_1080P_FIT,
+            FormBuilder.RadioOption.of(ExternalDisplayLogic.MODE_1080P_FIT,
                 I18n.t(S.setsec_ext_res_1080p_title), null),
-            FormBuilder.RadioOption.of(PrefsStore.EXT_RES_720P_FIT,
+            FormBuilder.RadioOption.of(ExternalDisplayLogic.MODE_720P_FIT,
                 I18n.t(S.setsec_ext_res_720p_title), null)
         );
-        form.radioSection(I18n.t(S.setsec_ext_sec_res), resOpts, PrefsStore.getExtResolution(act), key -> {
-            PrefsStore.setExtResolution(act, key);
+        form.radioSection(I18n.t(S.setsec_ext_sec_res), resOpts, DisplayPrefs.getExtResolution(act), key -> {
+            DisplayPrefs.setExtResolution(act, key);
             ExternalDisplayController.getInstance().onDisplaySettingsChanged();
             host.render();
         });
@@ -370,13 +372,13 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
         host.page().setSubtitle(null);
 
         List<FormBuilder.RadioOption> opts = Arrays.asList(
-            FormBuilder.RadioOption.of(PrefsStore.FILE_DIALOG_LINUX,
+            FormBuilder.RadioOption.of(ExternalDisplayLogic.FILE_DIALOG_LINUX_NATIVE,
                 I18n.t(S.setsec_file_dialog_linux_title), I18n.t(S.setsec_file_dialog_linux_sub)),
-            FormBuilder.RadioOption.of(PrefsStore.FILE_DIALOG_ANDROID,
+            FormBuilder.RadioOption.of(ExternalDisplayLogic.FILE_DIALOG_ANDROID_SAF,
                 I18n.t(S.setsec_file_dialog_android_title), I18n.t(S.setsec_file_dialog_android_sub))
         );
-        form.radioCard(6, opts, PrefsStore.getFileDialogMode(act), key -> {
-            PrefsStore.setFileDialogMode(act, key);
+        form.radioCard(6, opts, DisplayPrefs.getFileDialogMode(act), key -> {
+            DisplayPrefs.setFileDialogMode(act, key);
             PortalBridge.syncFileChooserPolicy(act);
             host.render();
         });
@@ -402,8 +404,8 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
             FormBuilder.RadioOption.of(HudLogic.POS_TOP_START,
                 I18n.t(S.distro_hud_pos_top_start), null)
         );
-        form.radioSection(I18n.t(S.setsec_hud_sec_pos), opts, PrefsStore.getHudPosition(act), key -> {
-            PrefsStore.setHudPosition(act, key);
+        form.radioSection(I18n.t(S.setsec_hud_sec_pos), opts, DisplayPrefs.getHudPosition(act), key -> {
+            DisplayPrefs.setHudPosition(act, key);
             WaylandServer.refreshDisplaySettings();
             host.render();
         });

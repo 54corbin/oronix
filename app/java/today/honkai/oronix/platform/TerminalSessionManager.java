@@ -490,7 +490,7 @@ public final class TerminalSessionManager {
         }
 
         SessionManager.notifyStateChanged();
-        ReliabilityMonitor.maybeWarnHeavyWorkload(ctx);
+        ReliabilityUi.maybeWarnHeavyWorkload(ctx);
         String script = AppCatalog.buildLaunchScript(ctx, inst, app);
         String launchCmd = DesktopEntryLogic.extractExecLine(script, app.execClean);
         startDedicatedScript(ctx.getApplicationContext(), created, inst, script, launchCmd);

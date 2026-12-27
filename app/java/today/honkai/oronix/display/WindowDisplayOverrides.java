@@ -13,10 +13,10 @@ import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.WaylandServer;
-import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.input.ImePolicyLogic;
+import today.honkai.oronix.input.InputPrefs;
 
 /**
  * 7-field per-window display override store and unified inheritance resolver.
@@ -161,12 +161,12 @@ final class WindowDisplayOverrides {
 
     static boolean isWindowImeOverlay(Context ctx, WaylandWindowRegistry.WindowEntry e) {
         return ImePolicyLogic.isImeOverlay(
-            ImePolicyLogic.resolveImeMode(PrefsStore.getImeMode(ctx), e != null ? e.display.imeMode : ""));
+            ImePolicyLogic.resolveImeMode(InputPrefs.getImeMode(ctx), e != null ? e.display.imeMode : ""));
     }
 
     static String resolveWindowBackMode(Context ctx, WaylandWindowRegistry.WindowEntry e) {
         return ViewportLayoutLogic.resolveBackMode(
-            PrefsStore.getBackMode(ctx), e != null ? e.display.backMode : "");
+            DisplayPrefs.getBackMode(ctx), e != null ? e.display.backMode : "");
     }
 
     static void applyOrientation(Activity act, String orient, boolean allowReset) {

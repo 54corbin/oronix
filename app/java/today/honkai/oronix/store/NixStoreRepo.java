@@ -24,7 +24,6 @@ import java.util.function.Consumer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.S;
-import today.honkai.oronix.core.GuestCommandRunner;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.GuestPathResolver;
 import today.honkai.oronix.core.HttpClient;
@@ -32,14 +31,15 @@ import today.honkai.oronix.core.MirrorCatalogStore;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.NixCommonLogic;
 import today.honkai.oronix.core.PosixFs;
-import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.VerifiedFetch;
 import today.honkai.oronix.distro.AppCatalog;
+import today.honkai.oronix.distro.DistroPrefs;
 import today.honkai.oronix.distro.FlakeAssetSync;
 import today.honkai.oronix.distro.GithubFlakeFetcher;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.SharedNixStore;
+import today.honkai.oronix.platform.GuestCommandRunner;
 
 /** Android-side Nix store operations wired over SharedNixStore, GuestCommandRunner, GuestPathResolver, and NixStoreLogic. */
 public final class NixStoreRepo {
@@ -236,7 +236,7 @@ public final class NixStoreRepo {
             return refreshFlakeSource(ctx, inst, spec, system, cancel, onStatus);
         }
 
-        MirrorLogic.MirrorSpec mirror = PrefsStore.effectiveMirror(ctx, inst);
+        MirrorLogic.MirrorSpec mirror = DistroPrefs.effectiveMirror(ctx, inst);
         String chanUrl = MirrorLogic.nixChannelUrl(mirror, sid);
         Proxy proxy = HttpClient.parseProxy(inst.effectiveProxy(ctx));
         String guestProxy = inst.effectiveProxy(ctx);
@@ -717,12 +717,6 @@ public final class NixStoreRepo {
         }
     }
 
-    private static String primarySubstituterIfFastPath(Context ctx, Instance inst, NixStoreLogic.SourceSpec spec) {
-        if (PrefsStore.isManualMirror(ctx, inst)) return "";
-        if (spec != null && spec.isFlake() && PrefsStore.hasEnabledExtraCache(ctx)) return "";
-        return MirrorLogic.nixPrimarySubstituter(PrefsStore.effectiveMirror(ctx, inst));
-    }
-
     /** Shared guard for official zero-compile glue installs from built-in oronix-packages (Store UI + Templates). */
     public static boolean canBuildVerifiedOronixGlue(NixStoreLogic.SourceSpec spec,
                                               String attr, NixStoreLogic.DryRunPlan plan) {
@@ -743,7 +737,7 @@ public final class NixStoreRepo {
         String flakeRef = (overrideFlakeRef != null && !overrideFlakeRef.isEmpty())
             ? overrideFlakeRef : resolveFlakeRef(ctx, effSpec, src);
         if (flakeRef.isEmpty()) throw new IOException(I18n.t(S.repo_err_source_not_imported));
-        String primary = primarySubstituterIfFastPath(ctx, inst, effSpec);
+        String primary = DistroPrefs.primarySubstituterIfFastPath(ctx, inst, effSpec != null && effSpec.isFlake());
         String proxy = inst.effectiveProxy(ctx);
         File rootfs = inst.rootfsDir();
 

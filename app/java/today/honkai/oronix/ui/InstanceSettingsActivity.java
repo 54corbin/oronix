@@ -28,6 +28,7 @@ import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.SystemSettingsIntents;
 import today.honkai.oronix.display.ViewportLayoutLogic;
 import today.honkai.oronix.distro.AppCatalog;
+import today.honkai.oronix.distro.DistroPrefs;
 import today.honkai.oronix.distro.FlakeAssetSync;
 import today.honkai.oronix.distro.GuestFsSync;
 import today.honkai.oronix.distro.Instance;
@@ -325,7 +326,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
         }
 
         boolean needsStoragePerm = !SystemSettingsIntents.hasAllFilesAccess(this)
-            && PrefsStore.usesExternalStorageBinds(this, inst);
+            && DistroPrefs.usesExternalStorageBinds(this, inst);
 
         form.section(I18n.t(S.inst_sec_env), card -> {
             card.nav(I18n.t(S.create_name_label), null, inst.name, () -> showNameDialog(inst));

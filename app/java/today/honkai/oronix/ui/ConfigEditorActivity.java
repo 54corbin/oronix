@@ -38,7 +38,7 @@ import today.honkai.oronix.R;
 import today.honkai.oronix.S;
 import today.honkai.oronix.core.GuestPathResolver;
 import today.honkai.oronix.core.MirrorLogic;
-import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.distro.DistroPrefs;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
 
@@ -382,7 +382,7 @@ public final class ConfigEditorActivity extends OronixActivity {
         }
 
         boolean switchedManual = false;
-        if (MirrorLogic.isManagedMirrorPath(currentPath) && !PrefsStore.isManualMirror(this, inst)) {
+        if (MirrorLogic.isManagedMirrorPath(currentPath) && !DistroPrefs.isManualMirror(this, inst)) {
             inst.mirrorId = MirrorLogic.MIRROR_MANUAL;
             InstanceStore.save(this);
             switchedManual = true;
@@ -417,7 +417,7 @@ public final class ConfigEditorActivity extends OronixActivity {
         pathTv.setText(fileExists ? currentPath : I18n.t(S.cfg_path_new, currentPath));
         String note = "";
         if (inst != null && MirrorLogic.isManagedMirrorPath(currentPath)
-                && !PrefsStore.isManualMirror(this, inst)) {
+                && !DistroPrefs.isManualMirror(this, inst)) {
             note = I18n.t(S.cfg_note_managed);
         } else if (MirrorLogic.NIX_LOCAL_CONF_PATH.equals(currentPath)) {
             note = I18n.t(S.cfg_note_nix_local);

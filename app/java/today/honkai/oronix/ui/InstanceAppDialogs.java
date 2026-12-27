@@ -16,12 +16,14 @@ import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.display.DisplayPrefs;
 import today.honkai.oronix.display.ViewportLayoutLogic;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.DesktopEntryLogic;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.input.ImePolicyLogic;
+import today.honkai.oronix.input.InputPrefs;
 
 /** Per-app override and custom-app dialogs plus shared selector/viewport UI helpers for InstanceDetailActivity. */
 final class InstanceAppDialogs {
@@ -153,7 +155,7 @@ final class InstanceAppDialogs {
         ChoiceField<String> backModeField = null;
         if (!app.terminal) {
             String[] imeLabels = {
-                I18n.t(S.inst_ime_opt_follow, PrefsStore.imeModeLabel(PrefsStore.getImeMode(act))),
+                I18n.t(S.inst_ime_opt_follow, InputPrefs.imeModeLabel(InputPrefs.getImeMode(act))),
                 I18n.t(S.inst_ime_opt_resize),
                 I18n.t(S.inst_ime_opt_overlay)
             };
@@ -168,7 +170,7 @@ final class InstanceAppDialogs {
             box.addView(autoImeField.root, UiKit.lpMatchWrap(act, 12, 0));
 
             String[] backLabels = {
-                I18n.t(S.inst_ime_opt_follow, PrefsStore.backModeLabel(PrefsStore.getBackMode(act))),
+                I18n.t(S.inst_ime_opt_follow, DisplayPrefs.backModeLabel(DisplayPrefs.getBackMode(act))),
                 I18n.t(S.inst_back_opt_esc),
                 I18n.t(S.distro_back_nav_back),
                 I18n.t(S.inst_back_opt_bg),

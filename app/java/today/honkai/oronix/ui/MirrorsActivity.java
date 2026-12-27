@@ -22,6 +22,7 @@ import today.honkai.oronix.core.MirrorCatalogLogic;
 import today.honkai.oronix.core.MirrorCatalogStore;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.distro.DistroPrefs;
 import today.honkai.oronix.distro.FlakeAssetSync;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
@@ -462,7 +463,7 @@ public final class MirrorsActivity extends OronixActivity {
             return;
         }
         AsyncActionRunner.runBackground(() -> FlakeAssetSync.syncAllInstalled(app));
-        int manual = PrefsStore.countManualMirrorInstances(app);
+        int manual = DistroPrefs.countManualMirrorInstances(app);
         if (manual > 0) {
             Toast.makeText(ctx, I18n.p(S.mirror_sync_manual_one, S.mirror_sync_manual_other, manual, prefix, manual), Toast.LENGTH_LONG).show();
         } else if (actionLabel != null) {

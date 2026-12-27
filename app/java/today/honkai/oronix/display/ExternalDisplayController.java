@@ -128,7 +128,7 @@ public final class ExternalDisplayController implements WaylandWindowHost {
     boolean shouldAutoYieldToNativeDesktop(Activity fg) {
         Context appCtx = monitor.ensureContext(fg);
         if (appCtx == null) return false;
-        String mode = PrefsStore.getExtDisplayMode(appCtx);
+        String mode = DisplayPrefs.getExtDisplayMode(appCtx);
         boolean uiModeDesk = isUiModeDesk(appCtx) || (fg != null && isUiModeDesk(fg));
         boolean hasPcFeature = hasPcSystemFeature(appCtx);
         boolean fgOnExt = fg != null
@@ -306,7 +306,7 @@ public final class ExternalDisplayController implements WaylandWindowHost {
 
         int targetWinId = resolveTargetWindow(initialWinId);
         ExternalDisplayLogic.ExternalViewport vp = ExternalDisplayLogic.computeExternalViewport(
-            PrefsStore.getExtResolution(appCtx), chosen.physW, chosen.physH);
+            DisplayPrefs.getExtResolution(appCtx), chosen.physW, chosen.physH);
         float hz = chosen.refreshHz > 0f ? chosen.refreshHz : ViewportLayoutLogic.DEFAULT_REFRESH_HZ;
 
         /* Bind external host BEFORE detaching local WaylandActivity instances so local callbacks cannot clobber it. */
@@ -372,7 +372,7 @@ public final class ExternalDisplayController implements WaylandWindowHost {
             return false;
         }
         ExternalDisplayLogic.ExternalViewport vp = ExternalDisplayLogic.computeExternalViewport(
-            PrefsStore.getExtResolution(appCtx), spec.physW, spec.physH);
+            DisplayPrefs.getExtResolution(appCtx), spec.physW, spec.physH);
         float hz = spec.refreshHz > 0f ? spec.refreshHz : ViewportLayoutLogic.DEFAULT_REFRESH_HZ;
 
         controllerActivity = controllerAct;

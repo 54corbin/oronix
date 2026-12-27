@@ -35,6 +35,7 @@ import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.distro.SharedNixStore;
 import today.honkai.oronix.platform.AudioFocusLogic;
+import today.honkai.oronix.platform.PlatformPrefs;
 import today.honkai.oronix.platform.ReliabilityUi;
 import today.honkai.oronix.store.NixGcHelper;
 
@@ -589,7 +590,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
             FormBuilder.RadioOption.of(AudioFocusLogic.POLICY_IGNORE,
                 I18n.t(S.setsec_audio_focus_ignore_title), I18n.t(S.setsec_audio_focus_ignore_sub))
         );
-        form.radioSection(I18n.t(S.main_set_audio_focus), opts, PrefsStore.getAudioFocusPolicy(act), key -> {
+        form.radioSection(I18n.t(S.main_set_audio_focus), opts, PlatformPrefs.getAudioFocusPolicy(act), key -> {
             LinuxService.setAudioFocusPolicy(act, key);
             host.render();
         });
@@ -633,7 +634,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
             FormBuilder.RadioOption.of(AudioFocusLogic.MIC_PRESET_UNPROCESSED,
                 I18n.t(S.setsec_audio_mic_preset_raw_title), I18n.t(S.setsec_audio_mic_preset_raw_sub))
         );
-        form.radioSection(I18n.t(S.setsec_audio_mic_preset_sec), presetOpts, PrefsStore.getMicPreset(act), key -> {
+        form.radioSection(I18n.t(S.setsec_audio_mic_preset_sec), presetOpts, PlatformPrefs.getMicPreset(act), key -> {
             LinuxService.setMicPreset(act, key);
             host.render();
         }).footer(I18n.t(S.setsec_audio_mic_footer));
