@@ -106,11 +106,15 @@ public final class MirrorCatalogLogicTest {
     private static void testEcdsaP256SignVerifyAndDerCanonical() throws Exception {
         byte[] payload = "{\"format\":\"oronix-mirrors\",\"schemaVersion\":1,\"catalogSeq\":2}".getBytes(StandardCharsets.UTF_8);
 
-        /* Pinned official keys start empty and MUST fail closed until key ceremony. */
-        check(MirrorCatalogLogic.PINNED_CATALOG_PUBKEYS_SPKI_B64.isEmpty(),
-            "PINNED_CATALOG_PUBKEYS_SPKI_B64 starts empty");
+        /* Pinned official keys (k1 + k2) are non-empty, distinct, valid P-256 SPKI, and empty key list still fails closed. */
+        check(MirrorCatalogLogic.PINNED_CATALOG_PUBKEYS_SPKI_B64.size() == 2,
+            "PINNED_CATALOG_PUBKEYS_SPKI_B64 has k1 + k2");
+        check(!MirrorCatalogLogic.CATALOG_PUBKEY_K1_SPKI_B64.equals(MirrorCatalogLogic.CATALOG_PUBKEY_K2_SPKI_B64),
+            "pinned k1 and k2 keys are distinct");
         check(!MirrorCatalogLogic.verifyOfficialSignature(payload, "AAAA"),
-            "verifyOfficialSignature fails closed with empty pinned keys");
+            "verifyOfficialSignature rejects invalid signature against pinned keys");
+        check(!MirrorCatalogLogic.verifyOfficialSignature(payload, "AAAA", Collections.emptyList()),
+            "verifyOfficialSignature fails closed with empty key list");
 
         KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
         kpg.initialize(new ECGenParameterSpec("secp256r1"));

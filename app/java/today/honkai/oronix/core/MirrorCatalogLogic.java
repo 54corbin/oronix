@@ -44,8 +44,13 @@ public final class MirrorCatalogLogic {
     public static final int MAX_PROFILES = 16;
     private static final int MAX_LANG_MAP = 32;
 
-    /** Pinned production ECDSA P-256 SPKI Base64 keys; intentionally empty (fails closed) until key ceremony. */
-    public static final List<String> PINNED_CATALOG_PUBKEYS_SPKI_B64 = Collections.emptyList();
+    /** Pinned dedicated Era-Nova/oronix-mirrors ECDSA P-256 SPKI Base64 keys (k1 primary + k2 rotation backup). */
+    public static final String CATALOG_PUBKEY_K1_SPKI_B64 =
+        "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE/EZYx1mFPg5Ixbi01JtqmZorGYgp4AmUutOAasfPpHZk5C4zfUhZVTo4hEztWe19GPgjy8YxDB6dB3MXDgJJ3Q==";
+    public static final String CATALOG_PUBKEY_K2_SPKI_B64 =
+        "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3NmHwI4hwchsspXXisDQ6S5GRiFyKbs6XNDYbbB4DTOAbFMJprsLWfIbtu/oopg09/rmWdqwrzVoOUOJWVc61Q==";
+    public static final List<String> PINNED_CATALOG_PUBKEYS_SPKI_B64 = Collections.unmodifiableList(
+        Arrays.asList(CATALOG_PUBKEY_K1_SPKI_B64, CATALOG_PUBKEY_K2_SPKI_B64));
 
     private static final Pattern ID_RE = Pattern.compile("^[a-z0-9][a-z0-9_-]{0,39}$");
     private static final Pattern PKG_SOURCE_ID_RE = Pattern.compile("^[a-z0-9][a-z0-9_.-]{0,63}$");

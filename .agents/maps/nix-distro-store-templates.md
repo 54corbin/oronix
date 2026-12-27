@@ -27,7 +27,7 @@
 - `AppCompatStore` + `AppCompatLogic` load `app/assets/compat/app-recipes.json` (APK fallback + Tier-1 `ETag` refresh, defaulting `wordcraft` to `WORDCRAFT_WAYLAND=1`) into `DesktopEntryLogic.buildLaunchScript()`.
 
 ### Official Signed Mirrors Catalog & Stage-0 Verification
-- `MirrorCatalogLogic` + `MirrorCatalogStore` load `app/assets/mirrors/mirrors-seed.json` and Tier-1 ETag-refreshed `Era-Nova/oronix-mirrors` `catalog/v1/index.json` + `.sig` via shared `EcdsaP256Logic` with `catalogSeq` anti-rollback (fails closed while `PINNED_CATALOG_PUBKEYS_SPKI_B64` is empty).
+- `MirrorCatalogLogic` + `MirrorCatalogStore` load `app/assets/mirrors/mirrors-seed.json` and Tier-1 ETag-refreshed `Era-Nova/oronix-mirrors` `catalog/v1/index.json` + `.sig` via shared `EcdsaP256Logic` (pinned dedicated `mirrors-k1`/`k2` keys) with `catalogSeq` anti-rollback.
 - Catalog snapshots drive built-in mirrors, `backupId` fallback chains, healthy GitHub proxies (all-down falls back to all official prefixes), extra caches, Flake sources, locale defaults, and 1-tap Quick Profiles in `MirrorsActivity`.
 - `InstanceProvisioner.ensureBootstrapTar()` verifies Stage-0 Alpine 3.21.3 SHA-256 (`MirrorLogic.bootstrapExpectedSha256`) on cached reuse and downloads under a 32 MiB cap (`MAX_BOOTSTRAP_TAR_BYTES`).
 

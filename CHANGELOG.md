@@ -12,8 +12,13 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 #### 新增功能
 - 接入官方签名镜像与源目录（`Era-Nova/oronix-mirrors`）及一键快速预设
   - 内置离线目录种子（`app/assets/mirrors/mirrors-seed.json`，同步支持 `make sync-assets`）并接入第一级静默 ETag 刷新，与 GPU 驱动目录复用统一的规范 ASN.1 DER / Base64 ECDSA P-256 验签与 `catalogSeq` 单调递增防回滚
-  - 动态驱动内置主镜像与备用回退链、健康 GitHub 加速节点池（全节点标记异常时自动回退全部官方节点交由冷却机制探测）、内置额外二进制缓存及内置 Flake 源，支持按语言环境的首次安装默认配置，并在 **主镜像与二进制缓存** 新增顶部目录与一键预设卡片（支持在中文/英文界面下自由套用国内或直连预设）
+  - 动态驱动内置主镜像与备用回退链、健康 GitHub 加速节点池（全节点标记异常时自动回退全部官方节点交由冷却机制探测）、内置额外二进制缓存及内置 Flake 源，支持按语言环境的首次安装默认配置，并在 **镜像源** 新增顶部目录与一键预设卡片（支持在中文/英文界面下自由套用国内或直连预设）
   - 加固镜像 URL / SSRF 校验（拦截 CGNAT、基准测试/Fake-IP、NAT64/6to4/Teredo、非规范八进制与纯数字顶级域，镜像候选无代理时启用公网 DNS 校验），并为 Stage-0 Alpine 3.21.3 引导包在缓存复用与新下载路径强制校验 SHA-256 与 32 MiB 上限
+
+#### 优化改进
+- 全面精简设置页布局与全站中英文 i18n 文案，提升移动端可读性
+  - 收短主设置页全部行标题至单行（避免窄屏折行），主设置页常驻副标题由 17 项减至 4 项，并移除「代理与加速」「镜像源」「软件源」及各设置子页的冗长底部注脚与自明选项副标题
+  - 全站 10 组双语 i18n 文案瘦身约一半（清理 183 个无效 key，中文总字数 -49.0%、英文总字符数 -52.1%，80 字以上中文长段落清零），同时完整保留占位符、关键安全提示与设置搜索排序
 
 #### Bug 修复
 - 改善 IPv6 出口异常网络下 Stage-0 `apk` 引导超时卡死的问题
@@ -24,8 +29,13 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 #### Added
 - Integrate official signed `Era-Nova/oronix-mirrors` catalog and 1-tap Quick Profiles
   - Bundles the offline seed (`app/assets/mirrors/mirrors-seed.json`, synced via `make sync-assets`) and hooks Tier-1 silent ETag refresh using the shared canonical ASN.1 DER / Base64 ECDSA P-256 verifier and monotonic `catalogSeq` anti-rollback
-  - Dynamically drives built-in mirrors and backup chains, healthy GitHub proxy pools (falling back to all official nodes if all are marked unhealthy), built-in extra caches, built-in Flake sources, locale-aware fresh-install defaults, and a compact top Catalog & Quick Profiles card in **Primary Mirror & Binary Caches**
+  - Dynamically drives built-in mirrors and backup chains, healthy GitHub proxy pools (falling back to all official nodes if all are marked unhealthy), built-in extra caches, built-in Flake sources, locale-aware fresh-install defaults, and a compact top Catalog & Quick Profiles card in **Mirrors**
   - Hardens mirror/SSRF checks (blocking CGNAT, benchmarking/Fake-IP, NAT64/6to4/Teredo, malformed octal/numeric-TLD hosts, and enforcing public DNS on unproxied mirrored fetches) and verifies Stage-0 Alpine 3.21.3 minirootfs SHA-256 with a 32 MiB cap on both cached reuse and fresh downloads
+
+#### Improved
+- Streamline Settings screens and condense all bilingual i18n copy across the app
+  - Shortens main Settings row titles to prevent two-line wrapping, cuts persistent main-list subtitles from 17 to 4, and removes verbose textbook footers and self-explanatory option subtitles across Network/Proxy, Mirrors, Sources, and settings subpages
+  - Cuts total i18n copy roughly in half across all 10 domain files (-183 unused keys, -49.0% zh-CN chars, -52.1% en chars, zero >80-char Chinese walls) while preserving format specifiers, safety notices, and search ranking
 
 #### Fixed
 - Improve Stage-0 `apk` bootstrap resilience on networks with blackholed IPv6 egress
