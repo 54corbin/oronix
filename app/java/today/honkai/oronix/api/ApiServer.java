@@ -4,11 +4,8 @@ import android.content.Context;
 import android.os.ParcelFileDescriptor;
 import java.io.File;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -19,9 +16,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.core.AppLogStore;
+import today.honkai.oronix.core.BridgeEndpointRegistry;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
-import today.honkai.oronix.platform.PrivacyController;
 
 /**
  * Per-instance host Unix {@code SOCK_SEQPACKET} + {@code SCM_RIGHTS} API broker daemon.
@@ -48,15 +45,42 @@ public final class ApiServer {
         void onApiServerStatusChanged();
     }
 
-    private static final Object LOCK = new Object();
-    private static int refCount = 0;
-    private static Context appCtx;
-    private static final Map<String, InstanceEndpoint> endpoints = new HashMap<>();
+    private static final BridgeEndpointRegistry<InstanceEndpoint> REGISTRY = new BridgeEndpointRegistry<>();
     private static final CopyOnWriteArrayList<StatusListener> statusListeners =
         new CopyOnWriteArrayList<>();
-    private static ExecutorService workerPool;
+    private static volatile BridgeResources bridge;
     private static final AtomicInteger workerSeq = new AtomicInteger(0);
     private static final AtomicInteger liveCallCount = new AtomicInteger(0);
+
+    private static final class BridgeResources {
+        final Context app;
+        final ExecutorService workerPool = Executors.newFixedThreadPool(WORKER_POOL_SIZE, r -> {
+            Thread t = new Thread(r, "Oronix-ApiWorker-" + workerSeq.incrementAndGet());
+            t.setDaemon(true);
+            return t;
+        });
+        private boolean consumerAcquired;
+        private boolean stopped;
+
+        BridgeResources(Context app) {
+            this.app = app;
+        }
+
+        synchronized void activate() {
+            if (stopped || consumerAcquired) return;
+            consumerAcquired = true;
+            ApiBridgeClient.getInstance().acquireConsumer(app);
+        }
+
+        synchronized void deactivate() {
+            if (stopped) return;
+            stopped = true;
+            if (consumerAcquired) {
+                ApiBridgeClient.getInstance().releaseConsumer();
+            }
+            workerPool.shutdownNow();
+        }
+    }
 
     private static final class ActiveClientCall {
         final int clientFd;
@@ -99,7 +123,8 @@ public final class ApiServer {
 
     private static final class InstanceEndpoint {
         final String instId;
-        final File vapiDir;
+        final Context app;
+        final ApiHostPolicy hostPolicy;
         final File ctlSockFile;
         final int listenFd;
         final int wakeReadFd;
@@ -107,18 +132,19 @@ public final class ApiServer {
         final Object callsLock = new Object();
         final List<ActiveClientCall> activeCalls = new ArrayList<>();
         volatile boolean closed = false;
-        volatile boolean disconnected = false;
         Thread acceptThread;
 
         InstanceEndpoint(
                 String instId,
-                File vapiDir,
+                Context app,
+                ApiHostPolicy hostPolicy,
                 File ctlSockFile,
                 int listenFd,
                 int wakeReadFd,
                 int wakeWriteFd) {
             this.instId = instId;
-            this.vapiDir = vapiDir;
+            this.app = app;
+            this.hostPolicy = ApiHostPolicy.orFailClosed(hostPolicy);
             this.ctlSockFile = ctlSockFile;
             this.listenFd = listenFd;
             this.wakeReadFd = wakeReadFd;
@@ -127,44 +153,6 @@ public final class ApiServer {
     }
 
     private ApiServer() {}
-
-    public static void acquire(Context ctx) {
-        if (ctx == null) return;
-        Context app = ctx.getApplicationContext();
-        synchronized (LOCK) {
-            appCtx = app;
-            refCount++;
-        }
-        ApiBridgeClient.getInstance().acquireConsumer(app);
-    }
-
-    public static void release() {
-        List<InstanceEndpoint> leftover = null;
-        ExecutorService poolToStop = null;
-        synchronized (LOCK) {
-            if (refCount > 0) refCount--;
-            if (refCount == 0) {
-                if (!endpoints.isEmpty()) {
-                    leftover = new ArrayList<>(endpoints.values());
-                    endpoints.clear();
-                }
-                poolToStop = workerPool;
-                workerPool = null;
-            }
-        }
-        if (leftover != null) {
-            for (InstanceEndpoint ep : leftover) {
-                teardownEndpoint(ep);
-            }
-        }
-        if (poolToStop != null) {
-            poolToStop.shutdownNow();
-        }
-        if (leftover != null) {
-            notifyStatusListeners();
-        }
-        ApiBridgeClient.getInstance().releaseConsumer();
-    }
 
     public static void addStatusListener(StatusListener listener) {
         if (listener != null) {
@@ -179,15 +167,7 @@ public final class ApiServer {
     }
 
     public static int activeInstanceCount() {
-        synchronized (LOCK) {
-            int count = 0;
-            for (InstanceEndpoint ep : endpoints.values()) {
-                if (ep != null && !ep.closed && !ep.disconnected) {
-                    count++;
-                }
-            }
-            return count;
-        }
+        return REGISTRY.activeCount();
     }
 
     public static int activeCallCount() {
@@ -204,21 +184,7 @@ public final class ApiServer {
      * {@code ctl} sockets intact until instances stop.
      */
     public static void disconnectAllSessions() {
-        List<InstanceEndpoint> snapshot;
-        synchronized (LOCK) {
-            if (endpoints.isEmpty()) {
-                snapshot = Collections.emptyList();
-            } else {
-                snapshot = new ArrayList<>(endpoints.values());
-                for (InstanceEndpoint ep : snapshot) {
-                    if (ep != null) {
-                        ep.disconnected = true;
-                    }
-                }
-            }
-        }
-        for (InstanceEndpoint ep : snapshot) {
-            if (ep == null || ep.closed) continue;
+        for (InstanceEndpoint ep : REGISTRY.disconnectAll()) {
             cancelAllEndpointCalls(ep, "API Bridge disconnected");
         }
         notifyStatusListeners();
@@ -234,23 +200,14 @@ public final class ApiServer {
             return;
         }
         Context app = ctx != null ? ctx.getApplicationContext() : null;
-        boolean anyReconnected = false;
-        synchronized (LOCK) {
-            if (app != null) appCtx = app;
-            for (InstanceEndpoint ep : endpoints.values()) {
-                if (ep != null && !ep.closed && ep.disconnected) {
-                    ep.disconnected = false;
-                    anyReconnected = true;
-                }
-            }
-        }
-        if (anyReconnected && app != null) {
+        if (REGISTRY.reconnectAll() && app != null) {
             ApiBridgeClient.getInstance().refreshStatus(app);
         }
         notifyStatusListeners();
     }
 
-    public static boolean registerInstance(Context ctx, String instId, File vapiDir) {
+    public static boolean registerInstance(
+            Context ctx, String instId, File vapiDir, ApiHostPolicy hostPolicy) {
         if (ctx == null || instId == null || instId.isEmpty() || vapiDir == null) {
             return false;
         }
@@ -260,17 +217,49 @@ public final class ApiServer {
         }
         /* Tear down any prior endpoint for instId BEFORE binding the new ctl socket so old
          * cleanup cannot unlink the new socket. */
-        InstanceEndpoint prior;
-        synchronized (LOCK) {
-            prior = endpoints.remove(instId);
+        InstanceEndpoint prior = REGISTRY.detachForReplace(instId);
+        InstanceEndpoint ep = null;
+        boolean committed = false;
+        try {
+            if (prior != null) teardownEndpoint(prior, null);
+            ep = bindEndpoint(app, instId, vapiDir, hostPolicy);
+            if (ep == null) return false;
+            BridgeEndpointRegistry.Registration<InstanceEndpoint> registration;
+            BridgeResources current;
+            synchronized (REGISTRY) {
+                registration = REGISTRY.commitRegister(
+                    instId, ep, () -> PrefsStore.isApiBridgeEnabled(app), () -> {
+                        bridge = new BridgeResources(app);
+                        return true;
+                    });
+                current = registration.accepted ? bridge : null;
+            }
+            if (!registration.accepted) return false;
+            committed = true;
+            if (registration.startedBridge) current.activate();
+            if (registration.replaced != null) teardownEndpoint(registration.replaced, ep);
+            startAcceptThread(ep, current.workerPool);
+            ApiBridgeClient.getInstance().refreshStatus(app);
+            notifyStatusListeners();
+            return true;
+        } catch (RuntimeException | Error failure) {
+            // SessionResources cannot unregister an endpoint until this method returns true.
+            if (committed) unregisterInstance(instId);
+            throw failure;
+        } finally {
+            if (!committed) {
+                if (ep != null) teardownEndpoint(ep, null);
+                if (prior != null) finishUnregister(instId);
+            }
         }
-        if (prior != null) {
-            teardownEndpoint(prior);
-        }
+    }
+
+    private static InstanceEndpoint bindEndpoint(
+            Context app, String instId, File vapiDir, ApiHostPolicy hostPolicy) {
         if (!PosixFs.ensurePrivateDirNoFollow(vapiDir, 0700)) {
             AppLogStore.append(instId, AppLogStore.CAT_EVENT, LOG_SOURCE,
                 "Failed to prepare vapi directory");
-            return false;
+            return null;
         }
 
         File ctlSock = new File(vapiDir, "ctl");
@@ -278,7 +267,7 @@ public final class ApiServer {
         if (listenFd < 0) {
             AppLogStore.append(instId, AppLogStore.CAT_EVENT, LOG_SOURCE,
                 "listenUnixSeqpacket failed (err=" + listenFd + ")");
-            return false;
+            return null;
         }
         int[] wakePipe = PtyBridge.createWakePipe();
         if (wakePipe == null || wakePipe.length != 2) {
@@ -286,81 +275,59 @@ public final class ApiServer {
             PosixFs.removeIfFileOrSymlink(ctlSock);
             AppLogStore.append(instId, AppLogStore.CAT_EVENT, LOG_SOURCE,
                 "createWakePipe failed");
-            return false;
+            return null;
         }
 
-        InstanceEndpoint ep = new InstanceEndpoint(
-            instId, vapiDir, ctlSock, listenFd, wakePipe[0], wakePipe[1]);
+        return new InstanceEndpoint(instId, app, hostPolicy, ctlSock, listenFd, wakePipe[0], wakePipe[1]);
+    }
 
-        InstanceEndpoint replaced = null;
-        boolean disabledDuringRegister = false;
-        synchronized (LOCK) {
-            if (!PrefsStore.isApiBridgeEnabled(app)) {
-                disabledDuringRegister = true;
-            } else {
-                appCtx = app;
-                replaced = endpoints.put(instId, ep);
-                ensureWorkerPoolLocked();
-            }
+    private static void startAcceptThread(InstanceEndpoint ep, ExecutorService pool) {
+        String shortId = ep.instId.substring(0, Math.min(ep.instId.length(), 8));
+        Thread t = new Thread(() -> acceptLoop(ep, pool), "Oronix-ApiCtl-" + shortId);
+        t.setDaemon(true);
+        synchronized (ep) {
+            if (ep.closed) return;
+            ep.acceptThread = t;
+            t.start();
         }
-        if (disabledDuringRegister) {
-            teardownEndpoint(ep);
-            return false;
-        }
-        if (replaced != null) {
-            teardownEndpoint(replaced);
-        }
-
-        String shortId = instId.length() > 8 ? instId.substring(0, 8) : instId;
-        Thread acceptThread = new Thread(() -> acceptLoop(ep), "Oronix-ApiCtl-" + shortId);
-        acceptThread.setDaemon(true);
-        ep.acceptThread = acceptThread;
-        acceptThread.start();
-
-        ApiBridgeClient.getInstance().refreshStatus(app);
-        notifyStatusListeners();
-        return true;
     }
 
     public static void unregisterInstance(String instId) {
         if (instId == null || instId.isEmpty()) return;
-        InstanceEndpoint ep;
-        ExecutorService poolToStop = null;
-        synchronized (LOCK) {
-            ep = endpoints.remove(instId);
-            if (endpoints.isEmpty() && refCount == 0) {
-                poolToStop = workerPool;
-                workerPool = null;
-            }
-        }
-        if (ep != null) {
-            teardownEndpoint(ep);
-            notifyStatusListeners();
-        }
-        if (poolToStop != null) {
-            poolToStop.shutdownNow();
+        InstanceEndpoint ep = REGISTRY.detachForUnregister(instId);
+        if (ep == null) return;
+        try {
+            teardownEndpoint(ep, null);
+        } finally {
+            finishUnregister(instId);
         }
     }
 
-    private static void ensureWorkerPoolLocked() {
-        if (workerPool == null || workerPool.isShutdown()) {
-            workerPool = Executors.newFixedThreadPool(WORKER_POOL_SIZE, r -> {
-                Thread t = new Thread(r, "Oronix-ApiWorker-" + workerSeq.incrementAndGet());
-                t.setDaemon(true);
-                return t;
-            });
+    private static void finishUnregister(String instId) {
+        BridgeResources toStop;
+        synchronized (REGISTRY) {
+            BridgeResources current = bridge;
+            boolean stoppedBridge = REGISTRY.finishUnregister(instId, () -> bridge = null);
+            toStop = stoppedBridge ? current : null;
         }
+        if (toStop != null) {
+            toStop.deactivate();
+        }
+        notifyStatusListeners();
     }
 
-    private static void teardownEndpoint(InstanceEndpoint ep) {
-        ep.closed = true;
+    private static void teardownEndpoint(InstanceEndpoint ep, InstanceEndpoint replacement) {
+        Thread t;
+        synchronized (ep) {
+            ep.closed = true;
+            t = ep.acceptThread;
+        }
         cancelAllEndpointCalls(ep, "Instance API bridge stopped");
         try {
             PtyBridge.writeFd(ep.wakeWriteFd, new byte[]{1}, 1);
         } catch (Throwable ignored) {}
         /* Close write end before join so acceptThread wakes on POLLHUP even if pipe was full. */
         PtyBridge.closeFd(ep.wakeWriteFd);
-        Thread t = ep.acceptThread;
         if (t != null && t != Thread.currentThread()) {
             try {
                 t.join(ACCEPT_JOIN_TIMEOUT_MS);
@@ -370,7 +337,10 @@ public final class ApiServer {
         }
         PtyBridge.closeFd(ep.listenFd);
         PtyBridge.closeFd(ep.wakeReadFd);
-        PosixFs.removeIfFileOrSymlink(ep.ctlSockFile);
+        // A competing commit may already own the same path.
+        if (replacement == null || !ep.ctlSockFile.equals(replacement.ctlSockFile)) {
+            PosixFs.removeIfFileOrSymlink(ep.ctlSockFile);
+        }
     }
 
     private static void cancelAllEndpointCalls(InstanceEndpoint ep, String reason) {
@@ -385,7 +355,7 @@ public final class ApiServer {
         }
     }
 
-    private static void acceptLoop(InstanceEndpoint ep) {
+    private static void acceptLoop(InstanceEndpoint ep, ExecutorService pool) {
         while (!ep.closed) {
             int clientFd = PtyBridge.acceptUnixClient(ep.listenFd, ep.wakeReadFd);
             if (clientFd == -2 || ep.closed) {
@@ -399,14 +369,6 @@ public final class ApiServer {
                     Thread.currentThread().interrupt();
                     break;
                 }
-                continue;
-            }
-            ExecutorService pool;
-            synchronized (LOCK) {
-                pool = workerPool;
-            }
-            if (pool == null || pool.isShutdown()) {
-                PtyBridge.closeFd(clientFd);
                 continue;
             }
             try {
@@ -461,25 +423,13 @@ public final class ApiServer {
                 return;
             }
 
-            Context ctx;
-            synchronized (LOCK) {
-                ctx = appCtx;
-            }
-            if (ctx == null) {
-                sendPacketDirect(
-                    clientFd,
-                    ApiServerLogic.encodeErrorRespPacket(
-                        hdr.reqId, ApiBridgeLogic.ERR_DISABLED, "API Bridge service unavailable"),
-                    -1);
-                return;
-            }
-
+            Context ctx = ep.app;
             if (ApiBridgeLogic.METHOD_SYSTEM_STATUS.equals(req.method)) {
                 handleSystemStatus(ctx, ep, clientFd, hdr.reqId);
                 return;
             }
 
-            if (ep.closed || ep.disconnected || !PrefsStore.isApiBridgeEnabled(ctx)) {
+            if (!REGISTRY.isEndpointActive(ep) || !PrefsStore.isApiBridgeEnabled(ctx)) {
                 sendPacketDirect(
                     clientFd,
                     ApiServerLogic.encodeErrorRespPacket(
@@ -491,7 +441,7 @@ public final class ApiServer {
             activeCall = new ActiveClientCall(clientFd, hdr.reqId);
             boolean endpointInactive = false;
             synchronized (ep.callsLock) {
-                if (ep.closed || ep.disconnected) {
+                if (!REGISTRY.isEndpointActive(ep)) {
                     endpointInactive = true;
                 } else {
                     ep.activeCalls.add(activeCall);
@@ -561,23 +511,23 @@ public final class ApiServer {
             if ((hdr.flags & ApiServerLogic.VAPI_FLAG_STREAM) != 0) {
                 invokeFlags |= ApiBridgeLogic.INVOKE_FLAG_STREAM;
             }
-            if (PrivacyController.isHostForeground()) {
+            if (ep.hostPolicy.isHostForeground()) {
                 invokeFlags |= ApiBridgeLogic.INVOKE_FLAG_HOST_FOREGROUND;
             }
-            if (PrivacyController.isLocked()) {
+            if (ep.hostPolicy.isPrivacyLocked()) {
                 invokeFlags |= ApiBridgeLogic.INVOKE_FLAG_PRIVACY_LOCKED;
             }
 
             ParcelFileDescriptor fdToPass = inPfd;
             inPfd = null; /* Ownership transferred to ApiBridgeClient.invokeAsync. */
             ApiBridgeClient.InvokeHandle handle = ApiBridgeClient.getInstance().invokeAsync(
-                ctx, invokeFlags, req.method, req.paramsJson, fdToPass, BIND_WAIT_MS, callListener);
+                ctx, invokeFlags, req.method, req.paramsJson, fdToPass, BIND_WAIT_MS, ep.hostPolicy, callListener);
             callRef.handle = handle;
 
             if (handle == null) {
                 return;
             }
-            if (ep.closed || ep.disconnected || callRef.cancelledByHost) {
+            if (!REGISTRY.isEndpointActive(ep) || callRef.cancelledByHost) {
                 handle.cancel();
                 callRef.sendHostErrorIfNeeded(ApiBridgeLogic.ERR_DISABLED, "API Bridge disconnected");
                 return;
@@ -588,7 +538,7 @@ public final class ApiServer {
             if (!callRef.doneLatch.await(FAST_RPC_WAIT_MS, TimeUnit.MILLISECONDS)) {
                 byte[] ctrlBuf = new byte[Math.max(256, ApiServerLogic.VAPI_HDR_SIZE + 64)];
                 while (callRef.doneLatch.getCount() > 0L) {
-                    if (ep.closed || ep.disconnected || callRef.cancelledByHost) {
+                    if (!REGISTRY.isEndpointActive(ep) || callRef.cancelledByHost) {
                         handle.cancel();
                         callRef.sendHostErrorIfNeeded(
                             ApiBridgeLogic.ERR_DISABLED, "API Bridge disconnected");
@@ -658,7 +608,7 @@ public final class ApiServer {
             Context ctx, InstanceEndpoint ep, int clientFd, int reqId) {
         ApiBridgeClient client = ApiBridgeClient.getInstance();
         ApiBridgeClient.StatusSnapshot snap =
-            (!ep.closed && !ep.disconnected && PrefsStore.isApiBridgeEnabled(ctx))
+            (REGISTRY.isEndpointActive(ep) && PrefsStore.isApiBridgeEnabled(ctx))
                 ? client.refreshStatusBlocking(ctx, STATUS_BIND_WAIT_MS)
                 : client.getStatusSnapshot(ctx);
         String json = ApiServerLogic.buildSystemStatusJson(

@@ -29,6 +29,7 @@ import today.honkai.oronix.PulseServer;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.api.ApiBridgeLogic;
+import today.honkai.oronix.api.ApiHostPolicy;
 import today.honkai.oronix.api.ApiServer;
 import today.honkai.oronix.api.ApiToolsLogic;
 import today.honkai.oronix.core.AppLogStore;
@@ -763,10 +764,8 @@ public final class SessionManager {
         boolean waylandAcquired;
         boolean pulseAcquired;
         boolean gamepadRegistered;
-        boolean usbAcquired;
         boolean usbRegistered;
         boolean usbStorageRegistered;
-        boolean apiAcquired;
         boolean apiRegistered;
         PortalBridge.Session portal;
         XwaylandSupervisor xwayland;
@@ -893,12 +892,8 @@ public final class SessionManager {
                 File sysDevCharDir = (gamepadRegistered && vinputDir != null)
                     ? new File(vinputDir, "sys-dev-char")
                     : new File(vusbDir, "sys-dev-char");
-                UsbServer.acquire(ctx);
-                usbAcquired = true;
                 usbRegistered = UsbServer.registerInstance(ctx, inst.id, vusbDir, udevDataDir, sysDevCharDir);
                 if (!usbRegistered) {
-                    UsbServer.release();
-                    usbAcquired = false;
                     PosixFs.deleteRecursive(vusbDir);
                     vusbDir = null;
                 } else {
@@ -930,12 +925,12 @@ public final class SessionManager {
                 vapiDir = new File(vapiRoot, runtimeId);
                 PosixFs.deleteRecursive(vapiDir);
                 ensurePrivateRuntimeDir(vapiDir);
-                ApiServer.acquire(ctx);
-                apiAcquired = true;
-                apiRegistered = ApiServer.registerInstance(ctx, inst.id, vapiDir);
+                apiRegistered = ApiServer.registerInstance(ctx, inst.id, vapiDir, new ApiHostPolicy() {
+                    @Override public boolean isHostForeground() { return PrivacyController.isHostForeground(); }
+                    @Override public boolean isPrivacyLocked() { return PrivacyController.isLocked(); }
+                    @Override public void beginExternalIntentGrace() { PrivacyController.beginExternalIntentGrace(); }
+                });
                 if (!apiRegistered) {
-                    ApiServer.release();
-                    apiAcquired = false;
                     PosixFs.deleteRecursive(vapiDir);
                     vapiDir = null;
                 } else {
@@ -1002,7 +997,7 @@ public final class SessionManager {
             long vttyStopGen;
             boolean usbDisabledDuringStart, apiDisabledDuringStart;
             synchronized (SESSIONS) {
-                usbDisabledDuringStart = usbRegistered && !PrefsStore.isUsbBridgeEnabled(ctx);
+                usbDisabledDuringStart = (usbRegistered || usbStorageRegistered) && !PrefsStore.isUsbBridgeEnabled(ctx);
                 apiDisabledDuringStart = apiRegistered && !PrefsStore.isApiBridgeEnabled(ctx);
                 vttyStopGen = usbDisabledDuringStart && vtty != null ? vtty.markStopping() : 0L;
                 if (!canCommit.getAsBoolean() || !SESSIONS.commitStart(id, sess)) return false;
@@ -1010,6 +1005,9 @@ public final class SessionManager {
             // Ownership has transferred. Follow-up policy or logging errors cannot roll it back.
             try {
                 if (usbDisabledDuringStart) {
+                    if (usbStorageRegistered && !PrefsStore.isUsbBridgeEnabled(ctx)) {
+                        UsbStorageManager.disconnectAllSessions();
+                    }
                     if (vtty != null) {
                         vtty.stopIfGeneration(vttyStopGen);
                         vttyOk = false;
@@ -1059,8 +1057,6 @@ public final class SessionManager {
                 () -> PosixFs.deleteRecursive(usbStorageDir),
                 () -> PosixFs.deleteRecursive(vusbDir),
                 () -> PosixFs.deleteRecursive(vinputDir),
-                () -> { if (apiAcquired) ApiServer.release(); },
-                () -> { if (usbAcquired) UsbServer.release(); },
                 () -> GamepadServer.release(id),
                 () -> PulseServer.release(id),
                 () -> WaylandServer.release(id),

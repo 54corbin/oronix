@@ -27,6 +27,7 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.PosixFs;
+import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.SystemSettingsIntents;
 
 /**
@@ -199,14 +200,10 @@ public final class UsbStorageManager {
             return false;
         }
         Context app = ctx.getApplicationContext();
+        if (!PrefsStore.isUsbBridgeEnabled(app)) return false;
 
-        InstanceTarget prior;
-        synchronized (LOCK) {
-            prior = instances.remove(instId);
-        }
-        if (prior != null) {
-            teardownTarget(prior);
-        }
+        // A rejected replacement must also leave the previous target's monitoring stopped.
+        unregisterInstance(instId);
 
         if (!PosixFs.ensurePrivateDirNoFollow(storageDir, DIR_MODE)) {
             AppLogStore.append(instId, AppLogStore.CAT_EVENT, LOG_SOURCE,
@@ -220,13 +217,21 @@ public final class UsbStorageManager {
             syncDirectory(storageDir, initial);
         }
 
-        InstanceTarget replaced;
+        InstanceTarget replaced = null;
+        boolean enabled;
         synchronized (LOCK) {
-            appCtx = app;
-            replaced = instances.put(instId, target);
-            cachedLinks = initial;
-            ensureExecutorLocked();
-            active = true;
+            enabled = PrefsStore.isUsbBridgeEnabled(app);
+            if (enabled) {
+                appCtx = app;
+                replaced = instances.put(instId, target);
+                cachedLinks = initial;
+                ensureExecutorLocked();
+                active = true;
+            }
+        }
+        if (!enabled) {
+            teardownTarget(target);
+            return false;
         }
         if (replaced != null) {
             if (replaced.storageDir.equals(target.storageDir)) {
@@ -235,7 +240,7 @@ public final class UsbStorageManager {
                     /* Drain any in-flight sync on replaced without wiping target's symlinks. */
                 }
                 synchronized (target.dirLock) {
-                    if (!target.closed) {
+                    if (!target.closed && !target.disconnected) {
                         syncDirectory(target.storageDir, initial);
                     }
                 }

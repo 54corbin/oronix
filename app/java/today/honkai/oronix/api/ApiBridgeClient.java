@@ -22,7 +22,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.CompanionPackageVerifier;
 import today.honkai.oronix.core.PrefsStore;
-import today.honkai.oronix.platform.PrivacyController;
 
 /**
  * Main-app Binder IPC client for the standalone zero-network
@@ -153,12 +152,14 @@ public final class ApiBridgeClient {
     private static final class PendingCall {
         final int sessionToken;
         final int callId;
+        final ApiHostPolicy hostPolicy;
         final CallListener listener;
         final AtomicBoolean terminal = new AtomicBoolean(false);
 
-        PendingCall(int sessionToken, int callId, CallListener listener) {
+        PendingCall(int sessionToken, int callId, ApiHostPolicy hostPolicy, CallListener listener) {
             this.sessionToken = sessionToken;
             this.callId = callId;
+            this.hostPolicy = ApiHostPolicy.orFailClosed(hostPolicy);
             this.listener = listener;
         }
 
@@ -259,14 +260,14 @@ public final class ApiBridgeClient {
         protected void onEvent(int tok, int callId, int eventType, String jsonPayload) {
             ActiveSession s = activeSession;
             if (s == null || tok != s.sessionToken) return;
-            if (eventType == ApiBridgeLogic.EVENT_ACTION_REQUIRED) {
-                maybeLaunchActionActivity(jsonPayload);
-            }
             PendingCall pc;
             synchronized (callsLock) {
                 pc = pendingCalls.get(makeCallKey(tok, callId));
             }
             if (pc != null) {
+                if (eventType == ApiBridgeLogic.EVENT_ACTION_REQUIRED) {
+                    maybeLaunchActionActivity(jsonPayload, pc.hostPolicy);
+                }
                 pc.deliverEvent(eventType, jsonPayload);
             }
         }
@@ -516,9 +517,10 @@ public final class ApiBridgeClient {
             Context ctx,
             int invokeFlags,
             String method,
-            String jsonArgs,
+            String paramsJson,
             ParcelFileDescriptor inPfd,
-            long bindTimeoutMs,
+            long bindWaitMs,
+            ApiHostPolicy hostPolicy,
             CallListener listener) {
         try {
             if (listener == null) {
@@ -547,7 +549,7 @@ public final class ApiBridgeClient {
                 return null;
             }
 
-            long waitMs = bindTimeoutMs > 0L ? bindTimeoutMs : DEFAULT_BIND_WAIT_MS;
+            long waitMs = bindWaitMs > 0L ? bindWaitMs : DEFAULT_BIND_WAIT_MS;
             ActiveSession s = awaitSessionBlocking(c, waitMs);
             if (s == null) {
                 deliverImmediateError(listener, ApiBridgeLogic.ERR_DISABLED, "Companion service unavailable");
@@ -556,7 +558,7 @@ public final class ApiBridgeClient {
 
             int callId = allocateCallId();
             long callKey = makeCallKey(s.sessionToken, callId);
-            PendingCall pending = new PendingCall(s.sessionToken, callId, listener);
+            PendingCall pending = new PendingCall(s.sessionToken, callId, hostPolicy, listener);
             boolean registered = false;
             synchronized (callsLock) {
                 if (activeSession == s) {
@@ -576,7 +578,7 @@ public final class ApiBridgeClient {
                     callId,
                     invokeFlags,
                     method,
-                    jsonArgs != null ? jsonArgs : "{}",
+                    paramsJson != null ? paramsJson : "{}",
                     inPfd);
             } catch (RemoteException | RuntimeException e) {
                 PendingCall removed;
@@ -628,12 +630,12 @@ public final class ApiBridgeClient {
         }
     }
 
-    private void maybeLaunchActionActivity(String eventJson) {
+    private void maybeLaunchActionActivity(String eventJson, ApiHostPolicy hostPolicy) {
         String actionToken = ApiServerLogic.extractActionToken(eventJson);
         if (actionToken == null) {
             return;
         }
-        if (!PrivacyController.isHostForeground() || PrivacyController.isLocked()) {
+        if (!hostPolicy.isHostForeground() || hostPolicy.isPrivacyLocked()) {
             return;
         }
         Context ctx = appCtx;
@@ -641,7 +643,7 @@ public final class ApiBridgeClient {
             return;
         }
         try {
-            PrivacyController.beginExternalIntentGrace();
+            hostPolicy.beginExternalIntentGrace();
             Intent intent = new Intent();
             intent.setComponent(new ComponentName(
                 ApiBridgeLogic.COMPANION_PACKAGE,
