@@ -3,6 +3,7 @@ package today.honkai.oronix.portal;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
+import today.honkai.oronix.platform.PrivacyController;
 
 /** Translucent host Activity forwarding xdg-desktop-portal FileChooser calls to Android SAF. */
 public final class PortalActivity extends Activity {
@@ -34,9 +35,11 @@ public final class PortalActivity extends Activity {
                 return;
             }
             launched = true;
+            PrivacyController.beginExternalIntentGrace();
             try {
                 startActivityForResult(saf, REQ_SAF);
             } catch (Throwable t) {
+                PrivacyController.clearExternalIntentGrace();
                 delivered = true;
                 PortalBridge.onPickerResult(reqId, RESULT_CANCELED, null, this);
             }
@@ -52,9 +55,12 @@ public final class PortalActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_SAF && !delivered) {
-            delivered = true;
-            PortalBridge.onPickerResult(reqId, resultCode, data, this);
+        if (requestCode == REQ_SAF) {
+            PrivacyController.finishExternalIntentGrace();
+            if (!delivered) {
+                delivered = true;
+                PortalBridge.onPickerResult(reqId, resultCode, data, this);
+            }
         }
     }
 
@@ -70,6 +76,7 @@ public final class PortalActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (isFinishing()) {
+            PrivacyController.finishExternalIntentGrace();
             if (!delivered && reqId != 0) {
                 delivered = true;
                 PortalBridge.onPickerResult(reqId, RESULT_CANCELED, null, null);

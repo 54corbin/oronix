@@ -31,6 +31,7 @@ import today.honkai.oronix.input.GraphicsTabletLogic;
 import today.honkai.oronix.platform.CastAtlasLogic;
 import today.honkai.oronix.platform.CastProtocolLogic;
 import today.honkai.oronix.platform.CastServer;
+import today.honkai.oronix.platform.PrivacyController;
 import today.honkai.oronix.platform.UpdateHubStore;
 import today.honkai.oronix.portal.PortalBridge;
 
@@ -465,6 +466,29 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
                     if (!WaylandServer.isRunning()) {
                         Toast.makeText(act, I18n.t(S.setsec_cast_need_instance), Toast.LENGTH_LONG).show();
                         host.render();
+                        return;
+                    }
+                    if (PrivacyController.shouldWarnOnCastStart()) {
+                        host.render();
+                        Runnable showWarn = () -> {
+                            if (!host.isAlive()) return;
+                            UiKit.styledConfirmDialog(act, p,
+                                I18n.t(S.privacy_cast_warn_title),
+                                I18n.t(S.privacy_cast_warn_msg),
+                                I18n.t(S.privacy_cast_warn_confirm),
+                                false,
+                                () -> {
+                                    if (WaylandServer.isRunning()) LinuxService.startCast(act);
+                                });
+                        };
+                        if (PrivacyController.isAppLockEnabled()) {
+                            PrivacyController.requireSensitiveAuth(act,
+                                I18n.t(S.privacy_auth_cast_title),
+                                I18n.t(S.privacy_auth_cast_sub),
+                                showWarn);
+                        } else {
+                            showWarn.run();
+                        }
                         return;
                     }
                     LinuxService.startCast(act);

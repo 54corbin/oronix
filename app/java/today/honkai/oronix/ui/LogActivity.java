@@ -24,6 +24,7 @@ import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.platform.DiagnosticsCollector;
 import today.honkai.oronix.platform.DiagnosticsLogic;
+import today.honkai.oronix.platform.PrivacyController;
 
 public final class LogActivity extends OronixActivity {
     public static final String EXTRA_INSTANCE_ID = "instance_id";
@@ -43,6 +44,7 @@ public final class LogActivity extends OronixActivity {
     private String instanceName;
     private int activeCat = AppLogStore.CAT_APP;
     private boolean autoExportFinish;
+    private boolean pendingAutoExport;
     private final TextView[] tabViews = new TextView[3];
     private TextView logView;
     private TextView hintView;
@@ -125,7 +127,7 @@ public final class LogActivity extends OronixActivity {
         if (savedInstanceState == null && getIntent() != null
                 && getIntent().getBooleanExtra(EXTRA_EXPORT_DIAGNOSTICS, false)) {
             autoExportFinish = true;
-            exportDiagnostics();
+            pendingAutoExport = true;
         }
     }
 
@@ -133,6 +135,10 @@ public final class LogActivity extends OronixActivity {
     protected void onOronixResume() {
         AppLogStore.addListener(logListener);
         refreshLogs();
+        if (pendingAutoExport) {
+            pendingAutoExport = false;
+            exportDiagnostics();
+        }
     }
 
     @Override
@@ -244,29 +250,48 @@ public final class LogActivity extends OronixActivity {
         sd.show();
     }
 
-    @SuppressWarnings("deprecation")
     private void exportLogs() {
+        PrivacyController.requireExportAuth(this,
+            I18n.t(S.privacy_auth_export_title),
+            I18n.t(S.privacy_auth_export_logs_sub),
+            this::launchExportLogsPicker);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void launchExportLogsPicker() {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("text/plain");
         String tag = activeCat == 0 ? "app" : (activeCat == 1 ? "wayland" : "event");
         i.putExtra(Intent.EXTRA_TITLE, "oronix-" + (instanceId.isEmpty() ? "all" : instanceId) + "-" + tag + ".log");
+        PrivacyController.beginExternalIntentGrace();
         try {
             startActivityForResult(i, REQ_EXPORT);
         } catch (Throwable t) {
+            PrivacyController.clearExternalIntentGrace();
             Toast.makeText(this, I18n.t(S.log_err_picker), Toast.LENGTH_SHORT).show();
         }
     }
 
-    @SuppressWarnings("deprecation")
     private void exportDiagnostics() {
+        PrivacyController.requireExportAuth(this,
+            I18n.t(S.privacy_auth_export_title),
+            I18n.t(S.privacy_auth_export_diag_sub),
+            this::launchExportDiagnosticsPicker,
+            autoExportFinish ? this::finish : null);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void launchExportDiagnosticsPicker() {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("text/plain");
         i.putExtra(Intent.EXTRA_TITLE, DiagnosticsCollector.defaultExportFilename());
+        PrivacyController.beginExternalIntentGrace();
         try {
             startActivityForResult(i, REQ_EXPORT_DIAG);
         } catch (Throwable t) {
+            PrivacyController.clearExternalIntentGrace();
             Toast.makeText(this, I18n.t(S.log_err_picker), Toast.LENGTH_SHORT).show();
             if (autoExportFinish) finish();
         }
@@ -275,9 +300,12 @@ public final class LogActivity extends OronixActivity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_EXPORT || req == REQ_EXPORT_DIAG) {
+            PrivacyController.finishExternalIntentGrace();
+        }
         if (req == REQ_EXPORT_DIAG) {
             if (res == RESULT_OK && data != null && data.getData() != null) {
-                DiagnosticsCollector.writeReportToUriAsync(this, data.getData(),
+                DiagnosticsCollector.writeReportToUriVerified(this, data.getData(),
                     autoExportFinish ? this::finish : null);
             } else if (autoExportFinish) {
                 finish();

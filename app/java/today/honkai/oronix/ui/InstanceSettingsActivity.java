@@ -39,6 +39,7 @@ import today.honkai.oronix.gpu.TurnipActivity;
 import today.honkai.oronix.gpu.TurnipLogic;
 import today.honkai.oronix.gpu.TurnipRepo;
 import today.honkai.oronix.gpu.TurnipStore;
+import today.honkai.oronix.platform.PrivacyController;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.UpdateHubStore;
 import today.honkai.oronix.template.ConfigBundleLogic;
@@ -908,13 +909,22 @@ public final class InstanceSettingsActivity extends OronixActivity {
             I18n.t(S.inst_op_failed_short), body, onDone, null, null);
     }
 
-    @SuppressWarnings("deprecation")
     private void startExportInstanceConfig(Instance inst) {
+        PrivacyController.requireExportAuth(this,
+            I18n.t(S.privacy_auth_export_title),
+            I18n.t(S.privacy_auth_export_inst_sub),
+            () -> launchExportInstancePicker(inst));
+    }
+
+    @SuppressWarnings("deprecation")
+    private void launchExportInstancePicker(Instance inst) {
+        PrivacyController.beginExternalIntentGrace();
         try {
             startActivityForResult(
                 ConfigTransferHelper.createExportDocumentIntent(ConfigBundleLogic.suggestInstanceFilename(inst.id)),
                 REQ_EXPORT_INSTANCE);
         } catch (Throwable e) {
+            PrivacyController.clearExternalIntentGrace();
             Toast.makeText(this, I18n.t(S.setsec_backup_no_picker), Toast.LENGTH_LONG).show();
         }
     }
@@ -928,10 +938,12 @@ public final class InstanceSettingsActivity extends OronixActivity {
                 I18n.t(S.setsec_backup_inst_import_from_url_sub))
             .onSelect(opt -> {
                 if ("file".equals(opt.key)) {
+                    PrivacyController.beginExternalIntentGrace();
                     try {
                         startActivityForResult(
                             ConfigTransferHelper.createOpenDocumentIntent(false), REQ_IMPORT_CONFIG);
                     } catch (Throwable e) {
+                        PrivacyController.clearExternalIntentGrace();
                         Toast.makeText(this, I18n.t(S.setsec_backup_no_picker), Toast.LENGTH_LONG).show();
                     }
                 } else {
@@ -957,6 +969,9 @@ public final class InstanceSettingsActivity extends OronixActivity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_EXPORT_INSTANCE || req == REQ_IMPORT_CONFIG) {
+            PrivacyController.finishExternalIntentGrace();
+        }
         if (req == REQ_EXPORT_INSTANCE && res == RESULT_OK && data != null && data.getData() != null) {
             Instance cur = InstanceStore.find(this, instanceId);
             if (cur != null) ConfigTransferHelper.exportInstanceShare(this, p, cur, data.getData());

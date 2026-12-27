@@ -79,6 +79,7 @@ import today.honkai.oronix.input.ImePolicyLogic;
 import today.honkai.oronix.input.WaylandImeController;
 import today.honkai.oronix.input.WaylandImeHost;
 import today.honkai.oronix.input.WaylandInputController;
+import today.honkai.oronix.platform.PrivacyController;
 import today.honkai.oronix.portal.SafPathResolver;
 import today.honkai.oronix.ui.UiKit;
 import today.honkai.oronix.x11.DndBridge;
@@ -214,6 +215,7 @@ public final class DesktopHostActivity extends Activity implements
         installWindowInsets(root);
 
         sv = new DesktopSurfaceView(this);
+        sv.setSecure(PrivacyController.isScreenSecureEnabled());
         sv.setFocusable(true);
         sv.setFocusableInTouchMode(true);
         sv.requestFocus();

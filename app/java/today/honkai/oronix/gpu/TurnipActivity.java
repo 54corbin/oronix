@@ -51,6 +51,7 @@ import today.honkai.oronix.distro.GuestFsSync;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
+import today.honkai.oronix.platform.PrivacyController;
 import today.honkai.oronix.platform.UpdateHubStore;
 import today.honkai.oronix.ui.AsyncActionRunner;
 import today.honkai.oronix.ui.FormBuilder;
@@ -1757,12 +1758,14 @@ public final class TurnipActivity extends OronixActivity {
             pendingGuestImportInstId = (guestInstIdOrNull != null && !guestInstIdOrNull.isEmpty())
                 ? guestInstIdOrNull : null;
         }
+        PrivacyController.beginExternalIntentGrace();
         try {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("*/*");
             startActivityForResult(i, forHost ? REQ_PICK_HOST_FILE : REQ_PICK_GUEST_FILE);
         } catch (Throwable t) {
+            PrivacyController.clearExternalIntentGrace();
             if (!forHost) pendingGuestImportInstId = null;
             toast(I18n.t(S.ssh_err_picker), true);
         }
@@ -1773,6 +1776,7 @@ public final class TurnipActivity extends OronixActivity {
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req != REQ_PICK_HOST_FILE && req != REQ_PICK_GUEST_FILE) return;
+        PrivacyController.finishExternalIntentGrace();
         boolean forHost = req == REQ_PICK_HOST_FILE;
         String targetInstId = forHost ? null : pendingGuestImportInstId;
         if (!forHost) pendingGuestImportInstId = null;

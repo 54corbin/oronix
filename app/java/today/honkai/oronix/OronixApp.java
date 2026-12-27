@@ -5,6 +5,7 @@ import android.content.res.Configuration;
 import today.honkai.oronix.core.GuestScriptSync;
 import today.honkai.oronix.distro.AppCompatStore;
 import today.honkai.oronix.distro.SharedNixStore;
+import today.honkai.oronix.platform.PrivacyController;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.SessionManager;
 
@@ -13,6 +14,7 @@ public final class OronixApp extends Application {
     public void onCreate() {
         super.onCreate();
         I18nAndroid.init(this);
+        PrivacyController.init(this);
         GuestScriptSync.init(this);
         ReliabilityMonitor.init(this);
         SharedNixStore.sharedNixDir(this);

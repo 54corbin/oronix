@@ -43,6 +43,7 @@ import today.honkai.oronix.I18n;
 import today.honkai.oronix.R;
 import today.honkai.oronix.S;
 import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.platform.PrivacyController;
 
 public final class UiKit {
     public static final class Palette {
@@ -1549,6 +1550,7 @@ public final class UiKit {
             dialog.setContentView(card);
             Window w = dialog.getWindow();
             if (w != null) {
+                PrivacyController.applyWindowSecureFlag(w, false);
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
                 enableDialogImeResize(w);
                 int sw = act.getResources().getDisplayMetrics().widthPixels;
@@ -1645,6 +1647,7 @@ public final class UiKit {
         public void show() {
             Activity a = hostAct.get();
             if (a == null || a.isFinishing() || a.isDestroyed()) return;
+            PrivacyController.applyWindowSecureFlag(dialog.getWindow(), false);
             try { dialog.show(); } catch (Throwable ignored) {}
         }
         public void dismiss() {

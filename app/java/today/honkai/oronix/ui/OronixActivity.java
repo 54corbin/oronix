@@ -10,6 +10,7 @@ import android.widget.ScrollView;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.HttpClient;
+import today.honkai.oronix.platform.PrivacyController;
 
 /**
  * Shared base Activity for standard Oronix screens.
@@ -26,6 +27,7 @@ public abstract class OronixActivity extends Activity {
     private UiKit.ProgressDialog activeProgress;
     private HttpClient.CancelToken activeCancel;
     private boolean waylandForegroundTracked;
+    private boolean oronixResumed;
     private boolean recreating;
     private int pendingScrollY = -1;
 
@@ -39,6 +41,9 @@ public abstract class OronixActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (PrivacyController.isLocked()) {
+            return;
+        }
         recreating = false;
         if (shouldAutoRecreate()) {
             recreating = true;
@@ -49,12 +54,16 @@ public abstract class OronixActivity extends Activity {
             WaylandServer.setForeground(this, true);
             waylandForegroundTracked = true;
         }
+        oronixResumed = true;
         onOronixResume();
     }
 
     @Override
     protected void onPause() {
-        onOronixPause();
+        if (oronixResumed) {
+            oronixResumed = false;
+            onOronixPause();
+        }
         if (waylandForegroundTracked) {
             waylandForegroundTracked = false;
             WaylandServer.setForeground(this, false);

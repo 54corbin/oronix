@@ -216,31 +216,36 @@ public final class WakeLockController {
                                                             boolean showMicActive, boolean micRecording,
                                                             String disableUsbAction, boolean showUsbActive,
                                                             int usbAuthCount) {
+        boolean redact = PrivacyController.shouldRedactNotifications();
         String text;
         boolean hasSessions = runningLabels != null && !runningLabels.isEmpty();
-        if (!hasSessions) {
-            text = I18n.t(S.svc_notif_preparing);
-        } else if (runningLabels.size() == 1) {
-            text = I18n.t(S.svc_notif_one_running, runningLabels.get(0));
+        if (redact) {
+            text = I18n.t(S.privacy_notif_session_redacted);
         } else {
-            StringBuilder names = new StringBuilder();
-            for (int i = 0; i < runningLabels.size(); i++) {
-                if (i > 0) names.append(", ");
-                names.append(runningLabels.get(i));
+            if (!hasSessions) {
+                text = I18n.t(S.svc_notif_preparing);
+            } else if (runningLabels.size() == 1) {
+                text = I18n.t(S.svc_notif_one_running, runningLabels.get(0));
+            } else {
+                StringBuilder names = new StringBuilder();
+                for (int i = 0; i < runningLabels.size(); i++) {
+                    if (i > 0) names.append(", ");
+                    names.append(runningLabels.get(i));
+                }
+                text = I18n.t(S.svc_notif_multi_running, runningLabels.size(), names.toString());
             }
-            text = I18n.t(S.svc_notif_multi_running, runningLabels.size(), names.toString());
-        }
-        if (wakeLockHeld && hasSessions) {
-            text = text + " · " + I18n.t(S.svc_notif_cpu_awake);
-        }
-        if (showMicActive && hasSessions) {
-            text = text + " · " + I18n.t(micRecording ? S.svc_notif_mic_recording : S.svc_notif_mic_ready);
-        }
-        if (showUsbActive && hasSessions) {
-            String usbText = usbAuthCount > 0
-                ? I18n.p(S.svc_notif_usb_devices_one, S.svc_notif_usb_devices_other, usbAuthCount)
-                : I18n.t(S.svc_notif_usb_active);
-            text = text + " · " + usbText;
+            if (wakeLockHeld && hasSessions) {
+                text = text + " · " + I18n.t(S.svc_notif_cpu_awake);
+            }
+            if (showMicActive && hasSessions) {
+                text = text + " · " + I18n.t(micRecording ? S.svc_notif_mic_recording : S.svc_notif_mic_ready);
+            }
+            if (showUsbActive && hasSessions) {
+                String usbText = usbAuthCount > 0
+                    ? I18n.p(S.svc_notif_usb_devices_one, S.svc_notif_usb_devices_other, usbAuthCount)
+                    : I18n.t(S.svc_notif_usb_active);
+                text = text + " · " + usbText;
+            }
         }
 
         Intent openIntent = new Intent(svc, MainActivity.class);
@@ -260,6 +265,9 @@ public final class WakeLockController {
             .addAction(new Notification.Action.Builder(null, I18n.t(S.svc_notif_stop_all), stopPi).build())
             .setOngoing(true)
             .setOnlyAlertOnce(true);
+        if (redact) {
+            nb.setVisibility(Notification.VISIBILITY_SECRET);
+        }
 
         if (showMicActive && disableMicAction != null) {
             Intent micOffIntent = new Intent(svc, LinuxService.class);

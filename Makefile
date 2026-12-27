@@ -393,6 +393,7 @@ test-java:
 			app/java/today/honkai/oronix/core/JsonStream.java \
 			app/java/today/honkai/oronix/core/MirrorLogic.java \
 			app/java/today/honkai/oronix/core/NixCommonLogic.java \
+			app/java/today/honkai/oronix/core/PrivacyModeLogic.java \
 			app/java/today/honkai/oronix/core/TarGzLogic.java \
 			app/java/today/honkai/oronix/core/UpdateManifestLogic.java \
 			app/java/today/honkai/oronix/distro/AppCompatLogic.java \
@@ -444,6 +445,7 @@ test-java:
 			app/test/today/honkai/oronix/core/GuestScriptAssetsTest.java \
 			app/test/today/honkai/oronix/core/MirrorLogicTest.java \
 			app/test/today/honkai/oronix/core/NixCommonLogicTest.java \
+			app/test/today/honkai/oronix/core/PrivacyModeLogicTest.java \
 			app/test/today/honkai/oronix/core/TarGzLogicTest.java \
 			app/test/today/honkai/oronix/core/UpdateManifestLogicTest.java \
 			app/test/today/honkai/oronix/distro/AppCompatLogicTest.java \
@@ -493,6 +495,7 @@ test-java:
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.GuestScriptAssetsTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.MirrorLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.NixCommonLogicTest && \
+		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.PrivacyModeLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.TarGzLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.UpdateManifestLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.distro.AppCompatLogicTest && \

@@ -30,6 +30,7 @@ import today.honkai.oronix.platform.AppProcessRunner;
 import today.honkai.oronix.platform.AudioFocusController;
 import today.honkai.oronix.platform.AudioFocusLogic;
 import today.honkai.oronix.platform.CastServer;
+import today.honkai.oronix.platform.PrivacyController;
 import today.honkai.oronix.platform.ProcInstanceMapper;
 import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.TerminalSessionManager;
@@ -120,6 +121,7 @@ public final class LinuxService extends Service {
     private final WakeLockController wakeLocks = new WakeLockController();
     private final AudioFocusController audioFocus = new AudioFocusController();
     private final Runnable castStatusListener = this::onCastStatusChanged;
+    private final PrivacyController.Listener privacyListener = this::onPrivacyStateChanged;
     private final PulseServer.ActiveStreamsListener recordStreamsListener = this::onRecordStreamsChanged;
     private final UsbServer.StatusListener usbStatusListener = this::onUsbStatusChanged;
     private ExecutorService worker;
@@ -415,6 +417,7 @@ public final class LinuxService extends Service {
         UsbServer.addStatusListener(usbStatusListener);
         syncMicPolicy(this);
         CastServer.addStatusListener(castStatusListener);
+        PrivacyController.addListener(privacyListener);
         worker = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "OronixSvcWorker");
             t.setDaemon(true);
@@ -524,6 +527,26 @@ public final class LinuxService extends Service {
         PortalBridge.syncFileChooserPolicy(this);
     }
 
+    private void onPrivacyStateChanged(boolean locked) {
+        if (destroyed || instance != this) return;
+        if (locked && PrivacyController.shouldStopCastOnLock() && CastServer.isRunning()) {
+            enqueueOrAbort(CastServer::stop, null);
+        }
+        MAIN.post(() -> {
+            try {
+                if (instance == this && !destroyed) {
+                    if (SessionManager.runningCount() > 0 || inFlightCommands > 0) {
+                        updateForegroundNotif(false);
+                    }
+                    audioFocus.refreshLocale();
+                    syncCastNotification();
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "onPrivacyStateChanged notif update failed: " + t.getMessage());
+            }
+        });
+    }
+
     private void syncCastNotification() {
         if (destroyed || instance != this) return;
         try {
@@ -543,48 +566,55 @@ public final class LinuxService extends Service {
             PendingIntent stopPi = PendingIntent.getService(
                 this, REQ_CAST_STOP, stopIntent,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            int port = CastServer.activePort();
-            boolean lan = CastServer.isLanHttpActive();
-            int clientCount = CastServer.connectedClientCount();
-            boolean connected = clientCount > 0;
-            String peer = CastServer.connectedPeerAddress();
-            String lanIp = CastServer.cachedLanIp();
-            String lanHost = !lanIp.isEmpty() ? lanIp : "0.0.0.0";
+            boolean redact = PrivacyController.shouldRedactNotifications();
             String body;
-            if (connected) {
-                String peerDisplay = !peer.isEmpty() ? peer : lanHost;
-                if (clientCount > 1) {
-                    if (lan) {
-                        body = I18n.t(S.svc_notif_cast_connected_remote_multi, clientCount, peerDisplay, port);
-                    } else if (!peer.isEmpty() && CastServer.isRemoteClientConnected()) {
-                        body = I18n.t(S.svc_notif_cast_connected_peer_multi, clientCount, peer, port);
-                    } else {
-                        body = I18n.t(S.svc_notif_cast_connected_multi, port, clientCount);
-                    }
-                } else {
-                    if (lan) {
-                        body = I18n.t(S.svc_notif_cast_connected_remote, peerDisplay, port);
-                    } else if (!peer.isEmpty() && CastServer.isRemoteClientConnected()) {
-                        body = I18n.t(S.svc_notif_cast_connected_peer, peer, port);
-                    } else {
-                        body = I18n.t(S.svc_notif_cast_connected, port);
-                    }
-                }
-            } else if (lan) {
-                body = I18n.t(S.svc_notif_cast_listening_lan, lanHost, port);
+            if (redact) {
+                body = I18n.t(S.privacy_notif_cast_redacted);
             } else {
-                body = I18n.t(S.svc_notif_cast_listening, port);
+                int port = CastServer.activePort();
+                boolean lan = CastServer.isLanHttpActive();
+                int clientCount = CastServer.connectedClientCount();
+                boolean connected = clientCount > 0;
+                String peer = CastServer.connectedPeerAddress();
+                String lanIp = CastServer.cachedLanIp();
+                String lanHost = !lanIp.isEmpty() ? lanIp : "0.0.0.0";
+                if (connected) {
+                    String peerDisplay = !peer.isEmpty() ? peer : lanHost;
+                    if (clientCount > 1) {
+                        if (lan) {
+                            body = I18n.t(S.svc_notif_cast_connected_remote_multi, clientCount, peerDisplay, port);
+                        } else if (!peer.isEmpty() && CastServer.isRemoteClientConnected()) {
+                            body = I18n.t(S.svc_notif_cast_connected_peer_multi, clientCount, peer, port);
+                        } else {
+                            body = I18n.t(S.svc_notif_cast_connected_multi, port, clientCount);
+                        }
+                    } else {
+                        if (lan) {
+                            body = I18n.t(S.svc_notif_cast_connected_remote, peerDisplay, port);
+                        } else if (!peer.isEmpty() && CastServer.isRemoteClientConnected()) {
+                            body = I18n.t(S.svc_notif_cast_connected_peer, peer, port);
+                        } else {
+                            body = I18n.t(S.svc_notif_cast_connected, port);
+                        }
+                    }
+                } else if (lan) {
+                    body = I18n.t(S.svc_notif_cast_listening_lan, lanHost, port);
+                } else {
+                    body = I18n.t(S.svc_notif_cast_listening, port);
+                }
             }
-            Notification notif = new Notification.Builder(this, WakeLockController.CHANNEL_ID)
+            Notification.Builder nb = new Notification.Builder(this, WakeLockController.CHANNEL_ID)
                 .setContentTitle(I18n.t(S.svc_notif_cast_title))
                 .setContentText(body)
                 .setSmallIcon(R.drawable.ic_display)
                 .setContentIntent(openPi)
                 .addAction(new Notification.Action.Builder(null, I18n.t(S.svc_notif_cast_stop), stopPi).build())
                 .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .build();
-            nm.notify(NOTIF_ID_CAST, notif);
+                .setOnlyAlertOnce(true);
+            if (redact) {
+                nb.setVisibility(Notification.VISIBILITY_SECRET);
+            }
+            nm.notify(NOTIF_ID_CAST, nb.build());
         } catch (Throwable t) {
             Log.w(TAG, "syncCastNotification failed: " + t.getMessage());
         }
@@ -631,6 +661,10 @@ public final class LinuxService extends Service {
             return START_NOT_STICKY;
         }
         if (ACTION_CAST_START.equals(action)) {
+            if (PrivacyController.shouldStopCastOnLock()) {
+                maybeStopOrRefreshNotif();
+                return START_NOT_STICKY;
+            }
             boolean hasLanExtra = intent != null && intent.hasExtra(EXTRA_ALLOW_LAN_HTTP);
             boolean allowLan = hasLanExtra && intent.getBooleanExtra(EXTRA_ALLOW_LAN_HTTP, false);
             enqueueOrAbort(() -> {
@@ -705,6 +739,7 @@ public final class LinuxService extends Service {
         PulseServer.removeActiveRecordStreamsListener(recordStreamsListener);
         UsbServer.removeStatusListener(usbStatusListener);
         CastServer.removeStatusListener(castStatusListener);
+        PrivacyController.removeListener(privacyListener);
         CastServer.stop();
         micFgsDeferred = false;
         WakeLockController.resetForegroundState();

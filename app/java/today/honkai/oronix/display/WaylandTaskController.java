@@ -40,6 +40,7 @@ import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.platform.AppProcessRunner;
 import today.honkai.oronix.platform.CastServer;
+import today.honkai.oronix.platform.PrivacyController;
 import today.honkai.oronix.platform.TerminalActivity;
 import today.honkai.oronix.ui.SettingsSectionActivity;
 import today.honkai.oronix.x11.WaylandClipboardBridge;
@@ -862,6 +863,20 @@ public final class WaylandTaskController {
         } catch (Throwable ignored) {}
     }
 
+    public static void refreshBalNotifications() {
+        WaylandServer.MAIN.post(() -> {
+            Context ctx = WaylandServer.appContext();
+            if (ctx == null) return;
+            SparseArray<WaylandWindowRegistry.WindowEntry> windows = WaylandWindowRegistry.WINDOWS;
+            for (int i = 0; i < windows.size(); i++) {
+                WaylandWindowRegistry.WindowEntry e = windows.valueAt(i);
+                if (e != null && e.pendingBal && e.activity == null && e.balNotifTask == null) {
+                    postBalNotif(ctx, e);
+                }
+            }
+        });
+    }
+
     private static void postBalNotif(Context ctx, WaylandWindowRegistry.WindowEntry e) {
         try {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -871,14 +886,17 @@ public final class WaylandTaskController {
             Intent intent = buildWindowIntent(ctx, e.winId);
             PendingIntent pi = PendingIntent.getActivity(
                 ctx, e.winId, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            Notification n = new Notification.Builder(ctx, BAL_CHANNEL_ID)
-                .setContentTitle(e.title)
+            boolean redact = PrivacyController.shouldRedactNotifications();
+            Notification.Builder nb = new Notification.Builder(ctx, BAL_CHANNEL_ID)
+                .setContentTitle(redact ? I18n.t(S.privacy_notif_window_title) : e.title)
                 .setContentText(I18n.t(S.wl_notif_tap_open))
                 .setSmallIcon(R.drawable.ic_terminal)
                 .setContentIntent(pi)
-                .setAutoCancel(true)
-                .build();
-            nm.notify(BAL_NOTIF_BASE + e.winId, n);
+                .setAutoCancel(true);
+            if (redact) {
+                nb.setVisibility(Notification.VISIBILITY_SECRET);
+            }
+            nm.notify(BAL_NOTIF_BASE + e.winId, nb.build());
         } catch (Throwable t) {
             Log.w(WaylandServer.TAG, "BAL notif failed: " + t);
         }
