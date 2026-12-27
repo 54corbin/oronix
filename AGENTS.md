@@ -48,8 +48,8 @@ Before coding on any **Known Debt**, cross-domain lifecycle, or repeat bug, chec
 
 | Current debt | Direction when touched |
 | :--- | :--- |
-| `SessionManager.InstanceSession` (23 params, manual rollback, 18-param `buildSessionBinds`) | Pair acquisition and release under one `AutoCloseable` resource owner. |
-| `PrefsStore` reverse deps and setters with runtime side effects | Separate persistence from runtime policy application. |
+| `SessionManager` static bridge orchestration & `UsbServer`/`ApiServer` raw `refCount` | Keep pairing acquisition/release in `SessionResources` and migrate remaining bridges to `SharedServiceLease`. |
+| `PrefsStore` remaining cross-domain imports (`GamepadServer`, `display/`, `distro/`, `input/`, `platform/`) | Keep runtime policy out of persistence; move domain keys/summaries to owning packages. |
 | `LinuxService` static compat facades and process-wide static locks | Route directly to owning controllers and narrow synchronization. |
 | `OronixActivity` `removeAllViews()` rebuilds and switch redraw deferral | Update persistent rows in place while preserving focus and scroll. |
 | Scattered `/run/` marker files & in-process Vulkan probing | Consolidate launch policy; keep crash breaker until probing is isolated. |

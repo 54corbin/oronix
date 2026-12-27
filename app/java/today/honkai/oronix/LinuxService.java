@@ -626,9 +626,12 @@ public final class LinuxService extends Service {
         }
         // Pending commands see destroyed and abort. Drain the active command before cleanup,
         // including a stop already in progress, without interrupting its process reaping.
-        SessionManager.closeLeftoverAsync(leftover, worker);
-        worker.shutdown();
+        ExecutorService exec = worker;
         worker = null;
+        if (exec != null) {
+            SessionManager.closeLeftoverAsync(leftover, exec);
+            exec.shutdown();
+        }
         audioFocus.detach();
         wakeLocks.releaseAndClear();
         WakeLockController.syncTelemetrySampler(() -> instance, SessionManager::runningCount);
