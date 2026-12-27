@@ -579,7 +579,8 @@ public final class DiagnosticsCollector {
             .instances(instSummaries);
 
         /* Recent bounded logs */
-        b.eventLogs(AppLogStore.recentLines("", AppLogStore.CAT_EVENT, MAX_EVENT_LOG_LINES))
+        b.recentAbnormalExits(AppLogStore.recentAbnormalExits(AppLogStore.MAX_ABNORMAL_EXITS))
+            .eventLogs(AppLogStore.recentLines("", AppLogStore.CAT_EVENT, MAX_EVENT_LOG_LINES))
             .appLogs(AppLogStore.recentLines("", AppLogStore.CAT_APP, MAX_APP_LOG_LINES))
             .nativeLogcat(AppLogStore.recentLogcatLines(MAX_LOGCAT_LINES))
             .waylandNativeLogs(WaylandServer.recentNativeLogs(MAX_LOGCAT_LINES));

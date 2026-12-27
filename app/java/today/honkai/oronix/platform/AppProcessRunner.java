@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -45,13 +46,16 @@ public final class AppProcessRunner {
         final String name;
         final String wmClass;
         final String execBase;
+        final String launchCmd;
         final long startTimeMs;
+        final long startElapsedMs;
         final AtomicBoolean reaped = new AtomicBoolean(false);
         final StringBuilder tail = new StringBuilder();
         volatile boolean userStopped;
 
         RunningApp(int token, int pid, int pipeFd, String instanceId, String instanceName,
-                   String appKey, String name, String wmClass, String execBase, long startTimeMs) {
+                   String appKey, String name, String wmClass, String execBase,
+                   String launchCmd, long startTimeMs, long startElapsedMs) {
             this.token = token;
             this.pid = pid;
             this.pipeFd = pipeFd;
@@ -61,7 +65,9 @@ public final class AppProcessRunner {
             this.name = name != null ? name : "";
             this.wmClass = wmClass != null ? wmClass : "";
             this.execBase = execBase != null ? execBase : "";
+            this.launchCmd = launchCmd != null ? launchCmd : "";
             this.startTimeMs = startTimeMs;
+            this.startElapsedMs = startElapsedMs;
         }
     }
 
@@ -184,10 +190,10 @@ public final class AppProcessRunner {
 
         String janux = ctx.getApplicationInfo().nativeLibraryDir + "/libjanux.so";
         String tag = !app.execBase.isEmpty() ? app.execBase : app.name;
+        String launchCmd = DesktopEntryLogic.extractExecLine(script, app.execClean);
         AppLogStore.append(inst.id, AppLogStore.CAT_EVENT, tag,
             "Launching app: " + app.name + " (" + app.execClean + ")");
-        AppLogStore.append(inst.id, AppLogStore.CAT_APP, tag,
-            "$ " + DesktopEntryLogic.extractExecLine(script, app.execClean));
+        AppLogStore.append(inst.id, AppLogStore.CAT_APP, tag, "$ " + launchCmd);
 
         int[] pair = PtyBridge.spawnPipe(
             janux, sess.rootfs, sess.shell, script, sess.binds, sess.fakeRoot, sess.username);
@@ -197,7 +203,8 @@ public final class AppProcessRunner {
         }
 
         RunningApp ra = new RunningApp(token, pair[1], pair[0], inst.id, inst.name,
-            app.key, app.name, app.wmClass, app.execBase, System.currentTimeMillis());
+            app.key, app.name, app.wmClass, app.execBase, launchCmd,
+            System.currentTimeMillis(), SystemClock.elapsedRealtime());
         synchronized (RUNNING_APPS) { RUNNING_APPS.add(ra); }
         SessionManager.notifyStateChanged();
         ReliabilityMonitor.maybeWarnHeavyWorkload(ctx);
@@ -212,7 +219,7 @@ public final class AppProcessRunner {
                 String chunk = new String(buf, 0, n, StandardCharsets.UTF_8);
                 synchronized (ra.tail) {
                     ra.tail.append(chunk);
-                    if (ra.tail.length() > 3000) ra.tail.delete(0, ra.tail.length() - 1800);
+                    if (ra.tail.length() > 6000) ra.tail.delete(0, ra.tail.length() - 4096);
                 }
                 lineBuf.append(chunk);
                 int nl;
@@ -226,13 +233,24 @@ public final class AppProcessRunner {
             }
             PtyBridge.closeFd(ra.pipeFd);
             long detailed = ra.reaped.compareAndSet(false, true) ? PtyBridge.waitPidDetailed(ra.pid) : 0L;
+            long uptimeMs = Math.max(0L, SystemClock.elapsedRealtime() - ra.startElapsedMs);
             int rc = PtyBridge.exitCodeOf(detailed);
+            boolean wasSignaled = PtyBridge.wasSignaled(detailed);
+            int sig = AppLogStore.signalNumberOf(rc, wasSignaled);
             synchronized (RUNNING_APPS) { RUNNING_APPS.remove(ra); }
-            AppLogStore.append(inst.id, AppLogStore.CAT_EVENT, tag,
-                "App exited: " + app.name + " (code=" + rc + ")");
             String tailSnap;
             synchronized (ra.tail) { tailSnap = ra.tail.toString().trim(); }
             boolean userStop = ra.userStopped || sess.closed || ReliabilityMonitor.wasRecentlyUserKilled(ra.pid);
+            AppLogStore.append(inst.id, AppLogStore.CAT_EVENT, tag,
+                "App exited: " + app.name + " ("
+                + AppLogStore.formatExitDetails(ra.pid, rc, wasSignaled, sig, uptimeMs, userStop) + ")");
+            if (rc != 0 && !userStop) {
+                List<String> tailLines = DiagnosticsLogic.extractBoundedTailLines(
+                    tailSnap, AppLogStore.MAX_ABNORMAL_EXIT_TAIL_LINES,
+                    AppLogStore.MAX_ABNORMAL_EXIT_LINE_CHARS);
+                AppLogStore.recordAbnormalExit(
+                    inst.id, app.name, ra.pid, rc, wasSignaled, sig, uptimeMs, ra.launchCmd, tailLines);
+            }
             if (rc == 137 && !userStop) {
                 ReliabilityMonitor.recordSigkill(appCtx, app.name, inst.id, detailed, false, false, tailSnap);
             }

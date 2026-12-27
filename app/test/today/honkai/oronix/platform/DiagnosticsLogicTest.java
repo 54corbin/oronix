@@ -1,8 +1,10 @@
 package today.honkai.oronix.platform;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import today.honkai.oronix.core.AppLogStore;
 
 public final class DiagnosticsLogicTest {
     private static int passed = 0;
@@ -771,6 +773,95 @@ public final class DiagnosticsLogicTest {
             "no Diagnostic Hints section when all instances ready");
     }
 
+    private static void testAbnormalAppExitsSectionAndRedaction() {
+        /* 1. Empty abnormal exits */
+        String emptyReport = DiagnosticsLogic.buildReport(DiagnosticsLogic.Snapshot.builder().build());
+        check(emptyReport.contains("[Recent Abnormal App Exits]\n(none)\n"),
+            "empty abnormal exits renders (none)");
+
+        /* 2. Populated abnormal exits: signaled vs explicit non-zero exit code + redaction */
+        long ts1 = 1766834400000L; /* 2025-12-27T11:20:00Z */
+        long ts2 = 1766834460000L; /* 2025-12-27T11:21:00Z */
+        long ts3 = 1766834520000L; /* 2025-12-27T11:22:00Z */
+        List<AppLogStore.AbnormalExitRecord> exits = Arrays.asList(
+            new AppLogStore.AbnormalExitRecord(
+                ts1, "dev", "kitty", 3421, 139, true, 11, 670L,
+                "/nix/store/abc-kitty/bin/kitty",
+                Arrays.asList("[glfw] EGL init failed", "Segmentation fault")),
+            new AppLogStore.AbnormalExitRecord(
+                ts2, "dev", "WorkBuddy", 3383, 134, false, 0, 19_200L,
+                "/home/alice/.local/bin/workbuddy --token=ghp_0123456789abcdef0123456789abcdef0123 https://alice:hunter2@corp.example.com/api",
+                Arrays.asList(
+                    "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secretpayload.sig",
+                    "open /storage/emulated/0/Documents/private-tax.pdf failed",
+                    "config /home/bob/.config/wb.json api_key=mysecretkey999",
+                    "/nix/store/xyz-mesa/lib/libEGL.so.1: cannot open shared object file")),
+            new AppLogStore.AbnormalExitRecord(
+                ts3, "dev", "VLC /home/charlie/vid", 3500, 1, false, 0, 44L,
+                "/nix/store/hw52qlk-vlc/bin/vlc --started-from-file /mnt/sdcard/Private/movie.mkv",
+                Collections.emptyList())
+        );
+
+        DiagnosticsLogic.Snapshot snap = DiagnosticsLogic.Snapshot.builder()
+            .generatedAtUtc("2025-12-27T11:25:00Z")
+            .appVersion("0.6.0")
+            .recentAbnormalExits(exits)
+            .build();
+        String report = DiagnosticsLogic.buildReport(snap);
+
+        check(report.contains("[Recent Abnormal App Exits]\n"), "section header present");
+        check(report.contains("- #1 [2025-12-27T11:20:00Z] inst=dev \u00b7 app=kitty \u00b7 pid=3421 \u00b7 rc=139 (signal=SIGSEGV(11)) \u00b7 uptime=670ms\n"),
+            "signaled SIGSEGV entry formatted accurately: " + report);
+        check(report.contains("  cmd: /nix/store/abc-kitty/bin/kitty\n"), "kitty cmd rendered");
+        check(report.contains("  tail (2 lines):\n    [glfw] EGL init failed\n    Segmentation fault\n"),
+            "kitty indented tail lines rendered");
+
+        check(report.contains("- #2 [2025-12-27T11:21:00Z] inst=dev \u00b7 app=WorkBuddy \u00b7 pid=3383 \u00b7 rc=134 (exit) \u00b7 uptime=19.2s\n"),
+            "explicit non-signaled exit 134 is distinguished from signal");
+        check(!report.contains("SIGABRT"), "explicit exit 134 does not claim SIGABRT");
+
+        check(report.contains("- #3 [2025-12-27T11:22:00Z] inst=dev \u00b7 app=VLC /home/<redacted>/vid \u00b7 pid=3500 \u00b7 rc=1 (exit) \u00b7 uptime=44ms\n"),
+            "fast non-zero exit and appName redaction rendered");
+        check(report.contains("  tail: (empty)\n"), "empty tail rendered cleanly");
+
+        /* Technical /nix/store paths preserved */
+        check(report.contains("/nix/store/xyz-mesa/lib/libEGL.so.1: cannot open shared object file"),
+            "nix store library error preserved in tail");
+        check(report.contains("/nix/store/hw52qlk-vlc/bin/vlc --started-from-file /mnt/sdcard/<redacted>"),
+            "vlc nix store cmd preserved while sdcard subpath redacted");
+
+        /* Sensitive secrets/tokens/paths MUST NOT appear anywhere */
+        check(!report.contains("alice"), "launchCmd /home/alice and URL user redacted");
+        check(!report.contains("bob"), "tail /home/bob redacted");
+        check(!report.contains("charlie"), "appName /home/charlie redacted");
+        check(!report.contains("hunter2"), "URL password redacted");
+        check(!report.contains("ghp_0123456789abcdef"), "GitHub PAT redacted");
+        check(!report.contains("eyJhbGciOiJIUzI1NiJ9"), "Bearer token redacted");
+        check(!report.contains("private-tax.pdf"), "external storage subpath redacted");
+        check(!report.contains("mysecretkey999"), "api_key redacted");
+        check(!report.contains("movie.mkv"), "sdcard filename redacted");
+        check(report.contains("https://<redacted>@corp.example.com/api"), "URL host preserved after userinfo redaction");
+        check(report.contains("/storage/emulated/0/<redacted>"), "emulated storage prefix preserved");
+
+        /* 3. Preserved in upload head even when event logs exceed 64 KiB */
+        List<String> hugeEvents = new ArrayList<>(1200);
+        for (int i = 0; i < 1200; i++) {
+            hugeEvents.add("[11:24:00.000] [event] noisy log line number " + i + " padding padding padding padding");
+        }
+        String truncated = DiagnosticsLogic.truncateForUpload(
+            DiagnosticsLogic.buildReport(DiagnosticsLogic.Snapshot.builder()
+                .appVersion("0.6.0")
+                .recentAbnormalExits(exits)
+                .eventLogs(hugeEvents)
+                .build()),
+            DiagnosticsLogic.MAX_UPLOAD_BYTES);
+        check(truncated.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= DiagnosticsLogic.MAX_UPLOAD_BYTES,
+            "truncated report with abnormal exits fits 64 KiB");
+        check(truncated.contains("[Recent Abnormal App Exits]")
+            && truncated.contains("rc=139 (signal=SIGSEGV(11))"),
+            "abnormal exits preserved in upload head when logs are truncated");
+    }
+
     public static void main(String[] args) {
         testTermWsOriginValidation();
         testRedactionRules();
@@ -779,6 +870,7 @@ public final class DiagnosticsLogicTest {
         testDedicatedTerminalsNativeRingAndTailExtraction();
         testRuntimeProbeDiagnostics();
         testGpuCatalogV2AndWsiSentinelDiagnostics();
+        testAbnormalAppExitsSectionAndRedaction();
         System.out.println("DiagnosticsLogicTest: " + passed + " checks passed");
     }
 }

@@ -3,6 +3,7 @@ package today.honkai.oronix.platform;
 import android.app.Activity;
 import android.content.Context;
 import android.net.Uri;
+import android.os.SystemClock;
 import android.util.Log;
 import java.io.File;
 import java.lang.ref.WeakReference;
@@ -20,6 +21,7 @@ import today.honkai.oronix.S;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.distro.AppCatalog;
+import today.honkai.oronix.distro.DesktopEntryLogic;
 import today.honkai.oronix.distro.GuestFsSync;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
@@ -490,10 +492,12 @@ public final class TerminalSessionManager {
         SessionManager.notifyStateChanged();
         ReliabilityMonitor.maybeWarnHeavyWorkload(ctx);
         String script = AppCatalog.buildLaunchScript(ctx, inst, app);
-        startDedicatedScript(ctx.getApplicationContext(), created, inst, script);
+        String launchCmd = DesktopEntryLogic.extractExecLine(script, app.execClean);
+        startDedicatedScript(ctx.getApplicationContext(), created, inst, script, launchCmd);
     }
 
-    private static void startDedicatedScript(Context appCtx, DedicatedSession sess, Instance inst, String script) {
+    private static void startDedicatedScript(Context appCtx, DedicatedSession sess, Instance inst,
+                                             String script, String launchCmd) {
         final String srcLabel = (sess.title != null && !sess.title.isEmpty())
             ? sess.title
             : ((sess.appKey != null && !sess.appKey.isEmpty()) ? sess.appKey : I18n.t(S.rel_src_terminal));
@@ -553,6 +557,7 @@ public final class TerminalSessionManager {
 
                     int fd = res[0];
                     int pid = res[1];
+                    final long startElapsedMs = SystemClock.elapsedRealtime();
                     final TermServer ts;
                     synchronized (sess.lock) {
                         if (sess.cleaned.get()) {
@@ -587,16 +592,23 @@ public final class TerminalSessionManager {
                         long detailed = (sess.reaped.compareAndSet(false, true) && pid > 0)
                             ? PtyBridge.waitPidDetailed(pid) : 0L;
                         if (fdToClose >= 0) PtyBridge.closeFd(fdToClose);
+                        long uptimeMs = Math.max(0L, SystemClock.elapsedRealtime() - startElapsedMs);
                         int rc = PtyBridge.exitCodeOf(detailed);
+                        boolean wasSignaled = PtyBridge.wasSignaled(detailed);
+                        int sig = AppLogStore.signalNumberOf(rc, wasSignaled);
                         boolean userStop = sess.userStopped || ReliabilityMonitor.wasRecentlyUserKilled(pid);
                         AppLogStore.append(inst.id, AppLogStore.CAT_EVENT, "terminal",
-                            "Dedicated terminal exited: " + srcLabel + " (code=" + rc
-                            + (userStop ? ", userStopped" : "") + ")");
+                            "Dedicated terminal exited: " + srcLabel + " ("
+                            + AppLogStore.formatExitDetails(pid, rc, wasSignaled, sig, uptimeMs, userStop) + ")");
                         if (rc != 0 && !userStop) {
                             List<String> tailLines = DiagnosticsLogic.extractBoundedTailLines(
-                                ts.recentTextTail(1024), 15, 240);
-                            for (String line : tailLines) {
-                                AppLogStore.append(inst.id, AppLogStore.CAT_APP, srcLabel, line);
+                                ts.recentTextTail(4096), AppLogStore.MAX_ABNORMAL_EXIT_TAIL_LINES,
+                                AppLogStore.MAX_ABNORMAL_EXIT_LINE_CHARS);
+                            AppLogStore.recordAbnormalExit(
+                                inst.id, srcLabel, pid, rc, wasSignaled, sig, uptimeMs, launchCmd, tailLines);
+                            int appLogStart = Math.max(0, tailLines.size() - 15);
+                            for (int i = appLogStart; i < tailLines.size(); i++) {
+                                AppLogStore.append(inst.id, AppLogStore.CAT_APP, srcLabel, tailLines.get(i));
                             }
                         }
                         ReliabilityMonitor.Incident inc = null;

@@ -386,6 +386,7 @@ test-java:
 		"$$JAVAC_BIN" --release 11 -Xlint:deprecation -d build/test-classes \
 			build/gen/today/honkai/oronix/S.java \
 			app/java/today/honkai/oronix/I18n.java \
+			app/java/today/honkai/oronix/core/AppLogStore.java \
 			app/java/today/honkai/oronix/core/ComponentHubLogic.java \
 			app/java/today/honkai/oronix/core/EcdsaP256Logic.java \
 			app/java/today/honkai/oronix/core/GithubMirrorPolicy.java \
@@ -442,6 +443,7 @@ test-java:
 			app/java/today/honkai/oronix/api/ApiToolsLogic.java \
 			app/java/today/honkai/oronix/ui/SettingsSearchLogic.java \
 			app/test/today/honkai/oronix/I18nTest.java \
+			app/test/today/honkai/oronix/core/AppLogStoreTest.java \
 			app/test/today/honkai/oronix/core/ComponentHubLogicTest.java \
 			app/test/today/honkai/oronix/core/GithubMirrorPolicyTest.java \
 			app/test/today/honkai/oronix/core/GuestConfigLogicTest.java \
@@ -494,6 +496,7 @@ test-java:
 			app/test/today/honkai/oronix/api/ApiToolsLogicTest.java \
 			app/test/today/honkai/oronix/ui/SettingsSearchLogicTest.java && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.I18nTest && \
+		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.AppLogStoreTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.ComponentHubLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.GithubMirrorPolicyTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.GuestConfigLogicTest && \

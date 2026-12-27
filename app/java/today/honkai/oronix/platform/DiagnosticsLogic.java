@@ -3,15 +3,19 @@ package today.honkai.oronix.platform;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.regex.Pattern;
+import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.JsonStream;
 
 /**
@@ -299,6 +303,7 @@ public final class DiagnosticsLogic {
         public final String bootstrapCacheLabel;
         public final List<InstanceSummary> instances;
 
+        public final List<AppLogStore.AbnormalExitRecord> recentAbnormalExits;
         public final List<String> eventLogs;
         public final List<String> appLogs;
         public final List<String> nativeLogcat;
@@ -386,6 +391,7 @@ public final class DiagnosticsLogic {
             this.sharedNixSizeBytes = b.sharedNixSizeBytes;
             this.bootstrapCacheLabel = nn(b.bootstrapCacheLabel, "");
             this.instances = immList(b.instances);
+            this.recentAbnormalExits = immList(b.recentAbnormalExits);
             this.eventLogs = immList(b.eventLogs);
             this.appLogs = immList(b.appLogs);
             this.nativeLogcat = immList(b.nativeLogcat);
@@ -478,6 +484,7 @@ public final class DiagnosticsLogic {
             private long sharedNixSizeBytes = -1L;
             private String bootstrapCacheLabel = "";
             private List<InstanceSummary> instances;
+            private List<AppLogStore.AbnormalExitRecord> recentAbnormalExits;
             private List<String> eventLogs;
             private List<String> appLogs;
             private List<String> nativeLogcat;
@@ -564,6 +571,10 @@ public final class DiagnosticsLogic {
             public Builder sharedNixSizeBytes(long v) { this.sharedNixSizeBytes = v; return this; }
             public Builder bootstrapCacheLabel(String v) { this.bootstrapCacheLabel = v; return this; }
             public Builder instances(List<InstanceSummary> v) { this.instances = v; return this; }
+            public Builder recentAbnormalExits(List<AppLogStore.AbnormalExitRecord> v) {
+                this.recentAbnormalExits = v;
+                return this;
+            }
             public Builder eventLogs(List<String> v) { this.eventLogs = v; return this; }
             public Builder appLogs(List<String> v) { this.appLogs = v; return this; }
             public Builder nativeLogcat(List<String> v) { this.nativeLogcat = v; return this; }
@@ -1081,6 +1092,7 @@ public final class DiagnosticsLogic {
                 .append('\n');
         }
 
+        appendAbnormalExitsSection(sb, snap.recentAbnormalExits);
         appendLogSection(sb, "Recent Event Logs", snap.eventLogs);
         appendLogSection(sb, "Recent App Logs", snap.appLogs);
         boolean logcatEmpty = snap.nativeLogcat.isEmpty();
@@ -1336,6 +1348,88 @@ public final class DiagnosticsLogic {
             if (line != null && line.contains("OronixWL")) return true;
         }
         return false;
+    }
+
+    private static void appendAbnormalExitsSection(StringBuilder sb,
+                                                   List<AppLogStore.AbnormalExitRecord> exits) {
+        sb.append("\n[Recent Abnormal App Exits]\n");
+        List<AppLogStore.AbnormalExitRecord> valid = new ArrayList<>();
+        if (exits != null) {
+            for (AppLogStore.AbnormalExitRecord ex : exits) {
+                if (ex != null) valid.add(ex);
+            }
+        }
+        if (valid.isEmpty()) {
+            sb.append("(none)\n");
+            return;
+        }
+        for (int i = 0; i < valid.size(); i++) {
+            AppLogStore.AbnormalExitRecord ex = valid.get(i);
+            String inst = sanitizeRedactedSingleLine(ex.instanceId, 64);
+            String app = sanitizeRedactedSingleLine(ex.appName, 120);
+            if (app.isEmpty()) app = "unknown";
+            String cmd = sanitizeRedactedSingleLine(ex.launchCmd, AppLogStore.MAX_ABNORMAL_EXIT_CMD_CHARS);
+
+            sb.append("- #").append(i + 1).append(' ');
+            if (ex.timestampMs > 0L) {
+                sb.append('[').append(formatUtcIso(ex.timestampMs)).append("] ");
+            }
+            if (!inst.isEmpty()) {
+                sb.append("inst=").append(inst).append(" \u00b7 ");
+            }
+            sb.append("app=").append(app)
+                .append(" \u00b7 pid=").append(ex.pid)
+                .append(" \u00b7 rc=").append(ex.exitCode);
+            if (ex.wasSignaled) {
+                int sig = ex.signalNumber > 0
+                    ? ex.signalNumber : AppLogStore.signalNumberOf(ex.exitCode, true);
+                String sigName = AppLogStore.formatSignal(sig);
+                if (!sigName.isEmpty()) {
+                    sb.append(" (signal=").append(sigName).append(')');
+                } else {
+                    sb.append(" (signaled)");
+                }
+            } else {
+                sb.append(" (exit)");
+            }
+            sb.append(" \u00b7 uptime=").append(AppLogStore.formatUptime(ex.uptimeMs)).append('\n');
+            if (!cmd.isEmpty()) {
+                sb.append("  cmd: ").append(cmd).append('\n');
+            }
+            List<String> redactedTail = new ArrayList<>(ex.tailLines.size());
+            for (String rawLine : ex.tailLines) {
+                if (rawLine == null) continue;
+                String rl = sanitizeRedactedSingleLine(rawLine, AppLogStore.MAX_ABNORMAL_EXIT_LINE_CHARS);
+                if (!rl.isEmpty()) redactedTail.add(rl);
+            }
+            if (redactedTail.isEmpty()) {
+                sb.append("  tail: (empty)\n");
+            } else {
+                sb.append("  tail (").append(redactedTail.size()).append(" lines):\n");
+                for (String tl : redactedTail) {
+                    sb.append("    ").append(tl).append('\n');
+                }
+            }
+        }
+    }
+
+    private static String sanitizeRedactedSingleLine(String raw, int maxChars) {
+        if (raw == null || raw.isEmpty() || maxChars <= 0) return "";
+        String s = ANSI_OSC.matcher(raw).replaceAll("");
+        s = redact(s);
+        s = ANSI_ESC2.matcher(s).replaceAll("");
+        s = s.replace('\r', ' ').replace('\n', ' ');
+        s = stripLineControlChars(s).trim();
+        if (s.length() > maxChars) {
+            s = maxChars > 3 ? (s.substring(0, maxChars - 3) + "...") : s.substring(0, maxChars);
+        }
+        return s;
+    }
+
+    private static String formatUtcIso(long epochMs) {
+        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+        fmt.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return fmt.format(new Date(epochMs));
     }
 
     private static void appendLogSection(StringBuilder sb, String title, List<String> lines) {
