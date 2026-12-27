@@ -28,6 +28,7 @@
 
 ### Multi-Layer Test Pyramid & CI Jobs
 - `make test` runs `test-janux`, `test-jni`, and `test-java` in order.
+- Optional terminal tests run separately. `make test-terminal` (Node.js 18+, no npm install) checks mocked transport, configuration, fallback and vendor integrity. `make test-terminal-browser` (Node.js 22+, Brave/Chromium via `TERMINAL_BROWSER`) checks SIXEL/IIP pixels and replies in an isolated profile, not Android WebView.
 - `make test-janux` builds host `build/janux` and invokes `janux/test/run.sh` (`SUITE=fs|proc|sig|sysv|execmod|android|vinput|vusb|vtty|mount|robind|all`; `make bench-janux` passes `--bench`).
 - `make test-jni` builds cached `.o` files (`-MMD -MP` + `build/libwlcore_host.a` + `app/test/stubs/` + mock `.so`s) and executes all host C test binaries registered in `Makefile`.
 - `make test-java` runs `./tools/check-arch.sh`, regenerates i18n, compiles all `PURE_JVM_FILES` classes + plain-`main()` tests (zero JUnit) with `--release 11 -Xlint:deprecation`, and runs every test.

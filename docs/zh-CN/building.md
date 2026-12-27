@@ -91,11 +91,13 @@ make -C janux && make -C janux test
 | 命令 | 所需工具链 | 验证内容 |
 | :--- | :--- | :--- |
 | `make test` | C 工具链 + JDK 11+ | 完整测试套件：依次运行 `test-janux`、`test-jni` 与 `test-java` |
+| `make test-terminal` | Node.js 18+ 与 `make`，无 npm 依赖 | 可选的前端传输、配置、失败降级及 vendor 完整性 mock 回归，不加入默认 `make test`；不验证实际渲染像素 |
+| `make test-terminal-browser` | Node.js 22+ 与 Brave/Chromium | 通过独立测试 profile 验证真实 SIXEL/IIP 图片像素与终端回复；可用 `TERMINAL_BROWSER` 指定浏览器程序。这不等同于 Android WebView 真机验收 |
 | `make test-janux` / `make -C janux test` | `gcc`、`readelf`、`make` | 编译 `janux`（校验 0 重定位、0 `PT_INTERP`）并运行 `janux/test/` 下全部 C 回归测试套件（`fs`、`proc`、`sig`、`sysv`、`execmod`、`android`、`vinput`、`vusb`、`mount`、`robind`） |
 | `make -C janux test SUITE=<name>` | `gcc`、`readelf`、`make` | 仅运行单个 `janux` 测试套件（等价于 `./janux/test/run.sh --suite <name>`） |
 | `make bench-janux` / `make -C janux bench` | `gcc`、`readelf`、`make` | 运行 `janux` 微基准测试（`./janux/test/run.sh --bench`，支持 `--markdown` / `--json`；详见 [性能基准测试](./benchmarks.md)） |
 | `make test-jni` | `gcc`、`readelf`、`make` | 编译并运行 [`Makefile`](../../Makefile) 中登记的全部宿主机 C 桥接测试（Wayland 合成器套件含 `wl_protocol_conformance_test`、`wl_log_test`、`wl_opaque_region_test`、`wl_desktop_proto_test`、`wl_desktop_sink_test` 与 `wl_wm_ipc_test`，以及 `wlgpu_sc`、`wlgpu_vk_mode`、`zinkkopper`、`vgbm`、`pabridge_latency`、`ptybridge`、`gpbridge`），并校验宿主机 `libzinkkopper_host.so` 与 `libvgbm_host.so` 具有 0 `DT_NEEDED` 与 0 Android / RELR 重定位 |
-| `make test-java` | JDK 11+ | 执行 `./tools/check-arch.sh`、编译多语言资源表（`make i18n`），并以 `--release 11 -Xlint:deprecation` 运行 [`Makefile`](../../Makefile) 与 [`tools/check-arch.sh`](../../tools/check-arch.sh) 中登记的全部纯 JVM Java 单元测试 |
+| `make test-java` | JDK 11+ | 执行 `./tools/check-arch.sh`、编译多语言资源表（`make i18n`），并以 `--release 11 -Xlint:deprecation` 运行 [`Makefile`](../../Makefile) 与 [`tools/check-arch.sh`](../../tools/check-arch.sh) 中登记的全部纯 JVM Java 单元测试（包括 `platform/TerminalTabsLogicTest` 的标签恢复、切换、容量与主标签保护测试）。 |
 | `./tools/check-arch.sh` | `bash`、`awk`、`python3` | 静态架构边界门禁，校验全部 8 项约束：包目录、根锚点、模块隔离、纯 JVM、零 AndroidX、Manifest / 无障碍卫生，以及 Agent 文档预算与存活性门禁（`tools/check-agents.py`） |
 | `make test-wlcs` | `gcc`、`pkg-config`、`wlcs`、`libwayland-dev`、`python3` | 可选 Canonical 上游 WLCS Wayland 协议一致性套件（`app/test/wlcs/wlcs_oronix.c` + `tools/run-wlcs.py` + `expectations.txt`，零 APK 增量，独立运行于 `.github/workflows/wayland-conformance.yml`） |
 | `make test-janux-ltp` | `gcc`、`make`、`xz`、`python3` | 可选精选上游 LTP 同机差分合规套件（覆盖 `nofakeroot`/`fakeroot`/`overlay`/`robind`/`ro-root`，支持 `CASE=` 与 `MODE=` 秒级单点复现，双架构运行于 `.github/workflows/janux-conformance.yml`） |

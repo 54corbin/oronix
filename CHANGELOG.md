@@ -10,6 +10,9 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 ### 中文
 
 #### 新增功能
+- 内置终端支持多标签页与内联图片
+  - 点击「+」在同一实例中打开独立 Shell，含主标签页最多 8 个。切换标签页会保留各自的终端内容，关闭额外标签页前会提示确认
+  - 可离线显示程序输出的 SIXEL 和 iTerm2 内联图片。每个标签页的图片缓存上限为 16 MiB，图片插件加载失败时仍可使用文本终端
 - 接入官方签名镜像与源目录（`Era-Nova/oronix-mirrors`）及一键快速预设
   - 内置离线目录种子（`app/assets/mirrors/mirrors-seed.json`，同步支持 `make sync-assets`）并接入第一级静默 ETag 刷新，与 GPU 驱动目录复用统一的规范 ASN.1 DER / Base64 ECDSA P-256 验签与 `catalogSeq` 单调递增防回滚
   - 动态驱动内置主镜像与备用回退链、健康 GitHub 加速节点池（全节点标记异常时自动回退全部官方节点交由冷却机制探测）、内置额外二进制缓存及内置 Flake 源，支持按语言环境的首次安装默认配置，并在 **镜像源** 新增顶部目录与一键预设卡片（支持在中文/英文界面下自由套用国内或直连预设）
@@ -35,6 +38,9 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 ### English
 
 #### Added
+- Open multiple tabs and view inline images in the built-in terminal
+  - Tap **+** to start independent shells in the same instance, up to 8 tabs including the main tab. Switching tabs preserves their contents, and closing an extra tab requires confirmation
+  - Display SIXEL and iTerm2 inline images offline with a 16 MiB image cache per tab. The text terminal remains usable if the image addon fails to load
 - Integrate official signed `Era-Nova/oronix-mirrors` catalog and 1-tap Quick Profiles
   - Bundles the offline seed (`app/assets/mirrors/mirrors-seed.json`, synced via `make sync-assets`) and hooks Tier-1 silent ETag refresh using the shared canonical ASN.1 DER / Base64 ECDSA P-256 verifier and monotonic `catalogSeq` anti-rollback
   - Dynamically drives built-in mirrors and backup chains, healthy GitHub proxy pools (falling back to all official nodes if all are marked unhealthy), built-in extra caches, built-in Flake sources, locale-aware fresh-install defaults, and a compact top Catalog & Quick Profiles card in **Mirrors**

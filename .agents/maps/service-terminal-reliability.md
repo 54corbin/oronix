@@ -28,7 +28,10 @@ Note: `platform/` sibling subsystems are documented in `.agents/maps/portal-x11-
 
 ### Embedded Terminal (`TermServer` + `xterm.js`)
 - `TerminalSessionManager` manages per-instance shared terminals and dedicated CLI script terminals (`startDedicatedScript`), pairing each PTY FD with a loopback `TermServer` serving offline `app/assets/term/` files to `TerminalActivity`.
-- Activity recreation detaches the WebView while leaving the PTY process and `TermServer` running for seamless reattachment.
+- `TerminalActivity` keeps one WebView per tab. Pure-JVM `TerminalTabsLogic` owns tab order, selection, restoration and the 8-tab limit including the permanent main tab (shared shell or CLI session).
+- Closing an extra tab terminates its shell. Finishing the activity closes all extra shells, unlike configuration changes, which preserve PTYs and servers for reattachment. Limited scrollback cannot restore all images.
+- Keep `addon-image.min.js` (`@xterm/addon-image` 0.8.0) offline with `xterm.js` 5.5.0, `VENDOR.md` and license notices. Preserve text fallback if addon initialization fails.
+- Per tab, limit the image cache to 16 MiB and each image to 4,194,304 pixels. The 8 MiB limit applies to a SIXEL sequence or the declared original iTerm2 IIP file size, not its Base64 encoding.
 - Dedicated CLI sessions log open/fail/exit events and bounded ANSI-stripped non-zero exit tails to `AppLogStore` and are counted alongside shared terminals in diagnostics.
 
 ### Process Reliability, OEM Kill Classification & Phantom Monitor
@@ -72,6 +75,7 @@ Note: `platform/` sibling subsystems are documented in `.agents/maps/portal-x11-
 make test-java
 
 # Focused pure-JVM tests
+java -cp build/test-classes today.honkai.oronix.platform.TerminalTabsLogicTest
 java -cp build/test-classes today.honkai.oronix.platform.ReliabilityLogicTest
 java -cp build/test-classes today.honkai.oronix.platform.DiagnosticsLogicTest
 
