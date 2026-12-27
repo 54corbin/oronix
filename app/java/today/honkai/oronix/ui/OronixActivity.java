@@ -22,7 +22,7 @@ import today.honkai.oronix.platform.PrivacyController;
  * tracking, SubPage horizontal padding refresh, and leak-free progress/cancel teardown.
  */
 public abstract class OronixActivity extends Activity {
-    private static final String FALLBACK_VERSION = "0.6.0-rc3";
+    private static final String FALLBACK_VERSION = "0.6.0-rc4";
 
     protected UiKit.Palette p;
     protected int i18nVer;
