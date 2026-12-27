@@ -11,7 +11,8 @@
 | Version Anchors (3 files) | `app/AndroidManifest.xml`, `app/java/today/honkai/oronix/core/MirrorLogic.java` (`DEFAULT_USER_AGENT`), `app/java/today/honkai/oronix/ui/OronixActivity.java` (`FALLBACK_VERSION`) |
 | Manifest, Backup & R8 | `app/AndroidManifest.xml`, `app/proguard-rules.pro`, `app/res/xml/backup_rules.xml`, `app/res/xml/data_extraction_rules.xml`, `app/assets/gpu/rules-seed.json`, `app/assets/compat/app-recipes.json`, `app/assets/presets-index.json` |
 | Release Tools & CI | `tools/gen-release-manifest.py`, `tools/test_gen_release_manifest.py`, `tools/verify-dex-contracts.py`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.github/actions/setup-android/action.yml`, `CHANGELOG.md` |
-| Pure-JVM Tests | `app/test/today/honkai/oronix/core/UpdateManifestLogicTest.java`, `app/test/today/honkai/oronix/core/ComponentHubLogicTest.java` |
+| Privacy Mode | `app/java/today/honkai/oronix/core/PrivacyModeLogic.java`, `app/java/today/honkai/oronix/platform/PrivacyController.java`, `app/java/today/honkai/oronix/ui/PrivacyLockActivity.java`, `app/java/today/honkai/oronix/ui/SettingsPrivacySection.java` |
+| Pure-JVM Tests | `app/test/today/honkai/oronix/core/UpdateManifestLogicTest.java`, `app/test/today/honkai/oronix/core/ComponentHubLogicTest.java`, `app/test/today/honkai/oronix/core/PrivacyModeLogicTest.java` |
 
 ## 2. Runtime Flow & Contracts
 
@@ -49,6 +50,8 @@
 - **Cloud/device backup exclusions**: `app/res/xml/backup_rules.xml` and `app/res/xml/data_extraction_rules.xml` must exclude `oronix_secrets.xml`, `instances`, `shared_ssh`, and `ssh_keys`.
 - **R8 & DEX contract gates**: `app/proguard-rules.pro` and `tools/verify-dex-contracts.py` must preserve every Manifest component (`<init>()V`), all 4 JNI anchors + native methods, and every C→Java `GetStaticMethodID` callback (`wl_cb.c`, `pabridge.c`, `gpbridge.c`).
 - **Companion APK isolation**: `Era-Nova/oronix-keyboard` and `Era-Nova/oronix-usbbridge` enforce zero-network/permission/DEX gates, share Oronix's release signing certificate, and verify vendored contract sync via `make check-sync`.
+- **Native Privacy Mode auth & lifecycle**: uses platform API 29+ `android.hardware.biometrics.BiometricPrompt` (zero AndroidX, `USE_BIOMETRIC`, `Api29` `@SuppressWarnings("deprecation")` + `KeyguardManager` fallback) and `ActivityLifecycleCallbacks` in `OronixApp` to cover all 19 activities.
+- **Privacy Mode containment invariants**: `PrivacyLockActivity` stays `singleTop` (never `singleTask`), never `recreate()` `DesktopHostActivity`, fail-closed `stopCast` on lock, and strictly exclude all `privacy_*` keys from `ConfigBundleLogic`.
 - **2-level `CHANGELOG.md` discipline**: append ongoing changes under `## Unreleased` (`### 中文` / `### English`, `- 概括内容` / `  - 细节`) without rewriting past `## v*` entries or adding RC sections.
 - Keep top-level `- ...` bullets short and user-readable: `release.yml` and `oronix-tg-webhook` strip indented sub-bullets so Telegram messages never truncate mid-sentence.
 

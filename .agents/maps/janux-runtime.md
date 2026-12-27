@@ -118,4 +118,5 @@ cc -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -Wall -Wextra -Werror \
 
 - Guest/host suites in `janux/test/`: `test_fs_path.c`, `test_mount.c`, `t_ro_bind.c`, `test_proc_cred.c`, `test_sig_seccomp.c`.
 - Additional suites: `test_sysv.c`, `test_execmod_elf.c`, `test_android_sim.c`, `t_vusb.c`, `janux/test/test_vinput/vinput_guest_test.c`.
+- Curated upstream LTP differential conformance (`make test-janux-ltp`, optional host suite): `janux/test/conformance/ltp.manifest`, `janux/test/conformance/ovl_shim.c`, `janux/test/conformance/ltp_diff.py`, `janux/test/conformance/run_ltp.sh`, `.github/workflows/janux-conformance.yml`.
 - `make android-bins` enforces 0 `R_AARCH64_*` relocations, 0 `PT_INTERP`, and 16 KB ELF alignment on `libjanux.so` and `libptybridge.so`.

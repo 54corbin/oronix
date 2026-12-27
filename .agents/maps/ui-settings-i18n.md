@@ -9,17 +9,17 @@
 | :--- | :--- |
 | Root Anchors & i18n | `app/java/today/honkai/oronix/MainActivity.java`, `app/java/today/honkai/oronix/I18n.java`, `app/java/today/honkai/oronix/I18nAndroid.java` |
 | UI Primitives & Async | `app/java/today/honkai/oronix/ui/` — `OronixActivity.java`, `UiKit.java`, `FormBuilder.java`, `SelectionDialog.java`, `AsyncActionRunner.java`, `GuideBanners.java`, `WindowSizePickerView.java` |
-| Global Settings & Search | `app/java/today/honkai/oronix/ui/` — `SettingsSectionActivity.java`, `SettingsAppSection.java`, `SettingsDisplaySection.java`, `SettingsInputSection.java`, `SettingsNetworkSection.java`, `SettingsSystemSection.java`, `SettingsUsbSection.java`, `SettingsSearchLogic.java`, `KeyRecorderDialog.java` |
+| Global Settings & Search | `app/java/today/honkai/oronix/ui/` — `SettingsSectionActivity.java`, `SettingsAppSection.java`, `SettingsDisplaySection.java`, `SettingsInputSection.java`, `SettingsNetworkSection.java`, `SettingsSystemSection.java`, `SettingsPrivacySection.java`, `SettingsUsbSection.java`, `SettingsSearchLogic.java`, `KeyRecorderDialog.java`, `PrivacyLockActivity.java` |
 | Instance & Tool Screens | `app/java/today/honkai/oronix/ui/` — `InstanceDetailActivity.java`, `InstanceSettingsActivity.java`, `InstanceAppDialogs.java`, `CreateInstanceActivity.java`, `ComponentsActivity.java`, `MirrorsActivity.java`, `ConfigEditorActivity.java`, `LogActivity.java`, `RunningTasksDialog.java` |
-| Modular i18n Tables | `app/i18n/README.md`, `app/i18n/en/` (`_meta.json` + 9 domain JSONs), `app/i18n/zh-CN/` (`_meta.json` + 9 domain JSONs), `tools/I18nCompiler.java` |
+| Modular i18n Tables | `app/i18n/README.md`, `app/i18n/en/` (`_meta.json` + 10 domain JSONs incl. `privacy.json`), `app/i18n/zh-CN/` (`_meta.json` + 10 domain JSONs), `tools/I18nCompiler.java` |
 | Pure-JVM Tests | `app/test/today/honkai/oronix/I18nTest.java`, `app/test/today/honkai/oronix/ui/SettingsSearchLogicTest.java` |
 
 ## 2. Runtime Flow & Contracts
 
 ### Global Settings (7 Sections) & Live Search
 - `MainActivity` organizes Global Settings into 7 concise LSPosed-style sections: **1. Appearance**, **2. Window & Display**, **3. Input & Keyboard**, **4. Components, Drivers & Extensions**, **5. Network, Mirrors & Sources**, **6. Instance Defaults & Data**, and **7. Service, Permissions & About**.
-- A persistent top live search bar queries `SettingsSearchLogic.buildDefaultCatalog()` (34 primary targets plus deep sub-settings with bilingual EN/`zh-CN` new and legacy aliases) and routes taps via `MainActivity.openSettingsSearchTarget()`.
-- `SettingsSectionActivity` renders each `SECTION_*` subpage through `SettingsAppSection`, `SettingsDisplaySection`, `SettingsInputSection`, `SettingsNetworkSection`, `SettingsSystemSection`, and `SettingsUsbSection` using `FormBuilder` and `UiKit`.
+- A persistent top live search bar queries `SettingsSearchLogic.buildDefaultCatalog()` (primary targets incl. `TARGET_PRIVACY` plus deep sub-settings with bilingual EN/`zh-CN` new and legacy aliases) and routes taps via `MainActivity.openSettingsSearchTarget()`.
+- `SettingsSectionActivity` renders each `SECTION_*` subpage through `SettingsAppSection`, `SettingsDisplaySection`, `SettingsInputSection`, `SettingsNetworkSection`, `SettingsSystemSection`, `SettingsPrivacySection`, and `SettingsUsbSection` using `FormBuilder` and `UiKit`.
 
 ### Instance Screens, Flow Chips & Actionable Badges
 - Home cards and `InstanceDetailActivity`'s hero use `UiKit.flowRow()` (`UiKit.FlowLayout`) + `ChipLinearLayout` so multi-chip status bars wrap cleanly without ellipsizing pills.
@@ -29,7 +29,7 @@
 
 ### Off-Thread Work & Modular i18n Compilation
 - `AsyncActionRunner.runAsync()` and `runWithProgress()` execute blocking work (logcat, `/proc`, `ApplicationExitInfo`, EGL/Vulkan probes, file I/O, network/Nix calls) on a worker `ThreadPoolExecutor` and post results safely back to the UI thread.
-- `tools/I18nCompiler.java` reads `app/i18n/en/` and `app/i18n/zh-CN/` (`_meta.json` + 9 modules: `common`, `main`, `instance`, `settings`, `nix_store`, `templates`, `turnip`, `wayland`, `reliability`) and validates keys and `printf` specifiers against canonical `en/`.
+- `tools/I18nCompiler.java` reads `app/i18n/en/` and `app/i18n/zh-CN/` (`_meta.json` + 10 modules: `common`, `main`, `instance`, `settings`, `privacy`, `nix_store`, `templates`, `turnip`, `wayland`, `reliability`) and validates keys and `printf` specifiers against canonical `en/`.
 - Compilation emits `build/gen/today/honkai/oronix/S.java` (compile-time `int` IDs) plus `build/i18n-assets/i18n/index.tsv` and `<tag>.txt`, which `I18nAndroid` loads into pure-JVM `I18n`.
 
 ## 3. Hard Invariants
@@ -65,7 +65,7 @@
 # Validate EN/zh-CN key & printf parity and regenerate S.java + i18n assets
 make i18n
 
-# Static architecture gates (incl. Gate 6 zero AndroidX/AlertDialog/Spinner) + all 48 Java tests
+# Static architecture gates (incl. Gate 6 zero AndroidX/AlertDialog/Spinner) + all pure-JVM Java tests
 make test-java
 
 # Focused i18n & settings search tests

@@ -112,6 +112,7 @@ make build/wl_wm_ipc_test && ./build/wl_wm_ipc_test
 - Input & clipboard: `app/test/wl_pointer_constraints_test.c`, `app/test/wl_input_gestures_test.c`, `app/test/wl_cursor_test.c`, `app/test/wl_tablet_cursor_test.c`.
 - Selection, display & desktop: `app/test/wl_clipboard_test.c`, `app/test/wl_primary_selection_test.c`, `app/test/wl_hud_test.c`, `app/test/wl_external_display_test.c`.
 - Streaming & WM IPC: `app/test/wl_stream_test.c`, `app/test/wl_desktop_proto_test.c`, `app/test/wl_desktop_sink_test.c`, `app/test/wl_wm_ipc_test.c`.
+- Upstream WLCS conformance (`make test-wlcs`, optional host plugin): `app/test/wlcs/wlcs_oronix.c`, `app/test/wlcs/expectations.txt`, `tools/run-wlcs.py`, `.github/workflows/wayland-conformance.yml`.
 
 ### Binary & DEX Contract Gates
 

@@ -8,12 +8,12 @@
 | Area | Path & Key Files |
 | :--- | :--- |
 | Build Drivers & Rules | `Makefile`, `janux/janux.mk`, `app/AndroidManifest.xml`, `app/proguard-rules.pro` |
-| Gates & Packaging Tools | `tools/check-arch.sh`, `tools/check-agents.py`, `tools/test_check_agents.py`, `tools/verify-dex-contracts.py`, `tools/sign-apk.sh`, `tools/I18nCompiler.java`, `tools/gen-release-manifest.py`, `tools/test_gen_release_manifest.py` |
+| Gates & Packaging Tools | `tools/check-arch.sh`, `tools/check-agents.py`, `tools/test_check_agents.py`, `tools/run-wlcs.py`, `tools/test_run_wlcs.py`, `tools/test_ltp_diff.py`, `tools/verify-dex-contracts.py`, `tools/sign-apk.sh`, `tools/I18nCompiler.java`, `tools/gen-release-manifest.py`, `tools/test_gen_release_manifest.py` |
 | Pkg-Manager Benchmarks | `tools/bench-pkg-managers/` — `README.md`, `run-android-bench.sh`, `linkat_eacces_wrap.c`, `analyze.py`, `fixtures/package.json`, `fixtures/requirements-locked.txt`, `results/opd2413-20261225.json` |
 | Host C Test Harness | `app/test/wl_test_harness.c`, `app/test/wl_test_harness.h`, `app/test/wl_jni_exports.h`, `app/test/stubs/` |
-| Host C Test Suites | `app/test/` — `wl_*_test.c` suites (incl. `wl_protocol_conformance_test.c`) + `wlgpu_sc_test.c`, `wlgpu_vk_mode_test.c`, `zinkkopper_test.c`, `vgbm_test.c`, `pabridge_latency_test.c`, `ptybridge_test.c`, `gpbridge_test.c` |
-| `janux` & Pure-JVM Tests | `janux/test/run.sh`; pure-JVM `*Test.java` classes under `app/test/today/honkai/oronix/` |
-| CI Workflows | `.github/workflows/ci.yml`, `.github/actions/setup-android/action.yml` |
+| Host C & Conformance Suites | `app/test/` — `wl_*_test.c`, `wlgpu_*_test.c`, `zinkkopper_test.c`, `vgbm_test.c`, `pabridge_latency_test.c`, `ptybridge_test.c`, `gpbridge_test.c`; Canonical WLCS plugin `app/test/wlcs/wlcs_oronix.c` & `app/test/wlcs/expectations.txt` |
+| `janux` & Pure-JVM Tests | `janux/test/run.sh`, curated LTP differential harness `janux/test/conformance/`; pure-JVM `*Test.java` classes under `app/test/today/honkai/oronix/` |
+| CI Workflows | `.github/workflows/ci.yml`, `.github/workflows/wayland-conformance.yml`, `.github/workflows/janux-conformance.yml`, `.github/actions/setup-android/action.yml` |
 
 ## 2. Runtime Flow & Contracts
 
@@ -32,6 +32,7 @@
 - `make test-jni` builds cached `.o` files (`-MMD -MP` + `build/libwlcore_host.a` + `app/test/stubs/` + mock `.so`s) and executes all host C test binaries registered in `Makefile`.
 - `make test-java` runs `./tools/check-arch.sh`, regenerates i18n, compiles all `PURE_JVM_FILES` classes + plain-`main()` tests (zero JUnit) with `--release 11 -Xlint:deprecation`, and runs every test.
 - `.github/workflows/ci.yml` runs two jobs: `build` (`ubuntu-latest`: `setup-android`, `make test`, signed release+debug or debug APK + `apksigner verify`) and `test-janux-arm64` (`ubuntu-24.04-arm`: GCC/Clang `-Werror` + `JANUX_ENABLE_{VINPUT,BINFMT,SYSV,TEST_HOOKS}=0` matrix + `make CC=gcc SKIP_JAVA_TESTS=1 test`).
+- Upstream conformance runs in separate non-blocking workflows without slowing daily `make test`: `make test-wlcs` (`.github/workflows/wayland-conformance.yml`, `ubuntu-24.04`) and `make test-janux-ltp` (`.github/workflows/janux-conformance.yml`, x86_64 + ARM64 cached LTP differential).
 
 ## 3. Hard Invariants
 
@@ -68,7 +69,11 @@ make i18n && make test-java
 make test-jni
 make test-janux
 make -C janux test SUITE=robind
-python3 -m unittest tools/test_check_agents.py tools/test_gen_release_manifest.py -v
+python3 -m unittest tools/test_check_agents.py tools/test_gen_release_manifest.py tools/test_run_wlcs.py tools/test_ltp_diff.py -v
+
+# Optional upstream conformance suites (zero APK impact, isolated from daily make test)
+make test-wlcs
+make test-janux-ltp CASE=openat01 MODE=overlay
 
 # Android arm64-v8a native libs + signed APK (BUILD_TYPE=release default, or BUILD_TYPE=debug / USE_R8=0)
 make android-bins && make apk

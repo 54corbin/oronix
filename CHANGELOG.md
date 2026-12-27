@@ -9,6 +9,9 @@ Starting from `v0.3.1`, entries are grouped under both Chinese and English into 
 ### 中文
 
 #### 新增功能
+- 新增零 AndroidX 原生生物识别隐私模式与应用锁（默认关闭）
+  - 基于平台原生 `BiometricPrompt`（API 29–35，含 API 29 凭据回退与无系统锁屏防死锁降级）实现 `PrivacyModeLogic`、`PrivacyController`、`PrivacyLockActivity` 与 **设置 → 隐私与应用锁**（`SECTION_PRIVACY`，2 张即时保存卡片、全局搜索索引与双语文档）
+  - 通过全局 `ActivityLifecycleCallbacks` 与 `UiKit.StyledDialog` 覆盖全站 19 个 Activity 与弹窗，支持多窗口零打扰切换、Portal/SAF 选文件宽限窗、桌面快捷方式解锁后重放、熄屏即锁、`FLAG_SECURE` + `SurfaceView.setSecure`（不中断外部桌面 WM、非 HDCP 无线屏提示）、锁定态 `OronixDocumentsProvider` 拒绝访问、通知敏感详情脱敏、Aquicast Fail-Closed 锁屏自动停流及备份/诊断导出一次性鉴权（且配置导入导出严格排除 `privacy_*` 偏好）
 - 软件包商店支持 Nix 文件冲突裁决、优先级共存与自动优先级保留
   - 在 `NixCommonLogic` 中新增 `ProfileConflict` 解析与多行 `extractError()` 保留（覆盖 `nix profile install`/`add` 冲突文件、已有/新包路径与优先级，以及以 `:`/`;` 结尾的多行 Nix 构建错误），`GuestCommandRunner` 同步将冲突摘要写入日志（[`3efb77c`](https://github.com/Era-Nova/oronix/commit/3efb77c)）
   - 在 `NixStoreLogic` / `NixStoreRepo` / `StorePackageDialog` 中解析 `manifest.json` 优先级、计算跨全 profile 防二次撞车的共存优先级并弹出冲突裁决对话框（支持「共存并优先新包」「共存并保留旧包」离线秒级重试及「卸载冲突包」），更新或回滚已有包时自动沿用原优先级，并在替换安装失败时通过 `OLD_PROF` 校验安全执行 `nix profile rollback` 防止误删旧包（[`3efb77c`](https://github.com/Era-Nova/oronix/commit/3efb77c)）
@@ -35,6 +38,9 @@ Starting from `v0.3.1`, entries are grouped under both Chinese and English into 
 ### English
 
 #### Added
+- Add zero-AndroidX native `BiometricPrompt` Privacy Mode and App Lock (off by default)
+  - Implements platform-native `BiometricPrompt` (API 29–35 with API 29 device-credential fallback and anti-lockout degradation when no screen lock is set) across `PrivacyModeLogic`, `PrivacyController`, `PrivacyLockActivity`, and **Settings → Privacy & App Lock** (`SECTION_PRIVACY`, with live search indexing and bilingual docs)
+  - Covers all 19 activities and `UiKit.StyledDialog`s via `ActivityLifecycleCallbacks` with seamless intra-app window switching, Portal/SAF grace windows, deferred shortcut replay, lock-on-screen-off, `FLAG_SECURE` + `SurfaceView.setSecure` (without recreating `DesktopHostActivity` or killing external WMs, plus non-HDCP display notice), locked `OronixDocumentsProvider` blocking, redacted `VISIBILITY_SECRET` notifications, fail-closed Aquicast lock teardown, and one-time auth on backup/diagnostic exports (`privacy_*` prefs strictly excluded from config bundles)
 - Add interactive Nix profile file-conflict resolution, priority coexistence, and automatic priority preservation in Package Store
   - Adds `NixCommonLogic.ProfileConflict` parsing and bounded multi-line `extractError()` preservation (surfacing conflicting files, existing/new package names, and priority for `nix profile install`/`add` collisions as well as trailing `:`/`;` Nix errors), with conflict summaries logged via `GuestCommandRunner` ([`3efb77c`](https://github.com/Era-Nova/oronix/commit/3efb77c))
   - Parses per-element `priority` from `manifest.json`, computes collision-free coexistence priorities across the live profile, and surfaces a conflict dialog in `StorePackageDialog` (coexist preferring new/existing via offline `--priority <N>` retry, or uninstall conflicting package); preserves non-default priorities automatically on single/batch updates and rollbacks, and guards failed replacement installs with an `OLD_PROF`-verified `nix profile rollback` ([`3efb77c`](https://github.com/Era-Nova/oronix/commit/3efb77c))
