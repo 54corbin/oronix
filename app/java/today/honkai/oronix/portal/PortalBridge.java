@@ -18,7 +18,6 @@ import today.honkai.oronix.display.ExternalDisplayController;
 import today.honkai.oronix.display.ExternalDisplayLogic;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.SharedNixStore;
-import today.honkai.oronix.platform.CastServer;
 import today.honkai.oronix.ui.UiKit;
 
 /**
@@ -93,13 +92,13 @@ public final class PortalBridge {
     static boolean shouldUseNativeFileChooser(Context ctx) {
         String mode = ctx != null ? PrefsStore.getFileDialogMode(ctx) : ExternalDisplayLogic.DEFAULT_FILE_DIALOG_MODE;
         return PortalFileChooserLogic.shouldUseNativeChooser(
-            mode, ExternalDisplayController.isProjecting(), CastServer.isClientConnected());
+            mode, ExternalDisplayController.isProjecting());
     }
 
     static boolean shouldExportGtkUsePortal(Context ctx) {
         String mode = ctx != null ? PrefsStore.getFileDialogMode(ctx) : ExternalDisplayLogic.DEFAULT_FILE_DIALOG_MODE;
         return PortalFileChooserLogic.shouldExportGtkUsePortal(
-            mode, ExternalDisplayController.isProjecting(), CastServer.isClientConnected());
+            mode, ExternalDisplayController.isProjecting());
     }
 
     public static boolean hasActivePicker() {

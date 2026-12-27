@@ -70,11 +70,6 @@ public final class ExternalDisplayLogic {
     static final int MODAL_EXPLICIT_FALSE = 1;
     static final int MODAL_EXPLICIT_TRUE  = 2;
 
-    public static final int RECOVERY_NONE     = 0;
-    public static final int RECOVERY_EXTERNAL = 1;
-    public static final int RECOVERY_LOCAL    = 2;
-    public static final int RECOVERY_DESKTOP  = 3;
-
     public static final class DisplaySpec {
         final int displayId;
         final String name;
@@ -296,64 +291,14 @@ public final class ExternalDisplayLogic {
     }
 
     /**
-     * External Presentation projection owns its bound window exclusively; Aquicast must not
-     * steal an externally hosted window's ANativeWindow surface.
-     */
-    public static boolean shouldExcludeWindowFromCast(boolean externallyHosted) {
-        return shouldExcludeWindowFromCast(externallyHosted, false);
-    }
-
-    /**
-     * Excludes windows currently owned by single-window external Presentation projection or
-     * by an active local Desktop plugin session from Aquicast atlas adoption.
-     */
-    public static boolean shouldExcludeWindowFromCast(boolean externallyHosted, boolean desktopHosted) {
-        return externallyHosted || desktopHosted;
-    }
-
-    /**
-     * When external projection stops, avoid spawning a local Display-0 WaylandActivity if an
-     * Aquicast client is connected and has atlas capacity to absorb the unprojected window(s).
-     */
-    public static boolean shouldHandbackToLocalPhone(boolean castConnected, boolean castCanAccept) {
-        return !(castConnected && castCanAccept);
-    }
-
-    /**
      * Decides whether a newly opened Wayland window should route into an already-active local
-     * Desktop WM host instead of Aquicast or standalone Rootless {@code WaylandActivity}.
-     * Single-window External Display projection keeps {@code OWNER_NONE} priority; otherwise an
-     * open local Desktop host for the window's instance absorbs new windows.
+     * Desktop WM host instead of a standalone Rootless {@code WaylandActivity}.
+     * Single-window External Display projection keeps priority; otherwise an open local
+     * Desktop host for the window's instance absorbs new windows.
      */
     public static boolean shouldRouteWindowToLocalDesktop(boolean desktopHostActive,
                                                           boolean externalProjecting) {
         return !externalProjecting && desktopHostActive;
-    }
-
-    /**
-     * Chooses which host should reattach a window's surface after Aquicast releases it:
-     * still streaming -> none; alive external host -> external; else alive local activity -> local.
-     */
-    public static int postStreamRecoveryTarget(boolean streaming,
-                                               boolean externalHostAlive,
-                                               boolean localActivityAlive) {
-        return postStreamRecoveryTarget(streaming, externalHostAlive, false, localActivityAlive);
-    }
-
-    /**
-     * Chooses which host should reattach a window's surface after Aquicast releases it:
-     * still streaming -> none; alive external host -> external; alive local desktop -> desktop;
-     * else alive local Rootless activity -> local.
-     */
-    public static int postStreamRecoveryTarget(boolean streaming,
-                                               boolean externalHostAlive,
-                                               boolean desktopHostAlive,
-                                               boolean localActivityAlive) {
-        if (streaming) return RECOVERY_NONE;
-        if (externalHostAlive) return RECOVERY_EXTERNAL;
-        if (desktopHostAlive) return RECOVERY_DESKTOP;
-        if (localActivityAlive) return RECOVERY_LOCAL;
-        return RECOVERY_NONE;
     }
 
     static boolean isVerticalDock(String pos) {
@@ -840,14 +785,23 @@ public final class ExternalDisplayLogic {
             || s.contains("simulated");
     }
 
+    static boolean isScrcpyVirtualDisplayName(String name) {
+        if (name == null) return false;
+        String s = name.trim().toLowerCase(Locale.US);
+        return s.equals("scrcpy")
+            || (s.startsWith("scrcpy") && !Character.isLetter(s.charAt(6)));
+    }
+
     /**
-     * Returns true for any valid, non-default, non-private Presentation display with sane dimensions.
+     * Returns true for any valid, non-default, non-private Presentation display with sane dimensions
+     * (excluding scrcpy virtual displays, which run Android apps directly rather than Presentation projection).
      * Simulated secondary overlay displays ("Overlay #1", etc.) are ALWAYS usable.
      */
     static boolean isUsableExternalDisplay(DisplaySpec d) {
         if (d == null) return false;
         if (d.displayId <= 0) return false;
         if (!d.valid || d.isPrivate || !d.presentation) return false;
+        if (isScrcpyVirtualDisplayName(d.name)) return false;
         return d.physW >= MIN_USABLE_DISPLAY_PX && d.physH >= MIN_USABLE_DISPLAY_PX;
     }
 

@@ -164,7 +164,7 @@ public final class DndBridge {
         if (stageDir != null) ACTIVE_BATCH_DIRS.remove(stageDir.getAbsolutePath());
     }
 
-    public static String sanitizeCastFileName(String decodedName, String rawMime, String fallbackStem) {
+    public static String sanitizeDropFileName(String decodedName, String rawMime, String fallbackStem) {
         return DndLogic.ensureFileExtension(
             decodedName, rawMime, MimeTypeMap.getSingleton()::getExtensionFromMimeType, fallbackStem);
     }
@@ -174,12 +174,12 @@ public final class DndBridge {
      * (including dual {@code text/uri-list} + {@code image/*} offer for single image drops),
      * and delivers synchronously to a Wayland or X11 window.
      */
-    public static boolean deliverCastDrop(String instId, int winId, boolean isX11,
-                                          String title, String appId,
-                                          float waylandPx, float waylandPy,
-                                          float logicalX, float logicalY, int logicalW, int logicalH,
-                                          File dndRoot, File stageDir,
-                                          List<File> hostFiles, List<String> guestPaths, List<String> rawMimes) {
+    public static boolean deliverStagedDrop(String instId, int winId, boolean isX11,
+                                            String title, String appId,
+                                            float waylandPx, float waylandPy,
+                                            float logicalX, float logicalY, int logicalW, int logicalH,
+                                            File dndRoot, File stageDir,
+                                            List<File> hostFiles, List<String> guestPaths, List<String> rawMimes) {
         if (winId <= 0 || hostFiles == null || guestPaths == null || guestPaths.isEmpty()) return false;
         if (dndRoot != null && stageDir != null) {
             pruneStagedBatches(dndRoot, stageDir);
