@@ -7,10 +7,12 @@
 
 Pinned `PulseServer` and `GamepadServer` lazy-load 16 KB aligned `libpabridge.so` and `libgpbridge.so` from `app/jni/audio/` and `app/jni/gamepad/`. `usb/` owns companion IPC, device projection, tools and storage. Keep it independent of `store/`. Follow policy changes through `LinuxService`, instance registration, Janux and guest clients.
 
+Wayland, Pulse and Gamepad use `SharedServiceLease` with one holder per instance ID. Native restart preserves every holder even on failure. Only the last release stops a running bridge. Read running state without taking the lifecycle lock in input and JNI callbacks.
+
 ## PulseAudio and microphone privacy
 
 - Require a random 256-byte cookie stored 0600 before accepting commands (5 s auth timeout). Native TCP v21 exposes `oronix-sink` and `oronix-source` at 48 kHz by default. Cap clients at 16, playback streams at 12 and recorders at four. Source dynamic latency is 0x0040, sink is 0x0080.
-- Mic defaults off. Require user opt-in, runtime `RECORD_AUDIO` and least-privilege dynamic `MICROPHONE` foreground service on API 30–35. Preserve the notification badge, one-tap disable and audit events.
+- Mic defaults off. Require user opt-in, runtime `RECORD_AUDIO` and least-privilege dynamic `MICROPHONE` foreground service on API 30–35. Only `LinuxService` publishes `AudioFocusLogic.resolveEffectiveMicState` to Pulse. Keep capture off before promotion, on denial and after destruction. Defer only a denied request from an active service. Disable before demotion and preserve the notification badge, one-tap disable and audit events.
 - Share one AAudio capture stream across recorders. Publish hot-plug, mute, preset and disable state without tearing (packed 64-bit atomics). Disable must immediately return `AAUDIO_CALLBACK_RESULT_STOP`. Preserve the Dekker `SEQ_CST` real-time callback barrier. Keep `MIC_CFG_LOCK` a leaf and never block UI config on native shutdown.
 
 ## Gamepad and virtual input

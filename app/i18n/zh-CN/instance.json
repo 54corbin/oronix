@@ -163,6 +163,7 @@
   "inst.base_updated": "底座已更新（运行中需重启生效）",
   "inst.base_updating": "更新底座",
   "inst.btn_shutdown": "关机",
+  "inst.busy": "实例正忙或未能及时停止，操作已取消。",
   "inst.cd_actions": "操作",
   "inst.cd_add_app": "添加应用",
   "inst.cd_clear_search": "清空",

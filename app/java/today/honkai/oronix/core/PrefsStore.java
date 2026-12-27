@@ -11,7 +11,6 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import today.honkai.oronix.GamepadServer;
 import today.honkai.oronix.I18n;
-import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.S;
 import today.honkai.oronix.display.ExternalDisplayLogic;
 import today.honkai.oronix.display.HudLogic;
@@ -251,7 +250,6 @@ public final class PrefsStore {
     public static void setKeepCpuAwakeEnabled(Context ctx, boolean enabled) {
         if (ctx == null) return;
         prefs(ctx).edit().putBoolean(KEY_KEEP_CPU_AWAKE, enabled).apply();
-        LinuxService.syncWakeLockState();
     }
 
     /* ======================== MIRROR / NETWORK / PROXY ======================== */
@@ -822,7 +820,6 @@ public final class PrefsStore {
     public static void setAudioFocusPolicy(Context ctx, String policy) {
         if (ctx == null) return;
         prefs(ctx).edit().putString(KEY_AUDIO_FOCUS_POLICY, AudioFocusLogic.normalizePolicy(policy)).apply();
-        LinuxService.syncAudioFocusPolicy();
     }
 
     public static String audioFocusPolicyLabel(String policy) {
@@ -839,7 +836,6 @@ public final class PrefsStore {
     public static void setMicEnabled(Context ctx, boolean enabled) {
         if (ctx == null) return;
         prefs(ctx).edit().putBoolean(KEY_MIC_ENABLED, enabled).apply();
-        LinuxService.syncMicPolicy(ctx);
     }
 
     public static String getMicPreset(Context ctx) {
@@ -851,7 +847,6 @@ public final class PrefsStore {
     public static void setMicPreset(Context ctx, String preset) {
         if (ctx == null) return;
         prefs(ctx).edit().putString(KEY_MIC_PRESET, AudioFocusLogic.normalizeMicPreset(preset)).apply();
-        LinuxService.syncMicPolicy(ctx);
     }
 
     public static boolean isMicEffectivelyEnabled(Context ctx) {

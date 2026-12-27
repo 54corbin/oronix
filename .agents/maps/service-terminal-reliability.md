@@ -11,6 +11,13 @@
 - Use the least privileged active subset of `specialUse|microphone`. Preserve notification actions `ACTION_STOP_ALL`, `ACTION_DISABLE_MIC`, `ACTION_DISABLE_USB` (disconnect both device and storage sessions), `ACTION_DISABLE_API` and `ACTION_RESTORE_AUDIO`.
 - Dispatch `today.honkai.oronix.LAUNCH_APP` and `oronix://launch` only to visible, non-terminal GUI catalog apps.
 
+## Instance ownership
+
+- `InstanceLifecycleState` publishes only `RUNNING` sessions to launches and notifications. A stop during `STARTING` cancels publication. The starter rolls back its `SessionResources` before aborting. Each instance owns one lease per shared bridge.
+- `SessionManager` detaches a running session into `STOPPING` once. Service destruction queues teardown after any in-flight worker command. Only the matching session can finish teardown. If cleanup throws, wake the waiter with failure and retain the busy slot. Never infer filesystem safety from the running count.
+- Reset and delete reserve the next stopped transition through `runExclusiveInstanceMutation`. Abort on contention, interruption or a 15-second stop timeout. Hold `MUTATING` through all rootfs and store changes.
+- Route microphone, audio focus and CPU wake lock writes through `LinuxService`, including notification actions and config imports. Their `PrefsStore` setters only persist values.
+
 ## Terminal and process contracts
 
 - Shared instance terminals and dedicated CLI scripts each pair a PTY with a loopback `TermServer` serving offline `app/assets/term/`. Activity recreation detaches the WebView. Keep the PTY and server alive for reattachment.
@@ -39,8 +46,8 @@
 
 ## Known Debt (Do Not Imitate)
 
-- `SessionManager.InstanceSession` mixes 23 parameters with manual rollback. Give acquired resources a single cleanup owner and test failed startup and repeated teardown. Bypass dead `LinuxService` static compat facades when migrating callers.
-- `PrefsStore` depends back on runtime domains and some setters apply policy directly. Separate persistence from runtime transitions. Host logic tests leave Android orchestration paths untested.
+- `SessionManager` still coordinates bridge setup and filesystem policy. Keep acquisition and release paired in `SessionResources`. Bypass dead `LinuxService` static compat facades when migrating callers.
+- `PrefsStore` still depends on other domains for settings and summaries. Keep runtime transitions out of persistence. Host tests cover state transitions but leave Android orchestration untested.
 - `probeSystemVulkanGuarded()` still executes OEM HAL code in-process. A native crash can take down diagnostics. Keep startup serialization and the persistent crash breaker until probing is isolated. Never add a raw probe.
 
 ## Verification

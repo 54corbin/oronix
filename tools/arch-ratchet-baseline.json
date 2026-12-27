@@ -1,5 +1,5 @@
 {
-  "bidirectional_class_pairs": 90,
+  "bidirectional_class_pairs": 89,
   "bidirectional_package_pairs": 37,
   "core_dependencies": [
     "core/GuestCommandRunner.java -> PtyBridge",
@@ -10,7 +10,6 @@
     "core/HttpClient.java -> PtyBridge",
     "core/HttpClient.java -> platform.ReliabilityMonitor",
     "core/PrefsStore.java -> GamepadServer",
-    "core/PrefsStore.java -> LinuxService",
     "core/PrefsStore.java -> display.ExternalDisplayLogic",
     "core/PrefsStore.java -> display.HudLogic",
     "core/PrefsStore.java -> display.ViewportLayoutLogic",
@@ -58,7 +57,6 @@
     "platform/ReliabilityLogic.java:ReliabilityLogic.Diagnosis": 10,
     "platform/ReliabilityLogic.java:ReliabilityLogic.KillContext": 17,
     "platform/ReliabilityMonitor.java:ReliabilityMonitor.Incident": 9,
-    "platform/SessionManager.java:SessionManager.InstanceSession": 23,
     "platform/UpdateHubStore.java:UpdateHubStore.GpuSummaryInfo": 16,
     "platform/UpdateHubStore.java:UpdateHubStore.HubSnapshot": 11,
     "platform/XwaylandSupervisor.java:XwaylandSupervisor": 9,
@@ -109,14 +107,13 @@
     "xwaylandSocketPathsForInstance"
   ],
   "file_sloc_caps": {
-    "GamepadServer.java": 1538,
+    "GamepadServer.java": 1534,
     "MainActivity.java": 1322,
     "distro/GuestFsSync.java": 1290,
     "gpu/Elf64InspectLogic.java": 1221,
     "gpu/GpuCatalogLogic.java": 2781,
     "gpu/TurnipActivity.java": 2097,
     "platform/DiagnosticsLogic.java": 1348,
-    "platform/SessionManager.java": 1265,
     "store/NixStoreLogic.java": 2028,
     "store/NixStoreRepo.java": 1270,
     "template/ConfigBundleLogic.java": 1803,
@@ -156,7 +153,6 @@
     "input/WaylandInputLogic.java:WaylandInputLogic.onStylusGenericMotion#2": 11,
     "input/WaylandInputLogic.java:WaylandInputLogic.onTouchEvent": 13,
     "platform/ReliabilityLogic.java:ReliabilityLogic.formatTelemetryCore": 11,
-    "platform/SessionManager.java:SessionManager.buildSessionBinds": 18,
     "platform/WakeLockController.java:WakeLockController.buildForegroundNotification": 12,
     "platform/WakeLockController.java:WakeLockController.updateForegroundNotification": 13,
     "portal/DbusCodec.java:DbusCodec.buildMessage": 11,

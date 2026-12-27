@@ -115,7 +115,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
             if (pendingMicPermCheck) {
                 pendingMicPermCheck = false;
                 if (SystemSettingsIntents.hasRecordAudioPermission(act)) {
-                    PrefsStore.setMicEnabled(act, true);
+                    LinuxService.setMicEnabled(act, true);
                     Toast.makeText(act, I18n.t(S.setsec_audio_mic_granted), Toast.LENGTH_SHORT).show();
                     host.render();
                     return;
@@ -170,10 +170,10 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
         } else if (req == REQ_MIC) {
             boolean granted = SystemSettingsIntents.hasRecordAudioPermission(act);
             if (granted) {
-                PrefsStore.setMicEnabled(act, true);
+                LinuxService.setMicEnabled(act, true);
                 Toast.makeText(act, I18n.t(S.setsec_audio_mic_granted), Toast.LENGTH_SHORT).show();
             } else {
-                PrefsStore.setMicEnabled(act, false);
+                LinuxService.setMicEnabled(act, false);
                 boolean blocked = !act.shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO);
                 Toast.makeText(act,
                     I18n.t(blocked ? S.setsec_audio_mic_denied_settings : S.setsec_audio_mic_denied),
@@ -590,7 +590,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
                 I18n.t(S.setsec_audio_focus_ignore_title), I18n.t(S.setsec_audio_focus_ignore_sub))
         );
         form.radioSection(I18n.t(S.main_set_audio_focus), opts, PrefsStore.getAudioFocusPolicy(act), key -> {
-            PrefsStore.setAudioFocusPolicy(act, key);
+            LinuxService.setAudioFocusPolicy(act, key);
             host.render();
         });
 
@@ -603,7 +603,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
                 if (on) {
                     if (SystemSettingsIntents.hasRecordAudioPermission(act)) {
                         host.deferBackgroundRendersForSwitch();
-                        PrefsStore.setMicEnabled(act, true);
+                        LinuxService.setMicEnabled(act, true);
                         row.setSubtitle(formatMicSubtitle(act));
                     } else {
                         /* Keep switch visually OFF beneath the pending OS dialog without tearing down the page. */
@@ -612,7 +612,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
                     }
                 } else {
                     host.deferBackgroundRendersForSwitch();
-                    PrefsStore.setMicEnabled(act, false);
+                    LinuxService.setMicEnabled(act, false);
                     row.setSubtitle(formatMicSubtitle(act));
                 }
             });
@@ -634,7 +634,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
                 I18n.t(S.setsec_audio_mic_preset_raw_title), I18n.t(S.setsec_audio_mic_preset_raw_sub))
         );
         form.radioSection(I18n.t(S.setsec_audio_mic_preset_sec), presetOpts, PrefsStore.getMicPreset(act), key -> {
-            PrefsStore.setMicPreset(act, key);
+            LinuxService.setMicPreset(act, key);
             host.render();
         }).footer(I18n.t(S.setsec_audio_mic_footer));
     }

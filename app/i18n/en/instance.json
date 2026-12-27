@@ -163,6 +163,7 @@
   "inst.base_updated": "Base updated (restart if running)",
   "inst.base_updating": "Updating Base",
   "inst.btn_shutdown": "Stop",
+  "inst.busy": "The instance is busy or did not stop in time. The operation was cancelled.",
   "inst.cd_actions": "Actions",
   "inst.cd_add_app": "Add App",
   "inst.cd_clear_search": "Clear",

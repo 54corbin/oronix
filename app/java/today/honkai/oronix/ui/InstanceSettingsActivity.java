@@ -42,6 +42,7 @@ import today.honkai.oronix.gpu.TurnipRepo;
 import today.honkai.oronix.gpu.TurnipStore;
 import today.honkai.oronix.platform.PrivacyController;
 import today.honkai.oronix.platform.ReliabilityMonitor;
+import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.UpdateHubStore;
 import today.honkai.oronix.template.ConfigBundleLogic;
 import today.honkai.oronix.template.ConfigTransferHelper;
@@ -59,6 +60,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
     public static final String EXTRA_INSTANCE_ID = "instance_id";
     public static final int RESULT_DELETED = Activity.RESULT_FIRST_USER + 1;
 
+    private static final long STOP_TIMEOUT_MS = 15_000L;
     private static final int REQ_STORAGE = 305;
     private static final int REQ_EXPORT_INSTANCE = 320;
     private static final int REQ_IMPORT_CONFIG = 321;
@@ -933,11 +935,11 @@ public final class InstanceSettingsActivity extends OronixActivity {
     private void confirmReset(Instance inst) {
         UiKit.styledConfirmDialog(this, p, I18n.t(S.inst_reset_title, inst.name),
             I18n.t(S.inst_reset_msg), I18n.t(S.common_reset), true, () -> {
-                LinuxService.stopInstance(this, inst.id);
-                runProgress(I18n.t(S.inst_resetting), (cancel, l) -> {
-                    waitStopped(inst.id);
-                    InstanceProvisioner.reinstallInstance(getApplicationContext(), inst, l);
-                }, () -> {
+                Context app = getApplicationContext();
+                runProgress(I18n.t(S.inst_resetting), (cancel, l) ->
+                    SessionManager.runExclusiveInstanceMutation(app, inst.id,
+                        () -> LinuxService.stopInstance(app, inst.id), STOP_TIMEOUT_MS,
+                        () -> InstanceProvisioner.reinstallInstance(app, inst, l)), () -> {
                     AppCatalog.invalidate(inst.id);
                     renderPage();
                     refreshGuestGpuSummaryAsync();
@@ -948,27 +950,23 @@ public final class InstanceSettingsActivity extends OronixActivity {
     private void confirmDelete(Instance inst) {
         UiKit.styledConfirmDialog(this, p, I18n.t(S.inst_delete_title, inst.name),
             I18n.t(S.inst_delete_msg), I18n.t(S.common_delete), true, () -> {
-                LinuxService.stopInstance(this, inst.id);
+                Context app = getApplicationContext();
                 runProgress(I18n.t(S.inst_deleting), (cancel, l) -> {
                     l.onStage(I18n.t(S.inst_deleting_stage), 30);
-                    waitStopped(inst.id);
-                    SharedNixStore.removeInstanceNixRoots(getApplicationContext(), inst.id);
-                    PosixFs.deleteRecursive(inst.rootfsDir());
-                    InstanceStore.remove(getApplicationContext(), inst.id);
-                    AppCatalog.invalidate(inst.id);
-                    l.onStage(I18n.t(S.inst_deleted_stage), 100);
+                    SessionManager.runExclusiveInstanceMutation(app, inst.id,
+                        () -> LinuxService.stopInstance(app, inst.id), STOP_TIMEOUT_MS, () -> {
+                            SharedNixStore.removeInstanceNixRoots(app, inst.id);
+                            PosixFs.deleteRecursive(inst.rootfsDir());
+                            InstanceStore.remove(app, inst.id);
+                            AppCatalog.invalidate(inst.id);
+                            l.onStage(I18n.t(S.inst_deleted_stage), 100);
+                        });
                 }, () -> {
                     ReliabilityMonitor.markPendingPostDeleteGc(inst.name);
                     setResult(RESULT_DELETED);
                     finish();
                 });
             });
-    }
-
-    private static void waitStopped(String instId) {
-        for (int i = 0; i < 30 && LinuxService.isRunning(instId); i++) {
-            try { Thread.sleep(100); } catch (InterruptedException ignored) { break; }
-        }
     }
 
     private void runProgress(String title, AsyncActionRunner.VoidProgressTask body, Runnable onDone) {

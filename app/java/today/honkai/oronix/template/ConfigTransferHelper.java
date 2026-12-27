@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.I18nAndroid;
+import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.R;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
@@ -1065,16 +1066,16 @@ public final class ConfigTransferHelper {
                     PrefsStore.setKeybindings(app, KeybindingLogic.Config.decode((String) val));
                     break;
                 case ConfigBundleLogic.IMP_AUDIO_FOCUS:
-                    PrefsStore.setAudioFocusPolicy(app, (String) val);
+                    LinuxService.setAudioFocusPolicy(app, (String) val);
                     break;
                 case ConfigBundleLogic.IMP_MIC_ENABLED:
-                    PrefsStore.setMicEnabled(app, (Boolean) val);
+                    LinuxService.setMicEnabled(app, (Boolean) val);
                     break;
                 case ConfigBundleLogic.IMP_MIC_PRESET:
-                    PrefsStore.setMicPreset(app, (String) val);
+                    LinuxService.setMicPreset(app, (String) val);
                     break;
                 case ConfigBundleLogic.IMP_KEEP_CPU_AWAKE:
-                    PrefsStore.setKeepCpuAwakeEnabled(app, (Boolean) val);
+                    LinuxService.setKeepCpuAwakeEnabled(app, (Boolean) val);
                     break;
                 case ConfigBundleLogic.IMP_MIRROR: {
                     String mid = (String) val;

@@ -291,6 +291,21 @@ public final class AudioFocusLogicTest {
             AudioFocusLogic.FgsMode.SPECIAL_USE), "unchanged mode refreshes via NotificationManager.notify");
     }
 
+    private static void testEffectiveMicState() {
+        for (int inputs = 0; inputs < 16; inputs++) {
+            boolean user = (inputs & 8) != 0;
+            boolean permission = (inputs & 4) != 0;
+            boolean active = (inputs & 2) != 0;
+            boolean granted = (inputs & 1) != 0;
+            AudioFocusLogic.EffectiveMicState state =
+                AudioFocusLogic.resolveEffectiveMicState(user, permission, active, granted);
+            String context = " user=" + user + " permission=" + permission
+                + " active=" + active + " granted=" + granted;
+            checkEq(inputs == 0b1111, state.pulseMicEnabled, "Pulse enabled" + context);
+            checkEq(inputs == 0b1110, state.fgsDeferred, "FGS deferred" + context);
+        }
+    }
+
     public static void main(String[] args) {
         testPolicyNormalizationAndGainMatrix();
         testStandardLifecycleAndDebounce();
@@ -299,6 +314,7 @@ public final class AudioFocusLogicTest {
         testBecomingNoisyInteractions();
         testLivePolicySwitchingAndReset();
         testMicPolicyAndPresets();
+        testEffectiveMicState();
         System.out.println("AudioFocusLogicTest: all " + passed + " checks passed");
     }
 }

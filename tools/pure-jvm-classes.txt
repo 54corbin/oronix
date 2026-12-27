@@ -14,6 +14,7 @@ app/java/today/honkai/oronix/core/MirrorCatalogLogic.java
 app/java/today/honkai/oronix/core/MirrorLogic.java
 app/java/today/honkai/oronix/core/NixCommonLogic.java
 app/java/today/honkai/oronix/core/PrivacyModeLogic.java
+app/java/today/honkai/oronix/core/SharedServiceLease.java
 app/java/today/honkai/oronix/core/TarGzLogic.java
 app/java/today/honkai/oronix/core/UpdateManifestLogic.java
 app/java/today/honkai/oronix/desktop/DesktopWmLogic.java
@@ -36,6 +37,7 @@ app/java/today/honkai/oronix/input/TrackpadLogic.java
 app/java/today/honkai/oronix/input/WaylandInputLogic.java
 app/java/today/honkai/oronix/platform/AudioFocusLogic.java
 app/java/today/honkai/oronix/platform/DiagnosticsLogic.java
+app/java/today/honkai/oronix/platform/InstanceLifecycleState.java
 app/java/today/honkai/oronix/platform/ReliabilityLogic.java
 app/java/today/honkai/oronix/portal/DbusCodec.java
 app/java/today/honkai/oronix/portal/DocumentsLogic.java

@@ -222,7 +222,7 @@ public final class RunningTasksDialog {
         };
         wakeSw.setOnCheckedChangeListener((b, on) -> {
             if (syncingSwitch[0]) return;
-            PrefsStore.setKeepCpuAwakeEnabled(act, on);
+            LinuxService.setKeepCpuAwakeEnabled(act, on);
             updateHealthHeader.run();
         });
 

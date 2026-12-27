@@ -427,7 +427,7 @@ public final class ReliabilityUi {
                         battIgnored ? p.greenPill : p.dangerSoft, battIgnored ? p.greenPillText : p.danger),
                     () -> SystemSettingsIntents.openBatteryOptimizationSettings(act))
                 .toggle(I18n.t(S.rel_wakelock_title), wakeSub, keepAwake, (row, on) -> {
-                    PrefsStore.setKeepCpuAwakeEnabled(act, on);
+                    LinuxService.setKeepCpuAwakeEnabled(act, on);
                     row.setSubtitle(formatWakeLockSubtitle(on));
                 })
                 .row(I18n.t(S.rel_health_title), formatComputeHealthSummary(health, false),
