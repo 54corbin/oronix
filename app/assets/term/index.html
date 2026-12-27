@@ -65,6 +65,7 @@
   });
 
   window.setCtrlSticky = (v) => { ctrlSticky = !!v; term.focus(); };
+  window.activateTerminal = () => { sendResize(); term.focus(); };
   window.sendKey = (s) => {
     if (ws && ws.readyState === WebSocket.OPEN) ws.send("\x00" + s);
     term.focus();

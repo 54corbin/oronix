@@ -128,6 +128,9 @@ Open **Settings → Components & Extensions** (under **Components, Drivers & Ext
 - **Storage breakdown & GC**: View per-instance private storage alongside shared `/nix` store usage in **Settings → Storage & Cache** (and inside each instance), with guided garbage-collection (`nix-collect-garbage -d`) reclaim prompts after uninstalling packages or removing instances.
 - **Shared SSH keys**: Enable the per-instance **Mount shared `~/.ssh`** toggle to share a single host-private SSH key directory across selected instances. This directory is excluded from Android backups and Android Files / SAF sharing.
 - **Offline terminal**: Built-in `xterm.js` terminal runs completely offline over loopback for fast shell access alongside native Linux terminal emulators (`kitty`, `foot`, etc.).
+  - **Create & switch tabs**: Tap **+** in the tab bar to open an independent shell in the same instance, up to **8 tabs in total (including the main tab)**. Tap a tab to switch to it; each tab keeps its own WebView content when switching. The main tab retains the original shared terminal or CLI app session.
+  - **Close an extra tab**: Tap its **×** and confirm to close the tab and terminate that shell. The main tab is not closed this way.
+  - **Session lifecycle**: Sessions are restored when Android recreates the page after a configuration change. Leaving the terminal page closes extra tabs and terminates their shells, while the main shared shell continues to stay resident under the existing behavior.
 - **Logs & redacted diagnostics**: View centralized app, Wayland (backed by an in-process `OronixWL` native log ring on OEM ROMs that suppress `logcat`), audio, and runtime logs in **Settings → View All Logs**, or use **one-tap copy / export (`.txt`) / upload (`OX-XXXXXX`)** for a redacted diagnostics report (including runtime ABI and GPU variant warnings) that automatically strips passwords, tokens, proxy URLs, and usernames before you attach it to an issue.
 
 ---

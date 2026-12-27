@@ -349,6 +349,7 @@ test-java:
 			app/java/today/honkai/oronix/template/TemplateSourceLogic.java \
 			app/java/today/honkai/oronix/gpu/TurnipLogic.java \
 			app/java/today/honkai/oronix/platform/AudioFocusLogic.java \
+			app/java/today/honkai/oronix/platform/TerminalTabsLogic.java \
 			app/java/today/honkai/oronix/platform/CastAtlasLogic.java \
 			app/java/today/honkai/oronix/platform/CastProtocolLogic.java \
 			app/java/today/honkai/oronix/platform/CastWebLogic.java \
@@ -396,6 +397,7 @@ test-java:
 			app/test/today/honkai/oronix/template/TemplateSourceLogicTest.java \
 			app/test/today/honkai/oronix/gpu/TurnipLogicTest.java \
 			app/test/today/honkai/oronix/platform/AudioFocusLogicTest.java \
+			app/test/today/honkai/oronix/platform/TerminalTabsLogicTest.java \
 			app/test/today/honkai/oronix/platform/CastAtlasLogicTest.java \
 			app/test/today/honkai/oronix/platform/CastProtocolLogicTest.java \
 			app/test/today/honkai/oronix/platform/CastWebLogicTest.java \
@@ -442,6 +444,7 @@ test-java:
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.template.TemplateSourceLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.gpu.TurnipLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.platform.AudioFocusLogicTest && \
+		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.platform.TerminalTabsLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.platform.CastAtlasLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.platform.CastProtocolLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.platform.CastWebLogicTest && \

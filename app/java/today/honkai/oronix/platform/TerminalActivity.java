@@ -26,6 +26,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.R;
@@ -113,6 +115,14 @@ public final class TerminalActivity extends Activity {
             TerminalSessionManager.DedicatedLaunchTarget found =
                 TerminalSessionManager.findDedicatedForBringToFront(termId);
             if (found == null) return false;
+            if (found.aliveActivity instanceof TerminalActivity) {
+                TerminalActivity terminal = (TerminalActivity) found.aliveActivity;
+                terminal.runOnUiThread(() -> {
+                    if (!isAlive(terminal)) return;
+                    if (terminal.dedicatedTermId == termId) terminal.selectTab(0);
+                    else if (terminal.shellTabs.containsKey(termId)) terminal.selectTab(termId);
+                });
+            }
             if (found.aliveActivity == fg) return true;
             if (found.aliveActivity != null && moveActivityTaskToFront(fg, found.aliveActivity)) return true;
             try {
@@ -133,6 +143,10 @@ public final class TerminalActivity extends Activity {
         if (instId == null || instId.isEmpty()) return false;
         Activity shared = TerminalSessionManager.findAliveSharedActivity(instId);
         if (shared != null) {
+            if (shared instanceof TerminalActivity) {
+                TerminalActivity terminal = (TerminalActivity) shared;
+                terminal.runOnUiThread(() -> { if (isAlive(terminal)) terminal.selectTab(0); });
+            }
             if (shared == fg) return true;
             if (shared.getTaskId() != fg.getTaskId() && moveActivityTaskToFront(fg, shared)) return true;
         }
@@ -159,7 +173,29 @@ public final class TerminalActivity extends Activity {
         return TerminalSessionManager.closeDedicatedTerminal(termId);
     }
 
+    private static final String STATE_TAB_IDS = "terminal_tab_ids";
+    private static final String STATE_SELECTED_TAB = "terminal_selected_tab";
+    private final Map<Integer, ShellTab> shellTabs = new LinkedHashMap<>();
+    private TerminalTabsLogic tabs;
+    private LinearLayout tabRow;
+    private android.widget.FrameLayout terminalHost;
+    private WebView primaryWebView;
+    private String primaryStatus;
+    private Instance terminalInstance;
     private WebView webView;
+
+    private final class ShellTab {
+        final int id;
+        final WebView view;
+        TerminalSessionManager.DedicatedTerminalUi ui;
+        volatile boolean closed;
+        String status = I18n.t(S.term_connecting);
+
+        ShellTab(int id) {
+            this.id = id;
+            view = createTerminalWebView();
+        }
+    }
     private TextView titleView;
     private TextView statusView;
     private LinearLayout sigkillBannerHost;
@@ -201,6 +237,10 @@ public final class TerminalActivity extends Activity {
             finish();
             return;
         }
+        terminalInstance = inst;
+        tabs = new TerminalTabsLogic(savedInstanceState != null
+            ? savedInstanceState.getIntArray(STATE_TAB_IDS) : null,
+            savedInstanceState != null ? savedInstanceState.getInt(STATE_SELECTED_TAB, 0) : 0);
         AppCatalog.LinuxApp app = (appKey != null && !appKey.isEmpty()) ? AppCatalog.findApp(inst, appKey) : null;
         if (app != null) WaylandServer.applyOrientation(this, inst.effectiveAppOrientation(app.key), false);
 
@@ -250,19 +290,19 @@ public final class TerminalActivity extends Activity {
         root.addView(sigkillBannerHost, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        webView = new WebView(this);
-        webView.setBackgroundColor(0xFF0D1117);
-        WebSettings ws = webView.getSettings();
-        ws.setJavaScriptEnabled(true);
-        ws.setDomStorageEnabled(false);
-        ws.setAllowFileAccess(false);
-        ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
-        webView.setWebViewClient(new WebViewClient() {
-            @Override public void onPageFinished(WebView view, String url) {
-                view.requestFocus();
-            }
-        });
-        root.addView(webView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        HorizontalScrollView tabScroll = new HorizontalScrollView(this);
+        tabScroll.setHorizontalScrollBarEnabled(false);
+        tabScroll.setBackgroundColor(0xFF161B22);
+        tabRow = new LinearLayout(this);
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabScroll.addView(tabRow);
+        root.addView(tabScroll, new LinearLayout.LayoutParams(-1, -2));
+
+        terminalHost = new android.widget.FrameLayout(this);
+        primaryWebView = createTerminalWebView();
+        webView = primaryWebView;
+        terminalHost.addView(primaryWebView, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        root.addView(terminalHost, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         root.addView(buildExtraKeysBar(), new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -283,14 +323,166 @@ public final class TerminalActivity extends Activity {
             LinuxService.ensureTerminal(this, inst.id, url -> {
                 if (isFinishing() || isDestroyed()) return;
                 if (url == null) {
-                    statusView.setText(I18n.t(S.term_start_failed));
+                    setPrimaryStatus(I18n.t(S.term_start_failed));
                     Toast.makeText(this, I18n.t(S.term_err_open_session), Toast.LENGTH_SHORT).show();
                 } else {
-                    statusView.setText(inst.id);
+                    setPrimaryStatus(inst.id);
                     loadTerminalUrl(url);
                 }
             });
         }
+        for (int id : tabs.ids()) {
+            if (id > 0) attachShellTab(id);
+        }
+        selectTab(tabs.selectedId());
+    }
+
+    private WebView createTerminalWebView() {
+        WebView view = new WebView(this);
+        view.setBackgroundColor(0xFF0D1117);
+        WebSettings ws = view.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(false);
+        ws.setAllowFileAccess(false);
+        ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        view.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView finished, String url) {
+                if (finished == webView) {
+                    finished.requestFocus();
+                    finished.evaluateJavascript("window.setCtrlSticky && window.setCtrlSticky(" + ctrlSticky + ")", null);
+                }
+            }
+        });
+        return view;
+    }
+
+    private void setPrimaryStatus(String status) {
+        primaryStatus = status;
+        if (tabs.selectedId() == 0) statusView.setText(status);
+    }
+
+    private void renderTabs() {
+        tabRow.removeAllViews();
+        for (int id : tabs.ids()) {
+            LinearLayout item = new LinearLayout(this);
+            item.setGravity(Gravity.CENTER_VERTICAL);
+            item.setBackgroundColor(id == tabs.selectedId() ? 0xFF30363D : 0xFF161B22);
+            String label = id == 0 ? titleView.getText().toString() : I18n.t(S.term_shell_tab, id);
+            TextView name = UiKit.text(this, label, 13f, 0xFFE6EDF3, UiKit.SANS_MED);
+            name.setMaxWidth(dp(180));
+            UiKit.ellipsizeSingle(name);
+            name.setPadding(dp(12), dp(12), dp(12), dp(12));
+            name.setMinHeight(dp(48));
+            name.setSelected(id == tabs.selectedId());
+            name.setOnClickListener(v -> selectTab(id));
+            item.addView(name);
+            if (id > 0) {
+                TextView close = UiKit.text(this, "×", 20f, 0xFFE6EDF3, UiKit.SANS);
+                close.setGravity(Gravity.CENTER);
+                close.setContentDescription(I18n.t(S.term_close_tab, label));
+                close.setOnClickListener(v -> UiKit.styledConfirmDialog(this, new UiKit.Palette(true),
+                    I18n.t(S.term_close_tab, label), I18n.t(S.term_close_tab_message),
+                    I18n.t(S.common_ok), true, () -> closeShellTab(id, true)));
+                item.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            }
+            tabRow.addView(item);
+            if (id == tabs.selectedId()) item.post(() -> item.requestRectangleOnScreen(
+                new android.graphics.Rect(0, 0, item.getWidth(), item.getHeight()), true));
+        }
+        TextView add = UiKit.text(this, "+", 24f, 0xFFE6EDF3, UiKit.SANS);
+        add.setGravity(Gravity.CENTER);
+        add.setContentDescription(I18n.t(S.term_new_tab));
+        add.setEnabled(tabs.ids().length < TerminalTabsLogic.MAX_TABS);
+        add.setAlpha(add.isEnabled() ? 1f : 0.35f);
+        add.setOnClickListener(v -> {
+            int id = TerminalSessionManager.allocateTermId();
+            if (!tabs.add(id)) return;
+            attachShellTab(id);
+            selectTab(id);
+        });
+        tabRow.addView(add, new LinearLayout.LayoutParams(dp(48), dp(48)));
+    }
+
+    private void selectTab(int id) {
+        if (!tabs.select(id)) return;
+        if (webView != null) webView.evaluateJavascript("window.setCtrlSticky && window.setCtrlSticky(false)", null);
+        ctrlSticky = false;
+        if (ctrlBtn != null) ctrlBtn.setBackground(UiKit.rippleRound(this, 0xFF21262D, 0xFF30363D, 8f));
+        ShellTab tab = shellTabs.get(id);
+        webView = tab != null ? tab.view : primaryWebView;
+        primaryWebView.setVisibility(id == 0 ? View.VISIBLE : View.GONE);
+        for (ShellTab other : shellTabs.values()) other.view.setVisibility(other.id == id ? View.VISIBLE : View.GONE);
+        statusView.setText(tab != null ? tab.status : (primaryStatus != null ? primaryStatus : I18n.t(S.term_connecting)));
+        webView.requestFocus();
+        WebView selectedView = webView;
+        selectedView.post(() -> {
+            if (!isFinishing() && !isDestroyed() && webView == selectedView) {
+                selectedView.evaluateJavascript("window.activateTerminal && window.activateTerminal()", null);
+            }
+        });
+        renderTabs();
+    }
+
+    private void attachShellTab(int id) {
+        ShellTab tab = new ShellTab(id);
+        shellTabs.put(id, tab);
+        tab.view.setVisibility(View.GONE);
+        terminalHost.addView(tab.view, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        tab.ui = new TerminalSessionManager.DedicatedTerminalUi() {
+            @Override public int termId() { return id; }
+            @Override public Activity activity() { return TerminalActivity.this; }
+            @Override public boolean isAlive() {
+                return TerminalActivity.isAlive(TerminalActivity.this) && !tab.closed;
+            }
+            private void update(Runnable action) {
+                runOnUiThread(() -> { if (isAlive()) action.run(); });
+            }
+            @Override public void onReady(String instId, String pageUrl) {
+                update(() -> {
+                    tab.status = instId;
+                    loadTerminalUrl(tab.view, pageUrl);
+                    if (tabs.selectedId() == id) statusView.setText(tab.status);
+                });
+            }
+            @Override public void onStartFailed(String status, String toast) {
+                update(() -> {
+                    tab.status = status != null ? status : I18n.t(S.term_start_failed);
+                    if (tabs.selectedId() == id) statusView.setText(tab.status);
+                    if (toast != null) Toast.makeText(TerminalActivity.this, toast, Toast.LENGTH_SHORT).show();
+                });
+            }
+            @Override public void onExited(ReliabilityMonitor.Incident inc) {
+                update(() -> {
+                    tab.status = I18n.t(S.term_exited);
+                    if (tabs.selectedId() == id) statusView.setText(tab.status);
+                    if (inc != null && inc.diagnosis.verdict != ReliabilityLogic.Verdict.USER_STOPPED) showSigkillBanner(inc);
+                });
+            }
+            @Override public void closeFromManager() { update(() -> closeShellTab(id, false)); }
+        };
+        Uri data = Uri.parse("oronix-term://shell/" + Uri.encode(instanceId) + "/" + id);
+        TerminalSessionManager.attachOrStartDedicated(this, id, terminalInstance, null, data, tab.ui);
+    }
+
+    private void closeShellTab(int id, boolean stop) {
+        ShellTab tab = shellTabs.remove(id);
+        if (tab == null) return;
+        tab.closed = true;
+        tabs.remove(id);
+        TerminalSessionManager.detachDedicatedUi(id, tab.ui, stop);
+        if (webView == tab.view) webView = null;
+        destroyTerminalView(tab.view);
+        selectTab(tabs.selectedId());
+    }
+
+    private static void destroyTerminalView(WebView view) {
+        if (view == null) return;
+        if (view.getParent() instanceof ViewGroup) ((ViewGroup) view.getParent()).removeView(view);
+        view.stopLoading();
+        view.loadUrl("about:blank");
+        view.onPause();
+        view.removeAllViews();
+        view.destroy();
     }
 
     private int resolveDedicatedTermId(Bundle savedInstanceState) {
@@ -342,21 +534,21 @@ public final class TerminalActivity extends Activity {
             @Override public void onReady(String instId, String pageUrl) {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    statusView.setText(instId);
+                    setPrimaryStatus(instId);
                     loadTerminalUrl(pageUrl);
                 });
             }
             @Override public void onStartFailed(String statusText, String toastText) {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    if (statusText != null) statusView.setText(statusText);
+                    if (statusText != null) setPrimaryStatus(statusText);
                     if (toastText != null) Toast.makeText(TerminalActivity.this, toastText, Toast.LENGTH_SHORT).show();
                 });
             }
             @Override public void onExited(ReliabilityMonitor.Incident inc) {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    statusView.setText(I18n.t(S.term_exited));
+                    setPrimaryStatus(I18n.t(S.term_exited));
                     if (inc != null && inc.diagnosis.verdict != ReliabilityLogic.Verdict.USER_STOPPED) {
                         showSigkillBanner(inc);
                     }
@@ -374,6 +566,10 @@ public final class TerminalActivity extends Activity {
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         if (dedicatedTermId > 0) outState.putInt(STATE_TERM_ID, dedicatedTermId);
+        if (tabs != null) {
+            outState.putIntArray(STATE_TAB_IDS, tabs.ids());
+            outState.putInt(STATE_SELECTED_TAB, tabs.selectedId());
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -383,9 +579,13 @@ public final class TerminalActivity extends Activity {
     }
 
     private void loadTerminalUrl(String baseUrl) {
-        if (webView == null || baseUrl == null) return;
+        loadTerminalUrl(primaryWebView, baseUrl);
+    }
+
+    private void loadTerminalUrl(WebView target, String baseUrl) {
+        if (target == null || baseUrl == null) return;
         String sep = baseUrl.indexOf('?') >= 0 ? "&" : "?";
-        webView.loadUrl(baseUrl + sep + "closed=" + Uri.encode(I18n.t(S.term_session_closed)));
+        target.loadUrl(baseUrl + sep + "closed=" + Uri.encode(I18n.t(S.term_session_closed)));
     }
 
     private void showSigkillBanner(ReliabilityMonitor.Incident inc) {
@@ -454,19 +654,16 @@ public final class TerminalActivity extends Activity {
             TerminalSessionManager.unregisterSharedUi(sharedUi);
             sharedUi = null;
         }
-        if (webView != null) {
-            try {
-                if (webView.getParent() instanceof ViewGroup) {
-                    ((ViewGroup) webView.getParent()).removeView(webView);
-                }
-                webView.stopLoading();
-                webView.loadUrl("about:blank");
-                webView.onPause();
-                webView.removeAllViews();
-                webView.destroy();
-            } catch (Throwable ignored) {}
-            webView = null;
+        boolean userClosing = isFinishing() && !isChangingConfigurations();
+        for (ShellTab tab : shellTabs.values()) {
+            tab.closed = true;
+            TerminalSessionManager.detachDedicatedUi(tab.id, tab.ui, userClosing);
+            destroyTerminalView(tab.view);
         }
+        shellTabs.clear();
+        destroyTerminalView(primaryWebView);
+        primaryWebView = null;
+        webView = null;
         super.onDestroy();
     }
 

@@ -248,6 +248,7 @@ PURE_JVM_FILES=(
     "$JAVA_ROOT/template/TemplateSourceLogic.java"
     "$JAVA_ROOT/gpu/TurnipLogic.java"
     "$JAVA_ROOT/platform/AudioFocusLogic.java"
+    "$JAVA_ROOT/platform/TerminalTabsLogic.java"
     "$JAVA_ROOT/platform/CastAtlasLogic.java"
     "$JAVA_ROOT/platform/CastProtocolLogic.java"
     "$JAVA_ROOT/platform/CastWebLogic.java"
