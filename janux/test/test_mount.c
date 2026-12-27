@@ -457,6 +457,110 @@ static void test_binds_tmpfs_ro_and_rec(void) {
     TEST_ASSERT_ERRNO(open("/tmp/m_tmp1/src/root.txt", O_RDONLY), ENOENT);
 }
 
+static void assert_mount_readlink_prefix(const char *link_path, const char *expect, size_t req_len) {
+    char buf[256];
+    TEST_ASSERT(req_len < sizeof(buf));
+    memset(buf, 0x5A, sizeof(buf));
+    ssize_t n = readlink(link_path, buf, req_len);
+    size_t elen = strlen(expect);
+    size_t want = elen < req_len ? elen : req_len;
+    TEST_ASSERT(n == (ssize_t)want);
+    TEST_ASSERT(memcmp(buf, expect, want) == 0);
+    TEST_ASSERT((unsigned char)buf[want] == 0x5A);
+}
+
+static void test_proc_fd_readlink_small_buf(void) {
+    /* Issue #16 under active dynamic mounts (bwrap / pressure-vessel):
+     * readlink("/proc/self/fd/N", buf, small_len) must read the full host target before
+     * dmnt_dfd_lookup() and dmnt_strip_prefix(), preserving alias disambiguation and
+     * deep-mount prefix matching even when bufsiz < host_path_len. */
+    pid_t p = fork();
+    if (p == 0) {
+        TEST_ASSERT(unshare(CLONE_NEWUSER | CLONE_NEWNS) == 0);
+        TEST_ASSERT(mkdir("/tmp/m_rl_work", 0755) == 0 || errno == EEXIST);
+        TEST_ASSERT(mount("tmpfs", "/tmp/m_rl_work", "tmpfs", 0, "mode=0755") == 0);
+
+        const char *src_dir = "/tmp/m_rl_work/src_host_0123456789abcdef0123456789abcdef";
+        const char *alias_a = "/tmp/m_rl_work/bind_alias_alpha_0123456789abcdef";
+        const char *alias_b = "/tmp/m_rl_work/bind_alias_bravo_0123456789abcdef";
+        const char *leaf_a  = "/tmp/m_rl_work/bind_alias_alpha_0123456789abcdef/leaf_0123456789.txt";
+        const char *leaf_b  = "/tmp/m_rl_work/bind_alias_bravo_0123456789abcdef/leaf_0123456789.txt";
+        const char *deep_p  = "/tmp/m_rl_work/deep_mnt_0123456789abcdef";
+        const char *deep_d  = "/tmp/m_rl_work/deep_mnt_0123456789abcdef/inner_0123456789";
+        const char *deep_f  = "/tmp/m_rl_work/deep_mnt_0123456789abcdef/inner_0123456789/f_0123456789.txt";
+        const char *altproc = "/tmp/m_rl_work/altproc";
+
+        TEST_ASSERT(mkdir(src_dir, 0755) == 0);
+        TEST_ASSERT(mkdir(alias_a, 0755) == 0);
+        TEST_ASSERT(mkdir(alias_b, 0755) == 0);
+        TEST_ASSERT(mkdir(deep_p, 0755) == 0);
+        TEST_ASSERT(mkdir(deep_d, 0755) == 0);
+        TEST_ASSERT(mkdir(altproc, 0755) == 0);
+
+        TEST_ASSERT(mount(src_dir, alias_a, NULL, MS_BIND, NULL) == 0);
+        TEST_ASSERT(mount(src_dir, alias_b, NULL, MS_BIND, NULL) == 0);
+        TEST_ASSERT(mount("tmpfs", deep_d, "tmpfs", 0, "mode=0755") == 0);
+        TEST_ASSERT(mount("/proc", altproc, NULL, MS_BIND | MS_REC, NULL) == 0);
+
+        create_file_str(leaf_a, "alias-shared");
+        create_file_str(deep_f, "deep-tmpfs");
+
+        int dfd_a = open(alias_a, O_PATH);
+        int dfd_b = open(alias_b, O_PATH);
+        int ffd_a = open(leaf_a, O_PATH);
+        int ffd_b = open(leaf_b, O_PATH);
+        int deep_fd = open(deep_f, O_PATH);
+        TEST_ASSERT(dfd_a >= 0 && dfd_b >= 0 && ffd_a >= 0 && ffd_b >= 0 && deep_fd >= 0);
+
+        char lp_da[64], lp_db[64], lp_fa[64], lp_fb[64], lp_alt[128], lp_deep[64];
+        snprintf(lp_da, sizeof(lp_da), "/proc/self/fd/%d", dfd_a);
+        snprintf(lp_db, sizeof(lp_db), "/proc/self/fd/%d", dfd_b);
+        snprintf(lp_fa, sizeof(lp_fa), "/proc/self/fd/%d", ffd_a);
+        snprintf(lp_fb, sizeof(lp_fb), "/proc/self/fd/%d", ffd_b);
+        snprintf(lp_alt, sizeof(lp_alt), "%s/self/fd/%d", altproc, dfd_a);
+        snprintf(lp_deep, sizeof(lp_deep), "/proc/self/fd/%d", deep_fd);
+
+        /* 1. dmnt_dfd_lookup disambiguates two aliases pointing to the exact same long host dir */
+        const size_t da_sizes[] = { 1, 8, 24, strlen(alias_a) - 1, strlen(alias_a), 99, 255 };
+        for (size_t i = 0; i < sizeof(da_sizes) / sizeof(da_sizes[0]); i++) {
+            assert_mount_readlink_prefix(lp_da, alias_a, da_sizes[i]);
+            assert_mount_readlink_prefix(lp_db, alias_b, da_sizes[i]);
+        }
+        assert_mount_readlink_prefix(lp_fa, leaf_a, 12);
+        assert_mount_readlink_prefix(lp_fa, leaf_a, strlen(leaf_a) - 1);
+        assert_mount_readlink_prefix(lp_fa, leaf_a, 99);
+        assert_mount_readlink_prefix(lp_fb, leaf_b, 99);
+
+        /* 2. Bind-mounted /proc at non-/proc guest path still triggers host "/proc/" check + dfd lookup */
+        assert_mount_readlink_prefix(lp_alt, alias_a, 12);
+        assert_mount_readlink_prefix(lp_alt, alias_a, 99);
+
+        /* 3. Bump g_dfd_epoch via a separate mount so deep_fd misses dfd cache and exercises dmnt_strip_prefix */
+        TEST_ASSERT(mkdir("/tmp/m_rl_work/bump", 0755) == 0);
+        TEST_ASSERT(mount("tmpfs", "/tmp/m_rl_work/bump", "tmpfs", 0, "mode=0755") == 0);
+        const size_t dp_sizes[] = { 1, 8, 32, strlen(deep_f) - 1, strlen(deep_f), 99, 255 };
+        for (size_t i = 0; i < sizeof(dp_sizes) / sizeof(dp_sizes[0]); i++) {
+            assert_mount_readlink_prefix(lp_deep, deep_f, dp_sizes[i]);
+        }
+
+        /* 4. /proc/self/cwd under deep dynamic mount with small bufsiz (bypasses is_pfd -> dmnt_strip_prefix) */
+        TEST_ASSERT(chdir(deep_d) == 0);
+        assert_mount_readlink_prefix("/proc/self/cwd", deep_d, 8);
+        assert_mount_readlink_prefix("/proc/self/cwd", deep_d, strlen(deep_d) - 1);
+        assert_mount_readlink_prefix("/proc/self/cwd", deep_d, 99);
+        TEST_ASSERT(chdir("/") == 0);
+
+        close(deep_fd);
+        close(ffd_b);
+        close(ffd_a);
+        close(dfd_b);
+        close(dfd_a);
+        _exit(0);
+    }
+    int st = 0;
+    TEST_ASSERT(p > 0 && waitpid(p, &st, 0) == p && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+}
+
 static void test_two_stage_pivot_and_exec(void) {
     pid_t p = fork();
     if (p == 0) {
@@ -2878,6 +2982,7 @@ int main(int argc, char **argv) {
     test_vnetns_netlink_and_zero_trap();
     test_vnetns_concurrency_and_edges();
     test_binds_tmpfs_ro_and_rec();
+    test_proc_fd_readlink_small_buf();
     test_two_stage_pivot_and_exec();
     test_nix_cache_invalidation_on_submount();
     test_chroot_dynamic_compat();

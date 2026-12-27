@@ -21,6 +21,8 @@ Starting from `v0.3.1`, entries are grouped under both Chinese and English into 
   - 在 `TurnipStore` 与 `GuestGpuStore` 中于锁外向 `AppLogStore`（`CAT_EVENT` / `"gpu"`）记录驱动家族、频道、来源、包 ID 与短 SHA-256 摘要（不记录本地用户文件路径），提升一键诊断报告中 GPU 状态变更的可追溯性
 
 #### Bug 修复
+- 修复 `janux` 小缓冲读取 `/proc/self/fd/*` 等符号链接时静默截断客体路径的问题
+  - 在 `jx_dispatch_fs.c` 的 `handle_readlinkat()` 中对 `/proc/` 路径改为先用内部 `PATH_MAX_LEN` 复用缓冲读全宿主机目标，再执行 `dmnt_dfd_lookup()` / `strip_rootfs_prefix()` 并按调用方 `bufsiz` 截断拷贝（零新增栈占用，兼容 `srt-bwrap` / Steam Linux Runtime 的 99 字节缓冲，同步规范 `bufsiz <= 0` 返回 `-EINVAL` 与空缓冲返回 `-EFAULT`，附 `test_fs_path.c` / `test_mount.c` 回归测试）
 - 修复 Wayland 多矩形输入区域、HiDPI `wp_viewporter` 缩放、`xdg-shell` 校验与子表面指针跟踪缺陷
   - 为 `wl_region` 引入 16 槽零堆矩形与精确 4 向相减切分并统一接入命中与子表面穿透（解决异形/透明阴影窗口吞点击问题）；修复 `wp_viewporter` 在 `surf_log_size`/`surf_is_fully_opaque` 重复除 `scale` 的 HiDPI 缺陷并补齐 `BAD_SIZE`/`OUT_OF_BUFFER` 校验
   - 补齐 `xdg_surface` 已有 role/buffer、`xdg_toplevel` 循环 `set_parent`、`xdg_decoration` `ORPHANED`/即时 configure、`wl_pointer` confined 像素上界、子表面按键拖拽抓取与提交后静止指针重命中（实测 WLCS `PASS` 由 420 提升至 474，清零 54 条 XFAIL）
@@ -56,6 +58,8 @@ Starting from `v0.3.1`, entries are grouped under both Chinese and English into 
   - Appends redacted `AppLogStore.CAT_EVENT` (`"gpu"`) entries outside locks in `TurnipStore` and `GuestGpuStore` capturing driver family, channel, source, pack ID, and short SHA-256 (omitting raw user file paths) so diagnostic reports clearly trace GPU driver changes
 
 #### Fixed
+- Fix `janux` silent guest-path truncation on small-buffer `readlink`/`readlinkat` of `/proc/self/fd/*`
+  - Updates `handle_readlinkat()` in `jx_dispatch_fs.c` to read full host targets into the existing `PATH_MAX_LEN` scratch buffer for `/proc/` links before `dmnt_dfd_lookup()` and `strip_rootfs_prefix()`, then truncates the translated guest path to the caller's `bufsiz` with zero added stack usage (fixing `srt-bwrap` / Steam Linux Runtime 99-byte buffers, preserving `-EINVAL` on `bufsiz <= 0` and `-EFAULT` on `NULL` buffers, with regression coverage in `test_fs_path.c` and `test_mount.c`)
 - Fix Wayland multi-rect input regions, HiDPI `wp_viewporter` scaling, `xdg-shell` validation, and subsurface pointer tracking
   - Upgrades `wl_region` to 16 zero-heap rects with 4-way subtract and subsurface fall-through (preventing shaped/CSD shadow regions from swallowing clicks), fixes double-scaling in `wp_viewporter` `surf_log_size`/`surf_is_fully_opaque`, and enforces `BAD_SIZE`/`OUT_OF_BUFFER`
   - Adds `xdg_surface` role/buffer guards, cyclic `set_parent` & `xdg_decoration` `ORPHANED`/configure compliance, confined pointer pixel upper-bound clamping, implicit subsurface button-drag grab, and stationary pointer re-hit-testing on subsurface commit (raises live WLCS passes from 420 to 474, clearing 54 XFAILs)

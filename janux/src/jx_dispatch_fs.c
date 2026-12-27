@@ -183,43 +183,55 @@ static long __attribute__((noinline)) host_linkat_fd_or_copy(int olddfd, const c
 
 static long __attribute__((noinline)) handle_readlinkat(int dirfd, const char *path, char *buf, size_t bufsiz,
                                                         char *host, char *vpath, struct scratch_slot *sc) {
+    int kbufsiz = (int)bufsiz;
+    if (kbufsiz <= 0) return -EINVAL;
+    size_t ubufsiz = (size_t)kbufsiz;
+
     /* Linux allows readlinkat(O_PATH|O_NOFOLLOW fd, "", ...) since 2.6.39 (used by systemd-tmpfiles) */
     if (path && path[0] == '\0') {
-        return sc4(__NR_readlinkat, dirfd, (long)"", (long)buf, (long)bufsiz);
+        return sc4(__NR_readlinkat, dirfd, (long)"", (long)buf, (long)ubufsiz);
     }
     int rc = resolve_guest_path_slot(dirfd, path, 0, host, PATH_MAX_LEN, vpath, PATH_MAX_LEN, sc);
     if (rc < 0) return rc;
 
     if (g_guest_exe[0] && is_proc_self_exe(vpath)) {
+        if (!buf) return -EFAULT;
         size_t len = c_strlen(g_guest_exe);
-        size_t n = len < bufsiz ? len : bufsiz;
+        size_t n = len < ubufsiz ? len : ubufsiz;
         memcpy(buf, g_guest_exe, n);
         return (long)n;
     }
 
-    long r = sc4(__NR_readlinkat, AT_FDCWD, (long)host, (long)buf, (long)bufsiz);
-    if (r > 0 && (c_strncmp(vpath, "/proc/", 6) == 0 || c_strncmp(host, "/proc/", 6) == 0)) {
-        int pfd = -1;
-        int is_pfd = __builtin_expect(dyn_mnt_active(), 0) &&
-                     (dmnt_parse_proc_self_fd(vpath, &pfd) || dmnt_parse_proc_self_fd(host, &pfd));
-        /* Reuse host/vpath scratch buffers to stay well inside Go's 32 KiB gsignal stack */
-        size_t n = (size_t)r < PATH_MAX_LEN - 1 ? (size_t)r : PATH_MAX_LEN - 1;
-        memcpy(host, buf, n);
-        host[n] = '\0';
-        if (is_pfd && dmnt_dfd_lookup(pfd, host, vpath, PATH_MAX_LEN)) {
-            size_t sl = c_strlen(vpath);
-            size_t copy = sl < bufsiz ? sl : bufsiz;
-            memcpy(buf, vpath, copy);
-            return (long)copy;
-        }
-        if (strip_rootfs_prefix(host, vpath, PATH_MAX_LEN) == 1) {
-            size_t sl = c_strlen(vpath);
-            size_t copy = sl < bufsiz ? sl : bufsiz;
-            memcpy(buf, vpath, copy);
-            return (long)copy;
-        }
+    int is_proc = (c_strncmp(vpath, "/proc/", 6) == 0 || c_strncmp(host, "/proc/", 6) == 0);
+    if (!is_proc) {
+        return sc4(__NR_readlinkat, AT_FDCWD, (long)host, (long)buf, (long)ubufsiz);
     }
-    return r;
+
+    /* /proc/ magic links (e.g. /proc/self/fd/N, cwd, map_files) resolve to full host paths
+     * carrying g_rootfs / bind / dmnt prefixes. Always read the full host target into our
+     * scratch buffer (reusing vpath once is_pfd is parsed — zero extra stack for Go's 32 KiB
+     * gsignal stack and safe when sc == NULL) before dfd lookup or prefix stripping, then
+     * truncate the translated guest path to the caller's bufsiz. */
+    int pfd = -1;
+    int is_pfd = __builtin_expect(dyn_mnt_active(), 0) &&
+                 (dmnt_parse_proc_self_fd(vpath, &pfd) || dmnt_parse_proc_self_fd(host, &pfd));
+    long r = sc4(__NR_readlinkat, AT_FDCWD, (long)host, (long)vpath, PATH_MAX_LEN - 1);
+    if (r <= 0) return r;
+    if (!buf) return -EFAULT;
+    vpath[r] = '\0';
+
+    const char *src = vpath;
+    size_t sl = (size_t)r;
+    if (is_pfd && dmnt_dfd_lookup(pfd, vpath, host, PATH_MAX_LEN)) {
+        src = host;
+        sl = c_strlen(host);
+    } else if (strip_rootfs_prefix(vpath, host, PATH_MAX_LEN) == 1) {
+        src = host;
+        sl = c_strlen(host);
+    }
+    size_t copy = sl < ubufsiz ? sl : ubufsiz;
+    memcpy(buf, src, copy);
+    return (long)copy;
 }
 
 static long __attribute__((noinline)) handle_sock_unix(long nr, long fd, const struct sockaddr *addr,

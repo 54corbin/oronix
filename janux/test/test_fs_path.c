@@ -33,6 +33,18 @@ static void assert_reads_jailed_os_release(const char *path) {
     TEST_ASSERT(strstr(buf, "Synthetic Oronix Test RootFS") != NULL);
 }
 
+static void assert_readlink_prefix_at(int dfd, const char *link_path, const char *expect, size_t req_len) {
+    char buf[256];
+    TEST_ASSERT(req_len < sizeof(buf));
+    memset(buf, 0x5A, sizeof(buf));
+    ssize_t n = readlinkat(dfd, link_path, buf, req_len);
+    size_t elen = strlen(expect);
+    size_t want = elen < req_len ? elen : req_len;
+    TEST_ASSERT(n == (ssize_t)want);
+    TEST_ASSERT(memcmp(buf, expect, want) == 0);
+    TEST_ASSERT((unsigned char)buf[want] == 0x5A);
+}
+
 static void *fifo_writer_worker(void *arg) {
     const char *path = (const char *)arg;
     int fd = open(path, O_WRONLY);
@@ -502,6 +514,98 @@ int main(int argc, char **argv) {
     int ifd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     TEST_ASSERT(ifd >= 0 && inotify_add_watch(ifd, "/etc/os-release", IN_MODIFY) >= 0);
     close(ifd);
+
+    /* 5b. Small-buffer readlink/readlinkat on /proc/self/fd/N & /proc/self/cwd (Issue #16: srt-bwrap 99B buf):
+     *     host path length > bufsiz while guest path fits or truncates strictly at guest-path boundary. */
+    {
+        const char *d1 = "/tmp/rl_small_0123456789abcdef0123456789";
+        const char *d2 = "/tmp/rl_small_0123456789abcdef0123456789/nested_0123456789abcdef";
+        const char *fp = "/tmp/rl_small_0123456789abcdef0123456789/nested_0123456789abcdef/target_file.txt";
+        const char *fp_del = "/tmp/rl_small_0123456789abcdef0123456789/nested_0123456789abcdef/del.txt";
+        const char *expect_del = "/tmp/rl_small_0123456789abcdef0123456789/nested_0123456789abcdef/del.txt (deleted)";
+        size_t fp_len = strlen(fp);
+        size_t d2_len = strlen(d2);
+
+        (void)unlink(fp);
+        (void)unlink(fp_del);
+        (void)rmdir(d2);
+        (void)rmdir(d1);
+        TEST_ASSERT(mkdir(d1, 0755) == 0);
+        TEST_ASSERT(mkdir(d2, 0755) == 0);
+        int cfd = open(fp, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        TEST_ASSERT(cfd >= 0);
+        close(cfd);
+
+        int pfd_opath = open(fp, O_PATH);
+        int pfd_rd = open(fp, O_RDONLY);
+        TEST_ASSERT(pfd_opath >= 0 && pfd_rd >= 0);
+
+        char self_opath[64], self_rd[64], pid_opath[64], fd_name[32];
+        snprintf(self_opath, sizeof(self_opath), "/proc/self/fd/%d", pfd_opath);
+        snprintf(self_rd, sizeof(self_rd), "/proc/self/fd/%d", pfd_rd);
+        snprintf(pid_opath, sizeof(pid_opath), "/proc/%d/fd/%d", (int)getpid(), pfd_opath);
+        snprintf(fd_name, sizeof(fd_name), "%d", pfd_opath);
+
+        /* Sweep bufsiz across <g_rootfs_len (1,8,16), <guest_len (40,fp_len-1), ==guest_len, 99 (<host_len), 255 */
+        const size_t sizes[] = { 1, 8, 16, 40, fp_len - 1, fp_len, 99, 255 };
+        for (size_t si = 0; si < sizeof(sizes) / sizeof(sizes[0]); si++) {
+            assert_readlink_prefix_at(AT_FDCWD, self_opath, fp, sizes[si]);
+            assert_readlink_prefix_at(AT_FDCWD, self_rd, fp, sizes[si]);
+        }
+        assert_readlink_prefix_at(AT_FDCWD, pid_opath, fp, 8);
+        assert_readlink_prefix_at(AT_FDCWD, pid_opath, fp, 99);
+
+        /* Relative readlinkat against /proc/self/fd dirfd */
+        int pdir = open("/proc/self/fd", O_RDONLY | O_DIRECTORY);
+        TEST_ASSERT(pdir >= 0);
+        assert_readlink_prefix_at(pdir, fd_name, fp, 8);
+        assert_readlink_prefix_at(pdir, fd_name, fp, 99);
+        close(pdir);
+
+        /* /proc/self/cwd with small bufsiz (< host_len) */
+        TEST_ASSERT(chdir(d2) == 0);
+        assert_readlink_prefix_at(AT_FDCWD, "/proc/self/cwd", d2, 8);
+        assert_readlink_prefix_at(AT_FDCWD, "/proc/self/cwd", d2, d2_len - 1);
+        assert_readlink_prefix_at(AT_FDCWD, "/proc/self/cwd", d2, d2_len);
+        assert_readlink_prefix_at(AT_FDCWD, "/proc/self/cwd", d2, 80);
+        TEST_ASSERT(chdir("/") == 0);
+
+        /* Unlinked file preserves " (deleted)" suffix even with 99B bufsiz */
+        int ufd = open(fp_del, O_CREAT | O_RDWR | O_TRUNC, 0644);
+        TEST_ASSERT(ufd >= 0);
+        TEST_ASSERT(unlink(fp_del) == 0);
+        char self_del[64];
+        snprintf(self_del, sizeof(self_del), "/proc/self/fd/%d", ufd);
+        assert_readlink_prefix_at(AT_FDCWD, self_del, expect_del, 99);
+        assert_readlink_prefix_at(AT_FDCWD, self_del, expect_del, 12);
+        close(ufd);
+
+        /* Non-rootfs /proc/self/fd target (pipe) still truncates cleanly */
+        int pp[2];
+        TEST_ASSERT(pipe(pp) == 0);
+        char self_pipe[64];
+        snprintf(self_pipe, sizeof(self_pipe), "/proc/self/fd/%d", pp[0]);
+        assert_readlink_prefix_at(AT_FDCWD, self_pipe, "pipe:", 5);
+        close(pp[0]);
+        close(pp[1]);
+
+        /* /proc/self/exe small-buffer prefix + bufsiz<=0 EINVAL + NULL buf EFAULT */
+        assert_readlink_prefix_at(AT_FDCWD, "/proc/self/exe", "/usr/bin/test_fs_path", 5);
+        char dummy[8];
+        TEST_ASSERT_ERRNO(syscall(SYS_readlinkat, AT_FDCWD, self_opath, dummy, (size_t)0), EINVAL);
+        TEST_ASSERT_ERRNO(syscall(SYS_readlinkat, AT_FDCWD, self_opath, dummy, (size_t)-1), EINVAL);
+        TEST_ASSERT_ERRNO(syscall(SYS_readlinkat, AT_FDCWD, "/proc/self/exe", dummy, (size_t)0), EINVAL);
+        TEST_ASSERT_ERRNO(syscall(SYS_readlinkat, AT_FDCWD, "/tmp/abs_link", dummy, (size_t)0), EINVAL);
+        TEST_ASSERT_ERRNO(syscall(SYS_readlinkat, AT_FDCWD, self_opath, (char *)NULL, (size_t)16), EFAULT);
+        TEST_ASSERT_ERRNO(syscall(SYS_readlinkat, AT_FDCWD, "/proc/self/exe", (char *)NULL, (size_t)16), EFAULT);
+        TEST_ASSERT_ERRNO(syscall(SYS_readlinkat, AT_FDCWD, "/proc/self/fd/99999", (char *)NULL, (size_t)16), ENOENT);
+
+        close(pfd_rd);
+        close(pfd_opath);
+        TEST_ASSERT(unlink(fp) == 0);
+        TEST_ASSERT(rmdir(d2) == 0);
+        TEST_ASSERT(rmdir(d1) == 0);
+    }
 
     /* 6. Long AF_UNIX socket (>108B host path via /proc/self/fd/<dirfd>/<base>) + SO_PEERCRED/SCM_CREDENTIALS + chroot("/") */
     char longdir[128] = "/tmp/";
