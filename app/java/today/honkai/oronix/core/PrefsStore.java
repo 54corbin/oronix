@@ -118,6 +118,7 @@ public final class PrefsStore {
     public static final String KEY_KEYBINDINGS = "wayland_keybindings";
     static final String KEY_KEYBRIDGE_SCOPE = "keybridge_scope";
     static final String KEY_USB_BRIDGE_ENABLED = "usb_bridge_enabled";
+    static final String KEY_USB_PER_INSTANCE_MIGRATED = "usb_per_instance_migrated";
     static final String KEY_USB_STORAGE_MOUNT = "usb_storage_mount";
     static final String KEY_USB_SDL_HID_LIBUSB = "usb_sdl_hid_libusb";
     private static final Object KEYBINDINGS_LOCK = new Object();
@@ -748,6 +749,16 @@ public final class PrefsStore {
     public static void setUsbBridgeEnabled(Context ctx, boolean enabled) {
         if (ctx != null) {
             prefs(ctx).edit().putBoolean(KEY_USB_BRIDGE_ENABLED, enabled).apply();
+        }
+    }
+
+    public static boolean isUsbPerInstanceMigrated(Context ctx) {
+        return ctx != null && prefs(ctx).getBoolean(KEY_USB_PER_INSTANCE_MIGRATED, false);
+    }
+
+    public static void setUsbPerInstanceMigrated(Context ctx, boolean migrated) {
+        if (ctx != null) {
+            prefs(ctx).edit().putBoolean(KEY_USB_PER_INSTANCE_MIGRATED, migrated).apply();
         }
     }
 

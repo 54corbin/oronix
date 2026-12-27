@@ -387,6 +387,34 @@ static int has_usb_sdl_hid(char *binds[MAX_BINDS], int nbinds) {
     return lstat(path, &st) == 0 && S_ISREG(st.st_mode);
 }
 
+#define USB_TOOLS_GUEST_DIR "/run/oronix/usb-tools"
+
+static int has_usb_tools_bind(char *const *binds, int nbinds) {
+    if (!binds || nbinds <= 0) return 0;
+    const size_t target_len = sizeof(USB_TOOLS_GUEST_DIR) - 1;
+    for (int i = 0; i < nbinds; i++) {
+        const char *spec = binds[i];
+        if (!spec || spec[0] == '\0') continue;
+        const char *colon = strchr(spec, ':');
+        if (!colon || colon == spec) continue;
+        const char *guest = colon + 1;
+        const char *colon2 = strchr(guest, ':');
+        size_t glen;
+        if (colon2) {
+            const char *opt = colon2 + 1;
+            if (strcmp(opt, "ro") != 0 && strcmp(opt, "rw") != 0) continue;
+            glen = (size_t)(colon2 - guest);
+        } else {
+            glen = strlen(guest);
+        }
+        while (glen > 1 && guest[glen - 1] == '/') glen--;
+        if (glen == target_len && memcmp(guest, USB_TOOLS_GUEST_DIR, target_len) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void read_xwayland_display(char out[16], char *binds[MAX_BINDS], int nbinds) {
     out[0] = '\0';
     char path[4096];
@@ -590,10 +618,51 @@ static int child_env_set(struct child_env *e, const char *key, const char *val, 
     return 0;
 }
 
+static int path_contains_entry(const char *path, const char *entry) {
+    if (!path || !entry) return 0;
+    size_t elen = strlen(entry);
+    if (elen == 0) return 0;
+    const char *p = path;
+    while (*p) {
+        const char *seg = p;
+        while (*p && *p != ':') p++;
+        size_t slen = (size_t)(p - seg);
+        if (slen == elen && memcmp(seg, entry, elen) == 0) return 1;
+        if (*p == ':') p++;
+    }
+    return 0;
+}
+
+static int child_env_append_path(struct child_env *e, const char *dir) {
+    if (!e || !dir || dir[0] == '\0') return -1;
+    const char *cur = NULL;
+    for (size_t i = 0; i < e->len; i++) {
+        if (env_entry_matches(e->items[i], "PATH", 4)) {
+            cur = e->items[i] + 5;
+            break;
+        }
+    }
+    if (cur && path_contains_entry(cur, dir)) {
+        return 0;
+    }
+    const char *base = (cur && cur[0] != '\0') ? cur : "/usr/bin:/bin";
+    size_t blen = strlen(base);
+    size_t dlen = strlen(dir);
+    if (blen > SIZE_MAX - dlen - 2) return -1;
+    char *joined = malloc(blen + 1 + dlen + 1);
+    if (!joined) return -1;
+    memcpy(joined, base, blen);
+    joined[blen] = ':';
+    memcpy(joined + blen + 1, dir, dlen + 1);
+    int rc = child_env_set(e, "PATH", joined, 1);
+    free(joined);
+    return rc;
+}
+
 /* Build child envp in parent BEFORE fork() so post-fork child never touches heap locks (setenv/malloc UB). */
 static char **build_child_envp(const char *pulse_server, int has_bus,
                                const char *xdisplay, const char *vk_icd,
-                               int has_sdl_hid_libusb) {
+                               int has_sdl_hid_libusb, int has_usb_tools) {
     struct child_env e = { NULL, 0, 0 };
     if (child_env_ensure(&e, 32) != 0) return NULL;
     e.items[0] = NULL;
@@ -641,6 +710,9 @@ static char **build_child_envp(const char *pulse_server, int has_bus,
     } else {
         child_env_unset(&e, "VK_DRIVER_FILES");
         child_env_unset(&e, "VK_ICD_FILENAMES");
+    }
+    if (has_usb_tools) {
+        if (child_env_append_path(&e, USB_TOOLS_GUEST_DIR) != 0) goto oom;
     }
     return e.items;
 
@@ -996,7 +1068,8 @@ Java_today_honkai_oronix_PtyBridge_spawn(JNIEnv *env, jclass cls,
     char vk_icd[1024];
     resolve_spawn_vk_icd(vk_icd, rootfs, binds, nbinds);
     int has_sdl_hid = has_usb_sdl_hid(binds, nbinds);
-    char **child_envp = build_child_envp(pulse_srv, has_bus, xdisplay, vk_icd, has_sdl_hid);
+    int has_usb_tools = has_usb_tools_bind(binds, nbinds);
+    char **child_envp = build_child_envp(pulse_srv, has_bus, xdisplay, vk_icd, has_sdl_hid, has_usb_tools);
     char **child_argv = child_envp
         ? build_janux_argv(janux, rootfs, shell, cmd, binds, nbinds, fakeRoot == JNI_TRUE, user)
         : NULL;
@@ -1078,7 +1151,8 @@ Java_today_honkai_oronix_PtyBridge_spawnPipe(JNIEnv *env, jclass cls,
     char vk_icd[1024];
     resolve_spawn_vk_icd(vk_icd, rootfs, binds, nbinds);
     int has_sdl_hid = has_usb_sdl_hid(binds, nbinds);
-    char **child_envp = build_child_envp(pulse_srv, has_bus, xdisplay, vk_icd, has_sdl_hid);
+    int has_usb_tools = has_usb_tools_bind(binds, nbinds);
+    char **child_envp = build_child_envp(pulse_srv, has_bus, xdisplay, vk_icd, has_sdl_hid, has_usb_tools);
     char **child_argv = child_envp
         ? build_janux_argv(janux, rootfs, shell, cmd, binds, nbinds, fakeRoot == JNI_TRUE, user)
         : NULL;
@@ -1674,6 +1748,10 @@ int pty_test_has_usb_sdl_hid(char **binds, int nbinds) {
     return has_usb_sdl_hid(binds, nbinds);
 }
 
+int pty_test_has_usb_tools_bind(char *const *binds, int nbinds) {
+    return has_usb_tools_bind(binds, nbinds);
+}
+
 void pty_test_read_xwayland_display(char out[16], char **binds, int nbinds) {
     read_xwayland_display(out, binds, nbinds);
 }
@@ -1732,13 +1810,13 @@ void pty_test_env_free(struct child_env *e) {
 
 char **pty_test_build_child_envp(const char *pulse_server, int has_bus,
                                  const char *xdisplay, const char *vk_icd) {
-    return build_child_envp(pulse_server, has_bus, xdisplay, vk_icd, 0);
+    return build_child_envp(pulse_server, has_bus, xdisplay, vk_icd, 0, 0);
 }
 
 char **pty_test_build_child_envp_usb(const char *pulse_server, int has_bus,
                                      const char *xdisplay, const char *vk_icd,
-                                     int has_sdl_hid_libusb) {
-    return build_child_envp(pulse_server, has_bus, xdisplay, vk_icd, has_sdl_hid_libusb);
+                                     int has_sdl_hid_libusb, int has_usb_tools) {
+    return build_child_envp(pulse_server, has_bus, xdisplay, vk_icd, has_sdl_hid_libusb, has_usb_tools);
 }
 
 void pty_test_free_child_envp(char **envp) {

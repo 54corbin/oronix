@@ -31,6 +31,7 @@ public final class GuestConfigLogic {
     public static final String WL_DMABUF_NOSYNC_MARKER = "wl-dmabuf-nosync";
     public static final String WL_DMABUF_HEAP_MARKER = "wl-dmabuf-heap";
     public static final String USB_SDL_HID_MARKER = "usb-sdl-hid";
+    public static final String USB_TOOLS_GUEST_DIR = "/run/oronix/usb-tools";
     public static final String HOST_GPU_MODE_AUTO = "auto";
     public static final String HOST_GPU_MODE_SYSTEM = "system";
     public static final String HOST_GPU_MODE_CUSTOM = "custom";
@@ -952,6 +953,19 @@ public final class GuestConfigLogic {
      */
     public static String buildPortalProfile() {
         return GuestScriptAssets.load("tpl/oronix-portal.sh");
+    }
+
+    /**
+     * Generates {@code /etc/profile.d/oronix-usb-tools.sh}: appends {@code /run/oronix/usb-tools}
+     * to {@code PATH} only when the companion USB tools read-only bind mount is present.
+     */
+    public static String buildUsbToolsProfile() {
+        return "if [ -d " + USB_TOOLS_GUEST_DIR + " ]; then\n"
+            + "  case \":${PATH:-}:\" in\n"
+            + "    *:" + USB_TOOLS_GUEST_DIR + ":*) ;;\n"
+            + "    *) export PATH=\"${PATH:-/usr/bin:/bin}:" + USB_TOOLS_GUEST_DIR + "\" ;;\n"
+            + "  esac\n"
+            + "fi\n";
     }
 
     /** Appends Oronix Nix and /etc/xdg entries to XDG_CONFIG_DIRS without clobbering or duplicating existing paths. */

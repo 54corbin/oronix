@@ -26,6 +26,9 @@ public final class ProcInstanceMapper {
         for (int p : SessionManager.activeXwaylandPids()) {
             if (p > 0) pids.add(p);
         }
+        for (int p : SessionManager.activeVttyPids()) {
+            if (p > 0) pids.add(p);
+        }
         for (int sp : TerminalSessionManager.sharedTerminalPids()) {
             if (sp > 0) pids.add(sp);
         }
@@ -57,6 +60,8 @@ public final class ProcInstanceMapper {
         if (pid <= 0) return "";
         String xwlInst = SessionManager.xwaylandInstanceForPid(pid);
         if (!xwlInst.isEmpty()) return xwlInst;
+        String vttyInst = SessionManager.vttyInstanceForPid(pid);
+        if (!vttyInst.isEmpty()) return vttyInst;
         List<String[]> cands = buildPathCandidates();
         if (cands.isEmpty()) return "";
 

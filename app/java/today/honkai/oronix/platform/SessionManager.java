@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import today.honkai.oronix.GamepadServer;
@@ -38,6 +39,8 @@ import today.honkai.oronix.portal.PortalBridge;
 import today.honkai.oronix.usb.UsbServer;
 import today.honkai.oronix.usb.UsbStorageLogic;
 import today.honkai.oronix.usb.UsbStorageManager;
+import today.honkai.oronix.usb.UsbToolsExtractor;
+import today.honkai.oronix.usb.UsbToolsLogic;
 
 /**
  * Per-instance runtime session registry, shared Wayland/Pulse/Gamepad/USB/Portal/Xwayland
@@ -92,6 +95,8 @@ public final class SessionManager {
         final File rtDir;
         final File vinputDir;
         final File vusbDir;
+        final File usbToolsDir;
+        final File vttyDir;
         final File usbStorageDir;
         final boolean waylandAcquired;
         final boolean pulseAcquired;
@@ -102,15 +107,18 @@ public final class SessionManager {
         final boolean usbStorageRegistered;
         final PortalBridge.Session portal;
         final XwaylandSupervisor xwayland;
+        volatile VttySupervisor vtty;
         volatile boolean closed;
 
         InstanceSession(Instance inst, String[] binds, String runtimeId, File rtDir,
-                        File vinputDir, File vusbDir, File usbStorageDir,
+                        File vinputDir, File vusbDir, File usbToolsDir, File vttyDir,
+                        File usbStorageDir,
                         boolean waylandAcquired, boolean pulseAcquired,
                         boolean gamepadAcquired, boolean gamepadRegistered,
                         boolean usbAcquired, boolean usbRegistered,
                         boolean usbStorageRegistered,
-                        PortalBridge.Session portal, XwaylandSupervisor xwayland) {
+                        PortalBridge.Session portal, XwaylandSupervisor xwayland,
+                        VttySupervisor vtty) {
             this.id = inst.id;
             this.label = inst.name;
             this.rootfs = inst.rootfsPath;
@@ -122,6 +130,8 @@ public final class SessionManager {
             this.rtDir = rtDir;
             this.vinputDir = vinputDir;
             this.vusbDir = vusbDir;
+            this.usbToolsDir = usbToolsDir;
+            this.vttyDir = vttyDir;
             this.usbStorageDir = usbStorageDir;
             this.waylandAcquired = waylandAcquired;
             this.pulseAcquired = pulseAcquired;
@@ -132,6 +142,7 @@ public final class SessionManager {
             this.usbStorageRegistered = usbStorageRegistered;
             this.portal = portal;
             this.xwayland = xwayland;
+            this.vtty = vtty;
         }
 
         void ensureXwaylandReady(long timeoutMs) {
@@ -201,6 +212,7 @@ public final class SessionManager {
     private static final CopyOnWriteArrayList<Runnable> STATE_LISTENERS = new CopyOnWriteArrayList<>();
     private static final Map<String, List<Consumer<String>>> PENDING_TERMS = new LinkedHashMap<>();
     private static final Map<String, List<Consumer<Boolean>>> PENDING_STARTS = new LinkedHashMap<>();
+    private static final AtomicBoolean USB_DISCONNECT_HOOK_REGISTERED = new AtomicBoolean(false);
 
     private SessionManager() {}
 
@@ -278,6 +290,140 @@ public final class SessionManager {
             InstanceSession s = SESSIONS.get(instanceId);
             return s != null ? s.rtDir : null;
         }
+    }
+
+    public static boolean isInstanceUsbActive(String instanceId) {
+        if (instanceId == null || instanceId.isEmpty()) return false;
+        synchronized (SESSIONS) {
+            InstanceSession s = SESSIONS.get(instanceId);
+            return s != null && !s.closed && s.usbRegistered;
+        }
+    }
+
+    static String vttyInstanceForPid(int pid) {
+        if (pid <= 0) return "";
+        synchronized (SESSIONS) {
+            for (InstanceSession s : SESSIONS.values()) {
+                VttySupervisor v = s.vtty;
+                if (v != null && v.activePid() == pid) return s.id;
+            }
+        }
+        return "";
+    }
+
+    static int[] activeVttyPids() {
+        List<Integer> pids = new ArrayList<>();
+        synchronized (SESSIONS) {
+            for (InstanceSession s : SESSIONS.values()) {
+                VttySupervisor v = s.vtty;
+                int p = v != null ? v.activePid() : -1;
+                if (p > 0) pids.add(p);
+            }
+        }
+        int[] out = new int[pids.size()];
+        for (int i = 0; i < pids.size(); i++) out[i] = pids.get(i);
+        return out;
+    }
+
+    private static Set<String> activeUsbToolsDirNames() {
+        Set<String> names = new HashSet<>();
+        synchronized (SESSIONS) {
+            for (InstanceSession s : SESSIONS.values()) {
+                if (s != null && !s.closed && s.usbToolsDir != null) {
+                    names.add(s.usbToolsDir.getName());
+                }
+            }
+        }
+        return names;
+    }
+
+    private static void ensureUsbDisconnectHookRegistered() {
+        if (USB_DISCONNECT_HOOK_REGISTERED.compareAndSet(false, true)) {
+            UsbServer.addDisconnectListener(SessionManager::onUsbBridgeDisabled);
+        }
+    }
+
+    /**
+     * Immediately stops all active {@link VttySupervisor} daemons when USB Bridge is disabled
+     * (via notification kill-switch, Global Settings toggle, or {@link UsbServer#disconnectAllSessions()}).
+     */
+    public static void onUsbBridgeDisabled() {
+        List<VttySupervisor> toClose = new ArrayList<>();
+        synchronized (SESSIONS) {
+            for (InstanceSession s : SESSIONS.values()) {
+                if (s == null) continue;
+                VttySupervisor v = s.vtty;
+                if (v != null) {
+                    s.vtty = null;
+                    v.markClosing();
+                    toClose.add(v);
+                }
+            }
+        }
+        if (toClose.isEmpty()) return;
+        Runnable closeTask = () -> {
+            for (VttySupervisor v : toClose) {
+                try {
+                    v.close();
+                } catch (Throwable ignored) {}
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            Thread t = new Thread(closeTask, "Oronix-VttyDisable");
+            t.setDaemon(true);
+            t.start();
+        } else {
+            closeTask.run();
+        }
+    }
+
+    /**
+     * Re-spawns {@link VttySupervisor} for running instances that already hold a {@code /run/oronix/vtty}
+     * bind mount and still have per-instance USB enabled when the global master switch is turned back ON.
+     */
+    public static void onUsbBridgeReenabled(Context ctx) {
+        if (ctx == null) return;
+        Context app = ctx.getApplicationContext();
+        if (!PrefsStore.isUsbBridgeEnabled(app)) return;
+        List<InstanceSession> candidates = new ArrayList<>();
+        synchronized (SESSIONS) {
+            for (InstanceSession s : SESSIONS.values()) {
+                if (s != null && !s.closed && s.usbRegistered
+                        && s.vtty == null && s.vttyDir != null && s.usbToolsDir != null
+                        && hasBindGuest(s.binds, UsbToolsLogic.GUEST_TOOLS_DIR)
+                        && hasBindGuest(s.binds, UsbToolsLogic.GUEST_VTTY_DIR)) {
+                    candidates.add(s);
+                }
+            }
+        }
+        if (candidates.isEmpty()) return;
+        String janux = app.getApplicationInfo().nativeLibraryDir + "/libjanux.so";
+        Thread t = new Thread(() -> {
+            for (InstanceSession s : candidates) {
+                if (s.closed || !PrefsStore.isUsbBridgeEnabled(app)) break;
+                Instance inst = InstanceStore.find(app, s.id);
+                if (inst == null || !UsbToolsLogic.isUsbEffectivelyEnabled(true, inst.usbBridgeEnabled)) {
+                    continue;
+                }
+                VttySupervisor fresh = new VttySupervisor(
+                    app, s.id, new File(s.rootfs), s.shell, janux, s.vttyDir, s.binds);
+                boolean attach = false;
+                synchronized (SESSIONS) {
+                    if (SESSIONS.get(s.id) == s && !s.closed && s.vtty == null
+                            && PrefsStore.isUsbBridgeEnabled(app)) {
+                        s.vtty = fresh;
+                        attach = true;
+                    }
+                }
+                if (attach) {
+                    fresh.startAndAwait(1000L);
+                } else {
+                    fresh.close();
+                }
+            }
+        }, "Oronix-VttyReenable");
+        t.setDaemon(true);
+        t.start();
     }
 
     static String xwaylandInstanceForPid(int pid) {
@@ -402,8 +548,42 @@ public final class SessionManager {
         return new File(runtimeRoot(ctx), "vusb");
     }
 
+    private static File vttyRootDir(Context ctx) {
+        return new File(runtimeRoot(ctx), "vtty");
+    }
+
     private static File usbStorageRootDir(Context ctx) {
         return new File(runtimeRoot(ctx), "usb-storage");
+    }
+
+    private static boolean ensureSafeRunOronixSubdir(File rootfs, String leafName) {
+        if (rootfs == null || !rootfs.isDirectory() || leafName == null || leafName.isEmpty()) return false;
+        try {
+            String rootPrefix = rootfs.getCanonicalPath() + File.separator;
+            File runDir = new File(rootfs, "run");
+            File oronixDir = new File(runDir, "oronix");
+            File leafDir = new File(oronixDir, leafName);
+            return PosixFs.ensureSafeSubdir(runDir, rootPrefix, 0755)
+                && PosixFs.ensureSafeSubdir(oronixDir, rootPrefix, 0755)
+                && PosixFs.ensureSafeSubdir(leafDir, rootPrefix, 0755);
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed preparing /run/oronix/" + leafName + " mountpoint", t);
+            return false;
+        }
+    }
+
+    private static void removeEmptyRunOronixSubdir(File rootfs, String leafName) {
+        if (rootfs == null || leafName == null || leafName.isEmpty()) return;
+        try {
+            File runDir = new File(rootfs, "run");
+            if (PosixFs.isSymlink(runDir) || !runDir.isDirectory()) return;
+            File oronixDir = new File(runDir, "oronix");
+            if (PosixFs.isSymlink(oronixDir) || !oronixDir.isDirectory()) return;
+            File leafDir = new File(oronixDir, leafName);
+            if (!PosixFs.isSymlink(leafDir) && leafDir.isDirectory() && PosixFs.isDirEmpty(leafDir)) {
+                leafDir.delete();
+            }
+        } catch (Throwable ignored) {}
     }
 
     private static boolean isUnixSocketPresent(File f) {
@@ -477,12 +657,14 @@ public final class SessionManager {
                     if (s.rtDir != null) activeIds.add(s.rtDir.getName());
                     if (s.vinputDir != null) activeIds.add(s.vinputDir.getName());
                     if (s.vusbDir != null) activeIds.add(s.vusbDir.getName());
+                    if (s.vttyDir != null) activeIds.add(s.vttyDir.getName());
                     if (s.usbStorageDir != null) activeIds.add(s.usbStorageDir.getName());
                 }
             }
             pruneInactiveChildren(rtRootDir(app), activeIds);
             pruneInactiveChildren(vinputRootDir(app), activeIds);
             pruneInactiveChildren(vusbRootDir(app), activeIds);
+            pruneInactiveChildren(vttyRootDir(app), activeIds);
             pruneInactiveChildren(usbStorageRootDir(app), activeIds);
             if (activeIds.isEmpty() && !WaylandServer.isRunning() && !PulseServer.isRunning()) {
                 File wl = waylandDir(app);
@@ -598,8 +780,16 @@ public final class SessionManager {
     }
 
     private static boolean hasRuntimeBind(String[] binds) {
+        return hasBindGuest(binds, "/run/user/0");
+    }
+
+    private static boolean hasBindGuest(String[] binds, String guestPath) {
+        if (binds == null || guestPath == null || guestPath.isEmpty()) return false;
+        String exact = ":" + guestPath;
+        String ro = exact + ":ro";
+        String rw = exact + ":rw";
         for (String b : binds) {
-            if (b.endsWith(":/run/user/0")) return true;
+            if (b != null && (b.endsWith(exact) || b.endsWith(ro) || b.endsWith(rw))) return true;
         }
         return false;
     }
@@ -625,7 +815,8 @@ public final class SessionManager {
     }
 
     private static String[] buildSessionBinds(Context ctx, Instance inst, String[] userBinds, File wlDir,
-                                              File rtDir, File vinputDir, File vusbDir, File usbStorageDir,
+                                              File rtDir, File vinputDir, File vusbDir, File usbToolsDir,
+                                              File vttyDir, File usbStorageDir,
                                               boolean wlOk, boolean paOk, boolean gpOk, boolean usbOk,
                                               boolean usbStorageOk) {
         List<String> sysBinds = new ArrayList<>();
@@ -677,6 +868,18 @@ public final class SessionManager {
                 sysBinds.add(new File(vusbDir, "sys-dev-char").getPath() + ":/sys/dev/char");
                 sysBinds.add(new File(vusbDir, "udev-data").getPath() + ":/run/udev/data");
             }
+            if (usbToolsDir != null) {
+                String toolsBind = UsbToolsLogic.buildUsbToolsBindSpec(usbToolsDir.getPath());
+                if (toolsBind != null && ensureSafeRunOronixSubdir(inst.rootfsDir(), "usb-tools")) {
+                    sysBinds.add(toolsBind);
+                }
+            }
+            if (vttyDir != null) {
+                String vttyBind = UsbToolsLogic.buildVttyBindSpec(vttyDir.getPath());
+                if (vttyBind != null && ensureSafeRunOronixSubdir(inst.rootfsDir(), "vtty")) {
+                    sysBinds.add(vttyBind);
+                }
+            }
         }
         if (usbStorageOk && usbStorageDir != null && UsbStorageLogic.canAutoBindUsbStorage(userBinds)) {
             new File(inst.rootfsDir(), "mnt/usb").mkdirs();
@@ -697,9 +900,12 @@ public final class SessionManager {
         boolean usbAcquired = false, usbRegistered = false, usbStorageRegistered = false;
         PortalBridge.Session portal = null;
         XwaylandSupervisor xwl = null;
+        VttySupervisor vtty = null;
         File rtDir = null;
         File vinputDir = null;
         File vusbDir = null;
+        File usbToolsDir = null;
+        File vttyDir = null;
         File usbStorageDir = null;
         String runtimeId = shortRuntimeId(inst.id);
         acquireRuntimeId(runtimeId);
@@ -723,8 +929,9 @@ public final class SessionManager {
             gpAcquired = GamepadServer.acquire(ctx);
             gpRegistered = gpAcquired && GamepadServer.registerInstance(ctx, inst.id, vinputDir);
             String[] userBinds = inst.effectiveBinds(ctx);
-            boolean usbBridgeEnabled = PrefsStore.isUsbBridgeEnabled(ctx);
-            if (usbBridgeEnabled) {
+            boolean globalUsbEnabled = PrefsStore.isUsbBridgeEnabled(ctx);
+            boolean effectiveUsb = UsbToolsLogic.isUsbEffectivelyEnabled(globalUsbEnabled, inst.usbBridgeEnabled);
+            if (effectiveUsb) {
                 File vusbRoot = vusbRootDir(ctx);
                 ensurePrivateRuntimeDir(vusbRoot);
                 vusbDir = new File(vusbRoot, runtimeId);
@@ -744,10 +951,13 @@ public final class SessionManager {
                     usbAcquired = false;
                     PosixFs.deleteRecursive(vusbDir);
                     vusbDir = null;
+                } else {
+                    ensureUsbDisconnectHookRegistered();
+                    usbToolsDir = UsbToolsExtractor.extractOrReuse(ctx, activeUsbToolsDirNames());
                 }
             }
             if (UsbStorageLogic.shouldBindUsbStorage(
-                    usbBridgeEnabled,
+                    effectiveUsb,
                     PrefsStore.isUsbStorageMountEnabled(ctx),
                     UsbStorageManager.hasStoragePermission(ctx))
                     && UsbStorageLogic.canAutoBindUsbStorage(userBinds)) {
@@ -782,8 +992,21 @@ public final class SessionManager {
                         && UsbServer.isRunning());
                 syncVgbmWrapper(rtDir, wlOk);
             }
+            if (UsbToolsLogic.shouldStartVtty(effectiveUsb && usbRegistered, usbToolsDir != null, rtDir != null)) {
+                File vttyRoot = vttyRootDir(ctx);
+                ensurePrivateRuntimeDir(vttyRoot);
+                vttyDir = new File(vttyRoot, runtimeId);
+                PosixFs.deleteRecursive(vttyDir);
+                ensurePrivateRuntimeDir(vttyDir);
+            }
+            if (usbToolsDir == null) {
+                removeEmptyRunOronixSubdir(rootDir, "usb-tools");
+            }
+            if (vttyDir == null) {
+                removeEmptyRunOronixSubdir(rootDir, "vtty");
+            }
             String[] binds = buildSessionBinds(
-                ctx, inst, userBinds, wlDir, rtDir, vinputDir, vusbDir, usbStorageDir,
+                ctx, inst, userBinds, wlDir, rtDir, vinputDir, vusbDir, usbToolsDir, vttyDir, usbStorageDir,
                 wlOk, paOk, gpRegistered, usbRegistered, usbStorageRegistered);
             String janux = ctx.getApplicationInfo().nativeLibraryDir + "/libjanux.so";
             boolean hasRt = rtDir != null && hasRuntimeBind(binds);
@@ -792,11 +1015,19 @@ public final class SessionManager {
                 xwl = new XwaylandSupervisor(ctx, inst.id, rootDir, inst.shell, inst.fakeRoot,
                     inst.effectiveUsername(), janux, rtDir, binds);
             }
+            boolean vttyOk = false;
+            if (vttyDir != null && hasRt && usbRegistered && usbToolsDir != null
+                    && hasBindGuest(binds, UsbToolsLogic.GUEST_TOOLS_DIR)
+                    && hasBindGuest(binds, UsbToolsLogic.GUEST_VTTY_DIR)) {
+                vtty = new VttySupervisor(ctx, inst.id, rootDir, inst.shell, janux, vttyDir, binds);
+                vttyOk = vtty.startAndAwait(1000L);
+            }
             boolean xwlOk = xwl != null && xwl.startAndAwait(1500);
             boolean portalOk = portal != null && portal.awaitReady(1000);
             InstanceSession sess = new InstanceSession(inst, binds, runtimeId, rtDir,
-                vinputDir, vusbDir, usbStorageDir, wlOk, paOk, gpAcquired, gpRegistered,
-                usbAcquired, usbRegistered, usbStorageRegistered, portal, xwl);
+                vinputDir, vusbDir, usbToolsDir, vttyDir, usbStorageDir,
+                wlOk, paOk, gpAcquired, gpRegistered,
+                usbAcquired, usbRegistered, usbStorageRegistered, portal, xwl, vtty);
             synchronized (SESSIONS) {
                 if (!canCommit.getAsBoolean()) {
                     throw new InterruptedException("Service destroyed during instance start");
@@ -805,26 +1036,34 @@ public final class SessionManager {
             }
             String xwlDisp = xwl != null ? xwl.display() : null;
             Log.i(TAG, "Started instance " + inst.id + " wl=" + wlOk + " pa=" + paOk
-                + " gp=" + gpRegistered + " usb=" + usbRegistered + " usbStor=" + usbStorageRegistered
+                + " gp=" + gpRegistered + " usb=" + usbRegistered
+                + " usbTools=" + (usbToolsDir != null) + " vtty=" + vttyOk
+                + " usbStor=" + usbStorageRegistered
                 + " portal=" + portalOk + " xwl=" + xwlOk
                 + (xwlOk && xwlDisp != null ? "(" + xwlDisp + ")" : ""));
             AppLogStore.append(inst.id, AppLogStore.CAT_EVENT, "instance",
                 "Instance started · " + inst.name + " (" + (wlOk ? "Wayland ready" : "no Wayland")
                 + (paOk ? " · Audio ready" : "") + (gpRegistered ? " · Gamepad ready" : "")
                 + (usbRegistered ? " · USB ready" : "")
+                + (vttyOk ? " · vTTY ready" : "")
                 + (usbStorageRegistered ? " · USB-Storage ready" : "")
                 + (portalOk ? " · Portal ready" : "")
                 + (xwlOk && xwlDisp != null ? " · Xwayland " + xwlDisp : "") + ")");
             notifyStateChanged();
             return sess;
         } catch (Throwable t) {
+            if (vtty != null) vtty.close();
             if (xwl != null) xwl.close();
             if (portal != null) portal.close();
-            if ((xwl != null && xwl.hadSpawnAttempt()) || portal != null) {
+            if ((vtty != null && vtty.hadSpawnAttempt())
+                    || (xwl != null && xwl.hadSpawnAttempt()) || portal != null) {
                 PtyBridge.killInstanceProcesses(
                     inst.rootfsPath, rtDir != null ? rtDir.getAbsolutePath() : null);
             }
             if (rtDir != null) PosixFs.deleteRecursive(rtDir);
+            if (vttyDir != null) PosixFs.deleteRecursive(vttyDir);
+            removeEmptyRunOronixSubdir(inst.rootfsDir(), "usb-tools");
+            removeEmptyRunOronixSubdir(inst.rootfsDir(), "vtty");
             if (usbStorageRegistered) UsbStorageManager.unregisterInstance(inst.id);
             if (usbStorageDir != null) PosixFs.deleteRecursive(usbStorageDir);
             if (usbRegistered) UsbServer.unregisterInstance(inst.id);
@@ -926,6 +1165,9 @@ public final class SessionManager {
         sess.closed = true;
         TerminalSessionManager.closeInstanceTerminals(sess.id);
         AppProcessRunner.stopAllForInstance(sess.id);
+        VttySupervisor vtty = sess.vtty;
+        sess.vtty = null;
+        if (vtty != null) vtty.close();
         if (sess.xwayland != null) sess.xwayland.close();
         if (sess.portal != null) sess.portal.close();
         int orphans = PtyBridge.killInstanceProcesses(
@@ -944,6 +1186,12 @@ public final class SessionManager {
             PosixFs.deleteRecursive(new File(sess.rtDir, ".sysv"));
             PosixFs.deleteRecursive(new File(sess.rtDir, "dnd"));
             PosixFs.deleteRecursive(sess.rtDir);
+        }
+        if (sess.vttyDir != null) PosixFs.deleteRecursive(sess.vttyDir);
+        if (sess.rootfs != null) {
+            File rf = new File(sess.rootfs);
+            removeEmptyRunOronixSubdir(rf, "usb-tools");
+            removeEmptyRunOronixSubdir(rf, "vtty");
         }
         if (sess.usbStorageRegistered) UsbStorageManager.unregisterInstance(sess.id);
         if (sess.usbStorageDir != null) PosixFs.deleteRecursive(sess.usbStorageDir);

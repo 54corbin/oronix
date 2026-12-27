@@ -274,7 +274,7 @@ public final class SettingsSearchLogic {
         entries.add(new Entry(
             TARGET_USB, secComponents, I18n.t(S.main_set_usb),
             I18n.t(S.setsec_usb_sub),
-            "usb usbbridge libusb fastboot adb dfu dfu-util openocd stlink jtag esp32 esptool flasher serial otg termux-usb oronix-usb /dev/bus/usb /mnt/usb flash drive external ssd dolphin dualsense switch pro sdl hid hidapi libusb hid 烧录 刷机 串口 外设 透传 调试器 u盘 移动硬盘 usb存储 可移动存储 文件管理器 体感 陀螺仪"));
+            "usb usbbridge libusb fastboot adb dfu dfu-util openocd stlink jtag esp32 esptool espflash arduino-cli avrdude minicom mpremote pyserial flasher serial vtty ttyacm ttyusb /dev/ttyacm0 /dev/ttyusb0 ch340 ch341 ch343 cp210x ftdi pl2303 cdc-acm otg termux-usb oronix-usb oronix-usb-serial oronix-usb-flash oronix-usb-tools /dev/bus/usb /mnt/usb flash drive external ssd dolphin dualsense switch pro sdl hid hidapi libusb hid 烧录 刷机 串口 虚拟串口 串口透传 嵌入式 单片机 外设 透传 调试器 u盘 移动硬盘 usb存储 可移动存储 文件管理器 体感 陀螺仪 实例usb"));
         entries.add(new Entry(
             TARGET_HUD, secComponents, I18n.t(S.main_set_hud),
             I18n.t(S.main_set_hud_sub),
@@ -430,6 +430,10 @@ public final class SettingsSearchLogic {
             "guest gpu driver linux glibc mesa turnip panvk flake 客体驱动 客体 驱动"));
 
         String grpComp = I18n.t(S.main_set_components);
+        entries.add(new Entry(
+            TARGET_USB, I18n.t(S.main_set_usb), I18n.t(S.setsec_usb_sec_instances),
+            I18n.t(S.inst_set_usb_sub),
+            "instance usb passthrough per-instance vtty ttyacm ttyusb /dev/ttyacm0 /dev/ttyusb0 virtual serial pyserial esptool ch340 cp210x ftdi oronix-usb-serial oronix-usb-tools 实例usb 实例透传 虚拟串口"));
         entries.add(new Entry(
             TARGET_USB, I18n.t(S.main_set_usb), I18n.t(S.setsec_usb_storage_title),
             I18n.t(S.setsec_usb_storage_sec),
