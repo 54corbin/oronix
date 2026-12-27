@@ -231,6 +231,10 @@ final class TermServer {
                 serveAsset(out, "term/xterm.min.js", "application/javascript");
             } else if ("/addon-fit.min.js".equals(path)) {
                 serveAsset(out, "term/addon-fit.min.js", "application/javascript");
+            } else if ("/addon-image.min.js".equals(path)) {
+                serveAsset(out, "term/addon-image.min.js", "application/javascript");
+            } else if ("/addon-image.js.LICENSE.txt".equals(path)) {
+                serveAsset(out, "term/addon-image.js.LICENSE.txt", "text/plain; charset=utf-8");
             } else if ("/xterm.css".equals(path)) {
                 serveAsset(out, "term/xterm.css", "text/css");
             } else {
