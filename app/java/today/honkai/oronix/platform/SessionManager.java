@@ -30,9 +30,9 @@ import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.api.ApiBridgeLogic;
 import today.honkai.oronix.api.ApiServer;
-import today.honkai.oronix.api.ApiToolsExtractor;
 import today.honkai.oronix.api.ApiToolsLogic;
 import today.honkai.oronix.core.AppLogStore;
+import today.honkai.oronix.core.CompanionToolsExtractor;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
@@ -46,7 +46,6 @@ import today.honkai.oronix.portal.PortalBridge;
 import today.honkai.oronix.usb.UsbServer;
 import today.honkai.oronix.usb.UsbStorageLogic;
 import today.honkai.oronix.usb.UsbStorageManager;
-import today.honkai.oronix.usb.UsbToolsExtractor;
 import today.honkai.oronix.usb.UsbToolsLogic;
 
 /**
@@ -56,6 +55,10 @@ import today.honkai.oronix.usb.UsbToolsLogic;
 public final class SessionManager {
     private static final String TAG = "Oronix";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final CompanionToolsExtractor USB_TOOLS_EXTRACTOR =
+        new CompanionToolsExtractor(UsbToolsLogic.EXTRACTOR_SPEC);
+    private static final CompanionToolsExtractor API_TOOLS_EXTRACTOR =
+        new CompanionToolsExtractor(ApiToolsLogic.EXTRACTOR_SPEC);
 
     static final class InstancePathSpec {
         final String instanceId;
@@ -899,7 +902,8 @@ public final class SessionManager {
                     PosixFs.deleteRecursive(vusbDir);
                     vusbDir = null;
                 } else {
-                    usbToolsDir = UsbToolsExtractor.extractOrReuse(ctx, activeUsbToolsDirNames());
+                    usbToolsDir = USB_TOOLS_EXTRACTOR.extractOrReuse(
+                        ctx, "", UsbToolsLogic.APPLET_LINK_LIST, activeUsbToolsDirNames());
                 }
             }
             if (UsbStorageLogic.shouldBindUsbStorage(
@@ -935,8 +939,9 @@ public final class SessionManager {
                     PosixFs.deleteRecursive(vapiDir);
                     vapiDir = null;
                 } else {
-                    apiToolsDir = ApiToolsExtractor.extractOrReuse(
-                        ctx, PrefsStore.isApiTermuxCompatEnabled(ctx), activeApiToolsDirNames());
+                    boolean termuxCompat = PrefsStore.isApiTermuxCompatEnabled(ctx);
+                    apiToolsDir = API_TOOLS_EXTRACTOR.extractOrReuse(ctx, ApiToolsLogic.cacheSuffix(termuxCompat),
+                        ApiToolsLogic.plannedSymlinks(termuxCompat), activeApiToolsDirNames());
                 }
             }
             if (!hasRuntimeBind(userBinds)) {

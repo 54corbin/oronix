@@ -4,6 +4,7 @@ app/java/today/honkai/oronix/api/ApiBridgeLogic.java
 app/java/today/honkai/oronix/api/ApiServerLogic.java
 app/java/today/honkai/oronix/api/ApiToolsLogic.java
 app/java/today/honkai/oronix/core/AppLogStore.java
+app/java/today/honkai/oronix/core/CompanionToolsLogic.java
 app/java/today/honkai/oronix/core/ComponentHubLogic.java
 app/java/today/honkai/oronix/core/EcdsaP256Logic.java
 app/java/today/honkai/oronix/core/GithubMirrorPolicy.java
