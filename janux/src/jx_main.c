@@ -274,17 +274,24 @@ void c_main(unsigned long *init_sp) {
     if (env_map < 0 && env_map > -4096) die("mmap guest env failed", env_map);
     char **guest_env = (char **)env_map;
     int ge = 0;
-    char path_env[96];
+    char path_env[128];
+    static const char path_base[] =
+        "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+    size_t path_len = sizeof(path_base) - 1;
+    memcpy(path_env, path_base, path_len);
     int usb_tools_bi = find_bind_by_guest("/run/oronix/usb-tools");
     if (usb_tools_bi >= 0 && c_strcmp(g_binds[usb_tools_bi].guest, "/run/oronix/usb-tools") == 0) {
-        static const char path_usb_tools[] =
-            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/oronix/usb-tools";
-        memcpy(path_env, path_usb_tools, sizeof(path_usb_tools));
-    } else {
-        static const char path_default[] =
-            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-        memcpy(path_env, path_default, sizeof(path_default));
+        static const char suf_usb[] = ":/run/oronix/usb-tools";
+        memcpy(path_env + path_len, suf_usb, sizeof(suf_usb) - 1);
+        path_len += sizeof(suf_usb) - 1;
     }
+    int api_tools_bi = find_bind_by_guest("/run/oronix/api-tools");
+    if (api_tools_bi >= 0 && c_strcmp(g_binds[api_tools_bi].guest, "/run/oronix/api-tools") == 0) {
+        static const char suf_api[] = ":/run/oronix/api-tools";
+        memcpy(path_env + path_len, suf_api, sizeof(suf_api) - 1);
+        path_len += sizeof(suf_api) - 1;
+    }
+    path_env[path_len] = '\0';
     char home_env[64];
     char tmp_env[]  = "TMPDIR=/tmp";
     char term_env[] = "TERM=xterm-256color";

@@ -57,6 +57,8 @@ int pty_test_listen_unix_seqpacket(const char *socket_path);
 int pty_test_create_wake_pipe(int out_fds[2]);
 int pty_test_accept_unix_client(int listen_fd, int cancel_read_fd);
 int pty_test_recv_unix_packet(int client_fd, uint8_t *buf, size_t len, int timeout_ms);
+int pty_test_recv_unix_packet_with_fd(int client_fd, uint8_t *buf, size_t len,
+                                      int *out_fd, int timeout_ms);
 int pty_test_send_unix_packet_with_fd(int client_fd, const uint8_t *buf, size_t len,
                                       int fd_to_send, int timeout_ms);
 int pty_test_send_unix_packet_nowait(int client_fd, const uint8_t *buf, size_t len);
@@ -1254,6 +1256,142 @@ static void test_build_janux_argv(void) {
     pty_test_free_child_argv(argv);
 }
 
+/* ---- Test 11: recv_unix_packet_with_fd() FD receive, timeout, EOF, overflow & 65560B packet ---- */
+static void test_recv_unix_packet_with_fd(const char *tmp) {
+    int fds_start = count_open_fds();
+
+    char sock_path[PATH_MAX];
+    fmt_str(sock_path, sizeof(sock_path), tmp, "/vapi_ctl");
+    int lfd = pty_test_listen_unix_seqpacket(sock_path);
+    assert(lfd >= 0);
+
+    int wake[2] = { -1, -1 };
+    assert(pty_test_create_wake_pipe(wake) == 0);
+
+    int cfd = connect_seqpacket_path(sock_path);
+    int sfd = pty_test_accept_unix_client(lfd, wake[0]);
+    assert(sfd >= 0);
+
+    /* Invalid args always initialize *out_fd = -1 */
+    uint8_t rbuf[64];
+    int rx_fd = 999;
+    assert(pty_test_recv_unix_packet_with_fd(-1, rbuf, sizeof(rbuf), &rx_fd, 100) == -1 && rx_fd == -1);
+    rx_fd = 999;
+    assert(pty_test_recv_unix_packet_with_fd(sfd, NULL, 16, &rx_fd, 100) == -1 && rx_fd == -1);
+    rx_fd = 999;
+    assert(pty_test_recv_unix_packet_with_fd(sfd, rbuf, 0, &rx_fd, 100) == -1 && rx_fd == -1);
+
+    /* Packet without FD */
+    const uint8_t plain[] = "API1_NO_FD_REQ";
+    assert(pty_test_send_unix_packet_with_fd(cfd, plain, sizeof(plain) - 1, -1, 500) ==
+           (int)(sizeof(plain) - 1));
+    rx_fd = 777;
+    int n = pty_test_recv_unix_packet_with_fd(sfd, rbuf, sizeof(rbuf), &rx_fd, 500);
+    assert(n == (int)(sizeof(plain) - 1) && memcmp(rbuf, plain, (size_t)n) == 0);
+    assert(rx_fd == -1);
+
+    /* Packet with single FD + FD_CLOEXEC check */
+    int p1[2] = { -1, -1 };
+    assert(pipe2(p1, O_CLOEXEC) == 0);
+    assert(write(p1[1], "SHARE_PAYLOAD", 13) == 13);
+    const uint8_t with_fd_msg[] = "API1_WITH_FD";
+    assert(pty_test_send_unix_packet_with_fd(cfd, with_fd_msg, sizeof(with_fd_msg) - 1, p1[0], 500) ==
+           (int)(sizeof(with_fd_msg) - 1));
+    rx_fd = -1;
+    n = pty_test_recv_unix_packet_with_fd(sfd, rbuf, sizeof(rbuf), &rx_fd, 500);
+    assert(n == (int)(sizeof(with_fd_msg) - 1) && memcmp(rbuf, with_fd_msg, (size_t)n) == 0);
+    assert(rx_fd >= 0 && rx_fd != p1[0]);
+    int fl = fcntl(rx_fd, F_GETFD);
+    assert(fl >= 0 && (fl & FD_CLOEXEC) != 0);
+    char peek[16] = {0};
+    assert(read(rx_fd, peek, 13) == 13 && memcmp(peek, "SHARE_PAYLOAD", 13) == 0);
+    close(rx_fd);
+    close(p1[0]);
+    close(p1[1]);
+
+    /* Overflow extra FDs (>1 FD sent): keeps first FD, unconditionally closes extras (0 FD leak) */
+    int fd_before_ov = count_open_fds();
+    int pa[2] = { -1, -1 }, pb[2] = { -1, -1 }, pc[2] = { -1, -1 };
+    assert(pipe2(pa, O_CLOEXEC) == 0 && pipe2(pb, O_CLOEXEC) == 0 && pipe2(pc, O_CLOEXEC) == 0);
+    assert(write(pa[1], "FIRST", 5) == 5 && write(pb[1], "SECOND", 6) == 6 && write(pc[1], "THIRD", 5) == 5);
+    int send3[3] = { pa[0], pb[0], pc[0] };
+    send_unix_fds(cfd, "MULTI3", 6, send3, 3);
+    rx_fd = -1;
+    n = pty_test_recv_unix_packet_with_fd(sfd, rbuf, sizeof(rbuf), &rx_fd, 500);
+    assert(n == 6 && memcmp(rbuf, "MULTI3", 6) == 0);
+    assert(rx_fd >= 0 && (fcntl(rx_fd, F_GETFD) & FD_CLOEXEC) != 0);
+    memset(peek, 0, sizeof(peek));
+    assert(read(rx_fd, peek, 5) == 5 && memcmp(peek, "FIRST", 5) == 0);
+    close(rx_fd);
+    close(pa[0]); close(pa[1]);
+    close(pb[0]); close(pb[1]);
+    close(pc[0]); close(pc[1]);
+    assert(count_open_fds() == fd_before_ov);
+
+    /* Discard mode (out_fd == NULL): closes all received FDs (0 FD leak) */
+    assert(pipe2(pa, O_CLOEXEC) == 0 && pipe2(pb, O_CLOEXEC) == 0);
+    int send2[2] = { pa[0], pb[0] };
+    send_unix_fds(cfd, "DROPFD", 6, send2, 2);
+    n = pty_test_recv_unix_packet_with_fd(sfd, rbuf, sizeof(rbuf), NULL, 500);
+    assert(n == 6 && memcmp(rbuf, "DROPFD", 6) == 0);
+    close(pa[0]); close(pa[1]);
+    close(pb[0]); close(pb[1]);
+    assert(count_open_fds() == fd_before_ov);
+
+    /* Truncation (MSG_TRUNC) with attached FD: returns -1, closes FD, sets *out_fd = -1 (0 FD leak) */
+    assert(pipe2(pa, O_CLOEXEC) == 0);
+    const uint8_t trunc_msg[] = "0123456789ABCDEF0123456789ABCDEF";
+    assert(pty_test_send_unix_packet_with_fd(cfd, trunc_msg, sizeof(trunc_msg) - 1, pa[0], 500) ==
+           (int)(sizeof(trunc_msg) - 1));
+    rx_fd = 123;
+    assert(pty_test_recv_unix_packet_with_fd(sfd, rbuf, 16, &rx_fd, 500) == -1 && rx_fd == -1);
+    close(pa[0]); close(pa[1]);
+    assert(count_open_fds() == fd_before_ov);
+
+    /* Timeout returns -2 and initializes *out_fd = -1 */
+    rx_fd = 456;
+    int64_t t0 = monotonic_ms();
+    assert(pty_test_recv_unix_packet_with_fd(sfd, rbuf, sizeof(rbuf), &rx_fd, 120) == -2 && rx_fd == -1);
+    int64_t dt = monotonic_ms() - t0;
+    assert(dt >= 90 && dt < 2000);
+
+    /* Max VAPI packet transfer: 24 + 65536 = 65560 bytes + SCM_RIGHTS FD */
+    const size_t max_vapi_len = 24U + 65536U;
+    uint8_t *big_tx = (uint8_t *)malloc(max_vapi_len);
+    uint8_t *big_rx = (uint8_t *)malloc(max_vapi_len);
+    assert(big_tx != NULL && big_rx != NULL);
+    for (size_t i = 0; i < max_vapi_len; i++) {
+        big_tx[i] = (uint8_t)((i * 31U + 7U) & 0xFFU);
+    }
+    assert(pipe2(pa, O_CLOEXEC) == 0);
+    assert(write(pa[1], "BIG65K", 6) == 6);
+    assert(pty_test_send_unix_packet_with_fd(cfd, big_tx, max_vapi_len, pa[0], 2000) ==
+           (int)max_vapi_len);
+    rx_fd = -1;
+    n = pty_test_recv_unix_packet_with_fd(sfd, big_rx, max_vapi_len, &rx_fd, 2000);
+    assert(n == (int)max_vapi_len && memcmp(big_rx, big_tx, max_vapi_len) == 0);
+    assert(rx_fd >= 0 && (fcntl(rx_fd, F_GETFD) & FD_CLOEXEC) != 0);
+    memset(peek, 0, sizeof(peek));
+    assert(read(rx_fd, peek, 6) == 6 && memcmp(peek, "BIG65K", 6) == 0);
+    close(rx_fd);
+    close(pa[0]); close(pa[1]);
+    free(big_tx);
+    free(big_rx);
+    assert(count_open_fds() == fd_before_ov);
+
+    /* EOF returns 0 and initializes *out_fd = -1 */
+    close(cfd);
+    rx_fd = 321;
+    assert(pty_test_recv_unix_packet_with_fd(sfd, rbuf, sizeof(rbuf), &rx_fd, 500) == 0 && rx_fd == -1);
+
+    close(sfd);
+    close(lfd);
+    unlink(sock_path);
+    close(wake[0]);
+    close(wake[1]);
+    assert(count_open_fds() == fds_start);
+}
+
 int main(void) {
     char tmpl[] = "/tmp/oronix_ptybridge_test_XXXXXX";
     char *tmp = mkdtemp(tmpl);
@@ -1299,6 +1437,10 @@ int main(void) {
     test_build_janux_argv();
     g_tests_passed++;
     printf("  PASS: test_build_janux_argv\n");
+
+    test_recv_unix_packet_with_fd(tmp);
+    g_tests_passed++;
+    printf("  PASS: test_recv_unix_packet_with_fd\n");
 
     /* Best-effort cleanup of temp dirs */
     char cmd[PATH_MAX + 32];

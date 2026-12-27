@@ -83,6 +83,7 @@ public final class PrivacyController {
     private static volatile boolean hideNotificationsEnabled;
     private static volatile boolean protectExportsEnabled = true;
     private static volatile boolean lockedSnapshot;
+    private static volatile boolean hostForeground;
     private static long graceSeq;
 
     private static final BroadcastReceiver SCREEN_OFF_RECEIVER = new BroadcastReceiver() {
@@ -122,6 +123,7 @@ public final class PrivacyController {
                         SystemClock.elapsedRealtime(), appLockEnabled, relockTimeoutMs, deviceSecure);
                     nowLocked = STATE.locked;
                     lockedSnapshot = nowLocked;
+                    hostForeground = STATE.startedActivities > 0;
                 }
                 if (changed) {
                     onLockStateTransition(nowLocked);
@@ -192,6 +194,7 @@ public final class PrivacyController {
             boolean deviceSecure = isDeviceSecure(app);
             STATE.initColdStart(appLockEnabled, deviceSecure);
             lockedSnapshot = STATE.locked;
+            hostForeground = STATE.startedActivities > 0;
             prefsInitialized = true;
         }
         syncScreenOffReceiver(app);
@@ -249,6 +252,11 @@ public final class PrivacyController {
 
     public static boolean isLockOnScreenOffEnabled() {
         return lockOnScreenOffEnabled;
+    }
+
+    /** Returns true iff at least one tracked Oronix Activity is currently started (foreground). */
+    public static boolean isHostForeground() {
+        return hostForeground;
     }
 
     /** Returns true iff App Lock is currently locked (evaluates background timeout & device security). */
@@ -615,6 +623,7 @@ public final class PrivacyController {
                 deviceSecure, changingConfigurations);
             nowLocked = STATE.locked;
             lockedSnapshot = nowLocked;
+            hostForeground = STATE.startedActivities > 0;
         }
         if (changed) {
             onLockStateTransition(nowLocked);
