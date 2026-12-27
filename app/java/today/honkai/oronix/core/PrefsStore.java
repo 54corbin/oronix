@@ -261,10 +261,13 @@ public final class PrefsStore {
 
     /* ======================== MIRROR / NETWORK / PROXY ======================== */
 
-    public static String defaultMirrorId() {
-        return I18n.isChinese() ? MIRROR_TUNA : MirrorLogic.ID_OFFICIAL;
+    public static String defaultMirrorId(Context ctx) {
+        return MirrorCatalogStore.defaultMirrorId(ctx);
     }
-    public static String getMirror(Context ctx) { return prefs(ctx).getString(KEY_MIRROR, defaultMirrorId()); }
+    public static String getMirror(Context ctx) {
+        SharedPreferences sp = prefs(ctx);
+        return sp.contains(KEY_MIRROR) ? sp.getString(KEY_MIRROR, defaultMirrorId(ctx)) : defaultMirrorId(ctx);
+    }
     public static void setMirror(Context ctx, String v) { prefs(ctx).edit().putString(KEY_MIRROR, v).apply(); }
     public static String getProxy(Context ctx) { return prefs(ctx).getString(KEY_PROXY, "").trim(); }
     public static void setProxy(Context ctx, String v) { prefs(ctx).edit().putString(KEY_PROXY, v != null ? v.trim() : "").apply(); }
@@ -285,10 +288,15 @@ public final class PrefsStore {
 
     public static String getGithubMirrorMode(Context ctx) {
         SharedPreferences sp = prefs(ctx);
+        boolean hasMode = sp.contains(KEY_GITHUB_MIRROR_MODE);
+        boolean hasLegacy = sp.contains(KEY_GITHUB_MIRROR);
+        if (!hasMode && !hasLegacy) {
+            return MirrorCatalogStore.defaultGithubMirrorMode(ctx);
+        }
         return GithubMirrorPolicy.migrateGithubMirrorMode(
-            sp.contains(KEY_GITHUB_MIRROR_MODE),
+            hasMode,
             sp.getString(KEY_GITHUB_MIRROR_MODE, ""),
-            sp.contains(KEY_GITHUB_MIRROR),
+            hasLegacy,
             sp.getString(KEY_GITHUB_MIRROR, null));
     }
 
@@ -296,12 +304,19 @@ public final class PrefsStore {
         return MirrorLogic.normalizeUrl(prefs(ctx).getString(KEY_GITHUB_MIRROR, ""));
     }
 
+    private static boolean preferCnGithubByLocaleOrMirror(Context ctx) {
+        if (I18n.isChinese()) return true;
+        MirrorLogic.MirrorSpec active = activeMirror(ctx);
+        return active != null && "cn".equalsIgnoreCase(active.region);
+    }
+
     static String getGithubMirror(Context ctx) {
+        MirrorCatalogStore.activeCatalog(ctx);
         String mode = getGithubMirrorMode(ctx);
         if (GithubMirrorPolicy.GH_MIRROR_MODE_CUSTOM.equals(mode)) {
             return getGithubCustomMirror(ctx);
         }
-        if (GithubMirrorPolicy.GH_MIRROR_MODE_AUTO.equals(mode) && I18n.isChinese() && getProxy(ctx).isEmpty()) {
+        if (GithubMirrorPolicy.shouldPreferCnMirror(mode, preferCnGithubByLocaleOrMirror(ctx), getProxy(ctx))) {
             return GithubMirrorPolicy.firstHealthyPublicMirror(
                 GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN, System.currentTimeMillis());
         }
@@ -314,9 +329,10 @@ public final class PrefsStore {
 
     public static List<GithubMirrorPolicy.CandidateUrl> githubCandidateUrls(Context ctx, String targetUrl,
                                                                           String effectiveProxy, boolean bypassCooldown) {
+        MirrorCatalogStore.activeCatalog(ctx);
         return GithubMirrorPolicy.buildGithubCandidateUrls(
             targetUrl, getGithubMirrorMode(ctx), getGithubCustomMirror(ctx),
-            I18n.isChinese(), effectiveProxy,
+            preferCnGithubByLocaleOrMirror(ctx), effectiveProxy,
             bypassCooldown ? null : GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN,
             System.currentTimeMillis());
     }
@@ -344,7 +360,7 @@ public final class PrefsStore {
         String base;
         if (GithubMirrorPolicy.GH_MIRROR_MODE_CUSTOM.equals(mode)) base = I18n.t(S.main_net_mirrored);
         else if (GithubMirrorPolicy.GH_MIRROR_MODE_DIRECT.equals(mode)) base = I18n.t(S.main_net_direct);
-        else base = GithubMirrorPolicy.shouldPreferCnMirror(mode, I18n.isChinese(), effectiveProxy)
+        else base = GithubMirrorPolicy.shouldPreferCnMirror(mode, preferCnGithubByLocaleOrMirror(ctx), effectiveProxy)
             ? I18n.t(S.main_net_auto_mirror)
             : I18n.t(S.main_net_auto_direct);
         return hasGithubToken(ctx) ? I18n.t(S.main_net_with_token, base) : base;
@@ -378,6 +394,7 @@ public final class PrefsStore {
     }
 
     public static List<MirrorLogic.MirrorSpec> getCustomMirrors(Context ctx) {
+        MirrorCatalogStore.activeCatalog(ctx);
         List<MirrorLogic.MirrorSpec> out = new ArrayList<>();
         String raw = prefs(ctx).getString(KEY_CUSTOM_MIRRORS, "");
         if (raw == null || raw.isEmpty()) return out;
@@ -414,6 +431,7 @@ public final class PrefsStore {
     }
 
     public static List<MirrorLogic.ExtraCacheSpec> getExtraCaches(Context ctx) {
+        MirrorCatalogStore.activeCatalog(ctx);
         List<MirrorLogic.ExtraCacheSpec> stored = new ArrayList<>();
         String raw = prefs(ctx).getString(KEY_EXTRA_CACHES, "");
         if (raw != null && !raw.isEmpty()) {
@@ -467,10 +485,12 @@ public final class PrefsStore {
     }
 
     public static MirrorLogic.MirrorSpec activeMirror(Context ctx) {
+        MirrorCatalogStore.activeCatalog(ctx);
         return MirrorLogic.find(getCustomMirrors(ctx), getMirror(ctx));
     }
 
     public static MirrorLogic.MirrorSpec effectiveMirror(Context ctx, Instance inst) {
+        MirrorCatalogStore.activeCatalog(ctx);
         if (inst != null && inst.mirrorId != null && !inst.mirrorId.isEmpty()
                 && !MirrorLogic.MIRROR_MANUAL.equals(inst.mirrorId)) {
             return MirrorLogic.find(getCustomMirrors(ctx), inst.mirrorId);

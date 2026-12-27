@@ -64,21 +64,35 @@ public final class MirrorLogic {
     public static final class MirrorSpec {
         public final String id;
         public final String name;
+        public final String description;
+        public final String region;
         public final String baseUrl;
         public final String alpine;
         public final String nix;
+        public final String backupId;
+        public final boolean healthy;
         public final boolean builtin;
 
         public MirrorSpec(String id, String name, String baseUrl, boolean builtin) {
-            this(id, name, baseUrl, "", "", builtin);
+            this(id, name, "", "", baseUrl, "", "", "", true, builtin);
         }
 
         public MirrorSpec(String id, String name, String baseUrl, String alpine, String nix, boolean builtin) {
+            this(id, name, "", "", baseUrl, alpine, nix, "", true, builtin);
+        }
+
+        public MirrorSpec(String id, String name, String description, String region,
+                          String baseUrl, String alpine, String nix, String backupId,
+                          boolean healthy, boolean builtin) {
             this.id = id != null ? id.trim() : "";
             this.name = name != null ? name.trim() : this.id;
+            this.description = description != null ? description.trim() : "";
+            this.region = region != null ? region.trim().toLowerCase(Locale.ROOT) : "";
             this.baseUrl = normalizeUrl(baseUrl);
             this.alpine = normalizeUrl(alpine);
             this.nix = normalizeUrl(nix);
+            this.backupId = backupId != null ? backupId.trim() : "";
+            this.healthy = healthy;
             this.builtin = builtin;
         }
 
@@ -87,26 +101,20 @@ public final class MirrorLogic {
         }
     }
 
-    public static final List<MirrorSpec> BUILTIN = Collections.unmodifiableList(Arrays.asList(
-        new MirrorSpec(ID_NJU, "Nanjing University (NJU)", "https://mirrors.nju.edu.cn", true),
-        new MirrorSpec(ID_CERNET, "CERNET", "https://mirrors.cernet.edu.cn", true),
-        new MirrorSpec(ID_TUNA, "Tsinghua TUNA", "https://mirrors.tuna.tsinghua.edu.cn", true),
-        new MirrorSpec(ID_BFSU, "BFSU", "https://mirrors.bfsu.edu.cn", true),
-        new MirrorSpec(ID_USTC, "USTC", "https://mirrors.ustc.edu.cn", true),
-        new MirrorSpec(ID_OFFICIAL, "Official Upstream", "", true)
-    ));
+    /** Returns built-in primary mirrors from the active signed/seed catalog snapshot. */
+    public static List<MirrorSpec> builtinMirrors() {
+        MirrorCatalogLogic.MirrorCatalog cat = MirrorCatalogLogic.activeCatalog();
+        List<MirrorSpec> out = new ArrayList<>(cat.mirrors.size());
+        for (MirrorCatalogLogic.MirrorEntry e : cat.mirrors) {
+            out.add(new MirrorSpec(e.id, e.name, e.description, e.region,
+                e.baseUrl, e.alpine, e.nix, e.backupId, e.healthy, true));
+        }
+        return Collections.unmodifiableList(out);
+    }
 
     public static String displayName(MirrorSpec m) {
         if (m == null) return "";
-        if (m.builtin) {
-            if (ID_NJU.equals(m.id)) return I18n.t(S.mirror_name_nju);
-            if (ID_CERNET.equals(m.id)) return I18n.t(S.mirror_name_cernet);
-            if (ID_TUNA.equals(m.id)) return I18n.t(S.mirror_name_tuna);
-            if (ID_BFSU.equals(m.id)) return I18n.t(S.mirror_name_bfsu);
-            if (ID_USTC.equals(m.id)) return I18n.t(S.mirror_name_ustc);
-            if (ID_OFFICIAL.equals(m.id)) return I18n.t(S.mirror_name_official);
-        }
-        return m.name;
+        return !m.name.isEmpty() ? m.name : m.id;
     }
 
     public static String normalizeUrl(String raw) {
@@ -179,18 +187,54 @@ public final class MirrorLogic {
     public static boolean isPublicIpv4Bytes(int b0, int b1) {
         if (b0 < 0 || b0 > 255 || b1 < 0 || b1 > 255) return false;
         if (b0 == 0 || b0 == 127 || b0 == 10 || b0 >= 224) return false;
+        if (b0 == 100 && b1 >= 64 && b1 <= 127) return false; /* CGNAT 100.64.0.0/10 */
         if (b0 == 169 && b1 == 254) return false;
         if (b0 == 172 && b1 >= 16 && b1 <= 31) return false;
         if (b0 == 192 && b1 == 168) return false;
+        if (b0 == 198 && (b1 == 18 || b1 == 19)) return false; /* Benchmarking / Fake-IP 198.18.0.0/15 */
+        return true;
+    }
+
+    /** Returns {@code true} if a 16-byte IPv6 address is globally routable (rejecting ULA, link/site-local, NAT64, 6to4, Teredo, multicast, and non-public IPv4-mapped/compatible). */
+    static boolean isPublicIpv6Bytes(byte[] raw) {
+        if (raw == null || raw.length != 16) return false;
+        int b0 = raw[0] & 0xff;
+        int b1 = raw[1] & 0xff;
+        int b2 = raw[2] & 0xff;
+        int b3 = raw[3] & 0xff;
+        if ((b0 & 0xfe) == 0xfc) return false; /* IPv6 ULA fc00::/7 */
+        if (b0 == 0xfe && (b1 & 0xc0) == 0x80) return false; /* IPv6 link-local fe80::/10 */
+        if (b0 == 0xfe && (b1 & 0xc0) == 0xc0) return false; /* IPv6 deprecated site-local fec0::/10 */
+        if (b0 == 0xff) return false; /* IPv6 multicast ff00::/8 */
+        if (b0 == 0x20 && b1 == 0x02) return false; /* 6to4 2002::/16 */
+        if (b0 == 0x20 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00) return false; /* Teredo 2001::/32 */
+        if (b0 == 0x00 && b1 == 0x64 && b2 == 0xff && b3 == 0x9b) {
+            boolean midZero = true;
+            for (int i = 4; i < 12; i++) {
+                if (raw[i] != 0) { midZero = false; break; }
+            }
+            if (midZero) return false; /* NAT64 64:ff9b::/96 */
+        }
+        boolean first10Zero = true;
+        for (int i = 0; i < 10; i++) {
+            if (raw[i] != 0) { first10Zero = false; break; }
+        }
+        if (first10Zero && (raw[10] & 0xff) == 0xff && (raw[11] & 0xff) == 0xff) {
+            return isPublicIpv4Bytes(raw[12] & 0xff, raw[13] & 0xff);
+        }
+        if (first10Zero && raw[10] == 0 && raw[11] == 0) {
+            return isPublicIpv4Bytes(raw[12] & 0xff, raw[13] & 0xff);
+        }
         return true;
     }
 
     /**
      * Rejects null, any-local, loopback, link-local, site-local, multicast, non-public IPv4
-     * ({@code 0/8}, {@code 10/8}, {@code 127/8}, {@code 169.254/16}, {@code 172.16/12},
-     * {@code 192.168/16}, {@code >=224}), IPv6 ULA ({@code fc00::/7}), link-local
-     * ({@code fe80::/10}), multicast ({@code ff00::/8}), and private/non-public IPv4-mapped
-     * ({@code ::ffff:a.b.c.d}) or IPv4-compatible ({@code ::a.b.c.d}) addresses.
+     * ({@code 0/8}, {@code 10/8}, {@code 100.64/10}, {@code 127/8}, {@code 169.254/16},
+     * {@code 172.16/12}, {@code 192.168/16}, {@code 198.18/15}, {@code >=224}), IPv6 ULA
+     * ({@code fc00::/7}), link-local ({@code fe80::/10}), site-local ({@code fec0::/10}),
+     * NAT64 ({@code 64:ff9b::/96}), 6to4 ({@code 2002::/16}), Teredo ({@code 2001::/32}),
+     * multicast ({@code ff00::/8}), and private/non-public IPv4-mapped/compatible addresses.
      */
     public static boolean isPublicIpAddress(InetAddress addr) {
         if (addr == null) return false;
@@ -207,24 +251,55 @@ public final class MirrorLogic {
             return isPublicIpv4Bytes(raw[0] & 0xff, raw[1] & 0xff);
         }
         if (raw.length == 16) {
-            int b0 = raw[0] & 0xff;
-            int b1 = raw[1] & 0xff;
-            if ((b0 & 0xfe) == 0xfc) return false; /* IPv6 ULA fc00::/7 */
-            if (b0 == 0xfe && (b1 & 0xc0) == 0x80) return false; /* IPv6 link-local fe80::/10 */
-            if (b0 == 0xff) return false; /* IPv6 multicast ff00::/8 */
-            boolean first10Zero = true;
-            for (int i = 0; i < 10; i++) {
-                if (raw[i] != 0) { first10Zero = false; break; }
-            }
-            if (first10Zero && (raw[10] & 0xff) == 0xff && (raw[11] & 0xff) == 0xff) {
-                return isPublicIpv4Bytes(raw[12] & 0xff, raw[13] & 0xff);
-            }
-            if (first10Zero && raw[10] == 0 && raw[11] == 0) {
-                return isPublicIpv4Bytes(raw[12] & 0xff, raw[13] & 0xff);
-            }
-            return true;
+            return isPublicIpv6Bytes(raw);
         }
         return false;
+    }
+
+    /** Returns true if the final dot-separated label is non-empty and all ASCII digits (blocks malformed octal IPv4 like 127.0.0.08 and numeric TLDs). */
+    private static boolean hasAllNumericFinalLabel(String host) {
+        if (host == null || host.isEmpty()) return false;
+        int dot = host.lastIndexOf('.');
+        String last = dot >= 0 ? host.substring(dot + 1) : host;
+        if (last.isEmpty()) return true;
+        for (int i = 0; i < last.length(); i++) {
+            char c = last.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
+    }
+
+    /**
+     * Validates a remote catalog/mirror URL host without performing DNS resolution:
+     * rejects loopback, unspecified, zone-scoped IPv6, non-public IPv4/IPv6 literals,
+     * malformed numeric/octal IPv4 (all-numeric final label), and single-label intranet hostnames.
+     */
+    public static boolean isPublicRemoteHost(String rawHost) {
+        if (rawHost == null) return false;
+        String h = rawHost.trim();
+        if (h.isEmpty() || h.indexOf('%') >= 0) return false;
+        if (h.startsWith("[") && h.endsWith("]") && h.length() >= 2) {
+            h = h.substring(1, h.length() - 1);
+        }
+        h = h.toLowerCase(Locale.ROOT);
+        while (h.endsWith(".")) h = h.substring(0, h.length() - 1);
+        if (h.isEmpty() || "localhost".equals(h) || h.endsWith(".localhost")) return false;
+        if (h.indexOf(':') >= 0) {
+            byte[] ip6 = parseIpv6Bytes(h);
+            return ip6 != null && isPublicIpv6Bytes(ip6);
+        }
+        long ip4 = parseInetAtonIpv4(h);
+        if (ip4 >= 0L) {
+            return isPublicIpv4Bytes((int) ((ip4 >>> 24) & 0xffL), (int) ((ip4 >>> 16) & 0xffL));
+        }
+        if (hasAllNumericFinalLabel(h)) return false;
+        if (h.indexOf('.') < 0 || h.startsWith(".") || h.contains("..")) return false;
+        for (int i = 0; i < h.length(); i++) {
+            char c = h.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.';
+            if (!ok) return false;
+        }
+        return true;
     }
 
     public static boolean isLoopbackOrUnspecifiedHost(String rawHost) {
@@ -249,7 +324,7 @@ public final class MirrorLogic {
             int firstOctet = (int) ((ip4 >>> 24) & 0xffL);
             return firstOctet == 127 || firstOctet == 0;
         }
-        return false;
+        return hasAllNumericFinalLabel(h); /* fail closed on malformed numeric/octal IPv4 like 127.0.0.08 */
     }
 
     private static boolean isLoopbackOrUnspecifiedIpv6(byte[] b) {
@@ -385,8 +460,9 @@ public final class MirrorLogic {
     }
 
     static MirrorSpec find(List<MirrorSpec> custom, String id) {
+        List<MirrorSpec> builtins = builtinMirrors();
         if (id != null && !id.isEmpty()) {
-            for (MirrorSpec m : BUILTIN) {
+            for (MirrorSpec m : builtins) {
                 if (m.id.equals(id)) return m;
             }
             if (custom != null) {
@@ -395,15 +471,18 @@ public final class MirrorLogic {
                 }
             }
         }
-        for (MirrorSpec m : BUILTIN) {
+        for (MirrorSpec m : builtins) {
             if (ID_TUNA.equals(m.id)) return m;
         }
-        return BUILTIN.get(0);
+        for (MirrorSpec m : builtins) {
+            if (ID_OFFICIAL.equals(m.id)) return m;
+        }
+        return builtins.get(0);
     }
 
     public static boolean isBuiltinId(String id) {
-        if (id == null) return false;
-        for (MirrorSpec m : BUILTIN) if (m.id.equals(id)) return true;
+        if (id == null || id.isEmpty()) return false;
+        for (MirrorSpec m : builtinMirrors()) if (m.id.equals(id)) return true;
         return false;
     }
 
@@ -430,15 +509,10 @@ public final class MirrorLogic {
         return withPriority(primary, PRIO_MIRROR);
     }
 
-    /** Returns the paired backup domestic mirror id for built-in CN mirrors, or "" for official/custom mirrors. */
+    /** Returns the catalog-defined backup mirror id for built-in mirrors, or "" for official/custom mirrors. */
     static String backupDomesticMirrorId(MirrorSpec m) {
         if (m == null || !m.builtin) return "";
-        if (ID_TUNA.equals(m.id)) return ID_NJU;
-        if (ID_BFSU.equals(m.id)) return ID_NJU;
-        if (ID_USTC.equals(m.id)) return ID_TUNA;
-        if (ID_NJU.equals(m.id)) return ID_TUNA;
-        if (ID_CERNET.equals(m.id)) return ID_TUNA;
-        return "";
+        return m.backupId;
     }
 
     private static String stripUrlQuery(String url) {
@@ -452,7 +526,7 @@ public final class MirrorLogic {
         String backupId = backupDomesticMirrorId(m);
         if (backupId.isEmpty() || backupId.equals(m.id)) return "";
         MirrorSpec backup = null;
-        for (MirrorSpec b : BUILTIN) {
+        for (MirrorSpec b : builtinMirrors()) {
             if (backupId.equals(b.id)) { backup = b; break; }
         }
         if (backup == null) return "";
@@ -529,8 +603,25 @@ public final class MirrorLogic {
         "https://honkai.cachix.org",
         "honkai.cachix.org-1:pl519y6s+PfkAR9Iqwsy5o5e+wjE2AZZrG9qB0SMrm8=",
         0, true, true);
-    static final List<ExtraCacheSpec> BUILTIN_EXTRA_CACHES = Collections.unmodifiableList(
-        Collections.singletonList(BUILTIN_HONKAI_CACHE));
+
+    /** Returns built-in extra binary caches from the active signed/seed catalog snapshot. */
+    public static List<ExtraCacheSpec> builtinExtraCaches() {
+        MirrorCatalogLogic.MirrorCatalog cat = MirrorCatalogLogic.activeCatalog();
+        if (cat.extraCaches.isEmpty()) return Collections.singletonList(BUILTIN_HONKAI_CACHE);
+        List<ExtraCacheSpec> out = new ArrayList<>(cat.extraCaches.size());
+        for (MirrorCatalogLogic.ExtraCacheEntry e : cat.extraCaches) {
+            out.add(new ExtraCacheSpec(e.id, e.name, e.url, e.publicKey, e.priority, e.enabledByDefault, true));
+        }
+        return Collections.unmodifiableList(out);
+    }
+
+    public static ExtraCacheSpec findBuiltinExtraCacheById(String id) {
+        if (id == null || id.isEmpty()) return null;
+        for (ExtraCacheSpec b : builtinExtraCaches()) {
+            if (b.id.equals(id)) return b;
+        }
+        return null;
+    }
 
     public static final class ExtraCacheSpec {
         public final String id;
@@ -568,16 +659,15 @@ public final class MirrorLogic {
     }
 
     public static boolean isBuiltinExtraCacheId(String id) {
-        if (id == null || id.isEmpty()) return false;
-        for (ExtraCacheSpec b : BUILTIN_EXTRA_CACHES) if (b.id.equals(id)) return true;
-        return false;
+        return findBuiltinExtraCacheById(id) != null;
     }
 
     /** Merges built-in extra caches ahead of user-defined caches while preserving persisted toggle/priority overrides. */
     static List<ExtraCacheSpec> mergeExtraCaches(List<ExtraCacheSpec> stored) {
+        List<ExtraCacheSpec> builtins = builtinExtraCaches();
         List<ExtraCacheSpec> out = new ArrayList<>();
         List<ExtraCacheSpec> matched = new ArrayList<>();
-        for (ExtraCacheSpec b : BUILTIN_EXTRA_CACHES) {
+        for (ExtraCacheSpec b : builtins) {
             ExtraCacheSpec ov = findExtraCacheById(stored, b.id);
             if (ov == null) ov = findExtraCacheByUrl(stored, b.url, null);
             if (ov != null) {
@@ -793,6 +883,18 @@ public final class MirrorLogic {
         return out.toString();
     }
 
+    public static final long MAX_BOOTSTRAP_TAR_BYTES = 32L * 1024L * 1024L;
+    public static final String ALPINE_MINIROOTFS_SHA256_ARM64 =
+        "ead8a4b37867bd19e7417dd078748e2312c0aea364403d96758d63ea8ff261ea";
+    public static final String ALPINE_MINIROOTFS_SHA256_X86_64 =
+        "1a694899e406ce55d32334c47ac0b2efb6c06d7e878102d1840892ad44cd5239";
+
+    public static String bootstrapExpectedSha256(String abi) {
+        if ("arm64-v8a".equals(abi)) return ALPINE_MINIROOTFS_SHA256_ARM64;
+        if ("x86_64".equals(abi)) return ALPINE_MINIROOTFS_SHA256_X86_64;
+        return "";
+    }
+
     public static String bootstrapDownloadUrl(MirrorSpec m, String abi) {
         String arch;
         if ("arm64-v8a".equals(abi)) arch = "aarch64";
@@ -823,10 +925,12 @@ public final class MirrorLogic {
 
     public static String subtitle(MirrorSpec m) {
         if (m == null) return "";
-        if (ID_OFFICIAL.equals(m.id)) return I18n.t(S.mirror_sub_official);
-        if (!m.baseUrl.isEmpty()) return m.baseUrl;
-        if (!m.nix.isEmpty()) return m.nix;
-        return !m.alpine.isEmpty() ? m.alpine : I18n.t(S.mirror_sub_custom);
+        String url = !m.baseUrl.isEmpty() ? m.baseUrl : (!m.nix.isEmpty() ? m.nix : m.alpine);
+        if (!m.description.isEmpty()) {
+            return url.isEmpty() ? m.description : (m.description + "\n" + url);
+        }
+        if (ID_OFFICIAL.equals(m.id)) return "cache.nixos.org & Alpine official";
+        return !url.isEmpty() ? url : I18n.t(S.mirror_sub_custom);
     }
 
     static boolean isGzipHeader(byte[] head, int len) {

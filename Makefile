@@ -14,6 +14,7 @@ D8_JAR ?= $(if $(wildcard $(BUILD_TOOLS)/lib/d8.jar),$(BUILD_TOOLS)/lib/d8.jar,$
 ANDROID_JAR ?= $(shell ls -d $(ANDROID_SDK_ROOT)/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -n 1)
 ORONIX_PACKAGES_DIR ?= ../oronix-packages
 ORONIX_GPU_DIR ?= ../oronix-gpu
+ORONIX_MIRRORS_DIR ?= $(if $(wildcard ../Era-Nova/oronix-mirrors),../Era-Nova/oronix-mirrors,../oronix-mirrors)
 KEYSTORE_PROPERTIES ?=
 KEYSTORE ?=
 KEY_ALIAS ?=
@@ -387,10 +388,12 @@ test-java:
 			build/gen/today/honkai/oronix/S.java \
 			app/java/today/honkai/oronix/I18n.java \
 			app/java/today/honkai/oronix/core/ComponentHubLogic.java \
+			app/java/today/honkai/oronix/core/EcdsaP256Logic.java \
 			app/java/today/honkai/oronix/core/GithubMirrorPolicy.java \
 			app/java/today/honkai/oronix/core/GuestConfigLogic.java \
 			app/java/today/honkai/oronix/core/GuestScriptAssets.java \
 			app/java/today/honkai/oronix/core/JsonStream.java \
+			app/java/today/honkai/oronix/core/MirrorCatalogLogic.java \
 			app/java/today/honkai/oronix/core/MirrorLogic.java \
 			app/java/today/honkai/oronix/core/NixCommonLogic.java \
 			app/java/today/honkai/oronix/core/PrivacyModeLogic.java \
@@ -444,6 +447,7 @@ test-java:
 			app/test/today/honkai/oronix/core/GithubMirrorPolicyTest.java \
 			app/test/today/honkai/oronix/core/GuestConfigLogicTest.java \
 			app/test/today/honkai/oronix/core/GuestScriptAssetsTest.java \
+			app/test/today/honkai/oronix/core/MirrorCatalogLogicTest.java \
 			app/test/today/honkai/oronix/core/MirrorLogicTest.java \
 			app/test/today/honkai/oronix/core/NixCommonLogicTest.java \
 			app/test/today/honkai/oronix/core/PrivacyModeLogicTest.java \
@@ -495,6 +499,7 @@ test-java:
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.GithubMirrorPolicyTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.GuestConfigLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.GuestScriptAssetsTest && \
+		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.MirrorCatalogLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.MirrorLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.NixCommonLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.PrivacyModeLogicTest && \
@@ -572,6 +577,12 @@ sync-assets:
 		mkdir -p app/assets/gpu; \
 		cp "$$gpu_rules" app/assets/gpu/rules-seed.json; \
 		echo "Synced $$gpu_rules -> app/assets/gpu/rules-seed.json"; \
+	fi; \
+	mirrors_seed="$(ORONIX_MIRRORS_DIR)/catalog/v1/mirrors-seed.json"; \
+	if [ -f "$$mirrors_seed" ]; then \
+		mkdir -p app/assets/mirrors; \
+		cp "$$mirrors_seed" app/assets/mirrors/mirrors-seed.json; \
+		echo "Synced $$mirrors_seed -> app/assets/mirrors/mirrors-seed.json"; \
 	fi
 
 android-bins: $(JANUX_SRCS) app/jni/pty/ptybridge.c $(PABRIDGE_SRCS) $(PABRIDGE_HDRS) $(WLBRIDGE_SRCS) $(WLBRIDGE_HDRS) $(GPBRIDGE_SRCS) $(GPBRIDGE_HDRS) app/jni/gpu/hwstub.c app/jni/gpu/zinkkopper.c app/jni/gpu/vgbm.c

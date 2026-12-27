@@ -7,18 +7,18 @@
 
 | Area | Path & Key Files |
 | :--- | :--- |
-| Update Hub & Installer | `app/java/today/honkai/oronix/platform/UpdateHubStore.java`, `app/java/today/honkai/oronix/platform/CompanionApkInstaller.java`, `app/java/today/honkai/oronix/core/CompanionPackageVerifier.java`, `app/java/today/honkai/oronix/core/UpdateManifestLogic.java`, `app/java/today/honkai/oronix/core/ComponentHubLogic.java`, `app/java/today/honkai/oronix/ui/ComponentsActivity.java` |
+| Update Hub & Installer | `app/java/today/honkai/oronix/platform/UpdateHubStore.java`, `app/java/today/honkai/oronix/platform/CompanionApkInstaller.java`, `app/java/today/honkai/oronix/core/CompanionPackageVerifier.java`, `app/java/today/honkai/oronix/core/EcdsaP256Logic.java`, `app/java/today/honkai/oronix/core/MirrorCatalogLogic.java`, `app/java/today/honkai/oronix/core/MirrorCatalogStore.java`, `app/java/today/honkai/oronix/core/UpdateManifestLogic.java`, `app/java/today/honkai/oronix/core/ComponentHubLogic.java`, `app/java/today/honkai/oronix/ui/ComponentsActivity.java` |
 | Version Anchors (3 files) | `app/AndroidManifest.xml`, `app/java/today/honkai/oronix/core/MirrorLogic.java` (`DEFAULT_USER_AGENT`), `app/java/today/honkai/oronix/ui/OronixActivity.java` (`FALLBACK_VERSION`) |
-| Manifest, Backup & R8 | `app/AndroidManifest.xml`, `app/proguard-rules.pro`, `app/res/xml/backup_rules.xml`, `app/res/xml/data_extraction_rules.xml`, `app/assets/gpu/rules-seed.json`, `app/assets/compat/app-recipes.json`, `app/assets/presets-index.json` |
+| Manifest, Backup & R8 | `app/AndroidManifest.xml`, `app/proguard-rules.pro`, `app/res/xml/backup_rules.xml`, `app/res/xml/data_extraction_rules.xml`, `app/assets/gpu/rules-seed.json`, `app/assets/mirrors/mirrors-seed.json`, `app/assets/compat/app-recipes.json`, `app/assets/presets-index.json` |
 | Release Tools & CI | `tools/gen-release-manifest.py`, `tools/test_gen_release_manifest.py`, `tools/verify-dex-contracts.py`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.github/actions/setup-android/action.yml`, `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md`, `CHANGELOG.md` |
 | Privacy Mode | `app/java/today/honkai/oronix/core/PrivacyModeLogic.java`, `app/java/today/honkai/oronix/platform/PrivacyController.java`, `app/java/today/honkai/oronix/ui/PrivacyLockActivity.java`, `app/java/today/honkai/oronix/ui/SettingsPrivacySection.java` |
-| Pure-JVM Tests | `app/test/today/honkai/oronix/core/UpdateManifestLogicTest.java`, `app/test/today/honkai/oronix/core/ComponentHubLogicTest.java`, `app/test/today/honkai/oronix/core/PrivacyModeLogicTest.java` |
+| Pure-JVM Tests | `app/test/today/honkai/oronix/core/MirrorCatalogLogicTest.java`, `app/test/today/honkai/oronix/core/UpdateManifestLogicTest.java`, `app/test/today/honkai/oronix/core/ComponentHubLogicTest.java`, `app/test/today/honkai/oronix/core/PrivacyModeLogicTest.java` |
 
 ## 2. Runtime Flow & Contracts
 
 ### 3-Tier Update Policy (`ComponentHubLogic.UpdateTier` & `UpdateHubStore`)
-- **Tier 1 (`SILENT_DATA`)**: `compat/app-recipes.json`, signed `Era-Nova/oronix-gpu` `catalog/v2/index.json` + `.sig`, and `presets-index.json` refresh silently via `ETag` on passive checks.
-- GPU catalog v2 verification checks pinned ECDSA P-256 `k1`/`k2` keys, canonical Base64/ASN.1 DER, `catalogSeq` anti-rollback, identity-encoded `.sig` fetch, and offline `app/assets/gpu/rules-seed.json`.
+- **Tier 1 (`SILENT_DATA`)**: `Era-Nova/oronix-mirrors` `catalog/v1/index.json` + `.sig`, `compat/app-recipes.json`, signed `Era-Nova/oronix-gpu` `catalog/v2/index.json` + `.sig`, and `presets-index.json` refresh silently via `ETag` on passive checks.
+- Both signed catalogs share `EcdsaP256Logic` (canonical Base64/ASN.1 DER), monotonic `catalogSeq` anti-rollback, identity-encoded `.sig` fetch, and offline APK seeds (`app/assets/gpu/rules-seed.json`, `app/assets/mirrors/mirrors-seed.json`).
 - **Tier 2 (`NOTIFY_BINARY`)**: `oronix`, `keybridge`, `usbbridge`, `aquicast`, `gpu_driver`, and `managed_base` check metadata passively and NEVER auto-download binaries.
 - APK components read decentralized single-hop `raw.githubusercontent.com/Era-Nova/<repo>/release-meta/release-manifest.json` with `ETag` 304, `O_NOFOLLOW` `0600` private caches, strict `id`/`packageName`/32 KiB (`MAX_SINGLE_MANIFEST_BYTES`) validation, and installed-only passive companion checks.
 - `UpdateManifestLogic.selectPreferredPackageRelease()` falls back cleanly to legacy `updates-v1.json`; UI alerts (dismissible Home banner + Settings dot) appear ONLY for already-installed components with unskipped updates.

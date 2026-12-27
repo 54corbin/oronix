@@ -151,6 +151,7 @@ Keep top-level bullets short: `.github/workflows/release.yml` and Telegram webho
 | Repository | Role |
 | :--- | :--- |
 | `Era-Nova/oronix-gpu` | Oronix Driver Spec v1 packs (Turnip, PanVK universal & Kirin 990), ECDSA P-256 signed `catalog/v2/index.json` & `rules-seed.json`. |
+| `Era-Nova/oronix-mirrors` | ECDSA P-256 signed official mirrors, Quick Profiles, GitHub proxies, extra caches & source catalog (`catalog/v1/index.json` & `mirrors-seed.json`). |
 | `Era-Nova/oronix-packages` | Managed `bases.{desktop,cli}`, zero-compile glue packages, `app-recipes.json`, presets, Store seeds, legacy `updates-v1.json`. |
 | `Era-Nova/oronix-keyboard` | Zero-network, zero-permission `Oronix KeyBridge` companion APK (`today.honkai.oronix.keybridge`, Binder IPC v1, same cert). |
 | `Era-Nova/oronix-usbbridge` | Zero-network `Oronix UsbBridge` companion APK (`today.honkai.oronix.usbbridge`, Binder IPC v1, policy ceiling) + Linux CLIs. |

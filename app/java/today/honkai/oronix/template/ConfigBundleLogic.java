@@ -1307,8 +1307,10 @@ public final class ConfigBundleLogic {
                     /* skip invalid or duplicate */
                 } else if (MirrorLogic.isBuiltinExtraCacheId(id)) {
                     /* Built-in caches keep their pinned official URL & public key; only toggle/priority are portable. */
-                    MirrorLogic.ExtraCacheSpec b = MirrorLogic.BUILTIN_HONKAI_CACHE;
-                    out.add(new MirrorLogic.ExtraCacheSpec(b.id, b.name, b.url, b.publicKey, priority, enabled, true));
+                    MirrorLogic.ExtraCacheSpec b = MirrorLogic.findBuiltinExtraCacheById(id);
+                    if (b != null) {
+                        out.add(new MirrorLogic.ExtraCacheSpec(b.id, b.name, b.url, b.publicKey, priority, enabled, true));
+                    }
                 } else {
                     String cleanKey = MirrorLogic.isValidPublicKey(publicKey) ? publicKey.trim() : "";
                     MirrorLogic.ExtraCacheSpec c = new MirrorLogic.ExtraCacheSpec(id, name, url, cleanKey, priority, enabled, false);

@@ -6,7 +6,6 @@ import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -24,11 +23,6 @@ public final class GithubMirrorPolicy {
     public static final String GH_MIRROR_MODE_AUTO = "auto";
     public static final String GH_MIRROR_MODE_DIRECT = "direct";
     public static final String GH_MIRROR_MODE_CUSTOM = "custom";
-
-    static final List<String> PUBLIC_GITHUB_MIRRORS = Collections.unmodifiableList(Arrays.asList(
-        "https://hk.gh-proxy.org",
-        "https://gh-proxy.com"
-    ));
 
     static final long MIRROR_COOLDOWN_MS = 10L * 60L * 1000L;
     public static final int MIRROR_CONNECT_TIMEOUT_MS = 8000;
@@ -98,13 +92,18 @@ public final class GithubMirrorPolicy {
         return prefix + "/" + cleanUrl;
     }
 
+    /** Returns active healthy public GitHub mirror prefixes from the active catalog snapshot (with all-down fallback). */
+    public static List<String> activePublicGithubMirrors() {
+        return MirrorCatalogLogic.activeCatalog().activeHealthyGithubMirrorPrefixes();
+    }
+
     public static boolean isPublicGithubMirror(String prefix) {
         String norm = MirrorLogic.normalizeUrl(prefix);
-        return !norm.isEmpty() && PUBLIC_GITHUB_MIRRORS.contains(norm);
+        return !norm.isEmpty() && MirrorCatalogLogic.activeCatalog().allGithubMirrorPrefixes().contains(norm);
     }
 
     static String firstHealthyPublicMirror(MirrorCooldown cooldown, long nowMs) {
-        for (String m : PUBLIC_GITHUB_MIRRORS) {
+        for (String m : activePublicGithubMirrors()) {
             if (cooldown == null || !cooldown.isInCooldown(m, nowMs)) return m;
         }
         return "";
@@ -163,7 +162,7 @@ public final class GithubMirrorPolicy {
             return out;
         }
         if (shouldPreferCnMirror(mirrorMode, isChinese, effectiveProxy)) {
-            for (String m : PUBLIC_GITHUB_MIRRORS) {
+            for (String m : activePublicGithubMirrors()) {
                 if (cooldown == null || !cooldown.isInCooldown(m, nowMs)) {
                     out.add(new CandidateUrl(applyGithubMirror(clean, m), m));
                 }
@@ -228,6 +227,17 @@ public final class GithubMirrorPolicy {
         return "\u2022\u2022\u2022\u2022" + tail;
     }
 
+    /** Immutable 5-host first-party GitHub allowlist (shared with catalog validation & PAT guard). */
+    public static boolean isFirstPartyGithubHost(String rawHost) {
+        if (rawHost == null || rawHost.isEmpty()) return false;
+        String lower = rawHost.trim().toLowerCase(Locale.ROOT);
+        return "api.github.com".equals(lower)
+            || "github.com".equals(lower)
+            || "codeload.github.com".equals(lower)
+            || "raw.githubusercontent.com".equals(lower)
+            || "gist.githubusercontent.com".equals(lower);
+    }
+
     /**
      * Strict per-hop guard controlling when {@code Authorization: Bearer <token>} may be attached.
      * Allows ONLY direct HTTPS requests to first-party GitHub hosts on default port 443 with no
@@ -248,14 +258,7 @@ public final class GithubMirrorPolicy {
         if (u.getUserInfo() != null) return false;
         int port = u.getPort();
         if (port != -1 && port != 443) return false;
-        String host = u.getHost();
-        if (host == null || host.isEmpty()) return false;
-        String lower = host.toLowerCase(Locale.ROOT);
-        return "api.github.com".equals(lower)
-            || "github.com".equals(lower)
-            || "codeload.github.com".equals(lower)
-            || "raw.githubusercontent.com".equals(lower)
-            || "gist.githubusercontent.com".equals(lower);
+        return isFirstPartyGithubHost(u.getHost());
     }
 
     public static final class RateLimitStatus {

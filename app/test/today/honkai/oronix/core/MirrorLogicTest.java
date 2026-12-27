@@ -409,7 +409,7 @@ public final class MirrorLogicTest {
         check(MirrorLogic.nixSubstituters(cernet)
             .equals("https://mirrors.cernet.edu.cn/nix-channels/store?priority=10 https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=20 https://cache.nixos.org?priority=40"),
             "cernet -> tuna -> cache.nixos.org 3-tier chain");
-        for (MirrorLogic.MirrorSpec b : MirrorLogic.BUILTIN) {
+        for (MirrorLogic.MirrorSpec b : MirrorLogic.builtinMirrors()) {
             if (MirrorLogic.ID_OFFICIAL.equals(b.id)) continue;
             String[] parts = MirrorLogic.nixSubstituters(b).split(" ");
             check(parts.length == 3
@@ -994,11 +994,21 @@ public final class MirrorLogicTest {
             && !MirrorLogic.isPublicIpv4Bytes(1, -1) && !MirrorLogic.isPublicIpv4Bytes(1, 256),
             "isPublicIpv4Bytes rejects out-of-range octets");
         check(!MirrorLogic.isPublicIpv4Bytes(0, 0) && !MirrorLogic.isPublicIpv4Bytes(127, 0)
-            && !MirrorLogic.isPublicIpv4Bytes(10, 0) && !MirrorLogic.isPublicIpv4Bytes(169, 254)
+            && !MirrorLogic.isPublicIpv4Bytes(10, 0) && !MirrorLogic.isPublicIpv4Bytes(100, 64)
+            && !MirrorLogic.isPublicIpv4Bytes(100, 127) && !MirrorLogic.isPublicIpv4Bytes(169, 254)
             && !MirrorLogic.isPublicIpv4Bytes(172, 16) && !MirrorLogic.isPublicIpv4Bytes(172, 31)
-            && !MirrorLogic.isPublicIpv4Bytes(192, 168) && !MirrorLogic.isPublicIpv4Bytes(224, 0)
+            && !MirrorLogic.isPublicIpv4Bytes(192, 168) && !MirrorLogic.isPublicIpv4Bytes(198, 18)
+            && !MirrorLogic.isPublicIpv4Bytes(198, 19) && !MirrorLogic.isPublicIpv4Bytes(224, 0)
             && !MirrorLogic.isPublicIpv4Bytes(240, 0) && !MirrorLogic.isPublicIpv4Bytes(255, 255),
-            "isPublicIpv4Bytes blocks private/special/multicast/reserved ranges");
+            "isPublicIpv4Bytes blocks private/CGNAT/benchmark/special/multicast/reserved ranges");
+        check(MirrorLogic.isPublicIpv4Bytes(100, 63) && MirrorLogic.isPublicIpv4Bytes(100, 128)
+            && MirrorLogic.isPublicIpv4Bytes(198, 17) && MirrorLogic.isPublicIpv4Bytes(198, 20),
+            "isPublicIpv4Bytes allows neighbors of CGNAT and 198.18/15");
+        check(MirrorLogic.isLoopbackOrUnspecifiedHost("127.0.0.08")
+            && !MirrorLogic.isPublicRemoteHost("127.0.0.08")
+            && !MirrorLogic.isPublicRemoteHost("example.123")
+            && MirrorLogic.isPublicRemoteHost("mirrors.tuna.tsinghua.edu.cn"),
+            "all-numeric final label blocked to prevent malformed octal IPv4");
         check(MirrorLogic.isPublicIpv4Bytes(1, 1) && MirrorLogic.isPublicIpv4Bytes(8, 8)
             && MirrorLogic.isPublicIpv4Bytes(140, 82) && MirrorLogic.isPublicIpv4Bytes(169, 253)
             && MirrorLogic.isPublicIpv4Bytes(169, 255) && MirrorLogic.isPublicIpv4Bytes(172, 15)
@@ -1022,14 +1032,18 @@ public final class MirrorLogicTest {
                 { (byte) 224, 0, 0, 1 },
                 { (byte) 240, 0, 0, 1 },
                 { (byte) 255, (byte) 255, (byte) 255, (byte) 255 },
-                /* IPv6 ::, ::1, fe80::1, febf::1, fc00::1, fd12::1, ff02::1 */
+                /* IPv6 ::, ::1, fe80::1, febf::1, fec0::1, fc00::1, fd12::1, ff02::1, NAT64, 6to4, Teredo */
                 { 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0 },
                 { 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 },
                 { (byte) 0xfe, (byte) 0x80, 0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 },
                 { (byte) 0xfe, (byte) 0xbf, 0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 },
+                { (byte) 0xfe, (byte) 0xc0, 0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 },
                 { (byte) 0xfc, 0, 0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 },
                 { (byte) 0xfd, 0x12, 0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 },
                 { (byte) 0xff, 0x02, 0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 },
+                { 0, 0x64, (byte) 0xff, (byte) 0x9b, 0,0,0,0, 0,0,0,0, 1,2,3,4 },
+                { 0x20, 0x02, (byte) 0xc0, (byte) 0xa8, 0,1,0,0, 0,0,0,0, 0,0,0,1 },
+                { 0x20, 0x01, 0,0, 0x41,0x36, (byte) 0xe3,0x78, 0,0,0,0, 0,0,0,1 },
                 /* IPv4-mapped ::ffff:a.b.c.d private/non-public */
                 { 0,0,0,0, 0,0,0,0, 0,0,(byte) 0xff,(byte) 0xff, 0,0,0,0 },
                 { 0,0,0,0, 0,0,0,0, 0,0,(byte) 0xff,(byte) 0xff, 127,0,0,1 },

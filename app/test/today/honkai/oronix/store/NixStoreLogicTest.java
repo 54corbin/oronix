@@ -433,7 +433,8 @@ public final class NixStoreLogicTest {
             && NixStoreLogic.ORONIX_PACKAGES_SOURCE_ID.equals(builtins.get(1).id)
             && NixStoreLogic.ORONIX_PACKAGES_SOURCE_NAME.equals(builtins.get(1).name)
             && NixStoreLogic.ORONIX_PACKAGES_FLAKE_URL.equals(builtins.get(1).flakeUrl)
-            && NixStoreLogic.ORONIX_PACKAGES_INDEX_URL.equals(builtins.get(1).indexUrl)
+            && (NixStoreLogic.ORONIX_PACKAGES_INDEX_URL.equals(builtins.get(1).indexUrl)
+                || "https://raw.githubusercontent.com/Era-Nova/oronix-packages/main/store/index.json".equals(builtins.get(1).indexUrl))
             && MirrorLogic.EXTRA_CACHE_ID_HONKAI.equals(builtins.get(1).cacheId)
             && builtins.get(1).isFlake() && builtins.get(1).builtin
             && NixStoreLogic.QRZ_NUR_SOURCE_ID.equals(builtins.get(2).id)

@@ -9,11 +9,23 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 
 ### 中文
 
+#### 新增功能
+- 接入官方签名镜像与源目录（`Era-Nova/oronix-mirrors`）及一键快速预设
+  - 内置离线目录种子（`app/assets/mirrors/mirrors-seed.json`，同步支持 `make sync-assets`）并接入第一级静默 ETag 刷新，与 GPU 驱动目录复用统一的规范 ASN.1 DER / Base64 ECDSA P-256 验签与 `catalogSeq` 单调递增防回滚
+  - 动态驱动内置主镜像与备用回退链、健康 GitHub 加速节点池（全节点标记异常时自动回退全部官方节点交由冷却机制探测）、内置额外二进制缓存及内置 Flake 源，支持按语言环境的首次安装默认配置，并在 **主镜像与二进制缓存** 新增顶部目录与一键预设卡片（支持在中文/英文界面下自由套用国内或直连预设）
+  - 加固镜像 URL / SSRF 校验（拦截 CGNAT、基准测试/Fake-IP、NAT64/6to4/Teredo、非规范八进制与纯数字顶级域，镜像候选无代理时启用公网 DNS 校验），并为 Stage-0 Alpine 3.21.3 引导包在缓存复用与新下载路径强制校验 SHA-256 与 32 MiB 上限
+
 #### Bug 修复
 - 改善 IPv6 出口异常网络下 Stage-0 `apk` 引导超时卡死的问题
   - 为 `InstanceProvisioner` 的 Stage-0 引导与 `brotli` 补装 `apk` 命令增加 `--timeout 20`，在未配置代理且非 `SIGKILL` 失败时使用 `FETCH_BIND_ADDRESS=0.0.0.0` 仅对当前 `apk` 进程回退 IPv4 重试一次（不覆写 `/etc/hosts`、不阻塞 `syncRuntimeConfig`），并在对应 `apk` 报错中补充排查提示
 
 ### English
+
+#### Added
+- Integrate official signed `Era-Nova/oronix-mirrors` catalog and 1-tap Quick Profiles
+  - Bundles the offline seed (`app/assets/mirrors/mirrors-seed.json`, synced via `make sync-assets`) and hooks Tier-1 silent ETag refresh using the shared canonical ASN.1 DER / Base64 ECDSA P-256 verifier and monotonic `catalogSeq` anti-rollback
+  - Dynamically drives built-in mirrors and backup chains, healthy GitHub proxy pools (falling back to all official nodes if all are marked unhealthy), built-in extra caches, built-in Flake sources, locale-aware fresh-install defaults, and a compact top Catalog & Quick Profiles card in **Primary Mirror & Binary Caches**
+  - Hardens mirror/SSRF checks (blocking CGNAT, benchmarking/Fake-IP, NAT64/6to4/Teredo, malformed octal/numeric-TLD hosts, and enforcing public DNS on unproxied mirrored fetches) and verifies Stage-0 Alpine 3.21.3 minirootfs SHA-256 with a 32 MiB cap on both cached reuse and fresh downloads
 
 #### Fixed
 - Improve Stage-0 `apk` bootstrap resilience on networks with blackholed IPv6 egress

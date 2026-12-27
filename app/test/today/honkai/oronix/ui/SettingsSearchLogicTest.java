@@ -202,6 +202,8 @@ public final class SettingsSearchLogicTest {
             { "mirror", SettingsSearchLogic.TARGET_MIRRORS },
             { "镜像", SettingsSearchLogic.TARGET_MIRRORS },
             { "镜像源", SettingsSearchLogic.TARGET_MIRRORS },
+            { "quick profile", SettingsSearchLogic.TARGET_MIRRORS },
+            { "一键预设", SettingsSearchLogic.TARGET_MIRRORS },
             { "cachix", SettingsSearchLogic.TARGET_MIRRORS },
             { "sources", SettingsSearchLogic.TARGET_SOURCES },
             { "软件源", SettingsSearchLogic.TARGET_SOURCES },

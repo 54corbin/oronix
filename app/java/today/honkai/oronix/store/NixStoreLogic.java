@@ -24,6 +24,7 @@ import java.util.function.IntConsumer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
 import today.honkai.oronix.core.GuestScriptAssets;
+import today.honkai.oronix.core.MirrorCatalogLogic;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.NixCommonLogic;
 
@@ -135,10 +136,22 @@ public final class NixStoreLogic {
     }
 
     public static List<SourceSpec> builtinSources() {
-        return Collections.unmodifiableList(Arrays.asList(
-            SourceSpec.nixosUnstable(),
-            SourceSpec.oronixPackages(),
-            SourceSpec.qrzNur()));
+        List<SourceSpec> out = new ArrayList<>();
+        out.add(SourceSpec.nixosUnstable());
+        MirrorCatalogLogic.MirrorCatalog cat = MirrorCatalogLogic.activeCatalog();
+        if (cat != null && !cat.packageSources.isEmpty()) {
+            Set<String> seen = new HashSet<>();
+            seen.add(DEFAULT_SOURCE_ID);
+            for (MirrorCatalogLogic.PackageSourceEntry ps : cat.packageSources) {
+                if (ps == null || !isValidSourceId(ps.id) || !seen.add(ps.id)) continue;
+                out.add(new SourceSpec(ps.id, ps.name, SOURCE_TYPE_FLAKE,
+                    ps.flakeUrl, ps.indexUrl, ps.attrStripPrefix, ps.cacheId, true));
+            }
+            if (out.size() > 1) return Collections.unmodifiableList(out);
+        }
+        out.add(SourceSpec.oronixPackages());
+        out.add(SourceSpec.qrzNur());
+        return Collections.unmodifiableList(out);
     }
 
     static boolean isBuiltinOronixPackagesSource(SourceSpec spec) {

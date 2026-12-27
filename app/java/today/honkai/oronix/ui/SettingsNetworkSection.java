@@ -6,12 +6,14 @@ import android.content.Intent;
 import android.text.InputType;
 import android.widget.Toast;
 import java.net.Proxy;
+import java.util.List;
 import java.util.Locale;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
 import today.honkai.oronix.core.GithubMirrorPolicy;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.HttpClient;
+import today.honkai.oronix.core.MirrorCatalogStore;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.distro.InstanceProvisioner;
@@ -160,9 +162,10 @@ final class SettingsNetworkSection implements SettingsSectionActivity.SectionCon
         boolean isGhAuto = GithubMirrorPolicy.GH_MIRROR_MODE_AUTO.equals(mirrorModeDraft);
         boolean isGhDirect = GithubMirrorPolicy.GH_MIRROR_MODE_DIRECT.equals(mirrorModeDraft);
         boolean isGhCustom = GithubMirrorPolicy.GH_MIRROR_MODE_CUSTOM.equals(mirrorModeDraft);
+        String ghAutoSub = buildGithubAutoSubtitle(act);
 
         form.section(I18n.t(S.setsec_net_sec_gh), card -> card
-            .option(I18n.t(S.setsec_net_gh_auto_title), I18n.t(S.setsec_net_gh_auto_sub), isGhAuto, () -> {
+            .option(I18n.t(S.setsec_net_gh_auto_title), ghAutoSub, isGhAuto, () -> {
                 if (!isGhAuto || !GithubMirrorPolicy.GH_MIRROR_MODE_AUTO.equals(PrefsStore.getGithubMirrorMode(act))) {
                     mirrorModeDraft = GithubMirrorPolicy.GH_MIRROR_MODE_AUTO;
                     PrefsStore.setGithubMirrorConfig(act, GithubMirrorPolicy.GH_MIRROR_MODE_AUTO, "");
@@ -289,6 +292,20 @@ final class SettingsNetworkSection implements SettingsSectionActivity.SectionCon
                 () -> act.startActivity(new Intent(act, MirrorsActivity.class))));
 
         form.footer(I18n.t(S.setsec_net_footer));
+    }
+
+    private static String buildGithubAutoSubtitle(Context ctx) {
+        List<String> nodes = MirrorCatalogStore.activeHealthyGithubMirrors(ctx);
+        StringBuilder hosts = new StringBuilder();
+        for (String prefix : nodes) {
+            String h = MirrorLogic.extractUrlHost(prefix);
+            if (!h.isEmpty()) {
+                if (hosts.length() > 0) hosts.append(", ");
+                hosts.append(h);
+            }
+        }
+        String base = I18n.t(S.setsec_net_gh_auto_sub);
+        return hosts.length() > 0 ? (base + " (" + hosts + ")") : base;
     }
 
     private void clearGithubToken() {

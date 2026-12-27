@@ -52,9 +52,10 @@ public final class GithubMirrorPolicyTest {
 
     private static void testMigrationAndCnPreference() {
         check(GithubMirrorPolicy.MIRROR_CONNECT_TIMEOUT_MS == 8000, "connect timeout constant");
-        check(GithubMirrorPolicy.PUBLIC_GITHUB_MIRRORS.size() == 2
-            && "https://hk.gh-proxy.org".equals(GithubMirrorPolicy.PUBLIC_GITHUB_MIRRORS.get(0))
-            && "https://gh-proxy.com".equals(GithubMirrorPolicy.PUBLIC_GITHUB_MIRRORS.get(1)),
+        List<String> pubMirrors = GithubMirrorPolicy.activePublicGithubMirrors();
+        check(pubMirrors.size() == 2
+            && "https://hk.gh-proxy.org".equals(pubMirrors.get(0))
+            && "https://gh-proxy.com".equals(pubMirrors.get(1)),
             "public github mirrors order");
         check(GithubMirrorPolicy.isPublicGithubMirror("https://hk.gh-proxy.org/")
             && GithubMirrorPolicy.isPublicGithubMirror("https://gh-proxy.com")

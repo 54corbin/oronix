@@ -21,6 +21,7 @@ import today.honkai.oronix.OronixDocumentsProvider;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.GuestConfigLogic;
+import today.honkai.oronix.core.MirrorCatalogStore;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
@@ -590,6 +591,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
     }
 
     private String mirrorDisplaySummary(Instance inst) {
+        MirrorCatalogStore.activeCatalog(this);
         String mid = inst.mirrorId != null ? inst.mirrorId : "";
         if (mid.isEmpty()) {
             return I18n.t(S.inst_set_mirror_follow, MirrorLogic.displayName(PrefsStore.activeMirror(this)));
@@ -597,7 +599,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
         if (MirrorLogic.MIRROR_MANUAL.equals(mid)) {
             return I18n.t(S.inst_set_mirror_manual);
         }
-        for (MirrorLogic.MirrorSpec ms : MirrorLogic.BUILTIN) {
+        for (MirrorLogic.MirrorSpec ms : MirrorLogic.builtinMirrors()) {
             if (mid.equals(ms.id)) return MirrorLogic.displayName(ms);
         }
         for (MirrorLogic.MirrorSpec ms : PrefsStore.getCustomMirrors(this)) {
@@ -613,7 +615,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
         sb.addOption("", I18n.t(S.inst_set_mirror_follow, MirrorLogic.displayName(PrefsStore.activeMirror(this))), null);
         mirrorIds.add(MirrorLogic.MIRROR_MANUAL);
         sb.addOption(MirrorLogic.MIRROR_MANUAL, I18n.t(S.inst_set_mirror_manual), null);
-        for (MirrorLogic.MirrorSpec ms : MirrorLogic.BUILTIN) {
+        for (MirrorLogic.MirrorSpec ms : MirrorLogic.builtinMirrors()) {
             mirrorIds.add(ms.id);
             sb.addOption(ms.id, MirrorLogic.displayName(ms), MirrorLogic.subtitle(ms));
         }

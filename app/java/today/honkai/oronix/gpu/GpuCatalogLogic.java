@@ -2,17 +2,10 @@ package today.honkai.oronix.gpu;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.math.BigInteger;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.security.GeneralSecurityException;
-import java.security.KeyFactory;
-import java.security.PublicKey;
-import java.security.Signature;
-import java.security.spec.X509EncodedKeySpec;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Base64;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -25,6 +18,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
+import today.honkai.oronix.core.EcdsaP256Logic;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.JsonStream;
 
@@ -112,11 +106,8 @@ public final class GpuCatalogLogic {
     private static final Pattern VULKAN_LIB_NAME_RE = Pattern.compile("^libvulkan_[a-z0-9_]+\\.so$");
     private static final Pattern HOST_LIB_PATH_RE = Pattern.compile("^host/libvulkan_[a-z0-9_]+\\.so$");
     private static final Pattern GUEST_LIB_PATH_RE = Pattern.compile("^guest/lib/libvulkan_[a-z0-9_]+\\.so$");
-    private static final Pattern B64_SINGLE_LINE_RE = Pattern.compile("^[A-Za-z0-9+/]+={0,2}$");
 
     private static final int MAX_REGEX_LEN = 256;
-    private static final BigInteger P256_ORDER = new BigInteger(
-        "FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16);
 
     /* ======================== 2. ECDSA P-256 VERIFICATION ======================== */
 
@@ -126,29 +117,7 @@ public final class GpuCatalogLogic {
      * integer encodings, {@code 0 < r < n}, {@code 0 < s < n}, and zero trailing bytes.
      */
     public static boolean isCanonicalP256DerSignature(byte[] der) {
-        if (der == null || der.length < 8 || der.length > 72) return false;
-        if ((der[0] & 0xff) != 0x30) return false;
-        int seqLen = der[1] & 0xff;
-        if ((seqLen & 0x80) != 0 || 2 + seqLen != der.length) return false;
-        int pos = validateDerP256Scalar(der, 2);
-        if (pos < 0) return false;
-        pos = validateDerP256Scalar(der, pos);
-        return pos == der.length;
-    }
-
-    private static int validateDerP256Scalar(byte[] der, int pos) {
-        if (pos + 2 > der.length || (der[pos] & 0xff) != 0x02) return -1;
-        int len = der[pos + 1] & 0xff;
-        if ((len & 0x80) != 0 || len < 1 || len > 33) return -1;
-        int valStart = pos + 2;
-        if (valStart + len > der.length) return -1;
-        int first = der[valStart] & 0xff;
-        if ((first & 0x80) != 0) return -1;
-        if (len > 1 && first == 0x00 && ((der[valStart + 1] & 0x80) == 0)) return -1;
-        if (len == 33 && first != 0x00) return -1;
-        BigInteger scalar = new BigInteger(1, Arrays.copyOfRange(der, valStart, valStart + len));
-        if (scalar.signum() <= 0 || scalar.compareTo(P256_ORDER) >= 0) return -1;
-        return valStart + len;
+        return EcdsaP256Logic.isCanonicalP256DerSignature(der);
     }
 
     /**
@@ -166,62 +135,8 @@ public final class GpuCatalogLogic {
     public static boolean verifyCatalogSignature(byte[] indexUtf8Bytes,
                                                  String sigBase64,
                                                  List<String> spkiBase64Keys) {
-        if (indexUtf8Bytes == null || indexUtf8Bytes.length == 0 || indexUtf8Bytes.length > MAX_CATALOG_BYTES) {
-            return false;
-        }
-        if (sigBase64 == null || sigBase64.length() > 1024 || spkiBase64Keys == null || spkiBase64Keys.isEmpty()) {
-            return false;
-        }
-        for (int i = 0; i < sigBase64.length(); i++) {
-            char c = sigBase64.charAt(i);
-            if ((c < 0x20 && c != '\n' && c != '\r' && c != '\t') || c >= 0x7f) {
-                return false;
-            }
-        }
-        String trimmedSig = sigBase64.trim();
-        if (trimmedSig.isEmpty() || trimmedSig.length() > 512
-                || (trimmedSig.length() % 4) != 0
-                || !B64_SINGLE_LINE_RE.matcher(trimmedSig).matches()) {
-            return false;
-        }
-        final byte[] derSig;
-        try {
-            derSig = Base64.getDecoder().decode(trimmedSig);
-        } catch (IllegalArgumentException e) {
-            return false;
-        }
-        if (!Base64.getEncoder().encodeToString(derSig).equals(trimmedSig)) {
-            return false;
-        }
-        if (!isCanonicalP256DerSignature(derSig)) {
-            return false;
-        }
-
-        final KeyFactory kf;
-        try {
-            kf = KeyFactory.getInstance("EC");
-        } catch (GeneralSecurityException e) {
-            return false;
-        }
-
-        for (String spkiB64 : spkiBase64Keys) {
-            if (spkiB64 == null) continue;
-            String cleanKey = spkiB64.trim();
-            if (cleanKey.isEmpty() || !B64_SINGLE_LINE_RE.matcher(cleanKey).matches()) continue;
-            try {
-                byte[] spkiBytes = Base64.getDecoder().decode(cleanKey);
-                PublicKey pubKey = kf.generatePublic(new X509EncodedKeySpec(spkiBytes));
-                Signature verifier = Signature.getInstance("SHA256withECDSA");
-                verifier.initVerify(pubKey);
-                verifier.update(indexUtf8Bytes);
-                if (verifier.verify(derSig)) {
-                    return true;
-                }
-            } catch (GeneralSecurityException | IllegalArgumentException ignored) {
-                /* Try next pinned key */
-            }
-        }
-        return false;
+        return EcdsaP256Logic.verifyDetachedSignature(
+            indexUtf8Bytes, MAX_CATALOG_BYTES, sigBase64, spkiBase64Keys);
     }
 
     /* ======================== 3. URL, SHA-256 & SAFE ENV VALIDATION ======================== */

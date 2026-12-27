@@ -31,6 +31,7 @@ public final class ComponentHubLogicTest {
         testEvaluateManagedBase();
         testEvaluateGpuDriverSummary();
         testEvaluateAppCompatRules();
+        testEvaluateMirrorsCatalog();
         testPassiveCheckEligibilityMatrix();
         testSummarizeAndHomeBannerFingerprint();
         testSkipVersionMapCodecAndBounds();
@@ -357,6 +358,22 @@ public final class ComponentHubLogicTest {
             && bundled.state == ComponentHubLogic.InstallState.INSTALLED_OK
             && !bundled.actionableUpdate && "bundled".equals(bundled.installedVersion)
             && bundled.detailNote.isEmpty(), "app_compat bundled copy is SILENT_DATA, zero nag");
+    }
+
+    private static void testEvaluateMirrorsCatalog() {
+        ComponentHubLogic.ComponentStatus cached = ComponentHubLogic.evaluateMirrorsCatalog(3L, 1766654400000L, true);
+        check(UpdateManifestLogic.ID_MIRRORS_CATALOG.equals(cached.id)
+            && cached.tier == ComponentHubLogic.UpdateTier.SILENT_DATA
+            && cached.kind == ComponentHubLogic.ComponentKind.DATA_RULES
+            && cached.state == ComponentHubLogic.InstallState.INSTALLED_OK
+            && cached.installed && !cached.actionableUpdate
+            && "cached #3".equals(cached.installedVersion)
+            && "1766654400000".equals(cached.detailNote), "mirrors_catalog verified online copy is SILENT_DATA");
+
+        ComponentHubLogic.ComponentStatus bundled = ComponentHubLogic.evaluateMirrorsCatalog(1L, 0L, false);
+        check(bundled.tier == ComponentHubLogic.UpdateTier.SILENT_DATA
+            && !bundled.actionableUpdate && "bundled #1".equals(bundled.installedVersion)
+            && bundled.detailNote.isEmpty(), "mirrors_catalog bundled seed is SILENT_DATA, zero nag");
     }
 
     private static void testPassiveCheckEligibilityMatrix() {

@@ -1,4 +1,4 @@
-<!-- owns: app/java/today/honkai/oronix/distro/, app/java/today/honkai/oronix/store/, app/java/today/honkai/oronix/template/, app/assets/compat/ -->
+<!-- owns: app/java/today/honkai/oronix/distro/, app/java/today/honkai/oronix/store/, app/java/today/honkai/oronix/template/, app/assets/compat/, app/assets/mirrors/ -->
 <!-- tests: make test-java -->
 
 # Nix, Distro, Package Store & Templates
@@ -10,9 +10,9 @@
 | Distro & Provisioning | `app/java/today/honkai/oronix/distro/` — `Instance.java`, `InstanceStore.java`, `InstanceProvisioner.java`, `GithubFlakeFetcher.java`, `SharedNixStore.java`, `FlakeAssetSync.java`, `GuestFsSync.java`, `AppCatalog.java`, `AppCompatStore.java`, `AppCompatLogic.java`, `DesktopEntryLogic.java` |
 | Package Store & Sources | `app/java/today/honkai/oronix/store/` — `StoreActivity.java`, `SourcesActivity.java`, `NixStoreRepo.java`, `NixStoreLogic.java`, `NixGcHelper.java`, `StorePrefs.java`, `StoreFeaturedStore.java`, `StoreFeaturedLogic.java`, `StoreBatchUpdateHelper.java`, `StorePackageDialog.java`, `StoreListAdapter.java` |
 | Templates & Backup | `app/java/today/honkai/oronix/template/` — `TemplatesActivity.java`, `TemplateStore.java`, `TemplateApplyHelper.java`, `TemplateLogic.java`, `TemplateSourceLogic.java`, `BuiltinTemplates.java`, `ConfigBundleLogic.java`, `ConfigSyncStore.java`, `ConfigTransferHelper.java` |
-| Core Nix & Archive Helpers | `app/java/today/honkai/oronix/core/` — `GuestCommandRunner.java`, `GuestConfigLogic.java`, `GuestPathResolver.java`, `MirrorLogic.java`, `GithubMirrorPolicy.java`, `NixCommonLogic.java`, `TarGzExtractor.java`, `TarGzLogic.java`, `PrefsStore.java`, `PosixFs.java`, `HttpClient.java` |
-| Bundled Assets & Backup XML | `app/assets/compat/app-recipes.json`, `app/assets/presets-index.json`, `app/assets/store-featured.json`, `app/res/xml/backup_rules.xml`, `app/res/xml/data_extraction_rules.xml` |
-| External Repo Contracts | `Era-Nova/oronix-packages` (`legacyPackages.<system>.bases.{desktop,cli}`, `compat/app-recipes.json`, `templates/index.json`, `#wm-niri`, `#usb-tools`, `#preset-<slug>`, `gpu-tools`, `store/index.json`, `store/featured.json`, `catalog/updates-v1.json`); `qrzbing/nur-packages` (`NixStoreLogic.QRZ_NUR_SOURCE_ID` + Honkai Attic cache + `store/index.json`) |
+| Core Nix & Archive Helpers | `app/java/today/honkai/oronix/core/` — `GuestCommandRunner.java`, `GuestConfigLogic.java`, `GuestPathResolver.java`, `EcdsaP256Logic.java`, `MirrorCatalogLogic.java`, `MirrorCatalogStore.java`, `MirrorLogic.java`, `GithubMirrorPolicy.java`, `NixCommonLogic.java`, `TarGzExtractor.java`, `TarGzLogic.java`, `PrefsStore.java`, `PosixFs.java`, `HttpClient.java` |
+| Bundled Assets & Backup XML | `app/assets/compat/app-recipes.json`, `app/assets/mirrors/mirrors-seed.json`, `app/assets/presets-index.json`, `app/assets/store-featured.json`, `app/res/xml/backup_rules.xml`, `app/res/xml/data_extraction_rules.xml` |
+| External Repo Contracts | `Era-Nova/oronix-mirrors` (ECDSA P-256 signed `catalog/v1/index.json` + `.sig`, `mirrors-seed.json`); `Era-Nova/oronix-packages` (`legacyPackages.<system>.bases.{desktop,cli}`, `compat/app-recipes.json`, `templates/index.json`, `#wm-niri`, `#usb-tools`, `#preset-<slug>`, `gpu-tools`, `store/index.json`, `store/featured.json`, `catalog/updates-v1.json`); `qrzbing/nur-packages` (`NixStoreLogic.QRZ_NUR_SOURCE_ID` + Honkai Attic cache + `store/index.json`) |
 
 ## 2. Runtime Flow & Contracts
 
@@ -25,6 +25,11 @@
 - `zz-oronix-nix.sh`/`config-*` auto-source `profile.d/*.sh` (`GSETTINGS_BACKEND=keyfile`, `GTK_A11Y=none`, idempotent `user-dirs.dirs` + `set -eu`-safe `GuestConfigLogic.buildFallbackUserDirsProfile()` for pre-v0.5.7 instances, `applications.menu`).
 - Shell init also sources `/etc/oronix/instance-env.sh` and zero-rebuild `${XDG_CONFIG_HOME:-$HOME/.config}/oronix/profile.sh` (`if [ -f ... ] && [ -r ... ]`).
 - `AppCompatStore` + `AppCompatLogic` load `app/assets/compat/app-recipes.json` (APK fallback + Tier-1 `ETag` refresh, defaulting `wordcraft` to `WORDCRAFT_WAYLAND=1`) into `DesktopEntryLogic.buildLaunchScript()`.
+
+### Official Signed Mirrors Catalog & Stage-0 Verification
+- `MirrorCatalogLogic` + `MirrorCatalogStore` load `app/assets/mirrors/mirrors-seed.json` and Tier-1 ETag-refreshed `Era-Nova/oronix-mirrors` `catalog/v1/index.json` + `.sig` via shared `EcdsaP256Logic` with `catalogSeq` anti-rollback (fails closed while `PINNED_CATALOG_PUBKEYS_SPKI_B64` is empty).
+- Catalog snapshots drive built-in mirrors, `backupId` fallback chains, healthy GitHub proxies (all-down falls back to all official prefixes), extra caches, Flake sources, locale defaults, and 1-tap Quick Profiles in `MirrorsActivity`.
+- `InstanceProvisioner.ensureBootstrapTar()` verifies Stage-0 Alpine 3.21.3 SHA-256 (`MirrorLogic.bootstrapExpectedSha256`) on cached reuse and downloads under a 32 MiB cap (`MAX_BOOTSTRAP_TAR_BYTES`).
 
 ### Host-Side GitHub Flake Prefetch & Custom GitHub PAT
 - `GithubFlakeFetcher` prefetches `github:` archive tarballs via `PrefsStore.githubCandidateUrls` (default mirrors `hk.gh-proxy.org` and `gh-proxy.com`, retrying transient `502`/`503`/`504`) **outside** `SharedNixStore.NIX_LOCK`.
@@ -73,11 +78,11 @@
 ## 5. Verification
 
 ```bash
-# Static architecture gates (incl. Gate 4 store/ isolation) + all 48 pure-JVM Java tests
+# Static architecture gates (incl. Gate 4 store/ isolation) + all pure-JVM Java tests
 make test-java
 
 # Focused domain test runs (core, distro, store, template)
-for cls in core.NixCommonLogicTest core.MirrorLogicTest core.GithubMirrorPolicyTest \
+for cls in core.NixCommonLogicTest core.MirrorCatalogLogicTest core.MirrorLogicTest core.GithubMirrorPolicyTest \
            core.GuestConfigLogicTest core.TarGzLogicTest distro.AppCompatLogicTest \
            distro.DesktopEntryLogicTest store.NixStoreLogicTest store.StoreFeaturedLogicTest \
            template.ConfigBundleLogicTest template.TemplateLogicTest template.TemplateSourceLogicTest; do

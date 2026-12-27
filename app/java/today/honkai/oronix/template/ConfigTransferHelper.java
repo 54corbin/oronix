@@ -1154,9 +1154,9 @@ public final class ConfigTransferHelper {
         boolean changed = false;
         for (MirrorLogic.ExtraCacheSpec c : incoming) {
             if (c == null || c.id.isEmpty() || c.url.isEmpty()) continue;
-            boolean isBuiltin = MirrorLogic.isBuiltinExtraCacheId(c.id);
+            MirrorLogic.ExtraCacheSpec b = MirrorLogic.findBuiltinExtraCacheById(c.id);
+            boolean isBuiltin = b != null;
             if (isBuiltin && includeBuiltin) {
-                MirrorLogic.ExtraCacheSpec b = MirrorLogic.BUILTIN_HONKAI_CACHE;
                 byId.put(b.id, new MirrorLogic.ExtraCacheSpec(b.id, b.name, b.url, b.publicKey, c.priority, c.enabled, true));
                 changed = true;
             } else if (!isBuiltin && includeCustom) {

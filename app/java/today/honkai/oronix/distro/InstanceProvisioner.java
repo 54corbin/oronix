@@ -2,6 +2,7 @@ package today.honkai.oronix.distro;
 
 import android.content.Context;
 import android.os.Build;
+import android.system.ErrnoException;
 import android.system.Os;
 import android.system.StructUtsname;
 import java.io.File;
@@ -164,7 +165,8 @@ public final class InstanceProvisioner {
     }
 
     public static boolean isBootstrapCached(Context ctx) {
-        return PosixFs.isValidGzipFile(cachedBootstrapTar(ctx));
+        File f = cachedBootstrapTar(ctx);
+        return PosixFs.isValidRegularFile(f, MirrorLogic.MAX_BOOTSTRAP_TAR_BYTES) && PosixFs.isValidGzipFile(f);
     }
 
     public static void deleteBootstrapCache(Context ctx) {
@@ -487,35 +489,64 @@ public final class InstanceProvisioner {
 
     public static File ensureBootstrapTar(Context ctx, boolean forceDownload, InstallListener listener) throws IOException {
         ensureSupportedRuntimeAbi(ctx);
-        File dest = cachedBootstrapTar(ctx);
-        if (!forceDownload && PosixFs.isValidGzipFile(dest)) return dest;
-        if (!forceDownload && dest.exists()) dest.delete();
         String abi = runtimeAbiStatus(ctx).effectiveAbi;
+        String expectedSha = MirrorLogic.bootstrapExpectedSha256(abi);
+        if (expectedSha.isEmpty()) throw new IOException(unsupportedAbiMessage(ctx));
+        File dest = cachedBootstrapTar(ctx);
+        if (!forceDownload && PosixFs.isValidRegularFile(dest, MirrorLogic.MAX_BOOTSTRAP_TAR_BYTES)
+                && PosixFs.isValidGzipFile(dest)) {
+            String cachedSha = PosixFs.fileSha256(dest);
+            if (PosixFs.constantTimeEqualsAscii(expectedSha, cachedSha)) {
+                return dest;
+            }
+            logDistroEvent("", "Cached bootstrap tar failed SHA-256 verification; re-downloading (" + abi + ")");
+            PosixFs.removeIfFileOrSymlink(dest);
+        } else if (!forceDownload && PosixFs.existsLstat(dest)) {
+            PosixFs.removeIfFileOrSymlink(dest);
+        }
         String url = MirrorLogic.bootstrapDownloadUrl(PrefsStore.activeMirror(ctx), abi);
         if (url == null) throw new IOException(unsupportedAbiMessage(ctx));
-        imagesDir(ctx).mkdirs();
-        File part = new File(imagesDir(ctx), dest.getName() + ".part");
+        File imgDir = imagesDir(ctx);
+        if (!PosixFs.ensurePrivateDirNoFollow(imgDir, 0700)) {
+            throw new IOException(I18n.t(S.distro_err_save_cache));
+        }
+        File part = new File(imgDir, "." + dest.getName() + "."
+            + PosixFs.TMP_SEQ.incrementAndGet() + "." + System.nanoTime() + ".part");
         Proxy proxy = HttpClient.parseProxy(PrefsStore.getProxy(ctx));
         listener.onStage(I18n.t(S.distro_stage_dl_bootstrap, PrefsStore.mirrorLabel(ctx)), 0);
+        boolean committed = false;
         try {
-            HttpClient.downloadWithRedirects(ctx, url, part, proxy, null, (done, total) -> {
-                int pct = total > 0 ? (int) ((done * 58L) / total) : 0;
-                String msg = total > 0
-                    ? I18n.t(S.distro_stage_dl_progress, done / 1048576.0, total / 1048576.0)
-                    : I18n.t(S.distro_stage_dl_progress_unknown, done / 1048576.0);
-                listener.onStage(msg, Math.min(58, pct));
-            });
-            if (!PosixFs.isValidGzipFile(part)) {
+            HttpClient.downloadWithRedirects(ctx, url, part, proxy, 15000,
+                MirrorLogic.MAX_BOOTSTRAP_TAR_BYTES, null, (done, total) -> {
+                    int pct = total > 0 ? (int) ((done * 58L) / total) : 0;
+                    String msg = total > 0
+                        ? I18n.t(S.distro_stage_dl_progress, done / 1048576.0, total / 1048576.0)
+                        : I18n.t(S.distro_stage_dl_progress_unknown, done / 1048576.0);
+                    listener.onStage(msg, Math.min(58, pct));
+                });
+            if (!PosixFs.isValidRegularFile(part, MirrorLogic.MAX_BOOTSTRAP_TAR_BYTES)
+                    || !PosixFs.isValidGzipFile(part)) {
                 throw new IOException(I18n.t(S.distro_err_invalid_gzip));
             }
-            dest.delete();
-            if (!part.renameTo(dest)) throw new IOException(I18n.t(S.distro_err_save_cache));
+            String actualSha = PosixFs.fileSha256(part);
+            if (!PosixFs.constantTimeEqualsAscii(expectedSha, actualSha)) {
+                logDistroEvent("", "SECURITY: Stage-0 bootstrap SHA-256 mismatch (" + abi + ", got=" + actualSha + ")");
+                throw new IOException("Stage-0 bootstrap SHA-256 verification failed");
+            }
+            if (PosixFs.isSymlink(dest)) PosixFs.removeIfFileOrSymlink(dest);
+            try {
+                Os.rename(part.getPath(), dest.getPath());
+            } catch (ErrnoException e) {
+                throw new IOException(I18n.t(S.distro_err_save_cache), e);
+            }
+            committed = true;
             return dest;
         } catch (IOException e) {
-            part.delete();
             logDistroEvent("", "Bootstrap download failed (" + abi + "): "
                 + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
             throw e;
+        } finally {
+            if (!committed) PosixFs.removeIfFileOrSymlink(part);
         }
     }
 

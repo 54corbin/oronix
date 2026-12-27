@@ -189,6 +189,36 @@ public class JsonStream {
         return false;
     }
 
+    /** Reads a strict JSON 64-bit integer (no decimals, exponents, leading zeros, or non-integer tokens). */
+    public long readStrictLong() throws IOException {
+        int b = peekNonWs();
+        if ((b < '0' || b > '9') && b != '-') {
+            throw new IOException("expected integer got " + (b < 0 ? "EOF" : ("'" + (char) b + "'")));
+        }
+        StringBuilder sb = new StringBuilder(24);
+        while (true) {
+            int c = peekNonWsRaw();
+            if ((c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E') {
+                if (sb.length() >= 32) throw new IOException("integer token too long");
+                sb.append((char) c);
+                pos++;
+            } else break;
+        }
+        String tok = sb.toString();
+        int i = tok.startsWith("-") ? 1 : 0;
+        if (i >= tok.length()) throw new IOException("invalid integer: " + tok);
+        if (tok.charAt(i) == '0' && tok.length() > i + 1) throw new IOException("leading zero in integer: " + tok);
+        for (int j = i; j < tok.length(); j++) {
+            char ch = tok.charAt(j);
+            if (ch < '0' || ch > '9') throw new IOException("non-integer number: " + tok);
+        }
+        try {
+            return Long.parseLong(tok);
+        } catch (NumberFormatException e) {
+            throw new IOException("integer out of range: " + tok, e);
+        }
+    }
+
     public long readLongOrSkip() throws IOException {
         int b = peekNonWs();
         if ((b >= '0' && b <= '9') || b == '-') {

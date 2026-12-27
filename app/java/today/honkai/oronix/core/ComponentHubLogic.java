@@ -595,6 +595,36 @@ public final class ComponentHubLogic {
             ts > 0L ? String.valueOf(ts) : "");
     }
 
+    /* ======================== 6b. MIRRORS CATALOG (TIER 1 SILENT) ======================== */
+
+    public static ComponentStatus evaluateMirrorsCatalog(long catalogSeq,
+                                                         long lastUpdatedAtMs,
+                                                         boolean usingVerifiedOnline) {
+        long seq = Math.max(0L, catalogSeq);
+        long ts = Math.max(0L, lastUpdatedAtMs);
+        String ver = (usingVerifiedOnline ? "cached" : "bundled") + (seq > 0L ? (" #" + seq) : "");
+        return new ComponentStatus(
+            UpdateManifestLogic.ID_MIRRORS_CATALOG,
+            ComponentKind.DATA_RULES,
+            UpdateTier.SILENT_DATA,
+            InstallState.INSTALLED_OK,
+            true,
+            ver,
+            0,
+            "",
+            0,
+            "",
+            false,
+            false,
+            "",
+            "",
+            "",
+            "",
+            "",
+            0L,
+            ts > 0L ? String.valueOf(ts) : "");
+    }
+
     /* ======================== 7. PASSIVE CHECK ELIGIBILITY ======================== */
 
     public static PassiveCheckDecision evaluatePassiveCheckEligibility(boolean autoCheckEnabled,

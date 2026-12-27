@@ -280,7 +280,7 @@ public final class VerifiedFetch {
                                                     HttpClient.CancelToken cancel) throws IOException {
         Context app = ctx != null ? ctx.getApplicationContext() : null;
         int timeout = (opts != null && opts.connectTimeoutMs > 0) ? opts.connectTimeoutMs : 15000;
-        return fetchConditionalBytesInternal(app, url, proxy, opts, timeout, null, cancel);
+        return fetchConditionalBytesInternal(app, url, proxy, opts, timeout, false, null, cancel);
     }
 
     /** Full GitHub mirror-failover conditional small-payload fetch with optional payload validation per candidate. */
@@ -295,12 +295,14 @@ public final class VerifiedFetch {
         return runWithMirrors(ctx, targetUrl, mirrorOpts, cancel, (cand, proxy, timeout) -> {
             HttpClient.HopValidator validator = fetchOpts.hopValidatorFactory != null
                 ? fetchOpts.hopValidatorFactory.apply(cand) : null;
-            return fetchConditionalBytesInternal(app, cand.url, proxy, fetchOpts, timeout, validator, cancel);
+            boolean forcePublicDns = cand.isMirrored() && proxy == null;
+            return fetchConditionalBytesInternal(app, cand.url, proxy, fetchOpts, timeout, forcePublicDns, validator, cancel);
         });
     }
 
     private static FetchResult fetchConditionalBytesInternal(Context app, String urlStr, Proxy proxy,
                                                              FetchOptions opts, int connectTimeoutMs,
+                                                             boolean forcePublicDns,
                                                              HttpClient.HopValidator hopValidator,
                                                              HttpClient.CancelToken cancel) throws IOException {
         if (opts == null || opts.maxBytes <= 0) {
@@ -313,7 +315,7 @@ public final class VerifiedFetch {
             .maxRedirectHops(opts.maxRedirectHops)
             .identityEncoding(opts.identityEncoding)
             .etagFirstHopOnly(opts.etagFirstHopOnly)
-            .requirePublicDns(opts.requirePublicDns)
+            .requirePublicDns(opts.requirePublicDns || forcePublicDns)
             .hopValidator(hopValidator);
         String limitMsg = (opts.tooLargeMessage != null && !opts.tooLargeMessage.isEmpty())
             ? opts.tooLargeMessage
@@ -426,12 +428,14 @@ public final class VerifiedFetch {
         return runWithMirrors(ctx, targetUrl, mirrorOpts, cancel, (cand, proxy, timeout) -> {
             HttpClient.HopValidator validator = (downloadOpts != null && downloadOpts.hopValidatorFactory != null)
                 ? downloadOpts.hopValidatorFactory.apply(cand) : null;
-            return downloadVerifiedFileInternal(app, cand.url, dest, proxy, downloadOpts, timeout, validator, cancel);
+            boolean forcePublicDns = cand.isMirrored() && proxy == null;
+            return downloadVerifiedFileInternal(app, cand.url, dest, proxy, downloadOpts, timeout, forcePublicDns, validator, cancel);
         });
     }
 
     private static long downloadVerifiedFileInternal(Context app, String urlStr, File dest, Proxy proxy,
                                                      DownloadOptions opts, int connectTimeoutMs,
+                                                     boolean forcePublicDns,
                                                      HttpClient.HopValidator hopValidator,
                                                      HttpClient.CancelToken cancel) throws IOException {
         if (cancel != null) cancel.check();
@@ -458,7 +462,7 @@ public final class VerifiedFetch {
         HttpClient.OpenOptions openOpts = new HttpClient.OpenOptions()
             .connectTimeoutMs(connectTimeoutMs)
             .maxRedirectHops(opts != null ? opts.maxRedirectHops : 8)
-            .requirePublicDns(opts != null && opts.requirePublicDns)
+            .requirePublicDns((opts != null && opts.requirePublicDns) || forcePublicDns)
             .hopValidator(hopValidator);
 
         boolean ok = false;

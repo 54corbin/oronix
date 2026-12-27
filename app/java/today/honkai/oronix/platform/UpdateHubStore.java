@@ -30,6 +30,7 @@ import today.honkai.oronix.core.CompanionPackageVerifier;
 import today.honkai.oronix.core.ComponentHubLogic;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.HttpClient;
+import today.honkai.oronix.core.MirrorCatalogStore;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
@@ -65,6 +66,7 @@ public final class UpdateHubStore {
     };
 
     public static final String STAGE_MANIFEST = "manifest";
+    public static final String STAGE_MIRRORS_CATALOG = "mirrors_catalog";
     public static final String STAGE_APP_COMPAT = "app_compat";
     public static final String STAGE_GPU_CATALOG = "gpu_catalog";
     public static final String STAGE_PRESETS = "presets";
@@ -426,7 +428,8 @@ public final class UpdateHubStore {
                             new VerifiedFetch.FetchOptions(maxBytes)
                                 .accept("application/json, */*;q=0.8")
                                 .ifNoneMatch(savedEtag.isEmpty() ? null : savedEtag)
-                                .connectTimeoutMs(timeout),
+                                .connectTimeoutMs(timeout)
+                                .requirePublicDns(cand.isMirrored() && proxy == null),
                             cancel);
                         if (res.notModified && cached != null) {
                             return new FetchedManifestEntry<>(ManifestFetchStatus.NOT_MODIFIED, cached, null, res.etag, "");
@@ -849,8 +852,14 @@ public final class UpdateHubStore {
         ComponentHubLogic.ComponentStatus compatStatus = ComponentHubLogic.evaluateAppCompatRules(
             AppCompatStore.lastUpdatedAtMs(app), AppCompatStore.isUsingCachedCopy(app));
 
+        /* 8. Mirrors & Sources Catalog (Tier 1 silent) */
+        ComponentHubLogic.ComponentStatus mirrorsStatus = ComponentHubLogic.evaluateMirrorsCatalog(
+            MirrorCatalogStore.activeCatalogSeq(app),
+            MirrorCatalogStore.lastUpdatedAtMs(app),
+            MirrorCatalogStore.isUsingVerifiedOnline(app));
+
         List<ComponentHubLogic.ComponentStatus> components = Arrays.asList(
-            selfStatus, kbStatus, usbStatus, aquicastStatus, gpuStatus, baseStatus, compatStatus);
+            selfStatus, kbStatus, usbStatus, aquicastStatus, gpuStatus, baseStatus, compatStatus, mirrorsStatus);
         ComponentHubLogic.HubSummary summary = ComponentHubLogic.summarize(components, dismissedFp);
 
         HubSnapshot snap = new HubSnapshot(
@@ -931,6 +940,9 @@ public final class UpdateHubStore {
                 }
 
                 /* Tier 1 silent data refreshes (official ETag-validated only). */
+                try {
+                    MirrorCatalogStore.refreshOfficialCatalog(app, null);
+                } catch (Throwable ignored) {}
                 try {
                     AppCompatStore.refreshWithStatus(app, null);
                 } catch (Throwable ignored) {}
@@ -1017,11 +1029,29 @@ public final class UpdateHubStore {
         boolean anyUpdated = false;
         boolean cancelled = false;
 
-        /* 1. Per-component single-hop release-meta + legacy updates-v1.json fallback & base.rev. */
+        /* 0. Official mirrors & sources catalog (Tier 1 silent, ECDSA P-256 verified) */
         if (isCancelled(cancel)) {
             cancelled = true;
         } else {
-            notifyStage(onStage, STAGE_MANIFEST);
+            notifyStage(onStage, STAGE_MIRRORS_CATALOG);
+            MirrorCatalogStore.RefreshResult mrr = MirrorCatalogStore.refreshOfficialCatalog(app, cancel);
+            if (isCancelled(cancel)) {
+                cancelled = true;
+            } else if (mrr.status == MirrorCatalogStore.RefreshStatus.UPDATED) {
+                anyUpdated = true;
+            } else if (mrr.status == MirrorCatalogStore.RefreshStatus.FAILED) {
+                String msg = !mrr.error.isEmpty() ? mrr.error : "refresh failed";
+                errors.put(STAGE_MIRRORS_CATALOG, msg);
+                failureSummaries.add("oronix-mirrors catalog: " + msg);
+            }
+        }
+
+        /* 1. Per-component single-hop release-meta + legacy updates-v1.json fallback & base.rev. */
+        if (!cancelled) {
+            if (isCancelled(cancel)) {
+                cancelled = true;
+            } else {
+                notifyStage(onStage, STAGE_MANIFEST);
             Map<String, PackageFetchResult> directResults = new LinkedHashMap<>();
             boolean allDirectSucceeded = true;
             for (String id : DIRECT_PACKAGE_IDS) {
@@ -1081,6 +1111,7 @@ public final class UpdateHubStore {
                         failureSummaries.add("updates-v1.json: " + msg);
                     }
                 }
+            }
             }
         }
 

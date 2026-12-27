@@ -26,6 +26,7 @@ import today.honkai.oronix.R;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.ComponentHubLogic;
+import today.honkai.oronix.core.MirrorCatalogStore;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.UpdateManifestLogic;
 import today.honkai.oronix.platform.PrivacyController;
@@ -298,6 +299,10 @@ final class SettingsAppSection implements SettingsSectionActivity.SectionControl
         String prevCfg = PrefsStore.getAppLang(act);
         if (prevCfg.equalsIgnoreCase(I18n.normalizeConfiguredTag(tag))) return;
         I18nAndroid.setAppLang(act, tag);
+        if (I18n.isChinese()) {
+            Context app = act.getApplicationContext();
+            AsyncActionRunner.runBackground(() -> MirrorCatalogStore.refreshOfficialCatalog(app, null));
+        }
         host.syncI18n();
         Toast.makeText(act, I18n.t(S.setsec_app_lang_switched, displayLabel), Toast.LENGTH_SHORT).show();
         host.render();

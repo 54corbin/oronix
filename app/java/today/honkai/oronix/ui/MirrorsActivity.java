@@ -18,6 +18,8 @@ import java.util.function.Consumer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.R;
 import today.honkai.oronix.S;
+import today.honkai.oronix.core.MirrorCatalogLogic;
+import today.honkai.oronix.core.MirrorCatalogStore;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.distro.FlakeAssetSync;
@@ -28,11 +30,20 @@ import today.honkai.oronix.store.SourcesActivity;
 import today.honkai.oronix.store.StorePrefs;
 import today.honkai.oronix.template.TemplateStore;
 
-/** Dedicated page for choosing primary mirrors, managing extra binary caches, and configuring HTTP headers. */
+/** Dedicated page for catalog quick profiles, primary mirrors, extra binary caches, and HTTP headers. */
 public final class MirrorsActivity extends OronixActivity {
+    private final Runnable catalogListener = () -> {
+        if (isAlive()) renderPage();
+    };
+
     @Override
     protected boolean tracksWaylandForeground() {
         return false;
+    }
+
+    @Override
+    protected boolean canAutoRecreate() {
+        return !hasActiveProgress();
     }
 
     @Override
@@ -49,12 +60,27 @@ public final class MirrorsActivity extends OronixActivity {
 
     @Override
     protected void onOronixResume() {
+        MirrorCatalogStore.addListener(catalogListener);
+        if (!MirrorCatalogStore.isLoaded()) MirrorCatalogStore.warmAsync(this);
         renderPage();
     }
 
     @Override
+    protected void onOronixPause() {
+        MirrorCatalogStore.removeListener(catalogListener);
+    }
+
+    @Override
+    protected void onDestroy() {
+        MirrorCatalogStore.removeListener(catalogListener);
+        super.onDestroy();
+    }
+
+    @Override
     protected void onRenderPage(FormBuilder form) {
+        MirrorCatalogLogic.MirrorCatalog cat = MirrorCatalogStore.activeCatalog(this);
         MirrorLogic.MirrorSpec active = PrefsStore.activeMirror(this);
+        String ghMode = PrefsStore.getGithubMirrorMode(this);
         List<MirrorLogic.MirrorSpec> custom = PrefsStore.getCustomMirrors(this);
         List<MirrorLogic.ExtraCacheSpec> extras = PrefsStore.getExtraCaches(this);
 
@@ -71,8 +97,20 @@ public final class MirrorsActivity extends OronixActivity {
             NixStoreRepo.allSources(this).size(),
             TemplateStore.listSources(this).size());
 
-        form.section(I18n.t(S.mirror_sec_builtin), card -> {
-                for (MirrorLogic.MirrorSpec m : MirrorLogic.BUILTIN) {
+        form.section(I18n.t(S.mirror_catalog_sec), 4, card -> {
+                LinearLayout refreshBtn = UiKit.compactTonalButton(this, I18n.t(S.common_refresh), 0,
+                    p.accentSoft, p.accentText, p.accentPressed);
+                refreshBtn.setOnClickListener(v -> refreshCatalogNow());
+                String catSub = (cat.description.isEmpty() ? "" : (cat.description + " \u00b7 ")) + "#" + cat.catalogSeq;
+                card.row(cat.name, catSub, refreshBtn, this::refreshCatalogNow);
+                for (MirrorCatalogLogic.ProfileSpec prof : cat.profiles) {
+                    boolean sel = prof.defaultMirrorId.equals(active.id)
+                        && prof.githubMirrorMode.equals(ghMode);
+                    card.option(prof.name, prof.description, sel, () -> applyQuickProfile(prof));
+                }
+            })
+            .section(I18n.t(S.mirror_sec_builtin), card -> {
+                for (MirrorLogic.MirrorSpec m : MirrorLogic.builtinMirrors()) {
                     addMirrorRow(card, m, active.id);
                 }
             })
@@ -112,10 +150,43 @@ public final class MirrorsActivity extends OronixActivity {
             .footer(I18n.t(S.mirror_footer_note, PrefsStore.defaultUserAgent()));
     }
 
+    private void applyQuickProfile(MirrorCatalogLogic.ProfileSpec prof) {
+        MirrorCatalogStore.applyProfile(this, prof);
+        renderPage();
+        if (PrefsStore.isSyncMirrorsEnabled(this)) syncAllAsync();
+        Toast.makeText(this, I18n.t(S.mirror_profile_applied, prof.name), Toast.LENGTH_SHORT).show();
+    }
+
+    private void refreshCatalogNow() {
+        Context app = getApplicationContext();
+        AsyncActionRunner.runWithProgress(this, p,
+            I18n.t(S.mirror_catalog_sec),
+            I18n.t(S.setsec_comp_check_stage_mirrors),
+            true, I18n.t(S.setsec_op_failed),
+            (cancel, progress) -> MirrorCatalogStore.refreshOfficialCatalog(app, cancel),
+            res -> {
+                if (!isAlive() || res == null) return;
+                if (res.status == MirrorCatalogStore.RefreshStatus.UPDATED) {
+                    Toast.makeText(this, I18n.t(S.mirror_catalog_updated, res.catalog.catalogSeq),
+                        Toast.LENGTH_SHORT).show();
+                    renderPage();
+                } else if (res.status == MirrorCatalogStore.RefreshStatus.NOT_MODIFIED
+                        || res.status == MirrorCatalogStore.RefreshStatus.UNCONFIGURED_KEYS) {
+                    Toast.makeText(this, I18n.t(S.mirror_catalog_up_to_date), Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(this, res.error.isEmpty() ? I18n.t(S.setsec_op_failed) : res.error,
+                        Toast.LENGTH_LONG).show();
+                }
+            },
+            null, null);
+    }
+
     private void addMirrorRow(FormBuilder.CardBuilder card, MirrorLogic.MirrorSpec m, String activeId) {
         boolean sel = m.id.equals(activeId);
-        View dots = m.builtin ? null : makeDotsButton(v -> showCustomMenu(v, m));
-        card.option(MirrorLogic.displayName(m), MirrorLogic.subtitle(m), sel, dots, () -> selectMirror(m));
+        View trailing = m.builtin
+            ? (!m.healthy ? UiKit.pill(this, I18n.t(S.mirror_unhealthy_badge), p.amberSoft, p.amberText, 0, 22, 11f, 999f) : null)
+            : makeDotsButton(v -> showCustomMenu(v, m));
+        card.option(MirrorLogic.displayName(m), MirrorLogic.subtitle(m), sel, trailing, () -> selectMirror(m));
     }
 
     private ImageView makeDotsButton(View.OnClickListener onClick) {
@@ -155,7 +226,7 @@ public final class MirrorsActivity extends OronixActivity {
                 }
                 if (instChanged) InstanceStore.save(this);
                 if (m.id.equals(PrefsStore.getMirror(this))) {
-                    PrefsStore.setMirror(this, PrefsStore.defaultMirrorId());
+                    PrefsStore.setMirror(this, PrefsStore.defaultMirrorId(this));
                     if (PrefsStore.isSyncMirrorsEnabled(this)) syncAllAsync();
                 } else if (instChanged) {
                     syncAllAsync();

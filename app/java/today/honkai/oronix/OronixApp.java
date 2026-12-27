@@ -3,6 +3,7 @@ package today.honkai.oronix;
 import android.app.Application;
 import android.content.res.Configuration;
 import today.honkai.oronix.core.GuestScriptSync;
+import today.honkai.oronix.core.MirrorCatalogStore;
 import today.honkai.oronix.distro.AppCompatStore;
 import today.honkai.oronix.distro.SharedNixStore;
 import today.honkai.oronix.platform.PrivacyController;
@@ -14,6 +15,7 @@ public final class OronixApp extends Application {
     public void onCreate() {
         super.onCreate();
         I18nAndroid.init(this);
+        MirrorCatalogStore.warmAsync(this);
         PrivacyController.init(this);
         GuestScriptSync.init(this);
         ReliabilityMonitor.init(this);
