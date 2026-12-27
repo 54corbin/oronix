@@ -1087,20 +1087,12 @@ public final class UpdateHubStore {
             }
 
             if (!cancelled) {
-                boolean legacyOk = mr != null
-                    && (mr.status == ManifestFetchStatus.UPDATED
-                        || mr.status == ManifestFetchStatus.NOT_MODIFIED);
                 for (String id : DIRECT_PACKAGE_IDS) {
                     PackageFetchResult pr = directResults.get(id);
                     if (pr != null && pr.status == ManifestFetchStatus.FAILED) {
-                        UpdateManifestLogic.PackageRelease fallback =
-                            (legacyOk && mr.manifest != null) ? mr.manifest.packageRelease(id) : null;
-                        boolean fallbackSucceeded = fallback != null && fallback.versionCode > 0;
-                        if (!fallbackSucceeded) {
-                            String msg = !pr.error.isEmpty() ? pr.error : "release-meta fetch failed";
-                            errors.put(STAGE_MANIFEST + ":" + id, msg);
-                            failureSummaries.add(id + " release-meta: " + msg);
-                        }
+                        String msg = !pr.error.isEmpty() ? pr.error : "release-meta fetch failed";
+                        errors.put(STAGE_MANIFEST + ":" + id, msg);
+                        failureSummaries.add(id + " release-meta: " + msg);
                     }
                 }
                 if (mr != null && mr.status == ManifestFetchStatus.FAILED) {
