@@ -1,7 +1,7 @@
 # Curated upstream LTP differential conformance manifest for janux (LTP 20260930)
 # Format: case | mode | expect | reason
 # Modes:  nofakeroot, fakeroot, overlay, robind, ro-root
-# Expect: pass | xfail:tfail | xfail:tbrok | xfail:tconf | xfail:sigsegv | xfail:signal | xfail:timeout
+# Expect: pass | xfail:<kind>[,<kind>...]  (kinds: tfail, tbrok, tconf, sigsegv, signal, timeout)
 # Note:   xfail:sigsys is forbidden — SIGSYS (159) is always a REGRESSION.
 
 # --- A. Path virtualization / *at / O_PATH / symlinks ---
@@ -11,9 +11,9 @@ open03           | nofakeroot | pass          |
 open06           | nofakeroot | pass          |
 open07           | nofakeroot | pass          |
 open13           | nofakeroot | pass          |
-openat201        | nofakeroot | xfail:tfail   | jx_seccomp.c fast-returns ENOSYS for __NR_openat2 in BPF filter
-openat202        | nofakeroot | xfail:tfail   | jx_seccomp.c fast-returns ENOSYS for __NR_openat2 in BPF filter
-openat203        | nofakeroot | xfail:tfail   | jx_seccomp.c fast-returns ENOSYS for __NR_openat2 in BPF filter
+openat201        | nofakeroot | xfail:tfail,tconf | jx_seccomp.c fast-returns ENOSYS for __NR_openat2 (TFAIL on x86_64, TCONF via lapi/openat2.h on arm64)
+openat202        | nofakeroot | xfail:tfail,tconf | jx_seccomp.c fast-returns ENOSYS for __NR_openat2 (TFAIL on x86_64, TCONF via lapi/openat2.h on arm64)
+openat203        | nofakeroot | xfail:tfail,tconf | jx_seccomp.c fast-returns ENOSYS for __NR_openat2 (TFAIL on x86_64, TCONF via lapi/openat2.h on arm64)
 statx02          | nofakeroot | pass          |
 statx03          | nofakeroot | xfail:tbrok   | SIGSYS handler dereferences bad user path without EFAULT guard (child SIGSEGV -> LTP TBROK)
 fstatat01        | nofakeroot | pass          |

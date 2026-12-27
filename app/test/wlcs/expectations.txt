@@ -3,7 +3,7 @@
 # Three explicit sections consumed by tools/run-wlcs.py:
 #   [suites]           -- GTest --gtest_filter whitelist (and '-' exclusions).
 #   [known-xfail]      -- Every entry MUST carry a 1-line source root-cause comment.
-#                         Supports exact names, fnmatch globs, and optional @wlcs<op><ver>.
+#                         Supports exact names, fnmatch globs, and optional @wlcs<op><ver> / @wlcs-ndebug.
 #                         Unexecuted entries (e.g. absent in Ubuntu 24.04 wlcs 1.6.1) do NOT XPASS.
 #   [flake-quarantine] -- Default empty; temporary quarantine for timing flakes only.
 
@@ -68,8 +68,11 @@ ToplevelInputRegions/ToplevelInputCombinations.*
 #   legacy zxdg_shell_v6 (*V6*, *UnstableV6*, TouchInputSubsurfaces/*), and SecondBadBufferTest.
 
 [known-xfail]
-# wlcs 1.8.1 test_bad_buffer.cpp creates a full 160000B memfd without truncating it (no SIGBUS); wl_wire.c:656 SIGBUS handler is unit-tested in make test-jni
-BadBufferTest.test_truncated_shm_file
+# Upstream wlcs test_bad_buffer.cpp:62 wraps ftruncate(fd, 12) in assert(); -DNDEBUG builds (e.g. NixOS) strip it so no SIGBUS occurs (passes on Ubuntu CI)
+BadBufferTest.test_truncated_shm_file @wlcs-ndebug
+
+# Upstream wlcs <1.7 (Ubuntu 24.04 wlcs 1.6.1) attaches a buffer without initial wl_surface.commit (fixed in canonical/wlcs commit f5b1a921 / v1.7.0)
+XdgSurfaceStableTest.gets_configure_event @wlcs<1.7
 
 # wl_dispatch_input.c:233 rejects wl_data_device.set_selection from clients without keyboard focus (anti-background-clipboard guard)
 CopyCutPaste.given_sink_has_focus_when_source_makes_offer_sink_sees_offer

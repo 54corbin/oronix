@@ -148,6 +148,73 @@ class TestEvaluationThreeStateGate(unittest.TestCase):
         self.assertFalse(res_18.ok)
         self.assertEqual(res_18.xpass, ("SuiteA.ver_gated",))
 
+    def test_ndebug_modifier_and_binary_detection(self):
+        exp = run_wlcs.parse_expectations(
+            """
+            [suites]
+            *
+            [known-xfail]
+            BadBufferTest.test_truncated_shm_file @wlcs-ndebug
+            XdgSurfaceStableTest.gets_configure_event @wlcs<1.7
+            [flake-quarantine]
+            """
+        )
+        self.assertTrue(exp.known_xfail[0].require_ndebug)
+        self.assertIsNone(exp.known_xfail[0].version_op)
+        self.assertFalse(exp.known_xfail[1].require_ndebug)
+        self.assertEqual(exp.known_xfail[1].version_op, "<")
+        self.assertEqual(exp.known_xfail[1].version_val, (1, 7))
+
+        # Ubuntu 24.04 wlcs 1.6.1 (non-NDEBUG): BadBuffer passes, gets_configure_event fails -> OK!
+        ubuntu_rep = _make_report(
+            {
+                "BadBufferTest": [_tc_pass("test_truncated_shm_file")],
+                "XdgSurfaceStableTest": [_tc_fail("gets_configure_event", "missing commit")],
+            }
+        )
+        res_u = run_wlcs.evaluate_report(
+            ubuntu_rep, exp, wlcs_ver=(1, 6, 1), elapsed_secs=0.5, wlcs_ndebug=False
+        )
+        self.assertTrue(res_u.ok)
+        self.assertEqual(res_u.passed, 1)
+        self.assertEqual(res_u.xfail, 1)
+
+        # NixOS wlcs 1.8.1 (-DNDEBUG): BadBuffer fails, gets_configure_event passes -> OK!
+        nix_rep = _make_report(
+            {
+                "BadBufferTest": [_tc_fail("test_truncated_shm_file", "no SIGBUS")],
+                "XdgSurfaceStableTest": [_tc_pass("gets_configure_event")],
+            }
+        )
+        res_n = run_wlcs.evaluate_report(
+            nix_rep, exp, wlcs_ver=(1, 8, 1), elapsed_secs=0.5, wlcs_ndebug=True
+        )
+        self.assertTrue(res_n.ok)
+        self.assertEqual(res_n.passed, 1)
+        self.assertEqual(res_n.xfail, 1)
+
+        # Non-NDEBUG build where BadBuffer regresses MUST fail gate.
+        res_bad = run_wlcs.evaluate_report(
+            nix_rep, exp, wlcs_ver=(1, 8, 1), elapsed_secs=0.5, wlcs_ndebug=False
+        )
+        self.assertFalse(res_bad.ok)
+        self.assertEqual(len(res_bad.regressed), 1)
+        self.assertEqual(res_bad.regressed[0].name, "BadBufferTest.test_truncated_shm_file")
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            script = tmp / "fake.sh"
+            script.write_bytes(b"#!/bin/sh\necho test_truncated_shm_file\n")
+            self.assertFalse(run_wlcs.detect_wlcs_ndebug(script))
+
+            elf_assert = tmp / "wlcs_ubuntu"
+            elf_assert.write_bytes(b"\x7fELF...test_truncated_shm_file...ftruncate(fd, 12) == 0...")
+            self.assertFalse(run_wlcs.detect_wlcs_ndebug(elf_assert))
+
+            elf_ndebug = tmp / "wlcs_nixos"
+            elf_ndebug.write_bytes(b"\x7fELF...test_truncated_shm_file...no assert here...")
+            self.assertTrue(run_wlcs.detect_wlcs_ndebug(elf_ndebug))
+
     def test_regressed_truncates_assertion_to_12_lines(self):
         exp = run_wlcs.parse_expectations("[suites]\n*\n[known-xfail]\n[flake-quarantine]\n")
         long_msg = "\n".join(f"line-{i}" for i in range(1, 25))

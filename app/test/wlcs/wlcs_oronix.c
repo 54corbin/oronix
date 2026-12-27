@@ -68,6 +68,7 @@ struct wlcs_stage_win {
     uint32_t surf_id;
     int32_t x, y;
     int32_t w, h;
+    int had_first_commit;
     uint64_t z_order;
     ANativeWindow fake_nw;
 };
@@ -304,6 +305,7 @@ static void wlcs_jni_call_static_void(JNIEnv *env, jclass cls, jmethodID mid, va
                 if (lw > 0 && lh > 0) {
                     sw->w = lw;
                     sw->h = lh;
+                    sw->had_first_commit = 1;
                 }
                 nw = &sw->fake_nw;
                 prev_focused = srv->focused_win_id;
@@ -368,6 +370,7 @@ static void wlcs_jni_call_static_void(JNIEnv *env, jclass cls, jmethodID mid, va
         int ch = (int)va_arg(ap, jint);
         struct wlcs_oronix_server *srv_snap = NULL;
         int ptr_sync = 0;
+        int first_buf_commit = 0;
         double px = 0.0, py = 0.0;
         pthread_mutex_lock(&g_stage_lock);
         struct wlcs_oronix_server *srv = g_active_srv;
@@ -376,6 +379,8 @@ static void wlcs_jni_call_static_void(JNIEnv *env, jclass cls, jmethodID mid, va
             struct wlcs_stage_win *sw = stage_find_win_locked(srv, win_id);
             int resized = 0;
             if (sw) {
+                first_buf_commit = (!sw->had_first_commit && cw > 0 && ch > 0);
+                if (first_buf_commit) sw->had_first_commit = 1;
                 resized = (sw->w > 0 && sw->h > 0 && (sw->w != cw || sw->h != ch));
                 sw->w = cw;
                 sw->h = ch;
@@ -393,6 +398,16 @@ static void wlcs_jni_call_static_void(JNIEnv *env, jclass cls, jmethodID mid, va
         if (w && w->in_use) {
             w->desk_w = cw;
             w->desk_h = ch;
+            /* Mirror Mir/GNOME post-map configure on first buffer commit so wlcs <1.8
+             * ConfigurationWindow::dispatch_until_configure() does not time out. */
+            if (first_buf_commit && w->mapped && w->configured &&
+                w->client_idx >= 0 && w->client_idx < MAX_CLIENTS) {
+                struct wl_client *c = &g_clients[w->client_idx];
+                if (c->in_use && !c->dead) {
+                    send_win_configure(w);
+                    flush_or_wake(c);
+                }
+            }
         }
         pthread_mutex_unlock(&g_lock);
 
@@ -1072,6 +1087,7 @@ static void wlcs_server_position_window_absolute(WlcsDisplayServer *server,
                 if (lw > 0 && lh > 0) {
                     sw->w = lw;
                     sw->h = lh;
+                    sw->had_first_commit = 1;
                 }
             }
         } else {

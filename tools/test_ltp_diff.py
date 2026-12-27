@@ -54,6 +54,21 @@ class ManifestParsingTests(unittest.TestCase):
     def test_rejects_xfail_sigsys(self) -> None:
         with self.assertRaisesRegex(ValueError, "xfail:sigsys is forbidden"):
             ltp_diff.parse_manifest("openat01 | nofakeroot | xfail:sigsys | never allowed")
+        with self.assertRaisesRegex(ValueError, "xfail:sigsys is forbidden"):
+            ltp_diff.parse_manifest("openat01 | nofakeroot | xfail:tfail,sigsys | never allowed")
+
+    def test_multi_kind_xfail_parsing_and_validation(self) -> None:
+        entries = ltp_diff.parse_manifest(
+            "openat201 | nofakeroot | xfail:tfail,tconf | arch-dependent ENOSYS"
+        )
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0].expect, "xfail:tfail,tconf")
+        with self.assertRaisesRegex(ValueError, "empty xfail kind"):
+            ltp_diff.parse_manifest("openat201 | nofakeroot | xfail:tfail, | trailing comma")
+        with self.assertRaisesRegex(ValueError, "duplicate xfail kind"):
+            ltp_diff.parse_manifest("openat201 | nofakeroot | xfail:tfail,tfail | dup")
+        with self.assertRaisesRegex(ValueError, "invalid xfail kind"):
+            ltp_diff.parse_manifest("openat201 | nofakeroot | xfail:tfail,bogus | bad")
 
     def test_rejects_duplicate_case_mode(self) -> None:
         raw = (
@@ -142,6 +157,17 @@ class VerdictMatrixTests(unittest.TestCase):
         self.assertEqual(v, "REGRESSION")
         # Degrading from expected tfail to sigsegv is also REGRESSION
         v, _ = ltp_diff.evaluate_verdict("nofakeroot", "xfail:tfail", "tpass", "sigsegv")
+        self.assertEqual(v, "REGRESSION")
+        # Multi-kind xfail matches any listed kind, still rejects unlisted or SIGSYS
+        v, _ = ltp_diff.evaluate_verdict("nofakeroot", "xfail:tfail,tconf", "tpass", "tfail")
+        self.assertEqual(v, "EXPECTED_XFAIL")
+        v, _ = ltp_diff.evaluate_verdict("nofakeroot", "xfail:tfail,tconf", "tpass", "tconf")
+        self.assertEqual(v, "EXPECTED_XFAIL")
+        v, _ = ltp_diff.evaluate_verdict("nofakeroot", "xfail:tfail,tconf", "tpass", "tpass")
+        self.assertEqual(v, "NEW_PASS")
+        v, _ = ltp_diff.evaluate_verdict("nofakeroot", "xfail:tfail,tconf", "tpass", "sigsegv")
+        self.assertEqual(v, "REGRESSION")
+        v, _ = ltp_diff.evaluate_verdict("nofakeroot", "xfail:tfail,tconf", "tpass", "sigsys")
         self.assertEqual(v, "REGRESSION")
 
     def test_new_pass_prompt(self) -> None:

@@ -162,16 +162,26 @@ def parse_manifest(text: str, source: str = "ltp.manifest") -> list[ManifestEntr
         if expect == "pass":
             pass
         elif expect.startswith("xfail:"):
-            kind = expect.split(":", 1)[1]
-            if kind == "sigsys":
+            raw_kinds = expect.split(":", 1)[1]
+            kinds = [k.strip() for k in raw_kinds.split(",")]
+            if not kinds or any(not k for k in kinds):
+                raise ValueError(
+                    f"{source}:{lineno}: empty xfail kind in {expect!r}"
+                )
+            if "sigsys" in kinds:
                 raise ValueError(
                     f"{source}:{lineno}: xfail:sigsys is forbidden "
                     "(SIGSYS is always a REGRESSION)"
                 )
-            if kind not in VALID_XFAIL_KINDS:
+            invalid = [k for k in kinds if k not in VALID_XFAIL_KINDS]
+            if invalid:
                 raise ValueError(
-                    f"{source}:{lineno}: invalid xfail kind {kind!r} "
+                    f"{source}:{lineno}: invalid xfail kind {invalid[0]!r} "
                     f"(expected one of {sorted(VALID_XFAIL_KINDS)})"
+                )
+            if len(set(kinds)) != len(kinds):
+                raise ValueError(
+                    f"{source}:{lineno}: duplicate xfail kind in {expect!r}"
                 )
             if not reason:
                 raise ValueError(
@@ -222,7 +232,11 @@ def evaluate_verdict(
         )
 
     is_xfail = expect.startswith("xfail:")
-    xfail_kind = expect.split(":", 1)[1] if is_xfail else ""
+    xfail_kinds = (
+        frozenset(k.strip() for k in expect.split(":", 1)[1].split(",") if k.strip())
+        if is_xfail
+        else frozenset()
+    )
 
     # Read-only containment negative modes: expect mutating case to be denied with EROFS
     # without crashing and with zero mutation to the host read-only tree.
@@ -241,7 +255,7 @@ def evaluate_verdict(
             )
         if ro_blocked:
             return ("NEW_PASS", f"expected {expect} but RO write was cleanly blocked")
-        if janux_cls == xfail_kind:
+        if janux_cls in xfail_kinds:
             return ("EXPECTED_XFAIL", f"matched {expect}")
         return (
             "REGRESSION",
@@ -266,10 +280,10 @@ def evaluate_verdict(
             f"expected pass, got janux={janux_cls} (native={native_cls})",
         )
 
-    # expect == xfail:<kind>
+    # expect == xfail:<kind>[,<kind>...]
     if janux_cls == "tpass":
         return ("NEW_PASS", f"expected {expect}, but janux now passes (tpass)")
-    if janux_cls == xfail_kind:
+    if janux_cls in xfail_kinds:
         return ("EXPECTED_XFAIL", f"matched {expect}")
     return (
         "REGRESSION",

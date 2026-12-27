@@ -42,6 +42,7 @@ class ExpectationRule:
     line_no: int
     version_op: str | None = None
     version_val: tuple[int, ...] | None = None
+    require_ndebug: bool = False
 
     def applies_to_version(self, wlcs_ver: tuple[int, ...] | None) -> bool:
         if self.version_op is None or self.version_val is None:
@@ -65,7 +66,14 @@ class ExpectationRule:
             return lhs < rhs
         return True
 
-    def matches(self, full_name: str, wlcs_ver: tuple[int, ...] | None) -> bool:
+    def matches(
+        self,
+        full_name: str,
+        wlcs_ver: tuple[int, ...] | None,
+        wlcs_ndebug: bool = False,
+    ) -> bool:
+        if self.require_ndebug and not wlcs_ndebug:
+            return False
         if not self.applies_to_version(wlcs_ver):
             return False
         if any(ch in self.pattern for ch in "*?["):
@@ -148,18 +156,19 @@ def parse_expectations(text: str) -> Expectations:
         pattern = tokens[0]
         ver_op: str | None = None
         ver_val: tuple[int, ...] | None = None
-        if len(tokens) == 2:
-            m = VERSION_CONSTRAINT_RE.match(tokens[1])
-            if not m:
-                raise ValueError(
-                    f"expectations.txt:{line_no}: invalid modifier '{tokens[1]}' "
-                    "(expected @wlcs<op><ver>)"
-                )
-            ver_op = m.group(1)
-            ver_val = tuple(int(p) for p in m.group(2).split("."))
-        elif len(tokens) > 2:
+        require_ndebug = False
+        for mod in tokens[1:]:
+            if mod == "@wlcs-ndebug":
+                require_ndebug = True
+                continue
+            m = VERSION_CONSTRAINT_RE.match(mod)
+            if m and ver_op is None:
+                ver_op = m.group(1)
+                ver_val = tuple(int(p) for p in m.group(2).split("."))
+                continue
             raise ValueError(
-                f"expectations.txt:{line_no}: unexpected extra tokens: {code}"
+                f"expectations.txt:{line_no}: invalid modifier '{mod}' "
+                "(expected @wlcs<op><ver> or @wlcs-ndebug)"
             )
 
         rule = ExpectationRule(
@@ -168,6 +177,7 @@ def parse_expectations(text: str) -> Expectations:
             line_no=line_no,
             version_op=ver_op,
             version_val=ver_val,
+            require_ndebug=require_ndebug,
         )
         if section == "known-xfail":
             known_xfail.append(rule)
@@ -285,6 +295,19 @@ def detect_wlcs_version(
     return None
 
 
+def detect_wlcs_ndebug(wlcs_bin: Path) -> bool:
+    """Return True if the wlcs ELF binary was built with -DNDEBUG (stripping assert(ftruncate))."""
+    try:
+        data = wlcs_bin.read_bytes()
+    except OSError:
+        return False
+    if not data.startswith(b"\x7fELF"):
+        return False
+    if b"test_truncated_shm_file" not in data:
+        return False
+    return b"ftruncate(fd, 12)" not in data
+
+
 def _truncate_failure_lines(
     failures: Sequence[dict], max_lines: int = MAX_FAILURE_LINES
 ) -> tuple[tuple[str, ...], bool]:
@@ -317,8 +340,9 @@ def _matches_any(
     rules: Iterable[ExpectationRule],
     full_name: str,
     wlcs_ver: tuple[int, ...] | None,
+    wlcs_ndebug: bool = False,
 ) -> bool:
-    return any(rule.matches(full_name, wlcs_ver) for rule in rules)
+    return any(rule.matches(full_name, wlcs_ver, wlcs_ndebug) for rule in rules)
 
 
 def evaluate_report(
@@ -326,6 +350,7 @@ def evaluate_report(
     expectations: Expectations,
     wlcs_ver: tuple[int, ...] | None = None,
     elapsed_secs: float | None = None,
+    wlcs_ndebug: bool = False,
 ) -> EvaluationResult:
     passed = 0
     xfail = 0
@@ -347,9 +372,11 @@ def evaluate_report(
                 continue
 
             failures = tc.get("failures") or []
-            is_xfail_rule = _matches_any(expectations.known_xfail, full_name, wlcs_ver)
+            is_xfail_rule = _matches_any(
+                expectations.known_xfail, full_name, wlcs_ver, wlcs_ndebug
+            )
             is_quar_rule = _matches_any(
-                expectations.flake_quarantine, full_name, wlcs_ver
+                expectations.flake_quarantine, full_name, wlcs_ver, wlcs_ndebug
             )
 
             if failures:
@@ -481,6 +508,7 @@ def run_wlcs(args: argparse.Namespace) -> int:
         return 2
 
     wlcs_ver = detect_wlcs_version(wlcs_bin)
+    wlcs_ndebug = detect_wlcs_ndebug(wlcs_bin)
     gtest_filter = build_gtest_filter(expectations.suites)
 
     report_path = Path(args.report)
@@ -550,6 +578,7 @@ def run_wlcs(args: argparse.Namespace) -> int:
         expectations=expectations,
         wlcs_ver=wlcs_ver,
         elapsed_secs=elapsed,
+        wlcs_ndebug=wlcs_ndebug,
     )
     summary_lines = format_summary_lines(result, wlcs_ver, report_path, raw_log_path)
     write_step_summary(summary_lines)
