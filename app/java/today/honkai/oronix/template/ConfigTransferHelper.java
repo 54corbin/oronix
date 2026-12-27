@@ -172,7 +172,6 @@ public final class ConfigTransferHelper {
     private static void exportGlobalScalars(Context app, ConfigBundleLogic.GlobalSettings gs) {
         SharedPreferences sp = PrefsStore.prefs(app);
         for (ConfigBundleLogic.ScalarField f : ConfigBundleLogic.SCALAR_FIELDS) {
-            if (f.section == ConfigBundleLogic.SEC_NETWORK_SENSITIVE) continue;
             switch (f.exportHook) {
                 case ConfigBundleLogic.EXP_PLAIN:
                     gs.setAt(f.index, readPlainExportScalar(sp, f));
@@ -194,21 +193,6 @@ public final class ConfigTransferHelper {
                     break;
                 default:
                     break;
-            }
-        }
-        /* Aquicast sensitive flags are exported together only when at least one is enabled. */
-        int cs = ConfigBundleLogic.SECTION_START[ConfigBundleLogic.SEC_NETWORK_SENSITIVE];
-        int ce = ConfigBundleLogic.SECTION_END[ConfigBundleLogic.SEC_NETWORK_SENSITIVE];
-        boolean anyCast = false;
-        for (int i = cs; i < ce; i++) {
-            if (sp.getBoolean(ConfigBundleLogic.SCALAR_FIELDS[i].prefKey, false)) {
-                anyCast = true;
-                break;
-            }
-        }
-        if (anyCast) {
-            for (int i = cs; i < ce; i++) {
-                gs.setAt(i, sp.getBoolean(ConfigBundleLogic.SCALAR_FIELDS[i].prefKey, false));
             }
         }
     }
@@ -970,10 +954,7 @@ public final class ConfigTransferHelper {
         SharedPreferences.Editor ed = PrefsStore.prefs(app).edit();
         boolean edDirty = false;
         if (doDisplay) edDirty |= stagePlainScalars(ed, gs, ConfigBundleLogic.SEC_DISPLAY, false);
-        if (doNetSens) {
-            edDirty |= stagePlainScalars(ed, gs, ConfigBundleLogic.SEC_NETWORK, true);
-            edDirty |= stagePlainScalars(ed, gs, ConfigBundleLogic.SEC_NETWORK_SENSITIVE, true);
-        }
+        if (doNetSens) edDirty |= stagePlainScalars(ed, gs, ConfigBundleLogic.SEC_NETWORK, true);
         if (doNetSafe) edDirty |= stagePlainScalars(ed, gs, ConfigBundleLogic.SEC_NETWORK, false);
         if (doGpuSafe) edDirty |= stagePlainScalars(ed, gs, ConfigBundleLogic.SEC_GPU, false);
         if (doGpuSens) edDirty |= stagePlainScalars(ed, gs, ConfigBundleLogic.SEC_GPU, true);

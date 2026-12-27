@@ -23,8 +23,6 @@ import today.honkai.oronix.input.ImePolicyLogic;
 import today.honkai.oronix.input.KeyBridgeLogic;
 import today.honkai.oronix.input.KeybindingLogic;
 import today.honkai.oronix.platform.AudioFocusLogic;
-import today.honkai.oronix.platform.CastAtlasLogic;
-import today.honkai.oronix.platform.CastProtocolLogic;
 import today.honkai.oronix.platform.DiagnosticsLogic;
 
 /**
@@ -98,11 +96,6 @@ public final class PrefsStore {
     public static final String FILE_DIALOG_ANDROID = ExternalDisplayLogic.FILE_DIALOG_ANDROID_SAF;
     static final String KEY_FILE_DIALOG_MODE = "file_dialog_mode";
     static final String KEY_EXT_FILE_DIALOG = "ext_display_file_dialog";
-    static final String KEY_CAST_CODEC = "aquicast_codec";
-    static final String KEY_CAST_RES_CAP = "aquicast_res_cap";
-    static final String KEY_CAST_ALLOW_PROXY = "aquicast_allow_proxy";
-    static final String KEY_CAST_ALLOW_LAN_HTTP = "aquicast_allow_lan_http";
-    static final String KEY_CAST_ALLOW_LAN_LAUNCHER = "aquicast_allow_lan_launcher";
 
     /* --- Input / Trackpad / Modifier Rail / Tablet / Gamepad --- */
     public static final String TOUCH_MODE_DIRECT = "direct";
@@ -635,42 +628,25 @@ public final class PrefsStore {
             : I18n.t(S.setsec_file_dialog_linux_short);
     }
 
-    public static String getCastCodec(Context ctx) {
-        return ctx != null
-            ? CastProtocolLogic.normalizeCodecPref(prefs(ctx).getString(KEY_CAST_CODEC, CastProtocolLogic.CODEC_PREF_AUTO))
-            : CastProtocolLogic.CODEC_PREF_AUTO;
-    }
-    public static void setCastCodec(Context ctx, String v) {
-        if (ctx != null) prefs(ctx).edit().putString(KEY_CAST_CODEC, CastProtocolLogic.normalizeCodecPref(v)).apply();
-    }
-    public static String getCastResCap(Context ctx) {
-        return ctx != null
-            ? CastAtlasLogic.normalizeResCap(prefs(ctx).getString(KEY_CAST_RES_CAP, CastAtlasLogic.RES_CAP_AUTO))
-            : CastAtlasLogic.RES_CAP_AUTO;
-    }
-    public static void setCastResCap(Context ctx, String v) {
-        if (ctx != null) prefs(ctx).edit().putString(KEY_CAST_RES_CAP, CastAtlasLogic.normalizeResCap(v)).apply();
-    }
-    public static boolean isCastAllow4k(Context ctx) {
-        return CastAtlasLogic.RES_CAP_4K.equals(getCastResCap(ctx));
-    }
-    public static boolean isCastAllowRemoteProxy(Context ctx) {
-        return ctx != null && prefs(ctx).getBoolean(KEY_CAST_ALLOW_PROXY, false);
-    }
-    public static void setCastAllowRemoteProxy(Context ctx, boolean v) {
-        if (ctx != null) prefs(ctx).edit().putBoolean(KEY_CAST_ALLOW_PROXY, v).apply();
-    }
-    public static boolean isCastAllowLanHttp(Context ctx) {
-        return ctx != null && prefs(ctx).getBoolean(KEY_CAST_ALLOW_LAN_HTTP, false);
-    }
-    public static void setCastAllowLanHttp(Context ctx, boolean v) {
-        if (ctx != null) prefs(ctx).edit().putBoolean(KEY_CAST_ALLOW_LAN_HTTP, v).apply();
-    }
-    public static boolean isCastAllowLanLauncher(Context ctx) {
-        return ctx != null && prefs(ctx).getBoolean(KEY_CAST_ALLOW_LAN_LAUNCHER, false);
-    }
-    public static void setCastAllowLanLauncher(Context ctx, boolean v) {
-        if (ctx != null) prefs(ctx).edit().putBoolean(KEY_CAST_ALLOW_LAN_LAUNCHER, v).apply();
+    /** Removes retired Aquicast preference keys from SharedPreferences once on cold start. */
+    public static void pruneLegacyCastPrefs(Context ctx) {
+        if (ctx == null) return;
+        SharedPreferences sp = prefs(ctx);
+        String[] legacyKeys = {
+            "aquicast_codec",
+            "aquicast_res_cap",
+            "aquicast_allow_proxy",
+            "aquicast_allow_lan_http",
+            "aquicast_allow_lan_launcher"
+        };
+        SharedPreferences.Editor ed = null;
+        for (String k : legacyKeys) {
+            if (sp.contains(k)) {
+                if (ed == null) ed = sp.edit();
+                ed.remove(k);
+            }
+        }
+        if (ed != null) ed.apply();
     }
 
     /* ======================== INPUT / TRACKPAD / TABLET / GAMEPAD / AUDIO ======================== */

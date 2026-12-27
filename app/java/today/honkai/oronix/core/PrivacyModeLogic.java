@@ -340,17 +340,6 @@ public final class PrivacyModeLogic {
         return appLockEnabled && deviceSecure && locked;
     }
 
-    /** Determines whether Aquicast must fail-closed and stop immediately upon lock. */
-    public static boolean shouldStopCastOnLock(boolean appLockEnabled, boolean locked,
-                                               boolean deviceSecure) {
-        return appLockEnabled && deviceSecure && locked;
-    }
-
-    /** Determines whether enabling Aquicast requires the privacy warning dialog. */
-    public static boolean shouldWarnOnCastStart(boolean appLockEnabled, boolean screenSecureEnabled) {
-        return appLockEnabled || screenSecureEnabled;
-    }
-
     /**
      * Selects the platform-native authentication strategy for Android API 29..35+ with zero AndroidX.
      *

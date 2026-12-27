@@ -1,8 +1,5 @@
 package today.honkai.oronix;
 
-import android.app.Notification;
-import android.app.NotificationManager;
-import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
@@ -14,29 +11,23 @@ import android.util.Log;
 import android.widget.Toast;
 import java.io.File;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.PrefsStore;
-import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.platform.AppProcessRunner;
 import today.honkai.oronix.platform.AudioFocusController;
 import today.honkai.oronix.platform.AudioFocusLogic;
-import today.honkai.oronix.platform.CastServer;
 import today.honkai.oronix.platform.PrivacyController;
 import today.honkai.oronix.platform.ProcInstanceMapper;
 import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.TerminalSessionManager;
 import today.honkai.oronix.platform.WakeLockController;
 import today.honkai.oronix.portal.PortalBridge;
-import today.honkai.oronix.ui.SettingsSectionActivity;
 import today.honkai.oronix.usb.UsbBridgeClient;
 import today.honkai.oronix.usb.UsbServer;
 import today.honkai.oronix.usb.UsbStorageManager;
@@ -57,15 +48,9 @@ public final class LinuxService extends Service {
     private static final String ACTION_RESTORE_AUDIO = "today.honkai.oronix.RESTORE_AUDIO";
     private static final String ACTION_DISABLE_MIC = "today.honkai.oronix.DISABLE_MIC";
     private static final String ACTION_DISABLE_USB = "today.honkai.oronix.DISABLE_USB";
-    private static final String ACTION_CAST_START = "today.honkai.oronix.CAST_START";
-    private static final String ACTION_CAST_STOP = "today.honkai.oronix.CAST_STOP";
-    private static final int NOTIF_ID_CAST = 1003;
-    private static final int REQ_CAST_OPEN = 3;
-    private static final int REQ_CAST_STOP = 4;
     private static final String EXTRA_INSTANCE_ID = "instance_id";
     private static final String EXTRA_APP_KEY = "app_key";
     private static final String EXTRA_LAUNCH_TOKEN = "launch_token";
-    private static final String EXTRA_ALLOW_LAN_HTTP = "allow_lan_http";
 
     public interface LaunchListener {
         void onAppExited(int token, int exitCode, String tail);
@@ -120,7 +105,6 @@ public final class LinuxService extends Service {
 
     private final WakeLockController wakeLocks = new WakeLockController();
     private final AudioFocusController audioFocus = new AudioFocusController();
-    private final Runnable castStatusListener = this::onCastStatusChanged;
     private final PrivacyController.Listener privacyListener = this::onPrivacyStateChanged;
     private final PulseServer.ActiveStreamsListener recordStreamsListener = this::onRecordStreamsChanged;
     private final UsbServer.StatusListener usbStatusListener = this::onUsbStatusChanged;
@@ -298,11 +282,6 @@ public final class LinuxService extends Service {
     public static void stopInstance(Context ctx, String instanceId) { if (instance != null) dispatchAction(ctx, ACTION_STOP, instanceId, false); }
     public static void restartInstance(Context ctx, String instanceId) { dispatchAction(ctx, ACTION_RESTART, instanceId, true); }
     static void stopAll(Context ctx) { if (instance != null) dispatchAction(ctx, ACTION_STOP_ALL, null, false); }
-    public static void startCast(Context ctx) { dispatchAction(ctx, ACTION_CAST_START, null, true); }
-    public static void stopCast(Context ctx) {
-        if (instance != null) dispatchAction(ctx, ACTION_CAST_STOP, null, false);
-        else CastServer.stop();
-    }
 
     public static void launchApp(Context ctx, String instanceId, String appKey, int token) {
         Intent i = new Intent(ctx, LinuxService.class)
@@ -311,68 +290,6 @@ public final class LinuxService extends Service {
             .putExtra(EXTRA_APP_KEY, appKey)
             .putExtra(EXTRA_LAUNCH_TOKEN, token);
         ctx.startForegroundService(i);
-    }
-
-    /**
-     * Launches a visible GUI app on {@code OronixSvcWorker} ONLY if {@code instId} is already
-     * running (never cold-starts the instance or forces an uncached catalog rescan).
-     */
-    public static boolean launchAppIfRunning(Context ctx, String instId, String appKey) {
-        if (ctx == null || instId == null || instId.isEmpty() || appKey == null || appKey.isEmpty()) {
-            return false;
-        }
-        LinuxService svc = instance;
-        if (svc == null || svc.destroyed || SessionManager.getRunningSession(instId) == null) {
-            return false;
-        }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            return svc.enqueueWorkerTask(() -> {
-                SessionManager.InstanceSession sess = SessionManager.getRunningSession(instId);
-                if (sess == null) return;
-                Instance inst = InstanceStore.find(svc, instId);
-                AppCatalog.LinuxApp app = AppCatalog.findAppNoRescan(inst, appKey);
-                if (inst == null || app == null || app.terminal || app.desktopWm || !AppCatalog.isVisible(inst, app)) return;
-                AppProcessRunner.launchApp(svc, sess, inst, app, AppProcessRunner.nextLaunchToken());
-            }, null);
-        }
-        CountDownLatch latch = new CountDownLatch(1);
-        AtomicBoolean done = new AtomicBoolean(false);
-        AtomicBoolean ok = new AtomicBoolean(false);
-        MAIN.post(() -> {
-            LinuxService cur = instance;
-            if (cur == null || cur.destroyed) {
-                latch.countDown();
-                return;
-            }
-            boolean queued = cur.enqueueWorkerTask(() -> {
-                SessionManager.InstanceSession sess = SessionManager.getRunningSession(instId);
-                if (sess == null) {
-                    latch.countDown();
-                    return;
-                }
-                Instance inst = InstanceStore.find(cur, instId);
-                AppCatalog.LinuxApp app = AppCatalog.findAppNoRescan(inst, appKey);
-                if (inst == null || app == null || app.terminal || app.desktopWm || !AppCatalog.isVisible(inst, app)) {
-                    latch.countDown();
-                    return;
-                }
-                if (!done.compareAndSet(false, true)) {
-                    latch.countDown();
-                    return;
-                }
-                ok.set(true);
-                latch.countDown();
-                AppProcessRunner.launchApp(cur, sess, inst, app, AppProcessRunner.nextLaunchToken());
-            }, latch::countDown);
-            if (!queued) latch.countDown();
-        });
-        try {
-            latch.await(2500L, TimeUnit.MILLISECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-        done.compareAndSet(false, true);
-        return ok.get();
     }
 
     public static void ensureTerminal(Context ctx, String instanceId, Consumer<String> onUrl) {
@@ -420,7 +337,6 @@ public final class LinuxService extends Service {
                     if (instance == svc) {
                         svc.updateForegroundNotif(false);
                         svc.audioFocus.refreshLocale();
-                        svc.syncCastNotification();
                     }
                 } catch (Throwable t) {
                     Log.w(TAG, "refreshLocale failed: " + t.getMessage());
@@ -438,7 +354,6 @@ public final class LinuxService extends Service {
         PulseServer.addActiveRecordStreamsListener(recordStreamsListener);
         UsbServer.addStatusListener(usbStatusListener);
         syncMicPolicy(this);
-        CastServer.addStatusListener(castStatusListener);
         PrivacyController.addListener(privacyListener);
         worker = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "OronixSvcWorker");
@@ -543,17 +458,8 @@ public final class LinuxService extends Service {
         });
     }
 
-    private void onCastStatusChanged() {
-        if (destroyed || instance != this) return;
-        syncCastNotification();
-        PortalBridge.syncFileChooserPolicy(this);
-    }
-
     private void onPrivacyStateChanged(boolean locked) {
         if (destroyed || instance != this) return;
-        if (locked && PrivacyController.shouldStopCastOnLock() && CastServer.isRunning()) {
-            enqueueOrAbort(CastServer::stop, null);
-        }
         MAIN.post(() -> {
             try {
                 if (instance == this && !destroyed) {
@@ -561,85 +467,11 @@ public final class LinuxService extends Service {
                         updateForegroundNotif(false);
                     }
                     audioFocus.refreshLocale();
-                    syncCastNotification();
                 }
             } catch (Throwable t) {
                 Log.w(TAG, "onPrivacyStateChanged notif update failed: " + t.getMessage());
             }
         });
-    }
-
-    private void syncCastNotification() {
-        if (destroyed || instance != this) return;
-        try {
-            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm == null) return;
-            if (!CastServer.isRunning()) {
-                nm.cancel(NOTIF_ID_CAST);
-                return;
-            }
-            WakeLockController.refreshChannel(this);
-            Intent openIntent = SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_AQUICAST);
-            openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            PendingIntent openPi = PendingIntent.getActivity(
-                this, REQ_CAST_OPEN, openIntent,
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            Intent stopIntent = new Intent(this, LinuxService.class).setAction(ACTION_CAST_STOP);
-            PendingIntent stopPi = PendingIntent.getService(
-                this, REQ_CAST_STOP, stopIntent,
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            boolean redact = PrivacyController.shouldRedactNotifications();
-            String body;
-            if (redact) {
-                body = I18n.t(S.privacy_notif_cast_redacted);
-            } else {
-                int port = CastServer.activePort();
-                boolean lan = CastServer.isLanHttpActive();
-                int clientCount = CastServer.connectedClientCount();
-                boolean connected = clientCount > 0;
-                String peer = CastServer.connectedPeerAddress();
-                String lanIp = CastServer.cachedLanIp();
-                String lanHost = !lanIp.isEmpty() ? lanIp : "0.0.0.0";
-                if (connected) {
-                    String peerDisplay = !peer.isEmpty() ? peer : lanHost;
-                    if (clientCount > 1) {
-                        if (lan) {
-                            body = I18n.t(S.svc_notif_cast_connected_remote_multi, clientCount, peerDisplay, port);
-                        } else if (!peer.isEmpty() && CastServer.isRemoteClientConnected()) {
-                            body = I18n.t(S.svc_notif_cast_connected_peer_multi, clientCount, peer, port);
-                        } else {
-                            body = I18n.t(S.svc_notif_cast_connected_multi, port, clientCount);
-                        }
-                    } else {
-                        if (lan) {
-                            body = I18n.t(S.svc_notif_cast_connected_remote, peerDisplay, port);
-                        } else if (!peer.isEmpty() && CastServer.isRemoteClientConnected()) {
-                            body = I18n.t(S.svc_notif_cast_connected_peer, peer, port);
-                        } else {
-                            body = I18n.t(S.svc_notif_cast_connected, port);
-                        }
-                    }
-                } else if (lan) {
-                    body = I18n.t(S.svc_notif_cast_listening_lan, lanHost, port);
-                } else {
-                    body = I18n.t(S.svc_notif_cast_listening, port);
-                }
-            }
-            Notification.Builder nb = new Notification.Builder(this, WakeLockController.CHANNEL_ID)
-                .setContentTitle(I18n.t(S.svc_notif_cast_title))
-                .setContentText(body)
-                .setSmallIcon(R.drawable.ic_display)
-                .setContentIntent(openPi)
-                .addAction(new Notification.Action.Builder(null, I18n.t(S.svc_notif_cast_stop), stopPi).build())
-                .setOngoing(true)
-                .setOnlyAlertOnce(true);
-            if (redact) {
-                nb.setVisibility(Notification.VISIBILITY_SECRET);
-            }
-            nm.notify(NOTIF_ID_CAST, nb.build());
-        } catch (Throwable t) {
-            Log.w(TAG, "syncCastNotification failed: " + t.getMessage());
-        }
     }
 
     private SessionManager.InstanceSession startSessionFor(Instance inst) {
@@ -657,7 +489,7 @@ public final class LinuxService extends Service {
         String instId = intent != null ? intent.getStringExtra(EXTRA_INSTANCE_ID) : null;
 
         if (ACTION_START.equals(action) || ACTION_RESTART.equals(action)
-                || ACTION_LAUNCH_APP.equals(action) || ACTION_CAST_START.equals(action)) {
+                || ACTION_LAUNCH_APP.equals(action)) {
             boolean micOk = updateForegroundNotif(true);
             boolean wantMic = PrefsStore.isMicEffectivelyEnabled(this);
             micFgsDeferred = wantMic && !micOk;
@@ -682,25 +514,8 @@ public final class LinuxService extends Service {
             maybeStopOrRefreshNotif();
             return START_NOT_STICKY;
         }
-        if (ACTION_CAST_START.equals(action)) {
-            if (PrivacyController.shouldStopCastOnLock()) {
-                maybeStopOrRefreshNotif();
-                return START_NOT_STICKY;
-            }
-            boolean hasLanExtra = intent != null && intent.hasExtra(EXTRA_ALLOW_LAN_HTTP);
-            boolean allowLan = hasLanExtra && intent.getBooleanExtra(EXTRA_ALLOW_LAN_HTTP, false);
-            enqueueOrAbort(() -> {
-                if (hasLanExtra) CastServer.start(this, allowLan);
-                else CastServer.start(this);
-            }, null);
-            return START_NOT_STICKY;
-        }
-        if (ACTION_CAST_STOP.equals(action)) {
-            enqueueOrAbort(CastServer::stop, null);
-            return START_NOT_STICKY;
-        }
         if (ACTION_STOP_ALL.equals(action)) {
-            enqueueOrAbort(() -> { CastServer.stop(); SessionManager.stopAll(); syncRuntimeControllers(); }, null);
+            enqueueOrAbort(() -> { SessionManager.stopAll(); syncRuntimeControllers(); }, null);
             return START_NOT_STICKY;
         }
         if (ACTION_STOP.equals(action)) {
@@ -760,15 +575,9 @@ public final class LinuxService extends Service {
     public void onDestroy() {
         PulseServer.removeActiveRecordStreamsListener(recordStreamsListener);
         UsbServer.removeStatusListener(usbStatusListener);
-        CastServer.removeStatusListener(castStatusListener);
         PrivacyController.removeListener(privacyListener);
-        CastServer.stop();
         micFgsDeferred = false;
         WakeLockController.resetForegroundState();
-        try {
-            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) nm.cancel(NOTIF_ID_CAST);
-        } catch (Throwable ignored) {}
         List<SessionManager.InstanceSession> leftover = SessionManager.detachAllForDestroy(() -> {
             destroyed = true;
             if (instance == this) { instance = null; return true; }

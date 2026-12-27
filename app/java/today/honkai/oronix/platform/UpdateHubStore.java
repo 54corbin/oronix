@@ -70,7 +70,6 @@ public final class UpdateHubStore {
     public static final String STAGE_APP_COMPAT = "app_compat";
     public static final String STAGE_GPU_CATALOG = "gpu_catalog";
     public static final String STAGE_PRESETS = "presets";
-    public static final String STAGE_AQUICAST = "aquicast";
 
     private static final Object MANIFEST_LOCK = new Object();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -648,19 +647,6 @@ public final class UpdateHubStore {
             effUsb,
             skipped, zh);
 
-        /* 3. Aquicast Web Client */
-        CastWebLogic.InstalledWebMeta castInstalled = CastWebStore.readInstalledMeta(app);
-        CastWebStore.RemoteManifestMeta castRemote = CastWebStore.readCachedRemoteManifestMeta(app);
-        ComponentHubLogic.ComponentStatus aquicastStatus = ComponentHubLogic.evaluateAquicastBundle(
-            castInstalled != null,
-            castInstalled != null ? castInstalled.version : "",
-            castInstalled != null ? castInstalled.sha256 : "",
-            castRemote != null ? castRemote.version : "",
-            castRemote != null ? castRemote.sha256 : "",
-            castRemote != null ? castRemote.date : "",
-            "",
-            skipped);
-
         /* Collect Nix instances once for GPU drivers + Managed Base evaluations. */
         List<Instance> allInstances = InstanceStore.list(app);
         List<Instance> nixInstances = new ArrayList<>();
@@ -859,7 +845,7 @@ public final class UpdateHubStore {
             MirrorCatalogStore.isUsingVerifiedOnline(app));
 
         List<ComponentHubLogic.ComponentStatus> components = Arrays.asList(
-            selfStatus, kbStatus, usbStatus, aquicastStatus, gpuStatus, baseStatus, compatStatus, mirrorsStatus);
+            selfStatus, kbStatus, usbStatus, gpuStatus, baseStatus, compatStatus, mirrorsStatus);
         ComponentHubLogic.HubSummary summary = ComponentHubLogic.summarize(components, dismissedFp);
 
         HubSnapshot snap = new HubSnapshot(
@@ -994,11 +980,6 @@ public final class UpdateHubStore {
                         fetchManifestOnline(app, null);
                     } catch (Throwable ignored) {}
                 }
-                try {
-                    if (CastWebStore.readInstalledMeta(app) != null) {
-                        CastWebStore.checkLatestManifestMeta(app, null);
-                    }
-                } catch (Throwable ignored) {}
 
                 PrefsStore.setLastUpdateCheckMs(app, System.currentTimeMillis());
                 buildSnapshot(app);
@@ -1013,8 +994,8 @@ public final class UpdateHubStore {
     }
 
     /**
-     * Manual "Check All Now" runner covering all Tier 1 & Tier 2 sources (including Aquicast manifest
-     * even when not yet installed). Collects per-source errors without aborting remaining checks.
+     * Manual "Check All Now" runner covering all Tier 1 & Tier 2 sources.
+     * Collects per-source errors without aborting remaining checks.
      */
     public static ManualCheckReport checkAllNow(Context ctx, HttpClient.CancelToken cancel,
                                                 Consumer<String> onStage) {
@@ -1183,34 +1164,6 @@ public final class UpdateHubStore {
                         String msg = safeErr(t);
                         errors.put(STAGE_PRESETS, msg);
                         failureSummaries.add("presets-index.json: " + msg);
-                    }
-                }
-            }
-        }
-
-        /* 5. Aquicast Web Client manifest (always checked on manual refresh so latest version is visible). */
-        if (!cancelled) {
-            if (isCancelled(cancel)) {
-                cancelled = true;
-            } else {
-                notifyStage(onStage, STAGE_AQUICAST);
-                try {
-                    CastWebStore.RemoteManifestMeta prev = CastWebStore.readCachedRemoteManifestMeta(app);
-                    CastWebStore.RemoteManifestMeta cur = CastWebStore.checkLatestManifestMeta(app, cancel);
-                    if (cur != null && (prev == null
-                            || !cur.sha256.equals(prev.sha256)
-                            || !cur.version.equals(prev.version))) {
-                        anyUpdated = true;
-                    }
-                } catch (HttpClient.CancelledException ce) {
-                    cancelled = true;
-                } catch (Throwable t) {
-                    if (isCancelled(cancel)) {
-                        cancelled = true;
-                    } else {
-                        String msg = safeErr(t);
-                        errors.put(STAGE_AQUICAST, msg);
-                        failureSummaries.add("aquicast web-v1.json: " + msg);
                     }
                 }
             }

@@ -45,7 +45,6 @@ import today.honkai.oronix.gpu.TurnipActivity;
 import today.honkai.oronix.gpu.TurnipLogic;
 import today.honkai.oronix.gpu.TurnipRepo;
 import today.honkai.oronix.gpu.TurnipStore;
-import today.honkai.oronix.platform.CastServer;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.ReliabilityUi;
 import today.honkai.oronix.platform.UpdateHubStore;
@@ -111,11 +110,6 @@ public final class MainActivity extends OronixActivity {
     private boolean resumed = false;
     private final Runnable gamepadListener = () -> {
         if (resumed && isAlive() && activeTab == 1) {
-            renderCurrentTab();
-        }
-    };
-    private final Runnable castStatusListener = () -> {
-        if (resumed && isAlive()) {
             renderCurrentTab();
         }
     };
@@ -334,7 +328,6 @@ public final class MainActivity extends OronixActivity {
         ExternalDisplayController.getInstance().ensureMonitoring(this);
         ExternalDisplayController.getInstance().addListener(extDisplayListener);
         GamepadServer.addDeviceListener(gamepadListener);
-        CastServer.addStatusListener(castStatusListener);
         UpdateHubStore.addListener(updateHubListener);
         UpdateHubStore.refreshSnapshotAsync(this);
         UpdateHubStore.maybeRunPassiveRefreshAsync(this);
@@ -378,7 +371,6 @@ public final class MainActivity extends OronixActivity {
         ReliabilityMonitor.removeIncidentListener(incidentListener);
         ExternalDisplayController.getInstance().removeListener(extDisplayListener);
         GamepadServer.removeDeviceListener(gamepadListener);
-        CastServer.removeStatusListener(castStatusListener);
         UpdateHubStore.removeListener(updateHubListener);
     }
 
@@ -494,7 +486,6 @@ public final class MainActivity extends OronixActivity {
 
         GuideBanners.maybeAddUnsupportedAbiBanner(this, p, col);
         GuideBanners.maybeAddExternalDisplayBanner(this, p, col);
-        GuideBanners.maybeAddAquicastBanner(this, p, col);
         maybeAddHomeUpdateBanner(col);
         GuideBanners.maybeAddWsiMissingBanner(this, p, col, UpdateHubStore.getCachedSnapshot());
         ReliabilityUi.maybeAddIncidentCard(this, p, col, this::renderCurrentTab);
@@ -699,15 +690,6 @@ public final class MainActivity extends OronixActivity {
         if (ExternalDisplayController.isProjecting()) return I18n.t(S.ext_status_projecting);
         if (ExternalDisplayController.getInstance().hasAvailableDisplay()) return I18n.t(S.ext_status_connected);
         return SettingsSectionActivity.extResolutionShortLabel(PrefsStore.getExtResolution(this));
-    }
-
-    private String aquicastSummary() {
-        if (!CastServer.isRunning()) return I18n.t(S.common_disabled);
-        int count = CastServer.connectedClientCount();
-        if (count > 1) return I18n.t(S.setsec_cast_state_connected_multi, count);
-        return count > 0
-            ? I18n.t(S.setsec_cast_state_connected)
-            : I18n.t(S.setsec_cast_state_listening, CastServer.activePort());
     }
 
     private void openStoragePermissionSettings() {
@@ -933,9 +915,6 @@ public final class MainActivity extends OronixActivity {
             case SettingsSearchLogic.TARGET_EXT_DISPLAY:
                 openSettingsSection(SettingsSectionActivity.SECTION_EXT_DISPLAY);
                 break;
-            case SettingsSearchLogic.TARGET_AQUICAST:
-                openSettingsSection(SettingsSectionActivity.SECTION_AQUICAST);
-                break;
             case SettingsSearchLogic.TARGET_INPUT_CONTROLS:
                 openSettingsSection(SettingsSectionActivity.SECTION_INPUT_CONTROLS);
                 break;
@@ -1125,10 +1104,7 @@ public final class MainActivity extends OronixActivity {
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_CUTOUT))
                 .nav(I18n.t(S.main_set_ext_display), null,
                     extDisplaySummary(),
-                    () -> openSettingsSection(SettingsSectionActivity.SECTION_EXT_DISPLAY))
-                .nav(I18n.t(S.main_set_aquicast), null,
-                    aquicastSummary(),
-                    () -> openSettingsSection(SettingsSectionActivity.SECTION_AQUICAST)))
+                    () -> openSettingsSection(SettingsSectionActivity.SECTION_EXT_DISPLAY)))
             /* 3. Input & Keyboard */
             .section(I18n.t(S.main_sec_input_keyboard), card -> card
                 .nav(I18n.t(S.main_set_input_controls), null,
@@ -1227,8 +1203,7 @@ public final class MainActivity extends OronixActivity {
         int cnt = 0;
         String[] extIds = {
             UpdateManifestLogic.ID_KEYBRIDGE,
-            UpdateManifestLogic.ID_USBBRIDGE,
-            UpdateManifestLogic.ID_AQUICAST
+            UpdateManifestLogic.ID_USBBRIDGE
         };
         for (String id : extIds) {
             ComponentHubLogic.ComponentStatus st = snap.byId(id);

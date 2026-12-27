@@ -42,7 +42,6 @@ public final class SettingsSectionActivity extends OronixActivity {
     public static final String SECTION_USB = "usb";
     public static final String SECTION_FILE_DIALOG = "file_dialog";
     public static final String SECTION_EXT_DISPLAY = "ext_display";
-    public static final String SECTION_AQUICAST = "aquicast";
     public static final String SECTION_NETWORK = "network";
     public static final String SECTION_LANG = "lang";
     public static final String SECTION_BINDS = "binds";
@@ -239,7 +238,6 @@ public final class SettingsSectionActivity extends OronixActivity {
             case SECTION_CUTOUT:
             case SECTION_FILE_DIALOG:
             case SECTION_EXT_DISPLAY:
-            case SECTION_AQUICAST:
             case SECTION_HUD:
                 return new SettingsDisplaySection(host);
             case SECTION_IME_MODE:

@@ -70,9 +70,9 @@ public final class ConfigBundleLogicTest {
         testCrossStageIntegration();
         testUpdatePrefsRoundTripAndLegacyCompat();
         testGuestGpuModeBundlePortability();
-        testGoldenFull62ScalarsByteExact();
+        testGoldenFull57ScalarsByteExact();
         testGoldenScalarEdgeCasesNormalizationAndWarnings();
-        testGoldenCastAllowEdgeCasesAndImportOptions();
+        testLegacyAquicastBackupMigrationAndImportOptions();
         testScalarTableInvariantsAndPrefsStoreCrossCheck();
 
         System.out.println("ConfigBundleLogicTest: ALL " + passed + " CHECKS PASSED");
@@ -212,8 +212,6 @@ public final class ConfigBundleLogicTest {
         gs.setScalar("localHwKbdMode", "direct");
         gs.setScalar("localHwKbdImeWindow", "auto");
         gs.setScalar("fileDialogMode", "android_saf");
-        gs.setScalar("castCodec", "hevc");
-        gs.setScalar("castResCap", "4k");
         gs.setScalar("touchMode", "trackpad");
         gs.setScalar("trackpadSensitivity", 1.75f);
         gs.setScalar("trackpadNaturalScroll", false);
@@ -254,9 +252,6 @@ public final class ConfigBundleLogicTest {
         gs.customSources.add(new NixStoreLogic.SourceSpec(
             "my-flake", "My Flake", NixStoreLogic.SOURCE_TYPE_FLAKE,
             "github:alice/my-flake", "https://example.com/index.json", "packages.", "my-cache", false));
-        gs.setScalar("castAllowRemoteProxy", true);
-        gs.setScalar("castAllowLanHttp", true);
-        gs.setScalar("castAllowLanLauncher", false);
 
         gs.setScalar("hostGpuMode", "system");
         gs.setScalar("zink", false);
@@ -281,7 +276,7 @@ public final class ConfigBundleLogicTest {
 
         String json = ConfigBundleLogic.serialize(b);
         check(json.contains("\"kind\": \"backup\""), "backup JSON has kind backup");
-        check(json.contains("\"networkSensitive\""), "backup JSON isolates LAN cast flags in networkSensitive");
+        check(!json.contains("\"networkSensitive\""), "backup JSON never emits retired networkSensitive");
         check(json.contains("127.0.0.1:1080"), "backup JSON retains per-instance proxy");
         check(json.contains("/mnt/work"), "backup JSON retains per-instance binds");
         check(json.contains("/opt/work/icd.json"), "backup JSON retains per-instance vkIcd");
@@ -300,7 +295,6 @@ public final class ConfigBundleLogicTest {
             && "left".equals(pgs.getString("extDockPos")) && "direct".equals(pgs.getString("extHwKbdMode"))
             && "direct".equals(pgs.getString("localHwKbdMode")) && "auto".equals(pgs.getString("localHwKbdImeWindow"))
             && "android_saf".equals(pgs.getString("fileDialogMode"))
-            && "hevc".equals(pgs.getString("castCodec")) && "4k".equals(pgs.getString("castResCap"))
             && "trackpad".equals(pgs.getString("touchMode"))
             && Math.abs(pgs.getFloat("trackpadSensitivity") - 1.75f) < 0.01f
             && Boolean.FALSE.equals(pgs.getBool("trackpadNaturalScroll"))
@@ -324,11 +318,8 @@ public final class ConfigBundleLogicTest {
             && "https://gh.example.com".equals(pgs.getString("githubCustomMirror"))
             && "OronixTest/1.0".equals(pgs.getString("userAgent"))
             && "http://10.0.0.2:7890".equals(pgs.getString("proxy"))
-            && pgs.customMirrors.size() == 1 && pgs.extraCaches.size() == 2 && pgs.customSources.size() == 1
-            && Boolean.TRUE.equals(pgs.getBool("castAllowRemoteProxy"))
-            && Boolean.TRUE.equals(pgs.getBool("castAllowLanHttp"))
-            && Boolean.FALSE.equals(pgs.getBool("castAllowLanLauncher")),
-            "all networkAndMirrors + networkSensitive settings round-tripped");
+            && pgs.customMirrors.size() == 1 && pgs.extraCaches.size() == 2 && pgs.customSources.size() == 1,
+            "all networkAndMirrors settings round-tripped");
 
         check("system".equals(pgs.getString("hostGpuMode")) && Boolean.FALSE.equals(pgs.getBool("zink"))
             && Boolean.FALSE.equals(pgs.getBool("compatGlycin")) && Boolean.TRUE.equals(pgs.getBool("compatSandbox"))
@@ -353,8 +344,7 @@ public final class ConfigBundleLogicTest {
             + "        \"publicKey\": \"evil-1:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=\",\n"
             + "        \"enabled\": false\n"
             + "      }],\n"
-            + "      \"github_token\": \"ghp_secret123\",\n"
-            + "      \"castAllowLanHttp\": true\n"
+            + "      \"github_token\": \"ghp_secret123\"\n"
             + "    }\n"
             + "  },\n"
             + "  \"instances\": []\n"
@@ -364,8 +354,6 @@ public final class ConfigBundleLogicTest {
         check(MirrorLogic.BUILTIN_HONKAI_CACHE.url.equals(honkai.url)
             && MirrorLogic.BUILTIN_HONKAI_CACHE.publicKey.equals(honkai.publicKey)
             && !honkai.enabled, "builtin cache URL/key cannot be spoofed while enabled state is preserved");
-        check(Boolean.TRUE.equals(spoofed.globalSettings.getBool("castAllowLanHttp")),
-            "castAllowLanHttp also accepted inside networkAndMirrors");
     }
 
     private static void testDangerousEnvHardBlockingAndAllowLocalBuild() throws Exception {
@@ -433,7 +421,6 @@ public final class ConfigBundleLogicTest {
         ConfigBundleLogic.ConfigBundle b = new ConfigBundleLogic.ConfigBundle();
         b.kind = ConfigBundleLogic.KIND_BACKUP;
         b.globalSettings.setScalar("proxy", "127.0.0.1:7890");
-        b.globalSettings.setScalar("castAllowLanHttp", true);
         b.globalSettings.extraCaches.add(new MirrorLogic.ExtraCacheSpec(
             "custom-c", "Custom Cache", "https://c.example.org",
             "c.example.org-1:CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=", 0, true, false));
@@ -460,8 +447,8 @@ public final class ConfigBundleLogicTest {
         check(r.hasSensitiveItems(), "sensitive items detected");
         check(r.hasCustomApps() && r.customApps.get(0).contains("mytool --go"), "customApps verbatim");
         check(r.hasExtraEnvAndArgs() && r.extraEnvAndArgs.size() == 4, "extraEnv + extraArgs verbatim count");
-        check(r.hasNetworkAndSources() && r.networkAndSources.size() == 3,
-            "proxy + custom cache + LAN cast reported in networkAndSources");
+        check(r.hasNetworkAndSources() && r.networkAndSources.size() == 2,
+            "proxy + custom cache reported in networkAndSources");
         check(r.hasHostBindsAndIcd() && r.hostBindsAndIcd.size() == 2, "binds + vkIcd reported in hostBindsAndIcd");
         check(r.hasNonBuiltinPackages() && r.nonBuiltinPackages.get(0).contains("my-custom-src#foo"),
             "non-builtin package flagged");
@@ -847,13 +834,13 @@ public final class ConfigBundleLogicTest {
             "machine-local guestGpuPackId is never retained or re-serialized");
     }
 
-    private static void testGoldenFull62ScalarsByteExact() throws Exception {
+    private static void testGoldenFull57ScalarsByteExact() throws Exception {
         ConfigBundleLogic.ConfigBundle b = new ConfigBundleLogic.ConfigBundle();
         b.kind = ConfigBundleLogic.KIND_BACKUP;
         b.exportedAtMs = 1766654600000L;
         b.appVersion = "0.5.11";
 
-        /* All 42 displayAndInput scalar fields */
+        /* All 40 displayAndInput scalar fields */
         ConfigBundleLogic.GlobalSettings gs = b.globalSettings;
         gs.setScalar("appLang", "zh-CN");
         gs.setScalar("theme", "dark");
@@ -873,8 +860,6 @@ public final class ConfigBundleLogicTest {
         gs.setScalar("localHwKbdMode", "direct");
         gs.setScalar("localHwKbdImeWindow", "auto");
         gs.setScalar("fileDialogMode", "android_saf");
-        gs.setScalar("castCodec", "hevc");
-        gs.setScalar("castResCap", "4k");
         gs.setScalar("touchMode", "trackpad");
         gs.setScalar("trackpadSensitivity", 1.75f);
         gs.setScalar("trackpadNaturalScroll", false);
@@ -898,7 +883,7 @@ public final class ConfigBundleLogicTest {
         gs.setScalar("extTabletHideDock", false);
         gs.setScalar("keepCpuAwake", true);
 
-        /* All 11 networkAndMirrors (8) + networkSensitive (3) scalar fields */
+        /* All 8 networkAndMirrors scalar fields */
         gs.setScalar("mirror", "tuna");
         gs.setScalar("syncMirrors", false);
         gs.setScalar("githubMirrorMode", "custom");
@@ -907,9 +892,6 @@ public final class ConfigBundleLogicTest {
         gs.setScalar("autoCheckUpdates", false);
         gs.setScalar("updatesWifiOnly", true);
         gs.setScalar("proxy", "http://10.0.0.2:7890");
-        gs.setScalar("castAllowRemoteProxy", true);
-        gs.setScalar("castAllowLanHttp", false);
-        gs.setScalar("castAllowLanLauncher", true);
 
         /* All 9 gpuAndSystem scalar fields */
         gs.setScalar("hostGpuMode", "system");
@@ -949,8 +931,6 @@ public final class ConfigBundleLogicTest {
             + "      \"localHwKbdMode\": \"direct\",\n"
             + "      \"localHwKbdImeWindow\": \"auto\",\n"
             + "      \"fileDialogMode\": \"android_saf\",\n"
-            + "      \"castCodec\": \"hevc\",\n"
-            + "      \"castResCap\": \"4k\",\n"
             + "      \"touchMode\": \"trackpad\",\n"
             + "      \"trackpadSensitivity\": 1.75,\n"
             + "      \"trackpadNaturalScroll\": false,\n"
@@ -984,11 +964,6 @@ public final class ConfigBundleLogicTest {
             + "      \"updatesWifiOnly\": true,\n"
             + "      \"proxy\": \"http://10.0.0.2:7890\"\n"
             + "    },\n"
-            + "    \"networkSensitive\": {\n"
-            + "      \"castAllowRemoteProxy\": true,\n"
-            + "      \"castAllowLanHttp\": false,\n"
-            + "      \"castAllowLanLauncher\": true\n"
-            + "    },\n"
             + "    \"gpuAndSystem\": {\n"
             + "      \"hostGpuMode\": \"system\",\n"
             + "      \"zink\": false,\n"
@@ -1005,12 +980,12 @@ public final class ConfigBundleLogicTest {
             + "}\n";
 
         String actualJson = ConfigBundleLogic.serialize(b);
-        checkExact(expectedJson, actualJson, "full 62-scalar backup matches byte-exact schema v1 golden JSON");
+        checkExact(expectedJson, actualJson, "full 57-scalar backup matches byte-exact schema v1 golden JSON");
 
         /* Parse and re-serialize must remain byte-for-byte identical */
         ConfigBundleLogic.ConfigBundle parsed = ConfigBundleLogic.parseJson(actualJson, false);
         checkExact(expectedJson, ConfigBundleLogic.serialize(parsed),
-            "full 62-scalar round-trip re-serialization matches byte-exact golden JSON");
+            "full 57-scalar round-trip re-serialization matches byte-exact golden JSON");
 
         /* Verify category predicates, default ImportOptions, and exact inspectRisks lines */
         check(parsed.globalSettings.safeCategoryCount() == 3
@@ -1019,7 +994,7 @@ public final class ConfigBundleLogicTest {
             && parsed.globalSettings.hasGpuAndSystem()
             && parsed.globalSettings.hasNetworkSensitive()
             && parsed.globalSettings.hasGpuSensitive(),
-            "full 62-scalar bundle satisfies all safe & sensitive category predicates");
+            "full 57-scalar bundle satisfies all safe & sensitive category predicates");
 
         ConfigBundleLogic.ImportOptions defOpts = ConfigBundleLogic.ImportOptions.defaultFor(parsed);
         check(defOpts.applyDisplayAndInput && defOpts.applyNetworkAndMirrors && defOpts.applyGpuAndSystem
@@ -1028,11 +1003,9 @@ public final class ConfigBundleLogicTest {
             "ImportOptions.defaultFor enables all 3 safe categories and disables all 4 sensitive opt-ins");
 
         ConfigBundleLogic.ImportRiskReport risks = ConfigBundleLogic.inspectRisks(parsed);
-        check(risks.networkAndSources.size() == 3
-            && "[Global] proxy: http://10.0.0.2:7890".equals(risks.networkAndSources.get(0))
-            && "[Global] Aquicast: castAllowRemoteProxy=true".equals(risks.networkAndSources.get(1))
-            && "[Global] Aquicast: castAllowLanLauncher=true".equals(risks.networkAndSources.get(2)),
-            "inspectRisks networkAndSources exact strings & order for 62-scalar backup");
+        check(risks.networkAndSources.size() == 1
+            && "[Global] proxy: http://10.0.0.2:7890".equals(risks.networkAndSources.get(0)),
+            "inspectRisks networkAndSources exact string for 57-scalar backup");
         check(risks.hostBindsAndIcd.size() == 3
             && "[Global] bind: /storage/emulated/0:/mnt/sdcard".equals(risks.hostBindsAndIcd.get(0))
             && "[Global] bind: /system/fonts:/usr/share/fonts/android".equals(risks.hostBindsAndIcd.get(1))
@@ -1266,104 +1239,63 @@ public final class ConfigBundleLogicTest {
             "parsed edge-case backup re-serializes to byte-exact normalized JSON");
     }
 
-    private static void testGoldenCastAllowEdgeCasesAndImportOptions() throws Exception {
-        /* 1. All 3 castAllow* set to false (and nothing else):
-              isEmpty()==false, hasSafeFields()==false, hasSensitiveFields()==false,
-              networkAndMirrors emitted as {} + networkSensitive emitted with all false */
-        ConfigBundleLogic.ConfigBundle allFalse = new ConfigBundleLogic.ConfigBundle();
-        allFalse.kind = ConfigBundleLogic.KIND_BACKUP;
-        allFalse.globalSettings.setScalar("castAllowRemoteProxy", false);
-        allFalse.globalSettings.setScalar("castAllowLanHttp", false);
-        allFalse.globalSettings.setScalar("castAllowLanLauncher", false);
-
-        check(allFalse.globalSettings.hasNetworkSectionData(),
-            "all-false castAllow* keeps network section non-empty");
-        check(!allFalse.globalSettings.hasNetworkAndMirrors(),
-            "all-false castAllow* has hasNetworkAndMirrors() == false");
-        check(!allFalse.globalSettings.hasNetworkSensitive(),
-            "all-false castAllow* has hasNetworkSensitive() == false");
-        check(!allFalse.globalSettings.isEmpty()
-            && !allFalse.globalSettings.hasNetworkAndMirrors()
-            && allFalse.globalSettings.safeCategoryCount() == 0,
-            "all-false castAllow* keeps globalSettings non-empty with 0 safe categories");
-        check(!ConfigBundleLogic.inspectRisks(allFalse).hasSensitiveItems(),
-            "all-false castAllow* triggers zero sensitive risk items");
-
-        ConfigBundleLogic.ImportOptions allFalseOpts = ConfigBundleLogic.ImportOptions.defaultFor(allFalse);
-        check(!allFalseOpts.applyDisplayAndInput && !allFalseOpts.applyNetworkAndMirrors
-            && !allFalseOpts.applyGpuAndSystem && !allFalseOpts.allowCustomApps
-            && !allFalseOpts.allowExtraEnvAndArgs && !allFalseOpts.allowNetworkAndSources
-            && !allFalseOpts.allowHostBindsAndIcd,
-            "ImportOptions.defaultFor keeps all flags false for all-false castAllow* backup");
-
-        String expectedAllFalseJson =
+    private static void testLegacyAquicastBackupMigrationAndImportOptions() throws Exception {
+        /* 1. Legacy v1 backup with castCodec/castResCap in displayAndInput and castAllow* in networkSensitive */
+        String legacyWithNetSens =
             "{\n"
             + "  \"schemaVersion\": 1,\n"
             + "  \"format\": \"oronix-config\",\n"
             + "  \"kind\": \"backup\",\n"
             + "  \"globalSettings\": {\n"
-            + "    \"networkAndMirrors\": {},\n"
+            + "    \"displayAndInput\": {\n"
+            + "      \"theme\": \"dark\",\n"
+            + "      \"castCodec\": \"hevc\",\n"
+            + "      \"castResCap\": \"4k\",\n"
+            + "      \"touchMode\": \"trackpad\"\n"
+            + "    },\n"
+            + "    \"networkAndMirrors\": {\n"
+            + "      \"mirror\": \"tuna\",\n"
+            + "      \"syncMirrors\": false\n"
+            + "    },\n"
             + "    \"networkSensitive\": {\n"
-            + "      \"castAllowRemoteProxy\": false,\n"
-            + "      \"castAllowLanHttp\": false,\n"
-            + "      \"castAllowLanLauncher\": false\n"
+            + "      \"castAllowRemoteProxy\": true,\n"
+            + "      \"castAllowLanHttp\": true,\n"
+            + "      \"castAllowLanLauncher\": true\n"
+            + "    },\n"
+            + "    \"gpuAndSystem\": {\n"
+            + "      \"zink\": false\n"
             + "    }\n"
             + "  },\n"
             + "  \"instances\": []\n"
             + "}\n";
-        String actualAllFalseJson = ConfigBundleLogic.serialize(allFalse);
-        checkExact(expectedAllFalseJson, actualAllFalseJson,
-            "all-false castAllow* serializes byte-exact with empty networkAndMirrors + networkSensitive");
+        ConfigBundleLogic.ConfigBundle parsedNetSens = ConfigBundleLogic.parseJson(legacyWithNetSens, false);
+        check("dark".equals(parsedNetSens.globalSettings.getString("theme"))
+            && "trackpad".equals(parsedNetSens.globalSettings.getString("touchMode"))
+            && "tuna".equals(parsedNetSens.globalSettings.getString("mirror"))
+            && Boolean.FALSE.equals(parsedNetSens.globalSettings.getBool("syncMirrors"))
+            && Boolean.FALSE.equals(parsedNetSens.globalSettings.getBool("zink")),
+            "legacy v1 backup with castCodec/castResCap and networkSensitive preserves all non-cast keys");
+        check(parsedNetSens.globalSettings.hasDisplayAndInput()
+            && parsedNetSens.globalSettings.hasNetworkAndMirrors()
+            && parsedNetSens.globalSettings.hasGpuAndSystem()
+            && !parsedNetSens.globalSettings.hasNetworkSensitive(),
+            "retired networkSensitive block does not mark hasNetworkSensitive()");
+        ConfigBundleLogic.ImportRiskReport netSensRisks = ConfigBundleLogic.inspectRisks(parsedNetSens);
+        check(!netSensRisks.hasSensitiveItems() && netSensRisks.networkAndSources.isEmpty(),
+            "legacy v1 backup with networkSensitive produces zero Aquicast risk items");
+        String reserNetSens = ConfigBundleLogic.serialize(parsedNetSens);
+        check(!reserNetSens.contains("castCodec") && !reserNetSens.contains("castResCap")
+            && !reserNetSens.contains("castAllow") && !reserNetSens.contains("networkSensitive")
+            && !reserNetSens.toLowerCase(Locale.ROOT).contains("aquicast"),
+            "re-exported legacy v1 backup strips all retired cast keys and networkSensitive");
 
-        ConfigBundleLogic.ConfigBundle parsedAllFalse = ConfigBundleLogic.parseJson(actualAllFalseJson, false);
-        check(Boolean.FALSE.equals(parsedAllFalse.globalSettings.getBool("castAllowRemoteProxy"))
-            && Boolean.FALSE.equals(parsedAllFalse.globalSettings.getBool("castAllowLanHttp"))
-            && Boolean.FALSE.equals(parsedAllFalse.globalSettings.getBool("castAllowLanLauncher"))
-            && parsedAllFalse.globalSettings.hasNetworkSectionData()
-            && !parsedAllFalse.globalSettings.hasNetworkSensitive(),
-            "all-false castAllow* round-trips with non-null FALSE values");
-        checkExact(expectedAllFalseJson, ConfigBundleLogic.serialize(parsedAllFalse),
-            "all-false castAllow* re-serialization remains byte-exact");
+        ConfigBundleLogic.ImportOptions netSensOpts = ConfigBundleLogic.ImportOptions.defaultFor(parsedNetSens);
+        check(netSensOpts.applyDisplayAndInput && netSensOpts.applyNetworkAndMirrors && netSensOpts.applyGpuAndSystem
+            && !netSensOpts.allowCustomApps && !netSensOpts.allowExtraEnvAndArgs
+            && !netSensOpts.allowNetworkAndSources && !netSensOpts.allowHostBindsAndIcd,
+            "ImportOptions.defaultFor enables safe categories and leaves all sensitive opt-ins false");
 
-        /* 2. Partial castAllow* with one true (castAllowLanHttp=true, castAllowRemoteProxy=false, castAllowLanLauncher=null) */
-        ConfigBundleLogic.ConfigBundle oneTrue = new ConfigBundleLogic.ConfigBundle();
-        oneTrue.kind = ConfigBundleLogic.KIND_BACKUP;
-        oneTrue.globalSettings.setScalar("castAllowRemoteProxy", false);
-        oneTrue.globalSettings.setScalar("castAllowLanHttp", true);
-
-        check(oneTrue.globalSettings.hasNetworkSensitive()
-            && !oneTrue.globalSettings.hasNetworkAndMirrors()
-            && oneTrue.globalSettings.hasNetworkSectionData(),
-            "single true castAllowLanHttp sets hasNetworkSensitive()=true and hasNetworkAndMirrors()=false");
-
-        ConfigBundleLogic.ImportRiskReport oneTrueRisk = ConfigBundleLogic.inspectRisks(oneTrue);
-        check(oneTrueRisk.hasSensitiveItems()
-            && oneTrueRisk.networkAndSources.size() == 1
-            && "[Global] Aquicast: castAllowLanHttp=true".equals(oneTrueRisk.networkAndSources.get(0)),
-            "single true castAllowLanHttp produces exact inspectRisks line");
-
-        ConfigBundleLogic.ImportOptions oneTrueOpts = ConfigBundleLogic.ImportOptions.defaultFor(oneTrue);
-        check(!oneTrueOpts.applyNetworkAndMirrors && !oneTrueOpts.allowNetworkAndSources,
-            "ImportOptions.defaultFor leaves both applyNetworkAndMirrors and allowNetworkAndSources false");
-
-        String expectedOneTrueJson =
-            "{\n"
-            + "  \"schemaVersion\": 1,\n"
-            + "  \"format\": \"oronix-config\",\n"
-            + "  \"kind\": \"backup\",\n"
-            + "  \"globalSettings\": {\n"
-            + "    \"networkAndMirrors\": {},\n"
-            + "    \"networkSensitive\": {\n"
-            + "      \"castAllowRemoteProxy\": false,\n"
-            + "      \"castAllowLanHttp\": true\n"
-            + "    }\n"
-            + "  },\n"
-            + "  \"instances\": []\n"
-            + "}\n";
-        checkExact(expectedOneTrueJson, ConfigBundleLogic.serialize(oneTrue),
-            "partial castAllow* (false + true + null) matches byte-exact golden JSON");
-
-        /* 3. Legacy castAllow* parsed inside networkAndMirrors canonicalizes into networkSensitive */
+        /* 2. Legacy v1 backup with castAllow* placed directly inside networkAndMirrors */
         String legacyInNetJson =
             "{\n"
             + "  \"schemaVersion\": 1,\n"
@@ -1379,24 +1311,19 @@ public final class ConfigBundleLogicTest {
             + "  },\n"
             + "  \"instances\": []\n"
             + "}\n";
-        ConfigBundleLogic.ConfigBundle parsedLegacy = ConfigBundleLogic.parseJson(legacyInNetJson, false);
-        check(Boolean.TRUE.equals(parsedLegacy.globalSettings.getBool("castAllowRemoteProxy"))
-            && Boolean.FALSE.equals(parsedLegacy.globalSettings.getBool("castAllowLanHttp"))
-            && Boolean.TRUE.equals(parsedLegacy.globalSettings.getBool("castAllowLanLauncher"))
-            && parsedLegacy.globalSettings.hasNetworkAndMirrors()
-            && parsedLegacy.globalSettings.hasNetworkSensitive(),
-            "legacy castAllow* inside networkAndMirrors parsed accurately");
-        ConfigBundleLogic.ImportRiskReport legacyRisk = ConfigBundleLogic.inspectRisks(parsedLegacy);
-        check(legacyRisk.networkAndSources.size() == 2
-            && "[Global] Aquicast: castAllowRemoteProxy=true".equals(legacyRisk.networkAndSources.get(0))
-            && "[Global] Aquicast: castAllowLanLauncher=true".equals(legacyRisk.networkAndSources.get(1)),
-            "legacy castAllow* produces exact inspectRisks lines for true flags only");
-        ConfigBundleLogic.ImportOptions legacyOpts = ConfigBundleLogic.ImportOptions.defaultFor(parsedLegacy);
+        ConfigBundleLogic.ConfigBundle parsedLegacyInNet = ConfigBundleLogic.parseJson(legacyInNetJson, false);
+        check("tuna".equals(parsedLegacyInNet.globalSettings.getString("mirror"))
+            && parsedLegacyInNet.globalSettings.hasNetworkAndMirrors()
+            && !parsedLegacyInNet.globalSettings.hasNetworkSensitive(),
+            "legacy castAllow* inside networkAndMirrors skipped cleanly with non-cast keys intact");
+        ConfigBundleLogic.ImportRiskReport legacyInNetRisk = ConfigBundleLogic.inspectRisks(parsedLegacyInNet);
+        check(!legacyInNetRisk.hasSensitiveItems() && legacyInNetRisk.networkAndSources.isEmpty(),
+            "legacy castAllow* inside networkAndMirrors triggers zero sensitive risks");
+        ConfigBundleLogic.ImportOptions legacyOpts = ConfigBundleLogic.ImportOptions.defaultFor(parsedLegacyInNet);
         check(!legacyOpts.applyDisplayAndInput && legacyOpts.applyNetworkAndMirrors
             && !legacyOpts.applyGpuAndSystem && !legacyOpts.allowNetworkAndSources,
-            "ImportOptions.defaultFor enables safe applyNetworkAndMirrors while keeping allowNetworkAndSources false");
-
-        String expectedCanonicalFromLegacy =
+            "ImportOptions.defaultFor enables only applyNetworkAndMirrors for network-only migrated backup");
+        String expectedCleanNet =
             "{\n"
             + "  \"schemaVersion\": 1,\n"
             + "  \"format\": \"oronix-config\",\n"
@@ -1404,7 +1331,20 @@ public final class ConfigBundleLogicTest {
             + "  \"globalSettings\": {\n"
             + "    \"networkAndMirrors\": {\n"
             + "      \"mirror\": \"tuna\"\n"
-            + "    },\n"
+            + "    }\n"
+            + "  },\n"
+            + "  \"instances\": []\n"
+            + "}\n";
+        checkExact(expectedCleanNet, ConfigBundleLogic.serialize(parsedLegacyInNet),
+            "re-exported migrated networkAndMirrors backup drops all legacy castAllow* keys byte-exact");
+
+        /* 3. Cast-only legacy v1 backup becomes empty after skipping retired keys and throws IOException */
+        String castOnlyNetworkSens =
+            "{\n"
+            + "  \"schemaVersion\": 1,\n"
+            + "  \"format\": \"oronix-config\",\n"
+            + "  \"kind\": \"backup\",\n"
+            + "  \"globalSettings\": {\n"
             + "    \"networkSensitive\": {\n"
             + "      \"castAllowRemoteProxy\": true,\n"
             + "      \"castAllowLanHttp\": false,\n"
@@ -1413,32 +1353,27 @@ public final class ConfigBundleLogicTest {
             + "  },\n"
             + "  \"instances\": []\n"
             + "}\n";
-        checkExact(expectedCanonicalFromLegacy, ConfigBundleLogic.serialize(parsedLegacy),
-            "legacy castAllow* canonicalizes into networkSensitive byte-exact");
+        expectParseFail(castOnlyNetworkSens, "cast-only networkSensitive backup throws IOException");
 
-        /* 4. When both networkAndMirrors and networkSensitive carry castAllowLanHttp, later networkSensitive wins */
-        String bothObjectsJson =
+        String castOnlyMixed =
             "{\n"
             + "  \"schemaVersion\": 1,\n"
             + "  \"format\": \"oronix-config\",\n"
             + "  \"kind\": \"backup\",\n"
             + "  \"globalSettings\": {\n"
+            + "    \"displayAndInput\": {\n"
+            + "      \"castCodec\": \"hevc\",\n"
+            + "      \"castResCap\": \"4k\"\n"
+            + "    },\n"
             + "    \"networkAndMirrors\": {\n"
             + "      \"castAllowLanHttp\": true\n"
-            + "    },\n"
-            + "    \"networkSensitive\": {\n"
-            + "      \"castAllowLanHttp\": false\n"
             + "    }\n"
             + "  },\n"
             + "  \"instances\": []\n"
             + "}\n";
-        ConfigBundleLogic.ConfigBundle parsedBoth = ConfigBundleLogic.parseJson(bothObjectsJson, false);
-        check(Boolean.FALSE.equals(parsedBoth.globalSettings.getBool("castAllowLanHttp"))
-            && !parsedBoth.globalSettings.hasNetworkSensitive()
-            && !ConfigBundleLogic.inspectRisks(parsedBoth).hasSensitiveItems(),
-            "networkSensitive overrides earlier legacy castAllowLanHttp inside networkAndMirrors");
+        expectParseFail(castOnlyMixed, "cast-only mixed display/network backup throws IOException");
 
-        /* 5. ImportOptions.defaultFor on null and instance bundles always returns all-false */
+        /* 4. ImportOptions.defaultFor on null and instance bundles always returns all-false */
         ConfigBundleLogic.ImportOptions nullOpts = ConfigBundleLogic.ImportOptions.defaultFor(null);
         check(!nullOpts.applyDisplayAndInput && !nullOpts.applyNetworkAndMirrors && !nullOpts.applyGpuAndSystem
             && !nullOpts.allowCustomApps && !nullOpts.allowExtraEnvAndArgs
@@ -1464,20 +1399,18 @@ public final class ConfigBundleLogicTest {
 
     private static void testScalarTableInvariantsAndPrefsStoreCrossCheck() throws Exception {
         ConfigBundleLogic.ScalarField[] fields = ConfigBundleLogic.SCALAR_FIELDS;
-        /* 1. Exact count (62), contiguous section ranges (42 / 8 / 3 / 9), and index alignment */
-        check(fields.length == 62, "SCALAR_FIELDS.length == 62 (got " + fields.length + ")");
+        /* 1. Exact count (57), contiguous section ranges (40 / 8 / 9), and index alignment */
+        check(ConfigBundleLogic.SECTION_COUNT == 3, "SECTION_COUNT == 3");
+        check(fields.length == 57, "SCALAR_FIELDS.length == 57 (got " + fields.length + ")");
         check(ConfigBundleLogic.SECTION_START[ConfigBundleLogic.SEC_DISPLAY] == 0
-            && ConfigBundleLogic.SECTION_END[ConfigBundleLogic.SEC_DISPLAY] == 42,
-            "SEC_DISPLAY range is [0, 42) (42 scalars)");
-        check(ConfigBundleLogic.SECTION_START[ConfigBundleLogic.SEC_NETWORK] == 42
-            && ConfigBundleLogic.SECTION_END[ConfigBundleLogic.SEC_NETWORK] == 50,
-            "SEC_NETWORK range is [42, 50) (8 scalars)");
-        check(ConfigBundleLogic.SECTION_START[ConfigBundleLogic.SEC_NETWORK_SENSITIVE] == 50
-            && ConfigBundleLogic.SECTION_END[ConfigBundleLogic.SEC_NETWORK_SENSITIVE] == 53,
-            "SEC_NETWORK_SENSITIVE range is [50, 53) (3 scalars)");
-        check(ConfigBundleLogic.SECTION_START[ConfigBundleLogic.SEC_GPU] == 53
-            && ConfigBundleLogic.SECTION_END[ConfigBundleLogic.SEC_GPU] == 62,
-            "SEC_GPU range is [53, 62) (9 scalars)");
+            && ConfigBundleLogic.SECTION_END[ConfigBundleLogic.SEC_DISPLAY] == 40,
+            "SEC_DISPLAY range is [0, 40) (40 scalars)");
+        check(ConfigBundleLogic.SECTION_START[ConfigBundleLogic.SEC_NETWORK] == 40
+            && ConfigBundleLogic.SECTION_END[ConfigBundleLogic.SEC_NETWORK] == 48,
+            "SEC_NETWORK range is [40, 48) (8 scalars)");
+        check(ConfigBundleLogic.SECTION_START[ConfigBundleLogic.SEC_GPU] == 48
+            && ConfigBundleLogic.SECTION_END[ConfigBundleLogic.SEC_GPU] == 57,
+            "SEC_GPU range is [48, 57) (9 scalars)");
 
         /* 2. Unique non-empty jsonKeys & prefKeys, contiguous sections, defaultVal type alignment */
         Set<String> seenJsonKeys = new HashSet<>();
@@ -1517,27 +1450,31 @@ public final class ConfigBundleLogicTest {
                 check(f.importHook == ConfigBundleLogic.IMP_PLAIN,
                     "sensitive scalar " + f.jsonKey + " uses IMP_PLAIN (gated only by sensitive batch)");
             }
-            if (f.section == ConfigBundleLogic.SEC_NETWORK_SENSITIVE) {
-                check(f.type == ConfigBundleLogic.TYPE_BOOL && Boolean.FALSE.equals(f.defaultVal)
-                        && (f.flags & ConfigBundleLogic.FLAG_SENSITIVE) != 0
-                        && f.exportHook == ConfigBundleLogic.EXP_PLAIN,
-                    "SEC_NETWORK_SENSITIVE scalar " + f.jsonKey + " is a false-default sensitive boolean");
-            }
         }
-        check(ConfigBundleLogic.SCALAR_BY_KEY.size() == 62, "SCALAR_BY_KEY.size() == 62");
+        check(ConfigBundleLogic.SCALAR_BY_KEY.size() == 57, "SCALAR_BY_KEY.size() == 57");
 
         /* 3. Exact sensitive scalar whitelist lock (no silent gain or loss of FLAG_SENSITIVE) */
         Set<String> expectedSensitiveKeys = new HashSet<>(Arrays.asList(
             "proxy",
-            "castAllowRemoteProxy",
-            "castAllowLanHttp",
-            "castAllowLanLauncher",
             "vkIcd",
             "binds"
         ));
         check(expectedSensitiveKeys.equals(actualSensitiveKeys),
             "exact FLAG_SENSITIVE whitelist matches (expected=" + expectedSensitiveKeys
                 + ", actual=" + actualSensitiveKeys + ")");
+
+        /* Retired Aquicast scalar keys must stay absent from SCALAR_BY_KEY */
+        String[] removedCastJsonKeys = {
+            "castCodec",
+            "castResCap",
+            "castAllowRemoteProxy",
+            "castAllowLanHttp",
+            "castAllowLanLauncher"
+        };
+        for (String ck : removedCastJsonKeys) {
+            check(!ConfigBundleLogic.SCALAR_BY_KEY.containsKey(ck),
+                "retired Aquicast scalar absent from SCALAR_BY_KEY: " + ck);
+        }
 
         /* 4. GlobalSettings.setScalar & typed getters reject unknown keys and mismatched boxed types */
         ConfigBundleLogic.GlobalSettings gs = new ConfigBundleLogic.GlobalSettings();
@@ -1578,13 +1515,24 @@ public final class ConfigBundleLogicTest {
         while (m.find()) {
             declaredPrefsKeys.add(m.group(1));
         }
-        check(declaredPrefsKeys.size() >= 62,
+        check(declaredPrefsKeys.size() >= 57,
             "extracted KEY_* declarations from PrefsStore.java (" + declaredPrefsKeys.size() + ")");
         for (ConfigBundleLogic.ScalarField f : fields) {
             check(declaredPrefsKeys.contains(f.prefKey),
                 "PrefsStore.java declares KEY_* = \"" + f.prefKey + "\" for scalar " + f.jsonKey);
             check(!f.prefKey.startsWith("privacy_") && !f.jsonKey.toLowerCase(Locale.ROOT).contains("privacy"),
                 "ConfigBundleLogic scalar table must NEVER include privacy_* key: " + f.prefKey + " / " + f.jsonKey);
+        }
+        String[] removedCastPrefKeys = {
+            "aquicast_codec",
+            "aquicast_res_cap",
+            "aquicast_allow_proxy",
+            "aquicast_allow_lan_http",
+            "aquicast_allow_lan_launcher"
+        };
+        for (String rpk : removedCastPrefKeys) {
+            check(!declaredPrefsKeys.contains(rpk), "PrefsStore.java no longer declares KEY_* for " + rpk);
+            check(!seenPrefKeys.contains(rpk), "ConfigBundleLogic excludes retired cast prefKey: " + rpk);
         }
 
         /* 6. Privacy Mode prefs are strictly device-local and excluded from config export/import */

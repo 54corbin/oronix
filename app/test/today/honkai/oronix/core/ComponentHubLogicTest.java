@@ -27,7 +27,6 @@ public final class ComponentHubLogicTest {
     public static void main(String[] args) {
         testEvaluateSelfApp();
         testEvaluateCompanionApkMatrix();
-        testEvaluateAquicastBundle();
         testEvaluateManagedBase();
         testEvaluateGpuDriverSummary();
         testEvaluateAppCompatRules();
@@ -211,48 +210,6 @@ public final class ComponentHubLogicTest {
             "usbbridge local protocol mismatch -> INCOMPATIBLE_PROTOCOL");
     }
 
-    private static void testEvaluateAquicastBundle() {
-        Map<String, String> empty = Collections.emptyMap();
-
-        /* Not installed -> never nags */
-        ComponentHubLogic.ComponentStatus notInst = ComponentHubLogic.evaluateAquicastBundle(
-            false, "", "", "2026.12", SHA_2, "2026-12-25", "Cast UI", empty);
-        check(notInst.state == ComponentHubLogic.InstallState.NOT_INSTALLED && !notInst.installed
-            && !notInst.actionableUpdate && notInst.kind == ComponentHubLogic.ComponentKind.MANAGED_BUNDLE,
-            "aquicast not installed -> zero nag");
-
-        /* Installed matching sha (case-insensitive) -> INSTALLED_OK */
-        ComponentHubLogic.ComponentStatus matchSha = ComponentHubLogic.evaluateAquicastBundle(
-            true, "2026.12", SHA_1.toUpperCase(), "2026.12", SHA_1, "2026-12-25", "Cast UI", empty);
-        check(matchSha.state == ComponentHubLogic.InstallState.INSTALLED_OK && !matchSha.actionableUpdate,
-            "aquicast matching sha -> INSTALLED_OK");
-
-        /* Installed differing sha -> UPDATE_AVAILABLE */
-        ComponentHubLogic.ComponentStatus diffSha = ComponentHubLogic.evaluateAquicastBundle(
-            true, "2026.12", SHA_1, "2026.12", SHA_2, "2026-12-25", "Hotfix", empty);
-        check(diffSha.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE && diffSha.actionableUpdate
-            && SHA_2.equals(diffSha.skipVersionKey), "aquicast differing sha -> UPDATE_AVAILABLE");
-
-        /* Skipped by sha key */
-        Map<String, String> skipSha2 = ComponentHubLogic.withSkipped(empty, UpdateManifestLogic.ID_AQUICAST, SHA_2);
-        ComponentHubLogic.ComponentStatus skipped = ComponentHubLogic.evaluateAquicastBundle(
-            true, "2026.12", SHA_1, "2026.12", SHA_2, "2026-12-25", "Hotfix", skipSha2);
-        check(skipped.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE && skipped.skipped
-            && !skipped.actionableUpdate, "aquicast skipped update");
-
-        /* Installed differing version when sha omitted */
-        ComponentHubLogic.ComponentStatus diffVer = ComponentHubLogic.evaluateAquicastBundle(
-            true, "2026.11", "", "2026.12", "", "2026-12-25", "Release", empty);
-        check(diffVer.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE && diffVer.actionableUpdate
-            && "2026.12".equals(diffVer.skipVersionKey), "aquicast differing version without sha");
-
-        /* Installed with no remote info -> INSTALLED_OK */
-        ComponentHubLogic.ComponentStatus noRem = ComponentHubLogic.evaluateAquicastBundle(
-            true, "2026.11", SHA_1, "", "", "", "", empty);
-        check(noRem.state == ComponentHubLogic.InstallState.INSTALLED_OK && !noRem.actionableUpdate,
-            "aquicast no remote -> INSTALLED_OK");
-    }
-
     private static void testEvaluateManagedBase() {
         UpdateManifestLogic.BaseRelease remote = new UpdateManifestLogic.BaseRelease(
             REV_NEW, "2026-12-25", "Base update EN", "基础环境更新");
@@ -425,8 +382,6 @@ public final class ComponentHubLogicTest {
         ComponentHubLogic.ComponentStatus compReqHost = ComponentHubLogic.evaluateCompanionApk(
             "helper", ComponentHubLogic.LocalPackageStatus.OK,
             5, "0.5.0", 1, false, 550, 1, kbReqHostPkg, empty, false);
-        ComponentHubLogic.ComponentStatus aqNotInst = ComponentHubLogic.evaluateAquicastBundle(
-            false, "", "", "2026.12", SHA_2, "", "", empty);
         ComponentHubLogic.ComponentStatus gpuGap = ComponentHubLogic.evaluateGpuDriverSummary(
             false, "", "v27.0", 0, "", true, empty);
         ComponentHubLogic.ComponentStatus compatSilent = ComponentHubLogic.evaluateAppCompatRules(1000L, true);
@@ -436,9 +391,9 @@ public final class ComponentHubLogicTest {
             ComponentHubLogic.withSkipped(empty, UpdateManifestLogic.ID_MANAGED_BASE, REV_NEW), false);
 
         List<ComponentHubLogic.ComponentStatus> orderA = Arrays.asList(
-            hostUpd, kbUpd, compReqHost, aqNotInst, gpuGap, compatSilent, baseSkipped);
+            hostUpd, kbUpd, compReqHost, gpuGap, compatSilent, baseSkipped);
         List<ComponentHubLogic.ComponentStatus> orderB = Arrays.asList(
-            baseSkipped, compatSilent, gpuGap, aqNotInst, compReqHost, kbUpd, hostUpd);
+            baseSkipped, compatSilent, gpuGap, compReqHost, kbUpd, hostUpd);
 
         ComponentHubLogic.HubSummary sumA = ComponentHubLogic.summarize(orderA, "");
         ComponentHubLogic.HubSummary sumB = ComponentHubLogic.summarize(orderB, "");
@@ -465,7 +420,7 @@ public final class ComponentHubLogicTest {
 
         /* Zero actionable -> never shown */
         ComponentHubLogic.HubSummary none = ComponentHubLogic.summarize(
-            Arrays.asList(compReqHost, aqNotInst, gpuGap, compatSilent, baseSkipped), "");
+            Arrays.asList(compReqHost, gpuGap, compatSilent, baseSkipped), "");
         check(none.actionableUpdateCount == 0 && !none.shouldShowHomeBanner
             && none.bannerFingerprint.isEmpty() && none.actionableIds.isEmpty(),
             "zero actionable updates -> empty fingerprint and banner hidden");

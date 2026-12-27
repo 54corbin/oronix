@@ -32,8 +32,6 @@ import today.honkai.oronix.input.ImePolicyLogic;
 import today.honkai.oronix.input.KeyBridgeLogic;
 import today.honkai.oronix.input.KeybindingLogic;
 import today.honkai.oronix.platform.AudioFocusLogic;
-import today.honkai.oronix.platform.CastAtlasLogic;
-import today.honkai.oronix.platform.CastProtocolLogic;
 import today.honkai.oronix.store.NixStoreLogic;
 
 /**
@@ -67,9 +65,8 @@ public final class ConfigBundleLogic {
 
     static final int SEC_DISPLAY = 0;
     static final int SEC_NETWORK = 1;
-    static final int SEC_NETWORK_SENSITIVE = 2;
-    static final int SEC_GPU = 3;
-    static final int SECTION_COUNT = 4;
+    static final int SEC_GPU = 2;
+    static final int SECTION_COUNT = 3;
 
     static final int TYPE_STRING = 0;
     static final int TYPE_BOOL = 1;
@@ -83,7 +80,7 @@ public final class ConfigBundleLogic {
     static final int FLAG_TRIM_EXPORT         = 1 << 4;
 
     static final int NORM_NONE = 0;
-    /* Dense string normalizer IDs (1..30) for compact tableswitch dispatch. */
+    /* Dense string normalizer IDs (1..28) for compact tableswitch dispatch. */
     static final int NORM_APP_LANG = 1;
     static final int NORM_THEME = 2;
     static final int NORM_STATUS_BAR_MODE = 3;
@@ -96,29 +93,27 @@ public final class ConfigBundleLogic {
     static final int NORM_HW_KBD_MODE = 10;
     static final int NORM_LOCAL_HW_KBD_IME_WIN = 11;
     static final int NORM_FILE_DIALOG_MODE = 12;
-    static final int NORM_CAST_CODEC = 13;
-    static final int NORM_CAST_RES_CAP = 14;
-    static final int NORM_TOUCH_MODE = 15;
-    static final int NORM_KEYBINDINGS = 16;
-    static final int NORM_KEYBRIDGE_SCOPE = 17;
-    static final int NORM_AUDIO_FOCUS_POLICY = 18;
-    static final int NORM_MIC_PRESET = 19;
-    static final int NORM_EXT_TABLET_MODE = 20;
-    static final int NORM_EXT_TABLET_CURSOR_STYLE = 21;
-    static final int NORM_MIRROR = 22;
-    static final int NORM_GH_MIRROR_MODE = 23;
-    static final int NORM_GH_CUSTOM_MIRROR = 24;
-    static final int NORM_USER_AGENT = 25;
-    static final int NORM_PROXY = 26;
-    static final int NORM_HOST_GPU_MODE = 27;
-    static final int NORM_LANG = 28;
-    static final int NORM_VK_ICD = 29;
-    static final int NORM_BINDS = 30;
-    /* Int & float normalizer IDs (31..34). */
-    static final int NORM_CUTOUT_MAX_DP = 31;
-    static final int NORM_TRACKPAD_SENSITIVITY = 32;
-    static final int NORM_MOD_RAIL_Y = 33;
-    static final int NORM_EXT_TABLET_AREA_SCALE = 34;
+    static final int NORM_TOUCH_MODE = 13;
+    static final int NORM_KEYBINDINGS = 14;
+    static final int NORM_KEYBRIDGE_SCOPE = 15;
+    static final int NORM_AUDIO_FOCUS_POLICY = 16;
+    static final int NORM_MIC_PRESET = 17;
+    static final int NORM_EXT_TABLET_MODE = 18;
+    static final int NORM_EXT_TABLET_CURSOR_STYLE = 19;
+    static final int NORM_MIRROR = 20;
+    static final int NORM_GH_MIRROR_MODE = 21;
+    static final int NORM_GH_CUSTOM_MIRROR = 22;
+    static final int NORM_USER_AGENT = 23;
+    static final int NORM_PROXY = 24;
+    static final int NORM_HOST_GPU_MODE = 25;
+    static final int NORM_LANG = 26;
+    static final int NORM_VK_ICD = 27;
+    static final int NORM_BINDS = 28;
+    /* Int & float normalizer IDs (29..32). */
+    static final int NORM_CUTOUT_MAX_DP = 29;
+    static final int NORM_TRACKPAD_SENSITIVITY = 30;
+    static final int NORM_MOD_RAIL_Y = 31;
+    static final int NORM_EXT_TABLET_AREA_SCALE = 32;
 
     static final int EXP_PLAIN = 0;
     static final int EXP_FILE_DIALOG = 1;
@@ -196,7 +191,7 @@ public final class ConfigBundleLogic {
         int omitBoth = FLAG_OMIT_EMPTY_RAW | FLAG_OMIT_EMPTY_NORM;
         List<ScalarField> o = new ArrayList<>(64);
 
-        /* SEC_DISPLAY (42) */
+        /* SEC_DISPLAY (40) */
         SECTION_START[SEC_DISPLAY] = o.size();
         addStr(o, "appLang", "app_lang", "", NORM_APP_LANG, 0, EXP_PLAIN, IMP_APP_LANG);
         addStr(o, "theme", "theme", THEME_SYSTEM, NORM_THEME, 0, EXP_PLAIN, IMP_THEME);
@@ -216,8 +211,6 @@ public final class ConfigBundleLogic {
         addStr(o, "localHwKbdMode", "wayland_local_hw_kbd_mode", ExternalDisplayLogic.HW_KBD_ANDROID_IME, NORM_HW_KBD_MODE);
         addStr(o, "localHwKbdImeWindow", "wayland_local_hw_kbd_ime_window", ImePolicyLogic.DEFAULT_HW_KBD_IME_WIN, NORM_LOCAL_HW_KBD_IME_WIN);
         addStr(o, "fileDialogMode", "file_dialog_mode", ExternalDisplayLogic.DEFAULT_FILE_DIALOG_MODE, NORM_FILE_DIALOG_MODE, 0, EXP_FILE_DIALOG, IMP_FILE_DIALOG);
-        addStr(o, "castCodec", "aquicast_codec", CastProtocolLogic.CODEC_PREF_AUTO, NORM_CAST_CODEC);
-        addStr(o, "castResCap", "aquicast_res_cap", CastAtlasLogic.RES_CAP_AUTO, NORM_CAST_RES_CAP);
         addStr(o, "touchMode", "wayland_touch_mode", TOUCH_DIRECT, NORM_TOUCH_MODE);
         addFlt(o, "trackpadSensitivity", "wayland_trackpad_sensitivity", 1.0f, NORM_TRACKPAD_SENSITIVITY);
         addBool(o, "trackpadNaturalScroll", "wayland_trackpad_natural_scroll", true);
@@ -254,13 +247,6 @@ public final class ConfigBundleLogic {
         addStr(o, "proxy", "proxy", "", NORM_PROXY,
             FLAG_SENSITIVE | omitBoth | FLAG_KEEP_PREV_ON_NULL | FLAG_TRIM_EXPORT, EXP_PLAIN, IMP_PLAIN);
         SECTION_END[SEC_NETWORK] = o.size();
-
-        /* SEC_NETWORK_SENSITIVE (3; true-only sensitive, also accepted in legacy networkAndMirrors) */
-        SECTION_START[SEC_NETWORK_SENSITIVE] = o.size();
-        addBool(o, "castAllowRemoteProxy", "aquicast_allow_proxy", false, FLAG_SENSITIVE, IMP_PLAIN);
-        addBool(o, "castAllowLanHttp", "aquicast_allow_lan_http", false, FLAG_SENSITIVE, IMP_PLAIN);
-        addBool(o, "castAllowLanLauncher", "aquicast_allow_lan_launcher", false, FLAG_SENSITIVE, IMP_PLAIN);
-        SECTION_END[SEC_NETWORK_SENSITIVE] = o.size();
 
         /* SEC_GPU (9) */
         SECTION_START[SEC_GPU] = o.size();
@@ -303,8 +289,6 @@ public final class ConfigBundleLogic {
             case NORM_HW_KBD_MODE: return ExternalDisplayLogic.normalizeHwKbdMode(raw);
             case NORM_LOCAL_HW_KBD_IME_WIN: return ImePolicyLogic.normalizeHwKbdImeWindowMode(raw);
             case NORM_FILE_DIALOG_MODE: return ExternalDisplayLogic.normalizeFileDialogMode(raw);
-            case NORM_CAST_CODEC: return CastProtocolLogic.normalizeCodecPref(raw);
-            case NORM_CAST_RES_CAP: return CastAtlasLogic.normalizeResCap(raw);
             case NORM_TOUCH_MODE: return normalizeTouchMode(raw);
             case NORM_KEYBINDINGS: return KeybindingLogic.Config.decode(raw).encode();
             case NORM_KEYBRIDGE_SCOPE: return KeyBridgeLogic.normalizeScope(raw);
@@ -356,7 +340,6 @@ public final class ConfigBundleLogic {
 
     private static boolean isSensitiveValueActive(ScalarField f, Object val) {
         if (val == null) return false;
-        if (f.section == SEC_NETWORK_SENSITIVE) return Boolean.TRUE.equals(val);
         return f.type != TYPE_STRING || !((String) val).isEmpty();
     }
 
@@ -495,7 +478,7 @@ public final class ConfigBundleLogic {
         }
 
         public boolean hasNetworkSensitive() {
-            if (hasSensitiveScalarInRange(SECTION_START[SEC_NETWORK], SECTION_END[SEC_NETWORK_SENSITIVE])) {
+            if (hasSensitiveScalarInRange(SECTION_START[SEC_NETWORK], SECTION_END[SEC_NETWORK])) {
                 return true;
             }
             if (!customMirrors.isEmpty() || !customSources.isEmpty() || !customTemplateSources.isEmpty()) {
@@ -507,12 +490,8 @@ public final class ConfigBundleLogic {
             return false;
         }
 
-        boolean hasNetworkSensitiveScalarsSet() {
-            return hasAnyInRange(SECTION_START[SEC_NETWORK_SENSITIVE], SECTION_END[SEC_NETWORK_SENSITIVE]);
-        }
-
         boolean hasNetworkSectionData() {
-            return hasNetworkAndMirrors() || hasNetworkSensitive() || hasNetworkSensitiveScalarsSet();
+            return hasNetworkAndMirrors() || hasNetworkSensitive();
         }
 
         public boolean hasGpuAndSystem() {
@@ -712,12 +691,6 @@ public final class ConfigBundleLogic {
             if (gs.hasNetworkSectionData()) {
                 w.key("networkAndMirrors");
                 writeNetworkAndMirrors(w, gs);
-                if (gs.hasNetworkSensitiveScalarsSet()) {
-                    w.key("networkSensitive");
-                    w.beginObj();
-                    writeScalarRange(w, gs, SECTION_START[SEC_NETWORK_SENSITIVE], SECTION_END[SEC_NETWORK_SENSITIVE]);
-                    w.endObj();
-                }
             }
             if (gs.hasGpuSectionData()) {
                 w.key("gpuAndSystem");
@@ -1169,8 +1142,6 @@ public final class ConfigBundleLogic {
                 readScalarObject(js, gs, SEC_DISPLAY, null);
             } else if ("networkAndMirrors".equals(k) && js.peekNonWs() == '{') {
                 readNetworkAndMirrors(js, gs);
-            } else if ("networkSensitive".equals(k) && js.peekNonWs() == '{') {
-                readScalarObject(js, gs, SEC_NETWORK_SENSITIVE, null);
             } else if ("gpuAndSystem".equals(k) && js.peekNonWs() == '{') {
                 readScalarObject(js, gs, SEC_GPU, blocked);
             } else {
@@ -1243,7 +1214,7 @@ public final class ConfigBundleLogic {
                 readCustomTemplateSources(js, gs.customTemplateSources);
             } else {
                 ScalarField f = SCALAR_BY_KEY.get(k);
-                if (f != null && (f.section == SEC_NETWORK || f.section == SEC_NETWORK_SENSITIVE)) {
+                if (f != null && f.section == SEC_NETWORK) {
                     readScalarValue(js, gs, f, null);
                 } else {
                     js.skipValue(0);
@@ -1578,11 +1549,6 @@ public final class ConfigBundleLogic {
             for (TemplateSourceLogic.TemplateSourceSpec ts : gs.customTemplateSources) {
                 if (ts == null || !ts.isValidCustom()) continue;
                 netAndSources.add("[Global] template source " + ts.name + " (" + ts.id + "): " + ts.url);
-            }
-            for (int i = SECTION_START[SEC_NETWORK_SENSITIVE]; i < SECTION_END[SEC_NETWORK_SENSITIVE]; i++) {
-                if (Boolean.TRUE.equals(gs.values[i])) {
-                    netAndSources.add("[Global] Aquicast: " + SCALAR_FIELDS[i].jsonKey + "=true");
-                }
             }
 
             String binds = gs.getString("binds");

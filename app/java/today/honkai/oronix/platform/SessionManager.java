@@ -641,7 +641,23 @@ public final class SessionManager {
                         PosixFs.deleteRecursive(legacy);
                     }
                 }
+                try {
+                    new File(cacheDir, "cast-web-remote.json").delete();
+                    new File(cacheDir, "cast-web-remote.etag").delete();
+                } catch (Throwable ignored) {}
             }
+            try {
+                File filesDir = app.getFilesDir();
+                if (filesDir != null) {
+                    for (String sub : new String[]{ "cast-web", "aquicast" }) {
+                        File legacy = new File(filesDir, sub);
+                        if (PosixFs.existsLstat(legacy)) {
+                            PosixFs.deleteRecursive(legacy);
+                        }
+                    }
+                }
+                PrefsStore.pruneLegacyCastPrefs(app);
+            } catch (Throwable ignored) {}
             Set<String> activeIds = new HashSet<>(ACTIVE_RUNTIME_IDS.keySet());
             synchronized (SESSIONS) {
                 for (InstanceSession s : SESSIONS.values()) {

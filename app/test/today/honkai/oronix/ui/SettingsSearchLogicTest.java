@@ -87,7 +87,7 @@ public final class SettingsSearchLogicTest {
         check(multiNarrow.size() == 1 && "kw".equals(multiNarrow.get(0).targetId), "multi-token AND narrows to single entry");
         check(SettingsSearchLogic.search("zink nonexistent", synthetic).isEmpty(), "unmatched token rejects entry");
 
-        /* 8. Default catalog coverage (all 35 active targets + legacy constants + api31Plus/api33Plus gating) */
+        /* 8. Default catalog coverage (all 34 active targets + legacy constants + api31Plus/api33Plus gating) */
         File i18nDir = new File("build/i18n-assets/i18n");
         check(i18nDir.isDirectory(), "compiled i18n assets exist");
         I18n.initFromDirectory(i18nDir, "zh-CN", Locale.SIMPLIFIED_CHINESE);
@@ -101,13 +101,12 @@ public final class SettingsSearchLogicTest {
             && "host_turnip".equals(SettingsSearchLogic.TARGET_HOST_TURNIP),
             "legacy host/guest turnip target constants preserved");
 
-        Set<String> all35Targets = new HashSet<>(Arrays.asList(
+        Set<String> all34Targets = new HashSet<>(Arrays.asList(
             SettingsSearchLogic.TARGET_THEME,
             SettingsSearchLogic.TARGET_APP_LANG,
             SettingsSearchLogic.TARGET_STATUS_BAR,
             SettingsSearchLogic.TARGET_CUTOUT,
             SettingsSearchLogic.TARGET_EXT_DISPLAY,
-            SettingsSearchLogic.TARGET_AQUICAST,
             SettingsSearchLogic.TARGET_INPUT_CONTROLS,
             SettingsSearchLogic.TARGET_KEYBINDINGS,
             SettingsSearchLogic.TARGET_IME_MODE,
@@ -138,7 +137,7 @@ public final class SettingsSearchLogicTest {
             SettingsSearchLogic.TARGET_RESTART_WL,
             SettingsSearchLogic.TARGET_ABOUT
         ));
-        check(all35Targets.size() == 35, "35 distinct active target constants");
+        check(all34Targets.size() == 34, "34 distinct active target constants");
 
         Set<String> presentTargets = new HashSet<>();
         for (SettingsSearchLogic.Entry e : zhCat33) {
@@ -146,7 +145,7 @@ public final class SettingsSearchLogicTest {
                 "catalog entry has non-empty target/title/group: " + e.targetId);
             presentTargets.add(e.targetId);
         }
-        check(presentTargets.equals(all35Targets), "catalog covers all 35 active targets exactly");
+        check(presentTargets.equals(all34Targets), "catalog covers all 34 active targets exactly");
 
         /* 9. Bilingual search verification across BOTH zh-CN and en locales */
         String[][] expectedQueries = {
@@ -171,7 +170,6 @@ public final class SettingsSearchLogicTest {
             { "宿主驱动", SettingsSearchLogic.TARGET_GPU_DRIVERS },
             { "客体驱动", SettingsSearchLogic.TARGET_GPU_DRIVERS },
             { "gpu drivers", SettingsSearchLogic.TARGET_GPU_DRIVERS },
-            { "aquicast web", SettingsSearchLogic.TARGET_COMPONENTS },
             { "应用兼容规则", SettingsSearchLogic.TARGET_COMPONENTS },
             { "兼容规则", SettingsSearchLogic.TARGET_COMPONENTS },
             { "基础环境", SettingsSearchLogic.TARGET_COMPONENTS },
@@ -218,8 +216,6 @@ public final class SettingsSearchLogicTest {
             { "麦克风", SettingsSearchLogic.TARGET_AUDIO },
             { "mic", SettingsSearchLogic.TARGET_AUDIO },
             { "音频焦点", SettingsSearchLogic.TARGET_AUDIO },
-            { "aquicast", SettingsSearchLogic.TARGET_AQUICAST },
-            { "串流", SettingsSearchLogic.TARGET_AQUICAST },
             { "外接", SettingsSearchLogic.TARGET_EXT_DISPLAY },
             { "hdmi", SettingsSearchLogic.TARGET_EXT_DISPLAY },
             { "数位板", SettingsSearchLogic.TARGET_EXT_DISPLAY },

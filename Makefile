@@ -411,9 +411,6 @@ test-java:
 			app/java/today/honkai/oronix/gpu/GpuCatalogLogic.java \
 			app/java/today/honkai/oronix/gpu/TurnipLogic.java \
 			app/java/today/honkai/oronix/platform/AudioFocusLogic.java \
-			app/java/today/honkai/oronix/platform/CastAtlasLogic.java \
-			app/java/today/honkai/oronix/platform/CastProtocolLogic.java \
-			app/java/today/honkai/oronix/platform/CastWebLogic.java \
 			app/java/today/honkai/oronix/platform/DiagnosticsLogic.java \
 			app/java/today/honkai/oronix/platform/ReliabilityLogic.java \
 			app/java/today/honkai/oronix/portal/DbusCodec.java \
@@ -433,7 +430,6 @@ test-java:
 			app/java/today/honkai/oronix/input/WaylandInputLogic.java \
 			app/java/today/honkai/oronix/display/ExternalDisplayLogic.java \
 			app/java/today/honkai/oronix/display/HudLogic.java \
-			app/java/today/honkai/oronix/display/SurfaceSinkArbiterLogic.java \
 			app/java/today/honkai/oronix/display/ViewportLayoutLogic.java \
 			app/java/today/honkai/oronix/display/WindowTaskMatcher.java \
 			app/java/today/honkai/oronix/desktop/DesktopWmLogic.java \
@@ -464,9 +460,6 @@ test-java:
 			app/test/today/honkai/oronix/gpu/GpuCatalogLogicTest.java \
 			app/test/today/honkai/oronix/gpu/TurnipLogicTest.java \
 			app/test/today/honkai/oronix/platform/AudioFocusLogicTest.java \
-			app/test/today/honkai/oronix/platform/CastAtlasLogicTest.java \
-			app/test/today/honkai/oronix/platform/CastProtocolLogicTest.java \
-			app/test/today/honkai/oronix/platform/CastWebLogicTest.java \
 			app/test/today/honkai/oronix/platform/DiagnosticsLogicTest.java \
 			app/test/today/honkai/oronix/platform/ReliabilityLogicTest.java \
 			app/test/today/honkai/oronix/portal/DbusCodecTest.java \
@@ -485,7 +478,6 @@ test-java:
 			app/test/today/honkai/oronix/input/WaylandInputLogicTest.java \
 			app/test/today/honkai/oronix/display/ExternalDisplayLogicTest.java \
 			app/test/today/honkai/oronix/display/HudLogicTest.java \
-			app/test/today/honkai/oronix/display/SurfaceSinkArbiterLogicTest.java \
 			app/test/today/honkai/oronix/display/ViewportLayoutLogicTest.java \
 			app/test/today/honkai/oronix/display/WindowTaskMatcherTest.java \
 			app/test/today/honkai/oronix/desktop/DesktopWmLogicTest.java \
@@ -516,9 +508,6 @@ test-java:
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.gpu.GpuCatalogLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.gpu.TurnipLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.platform.AudioFocusLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.platform.CastAtlasLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.platform.CastProtocolLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.platform.CastWebLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.platform.DiagnosticsLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.platform.ReliabilityLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.portal.DbusCodecTest && \
@@ -537,7 +526,6 @@ test-java:
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.input.WaylandInputLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.display.ExternalDisplayLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.display.HudLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.display.SurfaceSinkArbiterLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.display.ViewportLayoutLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.display.WindowTaskMatcherTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.desktop.DesktopWmLogicTest && \

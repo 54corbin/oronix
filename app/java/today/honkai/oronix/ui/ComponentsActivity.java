@@ -35,15 +35,13 @@ import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.gpu.TurnipActivity;
-import today.honkai.oronix.platform.CastWebLogic;
-import today.honkai.oronix.platform.CastWebStore;
 import today.honkai.oronix.platform.CompanionApkInstaller;
 import today.honkai.oronix.platform.UpdateHubStore;
 import today.honkai.oronix.usb.UsbBridgeLogic;
 
 /**
  * Unified Extensions & Core Components Hub backed by {@link UpdateHubStore}.
- * Presents available/skipped updates, official companion extensions (KeyBridge, Aquicast),
+ * Presents available/skipped updates, official companion extensions (KeyBridge, UsbBridge),
  * core components (GPU drivers, Guest Base runtime, App Compatibility rules, Oronix host app),
  * and a quick link to update policy settings.
  */
@@ -63,7 +61,6 @@ public final class ComponentsActivity extends OronixActivity {
             case UpdateManifestLogic.ID_ORONIX:       return I18n.t(S.setsec_comp_oronix_title);
             case UpdateManifestLogic.ID_KEYBRIDGE:    return I18n.t(S.setsec_comp_kb_title);
             case UpdateManifestLogic.ID_USBBRIDGE:    return I18n.t(S.setsec_comp_usb_title);
-            case UpdateManifestLogic.ID_AQUICAST:     return I18n.t(S.setsec_cast_web_title);
             case UpdateManifestLogic.ID_GPU_DRIVER:   return I18n.t(S.main_set_gpu_drivers);
             case UpdateManifestLogic.ID_MANAGED_BASE:    return I18n.t(S.setsec_comp_base_title);
             case UpdateManifestLogic.ID_APP_COMPAT:      return I18n.t(S.setsec_comp_compat_title);
@@ -173,22 +170,19 @@ public final class ComponentsActivity extends OronixActivity {
                 if (progress == null) return;
                 switch (stage) {
                     case UpdateHubStore.STAGE_MIRRORS_CATALOG:
-                        progress.onStage(I18n.t(S.setsec_comp_check_stage_mirrors), 8);
+                        progress.onStage(I18n.t(S.setsec_comp_check_stage_mirrors), 10);
                         break;
                     case UpdateHubStore.STAGE_MANIFEST:
-                        progress.onStage(I18n.t(S.setsec_comp_check_stage_manifest), 15);
+                        progress.onStage(I18n.t(S.setsec_comp_check_stage_manifest), 25);
                         break;
                     case UpdateHubStore.STAGE_APP_COMPAT:
-                        progress.onStage(I18n.t(S.setsec_comp_check_stage_compat), 35);
+                        progress.onStage(I18n.t(S.setsec_comp_check_stage_compat), 45);
                         break;
                     case UpdateHubStore.STAGE_GPU_CATALOG:
-                        progress.onStage(I18n.t(S.setsec_comp_check_stage_gpu), 55);
+                        progress.onStage(I18n.t(S.setsec_comp_check_stage_gpu), 65);
                         break;
                     case UpdateHubStore.STAGE_PRESETS:
-                        progress.onStage(I18n.t(S.setsec_comp_check_stage_presets), 75);
-                        break;
-                    case UpdateHubStore.STAGE_AQUICAST:
-                        progress.onStage(I18n.t(S.setsec_comp_check_stage_aquicast), 90);
+                        progress.onStage(I18n.t(S.setsec_comp_check_stage_presets), 85);
                         break;
                     default:
                         break;
@@ -236,12 +230,9 @@ public final class ComponentsActivity extends OronixActivity {
     }
 
     private UpdateHubStore.HubSnapshot snapshot;
-    private CastWebLogic.InstalledWebMeta castWebMeta;
-    private boolean castMetaLoading;
     private final Runnable hubListener = () -> {
         if (!isAlive()) return;
         snapshot = UpdateHubStore.getCachedSnapshot();
-        refreshCastMetaAsync();
         renderPage();
     };
 
@@ -266,7 +257,6 @@ public final class ComponentsActivity extends OronixActivity {
             if (!isAlive()) return;
             snapshot = (report != null && report.snapshot != null)
                 ? report.snapshot : UpdateHubStore.getCachedSnapshot();
-            refreshCastMetaAsync();
             renderPage();
         }));
         page.rightActions.addView(refreshBtn);
@@ -280,7 +270,6 @@ public final class ComponentsActivity extends OronixActivity {
         UpdateHubStore.addListener(hubListener);
         snapshot = UpdateHubStore.getCachedSnapshot();
         UpdateHubStore.refreshSnapshotAsync(this);
-        refreshCastMetaAsync();
         renderPage();
     }
 
@@ -293,27 +282,6 @@ public final class ComponentsActivity extends OronixActivity {
     protected void onDestroy() {
         UpdateHubStore.removeListener(hubListener);
         super.onDestroy();
-    }
-
-    private void refreshCastMetaAsync() {
-        if (castMetaLoading || !isAlive()) return;
-        castMetaLoading = true;
-        Context app = getApplicationContext();
-        AsyncActionRunner.runAsync(this,
-            () -> CastWebStore.readInstalledMeta(app),
-            meta -> {
-                castMetaLoading = false;
-                boolean changed = !sameCastMeta(castWebMeta, meta);
-                castWebMeta = meta;
-                if (changed && isAlive()) renderPage();
-            },
-            err -> castMetaLoading = false);
-    }
-
-    private static boolean sameCastMeta(CastWebLogic.InstalledWebMeta a, CastWebLogic.InstalledWebMeta b) {
-        if (a == b) return true;
-        if (a == null || b == null) return false;
-        return a.size == b.size && a.version.equals(b.version) && a.sha256.equals(b.sha256);
     }
 
     /* ======================== RENDER ======================== */
@@ -350,7 +318,6 @@ public final class ComponentsActivity extends OronixActivity {
         /* Section 1: Official Extensions */
         ComponentHubLogic.ComponentStatus kbSt = snap != null ? snap.byId(UpdateManifestLogic.ID_KEYBRIDGE) : null;
         ComponentHubLogic.ComponentStatus usbSt = snap != null ? snap.byId(UpdateManifestLogic.ID_USBBRIDGE) : null;
-        ComponentHubLogic.ComponentStatus castSt = snap != null ? snap.byId(UpdateManifestLogic.ID_AQUICAST) : null;
 
         form.section(I18n.t(S.setsec_comp_sec_extensions), hasUpdatesSection ? 18 : 4, card -> {
             card.row(
@@ -363,11 +330,6 @@ public final class ComponentsActivity extends OronixActivity {
                 companionRowSubtitle(usbSt, S.setsec_comp_usb_sub),
                 pillWithChevron(usbSt),
                 () -> showApkComponentDialog(UpdateManifestLogic.ID_USBBRIDGE, usbSt));
-            card.row(
-                I18n.t(S.setsec_cast_web_title),
-                aquicastRowSubtitle(castSt),
-                aquicastPillWithChevron(castSt),
-                () -> showAquicastDialog(castSt));
         });
 
         /* Section 2: Core Components & Rules */
@@ -517,9 +479,6 @@ public final class ComponentsActivity extends OronixActivity {
                     showApkComponentDialog(c.id, c);
                 }
                 break;
-            case UpdateManifestLogic.ID_AQUICAST:
-                downloadCastWebClient();
-                break;
             case UpdateManifestLogic.ID_GPU_DRIVER:
                 startActivity(TurnipActivity.intent(this, false, null));
                 break;
@@ -544,26 +503,6 @@ public final class ComponentsActivity extends OronixActivity {
                 formatVerTag(st.installedVersion, st.id), formatVerTag(st.availableVersion, st.id));
         }
         return I18n.t(defaultSubRes);
-    }
-
-    private String aquicastRowSubtitle(ComponentHubLogic.ComponentStatus st) {
-        CastWebLogic.InstalledWebMeta meta = castWebMeta;
-        boolean installed = (st != null && st.installed) || meta != null;
-        if (!installed) return I18n.t(S.setsec_comp_cast_missing_sub);
-        if (st != null && st.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE
-                && !st.availableVersion.isEmpty()) {
-            String curVer = !st.installedVersion.isEmpty()
-                ? formatVerTag(st.installedVersion, UpdateManifestLogic.ID_AQUICAST)
-                : (meta != null ? formatVerTag(meta.version, UpdateManifestLogic.ID_AQUICAST) : "v1");
-            return I18n.t(S.setsec_comp_cast_upd_sub,
-                curVer, formatVerTag(st.availableVersion, UpdateManifestLogic.ID_AQUICAST));
-        }
-        if (meta != null) {
-            return !meta.sha256.isEmpty()
-                ? I18n.t(S.setsec_cast_web_installed_sub, InstanceStore.formatBytes(meta.size), shortSha(meta.sha256))
-                : I18n.t(S.setsec_cast_web_local_sub, InstanceStore.formatBytes(meta.size));
-        }
-        return I18n.t(S.setsec_comp_cast_missing_sub);
     }
 
     private String baseRowSubtitle(UpdateHubStore.HubSnapshot snap, ComponentHubLogic.ComponentStatus st) {
@@ -634,27 +573,6 @@ public final class ComponentsActivity extends OronixActivity {
             default:
                 return UiKit.pillChevron(this, p, I18n.t(S.setsec_comp_pill_not_installed), p.surfaceMuted, p.textSecondary);
         }
-    }
-
-    private View aquicastPillWithChevron(ComponentHubLogic.ComponentStatus st) {
-        if (st == null) {
-            if (castWebMeta != null) {
-                String lbl = "local".equalsIgnoreCase(castWebMeta.version)
-                    ? I18n.t(S.setsec_cast_web_state_local)
-                    : formatVerTag(castWebMeta.version, UpdateManifestLogic.ID_AQUICAST);
-                return UiKit.pillChevron(this, p, lbl, p.greenPill, p.greenPillText);
-            }
-            return UiKit.pillChevron(this, p, I18n.t(S.setsec_comp_pill_not_installed), p.surfaceMuted, p.textSecondary);
-        }
-        if (st.state == ComponentHubLogic.InstallState.INSTALLED_OK) {
-            String ver = !st.installedVersion.isEmpty() ? st.installedVersion
-                : (castWebMeta != null ? castWebMeta.version : "");
-            String lbl = "local".equalsIgnoreCase(ver)
-                ? I18n.t(S.setsec_cast_web_state_local)
-                : (!ver.isEmpty() ? formatVerTag(ver, st.id) : I18n.t(S.main_installed));
-            return UiKit.pillChevron(this, p, lbl, p.greenPill, p.greenPillText);
-        }
-        return pillWithChevron(st);
     }
 
     private String gpuComponentRowSubtitle(UpdateHubStore.HubSnapshot snap) {
@@ -851,50 +769,6 @@ public final class ComponentsActivity extends OronixActivity {
         }
     }
 
-    private void showAquicastDialog(ComponentHubLogic.ComponentStatus st) {
-        String title = I18n.t(S.setsec_cast_web_title);
-        CastWebLogic.InstalledWebMeta meta = castWebMeta;
-        boolean installed = (st != null && st.installed) || meta != null;
-
-        StringBuilder info = new StringBuilder();
-        if (installed) {
-            String curVer = meta != null ? meta.version : (st != null ? st.installedVersion : "");
-            String verDisp = "local".equalsIgnoreCase(curVer)
-                ? I18n.t(S.setsec_cast_web_state_local)
-                : formatVerTag(curVer, UpdateManifestLogic.ID_AQUICAST);
-            info.append(I18n.t(S.setsec_comp_dlg_inst, verDisp));
-            if (meta != null) {
-                info.append('\n').append(!meta.sha256.isEmpty()
-                    ? I18n.t(S.setsec_cast_web_installed_sub, InstanceStore.formatBytes(meta.size), shortSha(meta.sha256))
-                    : I18n.t(S.setsec_cast_web_local_sub, InstanceStore.formatBytes(meta.size)));
-            }
-        } else {
-            info.append(I18n.t(S.setsec_cast_web_missing_sub));
-        }
-        if (st != null && !st.availableVersion.isEmpty()) {
-            String avail = formatVerTag(st.availableVersion, UpdateManifestLogic.ID_AQUICAST)
-                + (!st.releaseDate.isEmpty() ? (" \u00b7 " + st.releaseDate) : "");
-            info.append('\n').append(I18n.t(S.setsec_comp_dlg_avail, avail));
-        }
-
-        UiKit.StyledDialog sd = UiKit.detailDialog(this, p, title, 0.72f)
-            .addInfoText(p, info.toString());
-        FormBuilder.CardBuilder cb = sd.addActionCard(p, 2);
-        cb.nav(I18n.t(S.setsec_comp_action_cast_settings), I18n.t(S.setsec_comp_action_cast_settings_sub),
-            () -> startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_AQUICAST)));
-        addSkipUpdateRow(cb, UpdateManifestLogic.ID_AQUICAST, st);
-        if (installed) {
-            cb.action(I18n.t(S.setsec_comp_action_remove_web), I18n.t(S.setsec_comp_action_remove_web_sub),
-                true, this::removeCastWebClient);
-        }
-
-        sd.addCloseAction(p);
-        sd.addPrimaryActionDismiss(p,
-            I18n.t(installed ? S.common_update : S.setsec_cast_web_btn_download),
-            this::downloadCastWebClient);
-        sd.show();
-    }
-
     private void showBaseRuntimeDialog(UpdateHubStore.HubSnapshot snap, ComponentHubLogic.ComponentStatus st) {
         List<UpdateHubStore.BaseInstanceEntry> entries = snap != null ? snap.nixBaseInstances : null;
         if (entries == null || entries.isEmpty()) {
@@ -1033,50 +907,6 @@ public final class ComponentsActivity extends OronixActivity {
                 UpdateHubStore.refreshSnapshotAsync(this);
             },
             null, null);
-    }
-
-    private void downloadCastWebClient() {
-        Context app = getApplicationContext();
-        AsyncActionRunner.runWithProgress(this, p,
-            I18n.t(S.setsec_cast_web_dl_title),
-            I18n.t(S.setsec_cast_web_stage_manifest),
-            true, I18n.t(S.setsec_op_failed),
-            (cancel, progress) -> CastWebStore.downloadOrUpdateWithStatus(app, cancel, progress),
-            res -> {
-                CastWebLogic.InstalledWebMeta meta = res != null ? res.meta : null;
-                castWebMeta = meta;
-                String ver = meta != null && !meta.version.isEmpty()
-                    ? formatVerTag(meta.version, UpdateManifestLogic.ID_AQUICAST) : "v1";
-                int toastKey = (res == null || res.updated)
-                    ? S.setsec_cast_web_dl_ok : S.setsec_cast_web_up_to_date;
-                Toast.makeText(this, I18n.t(toastKey, ver), Toast.LENGTH_SHORT).show();
-                UpdateHubStore.refreshSnapshotAsync(this);
-                renderPage();
-            },
-            null,
-            err -> {
-                String msg = (err != null && err.getMessage() != null && !err.getMessage().isEmpty())
-                    ? err.getMessage() : I18n.t(S.setsec_op_failed);
-                Toast.makeText(this, I18n.t(S.setsec_cast_web_dl_fail, msg), Toast.LENGTH_LONG).show();
-                refreshCastMetaAsync();
-                UpdateHubStore.refreshSnapshotAsync(this);
-            });
-    }
-
-    private void removeCastWebClient() {
-        Context app = getApplicationContext();
-        AsyncActionRunner.runAsync(this,
-            () -> {
-                CastWebStore.removeInstalled(app);
-                return Boolean.TRUE;
-            },
-            ok -> {
-                castWebMeta = null;
-                Toast.makeText(this, I18n.t(S.setsec_cast_web_removed), Toast.LENGTH_SHORT).show();
-                UpdateHubStore.refreshSnapshotAsync(this);
-                renderPage();
-            },
-            err -> UpdateHubStore.refreshSnapshotAsync(this));
     }
 
     private void runBaseUpdateBatch(List<Instance> targets, String targetRev) {
