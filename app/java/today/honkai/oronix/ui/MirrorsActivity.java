@@ -49,7 +49,7 @@ public final class MirrorsActivity extends OronixActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        initSubPage(I18n.t(S.mirror_title), I18n.t(S.mirror_subtitle), false);
+        initSubPage(I18n.t(S.mirror_title), null, false);
 
         ImageView add = UiKit.iconButton(this, p, R.drawable.ic_add, p.textPrimary, I18n.t(S.mirror_add_custom));
         add.setOnClickListener(v -> showMirrorDialog(null));
@@ -115,28 +115,19 @@ public final class MirrorsActivity extends OronixActivity {
                 }
             })
             .section(I18n.t(S.mirror_sec_custom), card -> {
-                if (custom.isEmpty()) {
-                    card.nav(I18n.t(S.mirror_add_custom), I18n.t(S.mirror_add_custom_sub), () -> showMirrorDialog(null));
-                } else {
-                    for (MirrorLogic.MirrorSpec m : custom) {
-                        addMirrorRow(card, m, active.id);
-                    }
-                    card.nav(I18n.t(S.mirror_add_custom), null, () -> showMirrorDialog(null));
+                for (MirrorLogic.MirrorSpec m : custom) {
+                    addMirrorRow(card, m, active.id);
                 }
+                card.nav(I18n.t(S.mirror_add_custom), null, () -> showMirrorDialog(null));
             })
             .section(I18n.t(S.mirror_sec_extra_caches), card -> {
-                if (extras.isEmpty()) {
-                    card.nav(I18n.t(S.mirror_add_extra_cache), I18n.t(S.mirror_add_extra_cache_sub),
-                        () -> showExtraCacheDialog(null));
-                } else {
-                    for (MirrorLogic.ExtraCacheSpec c : extras) {
-                        addExtraCacheRow(card, c);
-                    }
-                    card.nav(I18n.t(S.mirror_add_extra_cache), null, () -> showExtraCacheDialog(null));
+                for (MirrorLogic.ExtraCacheSpec c : extras) {
+                    addExtraCacheRow(card, c);
                 }
+                card.nav(I18n.t(S.mirror_add_extra_cache), null, () -> showExtraCacheDialog(null));
             })
             .section(I18n.t(S.mirror_sec_sync_headers), card -> card
-                .toggle(I18n.t(S.mirror_sync_on_start), I18n.t(S.mirror_sync_on_start_sub),
+                .toggle(I18n.t(S.mirror_sync_on_start), null,
                     PrefsStore.isSyncMirrorsEnabled(this), on -> {
                         PrefsStore.setSyncMirrorsEnabled(this, on);
                         if (on) syncAllAsync();
@@ -146,8 +137,7 @@ public final class MirrorsActivity extends OronixActivity {
                 .nav(I18n.t(S.source_proxy_github_title), netSub,
                     () -> startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_NETWORK)))
                 .nav(I18n.t(S.source_title), sourcesSub,
-                    () -> startActivity(new Intent(this, SourcesActivity.class))))
-            .footer(I18n.t(S.mirror_footer_note, PrefsStore.defaultUserAgent()));
+                    () -> startActivity(new Intent(this, SourcesActivity.class))));
     }
 
     private void applyQuickProfile(MirrorCatalogLogic.ProfileSpec prof) {

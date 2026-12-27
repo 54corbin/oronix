@@ -1052,10 +1052,10 @@ public final class MainActivity extends OronixActivity {
         boolean storageGranted = SystemSettingsIntents.hasAllFilesAccess(this);
         boolean defUsesExt = GuestConfigLogic.usesExternalStorageBind(
             defBinds, Environment.getExternalStorageDirectory().getAbsolutePath());
-        String bindSub = bindCount == 0 ? I18n.t(S.common_none)
-            : (defUsesExt && !storageGranted
-                ? I18n.t(S.main_set_binds_need_perm, bindCount)
-                : I18n.t(S.main_set_binds_count, bindCount));
+        boolean bindNeedsPerm = bindCount > 0 && defUsesExt && !storageGranted;
+        String bindSub = bindNeedsPerm ? I18n.t(S.main_set_binds_need_perm, bindCount) : null;
+        String bindVal = bindCount == 0 ? I18n.t(S.common_none)
+            : (bindNeedsPerm ? I18n.t(S.main_not_granted) : I18n.t(S.main_set_binds_count, bindCount));
         String lang = PrefsStore.getLang(this);
         String proxy = PrefsStore.getProxy(this);
         String netSub = I18n.t(S.main_set_network_sub,
@@ -1090,7 +1090,7 @@ public final class MainActivity extends OronixActivity {
             componentsSub = I18n.p(S.main_set_components_upd_one, S.main_set_components_upd_other, actionableUpd);
             componentsVal = I18n.p(S.main_set_components_upd_short_one, S.main_set_components_upd_short_other, actionableUpd);
         } else {
-            componentsSub = I18n.t(S.main_set_components_sub);
+            componentsSub = null;
             int extInstalled = countInstalledExtensions(hubSnap);
             componentsVal = extInstalled > 0
                 ? I18n.p(S.main_set_components_ext_one, S.main_set_components_ext_other, extInstalled)
@@ -1123,10 +1123,10 @@ public final class MainActivity extends OronixActivity {
                 .nav(I18n.t(S.main_set_cutout), cutSub,
                     PrefsStore.cutoutMaxDpLabel(PrefsStore.getCutoutMaxDp(this)),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_CUTOUT))
-                .nav(I18n.t(S.main_set_ext_display), I18n.t(S.main_set_ext_display_short),
+                .nav(I18n.t(S.main_set_ext_display), null,
                     extDisplaySummary(),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_EXT_DISPLAY))
-                .nav(I18n.t(S.main_set_aquicast), I18n.t(S.main_set_aquicast_short),
+                .nav(I18n.t(S.main_set_aquicast), null,
                     aquicastSummary(),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_AQUICAST)))
             /* 3. Input & Keyboard */
@@ -1134,7 +1134,7 @@ public final class MainActivity extends OronixActivity {
                 .nav(I18n.t(S.main_set_input_controls), null,
                     PrefsStore.inputControlsSummary(this),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_INPUT_CONTROLS))
-                .nav(I18n.t(S.main_set_keybindings), I18n.t(S.main_set_keybindings_short),
+                .nav(I18n.t(S.main_set_keybindings), null,
                     SettingsSectionActivity.keybindingsSummary(this),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_KEYBINDINGS))
                 .nav(I18n.t(S.main_set_ime_mode), null,
@@ -1152,7 +1152,7 @@ public final class MainActivity extends OronixActivity {
                     () -> startActivity(TurnipActivity.intent(this, false, null)))
                 .nav(I18n.t(S.main_set_components), componentsSub, componentsVal,
                     () -> startActivity(ComponentsActivity.intent(this)))
-                .nav(I18n.t(S.main_set_usb), I18n.t(S.main_set_usb_sub),
+                .nav(I18n.t(S.main_set_usb), null,
                     SettingsSectionActivity.usbBridgeSummary(this),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_USB))
                 .nav(I18n.t(S.main_set_hud), null,
@@ -1160,7 +1160,7 @@ public final class MainActivity extends OronixActivity {
                         ? PrefsStore.hudPositionLabel(PrefsStore.getHudPosition(this))
                         : I18n.t(S.common_disabled),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_HUD))
-                .nav(I18n.t(S.main_set_compat_render), I18n.t(S.main_set_compat_render_sub),
+                .nav(I18n.t(S.main_set_compat_render), null,
                     SettingsSectionActivity.compatSummary(this),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_COMPAT))
                 .nav(I18n.t(S.main_set_updates), null,
@@ -1176,12 +1176,12 @@ public final class MainActivity extends OronixActivity {
                 .nav(I18n.t(S.main_set_pkg_tpl_sources), null,
                     StorePrefs.sourcesSummary(this),
                     () -> startActivity(new Intent(this, SourcesActivity.class)))
-                .nav(I18n.t(S.main_set_presets_templates),
+                .nav(I18n.t(S.main_set_presets_templates), null,
                     I18n.p(S.main_set_templates_sub_one, S.main_set_templates_sub_other, tplCount),
                     () -> startActivity(new Intent(this, TemplatesActivity.class))))
             /* 6. Instance Defaults & Data */
             .section(I18n.t(S.main_sec_defaults_data), card -> card
-                .nav(I18n.t(S.main_set_binds), bindSub,
+                .nav(I18n.t(S.main_set_binds), bindSub, bindVal,
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_BINDS))
                 .nav(I18n.t(S.main_set_lang), null,
                     lang.isEmpty() ? GuestConfigLogic.DEFAULT_LANG : lang,
@@ -1207,19 +1207,16 @@ public final class MainActivity extends OronixActivity {
                         PrefsStore.audioSettingsSummary(this),
                         () -> openSettingsSection(SettingsSectionActivity.SECTION_AUDIO))
                     .nav(I18n.t(S.main_set_permissions),
-                        pendingPerms > 0
-                            ? I18n.t(S.main_set_permissions_sub_pending, pendingPerms)
-                            : I18n.t(S.main_set_permissions_sub_ok),
+                        pendingPerms > 0 ? I18n.t(S.main_set_permissions_sub_pending, pendingPerms) : null,
                         SettingsSectionActivity.permissionsSummary(this),
                         () -> openSettingsSection(SettingsSectionActivity.SECTION_PERMISSIONS))
-                    .nav(I18n.t(S.privacy_title),
-                        I18n.t(S.privacy_entry_sub),
+                    .nav(I18n.t(S.privacy_title), null,
                         SettingsSectionActivity.privacySummary(this),
                         () -> openSettingsSection(SettingsSectionActivity.SECTION_PRIVACY))
-                    .nav(I18n.t(S.main_set_all_logs), I18n.t(S.main_set_all_logs_short), this::openAllLogs)
-                    .action(I18n.t(S.main_set_restart_wl), I18n.t(S.main_set_restart_wl_short), false,
+                    .nav(I18n.t(S.main_set_all_logs), null, this::openAllLogs)
+                    .action(I18n.t(S.main_set_restart_wl), null, false,
                         this::confirmRestartWayland)
-                    .nav(I18n.t(S.main_set_about), I18n.t(S.main_set_about_short),
+                    .nav(I18n.t(S.main_set_about), null,
                         "v" + appVersionName(),
                         () -> openSettingsSection(SettingsSectionActivity.SECTION_ABOUT));
             });

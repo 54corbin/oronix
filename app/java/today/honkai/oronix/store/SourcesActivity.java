@@ -103,7 +103,7 @@ public final class SourcesActivity extends OronixActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        initSubPage(I18n.t(S.source_title), I18n.t(S.source_subtitle), false);
+        initSubPage(I18n.t(S.source_title), null, false);
 
         ImageView refreshAll = UiKit.iconButton(this, p, R.drawable.ic_refresh, p.textPrimary, I18n.t(S.source_refresh_all_cd));
         refreshAll.setOnClickListener(v -> refreshBatchSources(true, true));
@@ -154,7 +154,7 @@ public final class SourcesActivity extends OronixActivity {
     private void showAddSourceChooser() {
         int customTplCount = TemplateStore.listCustomSources(this).size();
         SelectionDialog.builder(this, p, I18n.t(S.source_add_menu_title))
-            .addOption(ADD_FLAKE_KEY, I18n.t(S.source_add_flake), I18n.t(S.source_add_flake_sub))
+            .addOption(ADD_FLAKE_KEY, I18n.t(S.source_add_flake), null)
             .addOption(ADD_TEMPLATE_KEY, I18n.t(S.tpl_src_add_title),
                 I18n.t(S.tpl_src_sec_custom_n, customTplCount, TemplateSourceLogic.MAX_CUSTOM_SOURCES))
             .onSelect(opt -> {
@@ -203,8 +203,7 @@ public final class SourcesActivity extends OronixActivity {
                 () -> refreshSingleNixSource(spec), v -> showSourceMenu(v, spec));
             customCard.row(spec.name, formatNixSourceSubtitle(spec, extras, false), trailing, () -> showSourceDialog(spec));
         }
-        customCard.nav(I18n.t(S.source_add_flake), custom.isEmpty() ? I18n.t(S.source_add_flake_sub) : null,
-            () -> showSourceDialog(null));
+        customCard.nav(I18n.t(S.source_add_flake), null, () -> showSourceDialog(null));
 
         /* 3. Template & Preset Sources (+ one-tap update all template sources) */
         addSectionHeaderWithAction(I18n.t(S.source_sec_template_sources), I18n.t(S.source_refresh_all_tpl_btn),
@@ -216,7 +215,7 @@ public final class SourcesActivity extends OronixActivity {
         }
         if (customTemplateSources.size() < TemplateSourceLogic.MAX_CUSTOM_SOURCES) {
             String addTplSub = customTemplateSources.isEmpty()
-                ? I18n.t(S.tpl_src_add_security_note)
+                ? null
                 : I18n.t(S.tpl_src_sec_custom_n, customTemplateSources.size(), TemplateSourceLogic.MAX_CUSTOM_SOURCES);
             tplCard.nav(I18n.t(S.tpl_src_add_title), addTplSub, this::showAddTemplateSourceDialog);
         } else {
@@ -231,7 +230,6 @@ public final class SourcesActivity extends OronixActivity {
                 () -> startActivity(new Intent(this, MirrorsActivity.class)))
             .nav(I18n.t(S.source_proxy_github_title), netSub,
                 () -> startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_NETWORK)));
-        fb.footer(I18n.t(S.source_footer_note));
     }
 
     private void addSectionHeaderWithAction(String title, String actionLabel, Runnable onAction) {
