@@ -53,6 +53,7 @@ import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.SystemSettingsIntents;
+import today.honkai.oronix.distro.GuestFsSync;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
@@ -516,6 +517,8 @@ public final class DiagnosticsCollector {
             boolean instRunning = LinuxService.isRunning(inst.id);
             DiagnosticsLogic.RuntimeProbe rtProbe = instRunning
                 ? SessionManager.probeInstanceRuntime(inst.id) : null;
+            String envHealth = "";
+            try { envHealth = GuestFsSync.summarizeGuestEnvHealth(inst); } catch (Throwable ignored) {}
             instSummaries.add(new DiagnosticsLogic.InstanceSummary(
                 inst.distroLabel(),
                 "janux",
@@ -536,7 +539,8 @@ public final class DiagnosticsCollector {
                 packIdForDiag,
                 wsiApplicable,
                 missingWsiLibs,
-                new ArrayList<>(instQuirkKeys)));
+                new ArrayList<>(instQuirkKeys),
+                envHealth));
         }
         if (!topVariantWarn.isEmpty()) {
             b.gpuVariantWarning(topVariantWarn);

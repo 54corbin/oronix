@@ -161,6 +161,7 @@ public final class DiagnosticsLogic {
         public final boolean wsiCheckApplicable;
         public final List<String> missingWsiLibs;
         public final List<String> gpuQuirkEnvKeys;
+        public final String guestEnvHealth;
 
         public InstanceSummary(String distroLabel, String backend, boolean fakeRoot, boolean zinkEnabled,
                                boolean running, String gpuState, String guestTurnip,
@@ -169,7 +170,7 @@ public final class DiagnosticsLogic {
                                String gpuVariantWarning, RuntimeProbe runtimeProbe,
                                String guestGpuMode, String guestGpuPackId,
                                boolean wsiCheckApplicable, List<String> missingWsiLibs,
-                               List<String> gpuQuirkEnvKeys) {
+                               List<String> gpuQuirkEnvKeys, String guestEnvHealth) {
             this.distroLabel = nn(distroLabel, "Nix");
             this.backend = nn(backend, "janux");
             this.fakeRoot = fakeRoot;
@@ -190,6 +191,7 @@ public final class DiagnosticsLogic {
             this.wsiCheckApplicable = wsiCheckApplicable;
             this.missingWsiLibs = sanitizeTokenList(missingWsiLibs);
             this.gpuQuirkEnvKeys = sanitizeTokenList(gpuQuirkEnvKeys);
+            this.guestEnvHealth = nn(guestEnvHealth, "");
         }
     }
 
@@ -1063,6 +1065,9 @@ public final class DiagnosticsLogic {
                 if (!rtLabel.isEmpty()) {
                     sb.append(" · rt=").append(rtLabel);
                 }
+            }
+            if (!inst.guestEnvHealth.isEmpty()) {
+                sb.append(" · env=").append(inst.guestEnvHealth);
             }
             sb.append(" · user=").append(inst.fakeRoot ? "fake-root" : "non-root")
                 .append(" · zink=").append(inst.zinkEnabled ? "on" : "off")

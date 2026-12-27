@@ -30,7 +30,7 @@ public final class DiagnosticsLogicTest {
         return new DiagnosticsLogic.InstanceSummary(
             distroLabel, backend, fakeRoot, zinkEnabled, running, gpuState, guestTurnip,
             appCount, cachedSizeBytes, bindCount, sharedSsh, customProxy, mirrorMode,
-            gpuVariantWarning, runtimeProbe, "", "", false, null, null);
+            gpuVariantWarning, runtimeProbe, "", "", false, null, null, "");
     }
 
     private static void testTermWsOriginValidation() {
@@ -728,13 +728,15 @@ public final class DiagnosticsLogicTest {
                     5, -1L, 1, false, false, "global", "", null,
                     "default", "panvk-kirin990-k1", true,
                     Arrays.asList("libwayland-client.so.0", "libX11-xcb.so.1"),
-                    Collections.singletonList("PANVK_KBASE_DRI3")),
+                    Collections.singletonList("PANVK_KBASE_DRI3"),
+                    "nixProfile=ok, zzNix=ok(0644), runtime=ok"),
                 new DiagnosticsLogic.InstanceSummary(
                     "Nix", "janux", false, true, false, "TURNIP_ZINK", "PanVK-Kirin990 · kirin-1",
                     3, -1L, 1, false, false, "global", "", null,
                     "pinned", "panvk-kirin990-k1", true,
                     Collections.emptyList(),
-                    Collections.singletonList("PANVK_KBASE_DRI3"))))
+                    Collections.singletonList("PANVK_KBASE_DRI3"),
+                    "nixProfile=missing, zzNix=unreadable(0000), runtime=ok")))
             .build();
 
         List<String> hints = DiagnosticsLogic.detectDiagnosticHints(snapWithMissingWsi);
@@ -756,6 +758,10 @@ public final class DiagnosticsLogicTest {
             "report includes active safe quirk env keys");
         check(report.contains("Diagnostic Hints:\n  - Option A WSI sentinel libs missing"),
             "report includes Diagnostic Hints section in [Graphics & Turnip]");
+        check(report.contains("env=nixProfile=ok, zzNix=ok(0644), runtime=ok"),
+            "per-instance healthy guest env summary rendered");
+        check(report.contains("env=nixProfile=missing, zzNix=unreadable(0000), runtime=ok"),
+            "per-instance degraded guest env summary rendered");
         check(report.contains("gpuMode=default · pack=panvk-kirin990-k1 · wsi=MISSING(libwayland-client.so.0,libX11-xcb.so.1) · quirkEnv=PANVK_KBASE_DRI3"),
             "per-instance missing WSI + pack + quirkEnv rendered");
         check(report.contains("gpuMode=pinned · pack=panvk-kirin990-k1 · wsi=ready · quirkEnv=PANVK_KBASE_DRI3"),
@@ -766,7 +772,7 @@ public final class DiagnosticsLogicTest {
             .instances(Collections.singletonList(new DiagnosticsLogic.InstanceSummary(
                 "Nix", "janux", false, true, false, "TURNIP_ZINK", "Standard · v27",
                 2, -1L, 0, false, false, "global", "", null,
-                "default", "turnip-std-v27", true, Collections.emptyList(), Collections.emptyList())))
+                "default", "turnip-std-v27", true, Collections.emptyList(), Collections.emptyList(), "")))
             .build();
         check(DiagnosticsLogic.detectDiagnosticHints(readySnap).isEmpty(), "ready WSI -> zero hints");
         check(!DiagnosticsLogic.buildReport(readySnap).contains("Diagnostic Hints:"),
