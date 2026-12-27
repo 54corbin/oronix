@@ -111,7 +111,7 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
         Activity act = host.activity();
         UiKit.Palette p = host.palette();
         host.page().setTitle(I18n.t(S.main_set_usb));
-        host.page().setSubtitle(I18n.t(S.setsec_usb_sub));
+        host.page().setSubtitle(null);
 
         UsbBridgeClient.StatusSnapshot snap = UsbBridgeClient.getInstance().getStatusSnapshot(act);
         boolean enabled = PrefsStore.isUsbBridgeEnabled(act);
@@ -268,7 +268,7 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
         if (companionVerified || enabled || !instances.isEmpty()) {
             form.section(I18n.t(S.setsec_usb_sec_instances), card -> {
                 if (instances.isEmpty()) {
-                    card.info(I18n.t(S.setsec_usb_inst_empty_title), I18n.t(S.setsec_usb_inst_empty_sub));
+                    card.info(I18n.t(S.setsec_usb_inst_empty_title), null);
                     return;
                 }
                 for (Instance inst : instances) {
@@ -375,25 +375,18 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
             ? hubSnap.byId(UpdateManifestLogic.ID_USBBRIDGE) : null;
         boolean usbUpdAvail = usbHubSt != null
             && usbHubSt.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE;
-        String manageSub;
         String manageVal;
         if (usbUpdAvail) {
             String ver = ComponentsActivity.formatVerTag(usbHubSt.availableVersion, UpdateManifestLogic.ID_USBBRIDGE);
-            manageSub = I18n.t(S.setsec_usb_manage_sub_upd, !ver.isEmpty() ? ver : I18n.t(S.common_update));
             manageVal = !ver.isEmpty() ? I18n.t(S.setsec_kb_manage_upd, ver) : I18n.t(S.common_update);
         } else if (!snap.installed) {
-            manageSub = I18n.t(S.setsec_usb_manage_sub_install);
             manageVal = I18n.t(S.setsec_kb_manage_install);
         } else {
-            manageSub = I18n.t(S.setsec_usb_manage_sub_manage);
             manageVal = I18n.t(S.setsec_kb_manage_manage);
         }
         form.card(14, card -> card
-            .nav(I18n.t(S.setsec_usb_manage_title), manageSub, manageVal,
+            .nav(I18n.t(S.setsec_usb_manage_title), null, manageVal,
                 () -> act.startActivity(ComponentsActivity.intent(act))));
-
-        /* 6. Usage Tip */
-        form.footer(I18n.t(S.setsec_usb_footer));
     }
 
     enum InstanceUsbToggleResult {

@@ -75,7 +75,7 @@ final class SettingsPrivacySection implements SettingsSectionActivity.SectionCon
         Activity act = host.activity();
         UiKit.Palette p = host.palette();
         host.page().setTitle(I18n.t(S.privacy_title));
-        host.page().setSubtitle(I18n.t(S.privacy_page_sub));
+        host.page().setSubtitle(null);
 
         boolean appLock = PrefsStore.isPrivacyAppLockEnabled(act);
         boolean deviceSecure = PrivacyController.isDeviceSecure(act);
@@ -95,14 +95,14 @@ final class SettingsPrivacySection implements SettingsSectionActivity.SectionCon
             if (appLock) {
                 card.nav(I18n.t(S.privacy_timeout_title), null, timeoutLabel(timeoutMs),
                     () -> showTimeoutPicker(act, p, timeoutMs));
-                card.toggle(I18n.t(S.privacy_lock_screen_off_title), I18n.t(S.privacy_lock_screen_off_sub),
+                card.toggle(I18n.t(S.privacy_lock_screen_off_title), null,
                     lockScreenOff, on -> onLockScreenOffToggled(act, on));
                 if (deviceSecure) {
                     LinearLayout lockBtn = UiKit.compactTonalButton(act, I18n.t(S.privacy_lock_now_btn), 0,
                         p.accentSoft, p.accentText, p.accentPressed);
                     Runnable lockNow = () -> PrivacyController.lockNow(act);
                     lockBtn.setOnClickListener(v -> lockNow.run());
-                    card.row(I18n.t(S.privacy_lock_now_title), I18n.t(S.privacy_lock_now_sub), lockBtn, lockNow);
+                    card.row(I18n.t(S.privacy_lock_now_title), null, lockBtn, lockNow);
                 }
             }
         });
@@ -201,7 +201,7 @@ final class SettingsPrivacySection implements SettingsSectionActivity.SectionCon
         SelectionDialog.Builder b = SelectionDialog.builder(act, p, I18n.t(S.privacy_timeout_title))
             .selectedKey(Long.toString(normCur));
         for (long optMs : PrivacyModeLogic.RELOCK_TIMEOUT_OPTIONS) {
-            b.addOption(Long.toString(optMs), timeoutLabel(optMs), timeoutSubtitle(optMs));
+            b.addOption(Long.toString(optMs), timeoutLabel(optMs), null);
         }
         b.onSelect(opt -> {
             if (opt == null) return;
@@ -285,13 +285,5 @@ final class SettingsPrivacySection implements SettingsSectionActivity.SectionCon
         if (norm == PrivacyModeLogic.TIMEOUT_5M) return I18n.t(S.privacy_timeout_5m);
         if (norm == PrivacyModeLogic.TIMEOUT_SCREEN_OFF_ONLY) return I18n.t(S.privacy_timeout_screen_off);
         return I18n.t(S.privacy_timeout_1m);
-    }
-
-    private static String timeoutSubtitle(long timeoutMs) {
-        long norm = PrivacyModeLogic.normalizeTimeoutMs(timeoutMs);
-        if (norm == PrivacyModeLogic.TIMEOUT_IMMEDIATE) return I18n.t(S.privacy_timeout_immediate_sub);
-        if (norm == PrivacyModeLogic.TIMEOUT_5M) return I18n.t(S.privacy_timeout_5m_sub);
-        if (norm == PrivacyModeLogic.TIMEOUT_SCREEN_OFF_ONLY) return I18n.t(S.privacy_timeout_screen_off_sub);
-        return I18n.t(S.privacy_timeout_1m_sub);
     }
 }

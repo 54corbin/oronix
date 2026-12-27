@@ -150,16 +150,16 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
     private void renderStatusBar(FormBuilder form) {
         Activity act = host.activity();
         host.page().setTitle(I18n.t(S.main_set_status_bar));
-        host.page().setSubtitle(I18n.t(S.setsec_sb_sub));
+        host.page().setSubtitle(null);
 
         String cur = PrefsStore.getStatusBarMode(act);
         List<FormBuilder.RadioOption> opts = Arrays.asList(
             FormBuilder.RadioOption.of(ViewportLayoutLogic.STATUS_BAR_LANDSCAPE,
-                I18n.t(S.setsec_sb_land_title), I18n.t(S.setsec_sb_land_sub)),
+                I18n.t(S.setsec_sb_land_title), null),
             FormBuilder.RadioOption.of(ViewportLayoutLogic.STATUS_BAR_HIDE,
-                I18n.t(S.distro_status_bar_hide), I18n.t(S.setsec_sb_hide_sub)),
+                I18n.t(S.distro_status_bar_hide), null),
             FormBuilder.RadioOption.of(ViewportLayoutLogic.STATUS_BAR_SHOW,
-                I18n.t(S.distro_status_bar_show), I18n.t(S.setsec_sb_show_sub))
+                I18n.t(S.distro_status_bar_show), null)
         );
         form.radioCard(6, opts, cur, key -> {
             PrefsStore.setStatusBarMode(act, key);
@@ -174,7 +174,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
         Activity act = host.activity();
         UiKit.Palette p = host.palette();
         host.page().setTitle(I18n.t(S.main_set_cutout));
-        host.page().setSubtitle(I18n.t(S.setsec_cut_sub));
+        host.page().setSubtitle(null);
 
         int cur = PrefsStore.getCutoutMaxDp(act);
 
@@ -193,12 +193,12 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
         });
 
         List<FormBuilder.RadioOption> presets = Arrays.asList(
-            FormBuilder.RadioOption.of("0", I18n.t(S.distro_cutout_avoid), I18n.t(S.setsec_cut_avoid_sub)),
-            FormBuilder.RadioOption.of("36", I18n.t(S.setsec_cut_le_dp, 36), I18n.t(S.setsec_cut_36_sub)),
-            FormBuilder.RadioOption.of("48", I18n.t(S.setsec_cut_le_dp, 48), I18n.t(S.setsec_cut_48_sub)),
-            FormBuilder.RadioOption.of("64", I18n.t(S.setsec_cut_le_dp, 64), I18n.t(S.setsec_cut_64_sub)),
+            FormBuilder.RadioOption.of("0", I18n.t(S.distro_cutout_avoid), null),
+            FormBuilder.RadioOption.of("36", I18n.t(S.setsec_cut_le_dp, 36), null),
+            FormBuilder.RadioOption.of("48", I18n.t(S.setsec_cut_le_dp, 48), null),
+            FormBuilder.RadioOption.of("64", I18n.t(S.setsec_cut_le_dp, 64), null),
             FormBuilder.RadioOption.of(Integer.toString(ViewportLayoutLogic.CUTOUT_IGNORE_ALL),
-                I18n.t(S.distro_cutout_ignore_all), I18n.t(S.setsec_cut_all_sub))
+                I18n.t(S.distro_cutout_ignore_all), null)
         );
         form.radioSection(I18n.t(S.setsec_cut_sec_presets), presets, Integer.toString(cur), key -> {
             PrefsStore.setCutoutMaxDp(act, Integer.parseInt(key));
@@ -213,7 +213,6 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
                 .hint(I18n.t(S.setsec_cut_custom_hint, ViewportLayoutLogic.CUTOUT_MAX_DP_LIMIT))
                 .value(cutoutDraft)
                 .inputType(InputType.TYPE_CLASS_NUMBER)
-                .tip(I18n.t(S.setsec_cut_custom_tip))
                 .onDraftChanged(v -> cutoutDraft = v)
                 .primary(I18n.t(S.setsec_cut_apply_btn), raw -> {
                     if (raw.isEmpty()) {
@@ -256,7 +255,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
         Activity act = host.activity();
         UiKit.Palette p = host.palette();
         host.page().setTitle(I18n.t(S.main_set_ext_display));
-        host.page().setSubtitle(I18n.t(S.setsec_ext_sub));
+        host.page().setSubtitle(null);
 
         form.addView(GuideBanners.externalDisplayStatusCard(act, p), 6);
 
@@ -286,7 +285,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
         int dockSel = indexOf(ExternalDisplayLogic.DOCK_POSITIONS, curDockPos);
 
         form.section(I18n.t(S.setsec_ext_sec_behavior), card -> card
-            .toggle(I18n.t(S.setsec_ext_auto_project_title), I18n.t(S.setsec_ext_auto_project_sub),
+            .toggle(I18n.t(S.setsec_ext_auto_project_title), null,
                 PrefsStore.isExtAutoProjectEnabled(act), on -> PrefsStore.setExtAutoProjectEnabled(act, on))
             .toggle(I18n.t(S.setsec_ext_oled_dim_title), I18n.t(S.setsec_ext_oled_dim_sub),
                 PrefsStore.isExtOledDimEnabled(act), on -> PrefsStore.setExtOledDimEnabled(act, on))
@@ -313,7 +312,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
         });
 
         form.card(10, card -> card
-            .nav(I18n.t(S.main_set_keybindings), I18n.t(S.setsec_ext_kbd_nav_sub),
+            .nav(I18n.t(S.main_set_keybindings), null,
                 SettingsSectionActivity.keybindingsSummary(act),
                 () -> act.startActivity(SettingsSectionActivity.intent(act, SettingsSectionActivity.SECTION_KEYBINDINGS))));
 
@@ -368,12 +367,12 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
                     host.render();
                 }
             })
-            .toggle(I18n.t(S.setsec_ext_tablet_hide_dock_title), I18n.t(S.setsec_ext_tablet_hide_dock_sub),
+            .toggle(I18n.t(S.setsec_ext_tablet_hide_dock_title), null,
                 PrefsStore.isExtTabletHideDockInPenOnly(act), on -> {
                     PrefsStore.setExtTabletHideDockInPenOnly(act, on);
                     ExternalDisplayController.getInstance().notifySettingsChanged();
                 })
-            .toggle(I18n.t(S.setsec_ext_tablet_left_handed_title), I18n.t(S.setsec_ext_tablet_left_handed_sub),
+            .toggle(I18n.t(S.setsec_ext_tablet_left_handed_title), null,
                 PrefsStore.isExtTabletLeftHanded(act), on -> {
                     PrefsStore.setExtTabletLeftHanded(act, on);
                     ExternalDisplayController.getInstance().notifySettingsChanged();
@@ -384,21 +383,19 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
             FormBuilder.RadioOption.of(PrefsStore.EXT_RES_AUTO,
                 I18n.t(S.setsec_ext_res_auto_title), I18n.t(S.setsec_ext_res_auto_sub)),
             FormBuilder.RadioOption.of(PrefsStore.EXT_RES_NATIVE_1X,
-                I18n.t(S.setsec_ext_res_native_1x_title), I18n.t(S.setsec_ext_res_native_1x_sub)),
+                I18n.t(S.setsec_ext_res_native_1x_title), null),
             FormBuilder.RadioOption.of(PrefsStore.EXT_RES_NATIVE_2X,
-                I18n.t(S.setsec_ext_res_native_2x_title), I18n.t(S.setsec_ext_res_native_2x_sub)),
+                I18n.t(S.setsec_ext_res_native_2x_title), null),
             FormBuilder.RadioOption.of(PrefsStore.EXT_RES_1080P_FIT,
-                I18n.t(S.setsec_ext_res_1080p_title), I18n.t(S.setsec_ext_res_1080p_sub)),
+                I18n.t(S.setsec_ext_res_1080p_title), null),
             FormBuilder.RadioOption.of(PrefsStore.EXT_RES_720P_FIT,
-                I18n.t(S.setsec_ext_res_720p_title), I18n.t(S.setsec_ext_res_720p_sub))
+                I18n.t(S.setsec_ext_res_720p_title), null)
         );
         form.radioSection(I18n.t(S.setsec_ext_sec_res), resOpts, PrefsStore.getExtResolution(act), key -> {
             PrefsStore.setExtResolution(act, key);
             ExternalDisplayController.getInstance().onDisplaySettingsChanged();
             host.render();
         });
-
-        form.footer(I18n.t(S.setsec_ext_footer));
     }
 
     /* ======================== FILE DIALOGS ======================== */
@@ -406,7 +403,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
     private void renderFileDialog(FormBuilder form) {
         Activity act = host.activity();
         host.page().setTitle(I18n.t(S.main_set_file_dialog));
-        host.page().setSubtitle(I18n.t(S.setsec_file_dialog_sub));
+        host.page().setSubtitle(null);
 
         List<FormBuilder.RadioOption> opts = Arrays.asList(
             FormBuilder.RadioOption.of(PrefsStore.FILE_DIALOG_LINUX,
@@ -418,7 +415,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
             PrefsStore.setFileDialogMode(act, key);
             PortalBridge.syncFileChooserPolicy(act);
             host.render();
-        }).footer(I18n.t(S.setsec_file_dialog_footer));
+        });
     }
 
     /* ======================== PERFORMANCE HUD ======================== */
@@ -426,7 +423,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
     private void renderHud(FormBuilder form) {
         Activity act = host.activity();
         host.page().setTitle(I18n.t(S.main_set_hud));
-        host.page().setSubtitle(I18n.t(S.setsec_hud_sub));
+        host.page().setSubtitle(null);
 
         form.card(6, card -> card.toggle(
             I18n.t(S.setsec_hud_enable_title), I18n.t(S.setsec_hud_enable_sub),
@@ -438,16 +435,15 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
 
         List<FormBuilder.RadioOption> opts = Arrays.asList(
             FormBuilder.RadioOption.of(HudLogic.POS_TOP_END,
-                I18n.t(S.distro_hud_pos_top_end), I18n.t(S.setsec_hud_pos_top_end_sub)),
+                I18n.t(S.distro_hud_pos_top_end), null),
             FormBuilder.RadioOption.of(HudLogic.POS_TOP_START,
-                I18n.t(S.distro_hud_pos_top_start), I18n.t(S.setsec_hud_pos_top_start_sub))
+                I18n.t(S.distro_hud_pos_top_start), null)
         );
         form.radioSection(I18n.t(S.setsec_hud_sec_pos), opts, PrefsStore.getHudPosition(act), key -> {
             PrefsStore.setHudPosition(act, key);
             WaylandServer.refreshDisplaySettings();
             host.render();
         });
-        form.footer(I18n.t(S.setsec_hud_footer));
     }
 
     /* ======================== AQUICAST ======================== */
@@ -456,7 +452,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
         Activity act = host.activity();
         UiKit.Palette p = host.palette();
         host.page().setTitle(I18n.t(S.main_set_aquicast));
-        host.page().setSubtitle(I18n.t(S.setsec_cast_sub));
+        host.page().setSubtitle(null);
 
         boolean running = CastServer.isRunning();
         form.card(6, card -> card.toggle(
@@ -567,37 +563,32 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
         UpdateHubStore.HubSnapshot hubSnap = UpdateHubStore.getCachedSnapshot();
         ComponentHubLogic.ComponentStatus castSt = hubSnap != null
             ? hubSnap.byId(UpdateManifestLogic.ID_AQUICAST) : null;
-        String webSub;
         String webVal;
         if (castSt == null || !castSt.installed) {
-            webSub = I18n.t(S.setsec_cast_web_manage_missing_sub);
             webVal = I18n.t(S.setsec_cast_web_state_missing);
         } else if (castSt.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE) {
             String av = !castSt.availableVersion.isEmpty()
                 ? ComponentsActivity.formatVerTag(castSt.availableVersion, UpdateManifestLogic.ID_AQUICAST)
-                : I18n.t(S.common_update);
-            webSub = I18n.t(S.setsec_cast_web_manage_upd_sub, av);
-            webVal = I18n.t(S.setsec_cast_web_state_update);
+                : "";
+            webVal = !av.isEmpty() ? I18n.t(S.setsec_kb_manage_upd, av) : I18n.t(S.setsec_cast_web_state_update);
         } else {
-            String ver = "local".equalsIgnoreCase(castSt.installedVersion)
+            webVal = "local".equalsIgnoreCase(castSt.installedVersion)
                 ? I18n.t(S.setsec_cast_web_state_local)
                 : (!castSt.installedVersion.isEmpty()
                     ? ComponentsActivity.formatVerTag(castSt.installedVersion, UpdateManifestLogic.ID_AQUICAST)
                     : I18n.t(S.main_installed));
-            webSub = I18n.t(S.setsec_cast_web_manage_ok_sub, ver);
-            webVal = ver;
         }
         form.section(I18n.t(S.setsec_cast_sec_web), card -> card
-            .nav(I18n.t(S.setsec_cast_web_title), webSub, webVal,
+            .nav(I18n.t(S.setsec_cast_web_title), null, webVal,
                 () -> act.startActivity(ComponentsActivity.intent(act))));
 
         List<FormBuilder.RadioOption> codecOpts = Arrays.asList(
             FormBuilder.RadioOption.of(CastProtocolLogic.CODEC_PREF_AUTO,
                 I18n.t(S.setsec_cast_codec_auto_title), I18n.t(S.setsec_cast_codec_auto_sub)),
             FormBuilder.RadioOption.of(CastProtocolLogic.CODEC_PREF_H264,
-                I18n.t(S.setsec_cast_codec_h264_title), I18n.t(S.setsec_cast_codec_h264_sub)),
+                I18n.t(S.setsec_cast_codec_h264_title), null),
             FormBuilder.RadioOption.of(CastProtocolLogic.CODEC_PREF_HEVC,
-                I18n.t(S.setsec_cast_codec_hevc_title), I18n.t(S.setsec_cast_codec_hevc_sub))
+                I18n.t(S.setsec_cast_codec_hevc_title), null)
         );
         form.radioSection(I18n.t(S.setsec_cast_sec_codec), codecOpts, PrefsStore.getCastCodec(act), key -> {
             PrefsStore.setCastCodec(act, key);
@@ -607,7 +598,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
 
         List<FormBuilder.RadioOption> resOpts = Arrays.asList(
             FormBuilder.RadioOption.of(CastAtlasLogic.RES_CAP_AUTO,
-                I18n.t(S.setsec_cast_res_auto_title), I18n.t(S.setsec_cast_res_auto_sub)),
+                I18n.t(S.setsec_cast_res_auto_title), null),
             FormBuilder.RadioOption.of(CastAtlasLogic.RES_CAP_4K,
                 I18n.t(S.setsec_cast_res_4k_title), I18n.t(S.setsec_cast_res_4k_sub))
         );
@@ -630,8 +621,6 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
                 })
             .toggle(I18n.t(S.setsec_cast_proxy_title), I18n.t(S.setsec_cast_proxy_sub),
                 PrefsStore.isCastAllowRemoteProxy(act), on -> PrefsStore.setCastAllowRemoteProxy(act, on)));
-
-        form.footer(I18n.t(S.setsec_cast_footer));
     }
 
     private static void copyText(Activity act, String label, String text, String toastMsg) {

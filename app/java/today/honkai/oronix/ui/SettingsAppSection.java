@@ -143,7 +143,7 @@ final class SettingsAppSection implements SettingsSectionActivity.SectionControl
         Activity act = host.activity();
         UiKit.Palette p = host.palette();
         host.page().setTitle(I18n.t(S.setsec_backup_title));
-        host.page().setSubtitle(I18n.t(S.setsec_backup_sub));
+        host.page().setSubtitle(null);
 
         form.section(I18n.t(S.setsec_backup_sec_transfer), 6, card -> card
             .nav(I18n.t(S.setsec_backup_export_full_title), I18n.t(S.setsec_backup_export_full_sub),
@@ -206,19 +206,19 @@ final class SettingsAppSection implements SettingsSectionActivity.SectionControl
                     .nav(I18n.t(S.setsec_backup_sync_set_url), I18n.t(S.setsec_backup_sync_set_url_sub),
                         () -> ConfigTransferHelper.showUrlInputDialog(act, p, true,
                             target.isUrl() ? target.uriOrUrl : "", null, host::render))
-                    .action(I18n.t(S.setsec_backup_sync_clear), I18n.t(S.setsec_backup_sync_clear_sub), true, () -> {
+                    .action(I18n.t(S.setsec_backup_sync_clear), null, true, () -> {
                         ConfigSyncStore.clear(act);
                         Toast.makeText(act, I18n.t(S.setsec_backup_sync_cleared_toast), Toast.LENGTH_SHORT).show();
                         host.render();
                     });
             } else {
-                card.info(I18n.t(S.setsec_backup_sync_none_title), I18n.t(S.setsec_backup_sync_none_sub))
+                card.info(I18n.t(S.setsec_backup_sync_none_title), null)
                     .nav(I18n.t(S.setsec_backup_sync_pick_file), I18n.t(S.setsec_backup_sync_pick_file_sub),
                         this::showPickSyncFileDialog)
                     .nav(I18n.t(S.setsec_backup_sync_set_url), I18n.t(S.setsec_backup_sync_set_url_sub),
                         () -> ConfigTransferHelper.showUrlInputDialog(act, p, true, "", null, host::render));
             }
-        }).footer(I18n.t(S.setsec_backup_footer));
+        });
     }
 
     private void showPickSyncFileDialog() {
@@ -273,7 +273,7 @@ final class SettingsAppSection implements SettingsSectionActivity.SectionControl
     private void renderAppLang(FormBuilder form) {
         Activity act = host.activity();
         host.page().setTitle(I18n.t(S.setsec_app_lang_title));
-        host.page().setSubtitle(I18n.t(S.setsec_app_lang_sub));
+        host.page().setSubtitle(null);
 
         String cfg = PrefsStore.getAppLang(act);
         List<I18n.LangInfo> langs = I18n.availableLanguages();
@@ -282,7 +282,7 @@ final class SettingsAppSection implements SettingsSectionActivity.SectionControl
         String sysName = sysInfo != null ? sysInfo.nativeName : sysResolved;
 
         form.card(6, card -> {
-            card.option(I18n.t(S.common_follow_system), I18n.t(S.setsec_app_lang_sys_sub, sysName),
+            card.option(I18n.t(S.common_follow_system), sysName,
                 cfg.isEmpty(), () -> applyAppLang("", sysName));
             for (I18n.LangInfo info : langs) {
                 String sub = info.englishName.equals(info.nativeName)
@@ -291,7 +291,7 @@ final class SettingsAppSection implements SettingsSectionActivity.SectionControl
                 card.option(info.nativeName, sub, info.tag.equalsIgnoreCase(cfg),
                     () -> applyAppLang(info.tag, info.nativeName));
             }
-        }).footer(I18n.t(S.setsec_app_lang_footer));
+        });
     }
 
     private void applyAppLang(String tag, String displayLabel) {
@@ -314,7 +314,7 @@ final class SettingsAppSection implements SettingsSectionActivity.SectionControl
         Activity act = host.activity();
         UiKit.Palette p = host.palette();
         host.page().setTitle(I18n.t(S.setsec_upd_title));
-        host.page().setSubtitle(I18n.t(S.setsec_upd_sub));
+        host.page().setSubtitle(null);
 
         boolean autoEnabled = PrefsStore.isAutoCheckUpdatesEnabled(act);
         boolean wifiOnly = PrefsStore.isUpdatesWifiOnly(act);
@@ -328,7 +328,7 @@ final class SettingsAppSection implements SettingsSectionActivity.SectionControl
                 host.render();
             });
             if (autoEnabled) {
-                card.toggle(I18n.t(S.setsec_upd_wifi_title), I18n.t(S.setsec_upd_wifi_sub), wifiOnly,
+                card.toggle(I18n.t(S.setsec_upd_wifi_title), null, wifiOnly,
                     on -> PrefsStore.setUpdatesWifiOnly(act, on));
             }
         });
@@ -343,11 +343,11 @@ final class SettingsAppSection implements SettingsSectionActivity.SectionControl
         form.section(I18n.t(S.setsec_upd_sec_actions), card -> card
             .info(I18n.t(S.setsec_upd_last_checked), lastSub,
                 UiKit.text(act, statusVal, 13.5f, updCnt > 0 ? p.accentText : p.textSecondary, UiKit.SANS_MED))
-            .action(I18n.t(S.setsec_upd_check_now_title), I18n.t(S.setsec_upd_check_now_sub), false,
+            .action(I18n.t(S.setsec_upd_check_now_title), null, false,
                 () -> ComponentsActivity.runCheckAllUpdates(act, p, report -> {
                     if (host.isAlive()) host.render();
                 }))
-            .nav(I18n.t(S.main_set_components), I18n.t(S.main_set_components_sub),
+            .nav(I18n.t(S.main_set_components), null,
                 updCnt > 0
                     ? I18n.p(S.main_set_components_upd_short_one, S.main_set_components_upd_short_other, updCnt)
                     : null,
@@ -357,15 +357,13 @@ final class SettingsAppSection implements SettingsSectionActivity.SectionControl
         if (!skipped.isEmpty()) {
             form.section(I18n.t(S.setsec_upd_sec_skipped), card -> card
                 .action(I18n.t(S.setsec_upd_clear_skip_title, skipped.size()),
-                    I18n.t(S.setsec_upd_clear_skip_sub), false, () -> {
+                    null, false, () -> {
                         PrefsStore.setSkippedUpdateVersions(act, Collections.emptyMap());
                         UpdateHubStore.refreshSnapshotAsync(act);
                         Toast.makeText(act, I18n.t(S.setsec_upd_clear_skip_toast), Toast.LENGTH_SHORT).show();
                         host.render();
                     }));
         }
-
-        form.footer(I18n.t(S.setsec_upd_footer));
     }
 
     /* ======================== ABOUT & SPONSOR ======================== */
@@ -374,7 +372,7 @@ final class SettingsAppSection implements SettingsSectionActivity.SectionControl
         Activity act = host.activity();
         UiKit.Palette p = host.palette();
         host.page().setTitle(I18n.t(S.main_set_about));
-        host.page().setSubtitle(I18n.t(S.setsec_about_sub, host.versionName(), act.getPackageName()));
+        host.page().setSubtitle("v" + host.versionName() + " \u00b7 " + act.getPackageName());
 
         StructUtsname uts = Os.uname();
         UpdateHubStore.HubSnapshot snap = UpdateHubStore.getCachedSnapshot();
@@ -386,7 +384,7 @@ final class SettingsAppSection implements SettingsSectionActivity.SectionControl
         String updSub = selfUpdAvail
             ? I18n.t(S.setsec_about_update_avail,
                 ComponentsActivity.formatVerTag(selfSt.availableVersion, UpdateManifestLogic.ID_ORONIX))
-            : I18n.t(S.setsec_about_update_ok);
+            : null;
         String updRight = selfUpdAvail
             ? I18n.t(S.setsec_comp_pill_update)
             : ("v" + host.versionName());
@@ -406,8 +404,7 @@ final class SettingsAppSection implements SettingsSectionActivity.SectionControl
                 uts.release + " \u00b7 " + uts.machine + " \u00b7 API " + Build.VERSION.SDK_INT,
                 UiKit.text(act, uts.sysname, 13.5f, p.textSecondary, UiKit.SANS_MED))
             .info(I18n.t(S.setsec_about_pid), "PID " + Process.myPid(),
-                UiKit.text(act, "v" + host.versionName(), 13.5f, p.textSecondary, UiKit.SANS_MED))
-        ).footer(I18n.t(S.setsec_about_copy_note));
+                UiKit.text(act, "v" + host.versionName(), 13.5f, p.textSecondary, UiKit.SANS_MED)));
     }
 
     private void renderSponsor(FormBuilder form) {
@@ -429,8 +426,7 @@ final class SettingsAppSection implements SettingsSectionActivity.SectionControl
         lp2.setMarginStart(host.dpPx(12));
         qrRow.addView(wechatCard, lp1);
         qrRow.addView(alipayCard, lp2);
-        form.addView(qrRow, 0)
-            .footer(I18n.t(S.setsec_sponsor_footer));
+        form.addView(qrRow, 0);
     }
 
     private void addLinkRow(FormBuilder.CardBuilder card, String title, String url) {

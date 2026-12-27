@@ -265,15 +265,15 @@ public final class InstanceSettingsActivity extends OronixActivity {
 
         /* 1. Tools */
         form.section(I18n.t(S.inst_sec_tools), 4, card -> {
-            card.nav(I18n.t(S.inst_menu_open_files), I18n.t(S.inst_manage_open_files_sub),
+            card.nav(I18n.t(S.inst_menu_open_files), null,
                 () -> openInstanceFiles(inst));
-            card.nav(I18n.t(S.inst_menu_edit_config), I18n.t(S.inst_manage_edit_config_sub),
+            card.nav(I18n.t(S.inst_menu_edit_config), null,
                 () -> ConfigEditorActivity.open(this, inst.id, null));
             if (hasNix) {
-                card.nav(I18n.t(S.inst_menu_apply_tpl), I18n.t(S.inst_manage_apply_tpl_sub),
+                card.nav(I18n.t(S.inst_menu_apply_tpl), null,
                     () -> showApplyTemplateDialog(inst));
             }
-            card.nav(I18n.t(S.tasks_menu_logs), I18n.t(S.inst_manage_logs_sub), () -> {
+            card.nav(I18n.t(S.tasks_menu_logs), null, () -> {
                 Intent i = new Intent(this, LogActivity.class);
                 i.putExtra(LogActivity.EXTRA_INSTANCE_ID, inst.id);
                 startActivity(i);
@@ -335,7 +335,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
                 }
             });
             card.nav(I18n.t(S.inst_set_base_profile_label),
-                I18n.t(isCliBase ? S.create_base_cli_sub : S.create_base_desktop_sub),
+                null,
                 I18n.t(isCliBase ? S.inst_base_cli_short : S.inst_base_desktop_short),
                 () -> showBaseProfileDialog(inst));
             card.nav(I18n.t(S.main_set_lang), langSub, () -> showLangDialog(inst, globalLangLbl));
@@ -422,23 +422,23 @@ public final class InstanceSettingsActivity extends OronixActivity {
         /* 4. Maintenance & Backup */
         form.section(I18n.t(S.inst_sec_maintenance), card -> {
             if (hasNix) {
-                card.nav(I18n.t(S.inst_menu_update_managed_base), I18n.t(S.inst_manage_update_base_sub),
+                card.nav(I18n.t(S.inst_menu_update_managed_base), null,
                     () -> updateManagedBase(inst));
             }
-            card.nav(I18n.t(S.inst_menu_repair_runtime), I18n.t(S.inst_manage_repair_runtime_sub),
+            card.nav(I18n.t(S.inst_menu_repair_runtime), null,
                 () -> installRuntimeBase(inst));
-            card.nav(I18n.t(S.setsec_backup_inst_export_menu), I18n.t(S.inst_manage_export_sub),
+            card.nav(I18n.t(S.setsec_backup_inst_export_menu), null,
                 () -> startExportInstanceConfig(inst));
-            card.nav(I18n.t(S.setsec_backup_inst_import_menu), I18n.t(S.inst_manage_import_sub),
+            card.nav(I18n.t(S.setsec_backup_inst_import_menu), null,
                 () -> showImportConfigDialog(inst));
         });
 
         /* 5. Danger Zone */
         form.section(I18n.t(S.inst_sec_danger), card -> {
-            card.nav(I18n.t(S.inst_menu_reset), I18n.t(S.inst_manage_reset_sub),
+            card.nav(I18n.t(S.inst_menu_reset), null,
                 () -> confirmReset(inst))
                 .lastRow().setTitleColor(p.danger);
-            card.nav(I18n.t(S.inst_menu_delete), I18n.t(S.inst_manage_delete_sub),
+            card.nav(I18n.t(S.inst_menu_delete), null,
                 () -> confirmDelete(inst))
                 .lastRow().setTitleColor(p.danger);
         });

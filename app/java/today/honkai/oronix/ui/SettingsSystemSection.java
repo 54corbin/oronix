@@ -250,9 +250,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
             return;
         }
         host.page().setTitle(inst != null ? I18n.t(S.setsec_binds_inst_title) : I18n.t(S.main_set_binds));
-        host.page().setSubtitle(inst != null
-            ? I18n.t(S.setsec_binds_inst_sub, inst.name)
-            : I18n.t(S.setsec_binds_global_sub));
+        host.page().setSubtitle(inst != null ? inst.name : null);
 
         String extRoot = Environment.getExternalStorageDirectory().getAbsolutePath();
         String effectiveRaw = readEffectiveBindsRaw();
@@ -478,7 +476,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
         Activity act = host.activity();
         UiKit.Palette p = host.palette();
         host.page().setTitle(I18n.t(S.main_set_storage));
-        host.page().setSubtitle(I18n.t(S.setsec_stor_sub));
+        host.page().setSubtitle(null);
 
         boolean bsCached = InstanceProvisioner.isBootstrapCached(act);
         File bsFile = InstanceProvisioner.cachedBootstrapTar(act);
@@ -577,8 +575,6 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
             card.action(I18n.t(S.setsec_stor_gc_title), I18n.t(S.setsec_stor_gc_sub), true,
                 () -> NixGcHelper.confirmAndRunGc(act, p, host::render));
         });
-
-        form.footer(I18n.t(S.setsec_stor_footer));
     }
 
     /* ======================== AUDIO & MICROPHONE ======================== */
@@ -586,7 +582,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
     private void renderAudio(FormBuilder form) {
         Activity act = host.activity();
         host.page().setTitle(I18n.t(S.main_set_audio));
-        host.page().setSubtitle(I18n.t(S.setsec_audio_sub));
+        host.page().setSubtitle(null);
 
         List<FormBuilder.RadioOption> opts = Arrays.asList(
             FormBuilder.RadioOption.of(AudioFocusLogic.POLICY_STANDARD,
@@ -599,28 +595,25 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
         form.radioSection(I18n.t(S.main_set_audio_focus), opts, PrefsStore.getAudioFocusPolicy(act), key -> {
             PrefsStore.setAudioFocusPolicy(act, key);
             host.render();
-        }).footer(I18n.t(S.setsec_audio_focus_footer));
+        });
 
         boolean micPerm = SystemSettingsIntents.hasRecordAudioPermission(act);
         boolean micPref = PrefsStore.isMicEnabled(act);
         boolean micEffective = AudioFocusLogic.isEffectiveMicEnabled(micPref, micPerm);
-        String micSub;
+        String micSub = null;
         if (micEffective) {
             if (LinuxService.isMicFgsDeferred()) {
                 micSub = I18n.t(S.setsec_audio_mic_sub_deferred);
             } else if (PulseServer.hasActiveRecordStreams()) {
                 micSub = I18n.t(S.setsec_audio_mic_sub_active);
-            } else {
-                micSub = I18n.t(S.setsec_audio_mic_sub_on);
             }
         } else if (micPref) {
             micSub = I18n.t(S.setsec_audio_mic_sub_need_perm);
-        } else {
-            micSub = I18n.t(S.setsec_audio_mic_sub_off);
         }
 
+        String finalMicSub = micSub;
         form.section(I18n.t(S.setsec_audio_mic_sec), card -> {
-            card.toggle(I18n.t(S.setsec_audio_mic_title), micSub, micEffective, on -> {
+            card.toggle(I18n.t(S.setsec_audio_mic_title), finalMicSub, micEffective, on -> {
                 if (on) {
                     if (SystemSettingsIntents.hasRecordAudioPermission(act)) {
                         PrefsStore.setMicEnabled(act, true);
@@ -636,7 +629,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
                 }
             });
             if (!micPerm) {
-                card.action(I18n.t(S.setsec_audio_mic_perm_title), I18n.t(S.setsec_audio_mic_perm_sub), false,
+                card.action(I18n.t(S.setsec_audio_mic_perm_title), null, false,
                     () -> {
                         pendingMicPermCheck = true;
                         SystemSettingsIntents.openAppDetailsSettings(act);
@@ -663,7 +656,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
     private void renderCompat(FormBuilder form) {
         Activity act = host.activity();
         host.page().setTitle(I18n.t(S.main_set_compat_render));
-        host.page().setSubtitle(I18n.t(S.setsec_compat_page_sub));
+        host.page().setSubtitle(null);
 
         String icd = PrefsStore.getVkIcd(act);
 
@@ -698,7 +691,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
     private void renderPermissions(FormBuilder form) {
         Activity act = host.activity();
         host.page().setTitle(I18n.t(S.main_set_permissions));
-        host.page().setSubtitle(I18n.t(S.setsec_perm_page_sub));
+        host.page().setSubtitle(null);
 
         boolean storageGranted = SystemSettingsIntents.hasAllFilesAccess(act);
         boolean battIgnored = SystemSettingsIntents.isIgnoringBatteryOptimizations(act);

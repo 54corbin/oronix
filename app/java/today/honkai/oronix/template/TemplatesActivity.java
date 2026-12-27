@@ -155,8 +155,6 @@ public final class TemplatesActivity extends OronixActivity {
                 }
             }
         }
-
-        fb.footer(I18n.t(S.tpl_footer_note));
     }
 
     private View buildPresetRow(TemplateLogic.TemplateSpec spec, String currentSys) {
@@ -304,7 +302,7 @@ public final class TemplatesActivity extends OronixActivity {
 
         /* Actions */
         FormBuilder.CardBuilder actCard = sd.addActionCard(p, 14);
-        actCard.nav(I18n.t(S.tpl_btn_create_instance), I18n.t(S.tpl_btn_create_instance_sub),
+        actCard.nav(I18n.t(S.tpl_btn_create_instance), null,
             () -> startActivity(CreateInstanceActivity.intentWithPreset(this, spec.id)));
 
         List<Instance> nixInstances = listNixInstances();
