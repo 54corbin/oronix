@@ -68,6 +68,25 @@ Aquicast (experimental multi-window & VR browser streaming; see [Desktop, Extern
 
 ---
 
+## Privacy Mode & Threat Boundaries
+
+Under **Settings → Privacy Mode**, Oronix provides opt-in, **device-local** privacy controls (**disabled by default**, never exported or imported in portable JSON backups or cloud sync):
+
+- **App Lock (zero-AndroidX native authentication, API 29+)**: Uses Android's platform `BiometricPrompt` directly — `BIOMETRIC_WEAK | DEVICE_CREDENTIAL` on Android 11+ (API 30+), and `BiometricPrompt` (`setDeviceCredentialAllowed(true)`) with `KeyguardManager.createConfirmDeviceCredentialIntent` PIN/pattern/password fallback on Android 10 (API 29). Supports configurable auto-lock timeout (`Immediate`, `1 minute` [default], `5 minutes`, `Screen off only`), immediate lock on screen off, one-tap **Lock Now**, single-use bounded external-intent grace (e.g., SAF picker, immediately invalidated on screen off), and re-authentication before disabling App Lock or relaxing lock policies. If the device screen lock is removed, App Lock degrades automatically to unlocked to prevent lockout while preserving `FLAG_SECURE`.
+- **Block Screenshots & Blur Recents (`FLAG_SECURE`)**: Works independently of App Lock across Oronix Activities, dialogs, and newly opened Linux/desktop `SurfaceView`s (existing Linux/desktop windows apply full Surface protection after reopening without killing active sessions). On **non-HDCP wireless or virtual external displays**, Android blanks `FLAG_SECURE` content; Oronix surfaces an explanatory toast when projecting to a non-secure display.
+- **Hide Sensitive Notification Details**: Redacts instance names, window titles, Aquicast addresses, and audio/portal details from notifications and applies `VISIBILITY_SECRET` on the lock screen (also enforced automatically while locked).
+- **Locked SAF & Export Gating + Aquicast Fail-Closed**: While locked, `OronixDocumentsProvider` hides roots and denies external SAF document access, desktop shortcuts (`ShortcutLaunchActivity`) defer behind the lock gate, and external display projection masks its secondary presentation behind a lock overlay. Backup, instance config, log, and diagnostic exports require identity verification when App Lock and export protection are enabled. Starting Aquicast while Privacy Mode or `FLAG_SECURE` is active displays a warning (and requires authentication when App Lock is on) because WebSocket video encoding bypasses `FLAG_SECURE`; locking Oronix immediately stops any active Aquicast stream (fail-closed).
+
+| Scope | Protected? | Details |
+| :--- | :--- | :--- |
+| Casual shoulder-surfing, unlocked hand-off, Recents thumbnails, screenshots & screen recording | **Yes** | Gated by `PrivacyLockActivity` + native biometric/credential prompt and `FLAG_SECURE` across Activities, dialogs, and surfaces. |
+| Lock-screen & notification-shade leakage | **Yes** | Redacts instance, window, and stream details and sets `VISIBILITY_SECRET` when enabled or locked. |
+| External SAF browsing (`OronixDocumentsProvider`) & unauthorized config/log/diagnostic exports | **Yes** | Hides/denies SAF roots while locked; requires re-authentication before sensitive exports and before disabling/relaxing App Lock. |
+| Running Linux processes & background services | **Preserved** | Locking hides UI/external presentation and stops Aquicast, but intentionally keeps terminals, builds, and Linux services running. |
+| Kernel sandboxing, hostile in-process (`--no-sandbox`) Linux code, or Root / ADB access | **No** | Privacy Mode is an app-level UI/surface/provider boundary inside Android's `untrusted_app` UID; it does not isolate same-UID guest code, add custom at-rest rootfs encryption beyond Android FBE, or defend against Root / ADB inspection. |
+
+---
+
 ## Known Limitations
 
 ### GPU Coverage

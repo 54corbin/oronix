@@ -1016,6 +1016,9 @@ public final class MainActivity extends OronixActivity {
             case SettingsSearchLogic.TARGET_PERMISSIONS:
                 openSettingsSection(SettingsSectionActivity.SECTION_PERMISSIONS);
                 break;
+            case SettingsSearchLogic.TARGET_PRIVACY:
+                openSettingsSection(SettingsSectionActivity.SECTION_PRIVACY);
+                break;
             case SettingsSearchLogic.TARGET_RELIABILITY:
                 openSettingsSection(SettingsSectionActivity.SECTION_RELIABILITY);
                 break;
@@ -1209,6 +1212,10 @@ public final class MainActivity extends OronixActivity {
                             : I18n.t(S.main_set_permissions_sub_ok),
                         SettingsSectionActivity.permissionsSummary(this),
                         () -> openSettingsSection(SettingsSectionActivity.SECTION_PERMISSIONS))
+                    .nav(I18n.t(S.privacy_title),
+                        I18n.t(S.privacy_entry_sub),
+                        SettingsSectionActivity.privacySummary(this),
+                        () -> openSettingsSection(SettingsSectionActivity.SECTION_PRIVACY))
                     .nav(I18n.t(S.main_set_all_logs), I18n.t(S.main_set_all_logs_short), this::openAllLogs)
                     .action(I18n.t(S.main_set_restart_wl), I18n.t(S.main_set_restart_wl_short), false,
                         this::confirmRestartWayland)

@@ -68,6 +68,25 @@ Aquicast（实验性多窗与 VR 浏览器串流，详见 [桌面、外接投屏
 
 ---
 
+## 隐私模式与威胁边界
+
+在 **设置 → 隐私模式** 中，Oronix 提供按需开启、**仅限本机生效**的隐私保护能力（**默认关闭**，且绝不随便携 JSON 备份导入、导出或同步）：
+
+- **应用锁（API 29+ 零 AndroidX 原生生物识别 / 锁屏认证）**：直接调用 Android 平台原生 `BiometricPrompt`——Android 11+（API 30+）使用 `BIOMETRIC_WEAK | DEVICE_CREDENTIAL`，Android 10（API 29）使用 `BiometricPrompt`（`setDeviceCredentialAllowed(true)`）并在无生物识别时自动回退至 `KeyguardManager.createConfirmDeviceCredentialIntent` 锁屏密码验证。支持自动锁定超时（`立即` / `1 分钟`[默认] / `5 分钟` / `仅熄屏时`）、熄屏立即锁定、一键「立即锁定」、单次有界外部 Intent 宽限（如系统 SAF 文件选择器，熄屏立即失效），以及在关闭应用锁或放宽锁定策略前要求二次验证。若系统锁屏密码被移除，应用锁会自动降级放行以防死锁，但 `FLAG_SECURE` 仍保持有效。
+- **防截屏与最近任务模糊（`FLAG_SECURE`）**：独立于应用锁生效，覆盖 Oronix 全部 Activity、对话框及新打开的 Linux / 桌面 `SurfaceView`（已运行的 Linux / 桌面窗口在不杀进程的前提下，重开后启用完整 Surface 保护）。在**不支持 HDCP 的无线投屏或虚拟外接显示器**上，Android 会将 `FLAG_SECURE` 内容置为黑屏，Oronix 在向非安全显示器投屏时会给出明确提示。
+- **隐藏通知敏感详情**：隐藏前台服务、后台启动窗口、Aquicast 串流与音频/Portal 通知中的实例名、窗口标题与串流地址，并在锁屏下设为 `VISIBILITY_SECRET`（锁定期间亦自动强制脱敏）。
+- **锁定态 SAF / 敏感导出保护与 Aquicast 故障关闭（Fail-Closed）**：锁定期间，`OronixDocumentsProvider` 自动隐藏根目录并拒绝外部 SAF 读取，桌面快捷方式（`ShortcutLaunchActivity`）延迟至解锁后再放行，外接显示器投屏界面自动遮罩锁定层；开启应用锁与敏感导出保护后，备份、实例配置、日志与诊断报告导出均需身份验证。在启用隐私模式或 `FLAG_SECURE` 时开启 Aquicast 会弹出绕过风险提示（应用锁开启时还需先验身份），且 Oronix 一旦锁定会**立即停止正在运行的 Aquicast 串流**（Fail-Closed）。
+
+| 保护范围 | 是否防护 | 说明 |
+| :--- | :--- | :--- |
+| 旁人偷窥、借机误触、最近任务缩略图、截屏与录屏 | **能防** | 由 `PrivacyLockActivity` + 平台原生生物识别/锁屏验证与全局 `FLAG_SECURE` 共同保护。 |
+| 锁屏通知与通知栏信息泄露 | **能防** | 开启通知脱敏或处于锁定态时自动隐藏实例/窗口/串流详情并标记 `VISIBILITY_SECRET`。 |
+| 外部 SAF 浏览实例文件（`OronixDocumentsProvider`）与未授权导出备份/日志/诊断 | **能防** | 锁定时拒绝 SAF 访问；导出备份/日志/诊断以及关闭/放宽应用锁前均要求身份验证。 |
+| 后台 Linux 会话、终端与编译任务 | **保持运行** | 锁定会隐藏界面与外接投屏并停止 Aquicast，但刻意不中断后台 Linux 进程。 |
+| 内核级沙盒隔离、同 UID 进程内（`--no-sandbox`）恶意客体代码、Root 或 ADB 取证 | **不能防** | 隐私模式是 Android `untrusted_app` 沙盒内的界面/Surface/Provider 访问边界，不隔离同 UID 客体代码，不在 Android FBE 之外额外加密 rootfs，也无法防御 Root 或 ADB 调试访问。 |
+
+---
+
 ## 已知限制
 
 ### GPU 覆盖范围

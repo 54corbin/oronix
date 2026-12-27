@@ -39,6 +39,17 @@ public final class PrivacyModeLogic {
         UNAVAILABLE
     }
 
+    public enum SummaryState {
+        OFF,
+        LOCKED_IMMEDIATE,
+        LOCKED_1M,
+        LOCKED_5M,
+        LOCKED_SCREEN_OFF,
+        NO_SCREEN_LOCK,
+        SCREEN_PROTECTION,
+        HIDE_NOTIFICATIONS
+    }
+
     /**
      * Mutable lock-session state driven by Activity lifecycle, screen-off events,
      * external-intent grace windows, and device security reconciliation.
@@ -254,6 +265,41 @@ public final class PrivacyModeLogic {
             return rawMs;
         }
         return DEFAULT_RELOCK_TIMEOUT_MS;
+    }
+
+    /**
+     * Strictness rank for relock timeout presets (0 = strictest, 3 = most relaxed).
+     * Needed because {@link #TIMEOUT_SCREEN_OFF_ONLY} ({@code -1L}) is numerically smaller than
+     * {@link #TIMEOUT_IMMEDIATE} ({@code 0L}) despite being the most relaxed policy.
+     */
+    public static int timeoutStrictnessRank(long rawMs) {
+        long norm = normalizeTimeoutMs(rawMs);
+        if (norm == TIMEOUT_IMMEDIATE) return 0;
+        if (norm == TIMEOUT_1M) return 1;
+        if (norm == TIMEOUT_5M) return 2;
+        return 3;
+    }
+
+    /** Returns true iff changing from {@code currentMs} to {@code nextMs} relaxes auto-lock strictness. */
+    public static boolean isTimeoutRelaxed(long currentMs, long nextMs) {
+        return timeoutStrictnessRank(nextMs) > timeoutStrictnessRank(currentMs);
+    }
+
+    /** Classifies the concise Global Settings right-hand summary state for Privacy Mode. */
+    public static SummaryState classifySummary(boolean appLockEnabled, boolean deviceSecure,
+                                               long relockTimeoutMs, boolean screenSecureEnabled,
+                                               boolean hideNotificationsEnabled) {
+        if (appLockEnabled) {
+            if (!deviceSecure) return SummaryState.NO_SCREEN_LOCK;
+            long norm = normalizeTimeoutMs(relockTimeoutMs);
+            if (norm == TIMEOUT_IMMEDIATE) return SummaryState.LOCKED_IMMEDIATE;
+            if (norm == TIMEOUT_5M) return SummaryState.LOCKED_5M;
+            if (norm == TIMEOUT_SCREEN_OFF_ONLY) return SummaryState.LOCKED_SCREEN_OFF;
+            return SummaryState.LOCKED_1M;
+        }
+        if (screenSecureEnabled) return SummaryState.SCREEN_PROTECTION;
+        if (hideNotificationsEnabled) return SummaryState.HIDE_NOTIFICATIONS;
+        return SummaryState.OFF;
     }
 
     /** Returns true iff background elapsed time meets or exceeds the configured relock timeout. */

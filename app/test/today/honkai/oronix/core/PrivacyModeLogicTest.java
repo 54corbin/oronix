@@ -26,6 +26,7 @@ public final class PrivacyModeLogicTest {
         testLazyBackgroundTimeoutEvaluation();
         testAuxiliaryPolicies();
         testSelectAuthStrategy();
+        testTimeoutStrictnessAndSummaryClassification();
 
         System.out.println("PrivacyModeLogicTest: ALL " + passed + " CHECKS PASSED");
     }
@@ -354,5 +355,48 @@ public final class PrivacyModeLogicTest {
         /* API < 29 */
         check(PrivacyModeLogic.selectAuthStrategy(28, PrivacyModeLogic.BIO_SUCCESS, true)
             == PrivacyModeLogic.AuthStrategy.UNAVAILABLE, "API 28 -> UNAVAILABLE");
+    }
+
+    private static void testTimeoutStrictnessAndSummaryClassification() {
+        /* 1. Strictness order: IMMEDIATE (0) < 1M (1) < 5M (2) < SCREEN_OFF_ONLY (3) */
+        long[] ordered = {
+            PrivacyModeLogic.TIMEOUT_IMMEDIATE,
+            PrivacyModeLogic.TIMEOUT_1M,
+            PrivacyModeLogic.TIMEOUT_5M,
+            PrivacyModeLogic.TIMEOUT_SCREEN_OFF_ONLY
+        };
+        for (int i = 0; i < ordered.length; i++) {
+            check(PrivacyModeLogic.timeoutStrictnessRank(ordered[i]) == i,
+                "strictness rank for index " + i);
+            for (int j = 0; j < ordered.length; j++) {
+                boolean expectedRelaxed = j > i;
+                check(PrivacyModeLogic.isTimeoutRelaxed(ordered[i], ordered[j]) == expectedRelaxed,
+                    "isTimeoutRelaxed(" + ordered[i] + " -> " + ordered[j] + ") == " + expectedRelaxed);
+            }
+        }
+        check(PrivacyModeLogic.timeoutStrictnessRank(12345L) == 1,
+            "invalid timeout normalizes to 1m rank");
+
+        /* 2. Global Settings summary classification */
+        check(PrivacyModeLogic.classifySummary(false, true, PrivacyModeLogic.TIMEOUT_1M, false, false)
+            == PrivacyModeLogic.SummaryState.OFF, "all off -> OFF");
+        check(PrivacyModeLogic.classifySummary(false, true, PrivacyModeLogic.TIMEOUT_1M, true, false)
+            == PrivacyModeLogic.SummaryState.SCREEN_PROTECTION, "screenSecure only -> SCREEN_PROTECTION");
+        check(PrivacyModeLogic.classifySummary(false, false, PrivacyModeLogic.TIMEOUT_1M, true, true)
+            == PrivacyModeLogic.SummaryState.SCREEN_PROTECTION, "screenSecure takes precedence over hideNotif");
+        check(PrivacyModeLogic.classifySummary(false, true, PrivacyModeLogic.TIMEOUT_1M, false, true)
+            == PrivacyModeLogic.SummaryState.HIDE_NOTIFICATIONS, "hideNotif only -> HIDE_NOTIFICATIONS");
+        check(PrivacyModeLogic.classifySummary(true, false, PrivacyModeLogic.TIMEOUT_1M, true, false)
+            == PrivacyModeLogic.SummaryState.NO_SCREEN_LOCK, "appLock without deviceSecure -> NO_SCREEN_LOCK");
+        check(PrivacyModeLogic.classifySummary(true, true, PrivacyModeLogic.TIMEOUT_IMMEDIATE, false, false)
+            == PrivacyModeLogic.SummaryState.LOCKED_IMMEDIATE, "appLock immediate -> LOCKED_IMMEDIATE");
+        check(PrivacyModeLogic.classifySummary(true, true, PrivacyModeLogic.TIMEOUT_1M, false, false)
+            == PrivacyModeLogic.SummaryState.LOCKED_1M, "appLock 1m -> LOCKED_1M");
+        check(PrivacyModeLogic.classifySummary(true, true, PrivacyModeLogic.TIMEOUT_5M, false, false)
+            == PrivacyModeLogic.SummaryState.LOCKED_5M, "appLock 5m -> LOCKED_5M");
+        check(PrivacyModeLogic.classifySummary(true, true, PrivacyModeLogic.TIMEOUT_SCREEN_OFF_ONLY, false, false)
+            == PrivacyModeLogic.SummaryState.LOCKED_SCREEN_OFF, "appLock screen-off -> LOCKED_SCREEN_OFF");
+        check(PrivacyModeLogic.classifySummary(true, true, 999L, false, false)
+            == PrivacyModeLogic.SummaryState.LOCKED_1M, "appLock invalid timeout -> LOCKED_1M");
     }
 }
