@@ -835,31 +835,204 @@ static int dispatch_msg(struct wm_state *s, uint16_t type, const uint8_t *buf, u
 
 /* ======================== STARTUP & EVENT LOOP ======================== */
 
-static int connect_with_retry(const char *path) {
+#define ORWM_CONNECT_DEFAULT_ATTEMPTS 40
+#define ORWM_CONNECT_DEFAULT_DELAY_MS 50
+#define ORWM_ENV_CONNECT_RETRIES      "ORONIX_WM_CONNECT_RETRIES"
+#define ORWM_ENV_CONNECT_DELAY_MS     "ORONIX_WM_CONNECT_DELAY_MS"
+
+enum orwm_sock_source {
+    ORWM_SOCK_SRC_DEFAULT = 0,
+    ORWM_SOCK_SRC_ENV,
+    ORWM_SOCK_SRC_CLI,
+};
+
+struct orwm_connect_err {
+    int  errnum;       /* saved errno from validation, socket(), or connect() */
+    int  attempts;     /* number of connect/socket attempts made */
+    long waited_ms;    /* total retry sleep wait in ms */
+    int  stopped;      /* non-zero if aborted by signal (g_stop) */
+    int  stage_socket; /* non-zero if socket() itself failed */
+};
+
+static const char *errno_name(int err) {
+    switch (err) {
+    case ENOENT:       return "ENOENT";
+    case ECONNREFUSED: return "ECONNREFUSED";
+    case EAGAIN:       return "EAGAIN";
+    case EACCES:       return "EACCES";
+    case EPERM:        return "EPERM";
+    case ENOTDIR:      return "ENOTDIR";
+    case ENAMETOOLONG: return "ENAMETOOLONG";
+    case EINVAL:       return "EINVAL";
+    case ENOTSOCK:     return "ENOTSOCK";
+    case EMFILE:       return "EMFILE";
+    case ENFILE:       return "ENFILE";
+    case EPIPE:        return "EPIPE";
+    case ECONNRESET:   return "ECONNRESET";
+    default:           return NULL;
+    }
+}
+
+static const char *sock_source_desc(enum orwm_sock_source src) {
+    switch (src) {
+    case ORWM_SOCK_SRC_ENV: return "from " ORWM_ENV_SOCKET;
+    case ORWM_SOCK_SRC_CLI: return "from --socket";
+    default:                return "default path; " ORWM_ENV_SOCKET " unset";
+    }
+}
+
+static int parse_env_int(const char *name, int def_val, int min_val, int max_val) {
+    const char *v = getenv(name);
+    if (!v || !v[0]) return def_val;
+    errno = 0;
+    char *end = NULL;
+    long n = strtol(v, &end, 10);
+    if (errno != 0 || end == v || *end != '\0' || n < min_val || n > max_val) return def_val;
+    return (int)n;
+}
+
+static void format_errno_text(char *buf, size_t cap, int err) {
+    const char *ename = errno_name(err);
+    const char *estr = err ? strerror(err) : "unknown error";
+    if (ename) snprintf(buf, cap, "%s (%s, errno=%d)", estr, ename, err);
+    else snprintf(buf, cap, "%s (errno=%d)", estr, err);
+}
+
+static int connect_with_retry_opts(const char *path, int max_attempts, int delay_ms,
+                                   struct orwm_connect_err *err_out) {
+    struct orwm_connect_err info;
+    memset(&info, 0, sizeof(info));
+
+    if (!path || !path[0]) {
+        info.errnum = EINVAL;
+        if (err_out) *err_out = info;
+        errno = EINVAL;
+        return -1;
+    }
+
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    if (strlen(path) >= sizeof(addr.sun_path)) return -1;
-    strncpy(addr.sun_path, path, sizeof(addr.sun_path) - 1);
-    for (int i = 0; i < 40 && !g_stop; i++) {
-        int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-        if (fd < 0) return -1;
-        if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) return fd;
-        int err = errno;
-        close(fd);
-        if (err != ENOENT && err != ECONNREFUSED && err != EAGAIN) return -1;
-        struct timespec ts = { 0, 50L * 1000L * 1000L };
-        nanosleep(&ts, NULL);
+    size_t path_len = strlen(path);
+    if (path_len >= sizeof(addr.sun_path)) {
+        info.errnum = ENAMETOOLONG;
+        if (err_out) *err_out = info;
+        errno = ENAMETOOLONG;
+        return -1;
     }
+    memcpy(addr.sun_path, path, path_len + 1);
+
+    if (max_attempts < 1) max_attempts = 1;
+    if (delay_ms < 0) delay_ms = 0;
+
+    for (int i = 0; i < max_attempts && !g_stop; i++) {
+        info.attempts = i + 1;
+        int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (fd < 0) {
+            info.errnum = errno;
+            info.stage_socket = 1;
+            break;
+        }
+        if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
+            info.errnum = 0;
+            if (err_out) *err_out = info;
+            return fd;
+        }
+        int err = errno;
+        info.errnum = err;
+        close(fd);
+        if (err != ENOENT && err != ECONNREFUSED && err != EAGAIN) break;
+        if (i + 1 < max_attempts && delay_ms > 0 && !g_stop) {
+            struct timespec ts = {
+                .tv_sec  = delay_ms / 1000,
+                .tv_nsec = (long)(delay_ms % 1000) * 1000000L,
+            };
+            if (nanosleep(&ts, NULL) == 0) {
+                info.waited_ms += delay_ms;
+            } else if (errno == EINTR && g_stop) {
+                break;
+            } else {
+                info.waited_ms += delay_ms;
+            }
+        }
+    }
+
+    info.stopped = g_stop ? 1 : 0;
+    if (err_out) *err_out = info;
+    errno = info.errnum;
     return -1;
+}
+
+static int connect_with_retry(const char *path, struct orwm_connect_err *err_out) {
+    int attempts = parse_env_int(ORWM_ENV_CONNECT_RETRIES, ORWM_CONNECT_DEFAULT_ATTEMPTS, 1, 1000);
+    int delay_ms = parse_env_int(ORWM_ENV_CONNECT_DELAY_MS, ORWM_CONNECT_DEFAULT_DELAY_MS, 0, 5000);
+    return connect_with_retry_opts(path, attempts, delay_ms, err_out);
+}
+
+static void format_connect_error(char *buf, size_t cap, const char *path,
+                                 enum orwm_sock_source src,
+                                 const struct orwm_connect_err *err) {
+    char err_text[160];
+    format_errno_text(err_text, sizeof(err_text), err->errnum);
+
+    const char *src_desc = sock_source_desc(src);
+    const char *safe_path = path ? path : "";
+    size_t path_len = strlen(safe_path);
+    const size_t max_show = 200;
+    int shown = (int)(path_len > max_show ? max_show : path_len);
+    const char *ellipsis = path_len > max_show ? "..." : "";
+
+    if (err->errnum == ENAMETOOLONG) {
+        struct sockaddr_un tmp_addr;
+        size_t sun_max = sizeof(tmp_addr.sun_path) - 1;
+        snprintf(buf, cap,
+            "oronix-wm-niri: socket path too long (%zu bytes, max %zu) '%.*s%s' (%s): %s\n"
+            "oronix-wm-niri: hint: pass a shorter path via " ORWM_ENV_SOCKET
+            " or --socket (Oronix Desktop WM host, Oronix >= v0.5.9, uses /run/user/0/" ORWM_SOCKET_NAME ").\n",
+            path_len, sun_max, shown, safe_path, ellipsis, src_desc, err_text);
+        return;
+    }
+
+    if (err->errnum == EINVAL && path_len == 0) {
+        snprintf(buf, cap,
+            "oronix-wm-niri: empty socket path (%s): %s\n"
+            "oronix-wm-niri: hint: oronix-wm-niri requires the Oronix Desktop WM host (Oronix >= v0.5.9) "
+            "listening on " ORWM_ENV_SOCKET "; do not launch it as a standalone rootless app on older Oronix hosts.\n",
+            src_desc, err_text);
+        return;
+    }
+
+    if (err->stage_socket) {
+        snprintf(buf, cap,
+            "oronix-wm-niri: socket(AF_UNIX) failed for '%.*s%s' (%s) on attempt %d: %s\n",
+            shown, safe_path, ellipsis, src_desc, err->attempts, err_text);
+        return;
+    }
+
+    snprintf(buf, cap,
+        "oronix-wm-niri: failed to connect to '%.*s%s' (%s) after %d %s (~%ld ms): %s\n"
+        "oronix-wm-niri: hint: oronix-wm-niri requires the Oronix Desktop WM host (Oronix >= v0.5.9) "
+        "listening on " ORWM_ENV_SOCKET "; do not launch it as a standalone rootless app on older Oronix hosts.\n",
+        shown, safe_path, ellipsis, src_desc,
+        err->attempts, err->attempts == 1 ? "attempt" : "attempts",
+        err->waited_ms, err_text);
 }
 
 int main(int argc, char **argv) {
     const char *sock_path = getenv(ORWM_ENV_SOCKET);
-    if (!sock_path || !sock_path[0]) sock_path = "/run/user/0/" ORWM_SOCKET_NAME;
+    enum orwm_sock_source sock_src = ORWM_SOCK_SRC_ENV;
+    if (!sock_path || !sock_path[0]) {
+        sock_path = "/run/user/0/" ORWM_SOCKET_NAME;
+        sock_src = ORWM_SOCK_SRC_DEFAULT;
+    }
     for (int i = 1; i < argc; i++) {
-        if ((strcmp(argv[i], "--socket") == 0 || strcmp(argv[i], "-s") == 0) && i + 1 < argc) sock_path = argv[++i];
-        else { fprintf(stderr, "usage: %s [--socket <path>]\n", argv[0]); return 2; }
+        if ((strcmp(argv[i], "--socket") == 0 || strcmp(argv[i], "-s") == 0) && i + 1 < argc) {
+            sock_path = argv[++i];
+            sock_src = ORWM_SOCK_SRC_CLI;
+        } else {
+            fprintf(stderr, "usage: %s [--socket <path>]\n", argv[0]);
+            return 2;
+        }
     }
 
     signal(SIGPIPE, SIG_IGN);
@@ -869,8 +1042,15 @@ int main(int argc, char **argv) {
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
 
-    int fd = connect_with_retry(sock_path);
-    if (fd < 0) return g_stop ? 0 : 1;
+    struct orwm_connect_err conn_err;
+    int fd = connect_with_retry(sock_path, &conn_err);
+    if (fd < 0) {
+        if (g_stop || conn_err.stopped) return 0;
+        char diag[1024];
+        format_connect_error(diag, sizeof(diag), sock_path, sock_src, &conn_err);
+        fputs(diag, stderr);
+        return 1;
+    }
 
     struct wm_state st;
     memset(&st, 0, sizeof(st));
@@ -878,7 +1058,16 @@ int main(int argc, char **argv) {
     st.focused_idx = -1;
 
     struct orwm_c2h_hello hi = { ORWM_MAGIC, ORWM_PROTO_VER, ORWM_CAP_HIT_FASTPATH, "oronix-wm-niri" };
-    if (send_msg(fd, ORWM_C2H_HELLO, &hi, sizeof(hi)) != 0) { close(fd); return 1; }
+    if (send_msg(fd, ORWM_C2H_HELLO, &hi, sizeof(hi)) != 0) {
+        int err = errno;
+        close(fd);
+        if (g_stop) return 0;
+        char err_text[160];
+        format_errno_text(err_text, sizeof(err_text), err);
+        fprintf(stderr, "oronix-wm-niri: failed to send C2H_HELLO to '%s' (%s): %s\n",
+                sock_path, sock_source_desc(sock_src), err_text);
+        return 1;
+    }
 
     while (!g_stop) {
         struct pollfd pfd = { fd, POLLIN, 0 };

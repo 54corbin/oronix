@@ -268,6 +268,213 @@ static int drive_vsync_until_settled(struct test_host *h, uint64_t *now_ns) {
     return ticks;
 }
 
+struct wm_proc_result {
+    int  exited;
+    int  exit_code;
+    char stdout_buf[256];
+    char stderr_buf[2048];
+};
+
+static void drain_two_pipes(int out_fd, char *out_buf, size_t out_cap,
+                            int err_fd, char *err_buf, size_t err_cap) {
+    size_t out_len = 0, err_len = 0;
+    out_buf[0] = '\0';
+    err_buf[0] = '\0';
+    struct pollfd pfds[2] = {
+        { .fd = out_fd, .events = POLLIN, .revents = 0 },
+        { .fd = err_fd, .events = POLLIN, .revents = 0 },
+    };
+    int open_cnt = 2;
+    while (open_cnt > 0) {
+        int pr = poll(pfds, 2, 5000);
+        CHECK(pr > 0 || (pr < 0 && errno == EINTR));
+        if (pr < 0) continue;
+        for (int i = 0; i < 2; i++) {
+            if (pfds[i].fd < 0 || !pfds[i].revents) continue;
+            char tmp[512];
+            ssize_t n = read(pfds[i].fd, tmp, sizeof(tmp));
+            if (n > 0) {
+                char *dst = (i == 0) ? out_buf : err_buf;
+                size_t cap = (i == 0) ? out_cap : err_cap;
+                size_t *len = (i == 0) ? &out_len : &err_len;
+                size_t avail = (cap > 1 && *len < cap - 1) ? (cap - 1 - *len) : 0;
+                size_t copy = (size_t)n < avail ? (size_t)n : avail;
+                if (copy > 0) {
+                    memcpy(dst + *len, tmp, copy);
+                    *len += copy;
+                    dst[*len] = '\0';
+                }
+            } else if (n == 0 || (n < 0 && errno != EINTR)) {
+                close(pfds[i].fd);
+                pfds[i].fd = -1;
+                open_cnt--;
+            }
+        }
+    }
+}
+
+static struct wm_proc_result run_wm_capture(const char *cli_sock,
+                                            const char *env_sock,
+                                            const char *env_retries,
+                                            const char *env_delay_ms) {
+    int out_pipe[2], err_pipe[2];
+    CHECK(pipe(out_pipe) == 0);
+    CHECK(pipe(err_pipe) == 0);
+
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        close(out_pipe[0]);
+        close(err_pipe[0]);
+        if (dup2(out_pipe[1], STDOUT_FILENO) < 0 || dup2(err_pipe[1], STDERR_FILENO) < 0) _exit(126);
+        close(out_pipe[1]);
+        close(err_pipe[1]);
+
+        if (env_sock) setenv(ORWM_ENV_SOCKET, env_sock, 1);
+        else unsetenv(ORWM_ENV_SOCKET);
+
+        if (env_retries) setenv("ORONIX_WM_CONNECT_RETRIES", env_retries, 1);
+        else unsetenv("ORONIX_WM_CONNECT_RETRIES");
+
+        if (env_delay_ms) setenv("ORONIX_WM_CONNECT_DELAY_MS", env_delay_ms, 1);
+        else unsetenv("ORONIX_WM_CONNECT_DELAY_MS");
+
+        if (cli_sock) {
+            execl("./oronix-wm-niri", "oronix-wm-niri", "--socket", cli_sock, (char *)NULL);
+        } else {
+            execl("./oronix-wm-niri", "oronix-wm-niri", (char *)NULL);
+        }
+        perror("execl");
+        _exit(127);
+    }
+
+    close(out_pipe[1]);
+    close(err_pipe[1]);
+
+    struct wm_proc_result res;
+    memset(&res, 0, sizeof(res));
+    drain_two_pipes(out_pipe[0], res.stdout_buf, sizeof(res.stdout_buf),
+                    err_pipe[0], res.stderr_buf, sizeof(res.stderr_buf));
+
+    int status = 0;
+    CHECK(waitpid(pid, &status, 0) == pid);
+    res.exited = WIFEXITED(status) ? 1 : 0;
+    res.exit_code = res.exited ? WEXITSTATUS(status) : -1;
+    return res;
+}
+
+static void test_connect_diagnostics(const char *dir_tmpl) {
+    char errno_tok[32];
+
+    /* 1. Nonexistent socket via ORONIX_WM_SOCKET -> ENOENT + path + retry count + >= v0.5.9 hint */
+    char missing_sock[256];
+    snprintf(missing_sock, sizeof(missing_sock), "%s/nonexistent.sock", dir_tmpl);
+    struct wm_proc_result r1 = run_wm_capture(NULL, missing_sock, "3", "1");
+    CHECK(r1.exited && r1.exit_code == 1);
+    CHECK(r1.stdout_buf[0] == '\0');
+    CHECK(strstr(r1.stderr_buf, missing_sock) != NULL);
+    CHECK(strstr(r1.stderr_buf, "ORONIX_WM_SOCKET") != NULL);
+    CHECK(strstr(r1.stderr_buf, "3 attempts") != NULL);
+    CHECK(strstr(r1.stderr_buf, "ENOENT") != NULL);
+    CHECK(strstr(r1.stderr_buf, strerror(ENOENT)) != NULL);
+    snprintf(errno_tok, sizeof(errno_tok), "errno=%d", ENOENT);
+    CHECK(strstr(r1.stderr_buf, errno_tok) != NULL);
+    CHECK(strstr(r1.stderr_buf, "Oronix >= v0.5.9") != NULL);
+    CHECK(strstr(r1.stderr_buf, "Desktop WM host") != NULL);
+
+    /* 2. Exact-boundary overlong socket path (strlen == sizeof(sun_path)) -> immediate ENAMETOOLONG */
+    struct sockaddr_un sample_addr;
+    size_t sun_cap = sizeof(sample_addr.sun_path);
+    char exact_long[256];
+    CHECK(sun_cap < sizeof(exact_long));
+    int pfx_len = snprintf(exact_long, sizeof(exact_long), "%s/", dir_tmpl);
+    CHECK(pfx_len > 0 && (size_t)pfx_len < sun_cap);
+    memset(exact_long + pfx_len, 'a', sun_cap - (size_t)pfx_len);
+    exact_long[sun_cap] = '\0';
+    CHECK(strlen(exact_long) == sun_cap);
+
+    struct wm_proc_result r2 = run_wm_capture(exact_long, NULL, NULL, NULL);
+    CHECK(r2.exited && r2.exit_code == 1);
+    CHECK(r2.stdout_buf[0] == '\0');
+    CHECK(strstr(r2.stderr_buf, exact_long) != NULL);
+    CHECK(strstr(r2.stderr_buf, "--socket") != NULL);
+    CHECK(strstr(r2.stderr_buf, "ENAMETOOLONG") != NULL);
+    CHECK(strstr(r2.stderr_buf, strerror(ENAMETOOLONG)) != NULL);
+    snprintf(errno_tok, sizeof(errno_tok), "errno=%d", ENAMETOOLONG);
+    CHECK(strstr(r2.stderr_buf, errno_tok) != NULL);
+    CHECK(strstr(r2.stderr_buf, "Oronix >= v0.5.9") != NULL);
+
+    /* 3. Very long socket path (512 bytes) -> ENAMETOOLONG without truncating error/hint */
+    char huge_long[513];
+    pfx_len = snprintf(huge_long, sizeof(huge_long), "%s/", dir_tmpl);
+    CHECK(pfx_len > 0 && pfx_len < 128);
+    memset(huge_long + pfx_len, 'b', 512 - (size_t)pfx_len);
+    huge_long[512] = '\0';
+
+    struct wm_proc_result r3 = run_wm_capture(huge_long, NULL, NULL, NULL);
+    CHECK(r3.exited && r3.exit_code == 1);
+    CHECK(r3.stdout_buf[0] == '\0');
+    CHECK(strstr(r3.stderr_buf, "...") != NULL);
+    CHECK(strstr(r3.stderr_buf, "ENAMETOOLONG") != NULL);
+    CHECK(strstr(r3.stderr_buf, errno_tok) != NULL);
+    CHECK(strstr(r3.stderr_buf, "Oronix >= v0.5.9") != NULL);
+
+    /* 4. Non-retriable connect error (ENOTDIR) -> fails immediately on attempt 1 with preserved errno */
+    char not_dir_file[256], not_dir_sock[280];
+    snprintf(not_dir_file, sizeof(not_dir_file), "%s/plain_file", dir_tmpl);
+    FILE *fp = fopen(not_dir_file, "wb");
+    CHECK(fp != NULL);
+    CHECK(fclose(fp) == 0);
+    snprintf(not_dir_sock, sizeof(not_dir_sock), "%s/wm.sock", not_dir_file);
+
+    struct wm_proc_result r4 = run_wm_capture(not_dir_sock, NULL, NULL, NULL);
+    CHECK(r4.exited && r4.exit_code == 1);
+    CHECK(r4.stdout_buf[0] == '\0');
+    CHECK(strstr(r4.stderr_buf, not_dir_sock) != NULL);
+    CHECK(strstr(r4.stderr_buf, "1 attempt") != NULL);
+    CHECK(strstr(r4.stderr_buf, "ENOTDIR") != NULL);
+    snprintf(errno_tok, sizeof(errno_tok), "errno=%d", ENOTDIR);
+    CHECK(strstr(r4.stderr_buf, errno_tok) != NULL);
+    CHECK(unlink(not_dir_file) == 0);
+
+    /* 5. Stale bound socket -> ECONNREFUSED retry exhaustion + diagnostic */
+    char stale_sock[256];
+    snprintf(stale_sock, sizeof(stale_sock), "%s/stale.sock", dir_tmpl);
+    int sfd = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(sfd >= 0);
+    struct sockaddr_un saddr;
+    memset(&saddr, 0, sizeof(saddr));
+    saddr.sun_family = AF_UNIX;
+    CHECK(strlen(stale_sock) < sizeof(saddr.sun_path));
+    memcpy(saddr.sun_path, stale_sock, strlen(stale_sock) + 1);
+    CHECK(bind(sfd, (struct sockaddr *)&saddr, sizeof(saddr)) == 0);
+    close(sfd);
+
+    struct wm_proc_result r5 = run_wm_capture(stale_sock, NULL, "2", "1");
+    CHECK(r5.exited && r5.exit_code == 1);
+    CHECK(r5.stdout_buf[0] == '\0');
+    CHECK(strstr(r5.stderr_buf, stale_sock) != NULL);
+    CHECK(strstr(r5.stderr_buf, "2 attempts") != NULL);
+    CHECK(strstr(r5.stderr_buf, "ECONNREFUSED") != NULL);
+    snprintf(errno_tok, sizeof(errno_tok), "errno=%d", ECONNREFUSED);
+    CHECK(strstr(r5.stderr_buf, errno_tok) != NULL);
+    CHECK(strstr(r5.stderr_buf, "Oronix >= v0.5.9") != NULL);
+    CHECK(unlink(stale_sock) == 0);
+
+    /* 6. Default path reporting when ORONIX_WM_SOCKET is unset (skip if a real host socket exists) */
+    const char *def_sock = "/run/user/0/" ORWM_SOCKET_NAME;
+    if (access(def_sock, F_OK) != 0) {
+        struct wm_proc_result r6 = run_wm_capture(NULL, NULL, "2", "1");
+        CHECK(r6.exited && r6.exit_code == 1);
+        CHECK(r6.stdout_buf[0] == '\0');
+        CHECK(strstr(r6.stderr_buf, def_sock) != NULL);
+        CHECK(strstr(r6.stderr_buf, "default path") != NULL);
+        CHECK(strstr(r6.stderr_buf, "ORONIX_WM_SOCKET unset") != NULL);
+        CHECK(strstr(r6.stderr_buf, "errno=") != NULL);
+        CHECK(strstr(r6.stderr_buf, "Oronix >= v0.5.9") != NULL);
+    }
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
 
@@ -276,6 +483,9 @@ int main(void) {
     char dir_tmpl[128];
     snprintf(dir_tmpl, sizeof(dir_tmpl), "%s/orwm-test-XXXXXX", tmpdir);
     CHECK(mkdtemp(dir_tmpl) != NULL);
+
+    /* 0. Fast connection-error & diagnostic regression checks */
+    test_connect_diagnostics(dir_tmpl);
 
     char sock_path[256];
     snprintf(sock_path, sizeof(sock_path), "%s/wm.sock", dir_tmpl);
