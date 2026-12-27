@@ -331,7 +331,14 @@ void on_prim_source_gone(int cidx, uint32_t src_id) {
     broadcast_prim_selection_to_focused();
 }
 
+#ifdef WL_HOST_TEST
+int g_wl_test_disable_clip_sync = 0;
+#endif
+
 void maybe_start_clip_sync(void) {
+#ifdef WL_HOST_TEST
+    if (g_wl_test_disable_clip_sync) return;
+#endif
     if (g_sel.kind != 1 || g_sel.sync_started) return;
     const char *raw_mime = NULL;
     const char *canon_mime = NULL;

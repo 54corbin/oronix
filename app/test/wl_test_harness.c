@@ -1256,6 +1256,15 @@ static jlong harness_get_dbuf_cap(JNIEnv *e, jobject buf) {
     return db ? db->cap : 0;
 }
 
+static jbyteArray harness_new_barr(JNIEnv *e, jsize len) {
+    (void)e; (void)len;
+    return NULL;
+}
+
+static void harness_set_breg(JNIEnv *e, jbyteArray a, jsize start, jsize len, const jbyte *buf) {
+    (void)e; (void)a; (void)start; (void)len; (void)buf;
+}
+
 static jbyte *harness_get_barr(JNIEnv *e, jbyteArray a, jboolean *isCopy) {
     (void)e;
     if (isCopy) *isCopy = JNI_FALSE;
@@ -1277,6 +1286,8 @@ static const struct JNINativeInterface_ g_harness_jni_vtable = {
     .NewStringUTF = harness_new_str,
     .GetStringUTFChars = harness_get_str,
     .ReleaseStringUTFChars = harness_rel_str,
+    .NewByteArray = harness_new_barr,
+    .SetByteArrayRegion = harness_set_breg,
     .GetIntArrayRegion = harness_get_iarr,
     .SetLongArrayRegion = harness_set_larr,
     .GetFloatArrayRegion = harness_get_farr,

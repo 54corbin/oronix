@@ -1,0 +1,65 @@
+name: Wayland Conformance (WLCS)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - app/jni/wayland/**
+      - app/test/wlcs/**
+      - app/test/wl_test_harness.*
+      - tools/run-wlcs.py
+      - Makefile
+      - .github/workflows/wayland-conformance.yml
+  pull_request:
+    branches:
+      - main
+      - master
+    paths:
+      - app/jni/wayland/**
+      - app/test/wlcs/**
+      - app/test/wl_test_harness.*
+      - tools/run-wlcs.py
+      - Makefile
+      - .github/workflows/wayland-conformance.yml
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: wlcs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  wlcs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install WLCS and Wayland toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc make pkg-config wlcs libwayland-dev
+
+      - name: Run WLCS runner unit tests
+        run: python3 -m unittest tools/test_run_wlcs.py -v
+
+      - name: Run Canonical WLCS conformance suite
+        run: make test-wlcs
+
+      - name: Upload WLCS failure logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: wlcs-failure-logs-${{ github.sha }}
+          path: |
+            build/wlcs-raw.log
+            build/wlcs-report.json
+          if-no-files-found: ignore
+          retention-days: 14

@@ -79,6 +79,12 @@ HOST_VGBM_CFLAGS = $(HOST_ZINK_CFLAGS) -DVGBM_HOST_TEST -fno-builtin -Wl,-Bsymbo
 
 WL_CORE_OBJS := $(patsubst app/jni/wayland/%.c,build/obj/host/wl/%.o,$(WLBRIDGE_CORE_SRCS))
 WL_HARNESS_OBJ := build/obj/host/wl_test_harness.o
+HOST_WL_PIC_CFLAGS = $(HOST_WL_CFLAGS) -fPIC -DWL_HOST_TEST
+WL_CORE_PIC_OBJS := $(patsubst app/jni/wayland/%.c,build/obj/host/wl_pic/%.o,$(WLBRIDGE_CORE_SRCS))
+WL_HARNESS_PIC_OBJ := build/obj/host/wl_test_harness_pic.o
+WLCS_PLUGIN_OBJ := build/obj/host/wlcs/wlcs_oronix.o
+WLCS_PLUGIN_SO := build/host/libwlcs_oronix.so
+WLCS_DEPS := $(WL_CORE_PIC_OBJS:.o=.d) $(WL_HARNESS_PIC_OBJ:.o=.d) $(WLCS_PLUGIN_OBJ:.o=.d)
 WL_TESTS := \
 	wl_pointer_constraints_test \
 	wl_glock_decouple_test \
@@ -121,8 +127,8 @@ HOST_MOCK_DRM_SO := build/host/libdrm_mock.so
 HOST_MOCK_DTNEEDED_SO := build/host/libmock_dtneeded_ctor.so
 HOST_DEPS := $(WL_CORE_OBJS:.o=.d) $(WL_HARNESS_OBJ:.o=.d) $(WL_TEST_OBJS:.o=.d) $(WLGPU_SC_HOST_OBJS:.o=.d) $(WLGPU_VK_HOST_OBJS:.o=.d) $(ZINK_TEST_OBJ:.o=.d) $(VGBM_TEST_OBJ:.o=.d) $(PA_HOST_OBJS:.o=.d) $(PTY_HOST_OBJS:.o=.d) $(GP_HOST_OBJS:.o=.d)
 
-.SECONDARY: $(WL_CORE_OBJS) $(WL_HARNESS_OBJ) $(WL_TEST_OBJS) $(WLGPU_SC_HOST_OBJS) $(WLGPU_VK_HOST_OBJS) $(ZINK_TEST_OBJ) $(VGBM_TEST_OBJ) $(PA_HOST_OBJS) $(PTY_HOST_OBJS) $(GP_HOST_OBJS)
-.PHONY: all i18n janux test test-janux test-jni test-java bench-janux sync-assets android-bins apk clean
+.SECONDARY: $(WL_CORE_OBJS) $(WL_HARNESS_OBJ) $(WL_CORE_PIC_OBJS) $(WL_HARNESS_PIC_OBJ) $(WLCS_PLUGIN_OBJ) $(WL_TEST_OBJS) $(WLGPU_SC_HOST_OBJS) $(WLGPU_VK_HOST_OBJS) $(ZINK_TEST_OBJ) $(VGBM_TEST_OBJ) $(PA_HOST_OBJS) $(PTY_HOST_OBJS) $(GP_HOST_OBJS)
+.PHONY: all i18n janux test test-janux test-jni test-wlcs test-java bench-janux sync-assets android-bins apk clean
 
 all: janux
 
@@ -152,6 +158,29 @@ build/libwlcore_host.a: $(WL_CORE_OBJS)
 	@mkdir -p $(dir $@)
 	@rm -f $@
 	$(AR) rcs $@ $^
+
+build/obj/host/wl_pic/%.o: app/jni/wayland/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(HOST_WL_PIC_CFLAGS) -c $< -o $@
+
+$(WL_HARNESS_PIC_OBJ): app/test/wl_test_harness.c
+	@mkdir -p $(dir $@)
+	$(CC) $(HOST_WL_PIC_CFLAGS) -c $< -o $@
+
+build/libwlcore_host_pic.a: $(WL_CORE_PIC_OBJS)
+	@mkdir -p $(dir $@)
+	@rm -f $@
+	$(AR) rcs $@ $^
+
+$(WLCS_PLUGIN_OBJ): app/test/wlcs/wlcs_oronix.c
+	@mkdir -p $(dir $@)
+	@pkg-config --exists wlcs wayland-client || { echo "ERROR: pkg-config packages 'wlcs' and 'wayland-client' are required for test-wlcs" >&2; exit 1; }
+	$(CC) $(HOST_WL_PIC_CFLAGS) -Iapp/test $$(pkg-config --cflags wlcs wayland-client) -c $< -o $@
+
+$(WLCS_PLUGIN_SO): $(WLCS_PLUGIN_OBJ) $(WL_HARNESS_PIC_OBJ) build/libwlcore_host_pic.a
+	@mkdir -p $(dir $@)
+	@pkg-config --exists wayland-client || { echo "ERROR: pkg-config package 'wayland-client' is required for test-wlcs" >&2; exit 1; }
+	$(CC) -shared -fPIC -Wl,-Bsymbolic $(WLCS_PLUGIN_OBJ) $(WL_HARNESS_PIC_OBJ) build/libwlcore_host_pic.a $$(pkg-config --libs wayland-client) -pthread -o $@
 
 build/obj/host/tests/%.o: app/test/%.c
 	@mkdir -p $(dir $@)
@@ -299,13 +328,16 @@ $(HOST_VGBM_SO): app/jni/gpu/vgbm.c
 		bad = [(w[2], w[4].split("@")[0], syms.get(w[4].split("@")[0], "UND")) for l in subprocess.check_output(["readelf", "-r", "-W", p], text=True).splitlines() if ("JUMP_SLOT" in l or "GLOB_DAT" in l) for w in [l.split()] if len(w) >= 5 and syms.get(w[4].split("@")[0], "UND") != "UND"]; \
 		assert not bad, f"internal JUMP_SLOT/GLOB_DAT in {p}: {bad}"' $@
 
--include $(HOST_DEPS)
+-include $(HOST_DEPS) $(WLCS_DEPS)
 
 test-janux: janux
 	CC="$(CC)" JANUX_BIN=./build/janux ./janux/test/run.sh
 
 bench-janux: janux
 	CC="$(CC)" JANUX_BIN=./build/janux ./janux/test/run.sh --bench
+
+test-wlcs: $(WLCS_PLUGIN_SO)
+	python3 tools/run-wlcs.py --module $(WLCS_PLUGIN_SO) --expectations app/test/wlcs/expectations.txt
 
 test-jni: $(JNI_TEST_BINS) $(HOST_ZINK_SO) $(HOST_VGBM_SO) $(HOST_MOCK_VK_SO) $(HOST_HWSTUB_SO) $(HOST_MOCK_ICD_SO) $(HOST_MOCK_DOWNSTREAM_SO) $(HOST_MOCK_GBM_SO) $(HOST_MOCK_DRM_SO) $(HOST_MOCK_DTNEEDED_SO)
 	@set -e; for t in $(JNI_TEST_BINS); do \
