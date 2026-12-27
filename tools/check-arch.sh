@@ -229,76 +229,36 @@ fi
 # ---------------------------------------------------------------------------
 # 5. Pure-JVM zero-Android boundary
 # ---------------------------------------------------------------------------
-PURE_JVM_FILES=(
-    "$JAVA_ROOT/I18n.java"
-    "$JAVA_ROOT/core/AppLogStore.java"
-    "$JAVA_ROOT/core/ComponentHubLogic.java"
-    "$JAVA_ROOT/core/EcdsaP256Logic.java"
-    "$JAVA_ROOT/core/GithubMirrorPolicy.java"
-    "$JAVA_ROOT/core/GuestConfigLogic.java"
-    "$JAVA_ROOT/core/GuestScriptAssets.java"
-    "$JAVA_ROOT/core/JsonStream.java"
-    "$JAVA_ROOT/core/MirrorCatalogLogic.java"
-    "$JAVA_ROOT/core/MirrorLogic.java"
-    "$JAVA_ROOT/core/NixCommonLogic.java"
-    "$JAVA_ROOT/core/PrivacyModeLogic.java"
-    "$JAVA_ROOT/core/TarGzLogic.java"
-    "$JAVA_ROOT/core/UpdateManifestLogic.java"
-    "$JAVA_ROOT/distro/AppCompatLogic.java"
-    "$JAVA_ROOT/distro/DesktopEntryLogic.java"
-    "$JAVA_ROOT/store/NixStoreLogic.java"
-    "$JAVA_ROOT/store/StoreFeaturedLogic.java"
-    "$JAVA_ROOT/template/BuiltinTemplates.java"
-    "$JAVA_ROOT/template/ConfigBundleLogic.java"
-    "$JAVA_ROOT/template/TemplateLogic.java"
-    "$JAVA_ROOT/template/TemplateSourceLogic.java"
-    "$JAVA_ROOT/gpu/Elf64InspectLogic.java"
-    "$JAVA_ROOT/gpu/GpuCatalogLogic.java"
-    "$JAVA_ROOT/gpu/TurnipLogic.java"
-    "$JAVA_ROOT/platform/AudioFocusLogic.java"
-    "$JAVA_ROOT/platform/DiagnosticsLogic.java"
-    "$JAVA_ROOT/platform/ReliabilityLogic.java"
-    "$JAVA_ROOT/portal/DbusCodec.java"
-    "$JAVA_ROOT/portal/DocumentsLogic.java"
-    "$JAVA_ROOT/portal/PortalFileChooserLogic.java"
-    "$JAVA_ROOT/portal/PortalNotificationLogic.java"
-    "$JAVA_ROOT/x11/ClipboardLogic.java"
-    "$JAVA_ROOT/x11/DndLogic.java"
-    "$JAVA_ROOT/x11/X11WireCodec.java"
-    "$JAVA_ROOT/x11/XdndClientSession.java"
-    "$JAVA_ROOT/input/GamepadLogic.java"
-    "$JAVA_ROOT/input/GraphicsTabletLogic.java"
-    "$JAVA_ROOT/input/ImePolicyLogic.java"
-    "$JAVA_ROOT/input/KeyBridgeLogic.java"
-    "$JAVA_ROOT/input/KeybindingLogic.java"
-    "$JAVA_ROOT/input/ModifierRailLogic.java"
-    "$JAVA_ROOT/input/TrackpadLogic.java"
-    "$JAVA_ROOT/input/WaylandInputLogic.java"
-    "$JAVA_ROOT/display/ExternalDisplayLogic.java"
-    "$JAVA_ROOT/display/HudLogic.java"
-    "$JAVA_ROOT/display/ViewportLayoutLogic.java"
-    "$JAVA_ROOT/display/WindowTaskMatcher.java"
-    "$JAVA_ROOT/desktop/DesktopWmLogic.java"
-    "$JAVA_ROOT/usb/UsbBridgeLogic.java"
-    "$JAVA_ROOT/usb/UsbServerLogic.java"
-    "$JAVA_ROOT/usb/UsbStorageLogic.java"
-    "$JAVA_ROOT/usb/UsbToolsLogic.java"
-    "$JAVA_ROOT/api/ApiBridgeLogic.java"
-    "$JAVA_ROOT/api/ApiServerLogic.java"
-    "$JAVA_ROOT/api/ApiToolsLogic.java"
-    "$JAVA_ROOT/ui/SettingsSearchLogic.java"
-)
+PURE_JVM_MANIFEST="tools/pure-jvm-classes.txt"
+PURE_JVM_FILES=()
+declare -A pure_jvm_seen=()
 c5_err=0
-EXISTING_PURE_JVM=()
-for f in "${PURE_JVM_FILES[@]}"; do
-    if [ ! -f "$f" ]; then
-        fail "Missing pure-JVM class: $f"
+if [ ! -f "$PURE_JVM_MANIFEST" ]; then
+    fail "Missing pure-JVM manifest: $PURE_JVM_MANIFEST"
+    c5_err=1
+else
+    while IFS=$' \t\r' read -r f || [ -n "$f" ]; do
+        [[ -z "$f" || "$f" == \#* ]] && continue
+        if [[ "$f" != "$JAVA_ROOT/"*.java ]]; then
+            fail "Invalid pure-JVM source path: $f"
+            c5_err=1
+        elif [[ -n "${pure_jvm_seen[$f]:-}" ]]; then
+            fail "Duplicate pure-JVM class: $f"
+            c5_err=1
+        elif [ ! -f "$f" ]; then
+            fail "Missing pure-JVM class: $f"
+            c5_err=1
+        else
+            pure_jvm_seen[$f]=1
+            PURE_JVM_FILES+=("$f")
+        fi
+    done < "$PURE_JVM_MANIFEST"
+    if [ "${#PURE_JVM_FILES[@]}" -eq 0 ]; then
+        fail "Empty pure-JVM manifest: $PURE_JVM_MANIFEST"
         c5_err=1
-    else
-        EXISTING_PURE_JVM+=("$f")
     fi
-done
-matches="$(scan_java_files '(^|[^A-Za-z0-9_$.])android\.' "${EXISTING_PURE_JVM[@]}")"
+fi
+matches="$(scan_java_files '(^|[^A-Za-z0-9_$.])android\.' "${PURE_JVM_FILES[@]}" "${ALL_TEST_FILES[@]}")"
 if [ -n "$matches" ]; then
     while IFS= read -r m; do
         fail "Pure-JVM zero-Android violation in $m"
@@ -306,7 +266,7 @@ if [ -n "$matches" ]; then
     c5_err=1
 fi
 if [ "$c5_err" -eq 0 ]; then
-    pass "[5/8] Pure-JVM zero-Android boundary (${#PURE_JVM_FILES[@]} classes)"
+    pass "[5/8] Pure-JVM zero-Android boundary (${#PURE_JVM_FILES[@]} production, ${#ALL_TEST_FILES[@]} test sources)"
 fi
 
 # ---------------------------------------------------------------------------
