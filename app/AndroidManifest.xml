@@ -209,6 +209,11 @@
                 android:value="Runs user-initiated local Linux container sessions, Wayland compositor, and audio/portal bridges" />
         </service>
 
+        <service
+            android:name=".gpu.GpuProbeService"
+            android:exported="false"
+            android:process=":gpu_probe" />
+
         <provider
             android:name=".OronixDocumentsProvider"
             android:authorities="today.honkai.oronix.documents"

@@ -1100,10 +1100,10 @@ public final class MainActivity extends OronixActivity {
         }
         UiKit.styledConfirmDialog(this, p, I18n.t(S.main_restart_wl_title),
             I18n.t(S.main_restart_wl_msg),
-            I18n.t(S.main_restart_btn), true, () -> {
-                WaylandServer.restart(this);
-                renderCurrentTab(true);
-            });
+            I18n.t(S.main_restart_btn), true, () -> AsyncActionRunner.runAsync(this,
+                () -> WaylandServer.restart(getApplicationContext()),
+                ok -> renderCurrentTab(true),
+                error -> AsyncActionRunner.showError(this, p, null, error)));
     }
 
     private void openSettingsSearchTarget(String targetId) {

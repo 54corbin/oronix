@@ -26,6 +26,7 @@ app/java/today/honkai/oronix/distro/AppCompatLogic.java
 app/java/today/honkai/oronix/distro/DesktopEntryLogic.java
 app/java/today/honkai/oronix/gpu/Elf64InspectLogic.java
 app/java/today/honkai/oronix/gpu/GpuCatalogLogic.java
+app/java/today/honkai/oronix/gpu/GpuProbeLogic.java
 app/java/today/honkai/oronix/gpu/TurnipLogic.java
 app/java/today/honkai/oronix/input/GamepadLogic.java
 app/java/today/honkai/oronix/input/GraphicsTabletLogic.java

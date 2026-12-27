@@ -11,9 +11,14 @@ import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.SessionManager;
 
 public final class OronixApp extends Application {
+    private boolean isMainProcess() {
+        return getPackageName().equals(Application.getProcessName());
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
+        if (!isMainProcess()) return;
         I18nAndroid.init(this);
         MirrorCatalogStore.warmAsync(this);
         PrivacyController.init(this);
@@ -27,18 +32,21 @@ public final class OronixApp extends Application {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        if (!isMainProcess()) return;
         I18nAndroid.onSystemConfigChanged(this, newConfig);
     }
 
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
+        if (!isMainProcess()) return;
         ReliabilityMonitor.onMemoryTrim(level);
     }
 
     @Override
     public void onLowMemory() {
         super.onLowMemory();
+        if (!isMainProcess()) return;
         ReliabilityMonitor.onMemoryTrim(ReliabilityMonitor.TRIM_COMPLETE);
     }
 }

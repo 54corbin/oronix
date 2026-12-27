@@ -255,17 +255,28 @@ public final class WaylandServer {
         return isRunning() && (nativeGpuStatus() & GPU_FLAG_DMAHEAP_IMPORT) != 0;
     }
 
-    /**
-     * Read-only probe of Android {@code /system/lib64/libvulkan.so}.
-     * Must be called off the UI thread (loads libwlbridge.so on demand; never alters compositor GPU state).
-     */
+    /** Read-only OEM probe, exclusively on a Binder thread in the probe process. */
     public static String probeSystemVulkan() {
+        if (!"today.honkai.oronix:gpu_probe".equals(android.app.Application.getProcessName())) {
+            throw new IllegalStateException("GPU probe requires the probe process");
+        }
+        Native.ensureLoaded();
+        return nativeProbeSystemVulkan();
+    }
+
+    /** Empty on success, otherwise the native initialization error. Never starts a compositor. */
+    public static String preflightHostGpuForProbe(String driverPath, int targetMode) {
+        if (!"today.honkai.oronix:gpu_probe".equals(android.app.Application.getProcessName())) {
+            throw new IllegalStateException("GPU preflight requires the probe process");
+        }
+        Native.ensureLoaded();
         try {
-            Native.ensureLoaded();
-            String s = nativeProbeSystemVulkan();
-            return s != null ? s.trim() : "";
-        } catch (Throwable ignored) {
-            return "";
+            if (nativeInitGpu(driverPath, targetMode)) return "";
+            String error = nativeGpuError();
+            return error == null || error.isEmpty() ? "__LOAD__" : error;
+        } finally {
+            // With g_running == 0 this returns before wlgpu_shutdown. Process exit releases the HAL.
+            nativeStop();
         }
     }
 
@@ -525,66 +536,42 @@ public final class WaylandServer {
 
     /** Loads custom Host Vulkan ICD (Turnip / PanVK) under host_turnip_* circuit breaker. */
     private static boolean initCustomHostGpu(Context ctx) {
-        TurnipStore.HostTurnipAttempt attempt = TurnipStore.beginHostTurnipLoad(ctx);
-        if (attempt != null && attempt.justTripped) {
-            AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland",
-                "Imported host GPU driver crashed on last load; circuit breaker tripped and fell back");
-        }
-        if (attempt == null || attempt.path == null) return false;
+        TurnipStore.HostGpuAttempt attempt = TurnipStore.prepareHostTurnipLoad(ctx);
+        if (attempt.event != null) AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland", attempt.event);
+        if (attempt.key == null) return false;
         boolean loaded = false;
         String err = "";
         try {
             loaded = nativeInitGpu(attempt.path, WLGPU_TARGET_CUSTOM_ICD);
-            err = loaded ? "" : nativeGpuError();
+            if (!loaded) err = nativeGpuError();
         } finally {
-            TurnipStore.finishHostTurnipLoad(ctx, attempt.sha, loaded, err);
+            TurnipStore.finishHostTurnipLoad(ctx, attempt.key, loaded, err);
         }
-        if (!loaded) {
-            AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland",
-                "Imported host GPU driver failed to load; circuit breaker tripped: "
-                + (err != null && !err.isEmpty() ? err : "unknown"));
-        }
+        if (!loaded) AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland",
+            "Imported host GPU driver failed to load, circuit breaker tripped");
         return loaded;
     }
 
     /** Loads Android System Vulkan (Mode 2A) under independent host_sysvk_* breaker (WaylandServer.class -> HOST_SYSVK_LOCK). */
     private static boolean initSystemVulkanHostGpu(Context ctx) {
+        boolean loaded = false;
+        String event;
         synchronized (TurnipStore.HOST_SYSVK_LOCK) {
-            TurnipStore.HostSysVkAttempt probeGuard = TurnipStore.beginHostSysVkProbe(ctx);
-            if (probeGuard.justTripped) {
-                AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland",
-                    "System Vulkan crashed on last load; circuit breaker tripped and fell back");
+            TurnipStore.HostGpuAttempt attempt = TurnipStore.prepareHostSysVkLoad(ctx);
+            event = attempt.event;
+            if (attempt.key != null) {
+                String err = "";
+                try {
+                    loaded = nativeInitGpu(null, WLGPU_TARGET_SYSVK);
+                    if (!loaded) err = nativeGpuError();
+                } finally {
+                    TurnipStore.finishHostSysVkLoad(ctx, attempt.key, loaded, err);
+                }
+                if (!loaded) event = "System Vulkan failed to initialize, circuit breaker tripped";
             }
-            if (!probeGuard.allowed) return false;
-            String probeSummary;
-            try {
-                probeSummary = probeSystemVulkan();
-            } catch (Throwable t) {
-                TurnipStore.finishHostSysVkProbe(ctx);
-                throw t;
-            }
-            String fp = TurnipStore.sysVkFingerprint(probeSummary);
-            TurnipStore.HostSysVkAttempt loadAttempt = TurnipStore.beginHostSysVkLoad(ctx, fp);
-            if (loadAttempt.justTripped) {
-                AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland",
-                    "System Vulkan crashed on last load; circuit breaker tripped and fell back");
-            }
-            if (!loadAttempt.allowed) return false;
-            boolean loaded = false;
-            String err = "";
-            try {
-                loaded = nativeInitGpu(null, WLGPU_TARGET_SYSVK);
-                err = loaded ? "" : nativeGpuError();
-            } finally {
-                TurnipStore.finishHostSysVkLoad(ctx, loadAttempt.fingerprint, loaded, err);
-            }
-            if (!loaded) {
-                AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland",
-                    "System Vulkan failed to initialize; circuit breaker tripped: "
-                    + (err != null && !err.isEmpty() ? err : "unknown"));
-            }
-            return loaded;
         }
+        if (event != null) AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland", event);
+        return loaded;
     }
 
     private static void stopInternal() {

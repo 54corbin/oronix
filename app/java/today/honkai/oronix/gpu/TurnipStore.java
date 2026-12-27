@@ -46,9 +46,12 @@ import today.honkai.oronix.distro.SharedNixStore;
 public final class TurnipStore {
     private static final String HOST_TURNIP_ACTIVE_FILE = "active-host-turnip.txt";
     private static final String HOST_META_KEY = PrefsStore.KEY_TURNIP_META_PREFIX + "host";
+    private static final String HOST_TURNIP_VERIFIED_KEY = "host_turnip_verified_sha";
+    private static final String HOST_SYSVK_VERIFIED_FP_KEY = "host_sysvk_verified_fp";
     /* Lock invariant: HOST_TURNIP_LOCK lives on TurnipStore and is NEVER nested inside SharedNixStore.NIX_LOCK. */
     private static final Object HOST_TURNIP_LOCK = new Object();
-    /* Serializes in-process SysVk probe/load breaker transitions (WaylandServer.class -> HOST_SYSVK_LOCK). */
+    private static long hostTurnipGeneration;
+    /* Serializes SysVk probe/load breaker transitions (WaylandServer.class -> HOST_SYSVK_LOCK). */
     public static final Object HOST_SYSVK_LOCK = new Object();
     private static volatile boolean sysVkOpInFlight;
 
@@ -153,27 +156,25 @@ public final class TurnipStore {
         }
     }
 
-    public static final class HostTurnipAttempt {
+    /** Only an allowed attempt has a durable main-process pending marker. */
+    public static final class HostGpuAttempt {
+        public final String key;
         public final String path;
-        public final String sha;
-        public final boolean justTripped;
+        public final String event;
 
-        public HostTurnipAttempt(String path, String sha, boolean justTripped) {
+        private HostGpuAttempt(String key, String path, String event) {
+            this.key = key;
             this.path = path;
-            this.sha = sha;
-            this.justTripped = justTripped;
+            this.event = event;
         }
-    }
 
-    public static final class HostSysVkAttempt {
-        public final boolean allowed;
-        public final String fingerprint;
-        public final boolean justTripped;
+        private static HostGpuAttempt skip(String event) {
+            return new HostGpuAttempt(null, null, event);
+        }
 
-        public HostSysVkAttempt(boolean allowed, String fingerprint, boolean justTripped) {
-            this.allowed = allowed;
-            this.fingerprint = fingerprint != null ? fingerprint : "";
-            this.justTripped = justTripped;
+        private static HostGpuAttempt failed(String operation, GpuProbeLogic.Result result) {
+            return skip(operation + " failed (" + result.status + ")"
+                + (result.tripsBreaker() ? ", circuit breaker tripped" : ""));
         }
     }
 
@@ -329,6 +330,7 @@ public final class TurnipStore {
                     }
                 }
             }
+            hostTurnipGeneration++;
             cachedHostSha = new FileShaMemo(dst.getPath(), dst.length(), dst.lastModified(), sha);
             return dst;
         }
@@ -694,10 +696,10 @@ public final class TurnipStore {
                 }
             }
             cachedHostSha = null;
+            if (PrefsStore.prefs(app).contains(HOST_META_KEY)) hadDriver = true;
+            PrefsStore.prefs(app).edit().remove(HOST_META_KEY).apply();
+            resetHostTurnipBreaker(app);
         }
-        if (PrefsStore.prefs(app).contains(HOST_META_KEY)) hadDriver = true;
-        PrefsStore.prefs(app).edit().remove(HOST_META_KEY).apply();
-        resetHostTurnipBreaker(app);
         WaylandServer.clearCachedGpuFlags();
         if (hadDriver) {
             AppLogStore.append("", AppLogStore.CAT_EVENT, "gpu", "Removed Host GPU driver");
@@ -705,11 +707,23 @@ public final class TurnipStore {
     }
 
     static void resetHostTurnipBreaker(Context ctx) {
-        PrefsStore.prefs(ctx).edit()
-            .remove(PrefsStore.KEY_HOST_TURNIP_PENDING)
-            .remove(PrefsStore.KEY_HOST_TURNIP_BLOCKED)
-            .remove(PrefsStore.KEY_HOST_TURNIP_ERR)
-            .commit();
+        synchronized (HOST_TURNIP_LOCK) {
+            hostTurnipGeneration++;
+            PrefsStore.prefs(ctx).edit()
+                .remove(HOST_TURNIP_VERIFIED_KEY)
+                .remove(PrefsStore.KEY_HOST_TURNIP_PENDING)
+                .remove(PrefsStore.KEY_HOST_TURNIP_BLOCKED)
+                .remove(PrefsStore.KEY_HOST_TURNIP_ERR)
+                .commit();
+        }
+    }
+
+    private static boolean isHostTurnipVerified(Context ctx, String sha) {
+        return GpuProbeLogic.isPreflightCached(sha, PrefsStore.prefs(ctx).getString(HOST_TURNIP_VERIFIED_KEY, ""));
+    }
+
+    private static void markHostTurnipVerified(Context ctx, String sha) {
+        PrefsStore.prefs(ctx).edit().putString(HOST_TURNIP_VERIFIED_KEY, sha).apply();
     }
 
     public static String hostTurnipBlockedError(Context ctx) {
@@ -727,29 +741,52 @@ public final class TurnipStore {
         return sha.equals(sp.getString(PrefsStore.KEY_HOST_TURNIP_PENDING, "")) ? I18n.t(S.distro_turnip_blocked_crash) : "";
     }
 
-    /** Persists a synchronous pending marker before dlopen so a native crash trips the circuit breaker next launch. */
-    public static HostTurnipAttempt beginHostTurnipLoad(Context ctx) {
-        File f = hostTurnipFile(ctx);
-        if (!f.isFile() || PosixFs.isSymlink(f)) {
-            if (PrefsStore.prefs(ctx).contains(PrefsStore.KEY_HOST_TURNIP_PENDING)) {
-                PrefsStore.prefs(ctx).edit().remove(PrefsStore.KEY_HOST_TURNIP_PENDING).commit();
-            }
-            return null;
-        }
-        String sha = PosixFs.fileSha256(f);
-        if (sha.isEmpty()) return null;
+    public static HostGpuAttempt prepareHostTurnipLoad(Context ctx) {
         SharedPreferences sp = PrefsStore.prefs(ctx);
-        if (sha.equals(sp.getString(PrefsStore.KEY_HOST_TURNIP_PENDING, ""))) {
-            sp.edit().remove(PrefsStore.KEY_HOST_TURNIP_PENDING)
-                .putString(PrefsStore.KEY_HOST_TURNIP_BLOCKED, sha)
-                .putString(PrefsStore.KEY_HOST_TURNIP_ERR, "__CRASH__").commit();
-            return new HostTurnipAttempt(null, sha, true);
+        File file;
+        String sha;
+        long generation;
+        synchronized (HOST_TURNIP_LOCK) {
+            file = hostTurnipFile(ctx);
+            sha = PosixFs.fileSha256(file);
+            if (sha.isEmpty()) {
+                if (sp.contains(PrefsStore.KEY_HOST_TURNIP_PENDING)) {
+                    sp.edit().remove(PrefsStore.KEY_HOST_TURNIP_PENDING).commit();
+                }
+                return HostGpuAttempt.skip(null);
+            }
+            if (sha.equals(sp.getString(PrefsStore.KEY_HOST_TURNIP_PENDING, ""))) {
+                finishHostTurnipLoad(ctx, sha, false, "__CRASH__");
+                return HostGpuAttempt.skip("Imported host GPU driver crashed on last load, circuit breaker tripped");
+            }
+            if (sha.equals(sp.getString(PrefsStore.KEY_HOST_TURNIP_BLOCKED, ""))) {
+                return HostGpuAttempt.skip(null);
+            }
+            if (isHostTurnipVerified(ctx, sha)) return beginHostTurnipLoad(sp, file, sha);
+            generation = hostTurnipGeneration;
         }
-        if (sha.equals(sp.getString(PrefsStore.KEY_HOST_TURNIP_BLOCKED, ""))) {
-            return new HostTurnipAttempt(null, sha, false);
+
+        // Keep host file queries responsive. Discard replies after install, removal or manual reset.
+        GpuProbeLogic.Result result = GpuProbeClient.preflightCustomIcd(ctx, file.getAbsolutePath());
+        synchronized (HOST_TURNIP_LOCK) {
+            if (generation != hostTurnipGeneration || !sha.equals(PosixFs.fileSha256(file))) {
+                return HostGpuAttempt.skip("Host GPU driver changed during preflight");
+            }
+            if (!result.ok()) {
+                if (result.tripsBreaker()) finishHostTurnipLoad(ctx, sha, false, result.error);
+                return HostGpuAttempt.failed("Host GPU preflight", result);
+            }
+            markHostTurnipVerified(ctx, sha);
+            return beginHostTurnipLoad(sp, file, sha);
         }
-        sp.edit().putString(PrefsStore.KEY_HOST_TURNIP_PENDING, sha).commit();
-        return new HostTurnipAttempt(f.getAbsolutePath(), sha, false);
+    }
+
+    private static HostGpuAttempt beginHostTurnipLoad(SharedPreferences sp, File file, String sha) {
+        if (!sp.edit().putString(PrefsStore.KEY_HOST_TURNIP_PENDING, sha).commit()) {
+            sp.edit().remove(PrefsStore.KEY_HOST_TURNIP_PENDING).apply();
+            return HostGpuAttempt.skip("Could not persist host GPU load marker");
+        }
+        return new HostGpuAttempt(sha, file.getAbsolutePath(), null);
     }
 
     public static void finishHostTurnipLoad(Context ctx, String sha, boolean loaded, String err) {
@@ -758,8 +795,9 @@ public final class TurnipStore {
         if (loaded) {
             ed.remove(PrefsStore.KEY_HOST_TURNIP_BLOCKED).remove(PrefsStore.KEY_HOST_TURNIP_ERR);
         } else {
-            String msg = (err != null && !err.trim().isEmpty()) ? err.trim() : "__LOAD__";
-            ed.putString(PrefsStore.KEY_HOST_TURNIP_BLOCKED, sha).putString(PrefsStore.KEY_HOST_TURNIP_ERR, msg);
+            String msg = GpuProbeLogic.loadError(err);
+            ed.remove(HOST_TURNIP_VERIFIED_KEY)
+                .putString(PrefsStore.KEY_HOST_TURNIP_BLOCKED, sha).putString(PrefsStore.KEY_HOST_TURNIP_ERR, msg);
         }
         ed.commit();
     }
@@ -789,6 +827,7 @@ public final class TurnipStore {
         synchronized (HOST_SYSVK_LOCK) {
             sysVkOpInFlight = false;
             PrefsStore.prefs(ctx).edit()
+                .remove(HOST_SYSVK_VERIFIED_FP_KEY)
                 .remove(PrefsStore.KEY_HOST_SYSVK_PENDING)
                 .remove(PrefsStore.KEY_HOST_SYSVK_BLOCKED_FP)
                 .remove(PrefsStore.KEY_HOST_SYSVK_BLOCKED_ERR)
@@ -816,81 +855,65 @@ public final class TurnipStore {
         return "";
     }
 
-    /** Guards System Vulkan probing so a SIGSEGV in vendor libvulkan.so trips the independent SysVk breaker. */
-    public static HostSysVkAttempt beginHostSysVkProbe(Context ctx) {
-        synchronized (HOST_SYSVK_LOCK) {
-            SharedPreferences sp = PrefsStore.prefs(ctx);
-            String prefix = sysVkBuildPrefix();
-            String probeFp = prefix + "probe";
-            String pending = sp.getString(PrefsStore.KEY_HOST_SYSVK_PENDING, "");
-            if (!pending.isEmpty() && pending.startsWith(prefix)) {
-                sysVkOpInFlight = false;
-                sp.edit().remove(PrefsStore.KEY_HOST_SYSVK_PENDING)
-                    .putString(PrefsStore.KEY_HOST_SYSVK_BLOCKED_FP, pending)
-                    .putString(PrefsStore.KEY_HOST_SYSVK_BLOCKED_ERR, "__CRASH__")
-                    .commit();
-                return new HostSysVkAttempt(false, pending, true);
-            }
-            String blockedFp = sp.getString(PrefsStore.KEY_HOST_SYSVK_BLOCKED_FP, "");
-            if (probeFp.equals(blockedFp)) {
-                return new HostSysVkAttempt(false, probeFp, false);
-            }
-            sysVkOpInFlight = true;
-            sp.edit().putString(PrefsStore.KEY_HOST_SYSVK_PENDING, probeFp).commit();
-            return new HostSysVkAttempt(true, probeFp, false);
-        }
+    private static boolean isHostSysVkVerified(Context ctx, String fp) {
+        return GpuProbeLogic.isPreflightCached(fp, PrefsStore.prefs(ctx).getString(HOST_SYSVK_VERIFIED_FP_KEY, ""));
     }
 
-    /** Clears pending marker after a crash-free read-only diagnostic probe (without affecting blocked state). */
-    public static void finishHostSysVkProbe(Context ctx) {
-        synchronized (HOST_SYSVK_LOCK) {
-            SharedPreferences sp = PrefsStore.prefs(ctx);
-            String probeFp = sysVkBuildPrefix() + "probe";
-            if (probeFp.equals(sp.getString(PrefsStore.KEY_HOST_SYSVK_PENDING, ""))) {
-                sp.edit().remove(PrefsStore.KEY_HOST_SYSVK_PENDING).commit();
-            }
-            sysVkOpInFlight = false;
-        }
+    private static void markHostSysVkVerified(Context ctx, String fp) {
+        PrefsStore.prefs(ctx).edit().putString(HOST_SYSVK_VERIFIED_FP_KEY, fp).apply();
     }
 
-    /**
-     * Serializes read-only System Vulkan probing against WaylandServer startup and concurrent
-     * diagnostic exports so an in-flight probe never falsely trips KEY_HOST_SYSVK_PENDING.
-     */
+    /** Called under HOST_SYSVK_LOCK. No main-process marker is written for remote work. */
+    private static GpuProbeLogic.Result probeSysVkLocked(Context ctx) {
+        GpuProbeLogic.Result result = GpuProbeClient.probeSystemVulkan(ctx);
+        if (result.tripsBreaker()) finishHostSysVkLoad(ctx, sysVkBuildPrefix() + "probe", false, result.error);
+        return result;
+    }
+
     public static String probeSystemVulkanGuarded(Context ctx) {
-        if (ctx == null) return "";
         synchronized (HOST_SYSVK_LOCK) {
-            if (!hostSysVkBlockedError(ctx).isEmpty()) {
-                return "skipped (sysvk breaker tripped)";
-            }
-            HostSysVkAttempt probeAtt = beginHostSysVkProbe(ctx);
-            if (!probeAtt.allowed) {
-                return "skipped (sysvk breaker tripped)";
-            }
-            try {
-                return WaylandServer.probeSystemVulkan();
-            } catch (Throwable ignored) {
-                return "";
-            } finally {
-                finishHostSysVkProbe(ctx);
-            }
+            boolean blocked = !hostSysVkBlockedError(ctx).isEmpty();
+            return GpuProbeLogic.formatDiagnosticSummary(blocked, () -> probeSysVkLocked(ctx));
         }
     }
 
-    public static HostSysVkAttempt beginHostSysVkLoad(Context ctx, String fp) {
-        synchronized (HOST_SYSVK_LOCK) {
-            String normFp = (fp != null && !fp.isEmpty()) ? fp : (sysVkBuildPrefix() + "unknown");
-            SharedPreferences sp = PrefsStore.prefs(ctx);
-            String blockedFp = sp.getString(PrefsStore.KEY_HOST_SYSVK_BLOCKED_FP, "");
-            if (normFp.equals(blockedFp)) {
-                sysVkOpInFlight = false;
-                sp.edit().remove(PrefsStore.KEY_HOST_SYSVK_PENDING).commit();
-                return new HostSysVkAttempt(false, normFp, false);
-            }
-            sysVkOpInFlight = true;
-            sp.edit().putString(PrefsStore.KEY_HOST_SYSVK_PENDING, normFp).commit();
-            return new HostSysVkAttempt(true, normFp, false);
+    /** Caller holds HOST_SYSVK_LOCK through the subsequent native load and finish. */
+    public static HostGpuAttempt prepareHostSysVkLoad(Context ctx) {
+        SharedPreferences sp = PrefsStore.prefs(ctx);
+        String prefix = sysVkBuildPrefix();
+        String pending = sp.getString(PrefsStore.KEY_HOST_SYSVK_PENDING, "");
+        if (pending.startsWith(prefix)) {
+            finishHostSysVkLoad(ctx, pending, false, "__CRASH__");
+            return HostGpuAttempt.skip("System Vulkan crashed on last load, circuit breaker tripped");
         }
+        String blocked = sp.getString(PrefsStore.KEY_HOST_SYSVK_BLOCKED_FP, "");
+        if ((prefix + "probe").equals(blocked)) return HostGpuAttempt.skip(null);
+
+        GpuProbeLogic.Result probe = probeSysVkLocked(ctx);
+        if (!probe.ok()) return HostGpuAttempt.failed("System Vulkan probe", probe);
+        // A failed load blocks that driver version. A new version on the same build can preflight.
+        String fp = sysVkFingerprint(probe.summary);
+        if (fp.equals(blocked)) return HostGpuAttempt.skip(null);
+        if (!isHostSysVkVerified(ctx, fp)) {
+            GpuProbeLogic.Result result = GpuProbeClient.preflightSystemVulkan(ctx);
+            if (!result.ok()) {
+                if (result.tripsBreaker()) finishHostSysVkLoad(ctx, fp, false, result.error);
+                return HostGpuAttempt.failed("System Vulkan preflight", result);
+            }
+            markHostSysVkVerified(ctx, fp);
+        }
+        return beginHostSysVkLoad(ctx, fp);
+    }
+
+    private static HostGpuAttempt beginHostSysVkLoad(Context ctx, String fp) {
+        SharedPreferences sp = PrefsStore.prefs(ctx);
+        sysVkOpInFlight = true;
+        if (!sp.edit().putString(PrefsStore.KEY_HOST_SYSVK_PENDING, fp).commit()) {
+            sp.edit().remove(PrefsStore.KEY_HOST_SYSVK_PENDING).apply();
+            sysVkOpInFlight = false;
+            return HostGpuAttempt.skip("Could not persist System Vulkan load marker");
+        }
+        return new HostGpuAttempt(fp, null, null);
     }
 
     public static void finishHostSysVkLoad(Context ctx, String fp, boolean loaded, String err) {
@@ -900,8 +923,9 @@ public final class TurnipStore {
                 ed.remove(PrefsStore.KEY_HOST_SYSVK_BLOCKED_FP).remove(PrefsStore.KEY_HOST_SYSVK_BLOCKED_ERR);
             } else {
                 String normFp = (fp != null && !fp.isEmpty()) ? fp : (sysVkBuildPrefix() + "unknown");
-                String msg = (err != null && !err.trim().isEmpty()) ? err.trim() : "__LOAD__";
-                ed.putString(PrefsStore.KEY_HOST_SYSVK_BLOCKED_FP, normFp)
+                String msg = GpuProbeLogic.loadError(err);
+                ed.remove(HOST_SYSVK_VERIFIED_FP_KEY)
+                    .putString(PrefsStore.KEY_HOST_SYSVK_BLOCKED_FP, normFp)
                     .putString(PrefsStore.KEY_HOST_SYSVK_BLOCKED_ERR, msg);
             }
             ed.commit();

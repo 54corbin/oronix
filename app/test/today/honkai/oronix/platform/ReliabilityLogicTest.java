@@ -860,6 +860,34 @@ public final class ReliabilityLogicTest {
             "SIGNALED(11) SIGSEGV with single-cleaner stays NONE");
     }
 
+    private static void testGpuProbeExits() {
+        String pkg = "today.honkai.oronix";
+        String probe = pkg + ":gpu_probe";
+        check(!ReliabilityLogic.isMainAppProcess(pkg, probe), "GPU probe process is separate");
+        ReliabilityLogic.AppExitRecord crash = new ReliabilityLogic.AppExitRecord(
+            probe, 3000L, ReliabilityLogic.EXIT_REASON_CRASH_NATIVE, 11,
+            ReliabilityLogic.IMPORTANCE_FOREGROUND_SERVICE, "SIGSEGV");
+        ReliabilityLogic.AppExitRecord reclaimed = new ReliabilityLogic.AppExitRecord(
+            probe, 4000L, ReliabilityLogic.EXIT_REASON_SIGNALED, 9,
+            ReliabilityLogic.IMPORTANCE_CACHED, "SIGKILL");
+        ReliabilityLogic.AppExitRecord main = new ReliabilityLogic.AppExitRecord(
+            pkg, 2000L, ReliabilityLogic.EXIT_REASON_LOW_MEMORY, 0,
+            ReliabilityLogic.IMPORTANCE_CACHED, "low memory");
+        for (ReliabilityLogic.AppExitRecord child : Arrays.asList(crash, reclaimed)) {
+            check(!ReliabilityLogic.isMainAppProcess(pkg, child), "ignore GPU probe exit record");
+            ReliabilityLogic.AppExitSelection alone = ReliabilityLogic.selectPreviousAppExit(
+                Collections.singletonList(child), pkg, 0L, 5000L, 60000L);
+            checkEq(0L, alone.newestMainExitTs, "probe exit cannot advance watermark");
+            checkEq(null, alone.selectedRecord, "probe exit cannot create an incident");
+            checkEq(ReliabilityLogic.AppExitHint.NONE, alone.hint, "no kill hint for GPU probe");
+            ReliabilityLogic.AppExitSelection mixed = ReliabilityLogic.selectPreviousAppExit(
+                Arrays.asList(child, main), pkg, 0L, 5000L, 60000L);
+            checkEq(2000L, mixed.newestMainExitTs, "keep earlier main exit timestamp");
+            checkEq(main, mixed.selectedRecord, "probe exit cannot mask a main-process kill");
+            checkEq(ReliabilityLogic.AppExitHint.OOM, mixed.hint, "preserve main-process OOM");
+        }
+    }
+
     private static void testMainAppProcessAndSelectPreviousAppExit() {
         final String pkg = "today.honkai.oronix";
         final String webviewProc =
@@ -1400,6 +1428,7 @@ public final class ReliabilityLogicTest {
         testGcReclaimMode();
         testAdbCommandsAndTelemetryAndAppExit();
         testMainAppProcessAndSelectPreviousAppExit();
+        testGpuProbeExits();
         testComputeHealthClassification();
         System.out.println("ReliabilityLogicTest: " + passed + " checks passed");
     }
