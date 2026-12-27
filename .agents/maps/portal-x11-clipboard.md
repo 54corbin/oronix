@@ -38,7 +38,7 @@
 
 ### Bidirectional Text & Image Clipboard
 - `WaylandClipboardBridge` syncs Android `ClipboardManager` ↔ `WaylandServer` (`libwlbridge.so`) for both UTF-8 text and images (PNG/JPEG/BMP, `ClipboardLogic.MAX_IMAGE_BYTES` = 16 MiB).
-- Host image copies stage asynchronously on `CLIP_IO` (`stageHostImageFromStream()`), verify magic bytes, and transcode within `MAX_TRANSCODE_DIM` / `MAX_TRANSCODE_PIXELS`.
+- Host image copies stage asynchronously on `CLIP_IO` (`stageHostImage()` / `stageHostImageCore()`), verify magic bytes, and transcode within `MAX_TRANSCODE_DIM` / `MAX_TRANSCODE_PIXELS`.
 - Guest image copies arrive via `onGuestClipboardFile()`, verify magic bytes and size, prune the cache (`MAX_GUEST_FILES` / `MAX_GUEST_CACHE_BYTES`), and expose `content://today.honkai.oronix.clipboard/...` via `OronixClipProvider`.
 
 ## 3. Hard Invariants

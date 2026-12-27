@@ -822,7 +822,11 @@ public final class TouchpadControllerActivity extends Activity
 
     private void launchAppFromStartMenu(Instance inst, AppCatalog.LinuxApp app) {
         if (inst == null || app == null || app.desktopWm || !isAlive()) return;
-        if (app.terminal) { startActivity(TerminalActivity.buildDedicatedIntent(this, inst.id, app.key)); return; }
+        if (app.terminal) {
+            WaylandTaskController.startActivityOnCallerDisplay(
+                this, TerminalActivity.buildDedicatedIntent(this, inst.id, app.key));
+            return;
+        }
         if (WaylandServer.launchPendingBalWindow(this, inst.id, app.key, app.wmClass, app.execBase)) return;
         long now = SystemClock.uptimeMillis();
         for (int i = pendingStartLaunches.size() - 1; i >= 0; i--) {

@@ -750,7 +750,7 @@ public final class WaylandTaskController {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT
                     | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
                     | Intent.FLAG_ACTIVITY_NEW_TASK);
-                fg.startActivity(intent);
+                startActivityOnCallerDisplay(fg, intent);
                 return true;
             } catch (Throwable t) {
                 Log.w(WaylandServer.TAG, "Fallback activate failed id=" + e.winId + ": " + t);

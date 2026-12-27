@@ -95,13 +95,13 @@ XdgToplevelStableTest.surface_can_be_resized_interactively
 # wl_dispatch_surface.c:990 rootless interactive resize does not take pointer grab or send wl_pointer.leave
 XdgToplevelStableTest.pointer_leaves_surface_during_interactive_resize
 
-# wl_dispatch_surface.c:1030 rootless mode (stream_is_desktop==0) delegates set_maximized to Java instead of emitting MAXIMIZED state
+# wl_dispatch_surface.c:1030 rootless mode (stream_active==0) delegates set_maximized to Java instead of emitting MAXIMIZED state
 XdgToplevelStableConfigurationTest.window_can_maximize_itself
-# wl_dispatch_surface.c:1038 rootless mode (stream_is_desktop==0) delegates unset_maximized to Java without updating configure states
+# wl_dispatch_surface.c:1038 rootless mode (stream_active==0) delegates unset_maximized to Java without updating configure states
 XdgToplevelStableConfigurationTest.window_can_unmaximize_itself
-# wl_dispatch_surface.c:1046 rootless mode (stream_is_desktop==0) delegates set_fullscreen to Java instead of emitting FULLSCREEN state
+# wl_dispatch_surface.c:1046 rootless mode (stream_active==0) delegates set_fullscreen to Java instead of emitting FULLSCREEN state
 XdgToplevelStableConfigurationTest.window_can_fullscreen_itself
-# wl_dispatch_surface.c:1055 rootless mode (stream_is_desktop==0) delegates unset_fullscreen to Java without updating configure states
+# wl_dispatch_surface.c:1055 rootless mode (stream_active==0) delegates unset_fullscreen to Java without updating configure states
 XdgToplevelStableConfigurationTest.window_can_unfullscreen_itself
 
 # wl_popup.c:135 rootless popup placement clamps to parent bounds [0, phys_w]x[0, phys_h] (Android ASurfaceControl child clip)

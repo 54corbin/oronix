@@ -171,7 +171,6 @@ struct wlgpu_sink_ctx {
 
     int open;                     /* atomic */
     int content_dirty;            /* atomic: desktop client AHB/tree updated since last composite */
-    uint32_t layout_epoch;        /* atomic */
     uint64_t submitted_count;     /* atomic */
 
     void *host_ref;
@@ -189,7 +188,6 @@ struct wlgpu_sink_ctx {
     int32_t pending_w, pending_h;
     int has_scene;
     int scene_dirty;
-    uint32_t scene_epoch;
     uint32_t scene_clear_argb;
     int scene_ncmds;
     int32_t scene_ints[WLGPU_SCENE_MAX_INPUT_LAYERS * WLGPU_SCENE_INT_STRIDE];
@@ -1946,12 +1944,11 @@ int wlgpu_desktop_submit_scene(const int32_t *ints, const float *floats, int ncm
         memcpy(sk->scene_ints, ints, (size_t)ncmds * WLGPU_SCENE_INT_STRIDE * sizeof(int32_t));
         memcpy(sk->scene_floats, floats, (size_t)ncmds * WLGPU_SCENE_FLOAT_STRIDE * sizeof(float));
     }
+    (void)layout_epoch;
     sk->scene_ncmds = ncmds;
     sk->scene_clear_argb = clear_argb;
-    sk->scene_epoch = layout_epoch;
     sk->has_scene = 1;
     sk->scene_dirty = 1;
-    __atomic_store_n(&sk->layout_epoch, layout_epoch, __ATOMIC_RELEASE);
     if (!sk->comp_paused) {
         pthread_cond_signal(&sk->comp_cv);
     }

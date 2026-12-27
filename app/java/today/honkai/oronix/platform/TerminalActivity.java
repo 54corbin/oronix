@@ -31,6 +31,7 @@ import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.R;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
+import today.honkai.oronix.display.WaylandTaskController;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
@@ -124,7 +125,7 @@ public final class TerminalActivity extends Activity {
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT
                     | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
                     | Intent.FLAG_ACTIVITY_NEW_TASK);
-                fg.startActivity(i);
+                WaylandTaskController.startActivityOnCallerDisplay(fg, i);
                 return true;
             } catch (Throwable ignored) {
                 return false;

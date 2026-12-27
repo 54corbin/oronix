@@ -107,7 +107,14 @@ public final class DesktopSessionHost implements
         long tok = WaylandServer.openStreamSinkEx(
             desktopSurface, cursorParentSurface, width, height, fps,
             WaylandServer.SINK_MODE_DESKTOP, prevTok);
-        if (tok <= 0L) return false;
+        if (tok <= 0L) {
+            if (prevTok > 0L) {
+                synchronized (sinkTokenLock) {
+                    if (ownerToken == prevTok) ownerToken = 0L;
+                }
+            }
+            return false;
+        }
         synchronized (sinkTokenLock) { ownerToken = tok; }
         canvasW = width;
         canvasH = height;
