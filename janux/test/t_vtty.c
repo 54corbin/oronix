@@ -659,14 +659,15 @@ static void verify_vtty_core_fs(void) {
     /* 1. /dev readdir via dev-view + openat(dev_dirfd, "ttyACM0" | "null") + fchdir/getcwd + readlink */
     DIR *d = opendir("/dev");
     TEST_ASSERT(d != NULL);
-    int seen_null = 0, seen_acm0 = 0, seen_usb0 = 0;
+    int seen_null = 0, seen_acm0 = 0, seen_usb0 = 0, seen_urandom = 0;
     struct dirent *de;
     while ((de = readdir(d)) != NULL) {
         if (strcmp(de->d_name, "null") == 0) seen_null = 1;
         if (strcmp(de->d_name, "ttyACM0") == 0) seen_acm0 = 1;
         if (strcmp(de->d_name, "ttyUSB0") == 0) seen_usb0 = 1;
+        if (strcmp(de->d_name, "urandom") == 0) seen_urandom = 1;
     }
-    TEST_ASSERT(seen_null && seen_acm0 && seen_usb0);
+    TEST_ASSERT(seen_null && seen_acm0 && seen_usb0 && !seen_urandom);
 
     int dfd = dirfd(d);
     TEST_ASSERT(dfd >= 0);
@@ -978,6 +979,121 @@ static int run_bwrap_check(void) {
     return 0;
 }
 
+static int run_dev_fallback_check(void) {
+    /* When <vttyDir>/dev-view does NOT exist, opendir("/dev") transparently falls back to real /dev
+     * without losing host entries, while selective /dev/ttyACM0 routing continues to work cleanly. */
+    DIR *d = opendir("/dev");
+    TEST_ASSERT(d != NULL);
+    int seen_null = 0, seen_zero = 0, seen_urandom = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (strcmp(de->d_name, "null") == 0) seen_null = 1;
+        if (strcmp(de->d_name, "zero") == 0) seen_zero = 1;
+        if (strcmp(de->d_name, "urandom") == 0) seen_urandom = 1;
+    }
+    TEST_ASSERT(seen_null && seen_zero && seen_urandom);
+
+    int dfd = dirfd(d);
+    TEST_ASSERT(dfd >= 0);
+
+    char lbuf[256];
+    char fdp[64];
+    snprintf(fdp, sizeof(fdp), "/proc/self/fd/%d", dfd);
+    ssize_t rl = readlink(fdp, lbuf, sizeof(lbuf) - 1);
+    TEST_ASSERT(rl > 0);
+    lbuf[rl] = '\0';
+    TEST_ASSERT(strcmp(lbuf, "/dev") == 0);
+
+    struct stat st;
+    int null_fd = openat(dfd, "null", O_RDWR | O_CLOEXEC);
+    TEST_ASSERT(null_fd >= 0);
+    TEST_ASSERT(fstat(null_fd, &st) == 0 && S_ISCHR(st.st_mode) &&
+                major(st.st_rdev) == 1 && minor(st.st_rdev) == 3);
+    TEST_ASSERT(write(null_fd, "x", 1) == 1);
+    close(null_fd);
+
+    int urand_fd = openat(dfd, "urandom", O_RDONLY | O_CLOEXEC);
+    TEST_ASSERT(urand_fd >= 0);
+    unsigned char rbytes[4];
+    TEST_ASSERT(read(urand_fd, rbytes, sizeof(rbytes)) == (ssize_t)sizeof(rbytes));
+    close(urand_fd);
+
+    int acm_fd = openat(dfd, "ttyACM0", O_RDWR | O_NOCTTY | O_CLOEXEC);
+    TEST_ASSERT(acm_fd >= 0);
+    TEST_ASSERT(fstat(acm_fd, &st) == 0 && S_ISCHR(st.st_mode) &&
+                major(st.st_rdev) == VTTY_ACM_MAJOR && minor(st.st_rdev) == 0);
+    const char ping[] = "FALLBACK_OK";
+    TEST_ASSERT(write(acm_fd, ping, sizeof(ping) - 1) == (ssize_t)(sizeof(ping) - 1));
+    char rbuf[32];
+    read_exact(acm_fd, rbuf, sizeof(ping) - 1);
+    TEST_ASSERT(memcmp(rbuf, ping, sizeof(ping) - 1) == 0);
+    close(acm_fd);
+
+    closedir(d);
+    printf("VTTY_DEV_FALLBACK_OK\n");
+    return 0;
+}
+
+static int path_has_entry(const char *path, const char *entry) {
+    if (!path || !entry) return 0;
+    size_t elen = strlen(entry);
+    const char *p = path;
+    while (*p) {
+        const char *seg = p;
+        while (*p && *p != ':') p++;
+        if ((size_t)(p - seg) == elen && memcmp(seg, entry, elen) == 0) return 1;
+        if (*p == ':') p++;
+    }
+    return 0;
+}
+
+static int run_usb_tools_path_check(int expect_present) {
+    const char *path = getenv("PATH");
+    TEST_ASSERT(path != NULL);
+    if (expect_present) {
+        TEST_ASSERT(strcmp(path,
+            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/oronix/usb-tools") == 0);
+        TEST_ASSERT(path_has_entry(path, "/run/oronix/usb-tools") == 1);
+
+        int ppipe[2];
+        TEST_ASSERT(pipe(ppipe) == 0);
+        pid_t fp = fork();
+        if (fp == 0) {
+            close(ppipe[0]);
+            TEST_ASSERT(dup2(ppipe[1], STDOUT_FILENO) == STDOUT_FILENO);
+            close(ppipe[1]);
+            execlp("oronix-usb-probe", "oronix-usb-probe", (char *)NULL);
+            _exit(127);
+        }
+        close(ppipe[1]);
+        char out[64];
+        ssize_t n = read(ppipe[0], out, sizeof(out) - 1);
+        close(ppipe[0]);
+        int wst = 0;
+        TEST_ASSERT(fp > 0 && waitpid(fp, &wst, 0) == fp &&
+                    WIFEXITED(wst) && WEXITSTATUS(wst) == 0);
+        TEST_ASSERT(n > 0);
+        out[n] = '\0';
+        TEST_ASSERT(strcmp(out, "USB_TOOL_EXEC_OK\n") == 0);
+        printf("VTTY_USB_TOOLS_PATH_OK\n");
+    } else {
+        TEST_ASSERT(strcmp(path,
+            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin") == 0);
+        TEST_ASSERT(path_has_entry(path, "/run/oronix/usb-tools") == 0);
+
+        pid_t fp = fork();
+        if (fp == 0) {
+            execlp("oronix-usb-probe", "oronix-usb-probe", (char *)NULL);
+            _exit(errno == ENOENT ? 42 : 99);
+        }
+        int wst = 0;
+        TEST_ASSERT(fp > 0 && waitpid(fp, &wst, 0) == fp &&
+                    WIFEXITED(wst) && WEXITSTATUS(wst) == 42);
+        printf("VTTY_NO_USB_TOOLS_PATH_OK\n");
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc >= 3 && strcmp(argv[1], "--mock-server") == 0) {
         return run_mock_server(argv[2]);
@@ -996,6 +1112,19 @@ int main(int argc, char **argv) {
     }
     if (argc >= 2 && strcmp(argv[1], "--bwrap-check") == 0) {
         return run_bwrap_check();
+    }
+    if (argc >= 2 && strcmp(argv[1], "--dev-fallback") == 0) {
+        return run_dev_fallback_check();
+    }
+    if (argc >= 2 && strcmp(argv[1], "--usb-tool-ok") == 0) {
+        printf("USB_TOOL_EXEC_OK\n");
+        return 0;
+    }
+    if (argc >= 2 && strcmp(argv[1], "--usb-tools-path") == 0) {
+        return run_usb_tools_path_check(1);
+    }
+    if (argc >= 2 && strcmp(argv[1], "--no-usb-tools-path") == 0) {
+        return run_usb_tools_path_check(0);
     }
     int with_vinput = (argc >= 2 && strcmp(argv[1], "--with-vinput") == 0);
     int with_vusb = (argc >= 2 && strcmp(argv[1], "--with-vusb") == 0);

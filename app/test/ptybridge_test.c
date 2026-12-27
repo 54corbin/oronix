@@ -31,7 +31,6 @@ void pty_test_format_pulse_server(char out[32], char **binds, int nbinds);
 int pty_test_has_session_bus(char **binds, int nbinds);
 int pty_test_has_wl_dmabuf(char **binds, int nbinds);
 int pty_test_has_usb_sdl_hid(char **binds, int nbinds);
-int pty_test_has_usb_tools_bind(char *const *binds, int nbinds);
 void pty_test_read_xwayland_display(char out[16], char **binds, int nbinds);
 void pty_test_read_vk_icd(char out[1024], const char *rootfs);
 int pty_test_has_custom_vk_icd_marker(const char *rootfs);
@@ -46,7 +45,7 @@ char **pty_test_build_child_envp(const char *pulse_server, int has_bus,
                                  const char *xdisplay, const char *vk_icd);
 char **pty_test_build_child_envp_usb(const char *pulse_server, int has_bus,
                                      const char *xdisplay, const char *vk_icd,
-                                     int has_sdl_hid_libusb, int has_usb_tools);
+                                     int has_sdl_hid_libusb);
 void pty_test_free_child_envp(char **envp);
 int pty_test_path_matches_one(const char *path, const char *prefix, int allow_colon, int cmdline);
 int pty_test_path_matches_pair(const char *path, const char *raw_root, const char *raw_rt, int cmdline);
@@ -417,24 +416,6 @@ static void test_runtime_dir_helpers(const char *tmp) {
     assert(pty_test_has_usb_sdl_hid(binds_with_rt, 2) == 1);
     assert(pty_test_has_usb_sdl_hid(binds_no_rt, 1) == 0);
     unlink(sdl_hid);
-
-    /* has_usb_tools_bind: detects exact /run/oronix/usb-tools[:ro|:rw] only */
-    char *b_ro[] = { "/data/nb/usb-tools/1-2:/run/oronix/usb-tools:ro" };
-    char *b_plain[] = { "/data/nb/usb-tools/1-2:/run/oronix/usb-tools" };
-    char *b_slash[] = { "/data/nb/usb-tools/1-2:/run/oronix/usb-tools/:ro" };
-    char *b_rw[] = { "/data/nb/usb-tools/1-2:/run/oronix/usb-tools:rw" };
-    char *b_bad_opt[] = { "/data/nb/usb-tools/1-2:/run/oronix/usb-tools:exec" };
-    char *b_prefix[] = { "/data/nb/usb-tools/1-2:/run/oronix/usb-tools2:ro" };
-    char *b_empty_host[] = { ":/run/oronix/usb-tools:ro" };
-    assert(pty_test_has_usb_tools_bind(NULL, 0) == 0);
-    assert(pty_test_has_usb_tools_bind(binds_with_rt, 2) == 0);
-    assert(pty_test_has_usb_tools_bind(b_ro, 1) == 1);
-    assert(pty_test_has_usb_tools_bind(b_plain, 1) == 1);
-    assert(pty_test_has_usb_tools_bind(b_slash, 1) == 1);
-    assert(pty_test_has_usb_tools_bind(b_rw, 1) == 1);
-    assert(pty_test_has_usb_tools_bind(b_bad_opt, 1) == 0);
-    assert(pty_test_has_usb_tools_bind(b_prefix, 1) == 0);
-    assert(pty_test_has_usb_tools_bind(b_empty_host, 1) == 0);
 }
 
 /* ---- Test 3: path_matches_any() / prefix boundaries / symlinks ---- */
@@ -628,51 +609,21 @@ static void test_child_env_and_builder(void) {
     /* Case E: usb-sdl-hid marker toggles SDL_HINT_HIDAPI_LIBUSB=1 vs 0 while preserving overwrite=0 */
     char *clean_env[] = { "PATH=/usr/bin:/bin", NULL };
     environ = clean_env;
-    envp = pty_test_build_child_envp_usb("", 0, "", "", 0, 0);
+    envp = pty_test_build_child_envp_usb("", 0, "", "", 0);
     assert(envp != NULL);
     assert(strcmp(find_env_val(envp, "SDL_HINT_HIDAPI_LIBUSB", &cnt), "0") == 0 && cnt == 1);
-    assert(strcmp(find_env_val(envp, "PATH", &cnt), "/usr/bin:/bin") == 0 && cnt == 1);
     pty_test_free_child_envp(envp);
 
-    envp = pty_test_build_child_envp_usb("", 0, "", "", 1, 0);
+    envp = pty_test_build_child_envp_usb("", 0, "", "", 1);
     assert(envp != NULL);
     assert(strcmp(find_env_val(envp, "SDL_HINT_HIDAPI_LIBUSB", &cnt), "1") == 0 && cnt == 1);
-    assert(strcmp(find_env_val(envp, "PATH", &cnt), "/usr/bin:/bin") == 0 && cnt == 1);
     pty_test_free_child_envp(envp);
 
     char *preset_sdl_env[] = { "PATH=/usr/bin:/bin", "SDL_HINT_HIDAPI_LIBUSB=0", NULL };
     environ = preset_sdl_env;
-    envp = pty_test_build_child_envp_usb("", 0, "", "", 1, 0);
+    envp = pty_test_build_child_envp_usb("", 0, "", "", 1);
     assert(envp != NULL);
     assert(strcmp(find_env_val(envp, "SDL_HINT_HIDAPI_LIBUSB", &cnt), "0") == 0 && cnt == 1);
-    pty_test_free_child_envp(envp);
-
-    /* Case F: has_usb_tools conditionally appends /run/oronix/usb-tools to PATH with dedup */
-    environ = clean_env;
-    envp = pty_test_build_child_envp_usb("", 0, "", "", 0, 1);
-    assert(envp != NULL);
-    assert(strcmp(find_env_val(envp, "PATH", &cnt), "/usr/bin:/bin:/run/oronix/usb-tools") == 0 && cnt == 1);
-    pty_test_free_child_envp(envp);
-
-    char *already_tools_env[] = { "PATH=/usr/bin:/run/oronix/usb-tools:/bin", NULL };
-    environ = already_tools_env;
-    envp = pty_test_build_child_envp_usb("", 0, "", "", 0, 1);
-    assert(envp != NULL);
-    assert(strcmp(find_env_val(envp, "PATH", &cnt), "/usr/bin:/run/oronix/usb-tools:/bin") == 0 && cnt == 1);
-    pty_test_free_child_envp(envp);
-
-    char *similar_tools_env[] = { "PATH=/usr/bin:/run/oronix/usb-tools-extra", NULL };
-    environ = similar_tools_env;
-    envp = pty_test_build_child_envp_usb("", 0, "", "", 0, 1);
-    assert(envp != NULL);
-    assert(strcmp(find_env_val(envp, "PATH", &cnt),
-                  "/usr/bin:/run/oronix/usb-tools-extra:/run/oronix/usb-tools") == 0 && cnt == 1);
-    pty_test_free_child_envp(envp);
-
-    environ = NULL;
-    envp = pty_test_build_child_envp_usb("", 0, "", "", 0, 1);
-    assert(envp != NULL);
-    assert(strcmp(find_env_val(envp, "PATH", &cnt), "/usr/bin:/bin:/run/oronix/usb-tools") == 0 && cnt == 1);
     pty_test_free_child_envp(envp);
 
     environ = saved_environ;
@@ -984,8 +935,8 @@ static void test_unix_seqpacket_helpers(const char *tmp) {
     assert(n == (int)(sizeof(msg1) - 1) && memcmp(rbuf, msg1, (size_t)n) == 0);
 
     /* Truncation detection via MSG_TRUNC -> -2 */
-    const uint8_t big_msg[32] = "0123456789ABCDEF0123456789ABCDEF";
-    assert(pty_test_send_unix_packet_with_fd(cfd, big_msg, sizeof(big_msg), -1, 500) == (int)sizeof(big_msg));
+    const uint8_t big_msg[] = "0123456789ABCDEF0123456789ABCDEF";
+    assert(pty_test_send_unix_packet_with_fd(cfd, big_msg, sizeof(big_msg) - 1, -1, 500) == (int)(sizeof(big_msg) - 1));
     assert(pty_test_recv_unix_packet(sfd, rbuf, 16, 500) == -2);
 
     /* Timeout detection (timeoutMs=1 clamped to 100ms) -> -2 */

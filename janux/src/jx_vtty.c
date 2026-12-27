@@ -10,36 +10,31 @@
 
 #include "jx_vtty_proto.h"
 
-static char g_vtty_dir[PATH_MAX_LEN];
+static int g_vtty_bind_idx = -1;
 static size_t g_vtty_dir_len;
 static uint32_t g_vtty_seq;
 
 static inline int vtty_is_enabled(void) { return g_vtty_enabled; }
-static inline void vtty_disable(void) { g_vtty_enabled = 0; }
+static inline void vtty_disable(void) {
+    g_vtty_enabled = 0;
+    g_vtty_bind_idx = -1;
+    g_vtty_dir_len = 0;
+}
 
 static void vtty_init(void) {
     g_vtty_enabled = 0;
-    g_vtty_dir[0] = '\0';
+    g_vtty_bind_idx = -1;
     g_vtty_dir_len = 0;
 
     int bi = find_bind_by_guest(VTTY_GUEST_DIR);
     if (bi < 0 || c_strcmp(g_binds[bi].guest, VTTY_GUEST_DIR) != 0) return;
 
-    const char *h = g_binds[bi].host;
     size_t hl = g_binds[bi].host_len;
-    if (hl == 0 || hl + 32 >= sizeof(g_vtty_dir)) return;
+    if (hl == 0 || hl + 32 >= PATH_MAX_LEN) return;
 
-    memcpy(g_vtty_dir, h, hl);
-    g_vtty_dir[hl] = '\0';
+    g_vtty_bind_idx = bi;
     g_vtty_dir_len = hl;
     g_vtty_enabled = 1;
-}
-
-static inline uint64_t vtty_makedev(uint32_t maj, uint32_t min) {
-    return (((uint64_t)(maj & 0x00000FFFU)) << 8)  |
-           (((uint64_t)(maj & 0xFFFFF000U)) << 32) |
-           (((uint64_t)(min & 0x000000FFU)))       |
-           (((uint64_t)(min & 0xFFFFFF00U)) << 12);
 }
 
 static inline void vtty_dev_numbers(uint8_t kind, uint8_t idx, uint32_t *maj_out, uint32_t *min_out) {
@@ -117,11 +112,13 @@ static int vtty_has_child_route(const char *vpath, size_t vlen) {
 
 static int vtty_join_host(const char *subdir, size_t slen, const char *tail, size_t tlen,
                           char *out, size_t out_sz) {
-    int is_root = (g_vtty_dir_len == 1 && g_vtty_dir[0] == '/');
+    if (g_vtty_bind_idx < 0) return -ENODEV;
+    const char *dir = g_binds[g_vtty_bind_idx].host;
+    int is_root = (g_vtty_dir_len == 1 && dir[0] == '/');
     size_t base = is_root ? 0 : g_vtty_dir_len;
     size_t total = base + slen + tlen;
     if (total + 1 > out_sz) return -ENAMETOOLONG;
-    if (base > 0) memcpy(out, g_vtty_dir, base);
+    if (base > 0) memcpy(out, dir, base);
     memcpy(out + base, subdir, slen);
     if (tlen > 0) memcpy(out + base + slen, tail, tlen);
     out[total] = '\0';
@@ -190,10 +187,11 @@ static int vtty_copy_vpath(const char *pfx, size_t plen, const char *tail,
 /* Reverse-map routed <vttyDir> host paths back to guest virtual paths (used by strip_rootfs_prefix
  * and dmnt_strip_prefix so openat(dev_dirfd, "ttyACM0"|"null"), O_PATH fstat, and fstatfs work). */
 static int __attribute__((noinline)) vtty_strip_prefix(const char *host, char *out, size_t out_sz) {
-    if (!g_vtty_enabled || !host) return 0;
-    if (!path_prefix_match(host, g_vtty_dir, g_vtty_dir_len)) return 0;
+    if (!g_vtty_enabled || g_vtty_bind_idx < 0 || !host) return 0;
+    const char *dir = g_binds[g_vtty_bind_idx].host;
+    if (!path_prefix_match(host, dir, g_vtty_dir_len)) return 0;
 
-    const char *sub = (g_vtty_dir_len == 1 && g_vtty_dir[0] == '/') ? host : (host + g_vtty_dir_len);
+    const char *sub = (g_vtty_dir_len == 1 && dir[0] == '/') ? host : (host + g_vtty_dir_len);
     if (sub[0] != '/') return 0;
 
     if (c_strcmp(sub, "/dev-view") == 0) {
@@ -323,68 +321,16 @@ static int __attribute__((noinline)) vtty_identify_fd(int fd, uint8_t *kind_out,
     return vtty_parse_addr(&un, alen, kind_out, idx_out, writable_out, cookie_out);
 }
 
-static long __attribute__((noinline)) vtty_connect_unix(int sfd, const char *name) {
-    size_t nlen = c_strlen(name);
-    struct sockaddr_un un;
-    memset(&un, 0, sizeof(un));
-    un.sun_family = AF_UNIX;
-
-    int is_root = (g_vtty_dir_len == 1 && g_vtty_dir[0] == '/');
-    size_t total = is_root ? (1 + nlen) : (g_vtty_dir_len + 1 + nlen);
-
-    if (total < sizeof(un.sun_path)) {
-        if (is_root) {
-            un.sun_path[0] = '/';
-            memcpy(un.sun_path + 1, name, nlen + 1);
-        } else {
-            memcpy(un.sun_path, g_vtty_dir, g_vtty_dir_len);
-            un.sun_path[g_vtty_dir_len] = '/';
-            memcpy(un.sun_path + g_vtty_dir_len + 1, name, nlen + 1);
-        }
-        long r;
-        do {
-            r = sc3(__NR_connect, sfd, (long)&un,
-                    (long)(offsetof(struct sockaddr_un, sun_path) + total + 1));
-        } while (r == -EINTR);
-        return r;
-    }
-
-    int dfd = (int)sc4(__NR_openat, AT_FDCWD, (long)g_vtty_dir, O_PATH | O_DIRECTORY | O_CLOEXEC, 0);
-    if (dfd < 0) return dfd;
-    size_t pos = fmt_proc_fd(un.sun_path, dfd);
-    un.sun_path[pos++] = '/';
-    if (pos + nlen >= sizeof(un.sun_path)) {
-        (void)sc1(__NR_close, dfd);
-        return -ENAMETOOLONG;
-    }
-    memcpy(un.sun_path + pos, name, nlen + 1);
-    long r;
-    do {
-        r = sc3(__NR_connect, sfd, (long)&un,
-                (long)(offsetof(struct sockaddr_un, sun_path) + pos + nlen + 1));
-    } while (r == -EINTR);
-    (void)sc1(__NR_close, dfd);
-    return r;
-}
-
 static void vtty_apply_stat_patch(struct stat *st, uint8_t kind, uint8_t idx) {
     uint32_t maj = 0, min = 0;
     vtty_dev_numbers(kind, idx, &maj, &min);
-    st->st_mode = (mode_t)(S_IFCHR | 0660);
-    st->st_rdev = (dev_t)vtty_makedev(maj, min);
-    st->st_size = 0;
-    st->st_blocks = 0;
+    vdev_apply_stat_patch(st, maj, min);
 }
 
 static void vtty_apply_statx_patch(struct statx *stx, uint8_t kind, uint8_t idx) {
     uint32_t maj = 0, min = 0;
     vtty_dev_numbers(kind, idx, &maj, &min);
-    stx->stx_mode = (uint16_t)(S_IFCHR | 0660);
-    stx->stx_rdev_major = maj;
-    stx->stx_rdev_minor = min;
-    stx->stx_size = 0;
-    stx->stx_blocks = 0;
-    stx->stx_mask |= STATX_TYPE | STATX_MODE | STATX_SIZE;
+    vdev_apply_statx_patch(stx, maj, min);
 }
 
 static void __attribute__((noinline)) vtty_patch_vpath_stat(const char *vpath, struct stat *st) {
@@ -403,18 +349,6 @@ static void __attribute__((noinline)) vtty_patch_vpath_statx(const char *vpath, 
     }
 }
 
-static int __attribute__((noinline)) vtty_identify_opath_fd(int fd, char *p1, char *p2,
-                                                            uint8_t *kind_out, uint8_t *idx_out) {
-    if (!g_vtty_enabled || fd < 0 || !p1 || !p2) return 0;
-    char fd_path[64];
-    fmt_proc_fd(fd_path, fd);
-    long rl = sc4(__NR_readlinkat, AT_FDCWD, (long)fd_path, (long)p1, PATH_MAX_LEN - 1);
-    if (rl <= 0) return 0;
-    p1[rl] = '\0';
-    if (strip_rootfs_prefix(p1, p2, PATH_MAX_LEN) != 1) return 0;
-    return vtty_match_vpath(p2, kind_out, idx_out);
-}
-
 static void __attribute__((noinline)) vtty_patch_fd_stat(int fd, struct stat *st, char *p1, char *p2) {
     if (!g_vtty_enabled || !st) return;
     uint8_t kind = 0, idx = 0;
@@ -423,7 +357,7 @@ static void __attribute__((noinline)) vtty_patch_fd_stat(int fd, struct stat *st
             vtty_apply_stat_patch(st, kind, idx);
         }
     } else if (S_ISREG(st->st_mode) && st->st_size == 0) {
-        if (vtty_identify_opath_fd(fd, p1, p2, &kind, &idx)) {
+        if (vdev_read_opath_vpath(fd, p1, p2) && vtty_match_vpath(p2, &kind, &idx)) {
             vtty_apply_stat_patch(st, kind, idx);
         }
     }
@@ -437,7 +371,7 @@ static void __attribute__((noinline)) vtty_patch_fd_statx(int fd, struct statx *
             vtty_apply_statx_patch(stx, kind, idx);
         }
     } else if (S_ISREG(stx->stx_mode) && stx->stx_size == 0) {
-        if (vtty_identify_opath_fd(fd, p1, p2, &kind, &idx)) {
+        if (vdev_read_opath_vpath(fd, p1, p2) && vtty_match_vpath(p2, &kind, &idx)) {
             vtty_apply_statx_patch(stx, kind, idx);
         }
     }
@@ -485,7 +419,8 @@ static long __attribute__((noinline)) vtty_open_device(const char *host_path, ui
     (void)sc5(__NR_setsockopt, sfd, K_SOL_SOCKET, SO_RCVTIMEO, (long)&tv, sizeof(tv));
     (void)sc5(__NR_setsockopt, sfd, K_SOL_SOCKET, SO_SNDTIMEO, (long)&tv, sizeof(tv));
 
-    long cr = vtty_connect_unix(sfd, "data");
+    const char *dir = (g_vtty_bind_idx >= 0) ? g_binds[g_vtty_bind_idx].host : NULL;
+    long cr = vdev_connect_unix(sfd, dir, g_vtty_dir_len, "data");
     if (cr < 0) {
         (void)sc1(__NR_close, sfd);
         return (cr == -EAGAIN || cr == -EWOULDBLOCK) ? -ETIMEDOUT : -ENODEV;
@@ -573,7 +508,8 @@ static long __attribute__((noinline)) vtty_ctl_rpc(uint8_t kind, uint8_t idx, in
     (void)sc5(__NR_setsockopt, cfd, K_SOL_SOCKET, SO_RCVTIMEO, (long)&tv, sizeof(tv));
     (void)sc5(__NR_setsockopt, cfd, K_SOL_SOCKET, SO_SNDTIMEO, (long)&tv, sizeof(tv));
 
-    if (vtty_connect_unix(cfd, "ctl") < 0) {
+    const char *dir = (g_vtty_bind_idx >= 0) ? g_binds[g_vtty_bind_idx].host : NULL;
+    if (vdev_connect_unix(cfd, dir, g_vtty_dir_len, "ctl") < 0) {
         (void)sc1(__NR_close, cfd);
         return -ENODEV;
     }

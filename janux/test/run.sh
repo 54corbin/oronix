@@ -131,6 +131,7 @@ VUSB_SRV_PID=""
 VTTY_DIR="$(mktemp -d /tmp/janux-vtty.XXXXXX)"
 VTTY_LONG_DIR=""
 VTTY_SRV_PID=""
+USB_TOOLS_DIR=""
 RO_BIND_HOST="$(mktemp -d /tmp/janux-robind.XXXXXX)"
 RO_BIND_RW_SUB="$(mktemp -d /tmp/janux-robind-rw.XXXXXX)"
 BIND_LINK="${BIND_HOST}-link"
@@ -143,7 +144,7 @@ cleanup() {
     [ -n "$VUSB_SRV_PID" ] && kill "$VUSB_SRV_PID" 2>/dev/null || true
     [ -n "$VTTY_SRV_PID" ] && kill "$VTTY_SRV_PID" 2>/dev/null || true
     chmod -R u+w "$ROOT/nix" "$ROOT/tmp" 2>/dev/null || true
-    rm -rf "$ROOT" "$BIND_HOST" "$BIND_SUB" "$BIND_LINK" "$VINPUT_DIR" "$VUSB_DIR" ${VUSB_LONG_DIR:+"$VUSB_LONG_DIR"} "$VTTY_DIR" ${VTTY_LONG_DIR:+"$VTTY_LONG_DIR"} "$RO_BIND_HOST" "$RO_BIND_RW_SUB"
+    rm -rf "$ROOT" "$BIND_HOST" "$BIND_SUB" "$BIND_LINK" "$VINPUT_DIR" "$VUSB_DIR" ${VUSB_LONG_DIR:+"$VUSB_LONG_DIR"} "$VTTY_DIR" ${VTTY_LONG_DIR:+"$VTTY_LONG_DIR"} ${USB_TOOLS_DIR:+"$USB_TOOLS_DIR"} "$RO_BIND_HOST" "$RO_BIND_RW_SUB"
 }
 trap cleanup EXIT
 
@@ -845,6 +846,12 @@ suite_vtty() {
             "vtty preserved inside real bwrap --dev-bind /dev /dev --ro-bind /sys /sys"
     fi
 
+    # 5b. /dev fallback when <vttyDir>/dev-view does not exist (falls back cleanly to real /dev)
+    rm -rf "$VTTY_DIR/dev-view"
+    assert_eq "VTTY_DEV_FALLBACK_OK" \
+        "$("$JANUX_BIN" -b "$VTTY_DIR:/run/oronix/vtty" "$ROOT" /bin/t_vtty --dev-fallback)" \
+        "vtty /dev fallback when dev-view absent"
+
     kill "$VTTY_SRV_PID" 2>/dev/null || true
     wait "$VTTY_SRV_PID" 2>/dev/null || true
     VTTY_SRV_PID=""
@@ -898,6 +905,26 @@ suite_vtty() {
     assert_eq "VTTY_INERT_OK" \
         "$("$novtty_bin" --no-fake-root -b "$VTTY_DIR:/run/oronix/vtty" "$ROOT" /bin/t_vtty --inert)" \
         "JANUX_ENABLE_VTTY=0 build inert"
+
+    # 9. Non-login child PATH injection for exact /run/oronix/usb-tools bind mount
+    USB_TOOLS_DIR="$(mktemp -d /tmp/janux-usbtools.XXXXXX)"
+    printf '#!/bin/t_vtty --usb-tool-ok\n' > "$USB_TOOLS_DIR/oronix-usb-probe"
+    chmod 0755 "$USB_TOOLS_DIR/oronix-usb-probe"
+    assert_eq "VTTY_USB_TOOLS_PATH_OK" \
+        "$(PATH="/bogus" "$JANUX_BIN" -b "$USB_TOOLS_DIR:/run/oronix/usb-tools:ro" "$ROOT" /bin/t_vtty --usb-tools-path)" \
+        "usb-tools PATH injected and executable resolved with :ro bind"
+    assert_eq "VTTY_USB_TOOLS_PATH_OK" \
+        "$("$JANUX_BIN" --no-fake-root --ro-root -w /tmp -b "$USB_TOOLS_DIR:/run/oronix/usb-tools/:ro" "$ROOT" /bin/t_vtty --usb-tools-path)" \
+        "usb-tools PATH injected under --ro-root with trailing-slash :ro bind"
+    assert_eq "VTTY_NO_USB_TOOLS_PATH_OK" \
+        "$(PATH="/usr/bin:/run/oronix/usb-tools" "$JANUX_BIN" "$ROOT" /bin/t_vtty --no-usb-tools-path)" \
+        "usb-tools absent from PATH without bind (even if present in host PATH)"
+    assert_eq "VTTY_NO_USB_TOOLS_PATH_OK" \
+        "$("$JANUX_BIN" -b "$USB_TOOLS_DIR:/run/oronix/usb-tools-extra:ro" "$ROOT" /bin/t_vtty --no-usb-tools-path)" \
+        "usb-tools absent from PATH with non-exact /run/oronix/usb-tools-extra bind"
+    assert_eq "VTTY_NO_USB_TOOLS_PATH_OK" \
+        "$("$JANUX_BIN" -b "$USB_TOOLS_DIR:/run/oronix:ro" "$ROOT" /bin/t_vtty --no-usb-tools-path)" \
+        "usb-tools absent from PATH with parent /run/oronix bind"
 }
 
 find_host_bwrap() {

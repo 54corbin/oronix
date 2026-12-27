@@ -274,7 +274,17 @@ void c_main(unsigned long *init_sp) {
     if (env_map < 0 && env_map > -4096) die("mmap guest env failed", env_map);
     char **guest_env = (char **)env_map;
     int ge = 0;
-    char path_env[] = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+    char path_env[96];
+    int usb_tools_bi = find_bind_by_guest("/run/oronix/usb-tools");
+    if (usb_tools_bi >= 0 && c_strcmp(g_binds[usb_tools_bi].guest, "/run/oronix/usb-tools") == 0) {
+        static const char path_usb_tools[] =
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/oronix/usb-tools";
+        memcpy(path_env, path_usb_tools, sizeof(path_usb_tools));
+    } else {
+        static const char path_default[] =
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+        memcpy(path_env, path_default, sizeof(path_default));
+    }
     char home_env[64];
     char tmp_env[]  = "TMPDIR=/tmp";
     char term_env[] = "TERM=xterm-256color";
