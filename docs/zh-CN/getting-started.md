@@ -121,7 +121,7 @@ Oronix 使用统一、轻量且可读的便携 JSON 格式（`schemaVersion: 1`�
 
 打开 **设置 → 扩展与组件**（位于**组件、驱动与扩展**分组），可在一处统一管理可选官方扩展（**Oronix KeyBridge**、**Oronix UsbBridge**、**Aquicast Web 客户端**）以及核心组件（**GPU 驱动**、多实例**客体基础环境**、**应用兼容规则**与 **Oronix 主程序**自更新）：
 
-- **三级更新策略**（**设置 → 更新设置**）：轻量规则与目录表（`app-recipes.json`、`drivers.json`、`presets-index.json`）按 12 小时冷却（默认仅 Wi-Fi）经 HTTP `ETag` 后台静默刷新；二进制组件（主程序、伴生插件、Aquicast Web、GPU 驱动、托管底座）仅被动检查元数据、绝不自动下载，仅对**已安装**组件显示可关闭首页弱提醒（并支持按版本**跳过**）；Nix 软件包商店始终保持手动更新。
+- **三级更新策略**（**设置 → 更新设置**）：轻量规则与目录表（`app-recipes.json`、经签名的 `oronix-gpu` / `oronix-mirrors` 目录、`presets-index.json`）按 12 小时冷却（默认仅 Wi-Fi）经 HTTP `ETag` 后台静默刷新；二进制组件（主程序、伴生插件、Aquicast Web、GPU 驱动、托管底座）仅被动检查元数据、绝不自动下载，仅对**已安装**组件显示可关闭首页弱提醒（并支持按版本**跳过**）；Nix 软件包商店始终保持手动更新。
 - **应用内强校验 APK 安装器**：安装或升级官方伴生 APK 与 Oronix 主程序时，会强制校验官方 `Era-Nova`（及迁移期旧 `qrzbing`）HTTPS 地址、流式 SHA-256、精确包名、单调递增 `versionCode` 以及与当前运行 Oronix 主包完全一致的单一签名证书，全部通过后才交由 Android 系统安装器确认。
 
 ### 存储管理、SSH、终端与诊断报告
@@ -140,7 +140,7 @@ Oronix 使用统一、轻量且可读的便携 JSON 格式（`schemaVersion: 1`�
 | 仓库 | 用途 |
 | :--- | :--- |
 | [`Era-Nova/oronix-gpu`](https://github.com/Era-Nova/oronix-gpu) | 经 ECDSA P-256（`k1`/`k2`）签名的独立 GPU 驱动目录（`catalog/v2/index.json` + `.sig`、`rules-seed.json`）与 Oronix Driver Spec v1 驱动包（高通 Turnip、ARM Mali 通用 PanVK、华为麒麟 990 Mali-G76 `panvk/kirin990`），服务零 Nix `/run/oronix/gpu:ro` 客体包与 Android 宿主 ICD。 |
-| [`Era-Nova/oronix-packages`](https://github.com/Era-Nova/oronix-packages) | 托管式 `desktop`/`cli` 运行底座（`legacyPackages.<system>.bases.*`，在 `nix-ld/lib` 中提供 Option A WSI 共享库并预置 `patchelf`）、外置 `compat/app-recipes.json` 兼容配方、旧版统一更新清单 `catalog/updates-v1.json`（含 `base.rev`）、预编译 `wm-niri`（`oronix-wm-niri`）与 `usb-tools`（`oronix-usb` / `oronix-usb-serial` / `oronix-usb-flash`）、官方一键实例预设（含 `preset-niri` 与 `preset-cli`）、精选商店目录，以及零编译 Oronix 胶水包。 |
+| [`Era-Nova/oronix-packages`](https://github.com/Era-Nova/oronix-packages) | 托管式 `desktop`/`cli` 运行底座（`legacyPackages.<system>.bases.*`，在 `nix-ld/lib` 中提供 Option A WSI 共享库并预置 `patchelf`）、外置 `compat/app-recipes.json` 兼容配方、旧版统一更新清单 `catalog/updates-v1.json`（含 `base.rev`）、预编译 `wm-niri`（`oronix-wm-niri`）、官方一键实例预设（含 `preset-niri` 与 `preset-cli`）、精选商店目录，以及零编译 Oronix 胶水包。 |
 | [`Era-Nova/oronix-keyboard`](https://github.com/Era-Nova/oronix-keyboard) | 独立零网络、零权限 **Oronix KeyBridge** 伴生插件 APK（`today.honkai.oronix.keybridge`，Release 约 42 KB），经 Binder IPC v1 抢回被 OEM 拦截的实体键盘快捷键。 |
 | [`Era-Nova/oronix-usbbridge`](https://github.com/Era-Nova/oronix-usbbridge) | 独立零网络、零权限 **Oronix UsbBridge** 伴生插件 APK（`today.honkai.oronix.usbbridge`），内置静态 arm64 C11 Linux CLI 套件（`oronix-usb`、`oronix-usb-serial`、`oronix-usb-flash`，自动以只读方式挂载至 `/run/oronix/usb-tools:ro`），提供按实例隔离的 USB OTG 原生透传（`/dev/bus/usb` + 实时 `NETLINK_KOBJECT_UEVENT` 热插拔）与自动虚拟串口（`/dev/ttyACM*` / `/dev/ttyUSB*`，原生兼容 `pyserial`、`esptool`、`arduino-cli`、`minicom`），并配合主包 `/mnt/usb` 免重启可移动存储映射。 |
 | [`qrzbing/nur-packages`](https://github.com/qrzbing/nur-packages) | 内置 NUR Flake 软件源（含 WPS Office 365），附带预生成轻量索引与二进制缓存。 |
