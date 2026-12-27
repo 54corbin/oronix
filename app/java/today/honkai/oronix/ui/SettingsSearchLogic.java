@@ -297,7 +297,7 @@ public final class SettingsSearchLogic {
             "components extensions hub plugins companion oronix desktop keybridge usbbridge aquicast web client guest base runtime bases app compat rules recipes apk self update 组件 扩展 扩展插件 桌面扩展 伴侣 基础环境 底座 兼容规则 应用兼容 主程序 更新"));
         entries.add(new Entry(
             TARGET_USB, secComponents, I18n.t(S.main_set_usb),
-            "OTG · /dev/bus/usb · /mnt/usb",
+            "UsbBridge · OTG · /dev/bus/usb · /mnt/usb",
             "usb usbbridge libusb fastboot adb dfu dfu-util openocd stlink jtag esp32 esptool espflash arduino-cli avrdude minicom mpremote pyserial flasher serial vtty ttyacm ttyusb /dev/ttyacm0 /dev/ttyusb0 ch340 ch341 ch343 cp210x ftdi pl2303 cdc-acm otg termux-usb oronix-usb oronix-usb-serial oronix-usb-flash oronix-usb-tools /dev/bus/usb /mnt/usb flash drive external ssd dolphin dualsense switch pro sdl hid hidapi libusb hid 烧录 刷机 串口 虚拟串口 串口透传 嵌入式 单片机 外设 透传 调试器 u盘 移动硬盘 usb存储 可移动存储 文件管理器 体感 陀螺仪 实例usb"));
         entries.add(new Entry(
             TARGET_HUD, secComponents, I18n.t(S.main_set_hud),
