@@ -288,6 +288,7 @@ public final class DiagnosticsLogic {
         public final String usbBridgeSummary;
         public final boolean usbSdlHidLibusb;
         public final String usbStorageSummary;
+        public final String apiBridgeSummary;
         public final int activePortalCount;
         public final int runningInstanceCount;
         public final int openWindowCount;
@@ -375,6 +376,7 @@ public final class DiagnosticsLogic {
             this.usbBridgeSummary = nn(b.usbBridgeSummary, "");
             this.usbSdlHidLibusb = b.usbSdlHidLibusb;
             this.usbStorageSummary = nn(b.usbStorageSummary, "");
+            this.apiBridgeSummary = nn(b.apiBridgeSummary, "");
             this.activePortalCount = Math.max(0, b.activePortalCount);
             this.runningInstanceCount = Math.max(0, b.runningInstanceCount);
             this.openWindowCount = Math.max(0, b.openWindowCount);
@@ -466,6 +468,7 @@ public final class DiagnosticsLogic {
             private String usbBridgeSummary = "";
             private boolean usbSdlHidLibusb;
             private String usbStorageSummary = "";
+            private String apiBridgeSummary = "";
             private int activePortalCount;
             private int runningInstanceCount;
             private int openWindowCount;
@@ -551,6 +554,7 @@ public final class DiagnosticsLogic {
             public Builder usbBridgeSummary(String v) { this.usbBridgeSummary = v; return this; }
             public Builder usbSdlHidLibusb(boolean v) { this.usbSdlHidLibusb = v; return this; }
             public Builder usbStorageSummary(String v) { this.usbStorageSummary = v; return this; }
+            public Builder apiBridgeSummary(String v) { this.apiBridgeSummary = v; return this; }
             public Builder activePortalCount(int v) { this.activePortalCount = v; return this; }
             public Builder runningInstanceCount(int v) { this.runningInstanceCount = v; return this; }
             public Builder openWindowCount(int v) { this.openWindowCount = v; return this; }
@@ -1019,6 +1023,9 @@ public final class DiagnosticsLogic {
         }
         if (!snap.usbStorageSummary.isEmpty()) {
             sb.append("USB Storage (/mnt/usb): ").append(snap.usbStorageSummary).append('\n');
+        }
+        if (!snap.apiBridgeSummary.isEmpty()) {
+            sb.append("ApiBridge: ").append(snap.apiBridgeSummary).append('\n');
         }
         int totalTerms = snap.runningTerminalCount + snap.runningDedicatedTerminalCount;
         sb.append("Instances: ").append(snap.instances.size()).append(" total, ")

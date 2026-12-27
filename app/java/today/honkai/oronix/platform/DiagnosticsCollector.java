@@ -44,6 +44,8 @@ import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.PulseServer;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
+import today.honkai.oronix.api.ApiBridgeClient;
+import today.honkai.oronix.api.ApiServer;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.HttpClient;
@@ -565,6 +567,7 @@ public final class DiagnosticsCollector {
             .usbBridgeSummary(formatUsbBridgeSummary(app))
             .usbSdlHidLibusb(PrefsStore.isUsbSdlHidLibusbEnabled(app))
             .usbStorageSummary(formatUsbStorageSummary(app))
+            .apiBridgeSummary(formatApiBridgeSummary(app))
             .activePortalCount(PortalBridge.activeInstanceCount())
             .runningInstanceCount(LinuxService.runningCount())
             .openWindowCount(WaylandServer.windowCount())
@@ -619,6 +622,35 @@ public final class DiagnosticsCollector {
                 ? UsbStorageManager.queryMountedVolumes(app).size()
                 : 0;
             return UsbStorageLogic.formatDiagnosticsStatus(usbOn, storOn, hasPerm, count);
+        } catch (Throwable ignored) {
+            return "unknown";
+        }
+    }
+
+    private static String formatApiBridgeSummary(Context app) {
+        try {
+            ApiBridgeClient.StatusSnapshot snap = ApiBridgeClient.getInstance().getStatusSnapshot(app);
+            StringBuilder sb = new StringBuilder(128);
+            sb.append(snap.enabledInOronix ? "on" : "off");
+            sb.append(" · state=").append(snap.state.name().toLowerCase(Locale.ROOT));
+            if (snap.installed) {
+                sb.append(" · sig=").append(snap.signatureValid ? "ok" : "mismatch");
+                if (snap.packageDisabled) sb.append(" (disabled)");
+            }
+            sb.append(" · bound=").append(snap.bound ? "yes" : "no");
+            if (snap.bound && snap.protocolVersion > 0) {
+                sb.append(" · proto=v").append(snap.protocolVersion);
+            }
+            int activeInst = ApiServer.activeInstanceCount();
+            int activeCalls = ApiServer.activeCallCount();
+            if (activeInst > 0 || activeCalls > 0) {
+                sb.append(" · server=running");
+            }
+            sb.append(" · instances=").append(activeInst);
+            sb.append(" · calls=").append(activeCalls);
+            sb.append(" · termuxCompat=")
+                .append(PrefsStore.isApiTermuxCompatEnabled(app) ? "on" : "off");
+            return sb.toString();
         } catch (Throwable ignored) {
             return "unknown";
         }

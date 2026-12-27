@@ -208,6 +208,52 @@ public final class ComponentHubLogicTest {
         check(usbProtoMismatch.state == ComponentHubLogic.InstallState.INCOMPATIBLE_PROTOCOL
             && !usbProtoMismatch.actionableUpdate,
             "usbbridge local protocol mismatch -> INCOMPATIBLE_PROTOCOL");
+
+        /* ---------- API ---------- */
+        String apkApi = "https://github.com/Era-Nova/oronix-api/releases/download/v1.0.0/oronix-api-v1.0.0.apk";
+        String relApi = "https://github.com/Era-Nova/oronix-api/releases/tag/v1.0.0";
+        UpdateManifestLogic.PackageRelease apiNew = makePkg(
+            UpdateManifestLogic.ID_API, UpdateManifestLogic.API_PACKAGE, 2, "1.1.0",
+            SHA_1, 512_000L, apkApi, relApi, 30, 1);
+        UpdateManifestLogic.PackageRelease apiNeedHost = makePkg(
+            UpdateManifestLogic.ID_API, UpdateManifestLogic.API_PACKAGE, 3, "1.2.0",
+            SHA_1, 512_000L, apkApi, relApi, 99, 1);
+
+        ComponentHubLogic.ComponentStatus apiNotInst = ComponentHubLogic.evaluateCompanionApk(
+            UpdateManifestLogic.ID_API, ComponentHubLogic.LocalPackageStatus.NOT_INSTALLED,
+            0, "", 0, false, 30, UpdateManifestLogic.HOST_API_PROTOCOL_VERSION, apiNew, empty, false);
+        check(apiNotInst.state == ComponentHubLogic.InstallState.NOT_INSTALLED
+            && !apiNotInst.installed && !apiNotInst.actionableUpdate && apiNotInst.hasDirectDownload()
+            && apkApi.equals(apiNotInst.downloadUrl),
+            "api NOT_INSTALLED zero nag + 1-tap install preserved");
+
+        ComponentHubLogic.ComponentStatus apiUpd = ComponentHubLogic.evaluateCompanionApk(
+            UpdateManifestLogic.ID_API, ComponentHubLogic.LocalPackageStatus.OK,
+            1, "1.0.0", 1, false, 30, UpdateManifestLogic.HOST_API_PROTOCOL_VERSION, apiNew, empty, true);
+        check(apiUpd.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE
+            && apiUpd.actionableUpdate && "2".equals(apiUpd.skipVersionKey) && apiUpd.hasDirectDownload(),
+            "api installed OK + newer compatible -> UPDATE_AVAILABLE");
+
+        ComponentHubLogic.ComponentStatus apiReqHost = ComponentHubLogic.evaluateCompanionApk(
+            UpdateManifestLogic.ID_API, ComponentHubLogic.LocalPackageStatus.OK,
+            1, "1.0.0", 1, false, 30, UpdateManifestLogic.HOST_API_PROTOCOL_VERSION, apiNeedHost, empty, false);
+        check(apiReqHost.state == ComponentHubLogic.InstallState.REQUIRES_HOST_UPDATE
+            && !apiReqHost.actionableUpdate && apiReqHost.downloadUrl.isEmpty(),
+            "api remote minHostVersionCode > host -> REQUIRES_HOST_UPDATE");
+
+        ComponentHubLogic.ComponentStatus apiProtoMismatch = ComponentHubLogic.evaluateCompanionApk(
+            UpdateManifestLogic.ID_API, ComponentHubLogic.LocalPackageStatus.OK,
+            1, "1.0.0", 2, false, 30, UpdateManifestLogic.HOST_API_PROTOCOL_VERSION, apiNew, empty, false);
+        check(apiProtoMismatch.state == ComponentHubLogic.InstallState.INCOMPATIBLE_PROTOCOL
+            && !apiProtoMismatch.actionableUpdate,
+            "api local protocol mismatch -> INCOMPATIBLE_PROTOCOL");
+
+        ComponentHubLogic.ComponentStatus apiSigMismatch = ComponentHubLogic.evaluateCompanionApk(
+            UpdateManifestLogic.ID_API, ComponentHubLogic.LocalPackageStatus.SIGNATURE_MISMATCH,
+            1, "1.0.0", 1, false, 30, UpdateManifestLogic.HOST_API_PROTOCOL_VERSION, apiNew, empty, false);
+        check(apiSigMismatch.state == ComponentHubLogic.InstallState.SIGNATURE_MISMATCH
+            && !apiSigMismatch.actionableUpdate && apiSigMismatch.installed,
+            "api local signature mismatch -> SIGNATURE_MISMATCH");
     }
 
     private static void testEvaluateManagedBase() {

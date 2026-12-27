@@ -240,6 +240,7 @@ public final class DiagnosticsLogicTest {
             .connectedGamepadCount(2)
             .usbBridgeSummary("on · state=connected · sig=ok · proto=v1 · policy=ask · devices=1 · server=running")
             .usbStorageSummary("enabled, 2 volume(s)")
+            .apiBridgeSummary("on · state=connected · sig=ok · bound=yes · proto=v1 · server=running · instances=1 · calls=2 · termuxCompat=on")
             .activePortalCount(1)
             .runningInstanceCount(1)
             .openWindowCount(2)
@@ -284,6 +285,8 @@ public final class DiagnosticsLogicTest {
             "UsbBridge summary line present in report");
         check(report.contains("USB Storage (/mnt/usb): enabled, 2 volume(s)\n"),
             "USB Storage summary line present in report");
+        check(report.contains("ApiBridge: on · state=connected · sig=ok · bound=yes · proto=v1 · server=running · instances=1 · calls=2 · termuxCompat=on\n"),
+            "ApiBridge summary line present in report");
         String sdlHidReport = DiagnosticsLogic.buildReport(DiagnosticsLogic.Snapshot.builder()
             .usbBridgeSummary("on · state=connected · server=running")
             .usbSdlHidLibusb(true)
@@ -319,6 +322,8 @@ public final class DiagnosticsLogicTest {
             "default GitHub token reported as none");
         check(idleReport.contains("Services: Wayland=stopped · PulseAudio=stopped · Gamepad=stopped (0 connected) · Portal=0 active"),
             "stopped services report formats Gamepad & Portal cleanly");
+        check(!idleReport.contains("ApiBridge:"),
+            "empty apiBridgeSummary omits ApiBridge line cleanly");
 
         /* Active phantom cap includes (Android cap: 32); API 30 omits it */
         String activeCapReport = DiagnosticsLogic.buildReport(DiagnosticsLogic.Snapshot.builder()

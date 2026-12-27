@@ -62,7 +62,8 @@ public final class UpdateHubStore {
     private static final String[] DIRECT_PACKAGE_IDS = {
         UpdateManifestLogic.ID_ORONIX,
         UpdateManifestLogic.ID_KEYBRIDGE,
-        UpdateManifestLogic.ID_USBBRIDGE
+        UpdateManifestLogic.ID_USBBRIDGE,
+        UpdateManifestLogic.ID_API
     };
 
     public static final String STAGE_MANIFEST = "manifest";
@@ -588,14 +589,17 @@ public final class UpdateHubStore {
         UpdateManifestLogic.PackageRelease directOronix = readCachedDirectPackage(app, UpdateManifestLogic.ID_ORONIX);
         UpdateManifestLogic.PackageRelease directKb = readCachedDirectPackage(app, UpdateManifestLogic.ID_KEYBRIDGE);
         UpdateManifestLogic.PackageRelease directUsb = readCachedDirectPackage(app, UpdateManifestLogic.ID_USBBRIDGE);
+        UpdateManifestLogic.PackageRelease directApi = readCachedDirectPackage(app, UpdateManifestLogic.ID_API);
         UpdateManifestLogic.PackageRelease effOronix = UpdateManifestLogic.selectPreferredPackageRelease(
             directOronix, manifest != null ? manifest.packageRelease(UpdateManifestLogic.ID_ORONIX) : null);
         UpdateManifestLogic.PackageRelease effKb = UpdateManifestLogic.selectPreferredPackageRelease(
             directKb, manifest != null ? manifest.packageRelease(UpdateManifestLogic.ID_KEYBRIDGE) : null);
         UpdateManifestLogic.PackageRelease effUsb = UpdateManifestLogic.selectPreferredPackageRelease(
             directUsb, manifest != null ? manifest.packageRelease(UpdateManifestLogic.ID_USBBRIDGE) : null);
+        UpdateManifestLogic.PackageRelease effApi = UpdateManifestLogic.selectPreferredPackageRelease(
+            directApi, manifest != null ? manifest.packageRelease(UpdateManifestLogic.ID_API) : null);
         boolean manifestPublished = manifest != null
-            || directOronix != null || directKb != null || directUsb != null;
+            || directOronix != null || directKb != null || directUsb != null || directApi != null;
         long lastCheckMs = PrefsStore.getLastUpdateCheckMs(app);
 
         /* 1. Oronix Host App */
@@ -645,6 +649,26 @@ public final class UpdateHubStore {
             hostVersionCode,
             UpdateManifestLogic.HOST_USBBRIDGE_PROTOCOL_VERSION,
             effUsb,
+            skipped, zh);
+
+        /* 2c. Oronix API Companion */
+        CompanionPackageVerifier.VerifiedPackage apiVp =
+            CompanionPackageVerifier.verifySameSignaturePackage(
+                app, UpdateManifestLogic.API_PACKAGE, PackageManager.GET_META_DATA, false);
+        ComponentHubLogic.LocalPackageStatus apiLoc = mapCompanionStatus(pm, apiVp);
+        int apiCode = safeVersionCode(apiVp.packageInfo);
+        String apiName = (apiVp.packageInfo != null && apiVp.packageInfo.versionName != null)
+            ? apiVp.packageInfo.versionName : "";
+        int apiProtoVer = readMetaPositiveInt(
+            apiVp.packageInfo, "today.honkai.oronix.api.PROTOCOL_VERSION");
+        ComponentHubLogic.ComponentStatus apiStatus = ComponentHubLogic.evaluateCompanionApk(
+            UpdateManifestLogic.ID_API, apiLoc,
+            apiCode, apiName,
+            apiProtoVer,
+            false,
+            hostVersionCode,
+            UpdateManifestLogic.HOST_API_PROTOCOL_VERSION,
+            effApi,
             skipped, zh);
 
         /* Collect Nix instances once for GPU drivers + Managed Base evaluations. */
@@ -845,7 +869,7 @@ public final class UpdateHubStore {
             MirrorCatalogStore.isUsingVerifiedOnline(app));
 
         List<ComponentHubLogic.ComponentStatus> components = Arrays.asList(
-            selfStatus, kbStatus, usbStatus, gpuStatus, baseStatus, compatStatus, mirrorsStatus);
+            selfStatus, kbStatus, usbStatus, apiStatus, gpuStatus, baseStatus, compatStatus, mirrorsStatus);
         ComponentHubLogic.HubSummary summary = ComponentHubLogic.summarize(components, dismissedFp);
 
         HubSnapshot snap = new HubSnapshot(
@@ -969,6 +993,17 @@ public final class UpdateHubStore {
                         PackageFetchResult usbRes = fetchDirectPackageOnline(app, UpdateManifestLogic.ID_USBBRIDGE, null);
                         if (usbRes.status == ManifestFetchStatus.NOT_PUBLISHED_404
                                 || usbRes.status == ManifestFetchStatus.FAILED) {
+                            needLegacyManifest = true;
+                        }
+                    } catch (Throwable ignored) {
+                        needLegacyManifest = true;
+                    }
+                }
+                if (CompanionPackageVerifier.getPackageInfoCompat(pm, UpdateManifestLogic.API_PACKAGE, 0) != null) {
+                    try {
+                        PackageFetchResult apiRes = fetchDirectPackageOnline(app, UpdateManifestLogic.ID_API, null);
+                        if (apiRes.status == ManifestFetchStatus.NOT_PUBLISHED_404
+                                || apiRes.status == ManifestFetchStatus.FAILED) {
                             needLegacyManifest = true;
                         }
                     } catch (Throwable ignored) {
