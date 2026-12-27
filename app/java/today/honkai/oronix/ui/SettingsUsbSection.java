@@ -27,9 +27,9 @@ import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.UpdateHubStore;
 import today.honkai.oronix.usb.UsbBridgeClient;
 import today.honkai.oronix.usb.UsbBridgeLogic;
-import today.honkai.oronix.usb.UsbServer;
 import today.honkai.oronix.usb.UsbStorageLogic;
 import today.honkai.oronix.usb.UsbStorageManager;
+import today.honkai.oronix.usb.UsbToolsLogic;
 
 /**
  * Controller for {@link SettingsSectionActivity#SECTION_USB}:
@@ -117,7 +117,7 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
         boolean enabled = PrefsStore.isUsbBridgeEnabled(act);
         boolean storageMountEnabled = PrefsStore.isUsbStorageMountEnabled(act);
         boolean sdlHidEnabled = PrefsStore.isUsbSdlHidLibusbEnabled(act);
-        boolean companionVerified = snap.installed && snap.signatureValid && !snap.packageDisabled;
+        boolean companionVerified = isCompanionVerified(snap);
 
         int amberBg = p.dark ? 0xFF3B2A12 : 0xFFFEF3C7;
         int amberFg = p.dark ? 0xFFFBBF24 : 0xFFB45309;
@@ -294,7 +294,7 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
                     }
                     String targetId = inst.id;
                     card.toggle(inst.name, rowSub, inst.usbBridgeEnabled,
-                        on -> onToggleInstanceUsb(act, targetId, companionVerified, on));
+                        on -> onToggleInstanceUsb(act, targetId, on));
                 }
             });
         }
@@ -396,62 +396,57 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
         form.footer(I18n.t(S.setsec_usb_footer));
     }
 
-    static void applyGlobalUsbBridgeEnabled(Context ctx, boolean on) {
-        if (ctx == null) return;
-        Context app = ctx.getApplicationContext();
-        PrefsStore.setUsbBridgeEnabled(app, on);
-        UsbBridgeClient.getInstance().onConfigChanged(app);
-        if (on) {
-            UsbServer.onUsbBridgeEnabledChanged(app, true);
-            SessionManager.onUsbBridgeReenabled(app);
-            if (PrefsStore.isUsbStorageMountEnabled(app) && UsbStorageManager.hasStoragePermission(app)) {
-                UsbStorageManager.reconnectAllSessions(app);
-                UsbStorageManager.refreshAsync(app);
+    enum InstanceUsbToggleResult {
+        INSTANCE_NOT_FOUND,
+        COMPANION_REQUIRED,
+        APPLIED_NO_RESTART,
+        APPLIED_RESTART_NEEDED
+    }
+
+    static boolean isCompanionVerified(UsbBridgeClient.StatusSnapshot snap) {
+        return snap != null && snap.installed && snap.signatureValid && !snap.packageDisabled;
+    }
+
+    /**
+     * Unified per-instance USB passthrough toggle shared by {@link SettingsUsbSection} and
+     * {@link InstanceSettingsActivity}: validates companion readiness, saves the instance flag,
+     * auto-enables the global USB Bridge switch when needed via {@link LinuxService#setUsbBridgeEnabled},
+     * and computes restart-needed state via {@link UsbToolsLogic#needsRestartAfterToggle}.
+     */
+    static InstanceUsbToggleResult toggleInstanceUsb(Context ctx, String instId, boolean wantEnabled) {
+        Instance cur = InstanceStore.find(ctx, instId);
+        if (cur == null) return InstanceUsbToggleResult.INSTANCE_NOT_FOUND;
+        if (wantEnabled) {
+            UsbBridgeClient.StatusSnapshot snap = UsbBridgeClient.getInstance().getStatusSnapshot(ctx);
+            if (!isCompanionVerified(snap)) {
+                return InstanceUsbToggleResult.COMPANION_REQUIRED;
             }
-            UsbBridgeClient.getInstance().refreshDevices(app);
-        } else {
-            SessionManager.onUsbBridgeDisabled();
-            UsbServer.disconnectAllSessions();
-            UsbStorageManager.disconnectAllSessions();
         }
-        SessionManager.syncUsbSdlHidMarkerAll(app);
-        LinuxService.syncUsbNotifState();
+        cur.usbBridgeEnabled = wantEnabled;
+        InstanceStore.save(ctx, cur);
+        if (wantEnabled && !PrefsStore.isUsbBridgeEnabled(ctx)) {
+            LinuxService.setUsbBridgeEnabled(ctx, true);
+        }
+        boolean running = LinuxService.isRunning(cur.id);
+        boolean usbActive = running && SessionManager.isInstanceUsbActive(cur.id);
+        return UsbToolsLogic.needsRestartAfterToggle(running, usbActive, wantEnabled)
+            ? InstanceUsbToggleResult.APPLIED_RESTART_NEEDED
+            : InstanceUsbToggleResult.APPLIED_NO_RESTART;
     }
 
     private void applyUsbBridgeEnabled(Activity act, boolean on) {
-        applyGlobalUsbBridgeEnabled(act, on);
+        LinuxService.setUsbBridgeEnabled(act, on);
         if (on && hasRunningUsbInstanceNeedingUsbRestart(act)) {
             Toast.makeText(act, I18n.t(S.setsec_usb_restart_hint_toast), Toast.LENGTH_LONG).show();
         }
         host.render();
     }
 
-    private void onToggleInstanceUsb(Activity act, String instId, boolean companionVerified, boolean on) {
-        Instance cur = InstanceStore.find(act, instId);
-        if (cur == null) {
-            host.render();
-            return;
-        }
-        if (on) {
-            if (!companionVerified) {
-                Toast.makeText(act, I18n.t(S.setsec_usb_inst_need_companion_toast), Toast.LENGTH_SHORT).show();
-                host.render();
-                return;
-            }
-            cur.usbBridgeEnabled = true;
-            InstanceStore.save(act, cur);
-            if (!PrefsStore.isUsbBridgeEnabled(act)) {
-                applyGlobalUsbBridgeEnabled(act, true);
-            }
-            if (LinuxService.isRunning(cur.id) && !SessionManager.isInstanceUsbActive(cur.id)) {
-                Toast.makeText(act, I18n.t(S.inst_set_usb_restart_toast), Toast.LENGTH_LONG).show();
-            }
-            host.render();
-            return;
-        }
-        cur.usbBridgeEnabled = false;
-        InstanceStore.save(act, cur);
-        if (LinuxService.isRunning(cur.id) && SessionManager.isInstanceUsbActive(cur.id)) {
+    private void onToggleInstanceUsb(Activity act, String instId, boolean on) {
+        InstanceUsbToggleResult res = toggleInstanceUsb(act, instId, on);
+        if (res == InstanceUsbToggleResult.COMPANION_REQUIRED) {
+            Toast.makeText(act, I18n.t(S.setsec_usb_inst_need_companion_toast), Toast.LENGTH_SHORT).show();
+        } else if (res == InstanceUsbToggleResult.APPLIED_RESTART_NEEDED) {
             Toast.makeText(act, I18n.t(S.inst_set_usb_restart_toast), Toast.LENGTH_LONG).show();
         }
         host.render();

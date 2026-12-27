@@ -252,18 +252,39 @@ public final class LinuxService extends Service {
         }
     }
 
+    /**
+     * Canonical global USB Bridge ON/OFF transition used by both Global/Instance Settings and the
+     * foreground notification kill-switch, invoking {@link SessionManager#onUsbBridgeDisabled()} or
+     * {@link SessionManager#onUsbBridgeReenabled(Context)} exactly once per transition.
+     */
+    public static void setUsbBridgeEnabled(Context ctx, boolean enabled) {
+        Context app = ctx != null ? ctx.getApplicationContext() : instance;
+        if (app == null) return;
+        PrefsStore.setUsbBridgeEnabled(app, enabled);
+        UsbBridgeClient.getInstance().onConfigChanged(app);
+        if (enabled) {
+            UsbServer.onUsbBridgeEnabledChanged(app, true);
+            SessionManager.onUsbBridgeReenabled(app);
+            if (PrefsStore.isUsbStorageMountEnabled(app) && UsbStorageManager.hasStoragePermission(app)) {
+                UsbStorageManager.reconnectAllSessions(app);
+                UsbStorageManager.refreshAsync(app);
+            }
+            UsbBridgeClient.getInstance().refreshDevices(app);
+        } else {
+            SessionManager.onUsbBridgeDisabled();
+            UsbServer.disconnectAllSessions();
+            UsbStorageManager.disconnectAllSessions();
+        }
+        SessionManager.syncUsbSdlHidMarkerAll(app);
+        syncUsbNotifState();
+    }
+
     public static void disableUsbNow(Context ctx) {
         Context app = ctx != null ? ctx.getApplicationContext() : instance;
         if (app == null) return;
-        PrefsStore.setUsbBridgeEnabled(app, false);
-        UsbBridgeClient.getInstance().onConfigChanged(app);
-        SessionManager.onUsbBridgeDisabled();
-        UsbServer.disconnectAllSessions();
-        UsbStorageManager.disconnectAllSessions();
-        SessionManager.syncUsbSdlHidMarkerAll(app);
+        setUsbBridgeEnabled(app, false);
         AppLogStore.append("", AppLogStore.CAT_EVENT, "UsbServer",
             "USB Bridge disconnected via notification kill-switch");
-        syncUsbNotifState();
     }
 
     private static void dispatchAction(Context ctx, String action, String instanceId, boolean foreground) {

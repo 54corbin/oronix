@@ -16,7 +16,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import today.honkai.oronix.GamepadServer;
@@ -107,7 +108,7 @@ public final class SessionManager {
         final boolean usbStorageRegistered;
         final PortalBridge.Session portal;
         final XwaylandSupervisor xwayland;
-        volatile VttySupervisor vtty;
+        final VttySupervisor vtty;
         volatile boolean closed;
 
         InstanceSession(Instance inst, String[] binds, String runtimeId, File rtDir,
@@ -212,7 +213,8 @@ public final class SessionManager {
     private static final CopyOnWriteArrayList<Runnable> STATE_LISTENERS = new CopyOnWriteArrayList<>();
     private static final Map<String, List<Consumer<String>>> PENDING_TERMS = new LinkedHashMap<>();
     private static final Map<String, List<Consumer<Boolean>>> PENDING_STARTS = new LinkedHashMap<>();
-    private static final AtomicBoolean USB_DISCONNECT_HOOK_REGISTERED = new AtomicBoolean(false);
+    private static final Object VTTY_EXEC_LOCK = new Object();
+    private static ExecutorService vttyExec;
 
     private SessionManager() {}
 
@@ -337,49 +339,57 @@ public final class SessionManager {
         return names;
     }
 
-    private static void ensureUsbDisconnectHookRegistered() {
-        if (USB_DISCONNECT_HOOK_REGISTERED.compareAndSet(false, true)) {
-            UsbServer.addDisconnectListener(SessionManager::onUsbBridgeDisabled);
+    private static ExecutorService getVttyExec() {
+        synchronized (VTTY_EXEC_LOCK) {
+            if (vttyExec == null || vttyExec.isShutdown()) {
+                vttyExec = Executors.newSingleThreadExecutor(r -> {
+                    Thread t = new Thread(r, "Oronix-VttyLifecycle");
+                    t.setDaemon(true);
+                    return t;
+                });
+            }
+            return vttyExec;
         }
     }
 
     /**
-     * Immediately stops all active {@link VttySupervisor} daemons when USB Bridge is disabled
-     * (via notification kill-switch, Global Settings toggle, or {@link UsbServer#disconnectAllSessions()}).
+     * Pauses all active {@link VttySupervisor} daemons serially when global USB Bridge is disabled
+     * (via notification kill-switch or Global Settings toggle), keeping each session's single
+     * {@link VttySupervisor} reusable if USB Bridge is toggled back ON while the instance runs.
      */
     public static void onUsbBridgeDisabled() {
-        List<VttySupervisor> toClose = new ArrayList<>();
+        List<VttySupervisor> toStop = new ArrayList<>();
         synchronized (SESSIONS) {
             for (InstanceSession s : SESSIONS.values()) {
-                if (s == null) continue;
-                VttySupervisor v = s.vtty;
-                if (v != null) {
-                    s.vtty = null;
-                    v.markClosing();
-                    toClose.add(v);
+                if (s != null && !s.closed && s.vtty != null) {
+                    s.vtty.markStopping();
+                    toStop.add(s.vtty);
                 }
             }
         }
-        if (toClose.isEmpty()) return;
-        Runnable closeTask = () -> {
-            for (VttySupervisor v : toClose) {
+        if (toStop.isEmpty()) return;
+        Runnable stopTask = () -> {
+            for (VttySupervisor v : toStop) {
                 try {
-                    v.close();
+                    v.stop();
                 } catch (Throwable ignored) {}
             }
         };
+        ExecutorService exec = getVttyExec();
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            Thread t = new Thread(closeTask, "Oronix-VttyDisable");
-            t.setDaemon(true);
-            t.start();
+            exec.execute(stopTask);
         } else {
-            closeTask.run();
+            try {
+                exec.submit(stopTask).get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Throwable ignored) {}
         }
     }
 
     /**
-     * Re-spawns {@link VttySupervisor} for running instances that already hold a {@code /run/oronix/vtty}
-     * bind mount and still have per-instance USB enabled when the global master switch is turned back ON.
+     * Serially restarts each running session's persistent {@link VttySupervisor} when the global
+     * USB Bridge switch is turned back ON and per-instance USB remains enabled.
      */
     public static void onUsbBridgeReenabled(Context ctx) {
         if (ctx == null) return;
@@ -388,42 +398,24 @@ public final class SessionManager {
         List<InstanceSession> candidates = new ArrayList<>();
         synchronized (SESSIONS) {
             for (InstanceSession s : SESSIONS.values()) {
-                if (s != null && !s.closed && s.usbRegistered
-                        && s.vtty == null && s.vttyDir != null && s.usbToolsDir != null
-                        && hasBindGuest(s.binds, UsbToolsLogic.GUEST_TOOLS_DIR)
-                        && hasBindGuest(s.binds, UsbToolsLogic.GUEST_VTTY_DIR)) {
+                if (s != null && !s.closed && s.usbRegistered && s.vtty != null) {
                     candidates.add(s);
                 }
             }
         }
         if (candidates.isEmpty()) return;
-        String janux = app.getApplicationInfo().nativeLibraryDir + "/libjanux.so";
-        Thread t = new Thread(() -> {
+        getVttyExec().execute(() -> {
             for (InstanceSession s : candidates) {
                 if (s.closed || !PrefsStore.isUsbBridgeEnabled(app)) break;
                 Instance inst = InstanceStore.find(app, s.id);
                 if (inst == null || !UsbToolsLogic.isUsbEffectivelyEnabled(true, inst.usbBridgeEnabled)) {
                     continue;
                 }
-                VttySupervisor fresh = new VttySupervisor(
-                    app, s.id, new File(s.rootfs), s.shell, janux, s.vttyDir, s.binds);
-                boolean attach = false;
-                synchronized (SESSIONS) {
-                    if (SESSIONS.get(s.id) == s && !s.closed && s.vtty == null
-                            && PrefsStore.isUsbBridgeEnabled(app)) {
-                        s.vtty = fresh;
-                        attach = true;
-                    }
-                }
-                if (attach) {
-                    fresh.startAndAwait(1000L);
-                } else {
-                    fresh.close();
-                }
+                try {
+                    s.vtty.restartIfAllowed(1000L);
+                } catch (Throwable ignored) {}
             }
-        }, "Oronix-VttyReenable");
-        t.setDaemon(true);
-        t.start();
+        });
     }
 
     static String xwaylandInstanceForPid(int pid) {
@@ -952,7 +944,6 @@ public final class SessionManager {
                     PosixFs.deleteRecursive(vusbDir);
                     vusbDir = null;
                 } else {
-                    ensureUsbDisconnectHookRegistered();
                     usbToolsDir = UsbToolsExtractor.extractOrReuse(ctx, activeUsbToolsDirNames());
                 }
             }
@@ -1028,11 +1019,28 @@ public final class SessionManager {
                 vinputDir, vusbDir, usbToolsDir, vttyDir, usbStorageDir,
                 wlOk, paOk, gpAcquired, gpRegistered,
                 usbAcquired, usbRegistered, usbStorageRegistered, portal, xwl, vtty);
+            long vttyStopGen = 0L;
+            boolean usbDisabledDuringStart = false;
             synchronized (SESSIONS) {
                 if (!canCommit.getAsBoolean()) {
                     throw new InterruptedException("Service destroyed during instance start");
                 }
                 SESSIONS.put(inst.id, sess);
+                if (usbRegistered && !PrefsStore.isUsbBridgeEnabled(ctx)) {
+                    usbDisabledDuringStart = true;
+                    if (vtty != null) {
+                        vttyStopGen = vtty.markStopping();
+                    }
+                }
+            }
+            if (usbDisabledDuringStart) {
+                if (vtty != null) {
+                    vtty.stopIfGeneration(vttyStopGen);
+                    vttyOk = false;
+                }
+                if (rtDir != null) {
+                    syncUsbSdlHidMarker(rtDir, false);
+                }
             }
             String xwlDisp = xwl != null ? xwl.display() : null;
             Log.i(TAG, "Started instance " + inst.id + " wl=" + wlOk + " pa=" + paOk
@@ -1165,9 +1173,7 @@ public final class SessionManager {
         sess.closed = true;
         TerminalSessionManager.closeInstanceTerminals(sess.id);
         AppProcessRunner.stopAllForInstance(sess.id);
-        VttySupervisor vtty = sess.vtty;
-        sess.vtty = null;
-        if (vtty != null) vtty.close();
+        if (sess.vtty != null) sess.vtty.close();
         if (sess.xwayland != null) sess.xwayland.close();
         if (sess.portal != null) sess.portal.close();
         int orphans = PtyBridge.killInstanceProcesses(

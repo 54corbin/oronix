@@ -48,7 +48,6 @@ import today.honkai.oronix.template.TemplateApplyHelper;
 import today.honkai.oronix.template.TemplateLogic;
 import today.honkai.oronix.template.TemplateStore;
 import today.honkai.oronix.template.TemplatesActivity;
-import today.honkai.oronix.usb.UsbBridgeClient;
 
 /**
  * Full-screen instance management and instant-save settings page consolidating
@@ -445,37 +444,22 @@ public final class InstanceSettingsActivity extends OronixActivity {
     }
 
     private void onToggleInstanceUsb(boolean on) {
-        Instance cur = InstanceStore.find(this, instanceId);
-        if (cur == null) {
+        SettingsUsbSection.InstanceUsbToggleResult res =
+            SettingsUsbSection.toggleInstanceUsb(this, instanceId, on);
+        if (res == SettingsUsbSection.InstanceUsbToggleResult.INSTANCE_NOT_FOUND) {
             finish();
             return;
         }
-        if (on) {
-            UsbBridgeClient.StatusSnapshot snap = UsbBridgeClient.getInstance().getStatusSnapshot(this);
-            boolean companionVerified = snap.installed && snap.signatureValid && !snap.packageDisabled;
-            if (!companionVerified) {
-                renderPage();
-                UiKit.styledConfirmDialog(this, p,
-                    I18n.t(S.inst_set_usb_need_companion_title),
-                    I18n.t(S.inst_set_usb_need_companion_msg),
-                    I18n.t(S.inst_set_usb_open_settings), false,
-                    () -> startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_USB)));
-                return;
-            }
-            cur.usbBridgeEnabled = true;
-            InstanceStore.save(this, cur);
-            if (!PrefsStore.isUsbBridgeEnabled(this)) {
-                SettingsUsbSection.applyGlobalUsbBridgeEnabled(this, true);
-            }
-            if (LinuxService.isRunning(cur.id)) {
-                Toast.makeText(this, I18n.t(S.inst_set_usb_restart_toast), Toast.LENGTH_LONG).show();
-            }
+        if (res == SettingsUsbSection.InstanceUsbToggleResult.COMPANION_REQUIRED) {
             renderPage();
+            UiKit.styledConfirmDialog(this, p,
+                I18n.t(S.inst_set_usb_need_companion_title),
+                I18n.t(S.inst_set_usb_need_companion_msg),
+                I18n.t(S.inst_set_usb_open_settings), false,
+                () -> startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_USB)));
             return;
         }
-        cur.usbBridgeEnabled = false;
-        InstanceStore.save(this, cur);
-        if (LinuxService.isRunning(cur.id)) {
+        if (res == SettingsUsbSection.InstanceUsbToggleResult.APPLIED_RESTART_NEEDED) {
             Toast.makeText(this, I18n.t(S.inst_set_usb_restart_toast), Toast.LENGTH_LONG).show();
         }
         renderPage();

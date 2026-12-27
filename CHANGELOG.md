@@ -9,6 +9,10 @@ Starting from `v0.3.1`, entries are grouped under both Chinese and English into 
 ### 中文
 
 #### 新增功能
+- 支持 USB 虚拟串口（`/dev/ttyACM*` / `/dev/ttyUSB*`）、伴侣内置 USB 工具免安装直用及按实例 USB 透传隔离
+  - 在 `janux` 新增按需激活的 `vtty` 虚拟串口层（`jx_vtty_proto.h` / `jx_vtty.c`），将授权的 USB 转串口设备暴露为标准 `/dev/ttyACM<0..15>`（166:*）与 `/dev/ttyUSB<0..15>`（188:*）字符设备，支持 `termios`/`termios2`、DTR/RTS/CTS/DSR 调制解调线、`TIOCEXCL`/`flock` 与 sysfs/udev 枚举，兼容未修改的 `pyserial`、`esptool`、`arduino-cli`、`minicom` 与 `mpremote`
+  - 新增 `UsbToolsExtractor` 与 `UsbToolsLogic`，从已验证同签名的 `Oronix UsbBridge` 伴侣 APK 离线提取并校验静态 arm64 ELF64 多合一工具（0 `PT_INTERP` / 0 `DT_NEEDED`），以只读方式挂载至 `/run/oronix/usb-tools:ro` 并自动加入 `PATH`（开箱提供 `oronix-usb`、`oronix-usb-serial`、`oronix-usb-flash`），配套按实例串行化生命周期的 `VttySupervisor` 管理 `vtty-daemon` 启停、全局暂停/恢复、崩溃退避重拉与一键断开熔断清理
+  - 将 USB 透传升级为「全局总开关 + 按实例独立开启」双层隔离模型（新实例默认关闭，旧版已开启全局 USB 的存量实例自动迁移），在 **实例设置** 与 **设置 → USB 设备（UsbBridge）** 统一快捷开关与按需重启提示
 - 新增零 AndroidX 原生生物识别隐私模式与应用锁（默认关闭）
   - 基于平台原生 `BiometricPrompt`（API 29–35，含 API 29 凭据回退与无系统锁屏防死锁降级）实现 `PrivacyModeLogic`、`PrivacyController`、`PrivacyLockActivity` 与 **设置 → 隐私与应用锁**（`SECTION_PRIVACY`，2 张即时保存卡片、全局搜索索引与双语文档）
   - 通过全局 `ActivityLifecycleCallbacks` 与 `UiKit.StyledDialog` 覆盖全站 19 个 Activity 与弹窗，支持多窗口零打扰切换、Portal/SAF 选文件宽限窗、桌面快捷方式解锁后重放、熄屏即锁、`FLAG_SECURE` + `SurfaceView.setSecure`（不中断外部桌面 WM、非 HDCP 无线屏提示）、锁定态 `OronixDocumentsProvider` 拒绝访问、通知敏感详情脱敏、Aquicast Fail-Closed 锁屏自动停流及备份/诊断导出一次性鉴权（且配置导入导出严格排除 `privacy_*` 偏好）
@@ -46,6 +50,10 @@ Starting from `v0.3.1`, entries are grouped under both Chinese and English into 
 ### English
 
 #### Added
+- Add automatic virtual USB serial (`/dev/ttyACM*` / `/dev/ttyUSB*`), zero-install companion USB tools, and per-instance USB isolation
+  - Adds an on-demand `vtty` subsystem to `janux` (`jx_vtty_proto.h` / `jx_vtty.c`) exposing authorized USB serial adapters as standard `/dev/ttyACM<0..15>` (major 166) and `/dev/ttyUSB<0..15>` (major 188) devices with `termios`/`termios2`, DTR/RTS/CTS/DSR modem lines, `TIOCEXCL`/`flock`, and sysfs/udev metadata for unmodified `pyserial`, `esptool`, `arduino-cli`, `minicom`, and `mpremote`
+  - Adds `UsbToolsExtractor` and `UsbToolsLogic` to extract and validate the companion-embedded static arm64 ELF64 `oronix-usb-tools` binary (0 `PT_INTERP`, 0 `DT_NEEDED`, single-signer SHA-256 verified) into read-only `/run/oronix/usb-tools:ro` on `PATH` (`oronix-usb`, `oronix-usb-serial`, `oronix-usb-flash`), paired with a serialized per-instance `VttySupervisor` managing `vtty-daemon` startup, global pause/resume, crash backoff, and kill-switch cleanup
+  - Splits USB passthrough into a global master switch plus per-instance opt-in (off by default for new instances with automatic one-time migration for existing USB-enabled installs), unified across **Instance Settings** and **Settings → USB Devices (UsbBridge)** with consistent restart prompts
 - Add zero-AndroidX native `BiometricPrompt` Privacy Mode and App Lock (off by default)
   - Implements platform-native `BiometricPrompt` (API 29–35 with API 29 device-credential fallback and anti-lockout degradation when no screen lock is set) across `PrivacyModeLogic`, `PrivacyController`, `PrivacyLockActivity`, and **Settings → Privacy & App Lock** (`SECTION_PRIVACY`, with live search indexing and bilingual docs)
   - Covers all 19 activities and `UiKit.StyledDialog`s via `ActivityLifecycleCallbacks` with seamless intra-app window switching, Portal/SAF grace windows, deferred shortcut replay, lock-on-screen-off, `FLAG_SECURE` + `SurfaceView.setSecure` (without recreating `DesktopHostActivity` or killing external WMs, plus non-HDCP display notice), locked `OronixDocumentsProvider` blocking, redacted `VISIBILITY_SECRET` notifications, fail-closed Aquicast lock teardown, and one-time auth on backup/diagnostic exports (`privacy_*` prefs strictly excluded from config bundles)
