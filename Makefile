@@ -128,7 +128,7 @@ HOST_MOCK_DTNEEDED_SO := build/host/libmock_dtneeded_ctor.so
 HOST_DEPS := $(WL_CORE_OBJS:.o=.d) $(WL_HARNESS_OBJ:.o=.d) $(WL_TEST_OBJS:.o=.d) $(WLGPU_SC_HOST_OBJS:.o=.d) $(WLGPU_VK_HOST_OBJS:.o=.d) $(ZINK_TEST_OBJ:.o=.d) $(VGBM_TEST_OBJ:.o=.d) $(PA_HOST_OBJS:.o=.d) $(PTY_HOST_OBJS:.o=.d) $(GP_HOST_OBJS:.o=.d)
 
 .SECONDARY: $(WL_CORE_OBJS) $(WL_HARNESS_OBJ) $(WL_CORE_PIC_OBJS) $(WL_HARNESS_PIC_OBJ) $(WLCS_PLUGIN_OBJ) $(WL_TEST_OBJS) $(WLGPU_SC_HOST_OBJS) $(WLGPU_VK_HOST_OBJS) $(ZINK_TEST_OBJ) $(VGBM_TEST_OBJ) $(PA_HOST_OBJS) $(PTY_HOST_OBJS) $(GP_HOST_OBJS)
-.PHONY: all i18n janux test test-janux test-jni test-wlcs test-java bench-janux sync-assets android-bins apk clean
+.PHONY: all i18n janux test test-janux test-janux-ltp test-jni test-wlcs test-java bench-janux sync-assets android-bins apk clean
 
 all: janux
 
@@ -335,6 +335,9 @@ test-janux: janux
 
 bench-janux: janux
 	CC="$(CC)" JANUX_BIN=./build/janux ./janux/test/run.sh --bench
+
+test-janux-ltp: janux
+	CC="$(CC)" JANUX_BIN=./build/janux CASE="$(CASE)" MODE="$(MODE)" LTP_SRC="$(LTP_SRC)" ./janux/test/conformance/run_ltp.sh
 
 test-wlcs: $(WLCS_PLUGIN_SO)
 	python3 tools/run-wlcs.py --module $(WLCS_PLUGIN_SO) --expectations app/test/wlcs/expectations.txt

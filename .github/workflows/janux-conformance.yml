@@ -1,0 +1,83 @@
+name: Janux LTP Conformance
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'janux/**'
+      - 'Makefile'
+      - 'tools/test_ltp_diff.py'
+      - '.github/workflows/janux-conformance.yml'
+  pull_request:
+    branches:
+      - main
+      - master
+    paths:
+      - 'janux/**'
+      - 'Makefile'
+      - 'tools/test_ltp_diff.py'
+      - '.github/workflows/janux-conformance.yml'
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      case:
+        description: 'Optional single LTP case name (e.g. openat01)'
+        required: false
+        default: ''
+      mode:
+        description: 'Optional single mode (nofakeroot|fakeroot|overlay|robind|ro-root)'
+        required: false
+        default: ''
+
+concurrency:
+  group: janux-conformance-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  ltp-conformance:
+    name: LTP Conformance (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc make binutils pkg-config xz-utils python3
+
+      - name: Run harness unit tests & FORTIFY_SOURCE=3 shim check
+        run: |
+          python3 -m unittest tools/test_ltp_diff.py -v
+          cc -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -Wall -Wextra -Werror \
+            janux/test/conformance/ovl_shim.c -o /tmp/check_ovl && rm -f /tmp/check_ovl
+
+      - name: Cache partial LTP build
+        uses: actions/cache@v4
+        with:
+          path: build/ltp-cache
+          key: janux-ltp-20260930-${{ matrix.arch }}-${{ hashFiles('janux/test/conformance/ltp.manifest', 'janux/test/conformance/ovl_shim.c') }}
+          restore-keys: |
+            janux-ltp-20260930-${{ matrix.arch }}-
+
+      - name: Build janux & run curated LTP differential suite
+        env:
+          CASE: ${{ inputs.case || '' }}
+          MODE: ${{ inputs.mode || '' }}
+        run: make CC=gcc test-janux-ltp
