@@ -245,6 +245,12 @@ suite_proc() {
     [ -n "$host_auxv" ] || { echo "FAIL: cannot read host auxv via $LD_HOST" >&2; exit 1; }
     assert_eq "$host_auxv" "$("$JANUX_BIN" "$ROOT" /bin/test_proc_cred --auxv)" "auxv forwarding"
 
+    local host_inotify
+    host_inotify="$(tr -d '\n' </proc/sys/fs/inotify/max_user_watches)|$(tr -d '\n' </proc/sys/fs/inotify/max_user_instances)|$(tr -d '\n' </proc/sys/fs/inotify/max_queued_events)"
+    [ -n "$host_inotify" ] || { echo "FAIL: cannot read host /proc/sys/fs/inotify/*" >&2; exit 1; }
+    assert_eq "$host_inotify" "$("$JANUX_BIN" "$ROOT" /bin/test_proc_cred --inotify-sysctl)" "inotify sysctl host passthrough (fake-root)"
+    assert_eq "$host_inotify" "$("$JANUX_BIN" --no-fake-root "$ROOT" /bin/test_proc_cred --inotify-sysctl)" "inotify sysctl host passthrough (no-fake-root)"
+
     assert_eq "PROC_IDENTITY_OK" "$("$JANUX_BIN" "$ROOT" /bin/test_proc_cred --proc-identity arg1 arg2)" "proc identity"
     assert_eq "PROC_IDENTITY_OK" "$("$JANUX_BIN" "${MANY_BINDS[@]}" "$ROOT" /bin/test_proc_cred --proc-identity arg1 arg2)" "proc identity multi-page host argv"
     printf '#!/bin/test_proc_cred --init-sc\n' > "$ROOT/tmp/init_script.sh"
@@ -496,6 +502,18 @@ suite_android() {
     assert_eq "PROC_NET_TCP_OK" \
         "$("$BUILD_DIR/wrap_android_eacces" --deny-proc-net-tcp "$JANUX_BIN" --no-fake-root "$ROOT" /bin/test_android_sim --proc-net-tcp)" \
         "SELinux /proc/net/tcp[6] fallback (no-fake-root)"
+
+    local ierr="$ROOT/tmp/inotify.stderr"
+    assert_eq "PROC_INOTIFY_FALLBACK_OK" \
+        "$(run_capture_stderr "$ierr" "$BUILD_DIR/wrap_android_eacces" --deny-proc-inotify \
+            "$JANUX_BIN" "$ROOT" /bin/test_android_sim --proc-inotify-fallback)" \
+        "SELinux /proc/sys/fs/inotify/* fallback (fake-root)"
+    assert_eq "" "$(cat "$ierr")" "/proc/sys/fs/inotify/* fallback stderr must be empty (fake-root)"
+    assert_eq "PROC_INOTIFY_FALLBACK_OK" \
+        "$(run_capture_stderr "$ierr" "$BUILD_DIR/wrap_android_eacces" --deny-proc-inotify \
+            "$JANUX_BIN" --no-fake-root "$ROOT" /bin/test_android_sim --proc-inotify-fallback)" \
+        "SELinux /proc/sys/fs/inotify/* fallback (no-fake-root)"
+    assert_eq "" "$(cat "$ierr")" "/proc/sys/fs/inotify/* fallback stderr must be empty (no-fake-root)"
 
     local merr="$ROOT/tmp/memfd.stderr"
     assert_eq "MEMFD_DUP_RO_OK" \

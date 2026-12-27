@@ -210,6 +210,9 @@ static int synth_proc_kind(const char *hpath) {
     if (c_strcmp(p, "net/tcp") == 0) return 11;
     if (c_strcmp(p, "net/tcp6") == 0) return 12;
     if (vtty_is_enabled() && c_strcmp(p, "tty/drivers") == 0) return 13;
+    if (c_strcmp(p, "sys/fs/inotify/max_user_watches") == 0) return 14;
+    if (c_strcmp(p, "sys/fs/inotify/max_user_instances") == 0) return 15;
+    if (c_strcmp(p, "sys/fs/inotify/max_queued_events") == 0) return 16;
     const char *q = p;
     if (c_strncmp(q, "self/", 5) == 0) {
         q += 5;
@@ -250,6 +253,10 @@ static int synth_proc_ns_kind(const char *hpath) {
 /* shortcut: triggered only on -EACCES (e.g. Android SELinux untrusted_app); fills /proc/stat idle ticks
    from CLOCK_BOOTTIME (USER_HZ=100) since real system-wide CPU jiffies are unavailable without root. */
 static long __attribute__((noinline)) synth_proc_fd(const char *hpath, long flags) {
+    if ((flags & O_ACCMODE) != O_RDONLY ||
+        (flags & (O_CREAT | O_TRUNC | O_EXCL | O_APPEND | O_DIRECTORY | O_PATH)) != 0) {
+        return -EACCES;
+    }
     int kind = synth_proc_kind(hpath);
     if (kind == 0) return -EACCES;
     if (kind == 7 || kind == 8) {
@@ -308,6 +315,12 @@ static long __attribute__((noinline)) synth_proc_fd(const char *hpath, long flag
         pb_str(&pb, "65534\n");
     } else if (kind == 11 || kind == 12) {
         net_tcp_emit_proc(fd, kind == 12);
+    } else if (kind == 14) {
+        pb_str(&pb, "8192\n");
+    } else if (kind == 15) {
+        pb_str(&pb, "128\n");
+    } else if (kind == 16) {
+        pb_str(&pb, "16384\n");
     }
     pb_flush(&pb);
     (void)sc3(__NR_lseek, fd, 0, 0);
@@ -563,7 +576,7 @@ static long __attribute__((noinline)) host_open_with_proc_fallback(const char *h
         }
         /* Android SELinux denies /proc/<pid>/ns (bwrap, Nix saveMountNamespace), /proc/version (LibreOffice),
            /proc/bus/pci[/devices] (libpci), /proc/diskstats, /proc/sys/kernel/overflow{u,g}id (bwrap),
-           and /proc/{stat,uptime,loadavg,vmstat,net/dev} (htop/btop). */
+           /proc/sys/fs/inotify/max_* (Chromium/Electron), and /proc/{stat,uptime,loadavg,vmstat,net/dev} (htop/btop). */
         int nsk = synth_proc_ns_kind(hpath);
         if (nsk == 1) {
             return sc4(__NR_openat, AT_FDCWD, (long)g_rootfs,

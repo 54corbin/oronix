@@ -402,6 +402,27 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+    if (argc >= 2 && strcmp(argv[1], "--inotify-sysctl") == 0) {
+        static const char *const paths[] = {
+            "/proc/sys/fs/inotify/max_user_watches",
+            "/proc/sys/fs/inotify/max_user_instances",
+            "/proc/sys/fs/inotify/max_queued_events",
+        };
+        for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+            TEST_ASSERT_ERRNO(open(paths[i], O_RDONLY | O_DIRECTORY), ENOTDIR);
+            int fd = open(paths[i], O_RDONLY | O_CLOEXEC);
+            TEST_ASSERT(fd >= 0);
+            char buf[64] = {0};
+            ssize_t n = read(fd, buf, sizeof(buf) - 1);
+            close(fd);
+            TEST_ASSERT(n > 0);
+            while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r')) buf[--n] = '\0';
+            printf("%s%s", i == 0 ? "" : "|", buf);
+        }
+        printf("\n");
+        return 0;
+    }
+
     if (argc >= 2 && strcmp(argv[1], "--child") == 0) {
         char exe[256] = {0};
         ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);

@@ -352,11 +352,13 @@ static int read_remote_path(pid_t pid, uint64_t ptr, char *buf, size_t cap) {
     return 0;
 }
 
-/* Simulates Android 10-16 Enforcing SELinux denying /proc/net/{tcp,tcp6,udp,udp6,unix,raw,raw6,
- * netlink,packet,sockstat,sockstat6} (across parent & all child processes, including real lsof)
- * AND socket(AF_NETLINK, *, NETLINK_SOCK_DIAG) with -EACCES. */
-static int run_deny_proc_net_tcp(int argc, char **argv) {
-    if (argc < 3) return 2;
+static int is_denied_proc_inotify_path(const char *path) {
+    return strncmp(path, "/proc/sys/fs/inotify/", 21) == 0 && path[21] != '\0';
+}
+
+/* Shared SECCOMP_RET_USER_NOTIF supervisor denying matching /proc paths with -EACCES across
+ * parent & all child processes, optionally also denying socket(AF_NETLINK, *, NETLINK_SOCK_DIAG). */
+static int run_deny_proc_paths(int deny_sock_diag, int (*is_denied)(const char *), char **cmd) {
     int sv[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0) {
         perror("socketpair");
@@ -370,52 +372,55 @@ static int run_deny_proc_net_tcp(int argc, char **argv) {
     }
     if (child == 0) {
         close(sv[0]);
-        struct sock_filter flt[] = {
-            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, WRAP_AUDIT_ARCH, 1, 0),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
-            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+        struct sock_filter flt[40];
+        size_t n = 0;
+        flt[n++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch));
+        flt[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, WRAP_AUDIT_ARCH, 1, 0);
+        flt[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+        flt[n++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr));
 
+        if (deny_sock_diag) {
             /* Deny socket(AF_NETLINK, *, NETLINK_SOCK_DIAG) with -EACCES */
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_socket, 0, 6),
-            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_NETLINK, 0, 2),
-            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2])),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, NETLINK_SOCK_DIAG, 1, 0),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
+            flt[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_socket, 0, 6);
+            flt[n++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]));
+            flt[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_NETLINK, 0, 2);
+            flt[n++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]));
+            flt[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, NETLINK_SOCK_DIAG, 1, 0);
+            flt[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+            flt[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES);
+        }
 
-            /* Route path lookups to supervisor to enforce /proc/net/<file> EACCES across all PIDs */
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_openat, 0, 1),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_newfstatat, 0, 1),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_statx, 0, 1),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_faccessat, 0, 1),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_faccessat2, 0, 1),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
+        /* Route path lookups to supervisor to enforce /proc EACCES across all PIDs */
+        flt[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_openat, 0, 1);
+        flt[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF);
+        flt[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_newfstatat, 0, 1);
+        flt[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF);
+        flt[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_statx, 0, 1);
+        flt[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF);
+        flt[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_faccessat, 0, 1);
+        flt[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF);
+        flt[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_faccessat2, 0, 1);
+        flt[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF);
 #ifdef SYS_open
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_open, 0, 1),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
+        flt[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_open, 0, 1);
+        flt[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF);
 #endif
 #ifdef SYS_stat
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_stat, 0, 1),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
+        flt[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_stat, 0, 1);
+        flt[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF);
 #endif
 #ifdef SYS_lstat
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_lstat, 0, 1),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
+        flt[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_lstat, 0, 1);
+        flt[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF);
 #endif
 #ifdef SYS_access
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_access, 0, 1),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
+        flt[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_access, 0, 1);
+        flt[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF);
 #endif
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
-        };
+        flt[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+
         if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(3);
-        struct sock_fprog pr = { .len = (unsigned short)(sizeof(flt) / sizeof(flt[0])), .filter = flt };
+        struct sock_fprog pr = { .len = (unsigned short)n, .filter = flt };
         int nfd = (int)syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER,
                                SECCOMP_FILTER_FLAG_NEW_LISTENER, &pr);
         if (nfd < 0) _exit(4);
@@ -424,7 +429,7 @@ static int run_deny_proc_net_tcp(int argc, char **argv) {
         char ack = 0;
         if (read(sv[1], &ack, 1) != 1) _exit(6);
         close(sv[1]);
-        execv(argv[2], &argv[2]);
+        execv(cmd[0], cmd);
         perror("execv");
         _exit(127);
     }
@@ -490,7 +495,7 @@ static int run_deny_proc_net_tcp(int argc, char **argv) {
         char path[128];
         if (read_remote_path((pid_t)req.pid, pptr, path, sizeof(path)) == 0) {
             if (ioctl(nfd, SECCOMP_IOCTL_NOTIF_ID_VALID, &req.id) != 0) continue;
-            if (is_denied_proc_net_path(path)) {
+            if (is_denied(path)) {
                 deny = 1;
             } else if (dfd >= 0 && path[0] != '/' && path[0] != '\0') {
                 char fdlnk[64], dirp[128];
@@ -498,9 +503,9 @@ static int run_deny_proc_net_tcp(int argc, char **argv) {
                 ssize_t dl = readlink(fdlnk, dirp, sizeof(dirp) - 1);
                 if (dl > 0) {
                     dirp[dl] = '\0';
-                    char full[256];
+                    char full[260];
                     snprintf(full, sizeof(full), "%s/%s", dirp, path);
-                    if (is_denied_proc_net_path(full)) deny = 1;
+                    if (is_denied(full)) deny = 1;
                 }
             }
         }
@@ -528,6 +533,20 @@ static int run_deny_proc_net_tcp(int argc, char **argv) {
         if (WIFSIGNALED(child_st)) return 128 + WTERMSIG(child_st);
     }
     return 1;
+}
+
+/* Simulates Android 10-16 Enforcing SELinux denying /proc/net/{tcp,tcp6,udp,udp6,unix,raw,raw6,
+ * netlink,packet,sockstat,sockstat6} (across parent & all child processes, including real lsof)
+ * AND socket(AF_NETLINK, *, NETLINK_SOCK_DIAG) with -EACCES. */
+static int run_deny_proc_net_tcp(int argc, char **argv) {
+    if (argc < 3) return 2;
+    return run_deny_proc_paths(1, is_denied_proc_net_path, &argv[2]);
+}
+
+/* Simulates Android Enforcing SELinux denying /proc/sys/fs/inotify/max_* with -EACCES. */
+static int run_deny_proc_inotify(int argc, char **argv) {
+    if (argc < 3) return 2;
+    return run_deny_proc_paths(0, is_denied_proc_inotify_path, &argv[2]);
 }
 
 static int is_denied_proc_fd_memfd(pid_t req_pid, const char *path) {
@@ -738,7 +757,7 @@ static int run_deny_memfd_sim(int deny_proc_fd_memfd, int deny_seal_future_write
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "usage: %s <--proc-mount|--deny-linkat|--deny-tcgets2|--deny-siocgifindex-highfd|--deny-netlink-all|--deny-netlink-getlink32|--trap-robust-list|--android10-seccomp-trap|--deny-statx-enosys|--trap-unknown-nr|--deny-proc-net-tcp|--deny-proc-fd-memfd|--deny-seal-future-write|--android-sandbox|--android-sandbox-vnetns> ...\n",
+        fprintf(stderr, "usage: %s <--proc-mount|--deny-linkat|--deny-tcgets2|--deny-siocgifindex-highfd|--deny-netlink-all|--deny-netlink-getlink32|--trap-robust-list|--android10-seccomp-trap|--deny-statx-enosys|--trap-unknown-nr|--deny-proc-net-tcp|--deny-proc-inotify|--deny-proc-fd-memfd|--deny-seal-future-write|--android-sandbox|--android-sandbox-vnetns> ...\n",
                 argc > 0 ? argv[0] : "wrap_android_eacces");
         return 2;
     }
@@ -767,6 +786,9 @@ int main(int argc, char **argv) {
     }
     if (strcmp(argv[1], "--deny-proc-net-tcp") == 0) {
         return run_deny_proc_net_tcp(argc, argv);
+    }
+    if (strcmp(argv[1], "--deny-proc-inotify") == 0) {
+        return run_deny_proc_inotify(argc, argv);
     }
     if (strcmp(argv[1], "--android-sandbox") == 0) {
         return run_android_sandbox(argc, argv, 0);
