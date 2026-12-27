@@ -48,6 +48,7 @@ final class PortalDbusSession {
     private static final String TAG = "Oronix";
     static final String CHANNEL_ID = "oronix_portal";
     static final String BUS_NAME = "org.freedesktop.portal.Desktop";
+    static final String NOTIFICATIONS_BUS_NAME = DbusCodec.NOTIFICATIONS_BUS_NAME;
     static final String IFACE_REQUEST = "org.freedesktop.portal.Request";
     static final String NS_APPEARANCE = DbusCodec.NS_APPEARANCE;
     static final String KEY_COLOR_SCHEME = DbusCodec.KEY_COLOR_SCHEME;
@@ -430,6 +431,8 @@ final class PortalDbusSession {
                 throw new IOException("RequestName failed: " + ownCode);
             }
 
+            requestOptionalBusName(is, NOTIFICATIONS_BUS_NAME);
+
             installXdgOpenShim();
             syncGtkPortalMarker(PortalBridge.shouldExportGtkUsePortal(ctx));
             lastColorScheme = PortalBridge.currentColorScheme(ctx, null);
@@ -515,6 +518,32 @@ final class PortalDbusSession {
             Os.chmod(xdgOpenFile.getPath(), 0755);
         } catch (Throwable t) {
             Log.w(TAG, "Failed to write xdg-open shim: " + t.getMessage());
+        }
+    }
+
+    private void requestOptionalBusName(InputStream is, String name) {
+        try {
+            DbusCodec.Writer rn = new DbusCodec.Writer();
+            rn.writeString(name);
+            rn.writeUint32(6); /* REPLACE_EXISTING | DO_NOT_QUEUE */
+            int serial = sendCall("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                "org.freedesktop.DBus", "RequestName", "su", rn.toByteArray());
+            DbusCodec.Message reply = waitReply(is, serial);
+            int ownCode;
+            try {
+                ownCode = reply.bodyReader().readUint32();
+            } finally {
+                closeMessageFds(reply);
+            }
+            if (ownCode != 1 && ownCode != 4) {
+                Log.w(TAG, "Optional RequestName(" + name + ") not granted (code=" + ownCode + ") for " + instanceId);
+                AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "portal",
+                    "Optional bus name " + name + " unavailable (code=" + ownCode + ")");
+            }
+        } catch (IOException e) {
+            Log.w(TAG, "Optional RequestName(" + name + ") failed for " + instanceId + ": " + e.getMessage());
+            AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "portal",
+                "Optional bus name " + name + " failed: " + e.getMessage());
         }
     }
 
@@ -609,10 +638,21 @@ final class PortalDbusSession {
         sendReply(req, "s", w.toByteArray());
     }
 
+    void sendReplyUint32(DbusCodec.Message req, int val) {
+        DbusCodec.Writer w = new DbusCodec.Writer(8);
+        w.writeUint32(val);
+        sendReply(req, "u", w.toByteArray());
+    }
+
     void sendReplyObjectPath(DbusCodec.Message req, String path) {
         DbusCodec.Writer w = new DbusCodec.Writer();
         w.writeString(path);
         sendReply(req, "o", w.toByteArray());
+    }
+
+    void sendSignal(String path, String iface, String member, String dest, String sig, byte[] body) {
+        sendRaw(DbusCodec.buildMessage(DbusCodec.TYPE_SIGNAL, 0, serialGen.getAndIncrement(),
+            path, iface, member, null, 0, dest, sig, body));
     }
 
     void sendError(DbusCodec.Message req, String errName, String msg) {
