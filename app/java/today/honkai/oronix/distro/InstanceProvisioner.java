@@ -220,14 +220,24 @@ public final class InstanceProvisioner {
         ensureBrotli(ctx, inst, null);
     }
 
+    private static final String APK_IPV4_RETRY_PREFIX = "export FETCH_BIND_ADDRESS=0.0.0.0 && ";
+
     public static void ensureBrotli(Context ctx, Instance inst, HttpClient.CancelToken cancel) throws IOException {
         File rootfs = inst.rootfsDir();
         if (new File(rootfs, "usr/bin/brotli").exists()) return;
-        GuestCommandRunner.CmdResult r = GuestCommandRunner.runGuestCmdFull(ctx, rootfs, inst.effectiveProxy(ctx),
-            "apk update && apk add --no-cache brotli", 64 * 1024, cancel, null);
+        String proxy = inst.effectiveProxy(ctx);
+        String cmd = "apk --timeout 20 update && apk --timeout 20 add --no-cache brotli";
+        GuestCommandRunner.CmdResult r = GuestCommandRunner.runGuestCmdFull(ctx, rootfs, proxy,
+            cmd, 64 * 1024, cancel, null);
+        if (r.exitCode != 0 && r.exitCode != 137 && (proxy == null || proxy.trim().isEmpty())
+                && (cancel == null || !cancel.isCancelled())) {
+            r = GuestCommandRunner.runGuestCmdFull(ctx, rootfs, proxy,
+                APK_IPV4_RETRY_PREFIX + cmd, 64 * 1024, cancel, null);
+        }
         if (r.exitCode != 0) {
-            throw GuestCommandRunner.guestCommandFailed(ctx, "apk", inst.id, r,
-                I18n.t(S.distro_err_install_brotli, NixCommonLogic.extractError(r.exitCode, r.output)));
+            String msg = I18n.t(S.distro_err_install_brotli, NixCommonLogic.extractError(r.exitCode, r.output));
+            if (r.exitCode != 137) msg = msg + "\n" + I18n.t(S.distro_err_apk_network_hint);
+            throw GuestCommandRunner.guestCommandFailed(ctx, "apk", inst.id, r, msg);
         }
     }
 
@@ -640,11 +650,31 @@ public final class InstanceProvisioner {
         FlakeAssetSync.syncRuntimeConfig(ctx, inst);
 
         listener.onStage(I18n.t(S.distro_stage_install_nix_boot), 94);
-        runStageCmd(ctx, rootfs, inst.effectiveProxy(ctx),
-            "apk update && apk add --no-cache nix ca-certificates bash git coreutils xz tar brotli openssh-client-default && update-ca-certificates",
-            null, listener, 94);
+        String proxy = inst.effectiveProxy(ctx);
+        String bootCmd = "apk --timeout 20 update && apk --timeout 20 add --no-cache nix ca-certificates bash git coreutils xz tar brotli openssh-client-default && update-ca-certificates";
+        try {
+            runStageCmd(ctx, rootfs, proxy, bootCmd, null, listener, 94);
+        } catch (GuestCommandRunner.GuestCommandException e) {
+            if (e.exitCode == 137 || (proxy != null && !proxy.trim().isEmpty())) {
+                throw withApkNetworkHint(e);
+            }
+            try {
+                runStageCmd(ctx, rootfs, proxy, APK_IPV4_RETRY_PREFIX + bootCmd, null, listener, 94);
+            } catch (GuestCommandRunner.GuestCommandException e2) {
+                throw withApkNetworkHint(e2);
+            }
+        }
         inst.shell = InstanceStore.detectShell(rootfs, "/bin/bash");
         FlakeAssetSync.syncRuntimeConfig(ctx, inst);
+    }
+
+    private static GuestCommandRunner.GuestCommandException withApkNetworkHint(
+            GuestCommandRunner.GuestCommandException e) {
+        if (e == null || e.exitCode == 137) return e;
+        String base = e.getMessage() != null ? e.getMessage() : "";
+        String msg = base.isEmpty() ? I18n.t(S.distro_err_apk_network_hint)
+            : (base + "\n" + I18n.t(S.distro_err_apk_network_hint));
+        return new GuestCommandRunner.GuestCommandException(e.exitCode, msg, e.diagnosis, e.incident);
     }
 
     private static GuestCommandRunner.CmdResult runStageCmd(Context ctx, File rootfs, String proxy, String cmd,

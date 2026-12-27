@@ -5,6 +5,20 @@ Each release entry is automatically extracted by `.github/workflows/release.yml`
 Starting from `v0.3.1`, entries are grouped under both Chinese and English into four categories (omitting empty sections): `新增功能 / Added`, `优化改进 / Improved`, `Bug 修复 / Fixed`, and `破坏性变更 / Breaking Changes`.
 For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`](docs/changelogs/v0.3-v0.5.md).
 
+## Unreleased
+
+### 中文
+
+#### Bug 修复
+- 改善 IPv6 出口异常网络下 Stage-0 `apk` 引导超时卡死的问题
+  - 为 `InstanceProvisioner` 的 Stage-0 引导与 `brotli` 补装 `apk` 命令增加 `--timeout 20`，在未配置代理且非 `SIGKILL` 失败时使用 `FETCH_BIND_ADDRESS=0.0.0.0` 仅对当前 `apk` 进程回退 IPv4 重试一次（不覆写 `/etc/hosts`、不阻塞 `syncRuntimeConfig`），并在对应 `apk` 报错中补充排查提示
+
+### English
+
+#### Fixed
+- Improve Stage-0 `apk` bootstrap resilience on networks with blackholed IPv6 egress
+  - Adds `--timeout 20` to `InstanceProvisioner`'s Stage-0 bootstrap and `brotli` `apk` commands, retries once with `FETCH_BIND_ADDRESS=0.0.0.0` on non-`SIGKILL` failure when no proxy is configured (without modifying `/etc/hosts` or blocking `syncRuntimeConfig`), and appends a targeted troubleshooting hint on `apk` failure
+
 ## v0.5.11 (2026-12-27)
 
 ### 中文
