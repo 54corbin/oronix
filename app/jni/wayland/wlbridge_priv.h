@@ -194,8 +194,6 @@ static inline void win_log_first_frame_locked(struct wl_win *w, const struct shm
 int add_pending_rel(int fd, int cidx, uint32_t buf_id, struct shm_buf *buf);
 int has_immediate_work_locked(void);
 void present_reset_on_stop(void);
-int wl_stream_maybe_composite_at(int64_t now_ns);
-int wl_stream_maybe_composite(void);
 int wl_desktop_expand_scene_cb(const int32_t *ints, const float *floats, int ncmds,
                                struct wlgpu_comp_layer *out_layers, int cap,
                                int32_t canvas_w, int32_t canvas_h, void *user);

@@ -503,7 +503,7 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
                 need_vsync = 1;
             }
             if (need_vsync && w->nw) win_request_vsync_locked(w);
-            if (presented && w->stream_active && w->stream_is_desktop && !w->stream_culled) {
+            if (presented && w->stream_active && !w->stream_culled) {
                 queue_cb_desktop_vsync_locked();
             }
         } else if (s->popup_idx >= 0) {
@@ -642,7 +642,7 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
             }
             if (presented && !p->done_sent && p->win_idx >= 0 && p->win_idx < MAX_WINS &&
                 g_wins[p->win_idx].in_use && g_wins[p->win_idx].stream_active &&
-                g_wins[p->win_idx].stream_is_desktop && !g_wins[p->win_idx].stream_culled) {
+                !g_wins[p->win_idx].stream_culled) {
                 queue_cb_desktop_vsync_locked();
             }
         } else if (s->sub) {
@@ -1029,7 +1029,7 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
             }
         } else if (op == 9) { /* set_maximized */
             if (w && w->in_use) {
-                if (w->mapped && w->stream_is_desktop) {
+                if (w->mapped && w->stream_active) {
                     queue_cb_ints(CB_TOPLEVEL_REQ, w->win_id,
                                   WL_TOPLEVEL_REQ_SET_MAXIMIZED, 0, 0, 0, 0);
                 }
@@ -1037,7 +1037,7 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
             }
         } else if (op == 10) { /* unset_maximized */
             if (w && w->in_use) {
-                if (w->mapped && w->stream_is_desktop) {
+                if (w->mapped && w->stream_active) {
                     queue_cb_ints(CB_TOPLEVEL_REQ, w->win_id,
                                   WL_TOPLEVEL_REQ_UNSET_MAXIMIZED, 0, 0, 0, 0);
                 }
@@ -1046,7 +1046,7 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
         } else if (op == 11) { /* set_fullscreen(output?) */
             (void)rd_u32(r);
             if (r->ok && w && w->in_use) {
-                if (w->mapped && w->stream_is_desktop) {
+                if (w->mapped && w->stream_active) {
                     queue_cb_ints(CB_TOPLEVEL_REQ, w->win_id,
                                   WL_TOPLEVEL_REQ_SET_FULLSCREEN, 0, 0, 0, 0);
                 }
@@ -1054,14 +1054,14 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
             }
         } else if (op == 12) { /* unset_fullscreen */
             if (w && w->in_use) {
-                if (w->mapped && w->stream_is_desktop) {
+                if (w->mapped && w->stream_active) {
                     queue_cb_ints(CB_TOPLEVEL_REQ, w->win_id,
                                   WL_TOPLEVEL_REQ_UNSET_FULLSCREEN, 0, 0, 0, 0);
                 }
                 if (w->configured) send_win_configure(w);
             }
         } else if (op == 13) { /* set_minimized */
-            if (w && w->in_use && w->mapped && w->stream_is_desktop) {
+            if (w && w->in_use && w->mapped && w->stream_active) {
                 queue_cb_ints(CB_TOPLEVEL_REQ, w->win_id,
                               WL_TOPLEVEL_REQ_SET_MINIMIZED, 0, 0, 0, 0);
             }

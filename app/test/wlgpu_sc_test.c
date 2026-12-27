@@ -729,22 +729,6 @@ static void test_geometry_cursor_move_and_set_rect(void) {
     assert(fnear(xs, 1.0f) && fnear(ys, 1.0f));
     assert(px == 7 && py == 29);
 
-    /* 4a2: Stream aspect-fit letterbox math */
-    int32_t vx, vy, vw, vh;
-    wlgpu_stream_calc_aspect_fit(1920, 1080, 1920, 1080, &vx, &vy, &vw, &vh);
-    assert(vx == 0 && vy == 0 && vw == 1920 && vh == 1080);
-    wlgpu_stream_calc_aspect_fit(1280, 720, 1920, 1080, &vx, &vy, &vw, &vh);
-    assert(vx == 0 && vy == 0 && vw == 1920 && vh == 1080);
-    /* Portrait phone 1080x2400 -> 1920x1080 pillarbox: vw = round(1080*1080/2400) = 486 */
-    wlgpu_stream_calc_aspect_fit(1080, 2400, 1920, 1080, &vx, &vy, &vw, &vh);
-    assert(vw == 486 && vh == 1080 && vx == (1920 - 486) / 2 && vy == 0);
-    /* Ultrawide 2560x1080 -> 1920x1080 letterbox: vh = round(1920*1080/2560) = 810 */
-    wlgpu_stream_calc_aspect_fit(2560, 1080, 1920, 1080, &vx, &vy, &vw, &vh);
-    assert(vw == 1920 && vh == 810 && vx == 0 && vy == (1080 - 810) / 2);
-    /* Degenerate zero source falls back to full destination */
-    wlgpu_stream_calc_aspect_fit(0, 0, 1920, 1080, &vx, &vy, &vw, &vh);
-    assert(vx == 0 && vy == 0 && vw == 1920 && vh == 1080);
-
     /* 4b: API 31+ split path + pos_only_fast + dedup + visibility + reparent */
     install_api31_sc_ext();
     struct wlgpu_win *gw = NULL;
@@ -952,8 +936,8 @@ static void test_detach_destroy_refcount_zero_leaks(void) {
     assert(mock_pending_count() == 0);
 }
 
-/* ---- Test 6: Aquicast stream stage_slot, zero fd leaks, meta ring, pacing & GL rects ---- */
-static void test_stream_stage_meta_pacing_and_gl_rects(void) {
+/* ---- Test 6: Desktop stream stage_slot, sink_nw guard & zero fd leaks ---- */
+static void test_stream_stage_slot(void) {
     /* 6a: sink_nw guard prevents ASurfaceControl creation & preserves last_slot across detach */
     install_api31_sc_ext();
     struct wlgpu_win *gw = NULL;
@@ -1048,66 +1032,6 @@ static void test_stream_stage_meta_pacing_and_gl_rects(void) {
     while (mock_fire_next_tx_complete(-1)) {}
     wlgpu_win_destroy(&gw);
     wlgpu_stream_set_sink_nw(NULL);
-
-    /* 6b: 64-entry PTS metadata ring wraparound + exact + <=16us tolerance + miss */
-    struct wlgpu_stream_meta_ring ring;
-    memset(&ring, 0, sizeof(ring));
-    uint32_t ep = 0;
-    int64_t mono = 0;
-    assert(wlgpu_stream_meta_lookup(&ring, 1000, &ep, &mono) == 0);
-
-    for (int i = 0; i < 80; i++) {
-        wlgpu_stream_meta_record(&ring, 100000LL + (int64_t)i * 16667LL, (uint32_t)(i + 1), 200000LL + i);
-    }
-    /* First 16 entries (0..15) were evicted by wraparound; entries 16..79 remain */
-    assert(wlgpu_stream_meta_lookup(&ring, 100000LL, &ep, &mono) == 0);
-    int64_t pts79 = 100000LL + 79LL * 16667LL;
-    assert(wlgpu_stream_meta_lookup(&ring, pts79, &ep, &mono) == 1);
-    assert(ep == 80 && mono == 200079LL);
-    /* Tolerance <= 16 us (both +16 and -16 hit; +/-17 misses) */
-    assert(wlgpu_stream_meta_lookup(&ring, pts79 + 16LL, &ep, &mono) == 1 && ep == 80);
-    assert(wlgpu_stream_meta_lookup(&ring, pts79 - 16LL, &ep, &mono) == 1 && ep == 80);
-    assert(wlgpu_stream_meta_lookup(&ring, pts79 + 17LL, &ep, &mono) == 0);
-    assert(wlgpu_stream_meta_lookup(&ring, pts79 - 17LL, &ep, &mono) == 0);
-
-    /* 6c: Tail-frame coalescing timer pacing math */
-    const int64_t MS = 1000000LL;
-    assert(wlgpu_stream_pace_poll_ms(0, 1, 1, 0, 100 * MS) == -1);
-    assert(wlgpu_stream_pace_poll_ms(1, 0, 0, 200 * MS, 100 * MS) == -1); /* idle -> strict 0 FPS */
-    assert(wlgpu_stream_pace_poll_ms(1, 1, 0, 0, 100 * MS) == 0);
-    assert(wlgpu_stream_pace_poll_ms(1, 0, 1, 100 * MS, 100 * MS) == 0);
-    /* Ceil rounding: 1ns remaining -> 1ms; 8.3ms remaining -> 9ms */
-    assert(wlgpu_stream_pace_poll_ms(1, 1, 0, 100 * MS + 1, 100 * MS) == 1);
-    assert(wlgpu_stream_pace_poll_ms(1, 1, 0, 108 * MS + 300000LL, 100 * MS) == 9);
-    /* Phase-locked advance vs stale clamp */
-    int64_t p60 = 1000000000LL / 60LL;
-    int64_t n1 = wlgpu_stream_pace_next_ns(0, 100 * MS, 60);
-    assert(n1 == 100 * MS + p60);
-    int64_t n2 = wlgpu_stream_pace_next_ns(n1, n1 + 500000LL, 60); /* 0.5ms jitter -> phase-locked */
-    assert(n2 == n1 + p60);
-    int64_t n3 = wlgpu_stream_pace_next_ns(n2, n2 + 5 * p60, 60);  /* stale -> snapped to now + period */
-    assert(n3 == n2 + 6 * p60);
-
-    /* 6d: OpenGL bottom-left Y-origin scissor & viewport conversion on 2560x1440 2x2 atlas */
-    int32_t sc_x, sc_y, sc_w, sc_h, vp_x, vp_y, vp_w, vp_h;
-    /* Top-left tile (0, 0, 1248, 688) -> GL scissor y = 1440 - 688 = 752 */
-    assert(wlgpu_stream_calc_gl_rects(2560, 1440, 0, 0, 1248, 688, 0, 0, 1248, 688,
-                                      &sc_x, &sc_y, &sc_w, &sc_h, &vp_x, &vp_y, &vp_w, &vp_h) == 1);
-    assert(sc_x == 0 && sc_y == 752 && sc_w == 1248 && sc_h == 688);
-    assert(vp_x == 0 && vp_y == 752 && vp_w == 1248 && vp_h == 688);
-    /* Bottom-right tile (1312, 752, 1248, 688) -> GL scissor y = 0; 64px gutter strictly untouched */
-    assert(wlgpu_stream_calc_gl_rects(2560, 1440, 1312, 752, 1248, 688, 1312, 752, 1248, 688,
-                                      &sc_x, &sc_y, &sc_w, &sc_h, &vp_x, &vp_y, &vp_w, &vp_h) == 1);
-    assert(sc_x == 1312 && sc_y == 0 && sc_w == 1248 && sc_h == 688);
-    assert(vp_x == 1312 && vp_y == 0 && vp_w == 1248 && vp_h == 688);
-    /* Out-of-bounds popup in top-left tile gets exact viewport but scissor stays clipped to tile */
-    assert(wlgpu_stream_calc_gl_rects(2560, 1440, 0, 0, 1248, 688, 1100, 500, 300, 300,
-                                      &sc_x, &sc_y, &sc_w, &sc_h, &vp_x, &vp_y, &vp_w, &vp_h) == 1);
-    assert(sc_x == 0 && sc_y == 752 && sc_w == 1248 && sc_h == 688);
-    assert(vp_x == 1100 && vp_y == 640 && vp_w == 300 && vp_h == 300);
-    /* Degenerate/off-canvas rect rejected */
-    assert(wlgpu_stream_calc_gl_rects(2560, 1440, 2600, 0, 100, 100, 2600, 0, 100, 100,
-                                      &sc_x, &sc_y, &sc_w, &sc_h, &vp_x, &vp_y, &vp_w, &vp_h) == 0);
 }
 
 /* ---- Test 7: Pipelined max_busy=3 (2 pending tx + cur_slot), out-of-order completion & wake ---- */
@@ -1293,7 +1217,7 @@ int main(void) {
     RUN_TEST(test_ext_vsync_tx_done_and_wake_outside_lock);
     RUN_TEST(test_geometry_cursor_move_and_set_rect);
     RUN_TEST(test_detach_destroy_refcount_zero_leaks);
-    RUN_TEST(test_stream_stage_meta_pacing_and_gl_rects);
+    RUN_TEST(test_stream_stage_slot);
     RUN_TEST(test_pipelined_max_busy_3_and_coalesce_wakeup);
     RUN_TEST(test_overlay_validate_and_shadow_hollow_verts);
     printf("wlgpu_sc_test: %d/%d tests passed.\n", g_tests_passed, g_tests_passed);

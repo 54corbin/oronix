@@ -90,7 +90,6 @@ void send_relative_motion(struct wl_client *c, uint64_t time_us,
                           int32_t dx, int32_t dy, int32_t dx_unaccel, int32_t dy_unaccel);
 struct wl_ptr_constraint *ptr_constraint_find_for_surf(struct wl_client *c, uint32_t surf_id);
 struct wl_ptr_constraint *ptr_active_lock_for_win(struct wl_client *c, int win_idx);
-struct wl_ptr_constraint *ptr_wanted_lock_for_win(struct wl_client *c, int win_idx);
 struct wl_ptr_constraint *ptr_active_confine_for_win(struct wl_client *c, int win_idx);
 void ptr_constraint_clamp_pos(struct wl_client *c, const struct wl_ptr_constraint *pc, int32_t *fx, int32_t *fy);
 void ptr_constraint_maybe_activate(struct wl_client *c, struct wl_ptr_constraint *pc);
@@ -98,7 +97,6 @@ void ptr_constraints_maybe_activate_for_surf(struct wl_client *c, uint32_t surf_
 void ptr_constraint_deactivate(struct wl_client *c, struct wl_ptr_constraint *pc, int send_event, int keep_focus);
 void ptr_constraints_deactivate_surf(struct wl_client *c, uint32_t surf_id, int send_event, int keep_focus);
 void ptr_constraints_deactivate_root(struct wl_client *c, uint32_t root_id, int send_event);
-void ptr_locks_deactivate_win(struct wl_client *c, int win_idx, int send_event, int keep_focus);
 void ptr_constraints_unlock_win(struct wl_client *c, int win_idx, int send_event, int keep_focus);
 void ptr_constraints_on_surface_commit(struct wl_client *c, uint32_t surf_id);
 void ptr_constraints_on_surface_destroy(struct wl_client *c, uint32_t surf_id);

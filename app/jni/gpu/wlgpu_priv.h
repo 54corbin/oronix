@@ -90,18 +90,6 @@ struct gpu_slot {
     uint32_t use_seq;
 };
 
-struct wlgpu_stream_meta_entry {
-    int valid;
-    int64_t pts_us;
-    uint32_t layout_epoch;
-    int64_t submit_mono_us;
-};
-
-struct wlgpu_stream_meta_ring {
-    struct wlgpu_stream_meta_entry entries[WLGPU_STREAM_META_CAP];
-    uint32_t write_idx;
-};
-
 struct wlgpu_win {
     int refs;                 /* atomic general lifecycle refcount */
     pthread_mutex_t op_lock;  /* per-layer GPU/Binder serializer (never acquired under g_lock) */
@@ -290,18 +278,6 @@ void wlgpu_stream_set_sink_nw(ANativeWindow *nw);
 int wlgpu_stream_is_sink_nw(const ANativeWindow *nw);
 int wlgpu_stream_stage_slot(struct wlgpu_win *gw, int slot_idx, int acq_fd,
                             int opaque, const ARect *sr);
-void wlgpu_stream_meta_record(struct wlgpu_stream_meta_ring *ring, int64_t pts_us,
-                              uint32_t layout_epoch, int64_t submit_mono_us);
-int wlgpu_stream_meta_lookup(const struct wlgpu_stream_meta_ring *ring, int64_t pts_us,
-                             uint32_t *out_epoch, int64_t *out_submit_mono_us);
-int wlgpu_stream_pace_poll_ms(int open, int dirty, int force_resubmit,
-                              int64_t next_submit_ns, int64_t now_ns);
-int64_t wlgpu_stream_pace_next_ns(int64_t prev_next_ns, int64_t now_ns, int32_t fps);
-int wlgpu_stream_calc_gl_rects(int32_t canvas_w, int32_t canvas_h,
-                               int32_t tile_x, int32_t tile_y, int32_t tile_w, int32_t tile_h,
-                               int32_t dst_x, int32_t dst_y, int32_t dst_w, int32_t dst_h,
-                               int32_t *out_sc_x, int32_t *out_sc_y, int32_t *out_sc_w, int32_t *out_sc_h,
-                               int32_t *out_vp_x, int32_t *out_vp_y, int32_t *out_vp_w, int32_t *out_vp_h);
 
 #if !defined(WLGPU_NO_VULKAN) && !defined(WLGPU_SC_HOST_TEST)
 extern struct wlgpu_vk_state g_vk;

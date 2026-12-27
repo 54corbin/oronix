@@ -30,7 +30,6 @@ import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.gpu.TurnipLogic;
 import today.honkai.oronix.gpu.TurnipStore;
 import today.honkai.oronix.input.GraphicsTabletLogic;
-import today.honkai.oronix.platform.CastServer;
 import today.honkai.oronix.x11.DndLogic;
 import today.honkai.oronix.x11.WaylandClipboardBridge;
 
@@ -53,7 +52,6 @@ public final class WaylandServer {
     public static final int WLGPU_TARGET_SYSVK = 2;
     public static final int GPU_FLAG_NEEDS_GUEST_SYNC = 1 << 9;
     public static final int GPU_FLAG_DMAHEAP_IMPORT = 1 << 10;
-    public static final int SINK_MODE_ATLAS = 0;
     public static final int SINK_MODE_DESKTOP = 1;
 
     public interface DesktopCallbackListener {
@@ -591,7 +589,6 @@ public final class WaylandServer {
 
     private static void stopInternal() {
         if (!started) return;
-        CastServer.stop();
         started = false;
         synchronized (HUD_LOCK) { hudActiveCount = 0; }
         nativeStop();
@@ -690,30 +687,6 @@ public final class WaylandServer {
         return WaylandWindowRegistry.isWindowPointerLocked(winId);
     }
 
-    public static boolean openStreamSink(Surface encSurface, int width, int height, int fps) {
-        return started && encSurface != null && encSurface.isValid() && width > 0 && height > 0 && fps > 0
-            && nativeStreamSinkOpen(encSurface, width, height, fps);
-    }
-    public static void closeStreamSink() {
-        if (started) nativeStreamSinkClose();
-    }
-    public static boolean setStreamLayout(int layoutEpoch, int[] winIds, int[] tileRects, int[] logicalSizes, int[] scales120) {
-        return started && winIds != null && tileRects != null && logicalSizes != null && scales120 != null
-            && nativeStreamSetLayout(layoutEpoch, winIds, tileRects, logicalSizes, scales120);
-    }
-    public static void streamResubmitLast() {
-        if (started) nativeStreamResubmitLast();
-    }
-    public static long streamSubmittedCount() {
-        return started ? nativeStreamSubmittedCount() : 0L;
-    }
-    public static boolean lookupStreamFrameMeta(long ptsUs, long[] outMeta) {
-        return started && outMeta != null && outMeta.length >= 2 && nativeStreamLookupMeta(ptsUs, outMeta);
-    }
-    public static void setStreamPointerLock(int winId, boolean locked) {
-        if (started && winId > 0) nativeStreamSetPointerLock(winId, locked);
-    }
-
     public static long openStreamSinkEx(Surface encSurface, Surface cursorParentSurface,
                                         int width, int height, int fps, int mode, long replaceToken) {
         if (!started || encSurface == null || !encSurface.isValid()
@@ -724,35 +697,10 @@ public final class WaylandServer {
             encSurface, cursorParentSurface, width, height, fps, mode, replaceToken);
     }
 
-    public static boolean closeStreamSinkToken(long ownerToken, boolean notifyRestore) {
-        return closeStreamSinkTokenBounded(ownerToken, notifyRestore, 0);
-    }
-
     public static boolean closeStreamSinkTokenBounded(
             long ownerToken, boolean notifyRestore, int maxWaitMs) {
         if (!started || ownerToken <= 0L) return true;
         return nativeStreamSinkCloseToken(ownerToken, notifyRestore, Math.max(0, maxWaitMs));
-    }
-
-    public static boolean setStreamLayoutToken(long ownerToken, int layoutEpoch, int[] winIds,
-                                               int[] tileRects, int[] logicalSizes, int[] scales120) {
-        return started && ownerToken > 0L
-            && winIds != null && tileRects != null && logicalSizes != null && scales120 != null
-            && nativeStreamSetLayoutToken(
-                ownerToken, layoutEpoch, winIds, tileRects, logicalSizes, scales120);
-    }
-
-    public static boolean streamResubmitLastToken(long ownerToken) {
-        return started && ownerToken > 0L && nativeStreamResubmitLastToken(ownerToken);
-    }
-
-    public static long streamSubmittedCountToken(long ownerToken) {
-        return started && ownerToken > 0L ? nativeStreamSubmittedCountToken(ownerToken) : 0L;
-    }
-
-    public static boolean lookupStreamFrameMetaToken(long ownerToken, long ptsUs, long[] outMeta) {
-        return started && ownerToken > 0L && outMeta != null && outMeta.length >= 2
-            && nativeStreamLookupMetaToken(ownerToken, ptsUs, outMeta);
     }
 
     public static boolean desktopResizeSink(long ownerToken, int width, int height) {
@@ -1289,23 +1237,11 @@ public final class WaylandServer {
         int virtW, int virtH, int scale120, int flags);
     private static native void nativeDetachSurface(int winId);
     private static native boolean nativeDetachSurfaceIfMatch(int winId, Surface expectedSurface);
-    private static native boolean nativeStreamSinkOpen(Surface encSurface, int width, int height, int fps);
-    private static native void nativeStreamSinkClose();
-    private static native boolean nativeStreamSetLayout(int layoutEpoch, int[] winIds, int[] tileRects, int[] logicalSizes, int[] scales120);
-    private static native void nativeStreamResubmitLast();
-    private static native long nativeStreamSubmittedCount();
-    private static native boolean nativeStreamLookupMeta(long ptsUs, long[] outMeta);
-    private static native void nativeStreamSetPointerLock(int winId, boolean locked);
     private static native long nativeStreamSinkOpenEx(
         Surface encSurface, Surface cursorParentSurface,
         int width, int height, int fps, int mode, long replaceToken);
     private static native boolean nativeStreamSinkCloseToken(
         long ownerToken, boolean notifyRestore, int maxWaitMs);
-    private static native boolean nativeStreamSetLayoutToken(
-        long ownerToken, int layoutEpoch, int[] winIds, int[] tileRects, int[] logicalSizes, int[] scales120);
-    private static native boolean nativeStreamResubmitLastToken(long ownerToken);
-    private static native long nativeStreamSubmittedCountToken(long ownerToken);
-    private static native boolean nativeStreamLookupMetaToken(long ownerToken, long ptsUs, long[] outMeta);
     private static native boolean nativeDesktopResizeSink(long ownerToken, int width, int height);
     private static native void nativeDesktopSetPaused(long ownerToken, boolean paused);
     private static native void nativeDesktopSetWindows(

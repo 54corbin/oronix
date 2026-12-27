@@ -934,11 +934,11 @@ static void test_suite7_real_eventfd_wakeup_and_lock_order(void) {
 
 /* ============================================================================
  * Suite 8: wp_presentation v1 (clock_id, exact ns, flags, seq=0, output recovery,
- *          external display latch vs Aquicast stream flags=0)
+ *          external display latch)
  * ============================================================================ */
 static void test_suite8_wp_presentation_v1(void) {
     reset_server_state();
-    ANativeWindow nw = {88}, nw_ext = {89}, enc_nw = {90};
+    ANativeWindow nw = {88}, nw_ext = {89};
     int fd = setup_base_client(0, 4); /* binds wl_output on oid 9 */
     assert(g_clients[0].primary_output_id == 9U);
     assert(g_clients[0].pres_fb_inflight == 0);
@@ -1076,43 +1076,11 @@ static void test_suite8_wp_presentation_v1(void) {
     assert(g_evs[pr_ev].args[6] == 0x1U);      /* VSYNC ONLY, NO HW_CLOCK */
     assert(g_clients[0].pres_fb_inflight == 0);
 
-    /* 5. Aquicast stream (stream_active == 1): flags == 0U (NO VSYNC, NO HW_CLOCK), seq == 0 */
     Java_today_honkai_oronix_WaylandServer_nativeDetachSurface(&g_mock_env, g_cls, wid);
-    assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpen(
-        &g_mock_env, g_cls, (jobject)&enc_nw, 1920, 1080, 60) == JNI_TRUE);
-    {
-        struct wl_test_int_array a_w = { .len = 1, .data = { wid } };
-        struct wl_test_int_array a_t = { .len = 4, .data = { 0, 0, 1920, 1080 } };
-        struct wl_test_int_array a_l = { .len = 2, .data = { 1920, 1080 } };
-        struct wl_test_int_array a_s = { .len = 1, .data = { 120 } };
-        assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSetLayout(
-            &g_mock_env, g_cls, 1, (jintArray)&a_w, (jintArray)&a_t,
-            (jintArray)&a_l, (jintArray)&a_s) == JNI_TRUE);
-    }
-    assert(w->stream_active == 1 && w->external_vsync == 1);
-    send_u32_2(0, 61, 1, 20, 80);
-    send_attach_commit(0, 20, 201);
-    run_pending();
-    assert(w->ext_vsync_armed == 1);
-    drain_client_out(0, fd);
-    clear_evs();
-    uint64_t stream_fire_us = w->ext_vsync_next_us;
-    pthread_mutex_lock(&g_lock);
-    drain_external_vsyncs_locked(stream_fire_us);
-    pthread_mutex_unlock(&g_lock);
-    drain_client_out(0, fd);
-    pr_ev = find_ev(80, 1);
-    assert(pr_ev >= 0);
-    assert(g_evs[pr_ev].args[3] == 16666667U); /* 60Hz sink refresh_ns */
-    assert(g_evs[pr_ev].args[4] == 0U && g_evs[pr_ev].args[5] == 0U);
-    assert(g_evs[pr_ev].args[6] == 0U);        /* stream_active -> flags == 0U (neither VSYNC nor HW_CLOCK!) */
-    assert(g_clients[0].pres_fb_inflight == 0);
-
-    Java_today_honkai_oronix_WaylandServer_nativeStreamSinkClose(&g_mock_env, g_cls);
     close(fd);
     reset_server_state();
     assert(g_live_gws == 0 && g_live_gbufs == 0 && g_nsub_mbs == 0);
-    printf("  [PASS] Suite 8: wp_presentation v1 exact ns, flags, seq=0, output recovery & stream flags=0\n");
+    printf("  [PASS] Suite 8: wp_presentation v1 exact ns, flags, seq=0, output recovery & external latch\n");
 }
 
 /* ============================================================================
@@ -1497,7 +1465,7 @@ static void test_suite9_wp_presentation_discards_and_mailbox(void) {
     drain_client_out(0, fd);
     assert(find_ev(507, 2) >= 0 && g_nsub_mbs == 0 && g_clients[0].pres_fb_inflight == 0);
 
-    /* Re-attach & verify nativeStreamSetLayout Phase A discards c_pres_fb while preserving uncommitted p_pres_fb */
+    /* Re-attach & verify nativeDesktopSetWindows Phase A discards c_pres_fb while preserving uncommitted p_pres_fb */
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, wid, (jobject)&nw, 1080, 2400, 1080, 2400, 240, 0) == JNI_TRUE);
     run_pending();
@@ -1508,21 +1476,24 @@ static void test_suite9_wp_presentation_discards_and_mailbox(void) {
     drain_client_out(0, fd);
     clear_evs();
     ANativeWindow enc_nw2 = {92};
-    assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpen(
-        &g_mock_env, g_cls, (jobject)&enc_nw2, 1920, 1080, 60) == JNI_TRUE);
+    jlong desk_tok9 = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
+        &g_mock_env, g_cls, (jobject)&enc_nw2, NULL, 1920, 1080, 60, WLGPU_SINK_MODE_DESKTOP, 0);
+    assert(desk_tok9 > 0);
     {
         struct wl_test_int_array a_w = { .len = 1, .data = { wid } };
-        struct wl_test_int_array a_t = { .len = 4, .data = { 0, 0, 1920, 1080 } };
         struct wl_test_int_array a_l = { .len = 2, .data = { 1920, 1080 } };
         struct wl_test_int_array a_s = { .len = 1, .data = { 120 } };
-        assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSetLayout(
-            &g_mock_env, g_cls, 1, (jintArray)&a_w, (jintArray)&a_t,
-            (jintArray)&a_l, (jintArray)&a_s) == JNI_TRUE);
+        struct wl_test_int_array a_f = { .len = 1, .data = { WL_DESK_STATE_ACTIVATED } };
+        struct wl_test_int_array a_c = { .len = 1, .data = { 0 } };
+        Java_today_honkai_oronix_WaylandServer_nativeDesktopSetWindows(
+            &g_mock_env, g_cls, desk_tok9, (jintArray)&a_w, (jintArray)&a_l,
+            (jintArray)&a_s, (jintArray)&a_f, (jintArray)&a_c, 1, 60.0f);
     }
     drain_client_out(0, fd);
     assert(find_ev(508, 2) >= 0 && find_ev(509, 2) < 0 && g_clients[0].pres_fb_inflight == 1);
-    /* Close stream sink (detach_stream_win_locked) -> still preserves uncommitted 509, re-attach & commit -> presented */
-    Java_today_honkai_oronix_WaylandServer_nativeStreamSinkClose(&g_mock_env, g_cls);
+    /* Close Desktop sink (detach_stream_win_locked) -> still preserves uncommitted 509, re-attach & commit -> presented */
+    assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSinkCloseToken(
+        &g_mock_env, g_cls, desk_tok9, JNI_TRUE, 150) == JNI_TRUE);
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, wid, (jobject)&nw, 1080, 2400, 1080, 2400, 240, 0) == JNI_TRUE);
     run_pending();
@@ -1668,18 +1639,20 @@ static void test_suite10_wp_presentation_audit_hardening(void) {
     drain_client_out(0, fd);
     assert(find_ev(605, 1) >= 0 && g_clients[0].pres_fb_inflight == 0);
 
-    /* --- Finding 1b: Direct Aquicast stream (enc_nw) -> Display-0 (nw_d0) surface swap --- */
+    /* --- Finding 1b: Direct Desktop sink (enc_nw) -> Display-0 (nw_d0) surface swap --- */
     Java_today_honkai_oronix_WaylandServer_nativeDetachSurface(&g_mock_env, g_cls, wid);
-    assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpen(
-        &g_mock_env, g_cls, (jobject)&enc_nw, 1920, 1080, 60) == JNI_TRUE);
+    jlong desk_tok10 = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
+        &g_mock_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 60, WLGPU_SINK_MODE_DESKTOP, 0);
+    assert(desk_tok10 > 0);
     {
         struct wl_test_int_array a_w = { .len = 1, .data = { wid } };
-        struct wl_test_int_array a_t = { .len = 4, .data = { 0, 0, 1920, 1080 } };
         struct wl_test_int_array a_l = { .len = 2, .data = { 1920, 1080 } };
         struct wl_test_int_array a_s = { .len = 1, .data = { 120 } };
-        assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSetLayout(
-            &g_mock_env, g_cls, 1, (jintArray)&a_w, (jintArray)&a_t,
-            (jintArray)&a_l, (jintArray)&a_s) == JNI_TRUE);
+        struct wl_test_int_array a_f = { .len = 1, .data = { WL_DESK_STATE_ACTIVATED } };
+        struct wl_test_int_array a_c = { .len = 1, .data = { 0 } };
+        Java_today_honkai_oronix_WaylandServer_nativeDesktopSetWindows(
+            &g_mock_env, g_cls, desk_tok10, (jintArray)&a_w, (jintArray)&a_l,
+            (jintArray)&a_s, (jintArray)&a_f, (jintArray)&a_c, 1, 60.0f);
     }
     assert(w->stream_active == 1 && w->nw == &enc_nw);
     g_wl_gpu.present_try_rc = 1;
@@ -1744,15 +1717,16 @@ static void test_suite10_wp_presentation_audit_hardening(void) {
     assert(find_ev(610, 2) >= 0 && find_ev(610, 1) < 0 && g_clients[0].pres_fb_inflight == 0);
     (void)nw_alt2;
 
-    /* --- Finding 2: Aquicast culled window (tw == 0 && th == 0) --- */
+    /* --- Finding 2: Desktop culled window (culled == 1 / WL_DESK_STATE_CULLED) --- */
     {
         struct wl_test_int_array a_w = { .len = 1, .data = { wid } };
-        struct wl_test_int_array a_t = { .len = 4, .data = { 0, 0, 1920, 1080 } };
         struct wl_test_int_array a_l = { .len = 2, .data = { 1920, 1080 } };
         struct wl_test_int_array a_s = { .len = 1, .data = { 120 } };
-        assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSetLayout(
-            &g_mock_env, g_cls, 2, (jintArray)&a_w, (jintArray)&a_t,
-            (jintArray)&a_l, (jintArray)&a_s) == JNI_TRUE);
+        struct wl_test_int_array a_f = { .len = 1, .data = { WL_DESK_STATE_ACTIVATED } };
+        struct wl_test_int_array a_c = { .len = 1, .data = { 0 } };
+        Java_today_honkai_oronix_WaylandServer_nativeDesktopSetWindows(
+            &g_mock_env, g_cls, desk_tok10, (jintArray)&a_w, (jintArray)&a_l,
+            (jintArray)&a_s, (jintArray)&a_f, (jintArray)&a_c, 1, 60.0f);
     }
     assert(w->stream_active == 1 && w->stream_culled == 0);
     g_wl_gpu.present_try_rc = 1;
@@ -1770,15 +1744,16 @@ static void test_suite10_wp_presentation_audit_hardening(void) {
     drain_client_out(0, fd);
     clear_evs();
 
-    /* Transition visible -> culled (tw==0 && th==0): discards 620..623 immediately, preserves uncommitted 624 */
+    /* Transition visible -> culled: discards 620..623 immediately, preserves uncommitted 624 */
     {
         struct wl_test_int_array a_w = { .len = 1, .data = { wid } };
-        struct wl_test_int_array a_t = { .len = 4, .data = { 0, 0, 0, 0 } };
         struct wl_test_int_array a_l = { .len = 2, .data = { 1920, 1080 } };
         struct wl_test_int_array a_s = { .len = 1, .data = { 120 } };
-        assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSetLayout(
-            &g_mock_env, g_cls, 3, (jintArray)&a_w, (jintArray)&a_t,
-            (jintArray)&a_l, (jintArray)&a_s) == JNI_TRUE);
+        struct wl_test_int_array a_f = { .len = 1, .data = { WL_DESK_STATE_CULLED } };
+        struct wl_test_int_array a_c = { .len = 1, .data = { 1 } };
+        Java_today_honkai_oronix_WaylandServer_nativeDesktopSetWindows(
+            &g_mock_env, g_cls, desk_tok10, (jintArray)&a_w, (jintArray)&a_l,
+            (jintArray)&a_s, (jintArray)&a_f, (jintArray)&a_c, 1, 60.0f);
     }
     drain_client_out(0, fd);
     assert(w->stream_culled == 1 && w->mb_buf == NULL && w->mb_pres_n == 0);
@@ -1802,27 +1777,28 @@ static void test_suite10_wp_presentation_audit_hardening(void) {
            find_ev(627, 2) >= 0 && find_ev(628, 2) >= 0);
     assert(g_clients[0].pres_fb_inflight == 0);
 
-    /* Unculling later & firing external VSync MUST NOT emit any stale presented! */
+    /* Unculling later & firing Desktop VSync MUST NOT emit any stale presented! */
     clear_evs();
     {
         struct wl_test_int_array a_w = { .len = 1, .data = { wid } };
-        struct wl_test_int_array a_t = { .len = 4, .data = { 0, 0, 1920, 1080 } };
         struct wl_test_int_array a_l = { .len = 2, .data = { 1920, 1080 } };
         struct wl_test_int_array a_s = { .len = 1, .data = { 120 } };
-        assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSetLayout(
-            &g_mock_env, g_cls, 4, (jintArray)&a_w, (jintArray)&a_t,
-            (jintArray)&a_l, (jintArray)&a_s) == JNI_TRUE);
+        struct wl_test_int_array a_f = { .len = 1, .data = { WL_DESK_STATE_ACTIVATED } };
+        struct wl_test_int_array a_c = { .len = 1, .data = { 0 } };
+        Java_today_honkai_oronix_WaylandServer_nativeDesktopSetWindows(
+            &g_mock_env, g_cls, desk_tok10, (jintArray)&a_w, (jintArray)&a_l,
+            (jintArray)&a_s, (jintArray)&a_f, (jintArray)&a_c, 1, 60.0f);
     }
     assert(w->stream_culled == 0);
-    pthread_mutex_lock(&g_lock);
-    drain_external_vsyncs_locked(now_us() + 50000ULL);
-    pthread_mutex_unlock(&g_lock);
+    Java_today_honkai_oronix_WaylandServer_nativeDesktopVsync(
+        &g_mock_env, g_cls, desk_tok10, (jlong)((now_us() + 50000ULL) * 1000ULL));
     drain_client_out(0, fd);
     for (uint32_t id = 620; id <= 628; id++) assert(find_ev(id, 1) < 0);
     assert(g_clients[0].pres_fb_inflight == 0);
 
-    /* Close stream and re-attach Display-0 for Findings 3, 4, 5 */
-    Java_today_honkai_oronix_WaylandServer_nativeStreamSinkClose(&g_mock_env, g_cls);
+    /* Close Desktop sink and re-attach Display-0 for Findings 3, 4, 5 */
+    assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSinkCloseToken(
+        &g_mock_env, g_cls, desk_tok10, JNI_TRUE, 150) == JNI_TRUE);
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, wid, (jobject)&nw_d0, 1080, 2400, 1080, 2400, 240, 0) == JNI_TRUE);
     run_pending();

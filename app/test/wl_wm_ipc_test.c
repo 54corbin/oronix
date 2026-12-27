@@ -496,7 +496,7 @@ static void test_suite3_configure_wins_routing_and_actions(void) {
     for (int i = 0; i < 200; i++) {
         pthread_mutex_lock(&g_lock);
         struct wl_win *w = find_win(wid);
-        if (w && w->stream_active && w->stream_is_desktop && w->phys_w == 1600 && w->phys_h == 1200) {
+        if (w && w->stream_active && w->phys_w == 1600 && w->phys_h == 1200) {
             configured = 1;
         }
         pthread_mutex_unlock(&g_lock);

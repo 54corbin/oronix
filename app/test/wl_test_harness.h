@@ -120,7 +120,6 @@ struct wl_test_gpu_state {
     int cnt_destroy;
     int cnt_sink_open;
     int cnt_sink_close;
-    int cnt_sink_composite;
     int sink_open_fail;
     int last_init_target_mode;
     char last_init_path[256];
@@ -129,25 +128,9 @@ struct wl_test_gpu_state {
 
     /* Shared mock stream sink state */
     int sink_open;
-    int sink_dirty;
-    int sink_force_resubmit;
     ANativeWindow *sink_nw;
     int32_t sink_w, sink_h, sink_fps;
-    uint32_t sink_layout_epoch;
-    int64_t sink_next_submit_ns;
-    int64_t sink_last_pts_us;
     uint64_t sink_submitted;
-    struct {
-        int valid;
-        int64_t pts_us;
-        uint32_t epoch;
-        int64_t submit_mono_us;
-    } sink_meta[WLGPU_STREAM_META_CAP];
-    uint32_t sink_meta_write_idx;
-    struct wlgpu_stream_layer last_composite_layers[WLGPU_STREAM_MAX_LAYERS];
-    int last_composite_nlayers;
-    uint32_t last_composite_epoch;
-    int last_composite_forced;
 
     /* Mock Desktop compositor & anti-ANR reaper observability */
     int sink_mode;
@@ -248,14 +231,6 @@ JNIEXPORT jlong JNICALL Java_today_honkai_oronix_WaylandServer_nativeStreamSinkO
     JNIEnv *, jclass, jobject, jobject, jint, jint, jint, jint, jlong);
 JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeStreamSinkCloseToken(
     JNIEnv *, jclass, jlong, jboolean, jint);
-JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeStreamSetLayoutToken(
-    JNIEnv *, jclass, jlong, jint, jintArray, jintArray, jintArray, jintArray);
-JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeStreamResubmitLastToken(
-    JNIEnv *, jclass, jlong);
-JNIEXPORT jlong JNICALL Java_today_honkai_oronix_WaylandServer_nativeStreamSubmittedCountToken(
-    JNIEnv *, jclass, jlong);
-JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeStreamLookupMetaToken(
-    JNIEnv *, jclass, jlong, jlong, jlongArray);
 JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeDesktopResizeSink(
     JNIEnv *, jclass, jlong, jint, jint);
 JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeDesktopSetPaused(

@@ -465,7 +465,6 @@ struct touch_pt {
     uint32_t surf_id;
     float ox, oy; /* target surface origin in virtual pixels */
     int popup_id;
-    uint8_t on_popup; /* 1 when touch down targeted an inline/separate popup (raw tile coords) */
 };
 
 struct wl_win {
@@ -484,7 +483,6 @@ struct wl_win {
     int focused;
     int ptr_locked;           /* active zwp_locked_pointer_v1 targeting this window */
     int ptr_lock_reported;    /* last state emitted via CB_PTR_LOCK */
-    int stream_ptr_locked;    /* host (Aquicast browser) confirmed DOM Pointer Lock active */
     int ptr_constrained;      /* active locked or confined pointer constraint targeting this window */
     int ptr_constr_inhibited; /* host forced escape (Ctrl+Alt+G); blocks auto re-lock until click or refocus */
     uint32_t saved_ptr_surf;
@@ -516,11 +514,6 @@ struct wl_win {
     uint32_t ext_tx_seen_seq;
     int stream_active;
     int stream_culled;
-    int stream_slot;
-    int32_t stream_tile_x, stream_tile_y, stream_tile_w, stream_tile_h;
-    int stream_fit_active;
-    int32_t stream_fit_x, stream_fit_y, stream_fit_w, stream_fit_h;
-    int32_t stream_fit_src_w, stream_fit_src_h;
     int stream_saved_valid;
     int32_t stream_saved_disp_w, stream_saved_disp_h;
     int32_t stream_saved_phys_w, stream_saved_phys_h;
@@ -540,7 +533,6 @@ struct wl_win {
     uint8_t  deco_bound;        /* 1=client bound zxdg_toplevel_decoration_v1 */
     uint8_t  deco_client_req;   /* 0=unset, 1=CLIENT_SIDE, 2=SERVER_SIDE */
     uint8_t  deco_mode_sent;    /* negotiated decoration mode sent: 1=CSD, 2=SSD */
-    uint8_t  stream_is_desktop; /* 1=Desktop compositor mode, 0=Aquicast Atlas */
     uint32_t wm_states;         /* Desktop state bitmask (WL_DESK_STATE_*) */
     int32_t  min_w, min_h;      /* xdg_toplevel.set_min_size (logical px, 0=unbounded) */
     int32_t  max_w, max_h;      /* xdg_toplevel.set_max_size (logical px, 0=unbounded) */
@@ -761,7 +753,6 @@ struct wl_client {
     float ptr_view_x, ptr_view_y;
     int ptr_view_win_id;
     int ptr_view_popup_id;
-    uint8_t ptr_view_fit;
     uint32_t mods_depressed;
     uint32_t phys_mods_depressed;
     uint32_t virt_mods_depressed;

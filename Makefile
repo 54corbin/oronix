@@ -97,7 +97,6 @@ WL_TESTS := \
 	wl_cursor_test \
 	wl_external_display_test \
 	wl_tablet_cursor_test \
-	wl_stream_test \
 	wl_log_test \
 	wl_opaque_region_test \
 	wl_desktop_proto_test \
