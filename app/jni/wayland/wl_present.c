@@ -158,8 +158,8 @@ int surf_is_fully_opaque(const struct wl_surf *s) {
     } else {
         int64_t sc = s->scale > 0 ? (int64_t)s->scale : 1;
         if (s->c_sw > 0 && s->c_sh > 0) {
-            lw = ((int64_t)s->c_sw + sc - 1) / sc;
-            lh = ((int64_t)s->c_sh + sc - 1) / sc;
+            lw = ((int64_t)s->c_sw + 255LL) >> 8;
+            lh = ((int64_t)s->c_sh + 255LL) >> 8;
         } else if (s->c_bw > 0 && s->c_bh > 0) {
             lw = ((int64_t)s->c_bw + sc - 1) / sc;
             lh = ((int64_t)s->c_bh + sc - 1) / sc;

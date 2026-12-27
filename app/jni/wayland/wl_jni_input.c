@@ -148,13 +148,16 @@ static void dispatch_pointer_locked(struct wl_win *win, int popupId, int kind,
         root_sid = p->surf_id;
         hit_pi = (int)(p - g_popups);
     } else if (kind == 0 || kind == 1 || kind == 2) {
-        /* Hit-test popups in raw tile space before applying root-only stream aspect-fit unmapping. */
-        int pi = find_popup_at(wi, x, y);
-        if (pi < 0 && c->nptr_btns > 0 && c->ptr_grab_popup_id > 0) {
+        /* Hit-test popups in raw tile space before applying root-only stream aspect-fit unmapping.
+         * Hold implicit button grab on the active surface/popup while any button is depressed. */
+        int pi = -1;
+        if (c->nptr_btns > 0 && c->ptr_grab_popup_id > 0) {
             struct wl_popup *gp = find_popup(c->ptr_grab_popup_id);
             if (gp && gp->win_idx == wi && gp->mapped && !gp->done_sent) {
                 pi = (int)(gp - g_popups);
             }
+        } else if (c->nptr_btns == 0) {
+            pi = find_popup_at(wi, x, y);
         }
         if (pi >= 0) {
             hit_pi = pi;
@@ -227,10 +230,16 @@ static void dispatch_pointer_locked(struct wl_win *win, int popupId, int kind,
         struct wl_ptr_constraint *conf = ptr_active_confine_for_win(c, wi);
         uint32_t target;
         int32_t fx, fy;
+        int btn_grabbed = (!conf && c->nptr_btns > 0 && c->focused_ptr_surf != 0 &&
+                           surf_get(c, c->focused_ptr_surf) != NULL &&
+                           find_win_idx_for_surf(c, c->focused_ptr_surf) == wi);
         if (conf) {
             target = conf->surf_id;
             surf_local_fixed(c, win, popupId, target, x, y, eff_s120, &fx, &fy);
             ptr_constraint_clamp_pos(c, conf, &fx, &fy);
+        } else if (btn_grabbed) {
+            target = c->focused_ptr_surf;
+            surf_local_fixed(c, win, popupId, target, x, y, eff_s120, &fx, &fy);
         } else {
             if (kind == 1) {
                 win->ptr_constr_inhibited = 0;
@@ -287,6 +296,28 @@ static void dispatch_pointer_locked(struct wl_win *win, int popupId, int kind,
             if (c->nptr_btns == 0) c->ptr_grab_popup_id = 0;
         }
         send_pointer_frame(c);
+        if (!conf && kind == 2 && btn_grabbed && c->nptr_btns == 0) {
+            /* Implicit button grab ended: if pointer now rests on another surface inside
+             * the same surface tree, transition focus cleanly without a spurious enter. */
+            struct wl_surf *rs = surf_get(c, root_sid);
+            if (rs) {
+                float vx = win_d2v_x(win, rx), vy = win_d2v_y(win, ry);
+                double sc = eff_s120 > 0 ? (double)eff_s120 : 120.0;
+                double lx = (double)vx * 120.0 / sc;
+                double ly = (double)vy * 120.0 / sc;
+                uint32_t nt = 0;
+                int32_t nox_l = 0, noy_l = 0;
+                if (wl_surf_tree_hit_test(c, rs, -rs->c_gx, -rs->c_gy, lx, ly,
+                                          0, 0, &nt, &nox_l, &noy_l) && nt != c->focused_ptr_surf) {
+                    float nox_px = (float)((double)nox_l * sc / 120.0);
+                    float noy_px = (float)((double)noy_l * sc / 120.0);
+                    int32_t nfx = to_fixed(vx - nox_px, eff_s120);
+                    int32_t nfy = to_fixed(vy - noy_px, eff_s120);
+                    ensure_pointer_at_locked(c, nt, timeMs, nfx, nfy);
+                    target = nt;
+                }
+            }
+        }
         if (!conf) ptr_constraints_maybe_activate_for_surf(c, target);
     }
     flush_or_wake(c);

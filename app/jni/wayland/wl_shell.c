@@ -176,18 +176,42 @@ int find_surf_host(struct wl_client *c, struct wl_surf *s, struct surf_host *h) 
 int surf_log_size(const struct wl_surf *s, int32_t *lw, int32_t *lh) {
     if (!s) return 0;
     if (s->c_dw > 0 && s->c_dh > 0) { *lw = s->c_dw; *lh = s->c_dh; return 1; }
-    int32_t sc = s->scale > 0 ? s->scale : 1;
     if (s->c_sw > 0 && s->c_sh > 0) {
-        *lw = s->c_sw / sc > 0 ? s->c_sw / sc : 1;
-        *lh = s->c_sh / sc > 0 ? s->c_sh / sc : 1;
+        /* wp_viewport.set_source is already in surface-local (buffer_scale-applied) coords. */
+        int32_t w = (s->c_sw + 128) >> 8;
+        int32_t h = (s->c_sh + 128) >> 8;
+        *lw = w > 0 ? w : 1;
+        *lh = h > 0 ? h : 1;
         return 1;
     }
+    int32_t sc = s->scale > 0 ? s->scale : 1;
     if (s->c_bw > 0 && s->c_bh > 0) {
         *lw = (int32_t)s->c_bw / sc > 0 ? (int32_t)s->c_bw / sc : 1;
         *lh = (int32_t)s->c_bh / sc > 0 ? (int32_t)s->c_bh / sc : 1;
         return 1;
     }
     return 0;
+}
+
+int surf_validate_viewport(struct wl_client *c, const struct wl_surf *s, uint32_t eff_bw, uint32_t eff_bh) {
+    if (!c || !s || s->c_sw <= 0 || s->c_sh <= 0) return 1;
+    uint32_t err_oid = s->viewport_id ? s->viewport_id : s->id;
+    if (eff_bw > 0 && eff_bh > 0) {
+        int64_t sc = s->scale > 0 ? (int64_t)s->scale : 1;
+        int64_t src_r = ((int64_t)s->c_sx + (int64_t)s->c_sw) * sc;
+        int64_t src_b = ((int64_t)s->c_sy + (int64_t)s->c_sh) * sc;
+        if (src_r > (int64_t)eff_bw * 256LL || src_b > (int64_t)eff_bh * 256LL) {
+            send_error(c, err_oid, WP_VIEWPORT_ERROR_OUT_OF_BUFFER, "out_of_buffer");
+            return 0;
+        }
+    }
+    if (s->c_dw <= 0 || s->c_dh <= 0) {
+        if ((s->c_sw & 0xFF) != 0 || (s->c_sh & 0xFF) != 0) {
+            send_error(c, err_oid, WP_VIEWPORT_ERROR_BAD_SIZE, "bad_size");
+            return 0;
+        }
+    }
+    return 1;
 }
 
 /* Place xdg_surface window-geometry origin at (0,0) of the host SurfaceView without squishing. */

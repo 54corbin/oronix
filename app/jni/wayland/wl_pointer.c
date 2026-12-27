@@ -205,8 +205,8 @@ static int ptr_constraint_bounds(struct wl_client *c, const struct wl_ptr_constr
     if (!has_rect) return -1;
     *fx0 = (int32_t)(x0 * 256);
     *fy0 = (int32_t)(y0 * 256);
-    *fx1 = (int32_t)(x1 * 256 - 1);
-    *fy1 = (int32_t)(y1 * 256 - 1);
+    *fx1 = (int32_t)((x1 - 1) * 256);
+    *fy1 = (int32_t)((y1 - 1) * 256);
     return 1;
 }
 
@@ -331,7 +331,9 @@ void ptr_constraint_maybe_activate(struct wl_client *c, struct wl_ptr_constraint
     int br = ptr_constraint_bounds(c, pc, &x0, &y0, &x1, &y1);
     if (br == 0) return; /* empty region */
     if (pc->has_region && br == 1 && c->ptr_pos_valid) {
-        if (c->ptr_fx < x0 || c->ptr_fx > x1 || c->ptr_fy < y0 || c->ptr_fy > y1) return;
+        double px = (double)c->ptr_fx / 256.0;
+        double py = (double)c->ptr_fy / 256.0;
+        if (!wl_region_contains_pt(&pc->region, px, py)) return;
     }
 
     if (pc->kind == PTR_CONSTR_LOCK) {

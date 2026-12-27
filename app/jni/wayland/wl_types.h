@@ -246,12 +246,25 @@ enum obj_type {
 
 #define MAX_PRES_FBS 4
 #define WL_MAX_FRAME_CBS 16
+#define WL_MAX_REGION_RECTS 16
 
-/* Standard Wayland core protocol error codes (wayland.xml) */
-#define WL_SHM_ERROR_INVALID_FORMAT    0U
-#define WL_SHM_ERROR_INVALID_STRIDE    1U
-#define WL_SHM_ERROR_INVALID_FD        2U
-#define WL_SURFACE_ERROR_INVALID_SCALE 0U
+/* Standard Wayland core & xdg/viewporter/decoration protocol error codes */
+#define WL_SHM_ERROR_INVALID_FORMAT                  0U
+#define WL_SHM_ERROR_INVALID_STRIDE                  1U
+#define WL_SHM_ERROR_INVALID_FD                      2U
+#define WL_SURFACE_ERROR_INVALID_SCALE               0U
+#define WP_VIEWPORT_ERROR_BAD_VALUE                  0U
+#define WP_VIEWPORT_ERROR_BAD_SIZE                   1U
+#define WP_VIEWPORT_ERROR_OUT_OF_BUFFER              2U
+#define WP_VIEWPORT_ERROR_NO_SURFACE                 3U
+#define XDG_WM_BASE_ERROR_ROLE                       0U
+#define XDG_WM_BASE_ERROR_INVALID_SURFACE_STATE      4U
+#define XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED        2U
+#define XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER        3U
+#define XDG_TOPLEVEL_ERROR_INVALID_PARENT            1U
+#define ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ALREADY    1U
+#define ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED   2U
+#define ZXDG_TOPLEVEL_DECORATION_V1_ERROR_BAD_MODE   3U
 
 struct wl_pres_info {
     uint32_t output_id;
@@ -297,10 +310,17 @@ struct dmabuf_params {
     int bad;
 };
 
+struct wl_rect {
+    int32_t x, y, w, h;
+};
+
 struct wl_region {
     int empty;
     int exact_rect; /* 1 iff region is provably exact single rect [x, x+w) x [y, y+h) */
-    int64_t x, y, w, h;
+    int64_t x, y, w, h; /* bounding box (exact single rect when exact_rect == 1) */
+    struct wl_rect rects[WL_MAX_REGION_RECTS];
+    int nrects;     /* exact rect count when !overflow (0 when empty) */
+    int overflow;   /* 1 when rect count exceeded WL_MAX_REGION_RECTS -> fallback to bbox */
 };
 
 #define PTR_CONSTR_LOCK         1
@@ -367,7 +387,8 @@ struct wl_sub {
     int has_cached_scale;
     int32_t ch_scale;
     int has_cached_input;
-    int ch_input_empty;
+    int ch_has_input_region;
+    struct wl_region ch_input_reg;
     int has_cached_opaque;
     struct wl_region ch_opaque_reg;
     int32_t z_order;
@@ -413,7 +434,10 @@ struct wl_surf {
     int32_t p_gx, p_gy, p_gw, p_gh;
     int32_t c_gx, c_gy, c_gw, c_gh;
     int has_pending_input;
-    int p_input_empty, c_input_empty;
+    int p_has_input_region;
+    struct wl_region p_input_reg;
+    int c_has_input_region;
+    struct wl_region c_input_reg;
     int has_pending_opaque;
     struct wl_region p_opaque_reg;
     struct wl_region c_opaque_reg;
@@ -422,7 +446,9 @@ struct wl_surf {
     int32_t p_scale;
     struct wl_sub_list p_stack, c_stack;
     int stack_dirty;
+    uint32_t xdg_surf_id;
     int has_role;
+    uint8_t has_committed_buf;
     uint8_t is_cursor;
     uint8_t cursor_output_entered;
     uint8_t cursor_has_buf;

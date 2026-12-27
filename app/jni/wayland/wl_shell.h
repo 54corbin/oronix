@@ -31,6 +31,27 @@ int32_t client_agreed_output_scale(struct wl_client *c);
 void sync_client_output_scale(struct wl_client *c);
 int find_surf_host(struct wl_client *c, struct wl_surf *s, struct surf_host *h);
 int surf_log_size(const struct wl_surf *s, int32_t *lw, int32_t *lh);
+int surf_validate_viewport(struct wl_client *c, const struct wl_surf *s, uint32_t eff_bw, uint32_t eff_bh);
+static inline void surf_buf_src_rect(const struct wl_surf *s,
+                                     int32_t *sx, int32_t *sy, int32_t *sw, int32_t *sh) {
+    if (!s || s->c_sw <= 0 || s->c_sh <= 0) {
+        *sx = *sy = *sw = *sh = 0;
+        return;
+    }
+    int64_t sc = s->scale > 0 ? (int64_t)s->scale : 1;
+    int64_t x0 = ((int64_t)s->c_sx * sc) >> 8;
+    int64_t y0 = ((int64_t)s->c_sy * sc) >> 8;
+    int64_t x1 = (((int64_t)s->c_sx + (int64_t)s->c_sw) * sc + 128LL) >> 8;
+    int64_t y1 = (((int64_t)s->c_sy + (int64_t)s->c_sh) * sc + 128LL) >> 8;
+    int64_t w = x1 - x0;
+    int64_t h = y1 - y0;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    *sx = (int32_t)x0;
+    *sy = (int32_t)y0;
+    *sw = (int32_t)w;
+    *sh = (int32_t)h;
+}
 int root_phys_rect(const struct wl_surf *s, int32_t s120, int32_t host_w, int32_t host_h, int32_t *dx, int32_t *dy, int32_t *dw, int32_t *dh);
 void send_frac_scale(struct wl_client *c, struct wl_surf *s);
 void send_win_configure(struct wl_win *w);

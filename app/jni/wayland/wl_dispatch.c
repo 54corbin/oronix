@@ -1,50 +1,152 @@
 #include "wlbridge_priv.h"
 
-/* Sound single-rectangle / conservative bounding-box region ops:
- * exact_rect == 1 holds ONLY when the region is provably the exact filled rectangle
+/* Zero-heap multi-rectangle wl_region operations (exact up to WL_MAX_REGION_RECTS,
+ * conservative bounding-box fallback on overflow):
+ * exact_rect == 1 holds ONLY when the region is provably the exact single filled rectangle
  * [x, x+w) x [y, y+h) (zero false positives for wl_surface.set_opaque_region). */
+static void wl_region_coalesce_rects(struct wl_rect *rects, int *n_inout) {
+    int n = *n_inout;
+    int changed = 1;
+    while (changed && n > 1) {
+        changed = 0;
+        for (int i = 0; i < n && !changed; i++) {
+            int64_t ix1 = rects[i].x, iy1 = rects[i].y;
+            int64_t ix2 = ix1 + rects[i].w, iy2 = iy1 + rects[i].h;
+            for (int j = i + 1; j < n; j++) {
+                int64_t jx1 = rects[j].x, jy1 = rects[j].y;
+                int64_t jx2 = jx1 + rects[j].w, jy2 = jy1 + rects[j].h;
+                if (ix1 <= jx1 && iy1 <= jy1 && ix2 >= jx2 && iy2 >= jy2) {
+                    rects[j] = rects[--n];
+                    changed = 1;
+                    break;
+                }
+                if (jx1 <= ix1 && jy1 <= iy1 && jx2 >= ix2 && jy2 >= iy2) {
+                    rects[i] = rects[--n];
+                    changed = 1;
+                    break;
+                }
+                if (iy1 == jy1 && iy2 == jy2 && ix1 <= jx2 && jx1 <= ix2) {
+                    int64_t nx1 = ix1 < jx1 ? ix1 : jx1;
+                    int64_t nx2 = ix2 > jx2 ? ix2 : jx2;
+                    if (nx2 - nx1 <= INT32_MAX) {
+                        rects[i].x = (int32_t)nx1;
+                        rects[i].w = (int32_t)(nx2 - nx1);
+                        rects[j] = rects[--n];
+                        changed = 1;
+                        break;
+                    }
+                }
+                if (ix1 == jx1 && ix2 == jx2 && iy1 <= jy2 && jy1 <= iy2) {
+                    int64_t ny1 = iy1 < jy1 ? iy1 : jy1;
+                    int64_t ny2 = iy2 > jy2 ? iy2 : jy2;
+                    if (ny2 - ny1 <= INT32_MAX) {
+                        rects[i].y = (int32_t)ny1;
+                        rects[i].h = (int32_t)(ny2 - ny1);
+                        rects[j] = rects[--n];
+                        changed = 1;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    *n_inout = n;
+}
+
+static void wl_region_recompute_bbox(struct wl_region *reg) {
+    if (!reg || reg->overflow) return;
+    if (reg->nrects <= 0) {
+        reg->empty = 1;
+        reg->exact_rect = 0;
+        reg->nrects = 0;
+        reg->x = reg->y = reg->w = reg->h = 0;
+        return;
+    }
+    int64_t min_x = reg->rects[0].x;
+    int64_t min_y = reg->rects[0].y;
+    int64_t max_x = min_x + reg->rects[0].w;
+    int64_t max_y = min_y + reg->rects[0].h;
+    for (int i = 1; i < reg->nrects; i++) {
+        int64_t rx1 = reg->rects[i].x, ry1 = reg->rects[i].y;
+        int64_t rx2 = rx1 + reg->rects[i].w, ry2 = ry1 + reg->rects[i].h;
+        if (rx1 < min_x) min_x = rx1;
+        if (ry1 < min_y) min_y = ry1;
+        if (rx2 > max_x) max_x = rx2;
+        if (ry2 > max_y) max_y = ry2;
+    }
+    reg->x = min_x;
+    reg->y = min_y;
+    reg->w = max_x - min_x;
+    reg->h = max_y - min_y;
+    reg->empty = 0;
+    reg->exact_rect = (reg->nrects == 1) ? 1 : 0;
+}
+
 static void wl_region_add(struct wl_region *reg, int32_t x, int32_t y, int32_t w, int32_t h) {
     if (!reg || w <= 0 || h <= 0) return;
     int64_t bx1 = x, by1 = y;
     int64_t bx2 = bx1 + (int64_t)w, by2 = by1 + (int64_t)h;
-    if (reg->empty) {
+    if (reg->empty ||
+        (bx1 <= reg->x && by1 <= reg->y && bx2 >= reg->x + reg->w && by2 >= reg->y + reg->h)) {
+        /* Empty or new rect covers entire existing bbox -> union is exactly B */
+        reg->rects[0] = (struct wl_rect){ x, y, w, h };
+        reg->nrects = 1;
+        reg->overflow = 0;
         reg->x = bx1; reg->y = by1; reg->w = (int64_t)w; reg->h = (int64_t)h;
         reg->empty = 0;
         reg->exact_rect = 1;
         return;
     }
-    int64_t ax1 = reg->x, ay1 = reg->y;
-    int64_t ax2 = ax1 + reg->w, ay2 = ay1 + reg->h;
-    if (bx1 <= ax1 && by1 <= ay1 && bx2 >= ax2 && by2 >= ay2) {
-        /* New rect covers entire existing bbox -> union is exactly B */
-        reg->x = bx1; reg->y = by1; reg->w = (int64_t)w; reg->h = (int64_t)h;
-        reg->exact_rect = 1;
+    if (reg->overflow) {
+        int64_t nx1 = reg->x < bx1 ? reg->x : bx1;
+        int64_t ny1 = reg->y < by1 ? reg->y : by1;
+        int64_t nx2 = (reg->x + reg->w) > bx2 ? (reg->x + reg->w) : bx2;
+        int64_t ny2 = (reg->y + reg->h) > by2 ? (reg->y + reg->h) : by2;
+        reg->x = nx1; reg->y = ny1;
+        reg->w = nx2 - nx1; reg->h = ny2 - ny1;
+        reg->exact_rect = 0;
         return;
     }
-    if (reg->exact_rect) {
-        if (ax1 <= bx1 && ay1 <= by1 && ax2 >= bx2 && ay2 >= by2) {
-            return; /* Existing exact rect subsumes B */
-        }
-        if (ay1 == by1 && ay2 == by2 && bx1 <= ax2 && ax1 <= bx2) {
-            int64_t nx1 = ax1 < bx1 ? ax1 : bx1;
-            int64_t nx2 = ax2 > bx2 ? ax2 : bx2;
-            reg->x = nx1; reg->w = nx2 - nx1;
-            return;
-        }
-        if (ax1 == bx1 && ax2 == bx2 && by1 <= ay2 && ay1 <= by2) {
-            int64_t ny1 = ay1 < by1 ? ay1 : by1;
-            int64_t ny2 = ay2 > by2 ? ay2 : by2;
-            reg->y = ny1; reg->h = ny2 - ny1;
-            return;
-        }
+    /* Fast skip if an existing rect already subsumes B */
+    for (int i = 0; i < reg->nrects; i++) {
+        int64_t rx1 = reg->rects[i].x, ry1 = reg->rects[i].y;
+        int64_t rx2 = rx1 + reg->rects[i].w, ry2 = ry1 + reg->rects[i].h;
+        if (rx1 <= bx1 && ry1 <= by1 && rx2 >= bx2 && ry2 >= by2) return;
     }
-    int64_t nx1 = ax1 < bx1 ? ax1 : bx1;
-    int64_t ny1 = ay1 < by1 ? ay1 : by1;
-    int64_t nx2 = ax2 > bx2 ? ax2 : bx2;
-    int64_t ny2 = ay2 > by2 ? ay2 : by2;
-    reg->x = nx1; reg->y = ny1;
-    reg->w = nx2 - nx1; reg->h = ny2 - ny1;
-    reg->exact_rect = 0;
+    struct wl_rect tmp[WL_MAX_REGION_RECTS + 1];
+    int ntmp = reg->nrects;
+    if (ntmp > WL_MAX_REGION_RECTS) ntmp = WL_MAX_REGION_RECTS;
+    memcpy(tmp, reg->rects, (size_t)ntmp * sizeof(struct wl_rect));
+    tmp[ntmp++] = (struct wl_rect){ x, y, w, h };
+    wl_region_coalesce_rects(tmp, &ntmp);
+    if (ntmp <= WL_MAX_REGION_RECTS) {
+        memcpy(reg->rects, tmp, (size_t)ntmp * sizeof(struct wl_rect));
+        reg->nrects = ntmp;
+        reg->overflow = 0;
+        wl_region_recompute_bbox(reg);
+    } else {
+        int64_t nx1 = reg->x < bx1 ? reg->x : bx1;
+        int64_t ny1 = reg->y < by1 ? reg->y : by1;
+        int64_t nx2 = (reg->x + reg->w) > bx2 ? (reg->x + reg->w) : bx2;
+        int64_t ny2 = (reg->y + reg->h) > by2 ? (reg->y + reg->h) : by2;
+        reg->x = nx1; reg->y = ny1;
+        reg->w = nx2 - nx1; reg->h = ny2 - ny1;
+        reg->nrects = 0;
+        reg->overflow = 1;
+        reg->empty = 0;
+        reg->exact_rect = 0;
+    }
+}
+
+static void wl_region_push_piece(struct wl_rect *tmp, int *ntmp, int cap,
+                                 int64_t x1, int64_t y1, int64_t x2, int64_t y2) {
+    if (x2 <= x1 || y2 <= y1 || *ntmp >= cap) return;
+    if (x1 < INT32_MIN || x1 > INT32_MAX || y1 < INT32_MIN || y1 > INT32_MAX) return;
+    int64_t pw = x2 - x1, ph = y2 - y1;
+    if (pw <= 0 || ph <= 0) return;
+    if (pw > INT32_MAX) pw = INT32_MAX;
+    if (ph > INT32_MAX) ph = INT32_MAX;
+    tmp[(*ntmp)++] = (struct wl_rect){ (int32_t)x1, (int32_t)y1, (int32_t)pw, (int32_t)ph };
 }
 
 static void wl_region_subtract(struct wl_region *reg, int32_t x, int32_t y, int32_t w, int32_t h) {
@@ -57,31 +159,74 @@ static void wl_region_subtract(struct wl_region *reg, int32_t x, int32_t y, int3
         return; /* Disjoint from bbox */
     }
     if (bx1 <= ax1 && by1 <= ay1 && bx2 >= ax2 && by2 >= ay2) {
+        memset(reg, 0, sizeof(*reg));
         reg->empty = 1;
-        reg->exact_rect = 0;
-        reg->x = reg->y = reg->w = reg->h = 0;
         return;
     }
-    if (reg->exact_rect) {
+    if (reg->overflow) {
         if (by1 <= ay1 && by2 >= ay2) {
             if (bx1 <= ax1 && bx2 < ax2) {
                 reg->x = bx2; reg->w = ax2 - bx2;
-                return;
-            }
-            if (bx1 > ax1 && bx2 >= ax2) {
+            } else if (bx1 > ax1 && bx2 >= ax2) {
                 reg->w = bx1 - ax1;
-                return;
             }
         } else if (bx1 <= ax1 && bx2 >= ax2) {
             if (by1 <= ay1 && by2 < ay2) {
                 reg->y = by2; reg->h = ay2 - by2;
-                return;
-            }
-            if (by1 > ay1 && by2 >= ay2) {
+            } else if (by1 > ay1 && by2 >= ay2) {
                 reg->h = by1 - ay1;
-                return;
             }
         }
+        reg->exact_rect = 0;
+        return;
+    }
+    struct wl_rect tmp[WL_MAX_REGION_RECTS * 4];
+    int ntmp = 0;
+    const int cap = WL_MAX_REGION_RECTS * 4;
+    for (int i = 0; i < reg->nrects; i++) {
+        int64_t rx1 = reg->rects[i].x, ry1 = reg->rects[i].y;
+        int64_t rx2 = rx1 + reg->rects[i].w, ry2 = ry1 + reg->rects[i].h;
+        if (bx2 <= rx1 || bx1 >= rx2 || by2 <= ry1 || by1 >= ry2) {
+            if (ntmp < cap) tmp[ntmp++] = reg->rects[i];
+            continue;
+        }
+        int64_t ix1 = rx1 > bx1 ? rx1 : bx1;
+        int64_t iy1 = ry1 > by1 ? ry1 : by1;
+        int64_t ix2 = rx2 < bx2 ? rx2 : bx2;
+        int64_t iy2 = ry2 < by2 ? ry2 : by2;
+        /* Exact 4-way split of R \ (R ∩ B): top, bottom, left, right strips */
+        wl_region_push_piece(tmp, &ntmp, cap, rx1, ry1, rx2, iy1);
+        wl_region_push_piece(tmp, &ntmp, cap, rx1, iy2, rx2, ry2);
+        wl_region_push_piece(tmp, &ntmp, cap, rx1, iy1, ix1, iy2);
+        wl_region_push_piece(tmp, &ntmp, cap, ix2, iy1, rx2, iy2);
+    }
+    wl_region_coalesce_rects(tmp, &ntmp);
+    if (ntmp == 0) {
+        memset(reg, 0, sizeof(*reg));
+        reg->empty = 1;
+        return;
+    }
+    if (ntmp <= WL_MAX_REGION_RECTS) {
+        memcpy(reg->rects, tmp, (size_t)ntmp * sizeof(struct wl_rect));
+        reg->nrects = ntmp;
+        reg->overflow = 0;
+        wl_region_recompute_bbox(reg);
+    } else {
+        int64_t min_x = tmp[0].x, min_y = tmp[0].y;
+        int64_t max_x = min_x + tmp[0].w, max_y = min_y + tmp[0].h;
+        for (int i = 1; i < ntmp; i++) {
+            int64_t rx1 = tmp[i].x, ry1 = tmp[i].y;
+            int64_t rx2 = rx1 + tmp[i].w, ry2 = ry1 + tmp[i].h;
+            if (rx1 < min_x) min_x = rx1;
+            if (ry1 < min_y) min_y = ry1;
+            if (rx2 > max_x) max_x = rx2;
+            if (ry2 > max_y) max_y = ry2;
+        }
+        reg->x = min_x; reg->y = min_y;
+        reg->w = max_x - min_x; reg->h = max_y - min_y;
+        reg->nrects = 0;
+        reg->overflow = 1;
+        reg->empty = 0;
         reg->exact_rect = 0;
     }
 }
@@ -611,7 +756,7 @@ void dispatch_msg(int cidx, uint32_t oid, uint16_t op, const uint8_t *payload, s
             }
             obj_del(c, oid, 1);
         } else if (!s) {
-            send_error(c, oid, 3, "no_surface");
+            send_error(c, oid, WP_VIEWPORT_ERROR_NO_SURFACE, "no_surface");
         } else if (op == 1) { /* set_source(fixed x, y, w, h) */
             int32_t fx = rd_i32(&r), fy = rd_i32(&r), fw = rd_i32(&r), fh = rd_i32(&r);
             if (!r.ok) return;
@@ -619,12 +764,9 @@ void dispatch_msg(int cidx, uint32_t oid, uint16_t op, const uint8_t *payload, s
                 s->has_pending_src = 1; s->p_sx = s->p_sy = s->p_sw = s->p_sh = 0;
             } else if (fx >= 0 && fy >= 0 && fw > 0 && fh > 0) {
                 s->has_pending_src = 1;
-                s->p_sx = fx >> 8; s->p_sy = fy >> 8;
-                s->p_sw = (fw + 128) >> 8; s->p_sh = (fh + 128) >> 8;
-                if (s->p_sw < 1) s->p_sw = 1;
-                if (s->p_sh < 1) s->p_sh = 1;
+                s->p_sx = fx; s->p_sy = fy; s->p_sw = fw; s->p_sh = fh;
             } else {
-                send_error(c, oid, 0, "bad_value");
+                send_error(c, oid, WP_VIEWPORT_ERROR_BAD_VALUE, "bad_value");
             }
         } else if (op == 2) { /* set_destination(int w, h) */
             int32_t dw = rd_i32(&r), dh = rd_i32(&r);
@@ -634,7 +776,7 @@ void dispatch_msg(int cidx, uint32_t oid, uint16_t op, const uint8_t *payload, s
             } else if (dw > 0 && dh > 0) {
                 s->has_pending_dst = 1; s->p_dw = dw; s->p_dh = dh;
             } else {
-                send_error(c, oid, 0, "bad_value");
+                send_error(c, oid, WP_VIEWPORT_ERROR_BAD_VALUE, "bad_value");
             }
         }
         break;

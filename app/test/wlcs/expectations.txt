@@ -71,9 +71,6 @@ ToplevelInputRegions/ToplevelInputCombinations.*
 # wlcs 1.8.1 test_bad_buffer.cpp creates a full 160000B memfd without truncating it (no SIGBUS); wl_wire.c:656 SIGBUS handler is unit-tested in make test-jni
 BadBufferTest.test_truncated_shm_file
 
-# wl_pointer.c:208 clamps confined pointer upper bound to x1*256-1 instead of (x1-1)*256
-PointerConstraints.confined_pointer_movement_is_constrained
-
 # wl_dispatch_input.c:233 rejects wl_data_device.set_selection from clients without keyboard focus (anti-background-clipboard guard)
 CopyCutPaste.given_sink_has_focus_when_source_makes_offer_sink_sees_offer
 
@@ -86,35 +83,22 @@ PrimarySelection.source_sees_request
 # wl_dispatch_input.c:335 rejects primary set_selection from unfocused source after WLCS opens sink window
 PrimarySelection.source_can_supply_request
 
-# wl_dispatch_surface.c:697 get_xdg_surface does not raise protocol error when wl_surface already has a role
-XdgSurfaceStableTest.creating_xdg_surface_from_wl_surface_with_existing_role_is_an_error
-# wl_dispatch_surface.c:697 get_xdg_surface does not raise protocol error when wl_surface has a pending attached buffer
-XdgSurfaceStableTest.creating_xdg_surface_from_wl_surface_with_attached_buffer_is_an_error
-# wl_dispatch_surface.c:697 get_xdg_surface does not raise protocol error when wl_surface already committed a buffer
-XdgSurfaceStableTest.creating_xdg_surface_from_wl_surface_with_committed_buffer_is_an_error
-# wl_dispatch_surface.c:236 wl_surface.commit does not raise xdg_surface unconfigured_buffer error before initial configure
-XdgSurfaceStableTest.attaching_buffer_to_unconfigured_xdg_surface_is_an_error
-
-# wl_dispatch_surface.c:917 xdg_toplevel.move delegates via CB_TOPLEVEL_REQ (no in-compositor rootless interactive move)
+# wl_dispatch_surface.c:982 xdg_toplevel.move delegates via CB_TOPLEVEL_REQ (no in-compositor rootless interactive move)
 XdgToplevelStableTest.surface_can_be_moved_interactively
-# wl_dispatch_surface.c:917 rootless interactive move does not take pointer grab or send wl_pointer.leave
+# wl_dispatch_surface.c:982 rootless interactive move does not take pointer grab or send wl_pointer.leave
 XdgToplevelStableTest.pointer_leaves_surface_during_interactive_move
-# wl_dispatch_surface.c:934 xdg_toplevel.resize delegates via CB_TOPLEVEL_REQ (no in-compositor rootless interactive resize)
+# wl_dispatch_surface.c:990 xdg_toplevel.resize delegates via CB_TOPLEVEL_REQ (no in-compositor rootless interactive resize)
 XdgToplevelStableTest.surface_can_be_resized_interactively
-# wl_dispatch_surface.c:934 rootless interactive resize does not take pointer grab or send wl_pointer.leave
+# wl_dispatch_surface.c:990 rootless interactive resize does not take pointer grab or send wl_pointer.leave
 XdgToplevelStableTest.pointer_leaves_surface_during_interactive_resize
-# wl_dispatch_surface.c:885 ignores cyclic set_parent(self) with a warning instead of raising invalid_parent error
-XdgToplevelStableTest.when_parent_is_set_to_self_error_is_raised
-# wl_dispatch_surface.c:892 ignores cyclic set_parent(descendant) with a warning instead of raising invalid_parent error
-XdgToplevelStableTest.when_parent_is_set_to_child_descendant_error_is_raised
 
-# wl_dispatch_surface.c:967 rootless mode (stream_is_desktop==0) delegates set_maximized to Java instead of emitting MAXIMIZED state
+# wl_dispatch_surface.c:1030 rootless mode (stream_is_desktop==0) delegates set_maximized to Java instead of emitting MAXIMIZED state
 XdgToplevelStableConfigurationTest.window_can_maximize_itself
-# wl_dispatch_surface.c:975 rootless mode (stream_is_desktop==0) delegates unset_maximized to Java without updating configure states
+# wl_dispatch_surface.c:1038 rootless mode (stream_is_desktop==0) delegates unset_maximized to Java without updating configure states
 XdgToplevelStableConfigurationTest.window_can_unmaximize_itself
-# wl_dispatch_surface.c:983 rootless mode (stream_is_desktop==0) delegates set_fullscreen to Java instead of emitting FULLSCREEN state
+# wl_dispatch_surface.c:1046 rootless mode (stream_is_desktop==0) delegates set_fullscreen to Java instead of emitting FULLSCREEN state
 XdgToplevelStableConfigurationTest.window_can_fullscreen_itself
-# wl_dispatch_surface.c:993 rootless mode (stream_is_desktop==0) delegates unset_fullscreen to Java without updating configure states
+# wl_dispatch_surface.c:1055 rootless mode (stream_is_desktop==0) delegates unset_fullscreen to Java without updating configure states
 XdgToplevelStableConfigurationTest.window_can_unfullscreen_itself
 
 # wl_popup.c:135 rootless popup placement clamps to parent bounds [0, phys_w]x[0, phys_h] (Android ASurfaceControl child clip)
@@ -122,81 +106,13 @@ XdgPopupTest.when_parent_surface_is_moved_a_reactive_popup_is_moved
 # wl_popup.c:135 rootless popup placement clamps to parent bounds [0, phys_w]x[0, phys_h] (Android ASurfaceControl child clip)
 XdgPopupTest.when_parent_surface_is_moved_a_nonreactive_popup_is_not_moved
 
-# wl_dispatch_surface.c:865 xdg_toplevel.destroy does not raise zxdg_toplevel_decoration_v1.orphaned when deco_id != 0
+# wl_dispatch_surface.c:927 raises ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED (2) on zxdg_toplevel_decoration_v1 per spec (unit-tested in wl_protocol_conformance_test.c); wlcs 1.8.1 xdg_decoration_v1.cpp:68 erroneously asserts &zxdg_decoration_manager_v1_interface
 XdgDecorationV1Test.destroying_toplevel_before_decoration_throws_orphaned
-# wl_dispatch_surface.c:1130 set_mode defers decoration configure until initial xdg_surface configure (w->configured==1)
-XdgDecorationV1Test.set_mode_client_results_in_a_configure_event
-# wl_dispatch_surface.c:1130 set_mode defers decoration configure until initial xdg_surface configure (w->configured==1)
-XdgDecorationV1Test.set_mode_server_results_in_a_configure_event
-# wl_dispatch_surface.c:1130 unset_mode defers decoration configure until initial xdg_surface configure (w->configured==1)
-XdgDecorationV1Test.unset_mode_results_in_a_configure_event
 
-# wl_shell.c:180 surf_log_size divides wp_viewport source c_sw/c_sh by s->scale even though source is in surface-local coords
-WpViewporterTest.when_buffer_is_scaled_source_is_in_scaled_coordinates
-# wl_dispatch.c:622 wp_viewport.set_source rounds fractional fw/fh instead of raising bad_size when destination is unset
-WpViewporterTest.when_destination_is_not_set_source_must_have_integer_size
-# wl_dispatch_surface.c:178 commit does not validate wp_viewport source rectangle against committed buffer bounds (out_of_buffer)
-WpViewporterTest.source_rectangle_out_of_buffer_bounds_raises_protocol_error
-
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not multi-rect/partial input regions
-MultiRectEdges/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/28
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not multi-rect/partial input regions
-MultiRectEdges/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/29
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not multi-rect/partial input regions
-MultiRectEdges/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/30
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not multi-rect/partial input regions
-MultiRectEdges/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/31
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not multi-rect/partial input regions
-MultiRectEdges/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/32
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not multi-rect/partial input regions
-MultiRectEdges/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/33
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not multi-rect/partial input regions
-MultiRectEdges/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/34
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not multi-rect/partial input regions
-MultiRectEdges/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/35
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not multi-rect/partial input regions
-MultiRectEdges/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/40
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not multi-rect/partial input regions
-MultiRectEdges/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/41
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not multi-rect/partial input regions
-MultiRectEdges/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/42
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not multi-rect/partial input regions
-MultiRectEdges/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/43
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not multi-rect/partial input regions
-MultiRectEdges/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/44
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not multi-rect/partial input regions
-MultiRectEdges/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/45
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not multi-rect/partial input regions
-MultiRectEdges/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/46
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not multi-rect/partial input regions
-MultiRectEdges/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/47
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not sub-surface-sized input regions
-SmallerRegion/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/*
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not multi-rect interior corner gaps
-MultiRectCorners/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/8
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not multi-rect interior corner gaps
-MultiRectCorners/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/9
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not multi-rect interior corner gaps
-MultiRectCorners/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/10
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), not multi-rect interior corner gaps
-MultiRectCorners/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/11
-# wl_dispatch_surface.c:114 set_input_region stores only binary c_input_empty (0/1), so non-empty partial subsurface regions do not fall through to parent
-SurfaceInputRegions/SurfaceInputCombinations.input_hits_parent_after_falling_through_subsurface/*
-# wl_jni_input.c:242 pointer button drag re-hit-tests subsurfaces via hit_test_root instead of holding pointer grab on the initial subsurface
-SurfaceInputRegions/SurfaceInputCombinations.input_seen_after_dragged_off_surface/8
-# wl_jni_input.c:242 pointer button drag re-hit-tests subsurfaces via hit_test_root instead of holding pointer grab on the initial subsurface
-SurfaceInputRegions/SurfaceInputCombinations.input_seen_after_dragged_off_surface/10
-
-# wl_subsurface.c:874 commit_child_subsurfaces restacks c_stack without re-hit-testing stationary pointer focus
+# wl_subsurface.c:926 re-hit-tests on parent commit and focuses subsurface (unit-tested in wl_protocol_conformance_test.c); wlcs 1.8.1 subsurfaces.cpp:398 erroneously asserts Ne(subsurface) instead of Eq(subsurface)
 XdgShellStableSubsurfaces/SubsurfaceTest.place_below_simple/0
-# wl_subsurface.c:874 commit_child_subsurfaces restacks c_stack without re-hit-testing stationary pointer focus
+# wl_subsurface.c:926 re-hit-tests on parent commit and focuses subsurface (unit-tested in wl_protocol_conformance_test.c); wlcs 1.8.1 subsurfaces.cpp:416 erroneously asserts Ne(subsurface) instead of Eq(subsurface)
 XdgShellStableSubsurfaces/SubsurfaceTest.place_above_simple/0
-# wl_subsurface.c:895 commit_child_subsurfaces updates c_x/c_y without re-hit-testing stationary pointer focus
-XdgShellStableSubsurfaces/SubsurfaceTest.subsurface_moves_under_input_device_once/0
-# wl_subsurface.c:895 commit_child_subsurfaces updates c_x/c_y without re-hit-testing stationary pointer focus
-XdgShellStableSubsurfaces/SubsurfaceTest.subsurface_moves_under_input_device_twice/0
-# wl_subsurface.c:895 commit_child_subsurfaces updates c_x/c_y without re-hit-testing stationary pointer focus
-XdgShellStableSubsurfaces/SubsurfaceTest.subsurface_moves_out_from_under_input_device/0
 
 # wl_popup.c:135 rootless popup constraint slide clamps against parent window [0, phys_w]x[0, phys_h] instead of full output geometry
 ConstraintAdjustmentSlide/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/*
@@ -211,9 +127,9 @@ ConstraintAdjustmentFlip/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_co
 # wl_popup.c:135 rootless popup constraint resize clamps against parent window [0, phys_w]x[0, phys_h] instead of full output geometry
 ConstraintAdjustmentResize/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/*
 
-# wl_dispatch_surface.c:1066 xdg_popup.grab marks p->grabbed=1 without transferring wl_keyboard focus to the popup surface
+# wl_dispatch_surface.c:897 xdg_popup.grab marks p->grabbed=1 without transferring wl_keyboard focus to the popup surface
 XdgPopupStable/XdgPopupTest.grabbed_popup_gets_keyboard_focus/0
-# wl_jni_input.c:237 dismiss_win_grabbed_popups emits xdg_popup.popup_done before wl_pointer.button on the dismissing press
+# wl_jni_input.c:246 dismiss_win_grabbed_popups emits xdg_popup.popup_done before wl_pointer.button on the dismissing press
 XdgPopupStable/XdgPopupTest.does_not_get_popup_done_event_before_button_press/0
 
 [flake-quarantine]

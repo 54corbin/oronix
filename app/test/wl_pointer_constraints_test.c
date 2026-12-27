@@ -318,13 +318,13 @@ int main(void) {
     assert(find_ev(33, 0, 0) >= 0); /* zwp_confined_pointer_v1.confined */
     assert(g_nlock_cbs == 0);
 
-    /* Move outside region to view (2000, 1500) => logical (640, 480) -> clamped to (149.996, 119.996) + raw delta */
+    /* Move outside region to view (2000, 1500) => logical (640, 480) -> clamped to pixel boundary (149, 119) + raw delta */
     clear_evs();
     Java_today_honkai_oronix_WaylandServer_nativePointer(&g_mock_env, g_cls, wid, 0, 0, 170, 2000.0f, 1500.0f, 0);
     drain_client_out(cidx, peer);
     mi = find_ev(20, 2, 0); ri = find_ev(21, 0, 0);
     assert(mi >= 0 && ri >= 0);
-    assert((int32_t)g_evs[mi].args[1] == 150 * 256 - 1 && (int32_t)g_evs[mi].args[2] == 120 * 256 - 1);
+    assert((int32_t)g_evs[mi].args[1] == (150 - 1) * 256 && (int32_t)g_evs[mi].args[2] == (120 - 1) * 256);
     /* Raw unclamped delta: (2000-250)*0.32*256 = 143360, (1500-250)*0.32*256 = 102400 */
     assert((int32_t)g_evs[ri].args[2] == 143360 && (int32_t)g_evs[ri].args[3] == 102400);
 

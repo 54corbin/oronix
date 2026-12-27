@@ -57,6 +57,14 @@ void send_keyboard_leave(struct wl_client *c, uint32_t surf_id);
 void focus_win_keyboard(struct wl_win *win);
 void cancel_win_touches(struct wl_client *c, struct wl_win *win);
 int surf_in_root(struct wl_client *c, uint32_t sid, uint32_t root_id);
+int wl_region_contains_pt(const struct wl_region *reg, double x, double y);
+int wl_surf_input_contains(const struct wl_surf *s, double sx, double sy,
+                           int32_t fallback_w, int32_t fallback_h);
+int wl_surf_tree_hit_test(struct wl_client *c, struct wl_surf *s,
+                          int32_t ox, int32_t oy, double lx, double ly,
+                          int32_t root_fallback_w, int32_t root_fallback_h,
+                          uint32_t *out_sid, int32_t *out_ox, int32_t *out_oy);
+void pointer_rehit_test_surf_tree_locked(struct wl_client *c, struct wl_surf *s);
 uint32_t hit_test_root(struct wl_client *c, uint32_t root_id, int32_t s120, float px, float py, float *out_ox_px, float *out_oy_px);
 int find_popup_at(int win_idx, float px, float py);
 void tablet_seat_announce(struct wl_client *c, uint32_t seat_obj_id);

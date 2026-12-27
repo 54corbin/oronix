@@ -7,19 +7,29 @@
  *   Suite 3: wl_surface.frame multi-callback array (FIFO order, back-to-back commits,
  *            sync subsurface cache merge, overflow graceful flush, and destroy delete_id).
  *   Suite 4: wl_surface.set_buffer_scale(scale <= 0) WL_SURFACE_ERROR_INVALID_SCALE (0).
+ *   Suite 5: Multi-rectangle wl_region (add, exact 4-way subtract, >16 overflow bbox fallback,
+ *            and subsurface partial input-region fall-through to parent).
+ *   Suite 6: wp_viewporter scaled set_source surface-local sizing, BAD_SIZE (1), and
+ *            OUT_OF_BUFFER (2) commit validation.
+ *   Suite 7: xdg_surface role/buffer/unconfigured validation, cyclic xdg_toplevel.set_parent
+ *            INVALID_PARENT (1), and xdg_decoration immediate configure + ORPHANED (2).
+ *   Suite 8: Subsurface pointer drag grab (nptr_btns > 0) and commit re-hit-test for
+ *            place_below, place_above, and set_position.
  */
 #include "wl_test_harness.h"
 #include <assert.h>
 #include <limits.h>
 
 enum {
-    OID_REG      = 2,
-    OID_COMP     = 3,
-    OID_SHM      = 4,
-    OID_XDG_BASE = 5,
-    OID_SUBCOMP  = 6,
-    OID_SEAT     = 7,
-    OID_PTR      = 8,
+    OID_REG        = 2,
+    OID_COMP       = 3,
+    OID_SHM        = 4,
+    OID_XDG_BASE   = 5,
+    OID_SUBCOMP    = 6,
+    OID_SEAT       = 7,
+    OID_PTR        = 8,
+    OID_VIEWPORTER = 9,
+    OID_DECO_MGR   = 10,
 };
 
 static void bind_globals(int cidx) {
@@ -30,6 +40,8 @@ static void bind_globals(int cidx) {
     wl_test_send_bind(cidx, OID_REG, G_SUBCOMP, "wl_subcompositor", 1, OID_SUBCOMP);
     wl_test_send_bind(cidx, OID_REG, G_SEAT, "wl_seat", 7, OID_SEAT);
     wl_test_send_u32_1(cidx, OID_SEAT, 0, OID_PTR); /* wl_seat.get_pointer */
+    wl_test_send_bind(cidx, OID_REG, G_VIEWPORTER, "wp_viewporter", 1, OID_VIEWPORTER);
+    wl_test_send_bind(cidx, OID_REG, G_DECO_MGR, "zxdg_decoration_manager_v1", 1, OID_DECO_MGR);
 }
 
 static struct wl_win *create_mapped_toplevel(int cidx, uint32_t sid, uint32_t xid, uint32_t tid,
@@ -82,6 +94,33 @@ static void send_set_buffer_scale(int cidx, uint32_t surf_id, int32_t scale) {
     struct msg_buf m = {.n = 0};
     mb_i32(&m, scale);
     wl_test_send_req(cidx, surf_id, 8, &m); /* wl_surface.set_buffer_scale */
+}
+
+static void send_region_op(int cidx, uint32_t reg_id, uint16_t op,
+                           int32_t x, int32_t y, int32_t w, int32_t h) {
+    struct msg_buf m = {.n = 0};
+    mb_i32(&m, x);
+    mb_i32(&m, y);
+    mb_i32(&m, w);
+    mb_i32(&m, h);
+    wl_test_send_req(cidx, reg_id, op, &m); /* 1=add, 2=subtract */
+}
+
+static void send_viewport_source(int cidx, uint32_t vp_id,
+                                 int32_t fx, int32_t fy, int32_t fw, int32_t fh) {
+    struct msg_buf m = {.n = 0};
+    mb_i32(&m, fx);
+    mb_i32(&m, fy);
+    mb_i32(&m, fw);
+    mb_i32(&m, fh);
+    wl_test_send_req(cidx, vp_id, 1, &m); /* wp_viewport.set_source */
+}
+
+static void send_viewport_dest(int cidx, uint32_t vp_id, int32_t w, int32_t h) {
+    struct msg_buf m = {.n = 0};
+    mb_i32(&m, w);
+    mb_i32(&m, h);
+    wl_test_send_req(cidx, vp_id, 2, &m); /* wp_viewport.set_destination */
 }
 
 static void assert_protocol_error(int cidx, int peer_fd, uint32_t expected_oid, uint32_t expected_code) {
@@ -556,12 +595,419 @@ static void test_suite4_set_buffer_scale_validation(void) {
     printf("  [PASS] Suite 4: wl_surface.set_buffer_scale(scale <= 0) WL_SURFACE_ERROR_INVALID_SCALE\n");
 }
 
+/* ============================================================================
+ * Suite 5: Multi-rectangle wl_region (add, subtract, overflow, fall-through)
+ * ============================================================================ */
+
+static void test_suite5_multi_rect_input_regions(void) {
+    wl_test_reset_server_state();
+    wl_test_gpu_enable_mock(1);
+    int peer = -1;
+    int cidx = wl_test_setup_client(0, &peer);
+    bind_globals(cidx);
+
+    /* 5a. Two disjoint rects: interior gap must not match */
+    wl_test_send_u32_1(cidx, OID_COMP, 1, 200); /* create_region(200) */
+    send_region_op(cidx, 200, 1, 0, 0, 40, 40);
+    send_region_op(cidx, 200, 1, 60, 0, 40, 40);
+    struct wl_obj *ro = obj_get(&g_clients[cidx], 200);
+    assert(ro && ro->type == OBJ_REGION && ro->ptr != NULL);
+    struct wl_region *r = (struct wl_region *)ro->ptr;
+    assert(!r->empty && !r->overflow && r->nrects == 2);
+    assert(wl_region_contains_pt(r, 10.0, 10.0) == 1);
+    assert(wl_region_contains_pt(r, 70.0, 10.0) == 1);
+    assert(wl_region_contains_pt(r, 50.0, 10.0) == 0);
+    assert(wl_region_contains_pt(r, 40.0, 10.0) == 0); /* half-open upper edge */
+
+    /* 5b. Exact 4-way subtract cutout: center excluded, all 4 borders included */
+    wl_test_send_u32_1(cidx, OID_COMP, 1, 201); /* create_region(201) */
+    send_region_op(cidx, 201, 1, 0, 0, 100, 100);
+    send_region_op(cidx, 201, 2, 30, 30, 40, 40);
+    ro = obj_get(&g_clients[cidx], 201);
+    assert(ro && ro->type == OBJ_REGION && ro->ptr != NULL);
+    r = (struct wl_region *)ro->ptr;
+    assert(!r->empty && !r->overflow && r->nrects == 4);
+    assert(wl_region_contains_pt(r, 50.0, 50.0) == 0);
+    assert(wl_region_contains_pt(r, 30.0, 30.0) == 0);
+    assert(wl_region_contains_pt(r, 69.5, 69.5) == 0);
+    assert(wl_region_contains_pt(r, 10.0, 50.0) == 1);
+    assert(wl_region_contains_pt(r, 80.0, 50.0) == 1);
+    assert(wl_region_contains_pt(r, 50.0, 10.0) == 1);
+    assert(wl_region_contains_pt(r, 50.0, 80.0) == 1);
+
+    /* 5c. Overflow past WL_MAX_REGION_RECTS (16) safely falls back to bbox */
+    wl_test_send_u32_1(cidx, OID_COMP, 1, 202);
+    for (int i = 0; i < WL_MAX_REGION_RECTS + 2; i++) {
+        send_region_op(cidx, 202, 1, i * 10, 0, 4, 10);
+    }
+    ro = obj_get(&g_clients[cidx], 202);
+    r = (struct wl_region *)ro->ptr;
+    assert(!r->empty && r->overflow == 1);
+    assert(r->x == 0 && r->y == 0 && r->w == (WL_MAX_REGION_RECTS + 1) * 10 + 4 && r->h == 10);
+    assert(wl_region_contains_pt(r, 15.0, 5.0) == 1); /* inside bbox fallback */
+    assert(wl_region_contains_pt(r, 15.0, 15.0) == 0);
+
+    /* 5d. Subsurface partial cutout input region falls through to parent surface */
+    ANativeWindow nw = { .dummy = 50 };
+    struct wl_win *w = create_mapped_toplevel(cidx, 20, 21, 22, &nw, 200, 200);
+    wl_test_create_shm_buf(cidx, OID_SHM, 100, 101, 200, 200, 1, 0xFF111111U, 1, 1);
+    wl_test_create_shm_buf(cidx, OID_SHM, 102, 103, 100, 100, 0, 0xFF222222U, 1, 1);
+    wl_test_attach_commit(cidx, 20, 101, 0, 0, 1);
+
+    wl_test_send_u32_1(cidx, OID_COMP, 0, 30);
+    wl_test_send_u32_3(cidx, OID_SUBCOMP, 1, 31, 30, 20);
+    send_sub_position(cidx, 31, 20, 20);
+    wl_test_send_u32_1(cidx, 30, 5, 201); /* set_input_region(cutout 201) */
+    wl_test_attach_commit(cidx, 30, 103, 0, 0, 1);
+    wl_test_send_req(cidx, 20, 6, NULL); /* parent commit applies sync sub + input region */
+
+    /* Border of subsurface at parent (25, 25) -> sub-local (5, 5) hits subsurface 30 */
+    struct wl_surf *root = surf_get(&g_clients[cidx], 20);
+    assert(root != NULL);
+    uint32_t hit_sid = 0;
+    int32_t hit_ox = 0, hit_oy = 0;
+    assert(wl_surf_tree_hit_test(&g_clients[cidx], root, 0, 0, 25.0, 25.0, 200, 200, &hit_sid, &hit_ox, &hit_oy) == 1);
+    assert(hit_sid == 30U && hit_ox == 20 && hit_oy == 20);
+    /* Cutout hole at parent (70, 70) -> sub-local (50, 50) falls through to parent 20! */
+    hit_sid = 0;
+    assert(wl_surf_tree_hit_test(&g_clients[cidx], root, 0, 0, 70.0, 70.0, 200, 200, &hit_sid, &hit_ox, &hit_oy) == 1);
+    assert(hit_sid == 20U && hit_ox == 0 && hit_oy == 0);
+
+    /* Verify live pointer event dispatch follows the same fall-through */
+    wl_test_drain_client_out(cidx, peer);
+    wl_test_clear_evs();
+    Java_today_honkai_oronix_WaylandServer_nativePointer(&g_wl_jni_env, g_cls, w->win_id, 0, 0, 10, 25.0f, 25.0f, 0);
+    assert(g_clients[cidx].focused_ptr_surf == 30U);
+    Java_today_honkai_oronix_WaylandServer_nativePointer(&g_wl_jni_env, g_cls, w->win_id, 0, 0, 20, 70.0f, 70.0f, 0);
+    assert(g_clients[cidx].focused_ptr_surf == 20U);
+
+    wl_test_teardown_client(cidx, peer);
+    assert(g_wl_gpu.live_gws == 0 && g_wl_gpu.live_gbufs == 0);
+    printf("  [PASS] Suite 5: multi-rect wl_region add/subtract/overflow and subsurface fall-through\n");
+}
+
+/* ============================================================================
+ * Suite 6: wp_viewporter scaled source coords, BAD_SIZE, and OUT_OF_BUFFER
+ * ============================================================================ */
+
+static void test_suite6_wp_viewporter_conformance(void) {
+    /* 6a. Scaled buffer (scale=2) + set_source without destination: source is already surface-local */
+    wl_test_reset_server_state();
+    wl_test_gpu_enable_mock(1);
+    int peer = -1;
+    int cidx = wl_test_setup_client(0, &peer);
+    bind_globals(cidx);
+
+    ANativeWindow nw = { .dummy = 60 };
+    create_mapped_toplevel(cidx, 20, 21, 22, &nw, 400, 300);
+    wl_test_create_shm_buf(cidx, OID_SHM, 100, 101, 200, 100, 1, 0xFF112233U, 1, 1);
+    wl_test_send_u32_2(cidx, OID_VIEWPORTER, 1, 50, 20); /* get_viewport(50, 20) */
+    send_set_buffer_scale(cidx, 20, 2);
+    send_viewport_source(cidx, 50, 10 * 256, 5 * 256, 50 * 256, 30 * 256);
+    wl_test_attach_commit(cidx, 20, 101, 0, 0, 1);
+    assert(g_clients[cidx].dead == 0);
+
+    struct wl_surf *s = surf_get(&g_clients[cidx], 20);
+    assert(s != NULL);
+    int32_t lw = 0, lh = 0;
+    assert(surf_log_size(s, &lw, &lh) == 1);
+    assert(lw == 50 && lh == 30); /* NOT divided by scale=2 */
+    int32_t bsx = 0, bsy = 0, bsw = 0, bsh = 0;
+    surf_buf_src_rect(s, &bsx, &bsy, &bsw, &bsh);
+    assert(bsx == 20 && bsy == 10 && bsw == 100 && bsh == 60); /* buffer-pixel crop */
+
+    /* 6b. Fractional source size WITH destination set is valid */
+    send_viewport_source(cidx, 50, 0, 0, 10 * 256 + 128, 10 * 256);
+    send_viewport_dest(cidx, 50, 20, 20);
+    wl_test_send_req(cidx, 20, 6, NULL);
+    assert(g_clients[cidx].dead == 0);
+    assert(surf_log_size(s, &lw, &lh) == 1 && lw == 20 && lh == 20);
+    wl_test_teardown_client(cidx, peer);
+
+    /* 6c. Fractional source size with destination UNSET raises WP_VIEWPORT_ERROR_BAD_SIZE (1) */
+    wl_test_reset_server_state();
+    wl_test_gpu_enable_mock(1);
+    cidx = wl_test_setup_client(0, &peer);
+    bind_globals(cidx);
+    create_mapped_toplevel(cidx, 20, 21, 22, &nw, 200, 200);
+    wl_test_create_shm_buf(cidx, OID_SHM, 100, 101, 100, 100, 1, 0xFF112233U, 1, 1);
+    wl_test_send_u32_2(cidx, OID_VIEWPORTER, 1, 50, 20);
+    send_viewport_source(cidx, 50, 0, 0, 10 * 256 + 128, 10 * 256);
+    wl_test_drain_client_out(cidx, peer);
+    wl_test_clear_evs();
+    wl_test_attach_commit(cidx, 20, 101, 0, 0, 1);
+    assert_protocol_error(cidx, peer, 50, WP_VIEWPORT_ERROR_BAD_SIZE);
+    wl_test_teardown_client(cidx, peer);
+
+    /* 6d. Source rect exceeding scaled buffer bounds raises WP_VIEWPORT_ERROR_OUT_OF_BUFFER (2)
+     *     even when fractional and destination is unset (OUT_OF_BUFFER takes precedence). */
+    wl_test_reset_server_state();
+    wl_test_gpu_enable_mock(1);
+    cidx = wl_test_setup_client(0, &peer);
+    bind_globals(cidx);
+    create_mapped_toplevel(cidx, 20, 21, 22, &nw, 200, 200);
+    wl_test_create_shm_buf(cidx, OID_SHM, 100, 101, 200, 200, 1, 0xFF112233U, 1, 1);
+    wl_test_send_u32_2(cidx, OID_VIEWPORTER, 1, 50, 20);
+    send_set_buffer_scale(cidx, 20, 2); /* logical buffer size is 100x100 */
+    send_viewport_source(cidx, 50, 60 * 256, 0, 40 * 256 + 128, 50 * 256); /* 60 + 40.5 = 100.5 > 100 */
+    wl_test_drain_client_out(cidx, peer);
+    wl_test_clear_evs();
+    wl_test_attach_commit(cidx, 20, 101, 0, 0, 1);
+    assert_protocol_error(cidx, peer, 50, WP_VIEWPORT_ERROR_OUT_OF_BUFFER);
+    wl_test_teardown_client(cidx, peer);
+
+    assert(g_wl_gpu.live_gws == 0 && g_wl_gpu.live_gbufs == 0);
+    printf("  [PASS] Suite 6: wp_viewporter scaled source coords, BAD_SIZE (1), and OUT_OF_BUFFER (2)\n");
+}
+
+/* ============================================================================
+ * Suite 7: xdg_surface, cyclic xdg_toplevel.set_parent, and xdg_decoration
+ * ============================================================================ */
+
+static void test_suite7_xdg_and_decoration_validation(void) {
+    /* 7a. get_xdg_surface on surface with existing subsurface role -> XDG_WM_BASE_ERROR_ROLE (0) */
+    wl_test_reset_server_state();
+    int peer = -1;
+    int cidx = wl_test_setup_client(0, &peer);
+    bind_globals(cidx);
+    wl_test_send_u32_1(cidx, OID_COMP, 0, 20);
+    wl_test_send_u32_1(cidx, OID_COMP, 0, 21);
+    wl_test_send_u32_3(cidx, OID_SUBCOMP, 1, 22, 21, 20);
+    wl_test_drain_client_out(cidx, peer);
+    wl_test_clear_evs();
+    wl_test_send_u32_2(cidx, OID_XDG_BASE, 2, 23, 21); /* get_xdg_surface on subsurface */
+    assert_protocol_error(cidx, peer, OID_XDG_BASE, XDG_WM_BASE_ERROR_ROLE);
+    wl_test_teardown_client(cidx, peer);
+
+    /* 7b. get_xdg_surface on surface with pending attached buffer -> INVALID_SURFACE_STATE (4) */
+    wl_test_reset_server_state();
+    cidx = wl_test_setup_client(0, &peer);
+    bind_globals(cidx);
+    wl_test_send_u32_1(cidx, OID_COMP, 0, 20);
+    wl_test_create_shm_buf(cidx, OID_SHM, 100, 101, 64, 64, 1, 0xFF000000U, 1, 1);
+    wl_test_attach_commit(cidx, 20, 101, 0, 0, 0); /* attach only, no commit */
+    wl_test_drain_client_out(cidx, peer);
+    wl_test_clear_evs();
+    wl_test_send_u32_2(cidx, OID_XDG_BASE, 2, 21, 20);
+    assert_protocol_error(cidx, peer, OID_XDG_BASE, XDG_WM_BASE_ERROR_INVALID_SURFACE_STATE);
+    wl_test_teardown_client(cidx, peer);
+
+    /* 7c. get_xdg_surface on surface with committed >256px buffer -> INVALID_SURFACE_STATE (4) */
+    wl_test_reset_server_state();
+    cidx = wl_test_setup_client(0, &peer);
+    bind_globals(cidx);
+    wl_test_send_u32_1(cidx, OID_COMP, 0, 20);
+    wl_test_create_shm_buf(cidx, OID_SHM, 100, 101, 300, 300, 1, 0xFF000000U, 1, 1);
+    wl_test_attach_commit(cidx, 20, 101, 0, 0, 1);
+    wl_test_drain_client_out(cidx, peer);
+    wl_test_clear_evs();
+    wl_test_send_u32_2(cidx, OID_XDG_BASE, 2, 21, 20);
+    assert_protocol_error(cidx, peer, OID_XDG_BASE, XDG_WM_BASE_ERROR_INVALID_SURFACE_STATE);
+    wl_test_teardown_client(cidx, peer);
+
+    /* 7d. Attaching buffer to unconfigured roleless xdg_surface -> UNCONFIGURED_BUFFER (3) */
+    wl_test_reset_server_state();
+    cidx = wl_test_setup_client(0, &peer);
+    bind_globals(cidx);
+    wl_test_send_u32_1(cidx, OID_COMP, 0, 20);
+    wl_test_create_shm_buf(cidx, OID_SHM, 100, 101, 64, 64, 1, 0xFF000000U, 1, 1);
+    wl_test_send_u32_2(cidx, OID_XDG_BASE, 2, 21, 20);
+    wl_test_drain_client_out(cidx, peer);
+    wl_test_clear_evs();
+    wl_test_attach_commit(cidx, 20, 101, 0, 0, 0);
+    assert_protocol_error(cidx, peer, 21, XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER);
+    wl_test_teardown_client(cidx, peer);
+
+    /* 7e. Cyclic xdg_toplevel.set_parent(self) -> XDG_TOPLEVEL_ERROR_INVALID_PARENT (1) */
+    wl_test_reset_server_state();
+    wl_test_gpu_enable_mock(1);
+    cidx = wl_test_setup_client(0, &peer);
+    bind_globals(cidx);
+    ANativeWindow nw1 = { .dummy = 71 };
+    create_mapped_toplevel(cidx, 20, 21, 22, &nw1, 200, 200);
+    wl_test_drain_client_out(cidx, peer);
+    wl_test_clear_evs();
+    wl_test_send_u32_1(cidx, 22, 1, 22); /* set_parent(self) */
+    assert_protocol_error(cidx, peer, 22, XDG_TOPLEVEL_ERROR_INVALID_PARENT);
+    wl_test_teardown_client(cidx, peer);
+
+    /* 7f. Cyclic xdg_toplevel.set_parent(descendant) (A <- B <- C, then A.set_parent(C)) -> INVALID_PARENT (1) */
+    wl_test_reset_server_state();
+    wl_test_gpu_enable_mock(1);
+    cidx = wl_test_setup_client(0, &peer);
+    bind_globals(cidx);
+    ANativeWindow nw2 = { .dummy = 72 }, nw3 = { .dummy = 73 };
+    create_mapped_toplevel(cidx, 20, 21, 22, &nw1, 200, 200); /* A = 22 */
+    create_mapped_toplevel(cidx, 30, 31, 32, &nw2, 200, 200); /* B = 32 */
+    create_mapped_toplevel(cidx, 40, 41, 42, &nw3, 200, 200); /* C = 42 */
+    wl_test_send_u32_1(cidx, 32, 1, 22); /* B.parent = A */
+    wl_test_send_u32_1(cidx, 42, 1, 32); /* C.parent = B */
+    assert(g_clients[cidx].dead == 0);
+    wl_test_drain_client_out(cidx, peer);
+    wl_test_clear_evs();
+    wl_test_send_u32_1(cidx, 22, 1, 42); /* A.parent = C (cycle!) */
+    assert_protocol_error(cidx, peer, 22, XDG_TOPLEVEL_ERROR_INVALID_PARENT);
+    wl_test_teardown_client(cidx, peer);
+
+    /* 7g. xdg_decoration set_mode / unset_mode emit immediate configure BEFORE initial attach,
+     *     and xdg_toplevel.destroy with live deco raises ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED (2) */
+    wl_test_reset_server_state();
+    cidx = wl_test_setup_client(0, &peer);
+    bind_globals(cidx);
+    wl_test_send_u32_1(cidx, OID_COMP, 0, 20);
+    wl_test_send_u32_2(cidx, OID_XDG_BASE, 2, 21, 20);
+    wl_test_send_u32_1(cidx, 21, 1, 22); /* get_toplevel */
+    wl_test_send_u32_2(cidx, OID_DECO_MGR, 1, 25, 22); /* get_toplevel_decoration(25, 22) */
+    wl_test_drain_client_out(cidx, peer);
+    wl_test_clear_evs();
+
+    wl_test_send_u32_1(cidx, 25, 1, WL_DECO_MODE_CLIENT); /* set_mode(CLIENT) */
+    wl_test_drain_client_out(cidx, peer);
+    int d_ev = wl_test_find_ev(25, 0, 0); /* zxdg_toplevel_decoration_v1.configure */
+    int x_ev = wl_test_find_ev(21, 0, 0); /* xdg_surface.configure */
+    assert(d_ev >= 0 && x_ev > d_ev);
+
+    wl_test_clear_evs();
+    wl_test_send_req(cidx, 25, 2, NULL); /* unset_mode */
+    wl_test_drain_client_out(cidx, peer);
+    d_ev = wl_test_find_ev(25, 0, 0);
+    x_ev = wl_test_find_ev(21, 0, 0);
+    assert(d_ev >= 0 && x_ev > d_ev);
+
+    wl_test_clear_evs();
+    wl_test_send_req(cidx, 22, 0, NULL); /* xdg_toplevel.destroy while deco 25 is still alive! */
+    assert_protocol_error(cidx, peer, 25, ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED);
+    wl_test_teardown_client(cidx, peer);
+
+    assert(g_wl_gpu.live_gws == 0 && g_wl_gpu.live_gbufs == 0);
+    printf("  [PASS] Suite 7: xdg_surface role/buffer/unconfigured, cyclic set_parent, and xdg_decoration\n");
+}
+
+/* ============================================================================
+ * Suite 8: Subsurface pointer drag grab & commit stationary-pointer re-hit-test
+ * ============================================================================ */
+
+static void test_suite8_subsurface_pointer_tracking(void) {
+    wl_test_reset_server_state();
+    wl_test_gpu_enable_mock(1);
+    int peer = -1;
+    int cidx = wl_test_setup_client(0, &peer);
+    bind_globals(cidx);
+
+    ANativeWindow nw = { .dummy = 80 };
+    struct wl_win *w = create_mapped_toplevel(cidx, 20, 21, 22, &nw, 200, 200);
+    wl_test_create_shm_buf(cidx, OID_SHM, 100, 101, 200, 200, 1, 0xFF111111U, 1, 1);
+    wl_test_create_shm_buf(cidx, OID_SHM, 102, 103, 50,  50,  0, 0xFF222222U, 1, 1);
+    wl_test_create_shm_buf(cidx, OID_SHM, 104, 105, 50,  50,  0, 0xFF333333U, 1, 1);
+    wl_test_attach_commit(cidx, 20, 101, 0, 0, 1);
+
+    /* Create two overlapping 50x50 subsurfaces sub1(30, sub 31) and sub2(40, sub 41) at (0, 0) */
+    wl_test_send_u32_1(cidx, OID_COMP, 0, 30);
+    wl_test_send_u32_3(cidx, OID_SUBCOMP, 1, 31, 30, 20);
+    send_sub_position(cidx, 31, 0, 0);
+    wl_test_attach_commit(cidx, 30, 103, 0, 0, 1);
+    wl_test_send_req(cidx, 20, 6, NULL);
+
+    wl_test_send_u32_1(cidx, OID_COMP, 0, 40);
+    wl_test_send_u32_3(cidx, OID_SUBCOMP, 1, 41, 40, 20);
+    send_sub_position(cidx, 41, 0, 0);
+    wl_test_attach_commit(cidx, 40, 105, 0, 0, 1);
+    wl_test_send_req(cidx, 20, 6, NULL);
+
+    /* 8a. Pointer enters topmost sub2 (40) at (10, 10); pressing button grabs sub2 during drag */
+    wl_test_drain_client_out(cidx, peer);
+    wl_test_clear_evs();
+    Java_today_honkai_oronix_WaylandServer_nativePointer(&g_wl_jni_env, g_cls, w->win_id, 0, 0, 100, 10.0f, 10.0f, 0);
+    assert(g_clients[cidx].focused_ptr_surf == 40U);
+
+    Java_today_honkai_oronix_WaylandServer_nativePointer(&g_wl_jni_env, g_cls, w->win_id, 0, 1, 110, 10.0f, 10.0f, 272);
+    assert(g_clients[cidx].nptr_btns == 1);
+    wl_test_drain_client_out(cidx, peer);
+    wl_test_clear_evs();
+
+    /* Drag off sub2 onto parent at (120, 120): MUST keep focus on sub2 (40) and send motion! */
+    Java_today_honkai_oronix_WaylandServer_nativePointer(&g_wl_jni_env, g_cls, w->win_id, 0, 0, 120, 120.0f, 120.0f, 0);
+    wl_test_drain_client_out(cidx, peer);
+    assert(g_clients[cidx].focused_ptr_surf == 40U);
+    assert(wl_test_find_ev(OID_PTR, 1, 0) < 0); /* no wl_pointer.leave */
+    int mot_ev = wl_test_find_ev(OID_PTR, 2, 0); /* wl_pointer.motion */
+    assert(mot_ev >= 0 && (int32_t)g_wl_evs[mot_ev].args[1] == 120 * 256 && (int32_t)g_wl_evs[mot_ev].args[2] == 120 * 256);
+
+    /* Release button at (120, 120): focus transitions cleanly to parent (20) */
+    wl_test_clear_evs();
+    Java_today_honkai_oronix_WaylandServer_nativePointer(&g_wl_jni_env, g_cls, w->win_id, 0, 2, 130, 120.0f, 120.0f, 272);
+    wl_test_drain_client_out(cidx, peer);
+    assert(g_clients[cidx].nptr_btns == 0);
+    assert(g_clients[cidx].focused_ptr_surf == 20U);
+    int lv_ev = wl_test_find_ev(OID_PTR, 1, 0); /* leave(40) */
+    int en_ev = wl_test_find_ev(OID_PTR, 0, 0); /* enter(20) */
+    assert(lv_ev >= 0 && g_wl_evs[lv_ev].args[1] == 40U);
+    assert(en_ev > lv_ev && g_wl_evs[en_ev].args[1] == 20U);
+
+    /* 8b. Stationary pointer over (5, 5) on sub2 (40): place_below(sub1) + parent commit switches focus to sub1 (30) */
+    Java_today_honkai_oronix_WaylandServer_nativePointer(&g_wl_jni_env, g_cls, w->win_id, 0, 0, 140, 5.0f, 5.0f, 0);
+    assert(g_clients[cidx].focused_ptr_surf == 40U);
+    wl_test_drain_client_out(cidx, peer);
+    wl_test_clear_evs();
+
+    wl_test_send_u32_1(cidx, 41, 3, 30); /* sub2.place_below(sub1) */
+    wl_test_send_req(cidx, 20, 6, NULL); /* parent commit */
+    wl_test_drain_client_out(cidx, peer);
+    assert(g_clients[cidx].focused_ptr_surf == 30U);
+    lv_ev = wl_test_find_ev(OID_PTR, 1, 0);
+    en_ev = wl_test_find_ev(OID_PTR, 0, 0);
+    assert(lv_ev >= 0 && g_wl_evs[lv_ev].args[1] == 40U);
+    assert(en_ev > lv_ev && g_wl_evs[en_ev].args[1] == 30U);
+
+    /* place_above(sub1) + parent commit switches focus back to sub2 (40) */
+    wl_test_clear_evs();
+    wl_test_send_u32_1(cidx, 41, 2, 30); /* sub2.place_above(sub1) */
+    wl_test_send_req(cidx, 20, 6, NULL);
+    wl_test_drain_client_out(cidx, peer);
+    assert(g_clients[cidx].focused_ptr_surf == 40U);
+    lv_ev = wl_test_find_ev(OID_PTR, 1, 0);
+    en_ev = wl_test_find_ev(OID_PTR, 0, 0);
+    assert(lv_ev >= 0 && g_wl_evs[lv_ev].args[1] == 30U);
+    assert(en_ev > lv_ev && g_wl_evs[en_ev].args[1] == 40U);
+
+    /* 8c. Subsurface set_position moves under and out from under a stationary pointer at (80, 80) */
+    Java_today_honkai_oronix_WaylandServer_nativePointer(&g_wl_jni_env, g_cls, w->win_id, 0, 0, 150, 80.0f, 80.0f, 0);
+    assert(g_clients[cidx].focused_ptr_surf == 20U);
+    wl_test_drain_client_out(cidx, peer);
+    wl_test_clear_evs();
+
+    send_sub_position(cidx, 41, 60, 60); /* sub2 moves to [60..110, 60..110] covering (80, 80) */
+    wl_test_send_req(cidx, 20, 6, NULL);
+    wl_test_drain_client_out(cidx, peer);
+    assert(g_clients[cidx].focused_ptr_surf == 40U);
+    en_ev = wl_test_find_ev(OID_PTR, 0, 0);
+    assert(en_ev >= 0 && g_wl_evs[en_ev].args[1] == 40U &&
+           (int32_t)g_wl_evs[en_ev].args[2] == 20 * 256 && (int32_t)g_wl_evs[en_ev].args[3] == 20 * 256);
+
+    wl_test_clear_evs();
+    send_sub_position(cidx, 41, 0, 0); /* sub2 moves back out from under (80, 80) */
+    wl_test_send_req(cidx, 20, 6, NULL);
+    wl_test_drain_client_out(cidx, peer);
+    assert(g_clients[cidx].focused_ptr_surf == 20U);
+    en_ev = wl_test_find_ev(OID_PTR, 0, 0);
+    assert(en_ev >= 0 && g_wl_evs[en_ev].args[1] == 20U &&
+           (int32_t)g_wl_evs[en_ev].args[2] == 80 * 256 && (int32_t)g_wl_evs[en_ev].args[3] == 80 * 256);
+
+    wl_test_teardown_client(cidx, peer);
+    assert(g_wl_gpu.live_gws == 0 && g_wl_gpu.live_gbufs == 0);
+    printf("  [PASS] Suite 8: subsurface pointer drag grab and commit re-hit-test\n");
+}
+
 int main(void) {
     printf("Running wl_protocol_conformance_test...\n");
     test_suite1_shm_pool_bounds_and_errors();
     test_suite2_nested_subsurface_commits();
     test_suite3_multi_frame_callbacks();
     test_suite4_set_buffer_scale_validation();
+    test_suite5_multi_rect_input_regions();
+    test_suite6_wp_viewporter_conformance();
+    test_suite7_xdg_and_decoration_validation();
+    test_suite8_subsurface_pointer_tracking();
     printf("ALL wl_protocol_conformance_test PASSED\n");
     return 0;
 }

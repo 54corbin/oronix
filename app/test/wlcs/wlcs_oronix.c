@@ -416,54 +416,15 @@ static const struct wl_test_jni_hooks k_wlcs_jni_hooks = {
  * ============================================================================ */
 
 /* Check whether surface tree rooted at `s` (placed at logical ox, oy relative to
- * window geometry origin) contains point (lx, ly) on any non-empty-input surface. */
+ * window geometry origin) contains point (lx, ly) on any surface whose input region matches.
+ * Reuses wl_seat.c:wl_surf_tree_hit_test so stage and compositor hit-testing stay identical. */
 static int surf_tree_contains_locked(struct wl_client *c, struct wl_surf *s,
-                                     double ox, double oy, double lx, double ly,
-                                     int fallback_w, int fallback_h, int depth) {
-    if (!c || !s || depth >= MAX_SUB_DEPTH) return 0;
-    if (s->sub && !s->sub_mapped) return 0;
+                                     int32_t ox, int32_t oy, double lx, double ly,
+                                     int32_t fallback_w, int32_t fallback_h) {
+    if (!c || !s) return 0;
     if (!s->sub && s->c_bw == 0 && s->c_bh == 0 && fallback_w <= 0) return 0;
-
-    for (int i = s->c_stack.n - 1; i >= 0; i--) {
-        uint32_t id = s->c_stack.ids[i];
-        if (id == s->id) {
-            if (!s->c_input_empty) {
-                int32_t lw = 0, lh = 0;
-                if (!surf_log_size(s, &lw, &lh) && !s->sub && fallback_w > 0 && fallback_h > 0) {
-                    lw = fallback_w;
-                    lh = fallback_h;
-                }
-                if (lw > 0 && lh > 0 &&
-                    lx >= ox && lx < ox + (double)lw &&
-                    ly >= oy && ly < oy + (double)lh) {
-                    return 1;
-                }
-            }
-        } else {
-            struct wl_surf *cs = surf_get(c, id);
-            if (cs && cs->sub &&
-                surf_tree_contains_locked(c, cs,
-                                          ox + (double)cs->sub->c_x,
-                                          oy + (double)cs->sub->c_y,
-                                          lx, ly, 0, 0, depth + 1)) {
-                return 1;
-            }
-        }
-    }
-
-    if (s->c_stack.n == 0 && !s->c_input_empty) {
-        int32_t lw = 0, lh = 0;
-        if (!surf_log_size(s, &lw, &lh) && !s->sub && fallback_w > 0 && fallback_h > 0) {
-            lw = fallback_w;
-            lh = fallback_h;
-        }
-        if (lw > 0 && lh > 0 &&
-            lx >= ox && lx < ox + (double)lw &&
-            ly >= oy && ly < oy + (double)lh) {
-            return 1;
-        }
-    }
-    return 0;
+    return wl_surf_tree_hit_test(c, s, ox, oy, lx, ly, fallback_w, fallback_h,
+                                 NULL, NULL, NULL);
 }
 
 /* Acquire g_lock -> g_stage_lock, hit-test popups first then toplevels by Z-order. */
@@ -497,8 +458,8 @@ static int stage_hit_test(struct wlcs_oronix_server *srv, double gx, double gy,
         double by = wy + (double)p->phys_y;
         double lx = gx - bx;
         double ly = gy - by;
-        if (!surf_tree_contains_locked(c, ps, -(double)ps->c_gx, -(double)ps->c_gy,
-                                       lx, ly, p->phys_w, p->phys_h, 0)) {
+        if (!surf_tree_contains_locked(c, ps, -ps->c_gx, -ps->c_gy,
+                                       lx, ly, p->phys_w, p->phys_h)) {
             continue;
         }
         if (!found_popup || wz > best_pz || (wz == best_pz && p->order > best_pord)) {
@@ -540,8 +501,8 @@ static int stage_hit_test(struct wlcs_oronix_server *srv, double gx, double gy,
         double lx = gx - wx;
         double ly = gy - wy;
 
-        if (!surf_tree_contains_locked(c, root, -(double)root->c_gx, -(double)root->c_gy,
-                                       lx, ly, 0, 0, 0)) {
+        if (!surf_tree_contains_locked(c, root, -root->c_gx, -root->c_gy,
+                                       lx, ly, 0, 0)) {
             continue;
         }
         if (!found_win || wz > best_wz || (wz == best_wz && w->win_id > best_wid)) {

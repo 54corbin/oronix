@@ -208,8 +208,9 @@ static void test_suite1_deco_lifecycle_and_safe_lookup(void) {
     assert(ev >= 0 && g_wl_evs[ev].args[0] == WL_DECO_MODE_SERVER);
     assert(w1->deco_client_req == WL_DECO_MODE_UNSET && w1->deco_mode_sent == WL_DECO_MODE_SERVER);
 
-    /* Slot-reuse anti-UAF: destroy w1 while keeping OBJ_DECO(23) alive; create w2 reusing g_wins[0] */
-    wl_test_send_req(cidx, 22, 0, NULL); /* xdg_toplevel.destroy */
+    /* Slot-reuse anti-UAF: destroy w1 via wl_surface.destroy while keeping OBJ_DECO(23) alive;
+     * create w2 reusing g_wins[0] (destroying xdg_toplevel before OBJ_DECO raises orphaned). */
+    wl_test_send_req(cidx, 20, 0, NULL); /* wl_surface.destroy */
     struct wl_win *w2 = create_win(cidx, 30, 31, 32, 1);
     assert(w2 == w1 && w2->win_id != wid1); /* same slot reused, new win_id */
     wl_test_send_u32_2(cidx, 5, 1, 33, 32); /* valid deco on w2 */

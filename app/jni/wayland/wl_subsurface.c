@@ -428,6 +428,7 @@ enum sub_pres_rc present_sub_buffer(struct wl_client *c, int cidx, struct wl_sur
         if (s->sub) sub_mailbox_discard(c, s->sub, 1);
         s->sub_mapped = 0;
         s->c_bw = s->c_bh = 0;
+        s->has_committed_buf = 0;
         if (s->sub_layer) {
             struct wlgpu_win *gw = s->sub_layer;
             wlgpu_win_ref(gw);
@@ -447,6 +448,7 @@ enum sub_pres_rc present_sub_buffer(struct wl_client *c, int cidx, struct wl_sur
     }
     s->c_bw = buf->w;
     s->c_bh = buf->h;
+    s->has_committed_buf = 1;
     s->sub_mapped = 1;
     struct surf_host h;
     int32_t lw = 0, lh = 0;
@@ -469,7 +471,8 @@ enum sub_pres_rc present_sub_buffer(struct wl_client *c, int cidx, struct wl_sur
         px += h.disp_ox;
         py += h.disp_oy;
         int32_t z = (s->sub && s->sub->z_order != 0) ? s->sub->z_order : h.base_z;
-        int32_t sx = s->c_sx, sy = s->c_sy, sw = s->c_sw, sh = s->c_sh;
+        int32_t sx = 0, sy = 0, sw = 0, sh = 0;
+        surf_buf_src_rect(s, &sx, &sy, &sw, &sh);
 
         int sub_culled = (h.win && h.win->stream_active && h.win->stream_culled) ? 1 : 0;
         int surf_opaque = surf_is_fully_opaque(s);
@@ -867,6 +870,10 @@ void flush_desync_child_caches(struct wl_client *c, int cidx, struct wl_surf *s,
         if (s) {
             struct surf_host h;
             if (find_surf_host(c, s, &h)) restack_and_sync_tree(c, h.root, 0);
+            if (depth == 0 && c->in_use && !c->dead) {
+                s = surf_get(c, snap_sid);
+                if (s) pointer_rehit_test_surf_tree_locked(c, s);
+            }
         }
     }
 }
@@ -914,6 +921,10 @@ void commit_child_subsurfaces(struct wl_client *c, int cidx, struct wl_surf *s, 
     if (need_geom || need_restack) {
         struct surf_host h;
         if (find_surf_host(c, s, &h)) restack_and_sync_tree(c, h.root, 0);
+        if (depth == 0 && c->in_use && !c->dead) {
+            s = surf_get(c, snap_sid);
+            if (s) pointer_rehit_test_surf_tree_locked(c, s);
+        }
     }
 }
 
@@ -1250,7 +1261,8 @@ void apply_sub_cached(struct wl_client *c, int cidx, struct wl_surf *s, int dept
         dst_changed = 1;
     }
     if (sub->has_cached_input) {
-        s->c_input_empty = sub->ch_input_empty;
+        s->c_has_input_region = sub->ch_has_input_region;
+        s->c_input_reg = sub->ch_input_reg;
         sub->has_cached_input = 0;
     }
     if (sub->has_cached_opaque) {
@@ -1273,6 +1285,17 @@ void apply_sub_cached(struct wl_client *c, int cidx, struct wl_surf *s, int dept
     pres_take_list(pfb, &pn, sub->cached_pres_fb, &sub->cached_pres_n);
     sub->has_cached = 0;
     sub->has_sync_cached = 0;
+
+    {
+        uint32_t eff_bw = has_buf ? (buf ? buf->w : 0U) : s->c_bw;
+        uint32_t eff_bh = has_buf ? (buf ? buf->h : 0U) : s->c_bh;
+        if (!surf_validate_viewport(c, s, eff_bw, eff_bh)) {
+            if (has_buf) buf_unref(buf);
+            pres_discard_list(c, pfb, &pn);
+            frame_cb_delete_list(c, fcbs, &fcb_n);
+            return;
+        }
+    }
 
     enum sub_pres_rc prc = SUB_PRES_FAILED;
     if (has_buf) {
