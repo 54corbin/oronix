@@ -21,6 +21,12 @@ Starting from `v0.3.1`, entries are grouped under both Chinese and English into 
   - 在 `TurnipStore` 与 `GuestGpuStore` 中于锁外向 `AppLogStore`（`CAT_EVENT` / `"gpu"`）记录驱动家族、频道、来源、包 ID 与短 SHA-256 摘要（不记录本地用户文件路径），提升一键诊断报告中 GPU 状态变更的可追溯性
 
 #### Bug 修复
+- 修复 Wayland 多矩形输入区域、HiDPI `wp_viewporter` 缩放、`xdg-shell` 校验与子表面指针跟踪缺陷
+  - 为 `wl_region` 引入 16 槽零堆矩形与精确 4 向相减切分并统一接入命中与子表面穿透（解决异形/透明阴影窗口吞点击问题）；修复 `wp_viewporter` 在 `surf_log_size`/`surf_is_fully_opaque` 重复除 `scale` 的 HiDPI 缺陷并补齐 `BAD_SIZE`/`OUT_OF_BUFFER` 校验
+  - 补齐 `xdg_surface` 已有 role/buffer、`xdg_toplevel` 循环 `set_parent`、`xdg_decoration` `ORPHANED`/即时 configure、`wl_pointer` confined 像素上界、子表面按键拖拽抓取与提交后静止指针重命中（实测 WLCS `PASS` 由 420 提升至 474，清零 54 条 XFAIL）
+- 修复 `janux` `*at` 无效 `dirfd` 错误码、OverlayFS 链接/删除校验与空 `argv` `execve` 安全边界
+  - 在 `jx_path.c` 对相对路径无效/非目录 `dirfd` 规范返回 `-EBADF`/`-ENOTDIR`（绝对路径仍按 POSIX 忽略）；在 `jx_dispatch_fs.c` 与 `jx_overlay.c` 修复 `unlinkat`/`linkat` 错误码优先级及非 overlay 复用旧目录 fd 时驱逐陈旧 `g_ovl_dirs` 槽位
+  - 在 `jx_elf.c` 遵循 Linux ≥5.18（CVE-2021-4034）语义，对空 `argv={NULL}` 自动合成 `argc=1, argv={""}`（实测上游 LTP 差分 `PASS` 由 95 提升至 107，`overlay` 模式 XFAIL 清零）
 - 修复 Wayland 合成器 SHM 缓冲区越界校验、嵌套子表面同步及多帧回调协议缺陷
   - 在 `wl_dispatch.c` 中修复 `wl_shm_pool.create_buffer` 负 `stride` 强转 64 位无符号整数回绕问题并规范 `WL_SHM_ERROR_INVALID_FORMAT`/`INVALID_STRIDE`/`INVALID_FD` 错误码，同步加固 `resize` 与 `SIGBUS` 错误对象上报
   - 在 `wl_subsurface.c`、`wl_dispatch_surface.c` 与 `wl_wire.c` 中修复嵌套 `sync` 父与 `desync` 孙子表面缓存被跳过的问题，将 `wl_surface.frame` 升级为 16 槽零堆 FIFO 数组避免同一 commit 多回调覆盖泄漏，并补齐 `set_buffer_scale(<= 0)` 协议错误校验（附 `wl_protocol_conformance_test.c` 回归单测）
@@ -50,6 +56,12 @@ Starting from `v0.3.1`, entries are grouped under both Chinese and English into 
   - Appends redacted `AppLogStore.CAT_EVENT` (`"gpu"`) entries outside locks in `TurnipStore` and `GuestGpuStore` capturing driver family, channel, source, pack ID, and short SHA-256 (omitting raw user file paths) so diagnostic reports clearly trace GPU driver changes
 
 #### Fixed
+- Fix Wayland multi-rect input regions, HiDPI `wp_viewporter` scaling, `xdg-shell` validation, and subsurface pointer tracking
+  - Upgrades `wl_region` to 16 zero-heap rects with 4-way subtract and subsurface fall-through (preventing shaped/CSD shadow regions from swallowing clicks), fixes double-scaling in `wp_viewporter` `surf_log_size`/`surf_is_fully_opaque`, and enforces `BAD_SIZE`/`OUT_OF_BUFFER`
+  - Adds `xdg_surface` role/buffer guards, cyclic `set_parent` & `xdg_decoration` `ORPHANED`/configure compliance, confined pointer pixel upper-bound clamping, implicit subsurface button-drag grab, and stationary pointer re-hit-testing on subsurface commit (raises live WLCS passes from 420 to 474, clearing 54 XFAILs)
+- Fix `janux` invalid `*at` `dirfd` error codes, OverlayFS link/unlink validation, and empty-`argv` `execve` hardening
+  - Returns `-EBADF`/`-ENOTDIR` in `jx_path.c` for invalid or non-directory relative `*at` `dirfd`s while ignoring `dirfd` on absolute paths, fixes `unlinkat`/`linkat` error precedence in `jx_dispatch_fs.c`/`jx_overlay.c`, and evicts stale `g_ovl_dirs` entries on non-overlay fd reuse
+  - Synthesizes `argc=1, argv={""}` for empty `argv={NULL}` in `jx_elf.c` per Linux >= 5.18 (CVE-2021-4034), raising live LTP differential passes from 95 to 107 with zero `overlay` XFAILs remaining
 - Fix Wayland compositor SHM stride overflow, nested subsurface commits, multi-frame callbacks, and scale validation
   - Guards `wl_shm_pool.create_buffer` against signed negative-stride 64-bit wraparound in `wl_dispatch.c`, emits spec-compliant `WL_SHM_ERROR_INVALID_FORMAT`/`INVALID_STRIDE`/`INVALID_FD` codes across `create_pool`/`create_buffer`/`resize` and `SIGBUS`, and rejects `set_buffer_scale(<= 0)` with `WL_SURFACE_ERROR_INVALID_SCALE`
   - Fixes nested `sync` parent + `desync` grandchild cached commits and `set_desync` flushing in `wl_subsurface.c`, upgrades `wl_surface.frame` to a 16-slot zero-heap FIFO array (`WL_MAX_FRAME_CBS`) so multiple callbacks per commit never clobber, and adds `wl_protocol_conformance_test.c`

@@ -59,7 +59,8 @@ PtyBridge.java -> libptybridge.so (pre-fork argv/envp + --ro-root/-w + PTY/pipes
 - Neither `--ro-root`/`-w` nor guest `MS_REMOUNT` / `mount_setattr` can clear `RDONLY` (always returns `-EPERM`).
 - Enforces `-EROFS` on `fchmod`, `fchown`, `fsetxattr`, `fremovexattr` (including `--no-fake-root`) and patches `ST_RDONLY` on `statfs` / `fstatfs`.
 - Enforces RO containment across `/proc/(self|thread-self|<pid>)[/task/<tid>]/(fd|cwd|root|map_files|exe)` magic symlinks.
-- `janux/src/jx_seccomp.c` traps `setfsuid`/`setfsgid`, `janux/src/jx_elf.c` enforces `!S_ISREG`, `DMNT_NOEXEC`, and `X_OK` across `execve`/`execveat`/`#!`/`binfmt`, and `janux/src/jx_dispatch_fs.c` validates `faccessat2`/`linkat` flags (incl. `AT_SYMLINK_NOFOLLOW`, `AT_EMPTY_PATH` with `:ro`/OverlayFS/SELinux fallback) while `janux/src/jx_path.c` enforces cold-path trailing-slash `-ENOTDIR`.
+- `janux/src/jx_seccomp.c` traps `setfsuid`/`setfsgid`, `janux/src/jx_elf.c` enforces `!S_ISREG`, `DMNT_NOEXEC`, `X_OK`, and CVE-2021-4034 empty-`argv` (`argc=1, {""}`) across `execve`/`execveat`/`#!`/`binfmt`.
+- `janux/src/jx_path.c` returns `-EBADF`/`-ENOTDIR` for invalid or non-directory `*at` `dirfd`s (while ignoring `dirfd` on absolute paths) and enforces cold-path trailing-slash `-ENOTDIR`; `janux/src/jx_dispatch_fs.c` and `janux/src/jx_overlay.c` validate `faccessat2`/`linkat`/`unlinkat` flags & error precedence and evict stale `g_ovl_dirs` slots on non-overlay fd reuse.
 
 ### Seccomp Fast-Paths & Wire Headers
 

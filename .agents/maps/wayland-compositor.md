@@ -68,6 +68,8 @@ Wayland client -> wl_dispatch*.c (under g_lock) -> queue_cb / dmabuf_present_req
 - `WaylandServer.requestClose()` marshals `markCloseRequested`/`notifyWindowChanged` onto `MAIN` to prevent off-thread UI view-tree poisoning.
 - Active external `WaylandPresentation` surfaces are shielded from Aquicast preemption in C via `external_vsync` + `attach_pending`.
 - `wl_shm_pool.create_buffer`/`resize` validate signed `off/w/h/st > 0` before `uint64_t` overflow-safe bounds checks (`WL_SHM_ERROR_INVALID_FORMAT`/`INVALID_STRIDE`/`INVALID_FD`), `wl_surface.frame` uses a 16-slot zero-heap FIFO array (`WL_MAX_FRAME_CBS`), `set_buffer_scale(<= 0)` emits `WL_SURFACE_ERROR_INVALID_SCALE`, and nested `sync -> desync` subsurfaces flush `has_sync_cached` on ancestor commit or `set_desync`.
+- `wl_region` stores up to 16 zero-heap rects (`WL_MAX_REGION_RECTS`, 4-way subtract + bbox fallback) enforced by `wl_surf_tree_hit_test()`, `wl_pointer.c` clamps confined bounds to `(x1 - 1) * 256`, and subsurfaces keep implicit pointer drag grabs and re-hit-test stationary pointers on commit.
+- `wp_viewporter` keeps 24.8 surface-local source coords without double-dividing by `s->scale` and enforces `BAD_SIZE` / `OUT_OF_BUFFER`; `xdg_surface` / `xdg_toplevel` / `xdg_decoration` validate existing role/buffer, cyclic `set_parent`, `ORPHANED`, and immediate decoration configure.
 
 ### Clipboard, Primary Selection & Binary Linkage
 
