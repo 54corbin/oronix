@@ -5,12 +5,12 @@ Each release entry is automatically extracted by `.github/workflows/release.yml`
 Starting from `v0.3.1`, entries are grouped under both Chinese and English into four categories (omitting empty sections): `新增功能 / Added`, `优化改进 / Improved`, `Bug 修复 / Fixed`, and `破坏性变更 / Breaking Changes`.
 For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`](docs/changelogs/v0.3-v0.5.md).
 
-## Unreleased
+## v0.5.11 (2026-12-27)
 
 ### 中文
 
 #### 新增功能
-- 支持 USB 虚拟串口（`/dev/ttyACM*` / `/dev/ttyUSB*`）、伴侣内置 USB 工具免安装直用及按实例 USB 透传隔离
+- 支持 USB 虚拟串口（`/dev/ttyACM*` / `/dev/ttyUSB*`）、伴侣内置 USB 工具免安装直用及按实例 USB 透传隔离 (#18)
   - 在 `janux` 新增按需激活的 `vtty` 虚拟串口层（`jx_vtty_proto.h` / `jx_vtty.c`），将授权的 USB 转串口设备暴露为标准 `/dev/ttyACM<0..15>`（166:*）与 `/dev/ttyUSB<0..15>`（188:*）字符设备，支持 `termios`/`termios2`、DTR/RTS/CTS/DSR 调制解调线、`TIOCEXCL`/`flock` 与 sysfs/udev 枚举，兼容未修改的 `pyserial`、`esptool`、`arduino-cli`、`minicom` 与 `mpremote`
   - 新增 `UsbToolsExtractor` 与 `UsbToolsLogic`，从已验证同签名的 `Oronix UsbBridge` 伴侣 APK 离线提取并校验静态 arm64 ELF64 多合一工具（0 `PT_INTERP` / 0 `DT_NEEDED`），以只读方式挂载至 `/run/oronix/usb-tools:ro` 并自动加入 `PATH`（开箱提供 `oronix-usb`、`oronix-usb-serial`、`oronix-usb-flash`），配套按实例串行化生命周期的 `VttySupervisor` 管理 `vtty-daemon` 启停、全局暂停/恢复、崩溃退避重拉与一键断开熔断清理
   - 将 USB 透传升级为「全局总开关 + 按实例独立开启」双层隔离模型（新实例默认关闭，旧版已开启全局 USB 的存量实例自动迁移），在 **实例设置** 与 **设置 → USB 设备（UsbBridge）** 统一快捷开关与按需重启提示
@@ -53,7 +53,7 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 ### English
 
 #### Added
-- Add automatic virtual USB serial (`/dev/ttyACM*` / `/dev/ttyUSB*`), zero-install companion USB tools, and per-instance USB isolation
+- Add automatic virtual USB serial (`/dev/ttyACM*` / `/dev/ttyUSB*`), zero-install companion USB tools, and per-instance USB isolation (#18)
   - Adds an on-demand `vtty` subsystem to `janux` (`jx_vtty_proto.h` / `jx_vtty.c`) exposing authorized USB serial adapters as standard `/dev/ttyACM<0..15>` (major 166) and `/dev/ttyUSB<0..15>` (major 188) devices with `termios`/`termios2`, DTR/RTS/CTS/DSR modem lines, `TIOCEXCL`/`flock`, and sysfs/udev metadata for unmodified `pyserial`, `esptool`, `arduino-cli`, `minicom`, and `mpremote`
   - Adds `UsbToolsExtractor` and `UsbToolsLogic` to extract and validate the companion-embedded static arm64 ELF64 `oronix-usb-tools` binary (0 `PT_INTERP`, 0 `DT_NEEDED`, single-signer SHA-256 verified) into read-only `/run/oronix/usb-tools:ro` on `PATH` (`oronix-usb`, `oronix-usb-serial`, `oronix-usb-flash`), paired with a serialized per-instance `VttySupervisor` managing `vtty-daemon` startup, global pause/resume, crash backoff, and kill-switch cleanup
   - Splits USB passthrough into a global master switch plus per-instance opt-in (off by default for new instances with automatic one-time migration for existing USB-enabled installs), unified across **Instance Settings** and **Settings → USB Devices (UsbBridge)** with consistent restart prompts
