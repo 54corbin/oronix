@@ -19,6 +19,48 @@ public final class WindowTaskMatcher {
 
     private WindowTaskMatcher() {}
 
+    static String resolveAuthoritativeInstance(String xwlInst, String sidXwlInst, String runningAppInst,
+                                                String parentInst, String soleRunningInst) {
+        if (xwlInst != null && !xwlInst.isEmpty()) return xwlInst;
+        if (sidXwlInst != null && !sidXwlInst.isEmpty()) return sidXwlInst;
+        if (runningAppInst != null && !runningAppInst.isEmpty()) return runningAppInst;
+        if (parentInst != null && !parentInst.isEmpty()) return parentInst;
+        return soleRunningInst != null ? soleRunningInst : "";
+    }
+
+    static class PendingCandidate {
+        final String instanceId, wmClass, execBase;
+        final long ts;
+
+        PendingCandidate(String instanceId, String wmClass, String execBase, long ts) {
+            this.instanceId = instanceId != null ? instanceId : "";
+            this.wmClass = wmClass != null ? wmClass.toLowerCase(Locale.US) : "";
+            this.execBase = execBase != null ? execBase.toLowerCase(Locale.US) : "";
+            this.ts = ts;
+        }
+    }
+
+    /** Match metadata only after ownership is known. Preserve FIFO for matching launches. */
+    static int matchPendingLaunchIndex(List<? extends PendingCandidate> candidates,
+                                       String authoritativeInstanceId, String appId,
+                                       long nowMs, long maxAgeMs, long fallbackWindowMs) {
+        if (authoritativeInstanceId == null || authoritativeInstanceId.isEmpty()) return -1;
+        String key = appId != null ? appId.toLowerCase(Locale.US) : "";
+        int fallback = -1;
+        for (int i = 0; i < candidates.size(); i++) {
+            PendingCandidate p = candidates.get(i);
+            if (!authoritativeInstanceId.equals(p.instanceId)) continue;
+            long age = nowMs - p.ts;
+            if (age < 0 || age > maxAgeMs) continue;
+            if (!key.isEmpty() && (key.equals(p.execBase)
+                    || (!p.wmClass.isEmpty() && key.contains(p.wmClass)))) return i;
+            if (age <= fallbackWindowMs && (fallback < 0 || p.ts >= candidates.get(fallback).ts)) {
+                fallback = i;
+            }
+        }
+        return fallback;
+    }
+
     /**
      * Ordered Multi-Resume foreground activity stack backed by weak references.
      * Oldest active item is at index 0; the most recently resumed or window-focused item is at the tail.
@@ -252,7 +294,7 @@ public final class WindowTaskMatcher {
     /**
      * Associates graphical windows with launched RunningApps for deduplication and kill-linking.
      * Pass 1 matches native Wayland windows by exact clientPid / pgid / sid == app.pid (never X11).
-     * Pass 2 matches remaining windows via matchWindowScore, preferring unclaimed apps on ties so
+     * Pass 2 scores windows with known owners, preferring unclaimed apps on ties so
      * multi-launch instances without a window remain visible as background processes.
      */
     public static TaskMatchResult matchWindowsToApps(WindowMatchInput[] windows, AppMatchInput[] apps) {
@@ -292,7 +334,7 @@ public final class WindowTaskMatcher {
         for (int wi = 0; wi < wn; wi++) {
             if (winToApp[wi] >= 0) continue;
             WindowMatchInput w = windows[wi];
-            if (w == null) continue;
+            if (w == null || w.instanceId.isEmpty()) continue;
             int bestAi = -1;
             int bestScore = 0;
             boolean bestUnclaimed = false;

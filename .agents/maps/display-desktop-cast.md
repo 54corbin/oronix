@@ -9,6 +9,12 @@
 - `app/java/today/honkai/oronix/desktop/DesktopHostActivity.java` hosts a desktop session. `desktop/` owns the WM process and its connection to the compositor. `wm/oronix-wm-niri/` is the reference Linux peer.
 - Neither package may depend on `store/`. Keep task matching and display/desktop policy free of Android references. Trace launch, surface detach and close through `WaylandServer` when changing lifetime.
 
+## Window attribution
+
+- Only `AppProcessRunner.launchApp` registers a `PendingLaunch`. The desktop menu requests the launch once through the service.
+- `WaylandWindowRegistry` uses `WindowTaskMatcher` to choose the owner in order of Xwayland PID, Xwayland SID, running app (PID, PGID, SID), parent window, then sole running instance.
+- Leave unknown owners empty until asynchronous `ProcInstanceMapper` resolution. Consume metadata only within the identified instance, matching app ID for up to 30 s or falling back to its latest launch within 12 s.
+
 ## Android routing and lifecycle
 
 - Rootless and single-window external presentation render directly through `ASurfaceControl`. Reserve the EGL sink for desktop composition. On API 35 use `View.setRequestedFrameRate` and `WindowManager.LayoutParams.setFrameRatePowerSavingsBalanced(false)` for adaptive refresh.

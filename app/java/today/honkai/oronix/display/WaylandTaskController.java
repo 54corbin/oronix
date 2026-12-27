@@ -9,7 +9,6 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -40,6 +39,7 @@ import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.platform.AppProcessRunner;
 import today.honkai.oronix.platform.PrivacyController;
+import today.honkai.oronix.platform.ProcInstanceMapper;
 import today.honkai.oronix.platform.TerminalActivity;
 import today.honkai.oronix.ui.SettingsSectionActivity;
 import today.honkai.oronix.x11.WaylandClipboardBridge;
@@ -131,8 +131,6 @@ public final class WaylandTaskController {
             startActivityOnCallerDisplay(ctx, TerminalActivity.buildDedicatedIntent(ctx, inst.id, app.key));
             return;
         }
-        Bitmap icon = AppCatalog.getMemCachedIcon(inst.id, app.iconName);
-        WaylandServer.registerPendingLaunch(inst.id, app.key, app.wmClass, app.execBase, app.name, icon);
         LinuxService.launchApp(ctx, inst.id, app.key, AppProcessRunner.nextLaunchToken());
     }
 
@@ -772,7 +770,7 @@ public final class WaylandTaskController {
         int bestScore = 0;
         for (int i = 0; i < windows.size(); i++) {
             WaylandWindowRegistry.WindowEntry e = windows.valueAt(i);
-            if (!e.pendingBal || e.activity != null) continue;
+            if (!e.pendingBal || e.activity != null || e.instanceId.isEmpty()) continue;
             int sc = WindowTaskMatcher.matchWindowScore(
                 e.instanceId, e.appKey, e.appId, instId, appKey, wmClass, execBase);
             if (sc > bestScore || (sc > 0 && sc == bestScore && e.lastActiveSeq > best.lastActiveSeq)) {
@@ -791,6 +789,7 @@ public final class WaylandTaskController {
         int bestScore = 0;
         for (int i = 0; i < windows.size(); i++) {
             WaylandWindowRegistry.WindowEntry e = windows.valueAt(i);
+            if (e.instanceId.isEmpty()) continue;
             int sc = WindowTaskMatcher.matchWindowScore(
                 e.instanceId, e.appKey, e.appId, instId, appKey, wmClass, execBase);
             if (sc > bestScore || (sc > 0 && sc == bestScore && e.lastActiveSeq > best.lastActiveSeq)) {
@@ -921,7 +920,7 @@ public final class WaylandTaskController {
             WaylandWindowRegistry.PendingLaunch restored = new WaylandWindowRegistry.PendingLaunch(
                 meta.instanceId, meta.appKey, meta.wmClass, meta.execBase, meta.title, meta.icon);
             handoffLaunch = restored;
-            WaylandWindowRegistry.restorePendingLaunch(restored);
+            WaylandWindowRegistry.enqueuePendingLaunch(restored);
         }
         WaylandServer.MAIN.postDelayed(handoffTimeoutTask, HANDOFF_HOLD_MS);
     }
@@ -990,42 +989,21 @@ public final class WaylandTaskController {
     }
 
     public static void onWindowOpen(int winId, String title, String appId) {
+        WaylandWindowRegistry.WindowEntry e = new WaylandWindowRegistry.WindowEntry(winId, title, appId);
+        e.clientPid = WaylandServer.clientPid(winId);
+        e.resolvedInstanceId = ProcInstanceMapper.xwaylandInstanceForPid(e.clientPid);
+        e.isX11 = !e.resolvedInstanceId.isEmpty();
+        // JNI normally drains callbacks on the Wayland thread. Leave UI-thread reads to the resolver.
+        if (!e.isX11 && e.clientPid > 0 && Looper.myLooper() != Looper.getMainLooper()) {
+            e.setProcessGroup(ProcInstanceMapper.readProcPgidSid(e.clientPid));
+        }
         WaylandServer.MAIN.post(() -> {
-            WaylandWindowRegistry.PendingLaunch pl = WaylandWindowRegistry.consumePendingLaunch(appId);
-            String label = (title != null && !title.isEmpty()) ? title
-                : ((appId != null && !appId.isEmpty()) ? appId
-                    : ((pl != null && !pl.title.isEmpty()) ? pl.title : "Linux #" + winId));
-            String instId = pl != null ? pl.instanceId : "";
-            String appKey = pl != null ? pl.appKey : "";
-            Bitmap icon = pl != null ? pl.icon : null;
-            WaylandWindowRegistry.WindowEntry e = new WaylandWindowRegistry.WindowEntry(
-                winId, label, instId, appKey, appId, icon);
-            e.launchMeta = pl;
             e.lastActiveSeq = ++activeSeq;
-            e.clientPid = WaylandServer.clientPid(winId);
-            String xwlInst = e.clientPid > 0 ? LinuxService.xwaylandInstanceForPid(e.clientPid) : "";
-            if (!xwlInst.isEmpty()) {
-                e.isX11 = true;
-                if (e.instanceId.isEmpty()) e.resolvedInstanceId = xwlInst;
-            } else if (e.clientPid > 0) {
-                int[] ps = LinuxService.readProcPgidSid(e.clientPid);
-                if (ps != null) {
-                    e.clientPgid = ps[0];
-                    e.clientSid = ps[1];
-                    String sidXwl = ps[1] > 0 ? LinuxService.xwaylandInstanceForPid(ps[1]) : "";
-                    if (!sidXwl.isEmpty()) {
-                        e.isX11 = true;
-                        if (e.instanceId.isEmpty()) e.resolvedInstanceId = sidXwl;
-                    }
-                }
-            }
-            WaylandWindowRegistry.resolveWindowInstanceFast(e);
-            WaylandWindowRegistry.resolveWindowDisplay(e);
-            WaylandWindowRegistry.resolveWindowIcon(e);
+            String logInst = WaylandWindowRegistry.resolveWindowInstanceFast(e);
+            String label = e.title;
             WaylandWindowRegistry.WINDOWS.put(winId, e);
             WaylandWindowRegistry.syncX11WindowCache(e);
             WaylandWindowRegistry.syncWindowCount();
-            String logInst = WaylandWindowRegistry.effectiveInstanceId(e);
             AppLogStore.append(logInst, AppLogStore.CAT_EVENT, "wayland",
                 "Opened window #" + winId + " · " + label + (appId != null && !appId.isEmpty() ? " (" + appId + ")" : ""));
 
@@ -1037,7 +1015,7 @@ public final class WaylandTaskController {
             if (externalProjecting) {
                 if (handoffWinId > 0) finishHandoff();
                 ExternalDisplayController.getInstance().onWindowOpenedWhileProjecting(
-                    e, pl != null, foregroundActivity());
+                    e, e.launchMeta != null, foregroundActivity());
             } else if (ExternalDisplayLogic.shouldRouteWindowToLocalDesktop(activeMatches, false)) {
                 if (handoffWinId > 0) finishHandoff();
                 dh.onDesktopWindowOpened(winId);
@@ -1134,12 +1112,11 @@ public final class WaylandTaskController {
             if (e == null) return;
             if (parentWinId > 0 && (parentWinId == winId || isAncestor(winId, windows.get(parentWinId)))) return;
             e.parentWinId = Math.max(0, parentWinId);
-            if (e.instanceId.isEmpty() && e.resolvedInstanceId.isEmpty()) WaylandWindowRegistry.resolveWindowInstanceFast(e);
-            if (!e.iconReal && e.parentWinId > 0) {
-                WaylandWindowRegistry.resolveWindowIcon(e);
+            if (!WaylandWindowRegistry.resolveWindowInstanceFast(e).isEmpty()) {
+                if (!e.iconReal && e.parentWinId > 0) WaylandWindowRegistry.resolveWindowIcon(e);
+                WindowDisplayOverrides.resolveOnParentAssigned(
+                    e, windows, WaylandWindowRegistry::applyWindowDisplay);
             }
-            WindowDisplayOverrides.resolveOnParentAssigned(
-                e, windows, WaylandWindowRegistry::applyWindowDisplay);
             if (ExternalDisplayController.isProjecting()) {
                 if (e.parentWinId > 0 && e.modalMode != WaylandServer.MODAL_EXPLICIT_FALSE) {
                     ExternalDisplayController.getInstance().onWindowHierarchyOrModalChanged(winId, true);

@@ -1,8 +1,11 @@
 package today.honkai.oronix.display;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import today.honkai.oronix.I18n;
+import today.honkai.oronix.display.WindowTaskMatcher.PendingCandidate;
 
 public final class WindowTaskMatcherTest {
     private static int passed = 0;
@@ -12,7 +15,74 @@ public final class WindowTaskMatcherTest {
         passed++;
     }
 
+    private static void testWindowAttribution() {
+        check("pid".equals(WindowTaskMatcher.resolveAuthoritativeInstance("pid", "sid", "app", "parent", "sole")),
+            "Xwayland PID takes precedence over all other sources");
+        check("sid".equals(WindowTaskMatcher.resolveAuthoritativeInstance("", "sid", "app", "parent", "sole")),
+            "Xwayland SID beats a running app");
+        check("app".equals(WindowTaskMatcher.resolveAuthoritativeInstance("", "", "app", "parent", "sole")),
+            "running app beats the parent");
+        check("parent".equals(WindowTaskMatcher.resolveAuthoritativeInstance("", "", "", "parent", "sole")),
+            "parent beats the sole instance");
+        check("sole".equals(WindowTaskMatcher.resolveAuthoritativeInstance("", "", "", "", "sole")),
+            "sole running instance is the last fast source");
+        check(WindowTaskMatcher.resolveAuthoritativeInstance("", "", "", "", "").isEmpty()
+            && WindowTaskMatcher.resolveAuthoritativeInstance(null, null, null, null, null).isEmpty(),
+            "no known owner leaves the window unattributed");
+
+        PendingCandidate a = new PendingCandidate("A", "Editor", "editor-bin", 1_000);
+        PendingCandidate b = new PendingCandidate("B", "Editor", "editor-bin", 2_000);
+        List<PendingCandidate> pending = new ArrayList<>(List.of(a, b));
+        String owner = WindowTaskMatcher.resolveAuthoritativeInstance("", "", "B", "", "");
+        int index = match(pending, owner, "editor", 3_000);
+        check(index == 1 && pending.remove(index) == b && pending.equals(List.of(a)),
+            "B's native editor opens first and leaves A's identical launch queued");
+        String x11 = WindowTaskMatcher.resolveAuthoritativeInstance("B", "", "A", "", "");
+        check(match(pending, x11, "editor", 3_000) == -1 && match(pending, x11, "", 3_000) == -1,
+            "X11 ownership excludes both app ID matches and recent launches from A");
+        check(match(pending, "", "editor", 3_000) == -1 && match(pending, null, null, 3_000) == -1,
+            "unknown owner cannot claim even the only pending launch");
+        check(match(pending, "A", "org.example.EDITOR", 15_000) == 0,
+            "late /proc owner can still claim A by WM class substring");
+        check(match(pending, "A", "EDITOR-BIN", 31_000) == 0
+            && match(pending, "A", "editor", 31_001) == -1,
+            "exec basename matches through 30 seconds and all metadata expires after that");
+
+        String sole = WindowTaskMatcher.resolveAuthoritativeInstance("", "", "", "", "A");
+        check(match(pending, sole, null, 13_000) == 0 && match(pending, sole, "unrelated", 13_001) == -1,
+            "single-instance fallback includes 12 seconds and expires immediately after");
+        PendingCandidate other = new PendingCandidate("A", "Viewer", "view", 1_500);
+        check(match(List.of(a, other, b), "A", "unknown", 3_000) == 1,
+            "fallback selects the newest launch within A despite a newer B launch");
+        check(match(List.of(a, other, b), "A", "editor", 3_000) == 0,
+            "matching metadata beats a more recent fallback");
+        check(match(List.of(a, b, a), "A", "editor", 3_000) == 0,
+            "matching launches within an instance retain FIFO order");
+        check(match(List.of(a, b), "B", "editor", 1_999) == -1,
+            "future timestamps cannot supply a match");
+
+        WindowTaskMatcher.AppMatchInput[] editors = {
+            new WindowTaskMatcher.AppMatchInput(1, 100, "A", "editor.desktop", "editor", "", 1_000),
+            new WindowTaskMatcher.AppMatchInput(2, 200, "B", "editor.desktop", "editor", "", 2_000)
+        };
+        WindowTaskMatcher.TaskMatchResult tasks = WindowTaskMatcher.matchWindowsToApps(
+            new WindowTaskMatcher.WindowMatchInput[]{
+                new WindowTaskMatcher.WindowMatchInput(1, "", "", "editor", 0, 0, 0, false),
+                new WindowTaskMatcher.WindowMatchInput(2, "", "", "editor", 400, 200, 100, false),
+                new WindowTaskMatcher.WindowMatchInput(3, "", "", "editor", 100, 200, 200, false)
+            }, editors);
+        check(tasks.windowToApp[0] == -1, "unresolved tasks cannot link a process group by app ID alone");
+        check(tasks.windowToApp[1] == 1 && tasks.windowToApp[2] == 0,
+            "native task links prefer PID over PGID and PGID over SID");
+    }
+
+    private static int match(List<PendingCandidate> pending, String instance, String appId, long now) {
+        return WindowTaskMatcher.matchPendingLaunchIndex(pending, instance, appId, now, 30_000, 12_000);
+    }
+
     public static void main(String[] args) {
+        testWindowAttribution();
+
         /* 1. Existing window matching for single-instance relaunch */
         int sKey = WindowTaskMatcher.matchWindowScore("archarm", "wps-office-wps.desktop", "wps",
             "archarm", "wps-office-wps.desktop", "wps", "wps");

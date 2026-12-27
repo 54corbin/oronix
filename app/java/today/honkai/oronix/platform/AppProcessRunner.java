@@ -73,6 +73,31 @@ public final class AppProcessRunner {
 
     private AppProcessRunner() {}
 
+    public static final class RunningAppMatch {
+        public final String instanceId, appKey, name;
+
+        private RunningAppMatch(RunningApp app) {
+            instanceId = app.instanceId;
+            appKey = app.appKey;
+            name = app.name;
+        }
+    }
+
+    /** A native client may be the launcher itself, a group member or a session descendant. */
+    public static RunningAppMatch findRunningAppForProcess(int pid, int pgid, int sid) {
+        synchronized (RUNNING_APPS) {
+            RunningApp group = null, session = null;
+            for (RunningApp app : RUNNING_APPS) {
+                if (app.pid <= 0) continue;
+                if (app.pid == pid) return new RunningAppMatch(app);
+                if (app.pid == pgid) group = app;
+                if (app.pid == sid) session = app;
+            }
+            RunningApp best = group != null ? group : session;
+            return best != null ? new RunningAppMatch(best) : null;
+        }
+    }
+
     public static int nextLaunchToken() {
         return TOKEN_GEN.getAndIncrement();
     }
