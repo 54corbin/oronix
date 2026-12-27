@@ -1,8 +1,8 @@
 [← README](../../README_zh.md) | [English](../desktop-and-casting.md) | 简体中文
 
-# 桌面窗口、外接显示器与 Aquicast 串流
+# 桌面窗口、外接显示器与 `scrcpy` 虚拟屏串流
 
-Oronix 内置纯 C 实现的 Wayland 合成器、按需启动的无根 X11（`Xwayland`）、音频/手柄/Portal 桥接层、带数位板模式的外接显示器投屏，以及实验性的 Aquicast 浏览器/VR 串流功能。
+Oronix 内置纯 C 实现的 Wayland 合成器、按需启动的无根 X11（`Xwayland`）、音频/手柄/Portal 桥接层、带数位板模式的外接显示器投屏、可插拔外部 Linux 桌面窗口管理器（`oronix-wm-v1`），并针对通过 `scrcpy --new-display` 虚拟屏向电脑串流做了专项适配。
 
 ---
 
@@ -11,8 +11,9 @@ Oronix 内置纯 C 实现的 Wayland 合成器、按需启动的无根 X11（`Xw
 | 模式 | 适用场景 | 多窗口模型 | 音频与输入 |
 | :--- | :--- | :--- | :--- |
 | **本机多窗口** | 手机、平板、折叠屏以及三星 DeX / Android 桌面模式的日常使用 | 每个 Linux 顶层窗口 1:1 映射为原生 Android 多任务窗口（分屏、浮窗、最近任务） | 本地 Android AAudio；触控、手写笔、相对触控板、鼠标捕获、实体键盘、输入法、虚拟手柄 |
-| **外接显示器投屏** | 手机或手写笔平板通过 USB-C / HDMI 连接外接显示器或电视 | 无根外屏投屏桌面，配备四边可选悬浮毛玻璃停靠栏（Dock）、「全部应用」启动菜单与 `Alt+Tab` 切换（自动退让 DeX / Android 桌面模式） | 本地 Android 音频输出；手机化身为纯黑 OLED 触控板、ExpressKeys 快捷条或**数位板**，支持鼠标捕获与实体键盘直通 |
-| **Aquicast 浏览器 / VR 串流（实验性）** | 通过 USB、本机回环或可信局域网将 Linux 窗口串流到电脑、iPad 或 XR 一体机浏览器 | 最多跟踪 64 个 Wayland 窗口并按 **Hyprland 风格编号多工作区（`WS 1..9`）**隔离；将最多 4 个活跃可见平铺槽合成为 1 路共享 H.264/HEVC 视频流，面向最多 4 个并发浏览器窗口 | 音频保留在宿主 Android（AAudio）；支持逐窗浏览器 Pointer Lock、中文输入法、多文件拖放上传及双向文本与图片剪贴板 |
+| **外接显示器投屏** | 手机或手写笔平板通过 USB-C DP Alt Mode / HDMI 或 Miracast 连接显示器或电视 | 单窗口 `ASurfaceControl` 外屏投屏，配备四边可选悬浮毛玻璃停靠栏（Dock）、「全部应用」启动菜单与 `Alt+Tab` 切换（自动退让 DeX / Android 桌面模式） | 本地 Android 音频输出；手机化身为纯黑 OLED 触控板伴侣、ExpressKeys 快捷条或**数位板**，支持鼠标捕获与实体键盘直通 |
+| **外部 Linux 桌面 WM（`oronix-wm-v1`）** | 在平板、外接显示器或虚拟屏上的单一 Android 画面内运行完整多窗 Linux 桌面 | 任意标记 `X-Oronix-Desktop-WM=true` 的 `.desktop` 应用（如 `oronix-wm-niri` 或用户自定桌面包）拉起 `DesktopHostActivity` 统一托管该实例全部窗口 | 共享本地 AAudio、零拷贝桌面合成槽位、独立硬件光标、中文输入法、KeyBridge 快捷键、剪贴板、拖放与手柄 |
+| **电脑串流（`scrcpy --new-display`）** | 通过 USB 或 Wi-Fi ADB 将 Linux 应用或完整 Linux 桌面串流到电脑 | 推荐 1 个大虚拟屏承载完整桌面 WM；也支持 2–3 个并发 `--new-display` 窗口运行独立无根应用 | 电脑端硬件解码视频 + Opus 音频回传（`--audio-source=playback`）；UHID 键盘、鼠标与手柄直通（Android 10–14 回退 SDK 鼠标） |
 
 ---
 
@@ -95,29 +96,19 @@ Oronix 共享 Wayland 合成器将每个 Linux 顶层窗口 1:1 映射为独立�
 
 - 按需运行 `dbus-daemon` 与精简 `xdg-desktop-portal`，提供以下桌面能力：
   - **`OpenURI` 与 `OpenFile`**：直接调用 Android 应用打开网页链接（`http`、`https`、`mailto`、`tel`）以及实例家目录内的零权限本地文件（`file://` / `xdg-open`）。
-  - **`FileChooser`（默认 Linux 原生优先）**：GTK、Qt 与 Electron 应用默认直接使用内置 Linux 文件对话框；Zed 等纯 Portal 应用则调用容器内的 `zenity` 或 `kdialog` 原生 Wayland 对话框并直接返回容器路径。亦可在 **设置 → 文件对话框** 中按需启用 **Android 文件选择器 (SAF)** 模式（外接投屏或串流时仍自动优先使用 Linux 原生对话框）。
+  - **`FileChooser`（默认 Linux 原生优先）**：GTK、Qt 与 Electron 应用默认直接使用内置 Linux 文件对话框；Zed 等纯 Portal 应用则调用容器内的 `zenity` 或 `kdialog` 原生 Wayland 对话框并直接返回容器路径。亦可在 **设置 → 文件对话框** 中按需启用 **Android 文件选择器 (SAF)** 模式（外接显示器投屏时仍自动优先使用 Linux 原生对话框）。
   - **`Settings`**：将 Android 系统的浅色/深色外观设置同步给 Linux 应用。
 - **Android 系统「文件」集成**：内置零权限系统文档提供程序，将各实例的家目录直接暴露给 Android「文件」应用与系统选取器，内置符号链接逃逸校验并严格排除 `.ssh`。
 
 ---
 
-## 外部 Linux 桌面窗口管理器（`X-Oronix-Desktop-WM`）
-
-除默认的 1:1 无根 Android 独立窗口外，任意 Linux 实例均可通过安装带有 `X-Oronix-Desktop-WM=true` 的 `.desktop` 应用（如内置参考卷轴桌面 [`wm/oronix-wm-niri/`](../../wm/oronix-wm-niri/)）按需启动完整桌面环境：
-
-- **像普通应用一样启动，零全局开关**：日常点击任何普通应用仍默认 1:1 无根全屏；在实例应用列表（或固定到主屏的快捷方式）中点击桌面应用，即通过按实例隔离的 `oronix-wm-v1` 二进制 IPC 套接字（`/run/user/0/oronix-wm.sock`）拉起 `DesktopHostActivity`，在桌面活跃期间自动接管该实例新窗口，退出后无缝回到无根多窗。
-- **商店与预设一键秒装**：可在 **软件包商店 → 推荐 / Oronix 特色** 直接安装 **Niri 桌面（`wm-niri`）**（经 `Era-Nova/oronix-packages` + `honkai.cachix.org` 零编译预编译分发），或在创建/套用预设时直接选择已内含 Niri 桌面的 **桌面入门套件（`preset-starter`）** 或独立的轻量 **Niri 卷轴桌面工作台（`preset-niri`）**。
-- **完整复用宿主原生能力**：共享 Oronix 零拷贝 GLES2/AHB 合成槽位（`SurfaceSinkArbiter`）、独立硬件光标 `SurfaceControl`、中文输入法、KeyBridge 快捷键、剪贴板、拖放、修饰键条与手柄透传。
-
----
-
 ## 外接显示器投屏与数位板模式
 
-接入 USB-C / HDMI 显示器或无线投屏设备后，可在 **设置 → 外接显示器** 中配置投屏体验：
+接入 **USB-C DP Alt Mode / HDMI** 显示器或 **Miracast** 无线投屏设备后，可在 **设置 → 外接显示器** 中配置投屏体验：
 
-- **无根外接显示器投屏**：以外接显示器原生刷新率渲染 Linux 窗口，配备外屏独立 VSync、实时分辨率/缩放热更新、默认 **`4K → 1080p 适配`** HWC 硬件缩放（并提供 **原生 1×**、**原生 2×（HiDPI）**、**1080p 适配** 与 **720p 适配** 预设），以及拔线后无缝回迁手机屏幕。
-- **与 DeX 及 Android 原生桌面模式协作**：默认自动退让三星 DeX 与 Android 15–16 原生桌面模式，可通过三态模式策略（**自动（推荐）**、**强制 Oronix 投屏** 或 **始终原生多窗桌面**）自由控制。
-- **纯黑 OLED 触控板控制器**：手机化身为全屏纯黑 OLED 触控板（支持**默认开启 OLED 省电暗屏**降低烧屏风险），横屏提供可左右镜像切换的竖向 ExpressKeys 快捷条，以及 `Shift` / `Ctrl` / `Alt` / `Super` / `MMB` 修饰键栏。接入实体鼠标时可直接驱动外接屏硬件光标。
+- **单窗口 `ASurfaceControl` 外屏投屏**：以外接显示器原生刷新率直接渲染 Linux 窗口，配备外屏独立 VSync、实时分辨率/缩放热更新、默认 **`4K → 1080p 适配`** HWC 硬件缩放（并提供 **原生 1×**、**原生 2×（HiDPI）**、**1080p 适配** 与 **720p 适配** 预设），以及拔线后无缝回迁手机屏幕。
+- **与 DeX 及 Android 原生桌面模式协作**：默认自动退让三星 DeX 与 Android 15–16 原生桌面模式，可通过三态模式策略（**自动（推荐）**、**强制 Oronix 投屏** 或 **始终原生多窗桌面**）自由控制；`scrcpy` 创建的虚拟显示器会被自动投屏守卫忽略，避免干扰电脑串流。
+- **纯黑 OLED 触控板伴侣**：手机化身为全屏纯黑 OLED 触控板（支持**默认开启 OLED 省电暗屏**降低烧屏风险），横屏提供可左右镜像切换的竖向 ExpressKeys 快捷条，以及 `Shift` / `Ctrl` / `Alt` / `Super` / `MMB` 修饰键栏。接入实体鼠标时可直接驱动外接屏硬件光标。
 - **数位板模式**（面向手写笔平板与带笔手机）：
   - 支持**混合**（手指相对触控板 + 手写笔绝对数位板与防误触）或**纯数位板**锁定（屏蔽单指与手掌误触，同时保留双指缩放和平移）。
   - **等比例映射区边框**保证画圆绝不变形，提供 **`100%` / `75%` / `50%`** 映射区域缩放、**左手 180° 翻转**，以及跟随应用或始终准星的外屏硬件光标模式。
@@ -128,31 +119,62 @@ Oronix 共享 Wayland 合成器将每个 Linux 顶层窗口 1:1 映射为独立�
 
 ---
 
-## Aquicast 多窗与 VR 1-to-N 串流（实验性）
+## 外部 Linux 桌面窗口管理器（`oronix-wm-v1`）
 
-可在 **设置 → Aquicast 多窗串流（实验性）** 中开启——**默认关闭**，关闭时零后台线程、零编码器/EGL 开销；即使已开启，在没有打开的 Linux 窗口时也会自动关闭硬件编码器。
+除默认的 1:1 无根 Android 独立窗口外，任意 Linux 实例均可通过安装带有 `X-Oronix-Desktop-WM=true` 的 `.desktop` 应用按需启动完整桌面环境：
 
-### 多窗口与 VR 1-to-N 扇出
+- **像普通应用一样启动，零全局开关**：日常点击任何普通应用仍默认 1:1 无根全屏；在实例应用列表（或固定到主屏的快捷方式）中点击桌面应用，即通过按实例隔离的 `oronix-wm-v1` 二进制 IPC 套接字（`/run/user/0/oronix-wm.sock`）拉起 `DesktopHostActivity`，在桌面活跃期间自动接管该实例新窗口，退出后无缝回到无根多窗。
+- **内置参考桌面（`oronix-wm-niri`）与用户可定制桌面包**：内置参考横向卷轴桌面 [`wm/oronix-wm-niri/`](../../wm/oronix-wm-niri/)，可在 **软件包商店 → 推荐 / Oronix 特色** 一键安装 **Niri 桌面（`wm-niri`）**（经 `Era-Nova/oronix-packages` + `honkai.cachix.org` 零编译预编译分发），或直接选用 **桌面入门套件（`preset-starter`）** / 独立的 **Niri 卷轴桌面工作台（`preset-niri`）** 预设。进阶用户也可以自行打包并安装**任意实现 `oronix-wm-v1` 协议（`app/jni/wayland/oronix_wm_proto.h`）且带有 `X-Oronix-Desktop-WM=true` 的自定义 Linux 桌面 WM 包**。
+- **完整复用宿主原生能力**：共享 Oronix 零拷贝 GLES2/AHB 桌面合成槽位（`wlgpu_stream.c`）、独立硬件光标 `SurfaceControl`、中文输入法、KeyBridge 快捷键、剪贴板、拖放、修饰键条与手柄透传。
 
-- **共享硬件编码器**：最多跟踪 **64 个 Wayland 窗口**，并将最多 **4 个活跃可见平铺槽**合成为 1 路共享硬件 H.264 / HEVC 视频流。
-- **最多 4 个并发 Hyprland 风格编号工作区（`WS 1..9`）**：
-  - 每个浏览器窗口都是独立的编号 Niri 工作区（顶栏常驻 **`1` `2` `3` `4`**，用到 `5..9` 动态显示，右侧 **`+WS`**），各自拥有独立过滤的标签条、`1|2` 列布局与 `[WS N]` 窗口标题。
-  - 新开同 URL 标签、点 **`+WS`** 或复制标签页会自动分配最小空闲工作区（空工作区直达「启动应用 / 从其他 WS 移入」面板，绝不镜像窗口 1）；支持多浏览器协同查看同一工作区并以绿点提示。
-  - 支持标签 **`→`**（或右键）将窗口连带模态子窗移至任意工作区、**`↗`** 撕离至新工作区弹窗，以及 **`Alt+Shift+1..9`**（切工作区）/ **`Ctrl+Alt+Shift+1..9`**（移动聚焦窗）；空工作区自动休眠编码器零空转功耗，超出 4 槽可见窗时每列独立支持点击恢复胶囊。
-- **动态分辨率与温控护栏**：默认随浏览器视口动态适配至最高 **`2560×1440`**；也可手动开启 **4K（主动散热 XR）**，当同时可见窗口数 `>= 3` 时自动启用 **`3840×2160@30fps`** 温控护栏。
+---
 
-### 浏览器交互、输入与启动器
+## 通过 `scrcpy --new-display` 串流到电脑
 
-- **主机协同浏览器 Pointer Lock**：在浏览器内为 3D 应用与游戏提供完整的相对鼠标指针锁定；按 **`Esc`** 随时解锁。
-- **逐窗中文输入法路由**：同时覆盖原生 Wayland 窗口与串流中的 X11 窗口。
-- **拖放与剪贴板**：支持从浏览器向 Linux 窗口拖放多个文件（同时支持 Wayland 与 X11 应用），以及双向文本与光栅图片剪贴板。
-- **跟随父窗工作区的文件对话框**：容器内 `zenity` / `kdialog` 文件选择器会自动继承父窗口所属工作区，不会飘散到其他工作区。
-- **白名单图形应用启动器**：可直接从浏览器启动已运行实例中的可见图形应用（不会冷启动已停止的实例，也不允许启动终端；明文 HTTP 局域网下默认关闭，需单独显式开启）。
+如需通过 USB 或 Wi-Fi ADB 将 Oronix 中的 Linux 应用或完整桌面串流到电脑，推荐直接使用上游 **[`scrcpy`](https://github.com/Genymobile/scrcpy)** 的 Android 原生虚拟屏模式（`--new-display`）。这种方式让 Oronix 自身保持零编码器负担，同时享受 Android 原生硬件 H.264/HEVC/AV1 编码、低延迟 Opus 音频回传与 UHID 键鼠/手柄透传。
 
-### 按需拉取 Web 客户端、传输方式与安全防线
+### 推荐方案：单窗口完整桌面 WM 工作流
 
-- **按需拉取 Web 客户端**：直接从 [`Era-Nova/aquicast`](https://github.com/Era-Nova/aquicast) 下载（协议 v1、强制 SHA-256 校验，并离线缓存在应用私有目录——APK 内不打包任何网页 HTML）。可在 **设置 → 扩展与组件**（亦可从 **设置 → Aquicast 多窗串流（实验性）** 中的状态行直达）统一执行下载、更新或移除。
-- **传输协议**：通过本机 `127.0.0.1`、USB **`adb forward`** 或显式开启的 HTTPS 反向代理（如 Tailscale）连接时使用低延迟 **WebCodecs**；在显式开启可信局域网或 USB 网络共享直连（如免 ADB 的 iPad 或电脑浏览器）时自动回退至 **明文 HTTP fMP4 / MSE**。
-- **安全防线**：运行期间会显示**主页状态 / 局域网安全警戒横幅**与常驻**前台通知一键停止开关**，且绝不抢占正在进行的外接显示器投屏。
+在独立的 `scrcpy` 虚拟屏中拉起 Oronix，再在其中打开 **Niri 桌面（`oronix-wm-niri`）** 或任意自定义的 `X-Oronix-Desktop-WM=true` Linux 桌面 WM：
 
-关于网络绑定规则、安全模型与串流限制，请参阅 [安全与已知限制 — Aquicast 网络安全](./security-and-limitations.md#aquicast-网络安全)。
+```bash
+scrcpy --new-display=2560x1440/160 -x --no-vd-system-decorations \
+  --keyboard=uhid --mouse=uhid --audio-source=playback \
+  --start-app=today.honkai.oronix
+```
+
+核心参数与优势：
+
+- **`-x` / `--flex-display`（`scrcpy v4.0+`）**：在电脑上缩放或最大化 `scrcpy` 窗口时，动态调整 Android 虚拟屏分辨率（在 **`scrcpy v5.0+`** 上可额外添加 `--hwdec=auto` 启用电脑端硬件解码）。
+- **`--no-vd-system-decorations`**：隐藏 Android 虚拟屏自带的标题栏与导航栏，让 Linux 桌面 WM 干净铺满整个电脑窗口。
+- **UHID 外设与 Opus 音频**：`--keyboard=uhid --mouse=uhid`（以及可选的 `--gamepad=uhid`）将电脑键盘、鼠标与手柄直接作为虚拟 HID 外设透传给 Android；`--audio-source=playback` 通过 Opus 将 Linux AAudio 播放音频实时回传至电脑。
+- **全面兼容自定义 Linux 桌面 WM**：`DesktopHostActivity` 在单一 Android 画面内承载整个 Linux 桌面 WM，仅需 1 路硬件视频编码即可流畅运行任意自定义 Linux 桌面 WM 与多窗口工作流。
+
+### 多窗口 `scrcpy` 工作流（2–3 个独立无根应用）
+
+如果希望在电脑桌面上将单个无根 Linux 应用作为独立的原生窗口排布，也可以并发启动 **2–3 个 `scrcpy --new-display` 窗口**并在各自虚拟屏中打开不同应用：
+
+```bash
+# 窗口 1
+scrcpy --new-display=1920x1080/160 -x --no-vd-system-decorations \
+  --keyboard=uhid --mouse=uhid --start-app=today.honkai.oronix
+
+# 窗口 2（独立虚拟显示器）
+scrcpy --new-display=1600x1000/160 -x --no-vd-system-decorations \
+  --keyboard=uhid --mouse=uhid --start-app=today.honkai.oronix
+```
+
+> [!NOTE]
+> **SoC 硬件 `MediaCodec` 编码槽位上限**：每个并发 `scrcpy --new-display` 都会在手机/平板上占用一路独立的硬件视频编码器。移动端 SoC 的并发 `MediaCodec` 硬件编码器槽位有限，且多路编码会显著增加内存与发热。需要同时运行**超过 3 个 Linux 窗口**时，请优先使用**单个大尺寸桌面 WM 虚拟屏**，而非继续多开 `scrcpy` 进程。
+
+### 实用说明与 Oronix 内置虚拟屏优化
+
+- **Android 10–14 与 Android 15+ 的 `--mouse=uhid` 差异**：
+  - 在 **Android 15+** 上，虚拟屏（`--new-display`）可直接配合 `--mouse=uhid` 使用。
+  - 在 **Android 10–14** 上，系统不支持在虚拟屏上路由 UHID 鼠标——请去掉 `--mouse=uhid`，让 `scrcpy` 自动回退至默认 SDK 鼠标注入。
+  - 在 **小米 HyperOS / MIUI** 上，使用 SDK 键鼠注入时需在开发者选项中开启 **USB 调试（安全设置）**；若虚拟屏无法启动，请一并检查系统的虚拟显示/后台弹出界面权限。
+- **中文输入法（IME）**：
+  - 使用 `--keyboard=uhid` 时，键盘事件作为物理键盘输入进入 Linux——推荐在桌面 WM 或 Linux 实例内运行 **`fcitx5`** 等客体中文输入法；若习惯使用 Android 系统输入法，也可在 Oronix 中保持 **实体键盘输入 → 安卓输入法桥接** 或改用 Android IME。
+- **Oronix 内置虚拟屏专项优化**：
+  - **跟随调用方显示器启动（`setLaunchDisplayId`）**：在 `scrcpy` 虚拟屏中的 Oronix 界面内启动 `DesktopHostActivity`、无根 Linux 应用或内置终端时，Oronix 会自动将目标 Activity 绑定到调用方所在的显示器 ID，避免窗口误跳回手机主屏。
+  - **自动忽略 `"scrcpy"` 虚拟显示器**：Oronix 外接显示器监控器会自动识别并跳过名称为 `"scrcpy"` 的虚拟显示器，防止外接屏自动投屏与手机 OLED 触控板伴侣抢占正在进行的 `scrcpy` 会话。

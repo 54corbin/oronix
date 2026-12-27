@@ -119,9 +119,9 @@ Oronix uses a single lightweight, human-readable JSON format (`schemaVersion: 1`
 
 ### Components, Extensions & Updates Hub
 
-Open **Settings → Components & Extensions** (under **Components, Drivers & Extensions**) to manage optional official extensions (**Oronix KeyBridge**, **Oronix UsbBridge**, **Aquicast Web Client**) alongside core components (**GPU Drivers**, multi-instance **Guest Base Runtime**, **App Compatibility Rules**, and **Oronix App** self-updates):
+Open **Settings → Components & Extensions** (under **Components, Drivers & Extensions**) to manage optional official extensions (**Oronix KeyBridge**, **Oronix UsbBridge**) alongside core components (**GPU Drivers**, multi-instance **Guest Base Runtime**, **App Compatibility Rules**, and **Oronix App** self-updates):
 
-- **3-tier update policy** (**Settings → Update Settings**): Lightweight rule/catalog tables (`app-recipes.json`, signed `oronix-gpu` / `oronix-mirrors` catalogs, `presets-index.json`) refresh silently via HTTP `ETag` on throttled 12-hour Wi-Fi checks; binary updates (host app, companions, Aquicast Web, GPU drivers, managed bases) only check metadata passively and surface a dismissible Home banner solely for **already-installed** components (with per-version **Skip**); Nix Store packages remain strictly manual.
+- **3-tier update policy** (**Settings → Update Settings**): Lightweight rule/catalog tables (`app-recipes.json`, signed `oronix-gpu` / `oronix-mirrors` catalogs, `presets-index.json`) refresh silently via HTTP `ETag` on throttled 12-hour Wi-Fi checks; binary updates (host app, companions, GPU drivers, managed bases) only check metadata passively and surface a dismissible Home banner solely for **already-installed** components (with per-version **Skip**); Nix Store packages remain strictly manual.
 - **Verified in-app APK installer**: Installing or updating official companion APKs or Oronix itself verifies official `Era-Nova` (and legacy `qrzbing`) HTTPS URLs, streaming SHA-256 digests, exact package identity, monotonic `versionCode`, and sole-signer certificate match against the running Oronix app before launching Android's system installer.
 
 ### Storage, SSH, Terminal & Diagnostics
@@ -135,7 +135,7 @@ Open **Settings → Components & Extensions** (under **Components, Drivers & Ext
 
 ## Companion Repositories
 
-Oronix keeps the APK minimal (~1.4 MB) by sourcing optional presets, drivers, extra packages, and the Aquicast web frontend from companion repositories:
+Oronix keeps the APK minimal (~1.4 MB) by sourcing optional presets, drivers, companion APKs, and extra packages from companion repositories:
 
 | Repository | Purpose |
 | :--- | :--- |
@@ -144,14 +144,13 @@ Oronix keeps the APK minimal (~1.4 MB) by sourcing optional presets, drivers, ex
 | [`Era-Nova/oronix-keyboard`](https://github.com/Era-Nova/oronix-keyboard) | Standalone zero-network, zero-permission **Oronix KeyBridge** companion APK (`today.honkai.oronix.keybridge`, ~42 KB release) for reclaiming OEM-hijacked physical keyboard shortcuts over Binder IPC v1. |
 | [`Era-Nova/oronix-usbbridge`](https://github.com/Era-Nova/oronix-usbbridge) | Standalone zero-network, zero-permission **Oronix UsbBridge** companion APK (`today.honkai.oronix.usbbridge`) bundling a static arm64 C11 CLI suite (`oronix-usb`, `oronix-usb-serial`, `oronix-usb-flash`, auto-mounted read-only at `/run/oronix/usb-tools:ro`) for per-instance USB OTG passthrough (`/dev/bus/usb` + live `NETLINK_KOBJECT_UEVENT` hotplug) and automatic virtual USB serial (`/dev/ttyACM*` / `/dev/ttyUSB*` for `pyserial`, `esptool`, `arduino-cli`, `minicom`), paired with `/mnt/usb` hot-plug removable storage mapping. |
 | [`qrzbing/nur-packages`](https://github.com/qrzbing/nur-packages) | Built-in NUR Flake package source (including WPS Office 365) with prebuilt lightweight index and binary cache. |
-| [`Era-Nova/aquicast`](https://github.com/Era-Nova/aquicast) | Aquicast v1 protocol specification and on-demand, SHA-256-verified Web client for multi-window and VR browser streaming. |
 
 ---
 
 ## Next Steps
 
 - **Qualcomm Adreno or supported Mali device?** Follow [GPU Acceleration (Adreno & Experimental Mali)](./gpu-acceleration.md) to unlock hardware Vulkan 1.4 and OpenGL 4.6 / GLES 3.2.
-- **Explore windowing, stylus, external monitors & VR streaming**: See [Desktop, External Display & Aquicast Streaming](./desktop-and-casting.md).
+- **Explore windowing, stylus, external monitors, Desktop WM & `scrcpy`**: See [Desktop, External Display & `scrcpy`](./desktop-and-casting.md).
 - **Customize shortcuts, soft-keyboard modifier chords, or install KeyBridge**: See [Keyboard, IME, Shortcuts & KeyBridge](./keyboard-and-ime.md).
 - **Review security trade-offs & limits**: Read [Security & Limitations](./security-and-limitations.md).
 - **Compare with `nix-on-droid`, Termux, and AVF**: Read [How Oronix Compares](./comparison.md).

@@ -28,7 +28,7 @@ body:
         - "GPU & Rendering / GPU 加速与渲染"
         - "Nix Store / Instances / Presets / Backup / 商店、实例与备份"
         - "Input / Keyboard / IME / Stylus / 输入法、键盘与手写笔"
-        - "External Display / Tablet Mode / Aquicast / 投屏、数位板与串流"
+        - "External Display / Tablet Mode / Virtual Display / 外接投屏、数位板与虚拟屏"
         - "Audio / Gamepad / USB / Portal / 音频、手柄、USB 与文件互通"
         - "UI / UX / Settings / 界面交互与设置"
         - "Security / Privacy / Reliability / 安全、隐私与保活"

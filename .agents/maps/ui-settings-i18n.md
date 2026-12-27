@@ -53,7 +53,7 @@
   - Register any new pure-JVM `*Logic` class in both `tools/check-arch.sh` (`PURE_JVM_FILES`) and `Makefile` (`test-java`).
   - Sync paired EN + `docs/zh-CN/` docs by domain: architecture/counts → `AGENTS.md`, `docs/architecture.md`, `docs/zh-CN/architecture.md`, `docs/building.md`, `docs/zh-CN/building.md`.
   - Sync permissions/quick start → `README.md`, `README_zh.md`, `docs/getting-started.md`, `docs/zh-CN/getting-started.md`.
-  - Sync input/casting → `docs/keyboard-and-ime.md`, `docs/zh-CN/keyboard-and-ime.md`, `docs/desktop-and-casting.md`, `docs/zh-CN/desktop-and-casting.md`.
+  - Sync input/display → `docs/keyboard-and-ime.md`, `docs/zh-CN/keyboard-and-ime.md`, `docs/desktop-and-casting.md`, `docs/zh-CN/desktop-and-casting.md`.
   - Sync GPU/security → `docs/gpu-acceleration.md`, `docs/zh-CN/gpu-acceleration.md`, `docs/security-and-limitations.md`, `docs/zh-CN/security-and-limitations.md`.
   - Leave historical archives untouched (`CHANGELOG.md` past `## v*` entries, `docs/comparisons/`) and grep `AGENTS.md`, `README.md`, `README_zh.md`, and `docs/` for stale EN/`zh-CN` setting names before committing.
 - **Never run blocking I/O on the UI thread**: `/proc` scans, logcat reads, `ApplicationExitInfo`, EGL/Vulkan probes, and Nix calls must always run inside `AsyncActionRunner`.

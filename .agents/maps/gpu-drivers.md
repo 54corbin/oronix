@@ -11,7 +11,7 @@ Multi-backend Host Vulkan presenter (Turnip / PanVK-kbase / System Vulkan Mode 2
 | :--- | :--- |
 | `app/jni/gpu/wlgpu.h`, `app/jni/gpu/wlgpu_priv.h` | Public/internal Host Vulkan + `ASurfaceControl` presenter API, backend modes & slot structs |
 | `app/jni/gpu/wlgpu_vk.c`, `app/jni/gpu/wlgpu_probe.c` | Turnip/PanVK/SysVk init, sync-export & `dma_heap` self-tests; read-only System Vulkan probe |
-| `app/jni/gpu/wlgpu_sc.c`, `app/jni/gpu/wlgpu_present.c`, `app/jni/gpu/wlgpu_stream.c` | `ASurfaceControl` slot pool, dmabuf/SHM/RGBA blit-present & lazy-`dlopen` EGL/GLES2 atlas sink |
+| `app/jni/gpu/wlgpu_sc.c`, `app/jni/gpu/wlgpu_present.c`, `app/jni/gpu/wlgpu_stream.c` | `ASurfaceControl` slot pool, dmabuf/SHM/RGBA blit-present & lazy-`dlopen` EGL/GLES2 desktop sink |
 | `app/jni/gpu/zinkkopper.c`, `app/jni/gpu/vgbm.c`, `app/jni/gpu/hwstub.c` | Guest `libzinkkopper.so` preload shim, opt-in `libvgbm.so` DRM/GBM shim & `libhardware.so` stub |
 | `app/java/today/honkai/oronix/gpu/GpuCatalogLogic.java`, `app/java/today/honkai/oronix/gpu/Elf64InspectLogic.java`, `app/java/today/honkai/oronix/gpu/TurnipLogic.java` | Pure-JVM ECDSA P-256 Catalog v2 verifier/planner, ELF64 ABI inspector & host-mode/badge policy |
 | `app/java/today/honkai/oronix/gpu/TurnipActivity.java`, `app/java/today/honkai/oronix/gpu/TurnipRepo.java`, `app/java/today/honkai/oronix/gpu/TurnipStore.java` | Unified Host + Guest GPU Drivers UI, signed catalog cache/downloader & Host storage/circuit breakers |

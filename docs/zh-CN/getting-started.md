@@ -119,9 +119,9 @@ Oronix 使用统一、轻量且可读的便携 JSON 格式（`schemaVersion: 1`�
 
 ### 扩展、核心组件与更新中心
 
-打开 **设置 → 扩展与组件**（位于**组件、驱动与扩展**分组），可在一处统一管理可选官方扩展（**Oronix KeyBridge**、**Oronix UsbBridge**、**Aquicast Web 客户端**）以及核心组件（**GPU 驱动**、多实例**客体基础环境**、**应用兼容规则**与 **Oronix 主程序**自更新）：
+打开 **设置 → 扩展与组件**（位于**组件、驱动与扩展**分组），可在一处统一管理可选官方扩展（**Oronix KeyBridge**、**Oronix UsbBridge**）以及核心组件（**GPU 驱动**、多实例**客体基础环境**、**应用兼容规则**与 **Oronix 主程序**自更新）：
 
-- **三级更新策略**（**设置 → 更新设置**）：轻量规则与目录表（`app-recipes.json`、经签名的 `oronix-gpu` / `oronix-mirrors` 目录、`presets-index.json`）按 12 小时冷却（默认仅 Wi-Fi）经 HTTP `ETag` 后台静默刷新；二进制组件（主程序、伴生插件、Aquicast Web、GPU 驱动、托管底座）仅被动检查元数据、绝不自动下载，仅对**已安装**组件显示可关闭首页弱提醒（并支持按版本**跳过**）；Nix 软件包商店始终保持手动更新。
+- **三级更新策略**（**设置 → 更新设置**）：轻量规则与目录表（`app-recipes.json`、经签名的 `oronix-gpu` / `oronix-mirrors` 目录、`presets-index.json`）按 12 小时冷却（默认仅 Wi-Fi）经 HTTP `ETag` 后台静默刷新；二进制组件（主程序、伴生插件、GPU 驱动、托管底座）仅被动检查元数据、绝不自动下载，仅对**已安装**组件显示可关闭首页弱提醒（并支持按版本**跳过**）；Nix 软件包商店始终保持手动更新。
 - **应用内强校验 APK 安装器**：安装或升级官方伴生 APK 与 Oronix 主程序时，会强制校验官方 `Era-Nova`（及迁移期旧 `qrzbing`）HTTPS 地址、流式 SHA-256、精确包名、单调递增 `versionCode` 以及与当前运行 Oronix 主包完全一致的单一签名证书，全部通过后才交由 Android 系统安装器确认。
 
 ### 存储管理、SSH、终端与诊断报告
@@ -135,7 +135,7 @@ Oronix 使用统一、轻量且可读的便携 JSON 格式（`schemaVersion: 1`�
 
 ## 配套仓库
 
-为了让主安装包保持精简（约 1.4 MB），Oronix 将可选预设、GPU 驱动、扩展软件源与 Aquicast 网页前端拆分在以下配套仓库中按需获取：
+为了让主安装包保持精简（约 1.4 MB），Oronix 将可选预设、GPU 驱动、伴生插件与扩展软件源拆分在以下配套仓库中按需获取：
 
 | 仓库 | 用途 |
 | :--- | :--- |
@@ -144,14 +144,13 @@ Oronix 使用统一、轻量且可读的便携 JSON 格式（`schemaVersion: 1`�
 | [`Era-Nova/oronix-keyboard`](https://github.com/Era-Nova/oronix-keyboard) | 独立零网络、零权限 **Oronix KeyBridge** 伴生插件 APK（`today.honkai.oronix.keybridge`，Release 约 42 KB），经 Binder IPC v1 抢回被 OEM 拦截的实体键盘快捷键。 |
 | [`Era-Nova/oronix-usbbridge`](https://github.com/Era-Nova/oronix-usbbridge) | 独立零网络、零权限 **Oronix UsbBridge** 伴生插件 APK（`today.honkai.oronix.usbbridge`），内置静态 arm64 C11 Linux CLI 套件（`oronix-usb`、`oronix-usb-serial`、`oronix-usb-flash`，自动以只读方式挂载至 `/run/oronix/usb-tools:ro`），提供按实例隔离的 USB OTG 原生透传（`/dev/bus/usb` + 实时 `NETLINK_KOBJECT_UEVENT` 热插拔）与自动虚拟串口（`/dev/ttyACM*` / `/dev/ttyUSB*`，原生兼容 `pyserial`、`esptool`、`arduino-cli`、`minicom`），并配合主包 `/mnt/usb` 免重启可移动存储映射。 |
 | [`qrzbing/nur-packages`](https://github.com/qrzbing/nur-packages) | 内置 NUR Flake 软件源（含 WPS Office 365），附带预生成轻量索引与二进制缓存。 |
-| [`Era-Nova/aquicast`](https://github.com/Era-Nova/aquicast) | Aquicast v1 协议规范，以及按需下载、强制 SHA-256 校验的多窗口与 VR 浏览器串流 Web 客户端。 |
 
 ---
 
 ## 下一步
 
 - **使用高通 Adreno 或受支持的 Mali 设备？** 请查阅 [GPU 硬件加速（Adreno 与实验性 Mali）](./gpu-acceleration.md)，解锁硬件 Vulkan 1.4 与 OpenGL 4.6 / GLES 3.2。
-- **探索窗口管理、手写笔、外接显示器与 VR 串流**：请参阅 [桌面窗口、外接显示器与 Aquicast 串流](./desktop-and-casting.md)。
+- **探索窗口管理、手写笔、外接显示器、桌面 WM 与 `scrcpy`**：请参阅 [桌面、外接显示器与 `scrcpy`](./desktop-and-casting.md)。
 - **配置快捷键、软键盘虚拟修饰键或安装 KeyBridge 伴生插件**：请参阅 [键盘、输入法与 KeyBridge](./keyboard-and-ime.md)。
 - **了解安全权衡与运行边界**：请阅读 [安全与已知限制](./security-and-limitations.md)。
 - **对比 `nix-on-droid`、Termux 与 AVF**：请阅读 [方案对比](./comparison.md)。

@@ -32,7 +32,7 @@ body:
         - "GPU / Turnip / PanVK / Zink / vGBM / GPU 加速"
         - "Nix Store / Mirrors / Instances / Backup / 商店、实例与备份"
         - "Input / Keyboard / IME / Stylus / 输入法、键盘与手写笔"
-        - "External Display / Tablet Mode / Aquicast / 投屏、数位板与串流"
+        - "External Display / Tablet Mode / Virtual Display / 外接投屏、数位板与虚拟屏"
         - "Audio / Mic / Gamepad / 音频、麦克风与手柄"
         - "USB / Virtual Serial / Storage / USB 透传、串口与存储"
         - "Portal / Files (SAF) / Clipboard / DnD / 文件、剪贴板与拖放"

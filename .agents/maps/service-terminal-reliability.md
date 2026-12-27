@@ -13,7 +13,7 @@
 | Reliability & Diagnostics | `app/java/today/honkai/oronix/platform/` — `WakeLockController.java`, `ProcInstanceMapper.java`, `ReliabilityMonitor.java`, `ReliabilityLogic.java`, `ReliabilityUi.java`, `DiagnosticsCollector.java`, `DiagnosticsLogic.java` |
 | Native & Tests | `app/jni/wayland/wl_log.c`, `app/jni/pty/ptybridge.c`, `app/test/today/honkai/oronix/core/GuestScriptAssetsTest.java`, `app/test/today/honkai/oronix/platform/ReliabilityLogicTest.java`, `app/test/today/honkai/oronix/platform/DiagnosticsLogicTest.java`, `app/test/wl_log_test.c`, `app/test/ptybridge_test.c` |
 
-Note: `platform/` sibling subsystems are documented in `.agents/maps/portal-x11-clipboard.md` (`XwaylandSupervisor`), `.agents/maps/updates-security-release.md` (`UpdateHubStore`, `CompanionApkInstaller`), and the dedicated Cast/Audio maps.
+Note: `platform/` sibling subsystems are documented in `.agents/maps/portal-x11-clipboard.md` (`XwaylandSupervisor`), `.agents/maps/updates-security-release.md` (`UpdateHubStore`, `CompanionApkInstaller`), and the dedicated Display/Desktop & Audio maps.
 
 ## 2. Runtime Flow & Contracts
 
@@ -22,8 +22,9 @@ Note: `platform/` sibling subsystems are documented in `.agents/maps/portal-x11-
 - `GuestScriptSync.ensureGuestScriptsSynced()` atomically syncs `app/assets/scripts/bin/*.sh` into guest `/etc/oronix/scripts/` (`0755`, pruning stale `*.sh`) before `GuestCommandRunner.spawnGuestPipe()` and during `GuestFsSync.syncRuntimeConfig()`.
 - `WaylandServer`, `PulseServer`, and `GamepadServer` defer `System.loadLibrary()` into private lazy holders / guards (`WaylandServer.nativeLoaded`, `PulseServer.Native`, `GamepadServer.Native`) so `MainActivity` cold start maps zero bridge `.so`s.
 - `LinuxService` (`foregroundServiceType="specialUse|microphone"`) supervises per-instance sessions (`SessionManager`, `AppProcessRunner`, `PortalBridge`, `XwaylandSupervisor`), dynamic least-privilege FGS types (`AudioFocusLogic.desiredFgsMode`), and `WakeLockController`.
-- `LinuxService` exposes foreground notification kill-switches: `ACTION_STOP_ALL`, `ACTION_DISABLE_MIC`, `ACTION_DISABLE_USB` (calling `UsbServer.disconnectAllSessions()` + `UsbStorageManager.disconnectAllSessions()`), `ACTION_CAST_STOP` (`NOTIF_ID_CAST = 1003`), and `ACTION_RESTORE_AUDIO`.
-- `ShortcutLaunchActivity` (`today.honkai.oronix.LAUNCH_APP`, `oronix://launch`) and `LinuxService.launchAppIfRunning()` dispatch visible non-terminal `AppCatalog` GUI apps only (1/s rate limit, audit log, Toast on remote launches).
+- `LinuxService` exposes foreground notification kill-switches: `ACTION_STOP_ALL`, `ACTION_DISABLE_MIC`, `ACTION_DISABLE_USB` (calling `UsbServer.disconnectAllSessions()` + `UsbStorageManager.disconnectAllSessions()`), and `ACTION_RESTORE_AUDIO`.
+- `ShortcutLaunchActivity` (`today.honkai.oronix.LAUNCH_APP`, `oronix://launch`) dispatches visible non-terminal `AppCatalog` GUI apps only.
+- `SessionManager.cleanupStaleRuntimeDirs()` also cleans up stale runtime directories and legacy retired cache directories in the background on startup.
 
 ### Embedded Terminal (`TermServer` + `xterm.js`)
 - `TerminalSessionManager` manages per-instance shared terminals and dedicated CLI script terminals (`startDedicatedScript`), pairing each PTY FD with a loopback `TermServer` serving offline `app/assets/term/` files to `TerminalActivity`.
@@ -39,7 +40,7 @@ Note: `platform/` sibling subsystems are documented in `.agents/maps/portal-x11-
 - `ReliabilityLogic.isPhantomCapEnforced()` gates `/ 32` UI/diagnostics caps when monitoring is disabled or on API `< 31`.
 
 ### Logging & One-Click Redacted Diagnostics
-- `AppLogStore` buffers in-memory `CAT_APP`, `CAT_WAYLAND`, and `CAT_EVENT` rings and reads logcat across 8 tags (`AppLogStore.LOGCAT_TAGS`): `Oronix`, `OronixWL`, `OronixGPU`, `OronixPA`, `OronixGP`, `OronixCast`, `Oronix.Reliability`, `Oronix.Distro`.
+- `AppLogStore` buffers in-memory `CAT_APP`, `CAT_WAYLAND`, and `CAT_EVENT` rings and reads logcat across 7 tags (`AppLogStore.LOGCAT_TAGS`): `Oronix`, `OronixWL`, `OronixGPU`, `OronixPA`, `OronixGP`, `Oronix.Reliability`, `Oronix.Distro`.
 - `app/jni/wayland/wl_log.c` mirrors `OronixWL` logs (including `wl_display.error`, rate-limited dmabuf failures, and per-window first-frame summaries) into a 32 KiB static BSS ring (`g_wl_log_lock` leaf mutex, Modified-UTF-8 sanitized), exposed by `WaylandServer.recentNativeLogs()` without loading `libwlbridge.so`.
 - `DiagnosticsCollector` collects snapshots off-thread via `AsyncActionRunner`, calls `TurnipStore.probeSystemVulkanGuarded()`, and reports `Runtime ABI:`, `Bootstrap Cache:`, GPU variant warnings, `Chromium/Electron vGBM:`, `Guest Present Sync:`, `[isolated]` exit tags, and `GitHub Auth: PAT configured / none`.
 - Optional one-click upload (`POST https://oronix-doctor.honkai.today/diag`, HTTPS-only, no redirects, `<= 64 KiB` UTF-8 safe truncation via `DiagnosticsLogic.MAX_UPLOAD_BYTES`) posts redacted text to a zero-storage Cloudflare Worker (`oronix-tg-webhook`) returning an `OX-XXXXXX` reference code (`^OX-[0-9A-F]{4,8}$`).

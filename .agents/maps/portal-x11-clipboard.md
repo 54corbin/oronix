@@ -24,31 +24,29 @@
 - `OronixDocumentsProvider` (`today.honkai.oronix.documents`, `MANAGE_DOCUMENTS`) projects each instance's home directory via `DocumentsLogic` doc IDs, thumbnail downsampling, and `lstat`/`O_NOFOLLOW` checks.
 - `PortalOpenUri` handles `OpenURI` and `OpenFile` (`recvmsg(..., MSG_CMSG_CLOEXEC)`), validating regular files inside instance home before handing URIs to Android via `OronixDocumentsProvider`.
 
-### FileChooser Default Policy & Aquicast Workspace Latch
+### FileChooser Default Policy
 - `PortalFileChooser` defaults to Linux-native Wayland dialogs by invoking `zenity` and falling back sequentially to `kdialog`.
 - Keeping `org.freedesktop.portal.FileChooser` v3 registered ensures pure-portal apps (e.g., Zed) still reach Linux-native dialogs seamlessly.
 - If neither `zenity` nor `kdialog` is installed, or when the user opts into Android SAF, `PortalFileChooser` falls back to `PortalActivity` + `SafPathResolver`.
-- Before spawning `zenity`/`kdialog`, `PortalFileChooser` calls `CastServer.recordPendingChooserParent()` so the chooser window latches `logicalParentByWinId` and inherits its parent's Aquicast workspace.
 
 ### Xwayland Supervision, X11 IME & XDND
 - `XwaylandSupervisor` spawns `xwayland-satellite -glamor none -nolisten tcp` per instance, writes `<rtDir>/xwayland-display`, and respawns if the Unix socket disappears or the process exits.
 - `X11ImeBridge` connects over raw Unix sockets (`X11WireCodec`, `MAX_SUN_PATH = 104`), queries `XTEST`, scans all keyboard devices (Master, XTEST slave, Xwayland slave), allocates safe temporary keycodes (`MAX_SLOTS = 32`), reloads XKB, and emits paced XTEST KeyPress/KeyRelease pairs.
 - `X11ImeBridge` queues jobs in a bounded `LinkedBlockingQueue` (`MAX_QUEUE_JOBS = 64`) and exposes `X11ImeBridge.runOrdered()` to keep soft-keyboard virtual-modifier shortcuts strictly FIFO with in-flight XTEST commits.
-- For Aquicast streamed X11 windows, `X11ImeBridge` handles IME fallback (`CastProtocolLogic.planImeDispatch`: 512-char cap, 64-job cap, per-step cancellation, same-transport XTEST delete+commit, lock-free `WIN_X11_CACHE`).
-- `DndBridge` dispatches Android drops and Aquicast browser `"file-drop"` batches (`POST /drop`, up to 128 MiB/file, 256 MiB / 16 files via `deliverCastDrop`) to Wayland `wl_data_device` or `X11DndBridge`.
+- `DndBridge` dispatches Android drops and local Desktop DnD (`DndBridge.deliverStagedDrop`) to Wayland `wl_data_device` or `X11DndBridge`.
 - `X11DndBridge` runs an atomic drop-time XDND handshake via `XdndClientSession` (omitting hover-time `XdndPosition` live preview) serialized under `X11_DND_LOCK`.
 
 ### Bidirectional Text & Image Clipboard
 - `WaylandClipboardBridge` syncs Android `ClipboardManager` ↔ `WaylandServer` (`libwlbridge.so`) for both UTF-8 text and images (PNG/JPEG/BMP, `ClipboardLogic.MAX_IMAGE_BYTES` = 16 MiB).
-- Host image copies stage asynchronously on `CLIP_IO` (`stageHostImageFromStream()` also serves Aquicast `POST /clip/image`), verify magic bytes, and transcode within `MAX_TRANSCODE_DIM` / `MAX_TRANSCODE_PIXELS`.
-- Guest image copies arrive via `onGuestClipboardFile()`, verify magic bytes and size, prune the cache (`MAX_GUEST_FILES` / `MAX_GUEST_CACHE_BYTES`), and expose `content://today.honkai.oronix.clipboard/...` via `OronixClipProvider` (and Aquicast `clipboard_img` + `GET /clip/image?seq=<n>`).
+- Host image copies stage asynchronously on `CLIP_IO` (`stageHostImageFromStream()`), verify magic bytes, and transcode within `MAX_TRANSCODE_DIM` / `MAX_TRANSCODE_PIXELS`.
+- Guest image copies arrive via `onGuestClipboardFile()`, verify magic bytes and size, prune the cache (`MAX_GUEST_FILES` / `MAX_GUEST_CACHE_BYTES`), and expose `content://today.honkai.oronix.clipboard/...` via `OronixClipProvider`.
 
 ## 3. Hard Invariants
 
 - **Root anchor pinning (Gate 2)**: `OronixDocumentsProvider` and `OronixClipProvider` must stay in package `today.honkai.oronix` (`tools/check-arch.sh`).
-- **Symlink & `.ssh` containment**: `OronixDocumentsProvider`, `PortalOpenUri.OpenFile`, and `OronixClipProvider.openValidatedFile()` must enforce canonical root containment, `lstat` + `O_NOFOLLOW | O_CLOEXEC` + `fstat` `S_ISREG`, and block `.ssh` exposure.
+- **Symlink & `.ssh` containment**: `OronixDocumentsProvider`, `PortalOpenUri.OpenFile`, and `OronixClipProvider` must enforce canonical root containment, `lstat` + `O_NOFOLLOW | O_CLOEXEC` + `fstat` `S_ISREG`, and block `.ssh` exposure.
 - **OpenURI log privacy**: `PortalOpenUri` must log via `DocumentsLogic.formatOpenUriLogLabel()`, preserving `:port` only for loopback URIs while stripping userinfo, path, query, and fragment.
-- **Opt-in Android FileChooser gate**: export `GTK_USE_PORTAL=1` and `GDK_DEBUG=portals` ONLY when opt-in `/run/user/0/portal-use-android-filechooser` exists and neither external projection nor Aquicast is active.
+- **Opt-in Android FileChooser gate**: export `GTK_USE_PORTAL=1` and `GDK_DEBUG=portals` ONLY when opt-in `/run/user/0/portal-use-android-filechooser` exists and external projection is not active.
 - **Anti-portal recursion & safe argv**: spawned `zenity`/`kdialog` always set `GTK_USE_PORTAL=0` and `GDK_DEBUG=no-portals`, shell-quote all argv tokens, terminate `kdialog` flags with `--`, guard cancellation against PID reuse via `PortalFileChooserLogic.CancelGate`, and read output files via `O_NOFOLLOW` + `fstat`.
 - **Xwayland Zink opt-out & Lavapipe append**: `XwaylandSupervisor` must unset `LD_PRELOAD MESA_LOADER_DRIVER_OVERRIDE GALLIUM_DRIVER DISPLAY` and export `ORONIX_DISABLE_ZINK_SHIM=1`; `DesktopEntryLogic.buildLaunchScript()` must append `GuestConfigLogic.LVP_VK_ICD` (`lvp_icd.aarch64.json`) on X11 paths.
 - **X11 serialization**: all XDND handshakes must hold `X11_DND_LOCK`; soft-keyboard virtual-modifier shortcuts targeting X11 windows must route via `X11ImeBridge.runOrdered()`.

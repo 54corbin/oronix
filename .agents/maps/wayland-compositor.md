@@ -28,7 +28,7 @@ Modular zero-dependency rootless Wayland compositor mapping each `xdg_toplevel` 
 Wayland client -> wl_dispatch*.c (under g_lock) -> queue_cb / dmabuf_present_req
   ├─► wl_shm       -> wlgpu_present_shm / ANativeWindow (outside g_lock)
   ├─► linux-dmabuf -> 1-slot Mailbox -> wlgpu_present_rect[_try] -> AHB -> ASurfaceControl
-  ├─► Aquicast/WM  -> wlgpu_stream.c (lazy-dlopen EGL/GLES2 atlas sink) + wl_wm_ipc.c
+  ├─► Desktop WM   -> wlgpu_stream.c (lazy-dlopen EGL/GLES2 desktop sink) + wl_wm_ipc.c
   └─► Java events  -> g_cbs drained by wl_cb.c:drain_cbs() strictly outside g_lock
 ```
 
@@ -42,14 +42,13 @@ Wayland client -> wl_dispatch*.c (under g_lock) -> queue_cb / dmabuf_present_req
 ### `wp_presentation` v1 (`G_PRESENTATION`) Contract
 
 - Consumes full 64-bit `CLOCK_MONOTONIC` nanoseconds via `WaylandServer.onVsync(int, long)` -> `nativeVsync(int, long)` and `drain_external_vsyncs_locked()`.
-- Always reports `seq = 0` and never fabricates `HW_CLOCK` (`flags = VSYNC` on physical displays, `0` on Aquicast streams).
-- Couples promotion/discard directly to Mailbox (`mb_pres_fb`), popup held frames (`held_pres_fb`), `win_can_present_vsync()` (discarding culled Aquicast windows), `sub_in_committed_tree()`, and `attach_seq` ABA guards.
+- Always reports `seq = 0` and never fabricates `HW_CLOCK` (`flags = VSYNC` on physical displays).
+- Couples promotion/discard directly to Mailbox (`mb_pres_fb`), popup held frames (`held_pres_fb`), `win_can_present_vsync()` (discarding `stream_culled` Desktop WM windows), `sub_in_committed_tree()`, and `attach_seq` ABA guards.
 - Keeps `c->pres_fb_inflight == 0` strictly O(1) with zero `clock_gettime` calls or object-table scans.
 
-### Stream Pointer Lock, IME & 32 KiB Ring Log
+### Pointer Constraints, IME & 32 KiB Ring Log
 
-- Stream Pointer Lock (`nativeStreamSetPointerLock`) activates `zwp_locked_pointer_v1` only after browser confirmation and suppresses phantom relative deltas while unlocked.
-- Preserves lock across quiet encoder reopens, invalidates `ptr_view_valid` on geometry/scale/stream changes, and reverse-maps `stream_fit_*` letterbox input after popup hit-testing.
+- `zwp_pointer_constraints_v1` (`app/jni/wayland/wl_pointer.c`) coordinates with Android `requestPointerCapture()` for locked/confined pointer relative deltas and invalidates cached view state on geometry or scale changes.
 - `zwp_text_input_v3` (`app/jni/wayland/wl_seat.c`, `app/jni/wayland/wl_jni_input.c`) applies `utf8_floor_boundary` cursor clamping and explicit `preedit_string(NULL, 0, 0)` clearing.
 - `app/jni/wayland/wl_log.c` mirrors `OronixWL` logs (`wl_display.error`, rate-limited dmabuf failures, one-shot per-window first-frame summaries) into a 32 KiB static BSS ring, Modified-UTF-8 sanitized for JNI (`WaylandServer.recentNativeLogs()` without eager `.so` loading) for OEM ROMs that suppress `logcat`.
 
@@ -66,7 +65,6 @@ Wayland client -> wl_dispatch*.c (under g_lock) -> queue_cb / dmabuf_present_req
 
 - **`sub_mailbox_discard()` is mandatory** on `wl_surface.destroy` (self + `p_stack`/`c_stack` children) and `client_destroy()` so no dangling buffer ref or stuck `g_nsub_mbs` count survives.
 - `WaylandServer.requestClose()` marshals `markCloseRequested`/`notifyWindowChanged` onto `MAIN` to prevent off-thread UI view-tree poisoning.
-- Active external `WaylandPresentation` surfaces are shielded from Aquicast preemption in C via `external_vsync` + `attach_pending`.
 - `wl_shm_pool.create_buffer`/`resize` validate signed `off/w/h/st > 0` before `uint64_t` overflow-safe bounds checks (`WL_SHM_ERROR_INVALID_FORMAT`/`INVALID_STRIDE`/`INVALID_FD`), `wl_surface.frame` uses a 16-slot zero-heap FIFO array (`WL_MAX_FRAME_CBS`), `set_buffer_scale(<= 0)` emits `WL_SURFACE_ERROR_INVALID_SCALE`, and nested `sync -> desync` subsurfaces flush `has_sync_cached` on ancestor commit or `set_desync`.
 - `wl_region` stores up to 16 zero-heap rects (`WL_MAX_REGION_RECTS`, 4-way subtract + bbox fallback) enforced by `wl_surf_tree_hit_test()`, `wl_pointer.c` clamps confined bounds to `(x1 - 1) * 256`, and subsurfaces keep implicit pointer drag grabs and re-hit-test stationary pointers on commit.
 - `wp_viewporter` keeps 24.8 surface-local source coords without double-dividing by `s->scale` and enforces `BAD_SIZE` / `OUT_OF_BUFFER`; `xdg_surface` / `xdg_toplevel` / `xdg_decoration` validate existing role/buffer, cyclic `set_parent`, `ORPHANED`, and immediate decoration configure.
@@ -103,7 +101,7 @@ make test-jni
 make build/wl_glock_decouple_test && ./build/wl_glock_decouple_test
 make build/wl_primary_selection_test && ./build/wl_primary_selection_test
 make build/wl_log_test && ./build/wl_log_test
-make build/wl_stream_test && ./build/wl_stream_test
+make build/wl_desktop_sink_test && ./build/wl_desktop_sink_test
 make build/wl_wm_ipc_test && ./build/wl_wm_ipc_test
 ```
 
@@ -113,7 +111,7 @@ make build/wl_wm_ipc_test && ./build/wl_wm_ipc_test
 - Core, conformance & locks: `app/test/wl_glock_decouple_test.c`, `app/test/wl_log_test.c`, `app/test/wl_opaque_region_test.c`, `app/test/wl_xdg_dialog_test.c`, `app/test/wl_protocol_conformance_test.c`.
 - Input & clipboard: `app/test/wl_pointer_constraints_test.c`, `app/test/wl_input_gestures_test.c`, `app/test/wl_cursor_test.c`, `app/test/wl_tablet_cursor_test.c`.
 - Selection, display & desktop: `app/test/wl_clipboard_test.c`, `app/test/wl_primary_selection_test.c`, `app/test/wl_hud_test.c`, `app/test/wl_external_display_test.c`.
-- Streaming & WM IPC: `app/test/wl_stream_test.c`, `app/test/wl_desktop_proto_test.c`, `app/test/wl_desktop_sink_test.c`, `app/test/wl_wm_ipc_test.c`.
+- Desktop WM sink & IPC: `app/test/wl_desktop_proto_test.c`, `app/test/wl_desktop_sink_test.c`, `app/test/wl_wm_ipc_test.c`.
 - Upstream WLCS conformance (`make test-wlcs`, optional host plugin): `app/test/wlcs/wlcs_oronix.c`, `app/test/wlcs/expectations.txt`, `tools/run-wlcs.py`, `.github/workflows/wayland-conformance.yml`.
 
 ### Binary & DEX Contract Gates
