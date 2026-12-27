@@ -40,12 +40,16 @@ public final class DbusCodec {
     private static final int[] EMPTY_FDS = new int[0];
     static final String PORTAL_PATH = "/org/freedesktop/portal/desktop";
     static final String REQUEST_PREFIX = "/org/freedesktop/portal/desktop/request/";
+    static final String NOTIFICATIONS_BUS_NAME = "org.freedesktop.Notifications";
+    static final String NOTIFICATIONS_PATH = "/org/freedesktop/Notifications";
     static final String IFACE_PEER = "org.freedesktop.DBus.Peer";
     static final String IFACE_INTROSPECT = "org.freedesktop.DBus.Introspectable";
     static final String IFACE_PROPS = "org.freedesktop.DBus.Properties";
     static final String IFACE_OPEN_URI = "org.freedesktop.portal.OpenURI";
     static final String IFACE_FILE_CHOOSER = "org.freedesktop.portal.FileChooser";
     static final String IFACE_SETTINGS = "org.freedesktop.portal.Settings";
+    static final String IFACE_NOTIFICATION = "org.freedesktop.portal.Notification";
+    static final String IFACE_FDO_NOTIFICATIONS = "org.freedesktop.Notifications";
     static final String NS_APPEARANCE = "org.freedesktop.appearance";
     static final String NS_GNOME_INTERFACE = "org.gnome.desktop.interface";
     static final String NS_GNOME_A11Y_INTERFACE = "org.gnome.desktop.a11y.interface";
@@ -102,10 +106,40 @@ public final class DbusCodec {
         + "<signal name=\"SettingChanged\"><arg type=\"s\"/><arg type=\"s\"/><arg type=\"v\"/></signal>"
         + "<property name=\"version\" type=\"u\" access=\"read\"/>"
         + "</interface>"
+        + "<interface name=\"" + IFACE_NOTIFICATION + "\">"
+        + "<method name=\"AddNotification\"><arg type=\"s\" direction=\"in\"/><arg type=\"a{sv}\" direction=\"in\"/></method>"
+        + "<method name=\"RemoveNotification\"><arg type=\"s\" direction=\"in\"/></method>"
+        + "<signal name=\"ActionInvoked\"><arg type=\"s\"/><arg type=\"s\"/><arg type=\"av\"/></signal>"
+        + "<property name=\"version\" type=\"u\" access=\"read\"/>"
+        + "</interface>"
         + "<node name=\"request\"/>"
         + "</node>";
     private static final String XML_DESKTOP = XML_DESKTOP_PREFIX + XML_IFACE_FILE_CHOOSER + XML_DESKTOP_SUFFIX;
     private static final String XML_DESKTOP_NO_FILE_CHOOSER = XML_DESKTOP_PREFIX + XML_DESKTOP_SUFFIX;
+    private static final String XML_FDO_NOTIFICATIONS = XML_HEAD + "<node>" + XML_STD
+        + "<interface name=\"" + IFACE_FDO_NOTIFICATIONS + "\">"
+        + "<method name=\"GetCapabilities\"><arg type=\"as\" name=\"capabilities\" direction=\"out\"/></method>"
+        + "<method name=\"Notify\">"
+        + "<arg type=\"s\" name=\"app_name\" direction=\"in\"/>"
+        + "<arg type=\"u\" name=\"replaces_id\" direction=\"in\"/>"
+        + "<arg type=\"s\" name=\"app_icon\" direction=\"in\"/>"
+        + "<arg type=\"s\" name=\"summary\" direction=\"in\"/>"
+        + "<arg type=\"s\" name=\"body\" direction=\"in\"/>"
+        + "<arg type=\"as\" name=\"actions\" direction=\"in\"/>"
+        + "<arg type=\"a{sv}\" name=\"hints\" direction=\"in\"/>"
+        + "<arg type=\"i\" name=\"expire_timeout\" direction=\"in\"/>"
+        + "<arg type=\"u\" name=\"id\" direction=\"out\"/>"
+        + "</method>"
+        + "<method name=\"CloseNotification\"><arg type=\"u\" name=\"id\" direction=\"in\"/></method>"
+        + "<method name=\"GetServerInformation\">"
+        + "<arg type=\"s\" name=\"name\" direction=\"out\"/>"
+        + "<arg type=\"s\" name=\"vendor\" direction=\"out\"/>"
+        + "<arg type=\"s\" name=\"version\" direction=\"out\"/>"
+        + "<arg type=\"s\" name=\"spec_version\" direction=\"out\"/>"
+        + "</method>"
+        + "<signal name=\"NotificationClosed\"><arg type=\"u\" name=\"id\"/><arg type=\"u\" name=\"reason\"/></signal>"
+        + "<signal name=\"ActionInvoked\"><arg type=\"u\" name=\"id\"/><arg type=\"s\" name=\"action_key\"/></signal>"
+        + "</interface></node>";
     private static final String XML_REQUEST = XML_HEAD + "<node>" + XML_STD
         + "<interface name=\"org.freedesktop.portal.Request\">"
         + "<method name=\"Close\"/>"
@@ -555,8 +589,19 @@ public final class DbusCodec {
             buf[len++] = (byte) v;
         }
 
+        void writeUint16(int v) {
+            align(2);
+            grow(2);
+            buf[len++] = (byte) v;
+            buf[len++] = (byte) (v >>> 8);
+        }
+
         void writeBool(boolean v) {
             writeUint32(v ? 1 : 0);
+        }
+
+        void writeInt32(int v) {
+            writeUint32(v);
         }
 
         void writeUint32(int v) {
@@ -611,9 +656,29 @@ public final class DbusCodec {
             buf[len++] = 0;
         }
 
+        void writeVariantByte(int v) {
+            writeSignature("y");
+            writeByte(v);
+        }
+
+        void writeVariantInt32(int v) {
+            writeSignature("i");
+            writeInt32(v);
+        }
+
         void writeVariantUint32(int v) {
             writeSignature("u");
             writeUint32(v);
+        }
+
+        void writeVariantInt64(long v) {
+            writeSignature("x");
+            writeUint64(v);
+        }
+
+        void writeVariantUint64(long v) {
+            writeSignature("t");
+            writeUint64(v);
         }
 
         void writeVariantBool(boolean v) {
@@ -631,25 +696,145 @@ public final class DbusCodec {
             writeDouble(v);
         }
 
+        void writeVariantArray(List<Variant> items) {
+            /* D-Bus aligns 'av' elements (type 'v') to 1 byte immediately after the 4-byte length prefix. */
+            int[] arr = beginArray(1);
+            if (items != null) {
+                for (Variant item : items) {
+                    if (item != null) writeVariant(item);
+                }
+            }
+            endArray(arr);
+        }
+
         void writeVariant(Variant v) {
-            if (v == null || v.sig == null) {
+            writeVariant(v, 1);
+        }
+
+        private void writeVariant(Variant v, int depth) {
+            if (v == null || v.sig == null || v.sig.isEmpty()) {
                 throw new IllegalArgumentException("Null D-Bus variant");
             }
-            switch (v.sig) {
-                case "u":
-                    writeVariantUint32(((Number) v.value).intValue());
+            if (depth > MAX_DEPTH) {
+                throw new IllegalArgumentException("D-Bus variant too deep");
+            }
+            int end;
+            try {
+                end = completeTypeEnd(v.sig, 0, depth);
+            } catch (IOException e) {
+                throw new IllegalArgumentException("Invalid D-Bus variant signature: " + v.sig, e);
+            }
+            if (end != v.sig.length()) {
+                throw new IllegalArgumentException("Variant must hold one type: " + v.sig);
+            }
+            writeSignature(v.sig);
+            writeValue(v.sig, v.value, depth + 1);
+        }
+
+        private void writeValue(String sig, Object value, int depth) {
+            if (depth > MAX_DEPTH) {
+                throw new IllegalArgumentException("D-Bus value too deep");
+            }
+            if (value == null) {
+                throw new IllegalArgumentException("Null value for D-Bus type: " + sig);
+            }
+            char c = sig.charAt(0);
+            switch (c) {
+                case 'y':
+                    writeByte(((Number) value).intValue());
                     break;
-                case "b":
-                    writeVariantBool(Boolean.TRUE.equals(v.value));
+                case 'b':
+                    writeBool(Boolean.TRUE.equals(value));
                     break;
-                case "s":
-                    writeVariantString((String) v.value);
+                case 'n':
+                case 'q':
+                    writeUint16(((Number) value).intValue());
                     break;
-                case "d":
-                    writeVariantDouble(((Number) v.value).doubleValue());
+                case 'i':
+                case 'u':
+                    writeUint32(((Number) value).intValue());
                     break;
+                case 'x':
+                case 't':
+                    writeUint64(((Number) value).longValue());
+                    break;
+                case 'd':
+                    writeDouble(((Number) value).doubleValue());
+                    break;
+                case 's':
+                case 'o':
+                    writeString((String) value);
+                    break;
+                case 'g':
+                    writeSignature((String) value);
+                    break;
+                case 'v':
+                    writeVariant((Variant) value, depth + 1);
+                    break;
+                case 'a': {
+                    String elem = sig.substring(1);
+                    if ("y".equals(elem) && value instanceof byte[]) {
+                        int[] arr = beginArray(1);
+                        writeRaw((byte[]) value);
+                        endArray(arr);
+                        break;
+                    }
+                    if (elem.charAt(0) == '{') {
+                        int kEnd;
+                        try {
+                            kEnd = completeTypeEnd(elem, 1, depth + 1);
+                        } catch (IOException e) {
+                            throw new IllegalArgumentException("Invalid D-Bus dict signature: " + sig, e);
+                        }
+                        String kSig = elem.substring(1, kEnd);
+                        String vSig = elem.substring(kEnd, elem.length() - 1);
+                        int[] arr = beginArray(8);
+                        for (Map.Entry<?, ?> entry : ((Map<?, ?>) value).entrySet()) {
+                            align(8);
+                            writeValue(kSig, entry.getKey(), depth + 1);
+                            writeValue(vSig, entry.getValue(), depth + 1);
+                        }
+                        endArray(arr);
+                        break;
+                    }
+                    int elemAlign;
+                    try {
+                        elemAlign = alignment(elem.charAt(0));
+                    } catch (IOException e) {
+                        throw new IllegalArgumentException("Invalid D-Bus array element: " + sig, e);
+                    }
+                    int[] arr = beginArray(elemAlign);
+                    for (Object item : (List<?>) value) {
+                        writeValue(elem, item, depth + 1);
+                    }
+                    endArray(arr);
+                    break;
+                }
+                case '(': {
+                    align(8);
+                    Object[] fields = (Object[]) value;
+                    int p = 1;
+                    int idx = 0;
+                    while (p < sig.length() - 1) {
+                        int next;
+                        try {
+                            next = completeTypeEnd(sig, p, depth + 1);
+                        } catch (IOException e) {
+                            throw new IllegalArgumentException("Invalid D-Bus struct signature: " + sig, e);
+                        }
+                        if (idx >= fields.length) {
+                            throw new IllegalArgumentException("Too few struct fields for: " + sig);
+                        }
+                        writeValue(sig.substring(p, next), fields[idx++], depth + 1);
+                        p = next;
+                    }
+                    if (idx != fields.length) {
+                        throw new IllegalArgumentException("Too many struct fields for: " + sig);
+                    }
+                    break;
+                }
                 default:
-                    throw new IllegalArgumentException("Unsupported D-Bus variant signature: " + v.sig);
+                    throw new IllegalArgumentException("Unsupported D-Bus variant signature: " + sig);
             }
         }
 
@@ -1004,8 +1189,11 @@ public final class DbusCodec {
     static String introspectXml(String path, boolean includeFileChooser) {
         if ("/".equals(path)) return XML_HEAD + "<node><node name=\"org\"/></node>";
         if ("/org".equals(path)) return XML_HEAD + "<node><node name=\"freedesktop\"/></node>";
-        if ("/org/freedesktop".equals(path)) return XML_HEAD + "<node><node name=\"portal\"/></node>";
+        if ("/org/freedesktop".equals(path)) {
+            return XML_HEAD + "<node><node name=\"portal\"/><node name=\"Notifications\"/></node>";
+        }
         if ("/org/freedesktop/portal".equals(path)) return XML_HEAD + "<node><node name=\"desktop\"/></node>";
+        if (NOTIFICATIONS_PATH.equals(path)) return XML_FDO_NOTIFICATIONS;
         if (PORTAL_PATH.equals(path)) return includeFileChooser ? XML_DESKTOP : XML_DESKTOP_NO_FILE_CHOOSER;
         if ("/org/freedesktop/portal/desktop/request".equals(path)) return XML_HEAD + "<node/>";
         if (path != null && path.startsWith(REQUEST_PREFIX)) return XML_REQUEST;
@@ -1016,6 +1204,7 @@ public final class DbusCodec {
         if (IFACE_OPEN_URI.equals(iface)) return 1;
         if (IFACE_FILE_CHOOSER.equals(iface)) return includeFileChooser ? 3 : -1;
         if (IFACE_SETTINGS.equals(iface)) return 2;
+        if (IFACE_NOTIFICATION.equals(iface)) return 1;
         if (IFACE_PEER.equals(iface) || IFACE_INTROSPECT.equals(iface) || IFACE_PROPS.equals(iface)) return 0;
         return -1;
     }

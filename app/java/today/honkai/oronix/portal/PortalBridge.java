@@ -24,7 +24,9 @@ import today.honkai.oronix.ui.UiKit;
  * Thin coordinator for the per-instance {@code xdg-desktop-portal} bridge.
  *
  * Delegates D-Bus supervision to {@link PortalDbusSession}, {@code OpenURI} to {@link PortalOpenUri},
- * and {@code FileChooser} / {@code SaveWatcher} to {@link PortalFileChooser}.
+ * {@code FileChooser} / {@code SaveWatcher} to {@link PortalFileChooser}, and desktop notifications
+ * ({@code org.freedesktop.Notifications} + {@code org.freedesktop.portal.Notification}) to
+ * {@link PortalNotification}.
  *
  * shortcut: OpenURI supports URI schemes and OpenFile Unix FDs inside instance home via
  * OronixDocumentsProvider (OpenDirectory remains unsupported); add OpenDirectory if needed.
@@ -40,6 +42,7 @@ public final class PortalBridge {
 
     public static void refreshNotificationChannel(Context ctx) {
         PortalDbusSession.refreshNotificationChannel(ctx);
+        PortalNotification.refreshNotificationChannels(ctx);
     }
 
     static String findDbusDaemon(File rootfs) {
@@ -167,11 +170,13 @@ public final class PortalBridge {
         final PortalDbusSession dbus;
         final File portalDir;
         final PortalFileChooser fileChooser;
+        final PortalNotification notifications;
 
         Session(PortalDbusSession dbus, File portalDir) {
             this.dbus = dbus;
             this.portalDir = portalDir;
             this.fileChooser = new PortalFileChooser(dbus, portalDir);
+            this.notifications = new PortalNotification(dbus);
         }
 
         void start(int pipeFd) {
@@ -190,6 +195,7 @@ public final class PortalBridge {
             if (!dbus.markClosed()) return;
             SESSIONS.remove(dbus.instanceId, this);
             fileChooser.cancelAllPending();
+            notifications.closeAll();
             dbus.closeTransportAndDaemon();
             boolean flushed = fileChooser.closeSaveWatchers(true);
             dbus.cleanRuntimeFiles();
@@ -204,12 +210,14 @@ public final class PortalBridge {
         @Override
         public void onDisconnected() {
             fileChooser.cancelAllPending();
+            notifications.closeAll();
         }
 
         @Override
         public void onDaemonExited() {
             SESSIONS.remove(dbus.instanceId, this);
             fileChooser.cancelAllPending();
+            notifications.closeAll();
         }
 
         @Override
@@ -238,6 +246,14 @@ public final class PortalBridge {
                     }
                     return;
                 }
+                if (DbusCodec.NOTIFICATIONS_PATH.equals(path)) {
+                    if (iface.isEmpty() || DbusCodec.IFACE_FDO_NOTIFICATIONS.equals(iface)) {
+                        notifications.handleFdoCall(m, member);
+                    } else {
+                        dbus.sendError(m, "org.freedesktop.DBus.Error.UnknownInterface", iface);
+                    }
+                    return;
+                }
                 if (!DbusCodec.PORTAL_PATH.equals(path)) {
                     dbus.sendError(m, "org.freedesktop.DBus.Error.UnknownObject", path);
                     return;
@@ -250,6 +266,8 @@ public final class PortalBridge {
                     PortalOpenUri.handle(dbus, m, member);
                 } else if (DbusCodec.IFACE_FILE_CHOOSER.equals(iface)) {
                     fileChooser.handleCall(m, member);
+                } else if (DbusCodec.IFACE_NOTIFICATION.equals(iface)) {
+                    notifications.handlePortalCall(m, member);
                 } else if (iface.isEmpty()) {
                     dbus.sendError(m, "org.freedesktop.DBus.Error.UnknownMethod", member);
                 } else {
