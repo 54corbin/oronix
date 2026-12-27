@@ -213,6 +213,13 @@ _Static_assert(offsetof(struct stat, st_uid) == 24 && offsetof(struct stat, st_g
 #define __NR_ptrace 101
 #endif
 #endif
+#ifndef __NR_flock
+#if defined(__aarch64__)
+#define __NR_flock 32
+#else
+#define __NR_flock 73
+#endif
+#endif
 
 #ifndef K_MFD_CLOEXEC
 #define K_MFD_CLOEXEC         1U
@@ -406,6 +413,7 @@ _Static_assert(offsetof(struct stat, st_uid) == 24 && offsetof(struct stat, st_g
 #define K_MSG_CTRUNC             0x08U
 #define K_MSG_TRUNC              0x20U
 #define K_MSG_DONTWAIT           0x40U
+#define K_MSG_WAITALL            0x100U
 #define K_MSG_CMSG_CLOEXEC       0x40000000L
 #define K_SYSFS_MAGIC            0x62656572L
 #define K_ST_RDONLY              0x0001UL

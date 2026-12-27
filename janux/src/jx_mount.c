@@ -499,6 +499,13 @@ static int dmnt_find_best_internal(const char *vpath, size_t vlen) {
 
 static int dmnt_map_vpath(const char *vpath, size_t vlen, char *out, size_t out_sz,
                           int *is_pass_out, uint32_t *flags_out) {
+    if (vtty_is_enabled()) {
+        int vrc = vtty_try_map_vpath(vpath, vlen, out, out_sz, is_pass_out);
+        if (vrc != 0) {
+            if (flags_out) *flags_out = 0;
+            return vrc < 0 ? vrc : 0;
+        }
+    }
     for (;;) {
         uint32_t s1 = dmnt_read_begin();
         int bi = dmnt_find_best_internal(vpath, vlen);
@@ -771,6 +778,10 @@ static void __attribute__((noinline)) dmnt_init_ro_root(const char *const *writa
 }
 
 static int dmnt_strip_prefix(const char *host, char *out, size_t out_sz) {
+    if (vtty_is_enabled()) {
+        int vrc = vtty_strip_prefix(host, out, out_sz);
+        if (vrc != 0) return vrc;
+    }
     for (;;) {
         uint32_t s1 = dmnt_read_begin();
         int best_bind = -1;

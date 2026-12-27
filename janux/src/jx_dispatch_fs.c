@@ -337,8 +337,8 @@ static long __attribute__((noinline)) handle_open_syscall(int dirfd, const char 
     int want_write = !(flags & O_PATH) &&
                      (((flags & O_ACCMODE) != O_RDONLY) || ((flags & (O_CREAT | O_TRUNC | O_APPEND)) != 0));
     int check_ro = want_write && (dyn_on || __builtin_expect(g_has_ro_binds, 0));
-    int need_vp = vinput_is_enabled() || vusb_is_enabled() || dyn_on || vuser_on ||
-                  __builtin_expect(check_ro, 0);
+    int need_vp = vinput_is_enabled() || vusb_is_enabled() || vtty_is_enabled() ||
+                  dyn_on || vuser_on || __builtin_expect(check_ro, 0);
 
     if (follow && !(flags & O_PATH) && !__builtin_expect(ovl_on && want_write, 0)) {
         int op_dfd = AT_FDCWD;
@@ -380,6 +380,15 @@ static long __attribute__((noinline)) handle_open_syscall(int dirfd, const char 
                     return ret;
                 }
                 if (vusb_is_enabled() && !(flags & O_DIRECTORY) && vusb_try_open(p1, p2, flags, slot_idx, &ret)) {
+                    return ret;
+                }
+                if (vtty_is_enabled() && !(flags & O_DIRECTORY) && vtty_try_open(p1, p2, flags, slot_idx, &ret)) {
+                    return ret;
+                }
+                if (vtty_is_enabled() && (flags & O_DIRECTORY) && !(flags & O_CREAT) &&
+                    vtty_try_open_dev_dir(p1, p2, flags, &ret)) {
+                    if (__builtin_expect(dyn_on, 0)) dmnt_record_open_fd((int)ret, p1, p2);
+                    if (__builtin_expect(ovl_on, 0)) ovl_on_open_fd((int)ret, p2);
                     return ret;
                 }
                 ret = host_open_with_proc_fallback(p1, leaf_pass ? flags : (flags | O_NOFOLLOW), mode);
@@ -426,6 +435,15 @@ static long __attribute__((noinline)) handle_open_syscall(int dirfd, const char 
         if (vusb_is_enabled() && !(flags & (O_PATH | O_DIRECTORY)) && vusb_try_open(p1, p2, flags, slot_idx, &ret)) {
             return ret;
         }
+        if (vtty_is_enabled() && !(flags & (O_PATH | O_DIRECTORY)) && vtty_try_open(p1, p2, flags, slot_idx, &ret)) {
+            return ret;
+        }
+        if (vtty_is_enabled() && (flags & O_DIRECTORY) && !(flags & (O_PATH | O_CREAT)) &&
+            vtty_try_open_dev_dir(p1, p2, flags, &ret)) {
+            if (__builtin_expect(dyn_on, 0)) dmnt_record_open_fd((int)ret, p1, p2);
+            if (__builtin_expect(ovl_on, 0)) ovl_on_open_fd((int)ret, p2);
+            return ret;
+        }
         ret = host_open_with_proc_fallback(p1, flags, mode);
     }
     if (ret >= 0) {
@@ -439,7 +457,7 @@ static long __attribute__((noinline)) handle_open_syscall(int dirfd, const char 
 static long __attribute__((noinline)) handle_newfstatat_syscall(int dirfd, const char *path, void *buf, long flags,
                                                                 char *p1, char *p2, struct scratch_slot *sc) {
     int by_fd = (flags & AT_EMPTY_PATH) && path && path[0] == '\0';
-    int need_vp = vinput_is_enabled() || vusb_is_enabled();
+    int need_vp = vinput_is_enabled() || vusb_is_enabled() || vtty_is_enabled();
     long ret;
     if (by_fd) {
         ret = sc4(__NR_newfstatat, dirfd, (long)path, (long)buf, flags);
@@ -496,10 +514,17 @@ static long __attribute__((noinline)) handle_newfstatat_syscall(int dirfd, const
                 if (vusb_is_enabled() && S_ISREG(fst->st_mode) && fst->st_size == 0) {
                     vusb_patch_fd_stat(dirfd, fst, p1, p2);
                 }
+                if (vtty_is_enabled() &&
+                    (S_ISSOCK(fst->st_mode) || (S_ISREG(fst->st_mode) && fst->st_size == 0))) {
+                    vtty_patch_fd_stat(dirfd, fst, p1, p2);
+                }
             } else if (S_ISREG(fst->st_mode)) {
                 if (vinput_is_enabled()) vinput_patch_vpath_stat(p2, fst);
                 if (vusb_is_enabled() && S_ISREG(fst->st_mode) && fst->st_size == 0) {
                     vusb_patch_vpath_stat(p2, fst);
+                }
+                if (vtty_is_enabled() && S_ISREG(fst->st_mode) && fst->st_size == 0) {
+                    vtty_patch_vpath_stat(p2, fst);
                 }
             }
         }
@@ -510,7 +535,7 @@ static long __attribute__((noinline)) handle_newfstatat_syscall(int dirfd, const
 static long __attribute__((noinline)) handle_statx_syscall(int dirfd, const char *path, long flags, long mask,
                                                            void *buf, char *p1, char *p2, struct scratch_slot *sc) {
     int by_fd = (flags & AT_EMPTY_PATH) && path && path[0] == '\0';
-    int need_vp = vinput_is_enabled() || vusb_is_enabled();
+    int need_vp = vinput_is_enabled() || vusb_is_enabled() || vtty_is_enabled();
     long ret;
     if (by_fd) {
         ret = sc5(__NR_statx, dirfd, (long)path, flags, mask, (long)buf);
@@ -569,10 +594,17 @@ static long __attribute__((noinline)) handle_statx_syscall(int dirfd, const char
                 if (vusb_is_enabled() && S_ISREG(fstx->stx_mode) && fstx->stx_size == 0) {
                     vusb_patch_fd_statx(dirfd, fstx, p1, p2);
                 }
+                if (vtty_is_enabled() &&
+                    (S_ISSOCK(fstx->stx_mode) || (S_ISREG(fstx->stx_mode) && fstx->stx_size == 0))) {
+                    vtty_patch_fd_statx(dirfd, fstx, p1, p2);
+                }
             } else if (S_ISREG(fstx->stx_mode)) {
                 if (vinput_is_enabled()) vinput_patch_vpath_statx(p2, fstx);
                 if (vusb_is_enabled() && S_ISREG(fstx->stx_mode) && fstx->stx_size == 0) {
                     vusb_patch_vpath_statx(p2, fstx);
+                }
+                if (vtty_is_enabled() && S_ISREG(fstx->stx_mode) && fstx->stx_size == 0) {
+                    vtty_patch_vpath_statx(p2, fstx);
                 }
             }
         }
@@ -696,6 +728,7 @@ static long __attribute__((noinline)) handle_chroot_syscall(const char *path, ch
             g_max_bind_guest_len = 0;
             vinput_disable();
             vusb_disable();
+            vtty_disable();
             nix_cache_reset_root();
             dir_cache_bump_epoch();
         }
@@ -724,6 +757,9 @@ static long __attribute__((noinline)) handle_chroot_syscall(const char *path, ch
 }
 
 static long __attribute__((noinline)) handle_getsockname_syscall(long fd, long addr, long addrlen) {
+    if (vtty_is_enabled() && vtty_identify_fd((int)fd, NULL, NULL, NULL, NULL)) {
+        return -ENOTSOCK;
+    }
     if (vdev_uevent_enabled()) {
         int vkind = vdev_classify_fd((int)fd);
         if (vkind == VINPUT_FD_DEV) return -ENOTSOCK;
@@ -787,7 +823,8 @@ static long __attribute__((noinline)) handle_getsockname_syscall(long fd, long a
 
 static long __attribute__((noinline)) handle_getsockopt_syscall(long fd, long level, long optname,
                                                                 long optval, long optlen) {
-    if (vinput_is_enabled() && vinput_identify_fd((int)fd, NULL, NULL, NULL, NULL)) {
+    if ((vinput_is_enabled() && vinput_identify_fd((int)fd, NULL, NULL, NULL, NULL)) ||
+        (vtty_is_enabled() && vtty_identify_fd((int)fd, NULL, NULL, NULL, NULL))) {
         return -ENOTSOCK;
     }
     long ret = sc5(__NR_getsockopt, fd, level, optname, optval, optlen);
@@ -797,15 +834,23 @@ static long __attribute__((noinline)) handle_getsockopt_syscall(long fd, long le
 
 static long __attribute__((noinline)) handle_ioctl_syscall(long fd, long req, long arg, int *slot_idx) {
     uint32_t cmd = (uint32_t)req;
+    /* Virtual TTY ioctls MUST run before the host TCGETS2 Android SELinux fallback so TCSETS2 preserves BOTHER. */
+    if (vtty_is_enabled() && vtty_is_trapped_ioctl(cmd)) {
+        release_slot_now(slot_idx);
+        long vret = 0;
+        if (vtty_try_ioctl((int)fd, cmd, (unsigned long)arg, &vret)) return vret;
+    }
     if (vinput_is_enabled() && vinput_is_ioctl_cmd(cmd)) {
         release_slot_now(slot_idx);
         long vret = 0;
         if (vinput_try_ioctl((int)fd, cmd, (unsigned long)arg, &vret)) return vret;
+        if (vtty_is_enabled() && vtty_identify_fd((int)fd, NULL, NULL, NULL, NULL)) return -ENOTTY;
         return sc3(__NR_ioctl, fd, req, arg);
     }
 
     if (cmd == K_SIOCGIFINDEX) {
-        if (vinput_is_enabled() && vinput_identify_fd((int)fd, NULL, NULL, NULL, NULL)) {
+        if ((vinput_is_enabled() && vinput_identify_fd((int)fd, NULL, NULL, NULL, NULL)) ||
+            (vtty_is_enabled() && vtty_identify_fd((int)fd, NULL, NULL, NULL, NULL))) {
             return -ENOTTY;
         }
         long ret = sc3(__NR_ioctl, fd, req, arg);
@@ -1027,7 +1072,7 @@ static inline int dispatch_fs_syscall(long nr, long a1, long a2, long a3, long a
         ret = sc2(__NR_fstat, a1, a2);
         if (ret == 0) {
             patch_fake_stat((void *)a2);
-            if ((vinput_is_enabled() || vusb_is_enabled()) && a2) {
+            if ((vinput_is_enabled() || vusb_is_enabled() || vtty_is_enabled()) && a2) {
                 struct stat *fst = (struct stat *)a2;
                 if (vinput_is_enabled() &&
                     (S_ISSOCK(fst->st_mode) || (S_ISREG(fst->st_mode) && fst->st_size == 0))) {
@@ -1035,6 +1080,10 @@ static inline int dispatch_fs_syscall(long nr, long a1, long a2, long a3, long a
                 }
                 if (vusb_is_enabled() && S_ISREG(fst->st_mode) && fst->st_size == 0) {
                     vusb_patch_fd_stat((int)a1, fst, p1, p2);
+                }
+                if (vtty_is_enabled() &&
+                    (S_ISSOCK(fst->st_mode) || (S_ISREG(fst->st_mode) && fst->st_size == 0))) {
+                    vtty_patch_fd_stat((int)a1, fst, p1, p2);
                 }
             }
         }
@@ -1666,7 +1715,8 @@ static inline int dispatch_fs_syscall(long nr, long a1, long a2, long a3, long a
         ret = handle_getsockname_syscall(a1, a2, a3);
         break;
     case __NR_getpeername:
-        if (vinput_is_enabled() && vinput_identify_fd((int)a1, NULL, NULL, NULL, NULL)) {
+        if ((vinput_is_enabled() && vinput_identify_fd((int)a1, NULL, NULL, NULL, NULL)) ||
+            (vtty_is_enabled() && vtty_identify_fd((int)a1, NULL, NULL, NULL, NULL))) {
             ret = -ENOTSOCK;
             break;
         }
@@ -1688,6 +1738,17 @@ static inline int dispatch_fs_syscall(long nr, long a1, long a2, long a3, long a
         break;
     case __NR_ioctl:
         ret = handle_ioctl_syscall(a1, a2, a3, slot_idx);
+        break;
+    case __NR_flock:
+        if (vtty_is_enabled()) {
+            release_slot_now(slot_idx);
+            long vret = 0;
+            if (vtty_try_flock((int)a1, (unsigned long)a2, &vret)) {
+                ret = vret;
+                break;
+            }
+        }
+        ret = sc2(__NR_flock, a1, a2);
         break;
 
     default:

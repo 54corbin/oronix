@@ -264,6 +264,7 @@ void c_main(unsigned long *init_sp) {
     dir_cache_init();
     vinput_init();
     vusb_init();
+    vtty_init();
     if (ro_root) dmnt_init_ro_root(ro_writables, n_ro_writables);
 
     /* Provide clean default guest env and strip Android/host-path variables (e.g. Zygote TMPDIR) */

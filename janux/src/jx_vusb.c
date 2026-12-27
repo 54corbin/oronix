@@ -386,7 +386,7 @@ static inline int vusb_try_open(const char *host_path, const char *vpath,
 /* --- Shared virtual-device helpers (/sys/dev/char selective filter & idle NETLINK_KOBJECT_UEVENT) --- */
 
 static inline int vdev_has_sys_dev_char_filter(void) {
-    return vinput_is_enabled() || vusb_is_enabled();
+    return vinput_is_enabled() || vusb_is_enabled() || vtty_is_enabled();
 }
 
 static inline int vdev_is_sys_dev_char_entry(const char *s) {
@@ -395,8 +395,8 @@ static inline int vdev_is_sys_dev_char_entry(const char *s) {
 }
 
 /* Treat 0-byte regular-file virtual char-device placeholders (/dev/input/event*, /dev/hidraw*,
- * /dev/bus/usb/BBB/DDD) like S_ISCHR for RO mount open/access checks so O_RDWR device I/O works
- * while creating or unlinking files in those directories stays blocked with -EROFS. */
+ * /dev/bus/usb/BBB/DDD, /dev/tty{ACM,USB}*) like S_ISCHR for RO mount open/access checks so O_RDWR
+ * device I/O works while creating or unlinking files in those directories stays blocked with -EROFS. */
 static inline int vdev_is_char_placeholder(const char *vpath, const struct stat *st) {
     if (!vpath || !st || !S_ISREG(st->st_mode) || st->st_size != 0) return 0;
 #if JANUX_ENABLE_VINPUT
@@ -408,22 +408,16 @@ static inline int vdev_is_char_placeholder(const char *vpath, const struct stat 
 #if JANUX_ENABLE_VUSB
     if (vusb_is_enabled() && vusb_match_vpath(vpath, NULL, NULL)) return 1;
 #endif
+#if JANUX_ENABLE_VTTY
+    if (vtty_is_enabled() && vtty_match_vpath(vpath, NULL, NULL)) return 1;
+#endif
     return 0;
 }
 
-#if JANUX_ENABLE_VINPUT || JANUX_ENABLE_VUSB
+#if JANUX_ENABLE_VINPUT || JANUX_ENABLE_VUSB || JANUX_ENABLE_VTTY
 
-#define VDEV_UEVENT_PREFIX     "oxue:"
-#define VDEV_UEVENT_PREFIX_LEN 5U
-
-static uint32_t g_uevent_seq;
-
-static inline int vdev_uevent_enabled(void) {
-    return vinput_is_enabled() || vusb_is_enabled();
-}
-
-/* systemd >=256 libudev verifies fstatfs(dirfd).f_type == SYSFS_MAGIC on /sys/devices/...;
- * spoof SYSFS_MAGIC for virtual /sys bind mounts when vinput or vusb is active. */
+/* systemd >=256 libudev verifies fstatfs(dirfd).f_type == SYSFS_MAGIC on /sys/devices/... and /sys/class/tty;
+ * spoof SYSFS_MAGIC for virtual /sys paths when vinput, vusb, or vtty is active. */
 static void __attribute__((noinline)) vdev_patch_sysfs_statfs(const char *vpath, void *buf) {
     if (!vdev_has_sys_dev_char_filter() || !vpath || !buf) return;
     if (vpath[0] == '/' && vpath[1] == 's' && vpath[2] == 'y' && vpath[3] == 's' &&
@@ -442,6 +436,26 @@ static void __attribute__((noinline)) vdev_patch_fd_statfs(int fd, void *buf, ch
     p1[rl] = '\0';
     if (strip_rootfs_prefix(p1, p2, PATH_MAX_LEN) != 1) return;
     vdev_patch_sysfs_statfs(p2, buf);
+}
+
+#else
+
+static inline void vdev_patch_sysfs_statfs(const char *vpath, void *buf) { (void)vpath; (void)buf; }
+static inline void vdev_patch_fd_statfs(int fd, void *buf, char *p1, char *p2) {
+    (void)fd; (void)buf; (void)p1; (void)p2;
+}
+
+#endif /* JANUX_ENABLE_VINPUT || JANUX_ENABLE_VUSB || JANUX_ENABLE_VTTY */
+
+#if JANUX_ENABLE_VINPUT || JANUX_ENABLE_VUSB
+
+#define VDEV_UEVENT_PREFIX     "oxue:"
+#define VDEV_UEVENT_PREFIX_LEN 5U
+
+static uint32_t g_uevent_seq;
+
+static inline int vdev_uevent_enabled(void) {
+    return vinput_is_enabled() || vusb_is_enabled();
 }
 
 static int vdev_parse_uevent_addr(const struct sockaddr_un *un, uint32_t alen) {
@@ -658,10 +672,6 @@ static long __attribute__((noinline)) vdev_handle_uevent_eof(int fd, struct k_ms
 #else /* !JANUX_ENABLE_VINPUT && !JANUX_ENABLE_VUSB */
 
 static inline int vdev_uevent_enabled(void) { return 0; }
-static inline void vdev_patch_sysfs_statfs(const char *vpath, void *buf) { (void)vpath; (void)buf; }
-static inline void vdev_patch_fd_statfs(int fd, void *buf, char *p1, char *p2) {
-    (void)fd; (void)buf; (void)p1; (void)p2;
-}
 static inline int vdev_is_uevent_fd(int fd) { (void)fd; return 0; }
 static inline int vdev_classify_fd(int fd) { (void)fd; return VINPUT_FD_NONE; }
 static inline long vdev_open_uevent_socket(long type) { (void)type; return -EACCES; }

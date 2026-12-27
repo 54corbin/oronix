@@ -572,7 +572,7 @@ static void install_seccomp_and_sigsys(void) {
             list[lcnt++] = ro_fd_trapped[i];
         }
     }
-    if (g_fake_root || vinput_is_enabled() || vusb_is_enabled()) {
+    if (g_fake_root || vinput_is_enabled() || vusb_is_enabled() || vtty_is_enabled()) {
         if (lcnt >= list_cap) die("BPF syscall list overflow", lcnt);
         list[lcnt++] = __NR_fstat;
     }
@@ -580,9 +580,13 @@ static void install_seccomp_and_sigsys(void) {
         if (lcnt >= list_cap) die("BPF syscall list overflow", lcnt);
         list[lcnt++] = __NR_fstatfs;
     }
-    if (vinput_is_enabled()) {
+    if (vinput_is_enabled() || vtty_is_enabled()) {
         if (lcnt >= list_cap) die("BPF syscall list overflow", lcnt);
         list[lcnt++] = __NR_getsockopt;
+    }
+    if (vtty_is_enabled()) {
+        if (lcnt >= list_cap) die("BPF syscall list overflow", lcnt);
+        list[lcnt++] = __NR_flock;
     }
     if (g_memfd_need_nosys) {
         if (lcnt >= list_cap) die("BPF syscall list overflow", lcnt);
@@ -659,6 +663,73 @@ static void install_seccomp_and_sigsys(void) {
     BPF_EMIT(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
     BPF_EMIT_TRAP_JA();
 
+#if JANUX_ENABLE_VTTY
+    if (vtty_is_enabled()) {
+        int ioctl_skip_idx = n;
+        BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_ioctl, 0, 0));
+        BPF_EMIT(BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1])));
+        int t0 = n; BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, K_TCGETS2, 0, 0));
+        int t1 = n; BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, K_TCSETS2, 0, 0));
+        int t2 = n; BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, K_TCSETSW2, 0, 0));
+        int t3 = n; BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, K_TCSETSF2, 0, 0));
+        int t4 = n; BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, K_SIOCGIFINDEX, 0, 0));
+        /* Tight allowlist for the 15 additional VTTY 0x54xx ioctls (never FIONREAD/TIOCGWINSZ/TIOCGPGRP). */
+        int g_lo = n; BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, VTTY_TCGETS, 0, 0));
+        int g_hi = n; BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JGT | BPF_K, VTTY_TIOCCBRK, 0, 0));
+        int v0 = n; BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JGT | BPF_K, VTTY_TCSETSF, 0, 0));
+        int v1 = n; BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, VTTY_TCSBRK, 0, 0));
+        int a0 = n; BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, VTTY_TCFLSH, 0, 0));
+        int v2 = n; BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JGT | BPF_K, VTTY_TIOCNXCL, 0, 0));
+        int v3 = n; BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, VTTY_TIOCOUTQ, 0, 0));
+        int a1 = n; BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, VTTY_TIOCMGET, 0, 0));
+        int v4 = n; BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JGT | BPF_K, VTTY_TIOCMSET, 0, 0));
+        int v5 = n; BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, VTTY_TIOCSBRK, 0, 0));
+        int v6 = n; BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, VTTY_TIOCCBRK, 0, 0));
+        int a2 = -1;
+        int vi_h0 = -1, vi_e = -1, vi_h = -1;
+        if (vinput_is_enabled()) {
+            a2 = n; BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JA, 0, 0, 0));
+        }
+        int after_vtty = n;
+        if (vinput_is_enabled()) {
+            BPF_EMIT(BPF_STMT(BPF_ALU | BPF_AND | BPF_K, 0x0000FFFFU));
+            /* Exempt 'H' nr=0 (DMA_HEAP_IOCTL_ALLOC = 0xc0184800); Linux hidraw ioctls start at nr=0x01. */
+            vi_h0 = n; BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0x00004800U, 0, 0));
+            BPF_EMIT(BPF_STMT(BPF_ALU | BPF_AND | BPF_K, 0x0000FF00U));
+            vi_e  = n; BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0x00004500U, 0, 0));
+            vi_h  = n; BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0x00004800U, 0, 0));
+        }
+        int ioctl_allow = n;
+        BPF_EMIT(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
+        int ioctl_trap = n;
+        BPF_EMIT_TRAP_JA();
+        int next_insn = n;
+
+        f[ioctl_skip_idx].jf = (uint8_t)(next_insn - ioctl_skip_idx - 1);
+        f[t0].jt = (uint8_t)(ioctl_trap - t0 - 1);
+        f[t1].jt = (uint8_t)(ioctl_trap - t1 - 1);
+        f[t2].jt = (uint8_t)(ioctl_trap - t2 - 1);
+        f[t3].jt = (uint8_t)(ioctl_trap - t3 - 1);
+        f[t4].jt = (uint8_t)(ioctl_trap - t4 - 1);
+        f[g_lo].jf = (uint8_t)(after_vtty - g_lo - 1);
+        f[g_hi].jt = (uint8_t)(after_vtty - g_hi - 1);
+        f[v0].jf = (uint8_t)(ioctl_trap - v0 - 1);
+        f[v1].jt = (uint8_t)(ioctl_trap - v1 - 1);
+        f[a0].jf = (uint8_t)(ioctl_allow - a0 - 1);
+        f[v2].jf = (uint8_t)(ioctl_trap - v2 - 1);
+        f[v3].jt = (uint8_t)(ioctl_trap - v3 - 1);
+        f[a1].jf = (uint8_t)(ioctl_allow - a1 - 1);
+        f[v4].jf = (uint8_t)(ioctl_trap - v4 - 1);
+        f[v5].jt = (uint8_t)(ioctl_trap - v5 - 1);
+        f[v6].jt = (uint8_t)(ioctl_trap - v6 - 1);
+        if (a2 >= 0) f[a2].k = (uint32_t)(ioctl_allow - a2 - 1);
+        if (vi_h0 >= 0) {
+            f[vi_h0].jt = (uint8_t)(ioctl_allow - vi_h0 - 1);
+            f[vi_e].jt  = (uint8_t)(ioctl_trap - vi_e - 1);
+            f[vi_h].jt  = (uint8_t)(ioctl_trap - vi_h - 1);
+        }
+    } else
+#endif
     if (vinput_is_enabled()) {
         BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_ioctl, 0, 13));
         BPF_EMIT(BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1])));
@@ -697,7 +768,7 @@ static void install_seccomp_and_sigsys(void) {
         BPF_EMIT_TRAP_JA();
     }
 
-    if (!vinput_is_enabled() && g_fake_root) {
+    if (!vinput_is_enabled() && !vtty_is_enabled() && g_fake_root) {
         BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_getsockopt, 0, 6));
         BPF_EMIT(BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1])));
         BPF_EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, K_SOL_SOCKET, 0, 2));

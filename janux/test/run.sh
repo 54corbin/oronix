@@ -21,7 +21,7 @@ while [ $# -gt 0 ]; do
         -h|--help)
             cat <<'EOF'
 Usage: janux/test/run.sh [--suite <name>] [--bench [--json|--markdown]]
-Suites: fs, proc, sig, sysv, execmod, android, vinput, vusb, mount, robind, all (default)
+Suites: fs, proc, sig, sysv, execmod, android, vinput, vusb, vtty, mount, robind, all (default)
 Env:    CC, JANUX_BIN, JANUX_SRC, BUILD_DIR, SUITE
 EOF
             exit 0
@@ -107,7 +107,7 @@ needs_build() {
 build_guest() {
     local name="$1" src="$2"; shift 2
     local out="$BUILD_DIR/$name"
-    if needs_build "$out" "$src" "$SCRIPT_DIR/harness.h" "${GP_PROTO_INC:+$GP_PROTO_INC/jx_vinput_proto.h}" "${GP_PROTO_INC:+$GP_PROTO_INC/jx_vusb_proto.h}"; then
+    if needs_build "$out" "$src" "$SCRIPT_DIR/harness.h" "${GP_PROTO_INC:+$GP_PROTO_INC/jx_vinput_proto.h}" "${GP_PROTO_INC:+$GP_PROTO_INC/jx_vusb_proto.h}" "${GP_PROTO_INC:+$GP_PROTO_INC/jx_vtty_proto.h}"; then
         "$CC" "${CFLAGS_COMMON[@]}" -I"$SCRIPT_DIR" "$@" "${GUEST_LDFLAGS[@]}" "$src" -o "$out"
     fi
 }
@@ -115,7 +115,7 @@ build_guest() {
 build_host() {
     local name="$1" src="$2"; shift 2
     local out="$BUILD_DIR/$name"
-    if needs_build "$out" "$src" "${GP_PROTO_INC:+$GP_PROTO_INC/jx_vinput_proto.h}" "${GP_PROTO_INC:+$GP_PROTO_INC/jx_vusb_proto.h}"; then
+    if needs_build "$out" "$src" "${GP_PROTO_INC:+$GP_PROTO_INC/jx_vinput_proto.h}" "${GP_PROTO_INC:+$GP_PROTO_INC/jx_vusb_proto.h}" "${GP_PROTO_INC:+$GP_PROTO_INC/jx_vtty_proto.h}"; then
         "$CC" "${CFLAGS_COMMON[@]}" "$@" "$src" -o "$out"
     fi
 }
@@ -128,6 +128,9 @@ VINPUT_SRV_PID=""
 VUSB_DIR="$(mktemp -d /tmp/janux-vusb.XXXXXX)"
 VUSB_LONG_DIR=""
 VUSB_SRV_PID=""
+VTTY_DIR="$(mktemp -d /tmp/janux-vtty.XXXXXX)"
+VTTY_LONG_DIR=""
+VTTY_SRV_PID=""
 RO_BIND_HOST="$(mktemp -d /tmp/janux-robind.XXXXXX)"
 RO_BIND_RW_SUB="$(mktemp -d /tmp/janux-robind-rw.XXXXXX)"
 BIND_LINK="${BIND_HOST}-link"
@@ -138,8 +141,9 @@ echo "hello-from-sub" > "$BIND_SUB/sub.txt"
 cleanup() {
     [ -n "$VINPUT_SRV_PID" ] && kill "$VINPUT_SRV_PID" 2>/dev/null || true
     [ -n "$VUSB_SRV_PID" ] && kill "$VUSB_SRV_PID" 2>/dev/null || true
+    [ -n "$VTTY_SRV_PID" ] && kill "$VTTY_SRV_PID" 2>/dev/null || true
     chmod -R u+w "$ROOT/nix" "$ROOT/tmp" 2>/dev/null || true
-    rm -rf "$ROOT" "$BIND_HOST" "$BIND_SUB" "$BIND_LINK" "$VINPUT_DIR" "$VUSB_DIR" ${VUSB_LONG_DIR:+"$VUSB_LONG_DIR"} "$RO_BIND_HOST" "$RO_BIND_RW_SUB"
+    rm -rf "$ROOT" "$BIND_HOST" "$BIND_SUB" "$BIND_LINK" "$VINPUT_DIR" "$VUSB_DIR" ${VUSB_LONG_DIR:+"$VUSB_LONG_DIR"} "$VTTY_DIR" ${VTTY_LONG_DIR:+"$VTTY_LONG_DIR"} "$RO_BIND_HOST" "$RO_BIND_RW_SUB"
 }
 trap cleanup EXIT
 
@@ -726,6 +730,176 @@ suite_vusb() {
         "JANUX_ENABLE_VUSB=0 build inert"
 }
 
+run_vtty_mode() {
+    local mode="$1"; shift
+    rm -rf "$VTTY_DIR"
+    mkdir -p "$VTTY_DIR"
+    "$BUILD_DIR/t_vtty_srv" --mock-server "$VTTY_DIR" &
+    VTTY_SRV_PID=$!
+    for _ in $(seq 1 100); do
+        [ -f "$VTTY_DIR/ready" ] && break
+        sleep 0.01
+    done
+    [ -f "$VTTY_DIR/ready" ] || { echo "FAIL: vtty mock server not ready ($mode)" >&2; exit 1; }
+
+    local vout
+    vout="$("$JANUX_BIN" "$@" -b "$VTTY_DIR:/run/oronix/vtty" "$ROOT" /bin/t_vtty)"
+    kill "$VTTY_SRV_PID" 2>/dev/null || true
+    wait "$VTTY_SRV_PID" 2>/dev/null || true
+    VTTY_SRV_PID=""
+    assert_eq "VTTY_ALL_OK" "$vout" "vtty full suite ($mode)"
+}
+
+suite_vtty() {
+    [ -n "$GP_PROTO_INC" ] || { echo "ERROR: cannot find jx_vtty_proto.h for vtty tests" >&2; exit 1; }
+    build_host t_vtty_srv "$SCRIPT_DIR/t_vtty.c" -I"$GP_PROTO_INC" -I"$SCRIPT_DIR"
+    build_host wrap_android_eacces "$SCRIPT_DIR/wrap_android_eacces.c"
+    build_guest t_vtty "$SCRIPT_DIR/t_vtty.c" -I"$GP_PROTO_INC"
+    cp "$BUILD_DIR/t_vtty" "$ROOT/usr/bin/t_vtty"
+
+    # 1. Core suite without pre-existing /run/udev/data in rootfs (fake-root & no-fake-root & --ro-root)
+    rm -rf "$ROOT/run/udev"
+    run_vtty_mode "fake-root"
+    run_vtty_mode "no-fake-root" --no-fake-root
+    run_vtty_mode "ro-root" --no-fake-root --ro-root -w /tmp
+
+    # 2. Core suite WITH pre-existing /run/udev/data in rootfs (verifies dir_cache/fast_prepare_leaf_op bypass)
+    mkdir -p "$ROOT/run/udev/data"
+    run_vtty_mode "existing-udev-dir"
+    rm -rf "$ROOT/run/udev"
+
+    # 3. Host TCGETS2 SELinux EACCES denial must NOT downgrade virtual TTY TCSETS2 BOTHER 921600
+    rm -rf "$VTTY_DIR"
+    mkdir -p "$VTTY_DIR"
+    "$BUILD_DIR/t_vtty_srv" --mock-server "$VTTY_DIR" &
+    VTTY_SRV_PID=$!
+    for _ in $(seq 1 100); do
+        [ -f "$VTTY_DIR/ready" ] && break
+        sleep 0.01
+    done
+    [ -f "$VTTY_DIR/ready" ] || { echo "FAIL: vtty mock server not ready (tcgets2-denied)" >&2; exit 1; }
+    assert_eq "VTTY_TCGETS2_DENIED_OK" \
+        "$("$BUILD_DIR/wrap_android_eacces" --deny-tcgets2 "$JANUX_BIN" -b "$VTTY_DIR:/run/oronix/vtty" "$ROOT" /bin/t_vtty --tcgets2-denied)" \
+        "vtty TCSETS2 BOTHER preserved when host TCGETS2 returns EACCES"
+
+    # 4. Combined vtty + vinput BPF coexistence (both enabled simultaneously, FIONREAD & DMA_HEAP still 0-trap)
+    if [ "${JANUX_ENABLE_VINPUT:-1}" != "0" ] && LC_ALL=C grep -aq 'oxvd:' "$JANUX_BIN"; then
+        rm -rf "$VINPUT_DIR"
+        mkdir -p "$VINPUT_DIR/dev"
+        touch "$VINPUT_DIR/ctl"
+        assert_eq "VTTY_ALL_OK" \
+            "$("$JANUX_BIN" -b "$VINPUT_DIR/dev:/dev/input" -b "$VTTY_DIR:/run/oronix/vtty" "$ROOT" /bin/t_vtty --with-vinput)" \
+            "vtty + vinput combined BPF coexistence"
+    fi
+
+    # 4b. Combined vtty + vusb /sys/dev/char coexistence (166:0 -> vtty, 189:1 -> vusb, 1:3 -> host)
+    if [ "${JANUX_ENABLE_VUSB:-1}" != "0" ] && LC_ALL=C grep -aq '/dev/bus/usb' "$JANUX_BIN"; then
+        rm -rf "$VUSB_DIR"
+        mkdir -p "$VUSB_DIR/dev" "$VUSB_DIR/sys-dev-char"
+        ln -s "../../bus/usb/devices/1-2" "$VUSB_DIR/sys-dev-char/189:1"
+        assert_eq "VTTY_ALL_OK" \
+            "$("$JANUX_BIN" -b "$VUSB_DIR/dev:/dev/bus/usb" -b "$VUSB_DIR/sys-dev-char:/sys/dev/char" -b "$VTTY_DIR:/run/oronix/vtty" "$ROOT" /bin/t_vtty --with-vusb)" \
+            "vtty + vusb /sys/dev/char coexistence"
+    fi
+
+    # 5. Real bwrap dynamic-mount compatibility (when bwrap is present on host)
+    local bwrap_host
+    bwrap_host="$(find_host_bwrap)"
+    if [ -n "$bwrap_host" ]; then
+        local bwrap_binds=()
+        local bwrap_seen=""
+        local raw x d
+        for raw in $(ldd "$bwrap_host" 2>/dev/null | grep -o '/nix/store/[^ )]*' | sort -u) "$bwrap_host"; do
+            for x in "$raw" "$(readlink -f "$raw")"; do
+                case "$x" in
+                    /nix/store/*)
+                        d="$(echo "$x" | sed 's|^\(/nix/store/[^/]*\).*|\1|')"
+                        case " $bwrap_seen " in
+                            *" $d "*) ;;
+                            *)
+                                bwrap_seen="$bwrap_seen $d"
+                                mkdir -p "$ROOT$d"
+                                bwrap_binds+=(-b "$d:$d")
+                                ;;
+                        esac
+                        ;;
+                esac
+            done
+        done
+        local bwrap_guest="$bwrap_host"
+        if [ "${bwrap_host#/nix/store/}" = "$bwrap_host" ]; then
+            cp -L "$bwrap_host" "$ROOT/usr/bin/bwrap"
+            bwrap_guest="/usr/bin/bwrap"
+            for raw in $(ldd "$bwrap_host" 2>/dev/null | awk '/=> \// {print $3}'); do
+                [ -r "$raw" ] && cp -Ln "$raw" "$ROOT/usr/lib/" 2>/dev/null || true
+            done
+        fi
+        assert_eq "VTTY_BWRAP_OK" \
+            "$("$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" \
+                -b "$VTTY_DIR:/run/oronix/vtty" \
+                "$ROOT" "$bwrap_guest" \
+                --dev-bind /dev /dev --ro-bind /sys /sys --proc /proc --tmpfs /tmp \
+                --ro-bind /usr /usr --ro-bind /etc /etc \
+                --symlink /usr/bin /bin --symlink /usr/lib /lib --symlink /usr/lib /lib64 \
+                --bind /nix /nix -- /bin/t_vtty --bwrap-check)" \
+            "vtty preserved inside real bwrap --dev-bind /dev /dev --ro-bind /sys /sys"
+    fi
+
+    kill "$VTTY_SRV_PID" 2>/dev/null || true
+    wait "$VTTY_SRV_PID" 2>/dev/null || true
+    VTTY_SRV_PID=""
+
+    # 6. Long (>108 byte) host socket directory path exercises O_PATH + /proc/self/fd/<dfd>/{data,ctl}
+    VTTY_LONG_DIR="$(mktemp -d /tmp/janux-vtty-long.XXXXXX)"
+    local deep_dir="$VTTY_LONG_DIR/aaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbb/cccccccccccccccccccccccccccc/dddddddddddddddddddd"
+    mkdir -p "$deep_dir"
+    [ "${#deep_dir}" -gt 110 ] || { echo "FAIL: deep_dir too short (${#deep_dir})" >&2; exit 1; }
+    "$BUILD_DIR/t_vtty_srv" --mock-server "$deep_dir" &
+    VTTY_SRV_PID=$!
+    for _ in $(seq 1 100); do
+        [ -f "$deep_dir/ready" ] && break
+        sleep 0.01
+    done
+    [ -f "$deep_dir/ready" ] || { echo "FAIL: vtty long-path mock server not ready" >&2; exit 1; }
+    local lout
+    lout="$("$JANUX_BIN" -b "$deep_dir:/run/oronix/vtty" "$ROOT" /bin/t_vtty --long-path)"
+    kill "$VTTY_SRV_PID" 2>/dev/null || true
+    wait "$VTTY_SRV_PID" 2>/dev/null || true
+    VTTY_SRV_PID=""
+    assert_eq "VTTY_LONG_OK" "$lout" "vtty >=108B host data/ctl path fallback"
+
+    # 7. Inertness when /run/oronix/vtty is NOT bound (0 BPF delta, 0 overhead)
+    assert_eq "VTTY_INERT_OK" \
+        "$("$JANUX_BIN" --no-fake-root "$ROOT" /bin/t_vtty --inert)" \
+        "vtty inert without /run/oronix/vtty bind"
+    assert_eq "VTTY_INERT_OK" \
+        "$("$JANUX_BIN" --no-fake-root -b "$BIND_HOST:/run/oronix/vtty-other" "$ROOT" /bin/t_vtty --inert)" \
+        "vtty inert with non-exact /run/oronix/vtty-other bind"
+
+    # 8. Compile-time JANUX_ENABLE_VTTY=0 gate produces 0 relocs, 0 PT_INTERP, and stays inert
+    local novtty_bin="$BUILD_DIR/janux_novtty"
+    local src_dir; src_dir="$(dirname "$JANUX_SRC")"
+    local arch_flags=()
+    if [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then
+        arch_flags=(-mno-outline-atomics -mbranch-protection=none)
+    fi
+    if needs_build "$novtty_bin" "$JANUX_SRC" "$src_dir"/include/*.h "$src_dir"/src/*.c; then
+        "$CC" "${CFLAGS_COMMON[@]}" -DJANUX_ENABLE_VTTY=0 -fvisibility=hidden -ffreestanding -nostdlib \
+            -fno-stack-protector -fno-asynchronous-unwind-tables -fPIE \
+            -I"$src_dir/include" "${arch_flags[@]}" \
+            -static-pie -Wl,--no-dynamic-linker -o "$novtty_bin" "$JANUX_SRC"
+    fi
+    if readelf -r "$novtty_bin" | grep -qE 'R_(X86_64|AARCH64)_'; then
+        echo "FAIL: relocations in JANUX_ENABLE_VTTY=0 build" >&2; exit 1
+    fi
+    if readelf -l "$novtty_bin" | grep -q 'INTERP'; then
+        echo "FAIL: PT_INTERP in JANUX_ENABLE_VTTY=0 build" >&2; exit 1
+    fi
+    assert_eq "VTTY_INERT_OK" \
+        "$("$novtty_bin" --no-fake-root -b "$VTTY_DIR:/run/oronix/vtty" "$ROOT" /bin/t_vtty --inert)" \
+        "JANUX_ENABLE_VTTY=0 build inert"
+}
+
 find_host_bwrap() {
     if [ -n "${BWRAP_BIN:-}" ] && [ -x "$BWRAP_BIN" ]; then
         echo "$BWRAP_BIN"; return 0
@@ -1292,6 +1466,11 @@ run_suite() {
         SKIPPED+=("$name")
         return 0
     fi
+    if [ "$name" = "vtty" ] && { [ "${JANUX_ENABLE_VTTY:-1}" = "0" ] || ! LC_ALL=C grep -aq 'oxtt:' "$JANUX_BIN"; }; then
+        printf '[SKIP] %-8s (JANUX_ENABLE_VTTY=0)\n' "$name"
+        SKIPPED+=("$name")
+        return 0
+    fi
     if [ "$name" = "mount" ] && { [ "${JANUX_ENABLE_DYN_MOUNT:-1}" = "0" ] || ! LC_ALL=C grep -aq 'jx-idmap' "$JANUX_BIN"; }; then
         printf '[SKIP] %-8s (JANUX_ENABLE_DYN_MOUNT=0)\n' "$name"
         SKIPPED+=("$name")
@@ -1305,7 +1484,7 @@ run_suite() {
     PASSED+=("$name")
 }
 
-ALL_SUITES=(fs proc sig sysv execmod android vinput vusb mount robind)
+ALL_SUITES=(fs proc sig sysv execmod android vinput vusb vtty mount robind)
 PASSED=()
 SKIPPED=()
 
@@ -1316,7 +1495,7 @@ if [ "$SUITE" = "all" ]; then
     done
 else
     case "$SUITE" in
-        fs|proc|sig|sysv|execmod|android|vinput|vusb|mount|robind) run_suite "$SUITE" ;;
+        fs|proc|sig|sysv|execmod|android|vinput|vusb|vtty|mount|robind) run_suite "$SUITE" ;;
         *) echo "ERROR: unknown SUITE='$SUITE' (valid: all, ${ALL_SUITES[*]})" >&2; exit 2 ;;
     esac
 fi

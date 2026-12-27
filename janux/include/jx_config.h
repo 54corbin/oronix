@@ -19,6 +19,10 @@
 #define JANUX_ENABLE_VUSB 1
 #endif
 
+#ifndef JANUX_ENABLE_VTTY
+#define JANUX_ENABLE_VTTY 1
+#endif
+
 #ifndef JANUX_ENABLE_DIR_CACHE
 #define JANUX_ENABLE_DIR_CACHE 1
 #endif

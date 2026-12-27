@@ -209,6 +209,7 @@ static int synth_proc_kind(const char *hpath) {
     if (c_strcmp(p, "sys/kernel/overflowgid") == 0) return 10;
     if (c_strcmp(p, "net/tcp") == 0) return 11;
     if (c_strcmp(p, "net/tcp6") == 0) return 12;
+    if (vtty_is_enabled() && c_strcmp(p, "tty/drivers") == 0) return 13;
     const char *q = p;
     if (c_strncmp(q, "self/", 5) == 0) {
         q += 5;
@@ -333,6 +334,31 @@ static int synth_pci_dir_kind(const char *hpath) {
     return 0;
 }
 
+static long __attribute__((noinline)) vtty_synth_proc_tty_drivers(long flags) {
+    static const char content[] =
+        "/dev/tty             /dev/tty        5       0 system:/dev/tty\n"
+        "pty_slave            /dev/pts      136 0-1048575 pty:slave\n"
+        "acm                  /dev/ttyACM   166 0-255 serial\n"
+        "usbserial            /dev/ttyUSB   188 0-255 serial\n";
+    int fd = (int)sc2(__NR_memfd_create, (long)"oronix-proc",
+                      (flags & O_CLOEXEC) ? K_MFD_CLOEXEC : 0);
+    if (fd < 0) return fd;
+    const char *p = content;
+    size_t rem = sizeof(content) - 1;
+    while (rem > 0) {
+        long w = sc3(__NR_write, fd, (long)p, (long)rem);
+        if (w == -EINTR) continue;
+        if (w <= 0) {
+            (void)sc1(__NR_close, fd);
+            return w < 0 ? w : -EIO;
+        }
+        p += (size_t)w;
+        rem -= (size_t)w;
+    }
+    (void)sc3(__NR_lseek, fd, 0, SEEK_SET);
+    return fd;
+}
+
 static long __attribute__((noinline)) host_stat_fallback(const char *hpath, long ret, void *buf) {
     int pdir = synth_pci_dir_kind(hpath);
     if (pdir > 0 && (ret == -EACCES || (pdir == 3 && ret == -ENOENT))) {
@@ -361,7 +387,7 @@ static long __attribute__((noinline)) host_stat_fallback(const char *hpath, long
     if (ret == -EACCES && c_strncmp(hpath, "/sys/", 5) == 0) return -ENOENT;
     int kind = synth_proc_kind(hpath);
     if (kind == 0) return ret;
-    if (ret != -EACCES && !(kind == 7 && ret == -ENOENT)) return ret;
+    if (ret != -EACCES && !((kind == 7 || kind == 13) && ret == -ENOENT)) return ret;
     if (!buf) return -EFAULT;
     struct stat *st = (struct stat *)buf;
     memset(st, 0, sizeof(*st));
@@ -404,7 +430,7 @@ static long __attribute__((noinline)) host_statx_fallback(const char *hpath, lon
     if (ret == -EACCES && c_strncmp(hpath, "/sys/", 5) == 0) return -ENOENT;
     int kind = synth_proc_kind(hpath);
     if (kind == 0) return ret;
-    if (ret != -EACCES && !(kind == 7 && ret == -ENOENT)) return ret;
+    if (ret != -EACCES && !((kind == 7 || kind == 13) && ret == -ENOENT)) return ret;
     if (!buf) return -EFAULT;
     struct statx *stx = (struct statx *)buf;
     memset(stx, 0, sizeof(*stx));
@@ -424,7 +450,7 @@ static inline long host_access_fallback(const char *hpath, long mode, long ret) 
         return 0;
     }
     int kind = synth_proc_kind(hpath);
-    if (kind > 0 && (ret == -EACCES || (kind == 7 && ret == -ENOENT)) &&
+    if (kind > 0 && (ret == -EACCES || ((kind == 7 || kind == 13) && ret == -ENOENT)) &&
         (mode & ~((long)R_OK)) == 0) {
         return 0;
     }
@@ -513,6 +539,11 @@ static long __attribute__((noinline)) memfd_dup_readonly_fallback(const char *hp
 }
 
 static long __attribute__((noinline)) host_open_with_proc_fallback(const char *hpath, long flags, long mode) {
+    if (vtty_is_enabled() && (flags & O_ACCMODE) == O_RDONLY && !(flags & O_DIRECTORY) &&
+        c_strcmp(hpath, "/proc/tty/drivers") == 0) {
+        long mfd = vtty_synth_proc_tty_drivers(flags);
+        if (mfd >= 0) return mfd;
+    }
     long r = sc4(__NR_openat, AT_FDCWD, (long)hpath, flags, mode);
     if ((flags & O_ACCMODE) != O_RDONLY) return r;
     int pdir = synth_pci_dir_kind(hpath);

@@ -163,6 +163,9 @@ static int g_vinput_enabled;
 #if JANUX_ENABLE_VUSB
 static int g_vusb_enabled;
 #endif
+#if JANUX_ENABLE_VTTY
+static int g_vtty_enabled;
+#endif
 #if JANUX_ENABLE_DYN_MOUNT
 static int g_dyn_mnt_active;
 static int g_dyn_mnt_topo_dirty;

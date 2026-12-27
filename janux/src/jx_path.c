@@ -58,6 +58,7 @@ static int tail_child_depth(const char *s) {
 }
 
 static int has_child_bind(const char *vpath, size_t vlen) {
+    if (vtty_is_enabled() && vtty_has_child_route(vpath, vlen)) return 1;
     if (__builtin_expect(dyn_mnt_active(), 0)) return dmnt_has_child(vpath, vlen, 0);
     if (g_nbinds == 0 || vlen >= g_max_bind_guest_len) return 0;
     for (int i = 0; i < g_nbinds; i++) {
@@ -175,6 +176,10 @@ static int map_vpath_to_host(const char *vpath, size_t vlen, char *out, size_t o
     if (__builtin_expect(dyn_mnt_active(), 0)) {
         return dmnt_map_vpath(vpath, vlen, out, out_sz, is_pass_out, NULL);
     }
+    if (vtty_is_enabled()) {
+        int vrc = vtty_try_map_vpath(vpath, vlen, out, out_sz, is_pass_out);
+        if (vrc != 0) return vrc < 0 ? vrc : 0;
+    }
     int bi = find_bind_by_guest(vpath);
     if (vdev_has_sys_dev_char_filter() && bi >= 0 && g_binds[bi].guest_len == 13 &&
         c_strcmp(g_binds[bi].guest, "/sys/dev/char") == 0 &&
@@ -223,6 +228,10 @@ static int map_vpath_to_host(const char *vpath, size_t vlen, char *out, size_t o
 
 static int strip_rootfs_prefix(const char *host, char *out, size_t out_sz) {
     if (__builtin_expect(dyn_mnt_active(), 0)) return dmnt_strip_prefix(host, out, out_sz);
+    if (vtty_is_enabled()) {
+        int vrc = vtty_strip_prefix(host, out, out_sz);
+        if (vrc != 0) return vrc;
+    }
     /* Pick the longest matching host prefix among bind mounts and rootfs */
     int best_bind = -1;
     size_t best_len = 0;
@@ -763,7 +772,8 @@ static int __attribute__((noinline)) resolve_guest_path_bufs(
         }
 #if JANUX_ENABLE_DIR_CACHE
         /* Fast skip verified rootfs non-symlink parent directory (0 syscalls) */
-        if (vlen == 1 && off == 0 && dc_clean && !is_virtual_fs_path(rem) && !is_nix_store_path(rem)) {
+        if (vlen == 1 && off == 0 && dc_clean && !is_virtual_fs_path(rem) && !is_nix_store_path(rem) &&
+            !vtty_is_udev_route_prefix(rem)) {
             size_t dpend = dir_cache_scan_parent(rem);
             if (dpend >= 2 && dpend <= DIR_CACHE_KEY_MAX &&
                 dir_cache_get(dc_sgen, dc_lgen, rem, dpend)) {
@@ -863,7 +873,7 @@ static int __attribute__((noinline)) resolve_guest_path_bufs(
 #if JANUX_ENABLE_DIR_CACHE
             if (sc && dc_clean && dc_pending_len > 0 && !is_pass &&
                 find_bind_by_guest(vpath) < 0 && !is_virtual_fs_path(vpath) &&
-                !is_nix_store_path(vpath)) {
+                !is_nix_store_path(vpath) && !vtty_is_udev_route_prefix(vpath)) {
                 sc->dc_sgen = dc_sgen;
                 sc->dc_lgen = dc_lgen;
                 sc->dc_pending_len = (uint32_t)dc_pending_len;
@@ -874,7 +884,8 @@ static int __attribute__((noinline)) resolve_guest_path_bufs(
 
 #if JANUX_ENABLE_DIR_CACHE
         if (!self_exe && !is_last && dc_clean) {
-            if (is_virtual_fs_path(vpath) || is_nix_store_path(vpath) || find_bind_by_guest(vpath) >= 0) {
+            if (is_virtual_fs_path(vpath) || is_nix_store_path(vpath) ||
+                vtty_is_udev_route_prefix(vpath) || find_bind_by_guest(vpath) >= 0) {
                 dc_clean = 0;
                 dc_pending_len = 0;
             } else if (vlen <= DIR_CACHE_KEY_MAX && dir_cache_get(dc_sgen, dc_lgen, vpath, vlen)) {
@@ -1131,7 +1142,8 @@ static int __attribute__((noinline)) fast_prepare_leaf_op(
 #else
     if (depth < 4 || last_slash == 0 || last_slash >= PATH_MAX_LEN) return FAST_NONE;
 #endif
-    if (is_virtual_fs_path(sc->vpath) || is_nix_store_path(sc->vpath)) return FAST_NONE;
+    if (is_virtual_fs_path(sc->vpath) || is_nix_store_path(sc->vpath) ||
+        vtty_is_udev_route_prefix(sc->vpath)) return FAST_NONE;
 
     int bi = find_bind_by_guest(sc->vpath);
 
@@ -1209,7 +1221,8 @@ static inline int try_fast_prepare_leaf_op(const char *guest_path, char *p1, str
                                            int *op_dirfd_out, const char **op_path_out) {
     if (__builtin_expect(dyn_mnt_topo_dirty(), 0)) return FAST_NONE;
     if (!sc || !guest_path || guest_path[0] != '/' ||
-        is_virtual_fs_path(guest_path) || is_nix_store_path(guest_path)) {
+        is_virtual_fs_path(guest_path) || is_nix_store_path(guest_path) ||
+        vtty_is_udev_route_prefix(guest_path)) {
         return FAST_NONE;
     }
     return fast_prepare_leaf_op(guest_path, p1, sc, op_dirfd_out, op_path_out);
