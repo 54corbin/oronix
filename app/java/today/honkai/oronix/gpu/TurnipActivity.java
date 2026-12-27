@@ -462,9 +462,7 @@ public final class TurnipActivity extends OronixActivity {
         }
 
         page.setTitle(I18n.t(S.turnip_title_unified));
-        page.setSubtitle(inst != null
-            ? I18n.t(S.turnip_sub_unified_v2_inst, inst.name)
-            : I18n.t(S.turnip_sub_unified_v2_global));
+        page.setSubtitle(inst != null ? inst.name : null);
 
         if (!isArm64) {
             form.addCard(4).info(I18n.t(S.turnip_unsupported_arch),
@@ -501,7 +499,7 @@ public final class TurnipActivity extends OronixActivity {
         renderHostSection(form, ls, hostMode);
         renderGuestSection(form, inst, ls);
 
-        form.footer(I18n.t(S.turnip_catalog_v2_footer) + "\n" + I18n.t(S.turnip_footer_host));
+        form.footer(I18n.t(S.turnip_footer_host));
     }
 
     /* ======================== SECTION 1: DEVICE & CATALOG V2 HEADER ======================== */
@@ -1080,19 +1078,19 @@ public final class TurnipActivity extends OronixActivity {
             addChannelUpdateRowIfAvailable(card, true, hi.channel, hi.version, hi.assetSha256, ls.hostVersionCode);
         }
 
-        card.nav(I18n.t(S.turnip_import_custom), I18n.t(S.turnip_import_custom_sub),
+        card.nav(I18n.t(S.turnip_import_custom), null,
             () -> openDriverFilePicker(true, null));
 
         if (ls.hasHostFile && !ls.hostBlockedErr.isEmpty()) {
-            card.nav(I18n.t(S.turnip_reset_breaker), I18n.t(S.turnip_reset_breaker_sub),
+            card.nav(I18n.t(S.turnip_reset_breaker), null,
                 () -> resetHostBreakerAsync(false));
         }
         if (!ls.sysBlockedErr.isEmpty()) {
-            card.nav(I18n.t(S.turnip_reset_sysvk_breaker), I18n.t(S.turnip_reset_sysvk_breaker_sub),
+            card.nav(I18n.t(S.turnip_reset_sysvk_breaker), null,
                 () -> resetHostBreakerAsync(true));
         }
         if (ls.hasHostFile) {
-            card.action(I18n.t(S.turnip_rm_host), I18n.t(S.turnip_rm_host_sub), true,
+            card.action(I18n.t(S.turnip_rm_host), null, true,
                 () -> confirmRemoveDriver(true));
         }
         addCatalogToggleRow(card, true);
@@ -1147,7 +1145,7 @@ public final class TurnipActivity extends OronixActivity {
         String toggleLabel = (expanded ? "\u25be " : "\u25b8 ")
             + I18n.t(expanded ? S.turnip_browse_host_versions_hide : S.turnip_browse_host_versions_expand);
         card.row(I18n.t(forHost ? S.turnip_browse_host_versions : S.turnip_browse_guest_versions),
-            I18n.t(forHost ? S.turnip_browse_host_versions_sub : S.turnip_browse_guest_versions_sub),
+            null,
             UiKit.pill(this, toggleLabel,
                 expanded ? p.accentSoft : p.surfaceMuted,
                 expanded ? p.accentText : p.textSecondary, 0, 26, 11.5f, 999f),
@@ -1459,11 +1457,11 @@ public final class TurnipActivity extends OronixActivity {
         String impTitle = focusedInst != null
             ? I18n.t(S.turnip_import_guest_inst, focusedInst.name)
             : I18n.t(S.turnip_import_guest_global);
-        card.nav(impTitle, I18n.t(S.turnip_import_guest_v2_sub),
+        card.nav(impTitle, null,
             () -> openDriverFilePicker(false, focusedInst != null ? focusedInst.id : null));
 
         if (curPack != null) {
-            card.action(I18n.t(S.turnip_clear_global_default), I18n.t(S.turnip_clear_global_default_sub),
+            card.action(I18n.t(S.turnip_clear_global_default), null,
                 true, () -> confirmRemoveDriver(false));
         }
         addCatalogToggleRow(card, false);
@@ -1579,8 +1577,7 @@ public final class TurnipActivity extends OronixActivity {
                                                 boolean isCurrent, boolean isPinned, Instance focusedInst) {
         SelectionDialog.Builder sb = SelectionDialog.builder(this, p, pack.displayName(catalog));
         if (!isCurrent) {
-            sb.addOption("default", I18n.t(S.turnip_guest_pack_switch_default),
-                I18n.t(S.turnip_guest_pack_switch_default_sub));
+            sb.addOption("default", I18n.t(S.turnip_guest_pack_switch_default), null);
         }
         if (focusedInst != null) {
             sb.addOption("pin_focused", I18n.t(S.turnip_guest_pack_pin_inst, focusedInst.name), pack.packId);
