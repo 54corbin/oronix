@@ -58,7 +58,7 @@ final class SettingsAppSection implements SettingsSectionActivity.SectionControl
     }
 
     private void onHubUpdated() {
-        if (host.isAlive()) host.render();
+        if (host.isAlive()) host.scheduleRender();
     }
 
     @Override
@@ -323,14 +323,18 @@ final class SettingsAppSection implements SettingsSectionActivity.SectionControl
         int updCnt = snap != null ? snap.summary.actionableUpdateCount : 0;
 
         form.section(I18n.t(S.setsec_upd_sec_auto), 6, card -> {
+            final UiKit.SettingsRowViews[] wifiRowRef = new UiKit.SettingsRowViews[1];
             card.toggle(I18n.t(S.setsec_upd_auto_title), I18n.t(S.setsec_upd_auto_sub), autoEnabled, on -> {
+                host.deferBackgroundRendersForSwitch();
                 PrefsStore.setAutoCheckUpdatesEnabled(act, on);
-                host.render();
+                if (wifiRowRef[0] != null) {
+                    UiKit.beginSmoothTransition(host.page().col);
+                    wifiRowRef[0].setVisible(on);
+                }
             });
-            if (autoEnabled) {
-                card.toggle(I18n.t(S.setsec_upd_wifi_title), null, wifiOnly,
-                    on -> PrefsStore.setUpdatesWifiOnly(act, on));
-            }
+            card.toggle(I18n.t(S.setsec_upd_wifi_title), null, wifiOnly,
+                on -> PrefsStore.setUpdatesWifiOnly(act, on));
+            wifiRowRef[0] = card.lastRow().setVisible(autoEnabled);
         });
 
         String lastSub = lastCheckMs > 0L

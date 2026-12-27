@@ -103,7 +103,7 @@ public final class SourcesActivity extends OronixActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        initSubPage(I18n.t(S.source_title), null, false);
+        initSubPage(I18n.t(S.source_title), null, true);
 
         ImageView refreshAll = UiKit.iconButton(this, p, R.drawable.ic_refresh, p.textPrimary, I18n.t(S.source_refresh_all_cd));
         refreshAll.setOnClickListener(v -> refreshBatchSources(true, true));

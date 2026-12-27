@@ -93,7 +93,7 @@ public final class TemplatesActivity extends OronixActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        initSubPage(I18n.t(S.tpl_title), catalogSubtitle(), false);
+        initSubPage(I18n.t(S.tpl_title), catalogSubtitle(), true);
 
         ImageView sourcesBtn = UiKit.iconButton(this, p, R.drawable.ic_tune, p.textPrimary, I18n.t(S.tpl_src_manage_cd));
         sourcesBtn.setOnClickListener(v -> startActivity(new Intent(this, SourcesActivity.class)));

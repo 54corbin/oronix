@@ -1,11 +1,15 @@
 package today.honkai.oronix.ui;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.widget.ScrollView;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.WaylandServer;
@@ -30,6 +34,11 @@ public abstract class OronixActivity extends Activity {
     private boolean oronixResumed;
     private boolean recreating;
     private int pendingScrollY = -1;
+    private final Handler pageHandler = new Handler(Looper.getMainLooper());
+    private boolean scheduledRenderPending;
+    private long scheduledRenderTargetMs;
+    private long deferRenderUntilMs;
+    private final Runnable scheduledRenderTask = this::runScheduledRender;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -73,6 +82,7 @@ public abstract class OronixActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        cancelScheduledPageRender();
         dismissTrackedProgress();
         if (activeCancel != null) {
             activeCancel.cancel();
@@ -124,6 +134,7 @@ public abstract class OronixActivity extends Activity {
 
     /** Clears {@code page.col}, invokes {@link #onRenderPage(FormBuilder)}, and restores scroll position. */
     protected final void renderPage() {
+        cancelScheduledPageRender();
         int saved = beginScrollPreservingRender();
         if (saved == Integer.MIN_VALUE) return;
         try {
@@ -133,11 +144,59 @@ public abstract class OronixActivity extends Activity {
         }
     }
 
+    /**
+     * Protects an in-flight native {@code Switch} thumb animation by deferring any coalesced
+     * {@link #scheduleRenderPage()} calls for {@link UiKit#SWITCH_ANIM_MS}.
+     */
+    protected final void deferBackgroundRendersForSwitch() {
+        if (!ValueAnimator.areAnimatorsEnabled()) return;
+        long until = SystemClock.uptimeMillis() + UiKit.SWITCH_ANIM_MS;
+        if (until > deferRenderUntilMs) deferRenderUntilMs = until;
+    }
+
+    /** Coalesces background-triggered page rebuilds per frame, respecting active switch animation windows. */
+    protected final void scheduleRenderPage() {
+        if (!isAlive() || page == null) return;
+        long now = SystemClock.uptimeMillis();
+        long targetMs = Math.max(now, deferRenderUntilMs);
+        if (scheduledRenderPending && scheduledRenderTargetMs >= targetMs) return;
+        pageHandler.removeCallbacks(scheduledRenderTask);
+        scheduledRenderPending = true;
+        scheduledRenderTargetMs = targetMs;
+        long delay = targetMs - now;
+        if (delay > 0L) {
+            pageHandler.postDelayed(scheduledRenderTask, delay);
+        } else {
+            pageHandler.post(scheduledRenderTask);
+        }
+    }
+
+    /** Schedules a full {@link #renderPage()} after the active {@code Switch} slide animation settles. */
+    protected final void renderPageAfterSwitch() {
+        deferBackgroundRendersForSwitch();
+        scheduleRenderPage();
+    }
+
+    private void runScheduledRender() {
+        scheduledRenderPending = false;
+        scheduledRenderTargetMs = 0L;
+        deferRenderUntilMs = 0L;
+        if (isAlive() && page != null) renderPage();
+    }
+
+    private void cancelScheduledPageRender() {
+        pageHandler.removeCallbacks(scheduledRenderTask);
+        scheduledRenderPending = false;
+        scheduledRenderTargetMs = 0L;
+        deferRenderUntilMs = 0L;
+    }
+
     /** Override alongside {@link #renderPage()} to render a scroll-preserving {@link FormBuilder} SubPage. */
     protected void onRenderPage(FormBuilder form) {}
 
     /** Clears {@code page.col}, executes {@code body}, and restores the SubPage scroll offset. */
     protected final void renderPreservingScroll(Runnable body) {
+        cancelScheduledPageRender();
         int saved = beginScrollPreservingRender();
         if (saved == Integer.MIN_VALUE) return;
         try {

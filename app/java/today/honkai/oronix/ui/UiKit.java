@@ -39,6 +39,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -210,6 +211,9 @@ public final class UiKit {
         return sb.toString();
     }
 
+    public static final int WIDE_SCREEN_MIN_DP = 840;
+    public static final long SWITCH_ANIM_MS = 180L;
+
     public static int dp(Context ctx, float v) {
         return Math.round(v * ctx.getResources().getDisplayMetrics().density);
     }
@@ -218,14 +222,30 @@ public final class UiKit {
         return ctx.getResources().getConfiguration().screenWidthDp;
     }
 
+    public static boolean isWideScreen(Context ctx) {
+        return screenWidthDp(ctx) >= WIDE_SCREEN_MIN_DP;
+    }
+
     public static int gridColumns(Context ctx) {
-        return screenWidthDp(ctx) >= 840 ? 2 : 1;
+        return isWideScreen(ctx) ? 2 : 1;
+    }
+
+    public static int gridColumns(Context ctx, Configuration cfg) {
+        int sw = (cfg != null && cfg.screenWidthDp > 0) ? cfg.screenWidthDp : screenWidthDp(ctx);
+        return sw >= WIDE_SCREEN_MIN_DP ? 2 : 1;
     }
 
     public static int maxContentWidthPx(Context ctx, boolean allowWide) {
         int sw = screenWidthDp(ctx);
-        int cap = (allowWide && sw >= 840) ? 980 : 660;
+        int cap = (allowWide && sw >= WIDE_SCREEN_MIN_DP) ? 980 : 660;
         return dp(ctx, Math.min(sw, cap));
+    }
+
+    public static void applyCenteredPadding(Context ctx, View col, int availWidthPx, boolean allowWide) {
+        if (col == null) return;
+        int maxPx = maxContentWidthPx(ctx, allowWide);
+        int side = dp(ctx, 16) + Math.max(0, (availWidthPx - maxPx) / 2);
+        col.setPadding(side, col.getPaddingTop(), side, col.getPaddingBottom());
     }
 
     public static LinearLayout centeredColumn(Context ctx, boolean allowWide) {
@@ -233,10 +253,8 @@ public final class UiKit {
         col.setOrientation(LinearLayout.VERTICAL);
         col.setLayoutParams(new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
-        int swPx = ctx.getResources().getDisplayMetrics().widthPixels;
-        int maxPx = maxContentWidthPx(ctx, allowWide);
-        int side = dp(ctx, 16) + Math.max(0, (swPx - maxPx) / 2);
-        col.setPadding(side, 0, side, dp(ctx, 24));
+        col.setPadding(0, 0, 0, dp(ctx, 24));
+        applyCenteredPadding(ctx, col, ctx.getResources().getDisplayMetrics().widthPixels, allowWide);
         return col;
     }
 
@@ -546,6 +564,8 @@ public final class UiKit {
         final TextView titleView;
         TextView subtitleView;
         final View trailingView;
+        View dividerView;
+        private boolean suppressToggleCallback;
         private final Context ctx;
         private final Palette p;
 
@@ -570,7 +590,7 @@ public final class UiKit {
             return this;
         }
 
-        SettingsRowViews setSubtitle(String subtitle) {
+        public SettingsRowViews setSubtitle(String subtitle) {
             boolean has = subtitle != null && !subtitle.isEmpty();
             if (subtitleView == null) {
                 if (!has) return this;
@@ -582,6 +602,34 @@ public final class UiKit {
                 subtitleView.setVisibility(has ? View.VISIBLE : View.GONE);
             }
             return this;
+        }
+
+        public SettingsRowViews setVisible(boolean visible) {
+            int vis = visible ? View.VISIBLE : View.GONE;
+            row.setVisibility(vis);
+            if (dividerView != null) dividerView.setVisibility(vis);
+            return this;
+        }
+
+        public SettingsRowViews setSwitchCheckedSilent(boolean checked) {
+            if (!(trailingView instanceof Switch)) return this;
+            Switch sw = (Switch) trailingView;
+            if (sw.isChecked() == checked) return this;
+            suppressToggleCallback = true;
+            try {
+                sw.setChecked(checked);
+            } finally {
+                suppressToggleCallback = false;
+            }
+            return this;
+        }
+
+        public boolean isAttached() {
+            return row.isAttachedToWindow();
+        }
+
+        boolean isToggleCallbackSuppressed() {
+            return suppressToggleCallback;
         }
 
         SettingsRowViews setOnLongClick(Runnable onLongClick) {

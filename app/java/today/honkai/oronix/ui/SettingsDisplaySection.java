@@ -36,7 +36,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
     }
 
     private void onExternalDisplayChanged() {
-        if (host.isAlive()) host.render();
+        if (host.isAlive()) host.scheduleRender();
     }
 
     @Override
@@ -309,6 +309,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
                 })
             .toggle(I18n.t(S.setsec_ext_tablet_prop_title), I18n.t(S.setsec_ext_tablet_prop_sub),
                 PrefsStore.isExtTabletForceProportions(act), on -> {
+                    host.deferBackgroundRendersForSwitch();
                     PrefsStore.setExtTabletForceProportions(act, on);
                     ExternalDisplayController.getInstance().notifySettingsChanged();
                 })
@@ -330,11 +331,13 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
             })
             .toggle(I18n.t(S.setsec_ext_tablet_hide_dock_title), null,
                 PrefsStore.isExtTabletHideDockInPenOnly(act), on -> {
+                    host.deferBackgroundRendersForSwitch();
                     PrefsStore.setExtTabletHideDockInPenOnly(act, on);
                     ExternalDisplayController.getInstance().notifySettingsChanged();
                 })
             .toggle(I18n.t(S.setsec_ext_tablet_left_handed_title), null,
                 PrefsStore.isExtTabletLeftHanded(act), on -> {
+                    host.deferBackgroundRendersForSwitch();
                     PrefsStore.setExtTabletLeftHanded(act, on);
                     ExternalDisplayController.getInstance().notifySettingsChanged();
                 }));
@@ -391,7 +394,6 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
             PrefsStore.isHudEnabled(act), on -> {
                 PrefsStore.setHudEnabled(act, on);
                 WaylandServer.refreshDisplaySettings();
-                host.render();
             }));
 
         List<FormBuilder.RadioOption> opts = Arrays.asList(

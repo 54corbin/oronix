@@ -199,7 +199,7 @@ public final class TurnipActivity extends OronixActivity {
         }
         lastNetSig = currentNetSig();
 
-        initSubPage(I18n.t(S.turnip_title_unified), "", false);
+        initSubPage(I18n.t(S.turnip_title_unified), "", true);
         if (isArm64) {
             ImageView net = UiKit.iconButton(this, p, R.drawable.ic_tune, p.textPrimary, I18n.t(S.turnip_net_settings));
             net.setOnClickListener(v -> openNetworkSettings());

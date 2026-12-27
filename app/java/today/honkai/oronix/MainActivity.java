@@ -77,15 +77,21 @@ import today.honkai.oronix.ui.UiKit;
 
 public final class MainActivity extends OronixActivity {
     private static final int REQ_STORAGE = 303;
+    private static final int NAV_RAIL_WIDTH_DP = 84;
     private static final String STATE_TAB = "active_tab";
     private static final String STATE_SEARCH_QUERY = "settings_search_query";
 
     private int activeTab = 0;
     private int lastCols = 1;
+    private boolean useNavRail;
+    private LinearLayout rootLayout;
+    private LinearLayout navRow;
     private TextView topTitle;
     private ImageView topAddBtn;
     private ScrollView scrollView;
     private FrameLayout scrollHost;
+    private int insetLeft;
+    private int insetRight;
     private String settingsSearchQuery = "";
     private LinearLayout settingsTabRoot;
     private EditText settingsSearchEt;
@@ -94,6 +100,7 @@ public final class MainActivity extends OronixActivity {
     private List<SettingsSearchLogic.Entry> settingsSearchCatalog;
     private int settingsCatalogI18nVer = -1;
     private final LinearLayout[] navItems = new LinearLayout[2];
+    private final FrameLayout[] navIconPills = new FrameLayout[2];
     private final ImageView[] navIcons = new ImageView[2];
     private final TextView[] navLabels = new TextView[2];
     private View settingsNavBadge;
@@ -137,15 +144,16 @@ public final class MainActivity extends OronixActivity {
 
     @Override
     protected boolean needsRecreateOnConfigChange(Configuration newConfig) {
-        return UiKit.gridColumns(this) != lastCols;
+        return UiKit.gridColumns(this, newConfig) != lastCols;
     }
 
     @Override
     protected void onOronixConfigurationChanged(Configuration newConfig) {
-        if (activeTab == 1 && getWindow() != null) {
+        if (getWindow() != null) {
             getWindow().getDecorView().post(() -> {
-                if (isAlive() && activeTab == 1) {
-                    refreshSettingsColumnPadding();
+                if (!isAlive()) return;
+                refreshActiveColumnPadding();
+                if (activeTab == 1) {
                     renderCurrentTab(true);
                 }
             });
@@ -161,11 +169,13 @@ public final class MainActivity extends OronixActivity {
             settingsSearchQuery = savedQuery != null ? savedQuery : "";
         }
         lastCols = UiKit.gridColumns(this);
+        useNavRail = lastCols >= 2;
 
         LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        root.setOrientation(useNavRail ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         root.setBackgroundColor(p.bg);
         root.setFocusableInTouchMode(true);
+        rootLayout = root;
 
         /* --- Top Header Bar --- */
         FrameLayout topBar = new FrameLayout(this);
@@ -182,8 +192,6 @@ public final class MainActivity extends OronixActivity {
         topAddBtn.setOnClickListener(v -> openCreateInstance());
         topBar.addView(topAddBtn, alp);
 
-        root.addView(topBar, UiKit.lpMatchWrap(this, 0, 0));
-
         /* --- Scrollable Content --- */
         scrollView = new ScrollView(this);
         scrollView.setClipToPadding(false);
@@ -191,62 +199,65 @@ public final class MainActivity extends OronixActivity {
         scrollHost = new FrameLayout(this);
         scrollView.addView(scrollHost, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(scrollView, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        /* --- Bottom Navigation Bar --- */
-        LinearLayout navWrap = new LinearLayout(this);
-        navWrap.setOrientation(LinearLayout.VERTICAL);
-        navWrap.setBackgroundColor(p.navBg);
-        navWrap.addView(UiKit.hairline(this, p, 0));
-
-        LinearLayout navRow = new LinearLayout(this);
-        navRow.setOrientation(LinearLayout.HORIZONTAL);
-        navRow.setGravity(Gravity.CENTER_VERTICAL);
-        navRow.setMinimumHeight(dp(58));
         String[] labels = { I18n.t(S.main_tab_home), I18n.t(S.main_tab_settings) };
-        for (int i = 0; i < 2; i++) {
-            int idx = i;
-            LinearLayout item = new LinearLayout(this);
-            item.setOrientation(LinearLayout.VERTICAL);
-            item.setGravity(Gravity.CENTER);
-            item.setClickable(true);
-            item.setFocusable(true);
-            item.setBackground(UiKit.rippleRound(this, Color.TRANSPARENT, p.surfacePressed, 12f));
-            item.setPadding(0, dp(7), 0, dp(6));
-            item.setOnClickListener(v -> selectTab(idx, true));
-
-            FrameLayout iconHost = new FrameLayout(this);
-            ImageView iv = new ImageView(this);
-            iconHost.addView(iv, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
-            if (i == 1) {
-                View dot = new View(this);
-                dot.setBackground(UiKit.roundRect(this, p.accent, 999f));
-                dot.setVisibility(View.GONE);
-                FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(
-                    dp(7), dp(7), Gravity.TOP | Gravity.END);
-                dlp.setMarginEnd(dp(1));
-                iconHost.addView(dot, dlp);
-                settingsNavBadge = dot;
+        final View navWrap;
+        if (useNavRail) {
+            /* --- Left Navigation Rail (Wide Tablets >= 840dp) --- */
+            LinearLayout navRail = new LinearLayout(this);
+            navRail.setOrientation(LinearLayout.VERTICAL);
+            navRail.setGravity(Gravity.CENTER_HORIZONTAL);
+            navRail.setBackgroundColor(p.navBg);
+            for (int i = 0; i < 2; i++) {
+                LinearLayout item = buildNavItem(i, labels[i]);
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                    dp(68), ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (i > 0) ilp.topMargin = dp(8);
+                navRail.addView(item, ilp);
             }
-            item.addView(iconHost, new LinearLayout.LayoutParams(dp(30), dp(22)));
+            root.addView(navRail, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-            TextView tv = UiKit.text(this, labels[i], 11f, p.textTertiary, UiKit.SANS_MED);
-            tv.setGravity(Gravity.CENTER);
-            tv.setPadding(0, dp(3), 0, 0);
-            item.addView(tv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            View vDivider = new View(this);
+            vDivider.setBackgroundColor(p.navDivider);
+            root.addView(vDivider, new LinearLayout.LayoutParams(
+                Math.max(1, dp(0.7f)), ViewGroup.LayoutParams.MATCH_PARENT));
 
-            navItems[i] = item;
-            navIcons[i] = iv;
-            navLabels[i] = tv;
-            navRow.addView(item, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+            LinearLayout contentPane = new LinearLayout(this);
+            contentPane.setOrientation(LinearLayout.VERTICAL);
+            contentPane.addView(topBar, UiKit.lpMatchWrap(this, 0, 0));
+            contentPane.addView(scrollView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            root.addView(contentPane, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+            navWrap = navRail;
+        } else {
+            root.addView(topBar, UiKit.lpMatchWrap(this, 0, 0));
+            root.addView(scrollView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+            /* --- Bottom Navigation Bar --- */
+            LinearLayout bottomWrap = new LinearLayout(this);
+            bottomWrap.setOrientation(LinearLayout.VERTICAL);
+            bottomWrap.setBackgroundColor(p.navBg);
+            bottomWrap.addView(UiKit.hairline(this, p, 0));
+
+            navRow = new LinearLayout(this);
+            navRow.setOrientation(LinearLayout.HORIZONTAL);
+            navRow.setGravity(Gravity.CENTER_VERTICAL);
+            navRow.setMinimumHeight(dp(58));
+            for (int i = 0; i < 2; i++) {
+                navRow.addView(buildNavItem(i, labels[i]), new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+            }
+            LinearLayout.LayoutParams nrlp = new LinearLayout.LayoutParams(
+                Math.min(dp(560), getResources().getDisplayMetrics().widthPixels),
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+            nrlp.gravity = Gravity.CENTER_HORIZONTAL;
+            bottomWrap.addView(navRow, nrlp);
+            root.addView(bottomWrap, UiKit.lpMatchWrap(this, 0, 0));
+            navWrap = bottomWrap;
         }
-        LinearLayout.LayoutParams nrlp = new LinearLayout.LayoutParams(
-            Math.min(dp(560), getResources().getDisplayMetrics().widthPixels), ViewGroup.LayoutParams.WRAP_CONTENT);
-        nrlp.gravity = Gravity.CENTER_HORIZONTAL;
-        navWrap.addView(navRow, nrlp);
-        root.addView(navWrap, UiKit.lpMatchWrap(this, 0, 0));
 
         setContentView(root);
 
@@ -256,6 +267,58 @@ public final class MainActivity extends OronixActivity {
         refreshSettingsTabBadge();
         syncRecommendedTurnip(true);
         ReliabilityMonitor.inspectPreviousAppExit(this);
+    }
+
+    private LinearLayout buildNavItem(int idx, String label) {
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(Gravity.CENTER);
+        item.setClickable(true);
+        item.setFocusable(true);
+        item.setBackground(UiKit.rippleRound(this, Color.TRANSPARENT, p.surfacePressed, useNavRail ? 16f : 12f));
+        if (useNavRail) {
+            item.setMinimumHeight(dp(56));
+            item.setPadding(0, dp(6), 0, dp(6));
+        } else {
+            item.setPadding(0, dp(7), 0, dp(6));
+        }
+        item.setOnClickListener(v -> selectTab(idx, true));
+
+        FrameLayout iconHost = new FrameLayout(this);
+        ImageView iv = new ImageView(this);
+        iconHost.addView(iv, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+        if (idx == 1) {
+            View dot = new View(this);
+            dot.setBackground(UiKit.roundRect(this, p.accent, 999f));
+            dot.setVisibility(View.GONE);
+            FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(
+                dp(7), dp(7), Gravity.TOP | Gravity.END);
+            dlp.setMarginEnd(dp(1));
+            iconHost.addView(dot, dlp);
+            settingsNavBadge = dot;
+        }
+
+        if (useNavRail) {
+            FrameLayout pill = new FrameLayout(this);
+            pill.addView(iconHost, new FrameLayout.LayoutParams(dp(30), dp(22), Gravity.CENTER));
+            navIconPills[idx] = pill;
+            item.addView(pill, new LinearLayout.LayoutParams(dp(56), dp(32)));
+        } else {
+            navIconPills[idx] = null;
+            item.addView(iconHost, new LinearLayout.LayoutParams(dp(30), dp(22)));
+        }
+
+        TextView tv = UiKit.text(this, label, useNavRail ? 11.5f : 11f, p.textTertiary, UiKit.SANS_MED);
+        UiKit.ellipsizeSingle(tv);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(2), dp(useNavRail ? 4 : 3), dp(2), 0);
+        item.addView(tv, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        navItems[idx] = item;
+        navIcons[idx] = iv;
+        navLabels[idx] = tv;
+        return item;
     }
 
     @SuppressWarnings("deprecation")
@@ -279,15 +342,27 @@ public final class MainActivity extends OronixActivity {
                 barBottom = Math.min(sysBottom, insets.getStableInsetBottom());
                 imeBottom = sysBottom > barBottom ? sysBottom : 0;
             }
-            int oldNavPadBottom = navWrap.getPaddingBottom();
-            int navContentH = navWrap.getHeight() > 0
-                ? Math.max(0, navWrap.getHeight() - oldNavPadBottom)
-                : dp(58);
-            topBar.setPadding(left + dp(4), top + dp(4), right + dp(4), dp(4));
-            navWrap.setPadding(left, 0, right, barBottom);
-            int navH = navContentH + barBottom;
-            int imeOverlap = Math.max(0, imeBottom - navH);
-            scrollView.setPadding(left, 0, right, dp(8) + imeOverlap);
+            insetLeft = left;
+            insetRight = right;
+            if (useNavRail) {
+                boolean rtl = view.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+                int startInset = rtl ? right : left;
+                int endInset = rtl ? left : right;
+                navWrap.setPaddingRelative(startInset + dp(8), top + dp(14), dp(8), barBottom + dp(14));
+                topBar.setPaddingRelative(dp(4), top + dp(4), endInset + dp(4), dp(4));
+                scrollView.setPaddingRelative(0, 0, endInset, Math.max(barBottom, imeBottom) + dp(8));
+            } else {
+                int oldNavPadBottom = navWrap.getPaddingBottom();
+                int navContentH = navWrap.getHeight() > 0
+                    ? Math.max(0, navWrap.getHeight() - oldNavPadBottom)
+                    : dp(58);
+                topBar.setPadding(left + dp(4), top + dp(4), right + dp(4), dp(4));
+                navWrap.setPadding(left, 0, right, barBottom);
+                int navH = navContentH + barBottom;
+                int imeOverlap = Math.max(0, imeBottom - navH);
+                scrollView.setPadding(left, 0, right, dp(8) + imeOverlap);
+            }
+            refreshActiveColumnPadding();
             return insets;
         });
         root.requestApplyInsets();
@@ -458,10 +533,15 @@ public final class MainActivity extends OronixActivity {
         int[] onIcons = { R.drawable.ic_home_filled, R.drawable.ic_settings_filled };
         for (int i = 0; i < 2; i++) {
             boolean sel = i == idx;
+            navItems[i].setSelected(sel);
             navIcons[i].setImageResource(sel ? onIcons[i] : offIcons[i]);
-            navIcons[i].setImageTintList(ColorStateList.valueOf(sel ? p.textPrimary : p.textTertiary));
+            int iconTint = sel ? (useNavRail ? p.accentText : p.textPrimary) : p.textTertiary;
+            navIcons[i].setImageTintList(ColorStateList.valueOf(iconTint));
             navLabels[i].setTextColor(sel ? p.textPrimary : p.textTertiary);
             navLabels[i].setTypeface(sel ? UiKit.SANS_BOLD : UiKit.SANS_MED);
+            if (navIconPills[i] != null) {
+                navIconPills[i].setBackground(sel ? UiKit.roundRect(this, p.accentSoft, 999f) : null);
+            }
         }
         if (idx == 0) {
             topTitle.setText(I18n.t(S.app_name));
@@ -554,18 +634,36 @@ public final class MainActivity extends OronixActivity {
         }
     }
 
-    private void refreshSettingsColumnPadding() {
-        if (settingsTabRoot == null) return;
-        int swPx = getResources().getDisplayMetrics().widthPixels;
-        int maxPx = UiKit.maxContentWidthPx(this, false);
-        int side = dp(16) + Math.max(0, (swPx - maxPx) / 2);
-        settingsTabRoot.setPadding(side, 0, side, dp(24));
+    private int availableContentWidthPx() {
+        int hostW = (rootLayout != null && rootLayout.getWidth() > 0)
+            ? rootLayout.getWidth()
+            : getResources().getDisplayMetrics().widthPixels;
+        int railPx = useNavRail ? (dp(NAV_RAIL_WIDTH_DP) + Math.max(1, dp(0.7f))) : 0;
+        return Math.max(0, hostW - railPx - insetLeft - insetRight);
+    }
+
+    private void refreshActiveColumnPadding() {
+        if (scrollHost == null) return;
+        int availPx = availableContentWidthPx();
+        if (activeTab == 1 && settingsTabRoot != null) {
+            UiKit.applyCenteredPadding(this, settingsTabRoot, availPx, false);
+        } else if (activeTab == 0 && scrollHost.getChildCount() > 0) {
+            UiKit.applyCenteredPadding(this, scrollHost.getChildAt(0), availPx, true);
+        }
+        if (!useNavRail && navRow != null && navRow.getLayoutParams() != null) {
+            int targetW = Math.min(dp(560), availPx);
+            if (targetW > 0 && navRow.getLayoutParams().width != targetW) {
+                navRow.getLayoutParams().width = targetW;
+                navRow.requestLayout();
+            }
+        }
     }
 
     /* ======================== TAB 0: HOME ======================== */
 
     private View buildHomeTab() {
         LinearLayout col = UiKit.centeredColumn(this, true);
+        UiKit.applyCenteredPadding(this, col, availableContentWidthPx(), true);
 
         List<Instance> instances = InstanceStore.list(this);
 
@@ -868,6 +966,7 @@ public final class MainActivity extends OronixActivity {
     private void buildSettingsTabRoot() {
         ensureSettingsSearchCatalog();
         LinearLayout col = UiKit.centeredColumn(this, false);
+        UiKit.applyCenteredPadding(this, col, availableContentWidthPx(), false);
 
         /* Top Search Pill */
         LinearLayout searchBar = new LinearLayout(this);

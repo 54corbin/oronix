@@ -249,7 +249,7 @@ public final class ComponentsActivity extends OronixActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        initSubPage(I18n.t(S.setsec_comp_title), I18n.t(S.setsec_comp_sub), false);
+        initSubPage(I18n.t(S.setsec_comp_title), I18n.t(S.setsec_comp_sub), true);
 
         ImageView refreshBtn = UiKit.iconButton(
             this, p, R.drawable.ic_refresh, p.textPrimary, I18n.t(S.setsec_comp_check_all));

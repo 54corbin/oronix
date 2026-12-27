@@ -69,10 +69,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
 
     private void onRecordStreamsChanged(boolean active) {
         mainHandler.post(() -> {
-            Activity act = host.activity();
-            if (act != null && !act.isFinishing() && !act.isDestroyed()) {
-                host.render();
-            }
+            if (host.isAlive()) host.scheduleRender();
         });
     }
 
@@ -600,32 +597,23 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
         boolean micPerm = SystemSettingsIntents.hasRecordAudioPermission(act);
         boolean micPref = PrefsStore.isMicEnabled(act);
         boolean micEffective = AudioFocusLogic.isEffectiveMicEnabled(micPref, micPerm);
-        String micSub = null;
-        if (micEffective) {
-            if (LinuxService.isMicFgsDeferred()) {
-                micSub = I18n.t(S.setsec_audio_mic_sub_deferred);
-            } else if (PulseServer.hasActiveRecordStreams()) {
-                micSub = I18n.t(S.setsec_audio_mic_sub_active);
-            }
-        } else if (micPref) {
-            micSub = I18n.t(S.setsec_audio_mic_sub_need_perm);
-        }
 
-        String finalMicSub = micSub;
         form.section(I18n.t(S.setsec_audio_mic_sec), card -> {
-            card.toggle(I18n.t(S.setsec_audio_mic_title), finalMicSub, micEffective, on -> {
+            card.toggle(I18n.t(S.setsec_audio_mic_title), formatMicSubtitle(act), micEffective, (row, on) -> {
                 if (on) {
                     if (SystemSettingsIntents.hasRecordAudioPermission(act)) {
+                        host.deferBackgroundRendersForSwitch();
                         PrefsStore.setMicEnabled(act, true);
-                        host.render();
+                        row.setSubtitle(formatMicSubtitle(act));
                     } else {
-                        /* Re-render immediately so the switch stays OFF beneath the pending OS dialog. */
-                        host.render();
+                        /* Keep switch visually OFF beneath the pending OS dialog without tearing down the page. */
+                        row.setSwitchCheckedSilent(false);
                         act.requestPermissions(new String[]{ Manifest.permission.RECORD_AUDIO }, REQ_MIC);
                     }
                 } else {
+                    host.deferBackgroundRendersForSwitch();
                     PrefsStore.setMicEnabled(act, false);
-                    host.render();
+                    row.setSubtitle(formatMicSubtitle(act));
                 }
             });
             if (!micPerm) {
@@ -649,6 +637,18 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
             PrefsStore.setMicPreset(act, key);
             host.render();
         }).footer(I18n.t(S.setsec_audio_mic_footer));
+    }
+
+    private static String formatMicSubtitle(Activity act) {
+        boolean micPerm = SystemSettingsIntents.hasRecordAudioPermission(act);
+        boolean micPref = PrefsStore.isMicEnabled(act);
+        boolean micEffective = AudioFocusLogic.isEffectiveMicEnabled(micPref, micPerm);
+        if (micEffective) {
+            if (LinuxService.isMicFgsDeferred()) return I18n.t(S.setsec_audio_mic_sub_deferred);
+            if (PulseServer.hasActiveRecordStreams()) return I18n.t(S.setsec_audio_mic_sub_active);
+            return null;
+        }
+        return micPref ? I18n.t(S.setsec_audio_mic_sub_need_perm) : null;
     }
 
     /* ======================== RENDERING & COMPATIBILITY ======================== */

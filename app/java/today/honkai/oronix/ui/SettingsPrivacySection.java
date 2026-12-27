@@ -91,12 +91,12 @@ final class SettingsPrivacySection implements SettingsSectionActivity.SectionCon
                 card.custom(buildNoScreenLockBanner(act, p), true);
             }
             card.toggle(I18n.t(S.privacy_app_lock_title), I18n.t(S.privacy_app_lock_sub),
-                appLock, on -> onAppLockToggled(act, p, on));
+                appLock, (row, on) -> onAppLockToggled(act, p, row, on));
             if (appLock) {
                 card.nav(I18n.t(S.privacy_timeout_title), null, timeoutLabel(timeoutMs),
                     () -> showTimeoutPicker(act, p, timeoutMs));
                 card.toggle(I18n.t(S.privacy_lock_screen_off_title), null,
-                    lockScreenOff, on -> onLockScreenOffToggled(act, on));
+                    lockScreenOff, (row, on) -> onLockScreenOffToggled(act, row, on));
                 if (deviceSecure) {
                     LinearLayout lockBtn = UiKit.compactTonalButton(act, I18n.t(S.privacy_lock_now_btn), 0,
                         p.accentSoft, p.accentText, p.accentPressed);
@@ -117,16 +117,14 @@ final class SettingsPrivacySection implements SettingsSectionActivity.SectionCon
                     if (on && hasRunningLinuxOrDesktopWindows()) {
                         Toast.makeText(act, I18n.t(S.privacy_secure_reopen_toast), Toast.LENGTH_LONG).show();
                     }
-                    host.render();
                 })
             .toggle(I18n.t(S.privacy_hide_notif_title), I18n.t(S.privacy_hide_notif_sub),
                 hideNotif, on -> {
                     PrefsStore.setPrivacyHideNotificationsEnabled(act, on);
                     PrivacyController.refreshPolicyFromPrefs(act);
-                    host.render();
                 })
             .toggle(I18n.t(S.privacy_protect_exports_title), I18n.t(S.privacy_protect_exports_sub),
-                protectExports, on -> onProtectExportsToggled(act, on)))
+                protectExports, (row, on) -> onProtectExportsToggled(act, row, on)))
             .footer(I18n.t(S.privacy_threat_footer));
     }
 
@@ -157,10 +155,10 @@ final class SettingsPrivacySection implements SettingsSectionActivity.SectionCon
         return wrap;
     }
 
-    private void onAppLockToggled(Activity act, UiKit.Palette p, boolean on) {
+    private void onAppLockToggled(Activity act, UiKit.Palette p, UiKit.SettingsRowViews row, boolean on) {
         if (on) {
             /* Keep switch visually OFF until device security & authentication succeed. */
-            host.render();
+            row.setSwitchCheckedSilent(false);
             if (!PrivacyController.isDeviceSecure(act)) {
                 UiKit.styledConfirmDialog(act, p,
                     I18n.t(S.privacy_no_lock_dialog_title),
@@ -183,7 +181,7 @@ final class SettingsPrivacySection implements SettingsSectionActivity.SectionCon
         }
         if (PrivacyController.isDeviceSecure(act)) {
             /* Keep switch visually ON until identity verification succeeds. */
-            host.render();
+            row.setSwitchCheckedSilent(true);
             runProtectedChange(act, I18n.t(S.privacy_auth_disable_title), I18n.t(S.privacy_auth_disable_sub), () -> {
                 PrefsStore.setPrivacyAppLockEnabled(act, false);
                 PrivacyController.refreshPolicyFromPrefs(act);
@@ -193,7 +191,7 @@ final class SettingsPrivacySection implements SettingsSectionActivity.SectionCon
         }
         PrefsStore.setPrivacyAppLockEnabled(act, false);
         PrivacyController.refreshPolicyFromPrefs(act);
-        host.render();
+        host.renderAfterSwitch();
     }
 
     private void showTimeoutPicker(Activity act, UiKit.Palette p, long curTimeout) {
@@ -226,36 +224,36 @@ final class SettingsPrivacySection implements SettingsSectionActivity.SectionCon
         }).show();
     }
 
-    private void onLockScreenOffToggled(Activity act, boolean on) {
+    private void onLockScreenOffToggled(Activity act, UiKit.SettingsRowViews row, boolean on) {
         if (!on && PrivacyController.isDeviceSecure(act)) {
-            host.render();
+            row.setSwitchCheckedSilent(true);
             runProtectedChange(act, I18n.t(S.privacy_auth_change_title),
                 I18n.t(S.privacy_auth_disable_screen_off_sub), () -> {
                     PrefsStore.setPrivacyLockOnScreenOffEnabled(act, false);
                     PrivacyController.refreshPolicyFromPrefs(act);
-                    host.render();
+                    if (row.isAttached()) row.setSwitchCheckedSilent(false);
+                    else host.render();
                 });
             return;
         }
         PrefsStore.setPrivacyLockOnScreenOffEnabled(act, on);
         PrivacyController.refreshPolicyFromPrefs(act);
-        host.render();
     }
 
-    private void onProtectExportsToggled(Activity act, boolean on) {
+    private void onProtectExportsToggled(Activity act, UiKit.SettingsRowViews row, boolean on) {
         if (!on && PrefsStore.isPrivacyAppLockEnabled(act) && PrivacyController.isDeviceSecure(act)) {
-            host.render();
+            row.setSwitchCheckedSilent(true);
             runProtectedChange(act, I18n.t(S.privacy_auth_change_title),
                 I18n.t(S.privacy_auth_disable_exports_sub), () -> {
                     PrefsStore.setPrivacyProtectExportsEnabled(act, false);
                     PrivacyController.refreshPolicyFromPrefs(act);
-                    host.render();
+                    if (row.isAttached()) row.setSwitchCheckedSilent(false);
+                    else host.render();
                 });
             return;
         }
         PrefsStore.setPrivacyProtectExportsEnabled(act, on);
         PrivacyController.refreshPolicyFromPrefs(act);
-        host.render();
     }
 
     private void runProtectedChange(Activity act, String title, String subtitle, Runnable onAuthed) {
@@ -267,10 +265,7 @@ final class SettingsPrivacySection implements SettingsSectionActivity.SectionCon
                 if (!host.isAlive()) return;
                 onAuthed.run();
             },
-            () -> {
-                authInFlight = false;
-                if (host.isAlive()) host.render();
-            });
+            () -> authInFlight = false);
     }
 
     private static boolean hasRunningLinuxOrDesktopWindows() {

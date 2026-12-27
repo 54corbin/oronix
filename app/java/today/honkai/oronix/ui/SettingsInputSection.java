@@ -58,7 +58,7 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
     }
 
     private void onHubUpdated() {
-        if (host.isAlive()) host.render();
+        if (host.isAlive()) host.scheduleRender();
     }
 
     @Override
@@ -147,7 +147,7 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
     }
 
     private void refreshGamepadSection() {
-        if (host.isAlive()) host.render();
+        if (host.isAlive()) host.scheduleRender();
     }
 
     @Override
@@ -281,7 +281,6 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
                 railEnabled, on -> {
                     PrefsStore.setModRailEnabled(act, on);
                     WaylandServer.refreshDisplaySettings();
-                    host.render();
                 }));
 
         List<FormBuilder.RadioOption> edgeOpts = Arrays.asList(
@@ -628,8 +627,8 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
             .toggle(I18n.t(S.setsec_gamepad_bridge_title), I18n.t(S.setsec_gamepad_bridge_sub),
                 PrefsStore.isGamepadEnabled(act), on -> {
                     PrefsStore.setGamepadEnabled(act, on);
+                    host.renderAfterSwitch();
                     GamepadServer.setEnabled(act, on);
-                    host.render();
                 })
             .toggle(I18n.t(S.setsec_gamepad_rumble_title), null,
                 PrefsStore.isGamepadRumbleEnabled(act), on -> {

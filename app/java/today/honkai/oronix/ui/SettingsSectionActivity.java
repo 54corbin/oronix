@@ -66,6 +66,9 @@ public final class SettingsSectionActivity extends OronixActivity {
         Handler uiHandler();
         boolean isAlive();
         void render();
+        void scheduleRender();
+        void renderAfterSwitch();
+        void deferBackgroundRendersForSwitch();
         void syncI18n();
         void syncAllAsync();
         String versionName();
@@ -200,7 +203,10 @@ public final class SettingsSectionActivity extends OronixActivity {
         @Override public String instanceId() { return instanceId; }
         @Override public Handler uiHandler() { return uiHandler; }
         @Override public boolean isAlive() { return SettingsSectionActivity.this.isAlive(); }
-        @Override public void render() { SettingsSectionActivity.this.render(); }
+        @Override public void render() { renderPage(); }
+        @Override public void scheduleRender() { scheduleRenderPage(); }
+        @Override public void renderAfterSwitch() { renderPageAfterSwitch(); }
+        @Override public void deferBackgroundRendersForSwitch() { SettingsSectionActivity.this.deferBackgroundRendersForSwitch(); }
         @Override public void syncI18n() { syncI18nVersion(); }
         @Override public void syncAllAsync() { SettingsSectionActivity.this.syncAllAsync(); }
         @Override public String versionName() { return appVersionName(); }
@@ -210,7 +216,6 @@ public final class SettingsSectionActivity extends OronixActivity {
     private String section = SECTION_STATUS_BAR;
     private String instanceId;
     private SectionController controller;
-    private int pendingScrollY = -1;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -229,7 +234,7 @@ public final class SettingsSectionActivity extends OronixActivity {
         initSubPage("", "", false);
         controller = createController(section);
         controller.onCreate(section);
-        render();
+        renderPage();
     }
 
     private SectionController createController(String sec) {
@@ -307,23 +312,9 @@ public final class SettingsSectionActivity extends OronixActivity {
         if (controller != null) controller.onActivityResult(section, req, res, data);
     }
 
-    private void render() {
-        if (page == null || controller == null) return;
-        final int savedScrollY = pendingScrollY >= 0 ? pendingScrollY : page.scroll.getScrollY();
-        pendingScrollY = savedScrollY;
-        page.col.removeAllViews();
-        controller.render(section, FormBuilder.into(this, p, page.col));
-        if (savedScrollY > 0) {
-            page.scroll.post(() -> {
-                int targetY = pendingScrollY;
-                pendingScrollY = -1;
-                if (targetY > 0 && isAlive() && page != null) {
-                    page.scroll.scrollTo(0, targetY);
-                }
-            });
-        } else {
-            pendingScrollY = -1;
-        }
+    @Override
+    protected void onRenderPage(FormBuilder form) {
+        if (controller != null) controller.render(section, form);
     }
 
     private void syncAllAsync() {

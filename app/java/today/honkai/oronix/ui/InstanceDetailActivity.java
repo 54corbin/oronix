@@ -134,7 +134,7 @@ public final class InstanceDetailActivity extends OronixActivity {
 
     @Override
     protected boolean needsRecreateOnConfigChange(Configuration newConfig) {
-        return UiKit.gridColumns(this) != lastCols;
+        return UiKit.gridColumns(this, newConfig) != lastCols;
     }
 
     @Override

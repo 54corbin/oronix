@@ -110,7 +110,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
     private boolean pendingStorageCheck;
     private final AtomicInteger gpuSummaryGen = new AtomicInteger();
     private GuestGpuState guestGpuState = GuestGpuState.UNLOADED;
-    private final Runnable stateListener = this::renderPage;
+    private final Runnable stateListener = this::scheduleRenderPage;
 
     public static Intent intent(Context ctx, String instId) {
         Intent i = new Intent(ctx, InstanceSettingsActivity.class);
@@ -180,7 +180,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
                 || !resolved.missingWsiLibNames.equals(guestGpuState.missingWsiLibNames)
                 || resolved.installedPacks.size() != guestGpuState.installedPacks.size();
             guestGpuState = resolved;
-            if (changed) renderPage();
+            if (changed) scheduleRenderPage();
         }, null);
     }
 
@@ -349,17 +349,16 @@ public final class InstanceSettingsActivity extends OronixActivity {
                     .lastRow().setTitleColor(p.accentText);
             }
             card.toggle(I18n.t(S.ssh_shared_title), I18n.t(S.ssh_shared_sub_inst), inst.sharedSsh, on -> {
+                deferBackgroundRendersForSwitch();
                 Instance cur = InstanceStore.find(this, instanceId);
                 if (cur == null) return;
                 cur.sharedSsh = on;
                 InstanceStore.save(this);
                 FlakeAssetSync.syncRuntimeConfigAsync(this, cur);
             });
-            boolean globalUsbEnabled = PrefsStore.isUsbBridgeEnabled(this);
-            String usbSub = (inst.usbBridgeEnabled && !globalUsbEnabled)
-                ? I18n.t(S.inst_set_usb_sub_global_off)
-                : I18n.t(S.inst_set_usb_sub);
-            card.toggle(I18n.t(S.inst_set_usb_title), usbSub, inst.usbBridgeEnabled, this::onToggleInstanceUsb);
+            card.toggle(I18n.t(S.inst_set_usb_title),
+                formatInstanceUsbSubtitle(inst.usbBridgeEnabled),
+                inst.usbBridgeEnabled, this::onToggleInstanceUsb);
         });
 
         /* 3. Graphics, Display & Compatibility */
@@ -444,7 +443,14 @@ public final class InstanceSettingsActivity extends OronixActivity {
         });
     }
 
-    private void onToggleInstanceUsb(boolean on) {
+    private String formatInstanceUsbSubtitle(boolean instUsbEnabled) {
+        return (instUsbEnabled && !PrefsStore.isUsbBridgeEnabled(this))
+            ? I18n.t(S.inst_set_usb_sub_global_off)
+            : I18n.t(S.inst_set_usb_sub);
+    }
+
+    private void onToggleInstanceUsb(UiKit.SettingsRowViews row, boolean on) {
+        deferBackgroundRendersForSwitch();
         SettingsUsbSection.InstanceUsbToggleResult res =
             SettingsUsbSection.toggleInstanceUsb(this, instanceId, on);
         if (res == SettingsUsbSection.InstanceUsbToggleResult.INSTANCE_NOT_FOUND) {
@@ -452,7 +458,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
             return;
         }
         if (res == SettingsUsbSection.InstanceUsbToggleResult.COMPANION_REQUIRED) {
-            renderPage();
+            row.setSwitchCheckedSilent(false);
             UiKit.styledConfirmDialog(this, p,
                 I18n.t(S.inst_set_usb_need_companion_title),
                 I18n.t(S.inst_set_usb_need_companion_msg),
@@ -463,7 +469,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
         if (res == SettingsUsbSection.InstanceUsbToggleResult.APPLIED_RESTART_NEEDED) {
             Toast.makeText(this, I18n.t(S.inst_set_usb_restart_toast), Toast.LENGTH_LONG).show();
         }
-        renderPage();
+        row.setSubtitle(formatInstanceUsbSubtitle(on));
     }
 
     private void addTriStateRow(FormBuilder.CardBuilder card, int titleRes, int subRes,

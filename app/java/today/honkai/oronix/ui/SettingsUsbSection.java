@@ -52,19 +52,19 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
         this.host = host;
         this.usbListener = reasonCode ->
             host.uiHandler().post(() -> {
-                if (host.isAlive()) host.render();
+                if (host.isAlive()) host.scheduleRender();
             });
         this.storageListener = () ->
             host.uiHandler().post(() -> {
-                if (host.isAlive()) host.render();
+                if (host.isAlive()) host.scheduleRender();
             });
         this.hubListener = () ->
             host.uiHandler().post(() -> {
-                if (host.isAlive()) host.render();
+                if (host.isAlive()) host.scheduleRender();
             });
         this.stateListener = () ->
             host.uiHandler().post(() -> {
-                if (host.isAlive()) host.render();
+                if (host.isAlive()) host.scheduleRender();
             });
     }
 
@@ -191,7 +191,7 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
                 if (snap.state == UsbBridgeClient.CompanionState.DISABLED_IN_ORONIX) {
                     LinearLayout enableBtn = UiKit.tonalButton(act, I18n.t(S.setsec_usb_btn_enable), 0,
                         p.accentSoft, p.accentText, p.accentPressed);
-                    enableBtn.setOnClickListener(v -> applyUsbBridgeEnabled(act, true));
+                    enableBtn.setOnClickListener(v -> applyUsbBridgeEnabled(act, true, false));
                     btns.addView(enableBtn);
 
                     LinearLayout openBtn = UiKit.tonalButton(act, I18n.t(S.setsec_usb_btn_open_companion), 0,
@@ -233,10 +233,11 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
         /* 2. Switches (USB Bridge + Removable Storage Auto-Mapping + Opt-In SDL HID libusb) */
         form.section(I18n.t(S.setsec_usb_sec_options), card -> {
             card.toggle(I18n.t(S.setsec_usb_enable_title), I18n.t(S.setsec_usb_enable_sub),
-                enabled, on -> applyUsbBridgeEnabled(act, on));
+                enabled, on -> applyUsbBridgeEnabled(act, on, true));
             if (companionVerified || enabled) {
                 card.toggle(I18n.t(S.setsec_usb_storage_title), I18n.t(S.setsec_usb_storage_sub),
                     storageMountEnabled, on -> {
+                        host.renderAfterSwitch();
                         PrefsStore.setUsbStorageMountEnabled(act, on);
                         if (on) {
                             if (PrefsStore.isUsbBridgeEnabled(act) && UsbStorageManager.hasStoragePermission(act)) {
@@ -250,7 +251,6 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
                         } else {
                             UsbStorageManager.disconnectAllSessions();
                         }
-                        host.render();
                     });
             }
             if (enabled) {
@@ -258,7 +258,6 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
                     sdlHidEnabled, on -> {
                         PrefsStore.setUsbSdlHidLibusbEnabled(act, on);
                         SessionManager.syncUsbSdlHidMarkerAll(act);
-                        host.render();
                     });
             }
         });
@@ -272,29 +271,10 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
                     return;
                 }
                 for (Instance inst : instances) {
-                    boolean running = LinuxService.isRunning(inst.id);
-                    boolean activeUsb = running && SessionManager.isInstanceUsbActive(inst.id);
-                    String rowSub;
-                    if (running) {
-                        if (inst.usbBridgeEnabled && !enabled) {
-                            rowSub = I18n.t(S.setsec_usb_inst_running_global_off);
-                        } else if (inst.usbBridgeEnabled && activeUsb) {
-                            rowSub = I18n.t(S.setsec_usb_inst_running_active);
-                        } else if (inst.usbBridgeEnabled) {
-                            rowSub = I18n.t(S.setsec_usb_inst_running_restart_on);
-                        } else if (activeUsb) {
-                            rowSub = I18n.t(S.setsec_usb_inst_running_restart_off);
-                        } else {
-                            rowSub = I18n.t(S.common_running);
-                        }
-                    } else if (inst.usbBridgeEnabled && !enabled) {
-                        rowSub = I18n.t(S.setsec_usb_inst_stopped_global_off, inst.id);
-                    } else {
-                        rowSub = inst.id;
-                    }
                     String targetId = inst.id;
+                    String rowSub = formatInstanceUsbSubtitle(targetId, inst.usbBridgeEnabled, enabled);
                     card.toggle(inst.name, rowSub, inst.usbBridgeEnabled,
-                        on -> onToggleInstanceUsb(act, targetId, on));
+                        (row, on) -> onToggleInstanceUsb(act, targetId, row, on));
                 }
             });
         }
@@ -427,22 +407,51 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
             : InstanceUsbToggleResult.APPLIED_NO_RESTART;
     }
 
-    private void applyUsbBridgeEnabled(Activity act, boolean on) {
+    private static String formatInstanceUsbSubtitle(String instId, boolean instUsbEnabled, boolean globalUsbEnabled) {
+        boolean running = LinuxService.isRunning(instId);
+        boolean activeUsb = running && SessionManager.isInstanceUsbActive(instId);
+        if (running) {
+            if (instUsbEnabled && !globalUsbEnabled) return I18n.t(S.setsec_usb_inst_running_global_off);
+            if (instUsbEnabled && activeUsb) return I18n.t(S.setsec_usb_inst_running_active);
+            if (instUsbEnabled) return I18n.t(S.setsec_usb_inst_running_restart_on);
+            if (activeUsb) return I18n.t(S.setsec_usb_inst_running_restart_off);
+            return I18n.t(S.common_running);
+        }
+        if (instUsbEnabled && !globalUsbEnabled) return I18n.t(S.setsec_usb_inst_stopped_global_off, instId);
+        return instId;
+    }
+
+    private void applyUsbBridgeEnabled(Activity act, boolean on, boolean fromSwitch) {
+        if (fromSwitch) host.renderAfterSwitch();
         LinuxService.setUsbBridgeEnabled(act, on);
         if (on && hasRunningUsbInstanceNeedingUsbRestart(act)) {
             Toast.makeText(act, I18n.t(S.setsec_usb_restart_hint_toast), Toast.LENGTH_LONG).show();
         }
-        host.render();
+        if (!fromSwitch) host.render();
     }
 
-    private void onToggleInstanceUsb(Activity act, String instId, boolean on) {
+    private void onToggleInstanceUsb(Activity act, String instId, UiKit.SettingsRowViews row, boolean on) {
+        boolean globalWasEnabled = PrefsStore.isUsbBridgeEnabled(act);
+        if (on && !globalWasEnabled) host.deferBackgroundRendersForSwitch();
         InstanceUsbToggleResult res = toggleInstanceUsb(act, instId, on);
+        if (res == InstanceUsbToggleResult.INSTANCE_NOT_FOUND) {
+            host.render();
+            return;
+        }
         if (res == InstanceUsbToggleResult.COMPANION_REQUIRED) {
+            row.setSwitchCheckedSilent(false);
             Toast.makeText(act, I18n.t(S.setsec_usb_inst_need_companion_toast), Toast.LENGTH_SHORT).show();
-        } else if (res == InstanceUsbToggleResult.APPLIED_RESTART_NEEDED) {
+            return;
+        }
+        if (res == InstanceUsbToggleResult.APPLIED_RESTART_NEEDED) {
             Toast.makeText(act, I18n.t(S.inst_set_usb_restart_toast), Toast.LENGTH_LONG).show();
         }
-        host.render();
+        boolean globalNowEnabled = PrefsStore.isUsbBridgeEnabled(act);
+        if (globalNowEnabled != globalWasEnabled) {
+            host.renderAfterSwitch();
+        } else {
+            row.setSubtitle(formatInstanceUsbSubtitle(instId, on, globalNowEnabled));
+        }
     }
 
     private static boolean hasRunningUsbInstanceNeedingUsbRestart(Context ctx) {

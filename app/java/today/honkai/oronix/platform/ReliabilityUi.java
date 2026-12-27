@@ -412,9 +412,7 @@ public final class ReliabilityUi {
         /* 2. Battery Optimization & OEM Autostart */
         boolean battIgnored = SystemSettingsIntents.isIgnoringBatteryOptimizations(act);
         boolean keepAwake = PrefsStore.isKeepCpuAwakeEnabled(act);
-        String wakeSub = !keepAwake
-            ? I18n.t(S.rel_wakelock_sub_off)
-            : I18n.t(LinuxService.isCpuWakeLockHeld() ? S.rel_wakelock_sub_active : S.rel_wakelock_sub_standby);
+        String wakeSub = formatWakeLockSubtitle(keepAwake);
         ReliabilityLogic.ComputeStatus health = ReliabilityMonitor.sampleComputeHealth(act);
         fb.section(I18n.t(S.rel_sec_battery), card -> card
                 .row(I18n.t(S.rel_set_battery_title),
@@ -422,9 +420,9 @@ public final class ReliabilityUi {
                     statusPill(act, I18n.t(battIgnored ? S.rel_battery_unrestricted : S.rel_battery_optimized),
                         battIgnored ? p.greenPill : p.dangerSoft, battIgnored ? p.greenPillText : p.danger),
                     () -> SystemSettingsIntents.openBatteryOptimizationSettings(act))
-                .toggle(I18n.t(S.rel_wakelock_title), wakeSub, keepAwake, on -> {
+                .toggle(I18n.t(S.rel_wakelock_title), wakeSub, keepAwake, (row, on) -> {
                     PrefsStore.setKeepCpuAwakeEnabled(act, on);
-                    if (onRefresh != null) onRefresh.run();
+                    row.setSubtitle(formatWakeLockSubtitle(on));
                 })
                 .row(I18n.t(S.rel_health_title), formatComputeHealthSummary(health, false),
                     computeHealthPill(act, p, health), onRefresh))
@@ -464,6 +462,11 @@ public final class ReliabilityUi {
                 I18n.t(S.rel_latest_incident_row_sub),
                 () -> showSigkillDialog(act, p, latest, onRefresh)));
         }
+    }
+
+    private static String formatWakeLockSubtitle(boolean keepAwake) {
+        if (!keepAwake) return I18n.t(S.rel_wakelock_sub_off);
+        return I18n.t(LinuxService.isCpuWakeLockHeld() ? S.rel_wakelock_sub_active : S.rel_wakelock_sub_standby);
     }
 
     static void openDeveloperOptionsOrGuide(Activity act, UiKit.Palette p) {
