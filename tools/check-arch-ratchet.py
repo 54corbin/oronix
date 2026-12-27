@@ -19,12 +19,34 @@ import sys
 PREFIX = "today.honkai.oronix."
 JAVA_ROOT = Path("app/java/today/honkai/oronix")
 BASELINE = Path("tools/arch-ratchet-baseline.json")
-DEFAULTS = {"max_new_file_lines": 800, "max_new_ctor_params": 8}
+DEFAULTS = {
+    "max_new_file_sloc": 1200,
+    "max_new_ctor_params": 8,
+    "max_new_method_params": 10,
+}
+# Foundational zero-dependency root utilities allowed from core/ without cycle risk.
+CORE_ALLOWED_ROOT_LEAVES = frozenset({"I18n", "S"})
+JAVA_KEYWORDS = frozenset({
+    "assert", "catch", "do", "else", "for", "if", "new",
+    "return", "super", "switch", "synchronized", "this", "throw", "while",
+})
 
 # A single lexical pass keeps comment markers inside strings (and vice versa)
 # inert. Preserve only the two section delimiters, as tokens illegal in Java.
 NON_CODE = re.compile(r"""//[^\n]*|/\*.*?\*/|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'""", re.S)
 TOKEN = re.compile(r"[\w$]+|#\w+|[.{}();@,<>*=]")
+
+
+def count_sloc(source):
+    """Count non-blank, non-comment logical source lines (immune to comment/blank-line edits)."""
+    def strip_comments_keep_literals(match):
+        text = match[0]
+        if text.startswith("/"):
+            return "\n" * text.count("\n")
+        return "s"
+
+    cleaned = NON_CODE.sub(strip_comments_keep_literals, source)
+    return sum(1 for line in cleaned.splitlines() if line.strip())
 
 
 def section_marker(match):
@@ -53,7 +75,8 @@ def declarations(tokens):
 def type_name(header):
     for i, token in enumerate(header):
         if token in ("class", "interface", "enum") and (not i or header[i - 1] != "."):
-            return header[i + 1]
+            if i + 1 < len(header):
+                return header[i + 1]
     return None
 
 
@@ -89,7 +112,22 @@ def parameter_count(tokens):
         if token == "," and not depth:
             count += 1
         depth += (token in ("<", "(")) - (token in (">", ")"))
-    raise ValueError("unclosed constructor parameter list")
+    raise ValueError("unclosed parameter list")
+
+
+def has_top_level_comma(tokens):
+    depth = 0
+    for token in tokens:
+        if token == "," and not depth:
+            return True
+        depth += (token in ("<", "(")) - (token in (">", ")"))
+    return False
+
+
+def is_constructor_prefix(prefix):
+    if prefix and prefix[0] in ("public", "protected", "private"):
+        prefix = prefix[1:]
+    return not prefix or (prefix[0] == "<" and prefix[-1] == ">")
 
 
 @dataclass
@@ -120,12 +158,13 @@ def references(tokens, nested):
 @dataclass
 class Sources:
     types: dict[str, JavaType] = field(default_factory=dict)
-    lines: dict[str, int] = field(default_factory=dict)
+    sloc: dict[str, int] = field(default_factory=dict)
     constructors: dict[str, list[int]] = field(default_factory=lambda: defaultdict(list))
+    methods: dict[str, list[int]] = field(default_factory=lambda: defaultdict(list))
     facades: list[str] = field(default_factory=list)
 
     def read(self, path, source):
-        self.lines[path] = source.count("\n") + int(bool(source) and not source.endswith("\n"))
+        self.sloc[path] = count_sloc(source)
         clean = NON_CODE.sub(section_marker if path == "LinuxService.java" else " ", source)
         tokens = TOKEN.findall(clean)
         # Gate 1 checks that the package matches the directory.
@@ -160,12 +199,11 @@ class Sources:
                     nested.add(name)
             elif scopes and scopes[-1] and "(" in header:
                 facade = in_facades and len(scopes) == 1
-                if facade or scopes[-1] in header:
-                    method = self.member(path, scopes, header)
-                    if facade and method == "syncAudioFocusPolicy":
-                        in_facades = False
-                    elif facade and method and "static" in header:
-                        self.facades.append(method)
+                method = self.member(path, scopes, header)
+                if facade and method == "syncAudioFocusPolicy":
+                    in_facades = False
+                elif facade and method and "static" in header:
+                    self.facades.append(method)
             if boundary == "{":
                 scopes.append(name)
 
@@ -186,7 +224,7 @@ class Sources:
             self.types[f"{package}.{name}" if package else name] = info
 
     def member(self, path, scopes, header):
-        """Recognize declarations at type depth, excluding calls and field initializers."""
+        """Recognize constructor and method declarations at direct type depth."""
         header = without_annotations(header)
         if "(" not in header:
             return None
@@ -194,14 +232,20 @@ class Sources:
         if not pos or "=" in header[:pos] or "new" in header[:pos]:
             return None
         name = header[pos - 1]
-        if name == scopes[-1]:
-            prefix = header[:pos - 1]
-            if prefix and prefix[0] in ("public", "protected", "private"):
-                prefix = prefix[1:]
-            if not prefix or (prefix[0] == "<" and prefix[-1] == ">"):
-                owner = ".".join(s for s in scopes if s)
-                self.constructors[f"{path}:{owner}"].append(parameter_count(header[pos + 1:]))
-        return name
+        if name in JAVA_KEYWORDS or not re.match(r"^[A-Za-z_$][\w$]*$", name):
+            return None
+        prefix = header[:pos - 1]
+        if has_top_level_comma(prefix):
+            return None
+        owner = ".".join(s for s in scopes if s)
+        n_params = parameter_count(header[pos + 1:])
+        if name == scopes[-1] and is_constructor_prefix(prefix):
+            self.constructors[f"{path}:{owner}"].append(n_params)
+            return name
+        if prefix:
+            self.methods[f"{path}:{owner}.{name}"].append(n_params)
+            return name
+        return None
 
     def class_graph(self):
         graph = {}
@@ -263,19 +307,18 @@ def components(graph):
             yield from visit(node)
 
 
-def edges(graph):
-    return {(a, b) for a, targets in graph.items() for b in targets}
-
-
 def cycles(graph):
     size = {}
     cyclic = set()
+    largest_group = set()
     for group in components(graph):
+        if len(group) > len(largest_group):
+            largest_group = group
         for node in group:
             size[node] = len(group)
             cyclic.update((node, other) for other in group.intersection(graph.get(node, ())))
     pairs = {(a, b) for a, b in cyclic if a < b and (b, a) in cyclic}
-    return size, cyclic, pairs
+    return size, cyclic, pairs, largest_group
 
 
 def package_graph(classes):
@@ -284,6 +327,16 @@ def package_graph(classes):
         package = package_of(name)
         packages[package].update(package_of(t) for t in targets if package_of(t) != package)
     return packages
+
+
+def rank_caps(mapping, threshold):
+    """Rank overloads by arity so reordering or deleting one cannot grant an extra large signature."""
+    caps = {}
+    for owner, counts in sorted(mapping.items()):
+        for rank, count in enumerate(sorted(counts, reverse=True), 1):
+            if count > threshold:
+                caps[owner if rank == 1 else f"{owner}#{rank}"] = count
+    return caps
 
 
 def measure(root, limits):
@@ -299,77 +352,102 @@ def measure(root, limits):
     for name, targets in classes.items():
         path = sources.types[name].path
         if path.startswith("core/"):
-            core.update(f"{path} -> {t}" for t in targets if not t.startswith("core."))
+            core.update(
+                f"{path} -> {t}"
+                for t in targets
+                if not t.startswith("core.") and t not in CORE_ALLOWED_ROOT_LEAVES
+            )
 
-    # Rank overloads by arity so reordering or deleting one cannot grant an
-    # extra large constructor. Every unpinned rank gets the default limit.
-    ctor_caps = {}
-    for owner, counts in sources.constructors.items():
-        for rank, count in enumerate(sorted(counts, reverse=True), 1):
-            if count > limits["max_new_ctor_params"]:
-                ctor_caps[owner if rank == 1 else f"{owner}#{rank}"] = count
-
-    package_sizes, package_edges, package_pairs = cycles(package_graph(classes))
-    class_sizes, _, class_pairs = cycles(classes)
-    return {
+    pkg_sizes, pkg_edges, pkg_pairs, pkg_largest = cycles(package_graph(classes))
+    cls_sizes, _, cls_pairs, cls_largest = cycles(classes)
+    metrics = {
         **limits,
         "core_dependencies": sorted(core),
-        "bidirectional_package_pairs": len(package_pairs),
-        "max_package_scc_size": max(package_sizes.values()),
-        "package_cycle_edges": sorted(f"{a} -> {b}" for a, b in package_edges),
-        "bidirectional_class_pairs": len(class_pairs),
-        "max_class_scc_size": max(class_sizes.values()),
-        "file_line_caps": {p: n for p, n in sources.lines.items() if n > limits["max_new_file_lines"]},
-        "ctor_param_caps": ctor_caps,
+        "bidirectional_package_pairs": len(pkg_pairs),
+        "max_package_scc_size": max(pkg_sizes.values()),
+        "package_cycle_edges": sorted(f"{a} -> {b}" for a, b in pkg_edges),
+        "bidirectional_class_pairs": len(cls_pairs),
+        "max_class_scc_size": max(cls_sizes.values()),
+        "file_sloc_caps": {p: n for p, n in sorted(sources.sloc.items()) if n > limits["max_new_file_sloc"]},
+        "ctor_param_caps": rank_caps(sources.constructors, limits["max_new_ctor_params"]),
+        "method_param_caps": rank_caps(sources.methods, limits["max_new_method_params"]),
         "linux_service_static_facades": len(sources.facades),
-        # Diagnostic evidence only. Acyclic additions are allowed and class
-        # cycles are checked by size/count, not by edge identity.
         "facade_names": sorted(sources.facades),
-        "class_dependencies": {n: sorted(ts) for n, ts in classes.items() if ts},
     }
+    diagnostics = {
+        "classes": classes,
+        "pkg_largest": sorted(pkg_largest),
+        "cls_largest": sorted(cls_largest),
+        "cls_pairs": sorted(f"{a} <-> {b}" for a, b in cls_pairs),
+        "pkg_pairs": sorted(f"{a} <-> {b}" for a, b in pkg_pairs),
+    }
+    return metrics, diagnostics
 
 
-GRAPH_METRICS = ("bidirectional_package_pairs", "max_package_scc_size",
-                 "bidirectional_class_pairs", "max_class_scc_size")
+GRAPH_METRICS = (
+    "bidirectional_package_pairs",
+    "max_package_scc_size",
+    "bidirectional_class_pairs",
+    "max_class_scc_size",
+)
 BREAK_CYCLE = "Break the cycle by extracting an interface or moving shared code down a layer."
 
 
-def graph_offenders(key, before, current):
-    """Show the new class edges responsible for a larger SCC or mutual pair."""
-    classes = current["class_dependencies"]
-    package = "package" in key
-    graph = package_graph(classes) if package else classes
-    sizes, cyclic, _ = cycles(graph)
-    added = edges(classes) - edges(before["class_dependencies"])
-    evidence = []
-    for a, b in sorted(added):
-        x, y = (package_of(a), package_of(b)) if package else (a, b)
-        if (x, y) not in cyclic:
-            continue
-        if "pairs" in key:
-            if (y, x) not in cyclic:
-                continue
-        elif sizes[x] <= before[key]:
-            continue
-        evidence.append(f"{a} -> {b}")
-    return ", ".join(evidence)
+def sample_items(items, limit=6):
+    if len(items) <= limit:
+        return ", ".join(items)
+    return ", ".join(items[:limit]) + f", ... (+{len(items) - limit} more)"
 
 
-def regressions(before, current):
-    for key, hint in (("core_dependencies", "Extract an interface in core and inject its implementation."),
-                      ("package_cycle_edges", BREAK_CYCLE)):
-        for edge in sorted(set(current[key]) - set(before[key])):
-            yield (f"{key} added {edge} (baseline {len(before[key])}, current {len(current[key])}, "
-                   f"edge previously absent). {hint}")
+def package_edge_classes(classes, pkg_edge):
+    src_pkg, _, dst_pkg = pkg_edge.partition(" -> ")
+    hits = [
+        f"{a} -> {b}"
+        for a, targets in sorted(classes.items())
+        if package_of(a) == src_pkg
+        for b in sorted(targets)
+        if package_of(b) == dst_pkg
+    ]
+    return sample_items(hits, limit=4)
+
+
+def regressions(before, current, diagnostics):
+    for edge in sorted(set(current["core_dependencies"]) - set(before["core_dependencies"])):
+        yield (
+            f"core_dependencies added {edge} "
+            f"(baseline {len(before['core_dependencies'])}, current {len(current['core_dependencies'])}). "
+            "Extract an interface in core and inject its implementation."
+        )
+
+    for edge in sorted(set(current["package_cycle_edges"]) - set(before["package_cycle_edges"])):
+        via = package_edge_classes(diagnostics["classes"], edge)
+        suffix = f" via {via}" if via else ""
+        yield (
+            f"package_cycle_edges added {edge}{suffix} "
+            f"(baseline {len(before['package_cycle_edges'])}, current {len(current['package_cycle_edges'])}). "
+            f"{BREAK_CYCLE}"
+        )
 
     for key in GRAPH_METRICS:
         if current[key] > before[key]:
-            offenders = graph_offenders(key, before, current)
-            yield f"{key} (baseline {before[key]}, current {current[key]}) via {offenders}. {BREAK_CYCLE}"
+            detail = ""
+            if key == "max_package_scc_size":
+                detail = f" (largest SCC: {sample_items(diagnostics['pkg_largest'])})"
+            elif key == "bidirectional_package_pairs":
+                detail = f" (mutual pairs: {sample_items(diagnostics['pkg_pairs'])})"
+            elif key == "max_class_scc_size":
+                detail = f" (largest SCC sample: {sample_items(diagnostics['cls_largest'])})"
+            elif key == "bidirectional_class_pairs":
+                detail = f" (mutual pairs sample: {sample_items(diagnostics['cls_pairs'])})"
+            yield (
+                f"{key} regressed (baseline {before[key]}, current {current[key]}){detail}. "
+                f"{BREAK_CYCLE}"
+            )
 
     for key, default, hint in (
-        ("file_line_caps", "max_new_file_lines", "Split the class or extract a focused helper."),
-        ("ctor_param_caps", "max_new_ctor_params", "Group related parameters or split the class."),
+        ("file_sloc_caps", "max_new_file_sloc", "Split the class or extract a focused helper."),
+        ("ctor_param_caps", "max_new_ctor_params", "Group related parameters or extract a resource owner."),
+        ("method_param_caps", "max_new_method_params", "Pass a cohesive parameter object instead of a wide argument list."),
     ):
         for name, count in current[key].items():
             cap = before[key].get(name, before[default])
@@ -379,8 +457,10 @@ def regressions(before, current):
     key = "linux_service_static_facades"
     if current[key] > before[key]:
         added = Counter(current["facade_names"]) - Counter(before["facade_names"])
-        yield (f"{key} in LinuxService.java (baseline {before[key]}, current {current[key]}) "
-               f"added {', '.join(added.elements())}. Call the owning controller directly.")
+        yield (
+            f"{key} in LinuxService.java (baseline {before[key]}, current {current[key]}) "
+            f"added {', '.join(added.elements())}. Call the owning controller directly."
+        )
 
 
 def report(before, current):
@@ -391,8 +471,17 @@ def report(before, current):
         return item if isinstance(item, int) else len(item)
 
     print(f"{'Architecture ratchet':<34} {'current':>9} {'baseline':>9}")
-    for key in (*DEFAULTS, "core_dependencies", *GRAPH_METRICS[:2], "package_cycle_edges",
-                *GRAPH_METRICS[2:], "file_line_caps", "ctor_param_caps", "linux_service_static_facades"):
+    for key in (
+        *DEFAULTS,
+        "core_dependencies",
+        *GRAPH_METRICS[:2],
+        "package_cycle_edges",
+        *GRAPH_METRICS[2:],
+        "file_sloc_caps",
+        "ctor_param_caps",
+        "method_param_caps",
+        "linux_service_static_facades",
+    ):
         print(f"{key:<34} {value(current, key):>9} {value(before, key):>9}")
 
 
@@ -402,10 +491,7 @@ def main(argv=None):
     parser.add_argument("--baseline", type=Path, help=f"default: <root>/{BASELINE}")
     parser.add_argument("--report", action="store_true", help="compare current metrics to baseline")
     parser.add_argument("--update-baseline", action="store_true", help="initialize or tighten the baseline")
-    parser.add_argument("--allow-regression", action="store_true", help="allow raising limits during an update")
     args = parser.parse_args(argv)
-    if args.allow_regression and not args.update_baseline:
-        parser.error("--allow-regression requires --update-baseline")
     path = args.baseline or args.root / BASELINE
     try:
         before = None
@@ -415,23 +501,29 @@ def main(argv=None):
             limits = {k: before[k] for k in DEFAULTS}
         elif not args.update_baseline:
             raise ValueError(f"missing {path}. Initialize it with --update-baseline.")
-        current = measure(args.root, limits)
+        current, diagnostics = measure(args.root, limits)
         if args.report:
             report(before, current)
-        failures = list(regressions(before, current)) if before is not None else []
+        failures = list(regressions(before, current, diagnostics)) if before is not None else []
         for failure in failures:
             print(f"Architecture ratchet: {failure}", file=sys.stderr)
-        if failures and not args.allow_regression:
+        if failures:
             if args.update_baseline:
-                print("Refusing to loosen the baseline without --allow-regression.", file=sys.stderr)
+                print(
+                    "Refusing to loosen the baseline. Refactor the regression instead "
+                    "(baseline updates are strictly monotonic).",
+                    file=sys.stderr,
+                )
             return 1
         if args.update_baseline:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(current, indent=2, sort_keys=True) + "\n", encoding="utf-8")
             print(f"Updated {path}")
-        elif any(current[k] != before[k] for k in current if k not in ("class_dependencies", "facade_names")):
-            print("Architecture debt decreased. Run tools/check-arch-ratchet.py --update-baseline "
-                  "to lock in the improvement.")
+        elif any(current[k] != before[k] for k in current if k != "facade_names"):
+            print(
+                "Architecture debt decreased. Run tools/check-arch-ratchet.py --update-baseline "
+                "to lock in the improvement."
+            )
         return 0
     except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
         print(f"Architecture ratchet could not check {args.root} against {path}: {exc}", file=sys.stderr)

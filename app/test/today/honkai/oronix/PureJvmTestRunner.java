@@ -2,6 +2,7 @@ package today.honkai.oronix;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -71,6 +72,8 @@ public final class PureJvmTestRunner {
         Locale display = Locale.getDefault(Locale.Category.DISPLAY);
         Locale format = Locale.getDefault(Locale.Category.FORMAT);
         TimeZone zone = TimeZone.getDefault();
+        PrintStream stdout = System.out;
+        PrintStream stderr = System.err;
         try (SuiteClassLoader loader = new SuiteClassLoader(classes)) {
             thread.setContextClassLoader(loader);
             System.setProperties((Properties) properties.clone());
@@ -88,6 +91,8 @@ public final class PureJvmTestRunner {
             Locale.setDefault(Locale.Category.DISPLAY, display);
             Locale.setDefault(Locale.Category.FORMAT, format);
             TimeZone.setDefault(zone);
+            System.setOut(stdout);
+            System.setErr(stderr);
         }
     }
 

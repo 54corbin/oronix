@@ -21,8 +21,9 @@
 - Build Zink and vGBM shims with `-nostdlib`, no `DT_NEEDED` or Android/RELR relocations. vGBM needs `-Wl,-Bsymbolic-functions` and zero internal `JUMP_SLOT` or `GLOB_DAT`. Host JNI tests also check shim dependencies and relocations.
 - `libhardware.so` needs unversioned global `FUNC` exports `hw_get_module` and `call_once` without `VERDEF` or `VERDEFNUM`. Forward to `pthread_once` without `<threads.h>` to avoid the NDK 30 `__RENAME`.
 - `make test` runs Janux (host binary and `janux/test/run.sh`), JNI (cached C objects, host stubs and mocks), then Java. `make bench-janux` adds benchmarks. Register host tests in `Makefile`.
-- `make test-java` runs `tools/check-arch.sh` and guest script syntax and line-ending checks. Register every pure-JVM class in `PURE_JVM_FILES` and `Makefile`. Build i18n and run plain `main()` tests without Android or JUnit.
-- Gate 8 runs `tools/check-agents.py`. A–D cover budgets, prose density, live paths, index parity, headers and module ownership. E caps each map at 20 distinct backticked internal source paths. Document package boundaries and stable entry points. Avoid class catalogs even when using bare filenames.
+- `make test-java` runs `tools/check-arch.sh`, guest script syntax/line-ending checks, and `python3 -m unittest discover -s tools -p 'test_*.py'` (even with `SKIP_JAVA_TESTS=1`). Register pure-JVM production classes once in `tools/pure-jvm-classes.txt`; `app/test/` `*Test` classes are auto-discovered and run in a single JVM with per-suite isolated `URLClassLoader` via `PureJvmTestRunner` (no Android or JUnit).
+- Gate 8 runs `tools/check-agents.py` (A–D: budgets, prose density, live paths, index parity, headers, ownership; E: `<= 12` unique internal source file paths per map).
+- Gate 9 runs `tools/check-arch-ratchet.py` against `tools/arch-ratchet-baseline.json` (pure Python stdlib, JDK-free: monotonic caps on `core/` reverse deps excluding `I18n`/`S`, package/class cycles & SCCs, SLOC `>1200`, ctor `>8` & method `>10` params, and `LinuxService` static facades). Run `--update-baseline` after reducing debt.
 
 ## CI and toolchain pitfalls
 
@@ -44,7 +45,8 @@ make i18n && make test-java
 make test-jni
 make test-janux
 make -C janux test SUITE=robind
-python3 -m unittest tools/test_check_agents.py tools/test_gen_release_manifest.py tools/test_run_wlcs.py tools/test_ltp_diff.py -v
+python3 -m unittest discover -s tools -p 'test_*.py' -v
+python3 tools/check-arch-ratchet.py --report
 
 # Optional upstream conformance suites (zero APK impact, isolated from daily make test)
 make test-wlcs

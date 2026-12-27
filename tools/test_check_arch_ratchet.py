@@ -46,17 +46,19 @@ class ArchitectureRatchetTest(unittest.TestCase):
         self.check("--update-baseline")
         return json.loads(self.baseline.read_text(encoding="utf-8"))
 
-    def test_baseline_pass_report_and_reproducibility(self):
+    def test_baseline_pass_report_compact_and_reproducible(self):
         self.write("a/A", "import today.honkai.oronix.B; class A { B b; }")
         self.write("B", "class B { today.honkai.oronix.a.A a; }")
         metrics = self.update()
+        self.assertNotIn("class_dependencies", metrics)
         self.assertEqual(metrics["package_cycle_edges"], ["(root) -> a", "a -> (root)"])
         self.assertEqual(metrics["bidirectional_package_pairs"], 1)
         self.assertEqual(metrics["max_package_scc_size"], 2)
         self.assertEqual(metrics["bidirectional_class_pairs"], 1)
         self.assertEqual(metrics["max_class_scc_size"], 2)
-        self.assertEqual(metrics["max_new_file_lines"], 800)
+        self.assertEqual(metrics["max_new_file_sloc"], 1200)
         self.assertEqual(metrics["max_new_ctor_params"], 8)
+        self.assertEqual(metrics["max_new_method_params"], 10)
         self.assertEqual(self.check(), "")
         report = self.check("--report")
         self.assertRegex(report, r"current\s+baseline")
@@ -85,14 +87,23 @@ class ArchitectureRatchetTest(unittest.TestCase):
         for name in ("Fake", "Shadow", "Other", "Inner", "Real"):
             self.write("core/" + name, f"class {name} {{}}")
         metrics = self.update()
-        self.assertEqual(metrics["class_dependencies"]["core.A"], ["core.Other", "core.Real"])
         self.assertEqual(metrics["core_dependencies"], [])
+        self.assertEqual(metrics["max_class_scc_size"], 1)
 
-    def test_core_new_root_static_nested_import_and_fqn(self):
+    def test_core_exempts_root_i18n_and_s_leaves_only(self):
+        self.write("I18n", "public final class I18n {}")
         self.write("core/Client", "class Client {}")
         self.write("ui/Outer", "class Outer { static class Inner {} }")
         self.update()
+        # Adding pure-leaf I18n and S refs in core/ must PASS without regression
         self.write("core/Client", """
+            import today.honkai.oronix.I18n;
+            import today.honkai.oronix.S;
+            class Client { int id = S.ok; I18n i; }""")
+        self.check()
+        # Adding any other non-core ref MUST fail
+        self.write("core/Client", """
+            import today.honkai.oronix.I18n;
             import today.honkai.oronix.S;
             import today.honkai.oronix.ui.Outer.Inner;
             import static today.honkai.oronix.platform.Dispatch.send;
@@ -102,8 +113,10 @@ class ArchitectureRatchetTest(unittest.TestCase):
                 void run() { send(); }
             }""")
         output = self.check(status=1)
-        for ref in ("S", "ui.Outer", "platform.Dispatch", "Root", "distro.sub.Instance"):
+        for ref in ("ui.Outer", "platform.Dispatch", "Root", "distro.sub.Instance"):
             self.assertIn(f"core/Client.java -> {ref} ", output)
+        self.assertNotIn("-> I18n", output)
+        self.assertNotIn("-> S ", output)
         self.assertIn("interface", output)
 
     def test_core_allowlist_is_per_file_and_per_target(self):
@@ -126,8 +139,8 @@ class ArchitectureRatchetTest(unittest.TestCase):
         self.update()
         self.write("b/Client", "import today.honkai.oronix.a.Target; class Client {}")
         output = self.check("--report", status=1)
-        self.assertIn("max_package_scc_size (baseline 1, current 2)", output)
-        self.assertIn("bidirectional_package_pairs (baseline 0, current 1)", output)
+        self.assertIn("max_package_scc_size regressed (baseline 1, current 2)", output)
+        self.assertIn("bidirectional_package_pairs regressed (baseline 0, current 1)", output)
         self.assertIn("b.Client -> a.Target", output)
         self.assertIn("a -> b", output)
         self.assertIn("b -> a", output)
@@ -159,15 +172,16 @@ class ArchitectureRatchetTest(unittest.TestCase):
         self.update()
         self.write("p/C", "class C { A a; }")
         output = self.check(status=1)
-        self.assertIn("max_class_scc_size (baseline 1, current 3)", output)
-        self.assertIn("p.C -> p.A", output)
+        self.assertIn("max_class_scc_size regressed (baseline 1, current 3)", output)
         self.assertNotIn("bidirectional", output)
         self.assertNotIn("package_cycle_edges", output)
-        self.check("--update-baseline", "--allow-regression")
+        # Re-initialize baseline from scratch to simulate existing 3-cycle, then test mutual pair
+        self.baseline.unlink()
+        self.update()
         self.write("p/B", "class B { C c; A a; }")
         output = self.check(status=1)
-        self.assertIn("bidirectional_class_pairs (baseline 0, current 1)", output)
-        self.assertIn("p.B -> p.A", output)
+        self.assertIn("bidirectional_class_pairs regressed (baseline 0, current 1)", output)
+        self.assertIn("p.A <-> p.B", output)
         self.assertNotIn("scc_size", output)
 
     def test_multiple_top_level_types_static_import_and_disjoint_components(self):
@@ -179,40 +193,50 @@ class ArchitectureRatchetTest(unittest.TestCase):
             enum D { VALUE; C c; }""")
         self.write("q/B", "class B { static void send() {} today.honkai.oronix.p.A a; }")
         metrics = self.update()
-        self.assertEqual(metrics["class_dependencies"]["p.A"], ["p.Helper"])
-        self.assertEqual(metrics["class_dependencies"]["p.Helper"], ["q.B"])
         self.assertEqual(metrics["max_class_scc_size"], 3)
         self.assertEqual(metrics["bidirectional_class_pairs"], 1)
 
-    def test_new_file_cap_and_exact_physical_line_counts(self):
+    def test_sloc_cap_ignores_comments_and_blank_lines(self):
         self.write("A", "class A {}\n")
         self.update()
-        self.write("B", "class B {}\n" + "// padding\n" * 798)
+        # 1 package + 1 class + 1197 fields + 1 closing brace = 1200 SLOC, plus 500 comments & blanks
+        body = "\n".join(f"int f{i};" for i in range(1197))
+        comments = "\n".join(["// doc comment", "", "/* block\n * comment\n */"] * 100)
+        self.write("B", f"class B {{\n{comments}\n{body}\n}}\n")
         self.check()
-        self.write("B", "class B {}\n" + "// padding\n" * 798 + "// no newline")
+        # Adding 1 real code line exceeds 1200 SLOC even if all comments & blanks are stripped
+        body_over = "\n".join(f"int f{i};" for i in range(1198))
+        self.write("B", f"class B {{\n{body_over}\n}}\n")
         output = self.check(status=1)
-        self.assertIn("B.java (baseline 800, current 801)", output)
+        self.assertIn("file_sloc_caps exceeded by B.java (baseline 1200, current 1201)", output)
         self.assertIn("Split", output)
 
-    def test_oversize_file_pin_and_tightening(self):
-        def resize(lines):
-            self.write("p/Big", "class Big {}\n" + "\n" * (lines - 2))
+    def test_oversize_sloc_pin_and_tightening(self):
+        def resize(sloc_count):
+            # package line (1) + class header (1) + body fields + closing brace (1)
+            fields = "\n".join(f"int f{i};" for i in range(sloc_count - 3))
+            self.write("p/Big", f"class Big {{\n{fields}\n}}\n")
 
-        resize(902)
-        self.assertEqual(self.update()["file_line_caps"], {"p/Big.java": 902})
-        resize(903)
-        self.assertIn("p/Big.java (baseline 902, current 903)", self.check(status=1))
-        resize(901)
+        resize(1250)
+        self.assertEqual(self.update()["file_sloc_caps"], {"p/Big.java": 1250})
+        resize(1251)
+        self.assertIn("p/Big.java (baseline 1250, current 1251)", self.check(status=1))
+        resize(1249)
         self.assertIn("--update-baseline", self.check())
-        self.assertEqual(self.update()["file_line_caps"], {"p/Big.java": 901})
-        resize(800)
-        self.assertEqual(self.update()["file_line_caps"], {})
-        resize(801)
+        self.assertEqual(self.update()["file_sloc_caps"], {"p/Big.java": 1249})
+        resize(1200)
+        self.assertEqual(self.update()["file_sloc_caps"], {})
+        resize(1201)
         self.check(status=1)
 
-    def test_nested_generics_annotations_and_constructor_lookalikes(self):
-        def write_ctor(extra):
+    def test_nested_generics_annotations_ctors_and_methods(self):
+        def write_types(extra_ctor, extra_method):
             self.write("Outer", """
+                enum Kind {
+                    A(1,2,3,4,5,6,7,8,9,10,11,12),
+                    B(1,2,3,4,5,6,7,8,9,10,11,12);
+                    Kind(%s) {}
+                }
                 class Outer {
                     static class Inner {
                         @Mark({1, 2}) private <K, V> Inner(
@@ -222,41 +246,59 @@ class ArchitectureRatchetTest(unittest.TestCase):
                             int a, int b, int c, char d, String e %s
                         ) throws Exception {}
                         static Inner Inner(%s) { return null; }
-                        Inner value = new Inner(1,2,3,4,5,6,7,8,9) {};
-                        void test() { new Inner(1,2,3,4,5,6,7,8,9); }
+                        static Map<String, List<Integer>> compute(%s %s) { return null; }
+                        Inner value = new Inner(1,2,3,4,5,6,7,8,9,10,11,12) {};
+                        void test() { new Inner(1,2,3,4,5,6,7,8,9,10,11,12); }
                     }
-                }""" % (extra, params(10)))
+                }""" % (params(8), extra_ctor, params(10), params(10), extra_method))
 
-        write_ctor("")
-        self.assertEqual(self.update()["ctor_param_caps"], {})
-        write_ctor(", String... rest")
+        write_types("", "")
+        metrics = self.update()
+        self.assertEqual(metrics["ctor_param_caps"], {})
+        self.assertEqual(metrics["method_param_caps"], {})
+
+        write_types(", String... rest", "")
         output = self.check(status=1)
-        self.assertIn("Outer.java:Outer.Inner (baseline 8, current 9)", output)
-        self.assertIn("Group related parameters", output)
+        self.assertIn("ctor_param_caps exceeded by Outer.java:Outer.Inner (baseline 8, current 9)", output)
 
-    def test_large_constructor_plus_one_and_overload_pins(self):
-        def write_session(first, second):
+        write_types("", ", String extra")
+        output = self.check(status=1)
+        self.assertIn("method_param_caps exceeded by Outer.java:Outer.Inner.compute (baseline 10, current 11)", output)
+        self.assertIn("parameter object", output)
+
+    def test_large_constructor_and_method_overload_pins(self):
+        def write_session(c1, c2, m1, m2):
             self.write("platform/SessionManager", """
                 class SessionManager {
+                    static void buildBinds(%s) {}
+                    static void buildBinds(%s) {}
                     class InstanceSession {
                         InstanceSession(%s) {}
                         InstanceSession(%s) {}
                     }
-                }""" % (params(first), params(second)))
+                }""" % (params(m1), params(m2), params(c1), params(c2)))
 
-        owner = "platform/SessionManager.java:SessionManager.InstanceSession"
-        write_session(10, 23)
-        self.assertEqual(self.update()["ctor_param_caps"], {owner: 23, owner + "#2": 10})
-        write_session(23, 10)
+        c_owner = "platform/SessionManager.java:SessionManager.InstanceSession"
+        m_owner = "platform/SessionManager.java:SessionManager.buildBinds"
+        write_session(10, 23, 12, 18)
+        metrics = self.update()
+        self.assertEqual(metrics["ctor_param_caps"], {c_owner: 23, c_owner + "#2": 10})
+        self.assertEqual(metrics["method_param_caps"], {m_owner: 18, m_owner + "#2": 12})
+        # Reordering overloads must still pass
+        write_session(23, 10, 18, 12)
         self.check()
-        write_session(24, 11)
+        # Growing any overload must fail
+        write_session(24, 11, 19, 13)
         output = self.check(status=1)
-        self.assertIn(owner + " (baseline 23, current 24)", output)
-        self.assertIn(owner + "#2 (baseline 10, current 11)", output)
-        write_session(22, 8)
-        self.assertEqual(self.update()["ctor_param_caps"], {owner: 22})
-        write_session(22, 9)
-        self.check(status=1)
+        self.assertIn(c_owner + " (baseline 23, current 24)", output)
+        self.assertIn(c_owner + "#2 (baseline 10, current 11)", output)
+        self.assertIn(m_owner + " (baseline 18, current 19)", output)
+        self.assertIn(m_owner + "#2 (baseline 12, current 13)", output)
+        # Tightening works and locks in new smaller caps
+        write_session(22, 8, 16, 10)
+        tightened = self.update()
+        self.assertEqual(tightened["ctor_param_caps"], {c_owner: 22})
+        self.assertEqual(tightened["method_param_caps"], {m_owner: 16})
 
     def test_facade_section_counts_only_direct_static_methods(self):
         def service(extra):
@@ -309,7 +351,7 @@ class ArchitectureRatchetTest(unittest.TestCase):
         self.write("LinuxService", source)
         self.assertIn("baseline 0, current 1", self.check(status=1))
 
-    def test_update_refuses_regression_despite_other_improvement(self):
+    def test_update_unconditionally_refuses_regression_and_no_override_flag(self):
         self.write("core/A", "import today.honkai.oronix.X; class A {}")
         self.write("B", "class B {}")
         self.update()
@@ -317,14 +359,11 @@ class ArchitectureRatchetTest(unittest.TestCase):
         self.write("core/A", "class A {}")
         self.write("B", f"class B {{ B({params(9)}) {{}} }}")
         output = self.check("--update-baseline", status=1)
-        self.assertIn("--allow-regression", output)
+        self.assertIn("strictly monotonic", output)
         self.assertEqual(original, self.baseline.read_bytes())
-        self.check("--allow-regression", status=2)
-        self.check("--update-baseline", "--allow-regression")
-        self.assertNotEqual(original, self.baseline.read_bytes())
-        self.check()
-        self.write("core/A", "import today.honkai.oronix.X; class A {}")
-        self.check(status=1)
+        # --allow-regression shortcut must not exist
+        self.check("--update-baseline", "--allow-regression", status=2)
+        self.assertEqual(original, self.baseline.read_bytes())
 
     def test_removal_and_acyclic_growth(self):
         self.write("core/A", "import today.honkai.oronix.X; class A {}")

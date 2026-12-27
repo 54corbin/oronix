@@ -9,7 +9,7 @@ Enforces 5 high-signal checks with zero third-party dependencies:
   C. Path & Index    -- Backticked repo paths exist on disk; AGENTS.md .agents/maps/*.md refs
                         match disk 1:1; every map has <!-- owns: ... --> & <!-- tests: ... -->.
   D. Module Ownership-- Every owns entry exists; all top-level Java/JNI/repo modules are claimed.
-  E. Source refs     -- Each map may cite at most 20 distinct internal Java/C source or header paths.
+  E. Source refs     -- Each map may cite at most 12 distinct internal Java/C source or header paths.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ AGENTS_MAX_BYTES = 16_384
 AGENTS_MAX_LINES = 220
 MAP_MAX_BYTES = 14_336
 MAP_MAX_LINES = 260
-MAX_MAP_SOURCE_FILE_REFS = 20
+MAX_MAP_SOURCE_FILE_REFS = 12
 SOURCE_DIR_PREFIXES = ("app/java/", "app/jni/", "janux/", "wm/")
 SOURCE_EXTENSIONS = (".java", ".c", ".h")
 MAX_LINE_BYTES = 480

@@ -152,7 +152,7 @@ else
     fi
 fi
 if [ "$c1_err" -eq 0 ]; then
-    pass "[1/8] Package-directory consistency & zero wildcard internal imports (${#ALL_SRC_FILES[@]} app, ${#ALL_TEST_FILES[@]} tests)"
+    pass "[1/9] Package-directory consistency & zero wildcard internal imports (${#ALL_SRC_FILES[@]} app, ${#ALL_TEST_FILES[@]} tests)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -185,7 +185,7 @@ for cls in "${ROOT_ANCHORS[@]}"; do
     fi
 done
 if [ "$c2_err" -eq 0 ]; then
-    pass "[2/8] Root Manifest/JNI anchor pinning (${#ROOT_ANCHORS[@]} classes in today.honkai.oronix)"
+    pass "[2/9] Root Manifest/JNI anchor pinning (${#ROOT_ANCHORS[@]} classes in today.honkai.oronix)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -201,7 +201,7 @@ if [ -n "$matches" ]; then
     c3_err=1
 fi
 if [ "$c3_err" -eq 0 ]; then
-    pass "[3/8] core/ boundary (no dependency on ui/store/template/gpu/portal/x11/desktop/usb/api)"
+    pass "[3/9] core/ boundary (no dependency on ui/store/template/gpu/portal/x11/desktop/usb/api)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -223,7 +223,7 @@ if [ -n "$matches" ]; then
     c4_err=1
 fi
 if [ "$c4_err" -eq 0 ]; then
-    pass "[4/8] store/ isolation (no imports from core/distro/gpu/display/input/x11/portal/platform/desktop/usb/api)"
+    pass "[4/9] store/ isolation (no imports from core/distro/gpu/display/input/x11/portal/platform/desktop/usb/api)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -266,7 +266,7 @@ if [ -n "$matches" ]; then
     c5_err=1
 fi
 if [ "$c5_err" -eq 0 ]; then
-    pass "[5/8] Pure-JVM zero-Android boundary (${#PURE_JVM_FILES[@]} production, ${#ALL_TEST_FILES[@]} test sources)"
+    pass "[5/9] Pure-JVM zero-Android boundary (${#PURE_JVM_FILES[@]} production, ${#ALL_TEST_FILES[@]} test sources)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -282,7 +282,7 @@ if [ -n "$matches" ]; then
     c6_err=1
 fi
 if [ "$c6_err" -eq 0 ]; then
-    pass "[6/8] Zero AndroidX & zero legacy AlertDialog/Spinner widgets"
+    pass "[6/9] Zero AndroidX & zero legacy AlertDialog/Spinner widgets"
 fi
 
 # ---------------------------------------------------------------------------
@@ -317,7 +317,7 @@ if [ -n "$c7_out" ]; then
     done <<< "$c7_out"
 fi
 if [ "$c7_err" -eq 0 ]; then
-    pass "[7/8] Manifest & Accessibility hygiene (main APK zero BIND_ACCESSIBILITY_SERVICE / AccessibilityService)"
+    pass "[7/9] Manifest & Accessibility hygiene (main APK zero BIND_ACCESSIBILITY_SERVICE / AccessibilityService)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -331,10 +331,10 @@ if [ "$c8_err" -ne 0 ]; then
             fail "$m"
         done <<< "$c8_out"
     else
-        fail "[8/8] Agent docs gate failed (tools/check-agents.py exited non-zero)"
+        fail "[8/9] Agent docs gate failed (tools/check-agents.py exited non-zero)"
     fi
 else
-    pass "[8/8] Agent docs gate ($c8_out)"
+    pass "[8/9] Agent docs gate ($c8_out)"
 fi
 
 # ---------------------------------------------------------------------------

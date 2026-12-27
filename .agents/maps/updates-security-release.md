@@ -36,8 +36,20 @@ Trace `platform/` refresh and installation through verification in `core/` to th
 Increment `android:versionCode` once per RC and again for final. Match the tag minus `v` in Manifest `versionName`, `MirrorLogic.DEFAULT_USER_AGENT` and `OronixActivity.FALLBACK_VERSION`. Commit the version bump, tag and push. CI checks tag against Manifest. Release tests must read the current version or use fixtures.
 
 - **RC** tags use `vX.Y.Z-rcN` for the next version. SemVer orders a prerelease below its matching stable version. Avoid rolling tags. Leave `## Unreleased` and legacy update metadata untouched. CI groups feat/fix commits, publishes GitHub prerelease, skips `release-meta` and sends the debug APK to Telegram dev.
-- **Final** tags use `vX.Y.Z`. Promote `## Unreleased` to `## vX.Y.Z (YYYY-MM-DD)` in `CHANGELOG.md`. Keep historical entries and bilingual two-level bullets. Telegram strips indented details. Optionally run `make sync-assets`.
+- **Final** tags use `vX.Y.Z`. Promote `## Unreleased` to `## vX.Y.Z (YYYY-MM-DD)` in `CHANGELOG.md`. Keep historical entries and bilingual (`### 中文` / `### English`) two-level bullets: short top-level summary with indented details (Telegram and release webhooks strip details). Cite diagnostic IDs (`OX-XXXXXX`) only in indented detail bullets and the commit body/trailer (`Refs: OX-XXXXXX`). Optionally run `make sync-assets`.
 - Final CI runs `make test` and release generator tests, signs release and debug APKs, generates schema v1 `release-manifest.json`, publishes GitHub Latest and updates the orphan `release-meta` branch. Keep `--check-downgrade-against` so exit 10 skips older reruns. Telegram receives the release APK in the formal channel and debug APK in dev. Asset freshness is advisory.
+
+## External Companion Repositories
+
+| Repository | Role |
+| :--- | :--- |
+| `Era-Nova/oronix-gpu` | Oronix Driver Spec v1 packs (Turnip, PanVK universal & Kirin 990), ECDSA P-256 signed `catalog/v2/index.json` & `rules-seed.json`. |
+| `Era-Nova/oronix-mirrors` | ECDSA P-256 signed official mirrors, Quick Profiles, GitHub proxies, extra caches & source catalog (`catalog/v1/index.json` & `mirrors-seed.json`). |
+| `Era-Nova/oronix-packages` | Managed `bases.{desktop,cli}`, zero-compile glue packages, `app-recipes.json`, presets, Store seeds, legacy `updates-v1.json`. |
+| `Era-Nova/oronix-keyboard` | Zero-network, zero-permission `Oronix KeyBridge` companion APK (`today.honkai.oronix.keybridge`, Binder IPC v1, same cert). |
+| `Era-Nova/oronix-usbbridge` | Zero-network `Oronix UsbBridge` companion APK (`today.honkai.oronix.usbbridge`, Binder IPC v1, policy ceiling) + Linux CLIs. |
+| `Era-Nova/oronix-api` | Zero-network `Oronix API` companion APK (`today.honkai.oronix.api`, Binder IPC v1, 5-domain policy ceiling) + `oronix-api-tools`. |
+| `qrzbing/nur-packages` | Built-in NUR Flake package source paired with Honkai Attic binary cache (`NixStoreLogic.QRZ_NUR_SOURCE_ID`). |
 
 ## Verification
 
