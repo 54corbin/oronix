@@ -34,6 +34,7 @@ public final class SettingsSearchLogic {
     public static final String TARGET_GPU_DRIVERS = "gpu_drivers";
     public static final String TARGET_COMPONENTS = "components";
     public static final String TARGET_USB = "usb";
+    public static final String TARGET_API = "api";
     public static final String TARGET_UPDATES = "updates";
     public static final String TARGET_GUEST_TURNIP = "guest_turnip";
     public static final String TARGET_HOST_TURNIP = "host_turnip";
@@ -217,13 +218,13 @@ public final class SettingsSearchLogic {
     }
 
     /**
-     * Builds the default Global Settings catalog covering all 34 primary targets plus deep sub-settings
+     * Builds the default Global Settings catalog covering all 35 primary targets plus deep sub-settings
      * across the 7 Global Settings sections, with bilingual new and legacy aliases.
      * Top-level settings are placed first so ties favor primary destinations, while deep sub-settings
      * rank above parent rows whenever a query directly matches the sub-setting title.
      */
     public static List<Entry> buildDefaultCatalog(boolean api31Plus, boolean api33Plus) {
-        List<Entry> entries = new ArrayList<>(80);
+        List<Entry> entries = new ArrayList<>(84);
 
         String secAppearance = I18n.t(S.main_sec_appearance_only);
         String secWindow = I18n.t(S.main_sec_window_display);
@@ -233,7 +234,7 @@ public final class SettingsSearchLogic {
         String secDefaultsData = I18n.t(S.main_sec_defaults_data);
         String secServiceAbout = I18n.t(S.main_sec_service_about);
 
-        /* ======================== TOP-LEVEL SETTINGS (ALL 34 TARGETS) ======================== */
+        /* ======================== TOP-LEVEL SETTINGS (ALL 35 TARGETS) ======================== */
 
         /* 1. Appearance */
         entries.add(new Entry(
@@ -289,11 +290,15 @@ public final class SettingsSearchLogic {
         entries.add(new Entry(
             TARGET_COMPONENTS, secComponents, I18n.t(S.main_set_components),
             I18n.t(S.main_set_components_sub),
-            "components extensions hub plugins companion oronix desktop keybridge usbbridge guest base runtime bases app compat rules recipes apk self update 组件 扩展 扩展插件 桌面扩展 伴侣 基础环境 底座 兼容规则 应用兼容 主程序 更新"));
+            "components extensions hub plugins companion oronix desktop keybridge usbbridge api oronix-api guest base runtime bases app compat rules recipes apk self update 组件 扩展 扩展插件 桌面扩展 伴侣 基础环境 底座 兼容规则 应用兼容 主程序 更新"));
         entries.add(new Entry(
             TARGET_USB, secComponents, I18n.t(S.main_set_usb),
             "UsbBridge · OTG · /dev/bus/usb · /mnt/usb",
             "usb usbbridge libusb fastboot adb dfu dfu-util openocd stlink jtag esp32 esptool espflash arduino-cli avrdude minicom mpremote pyserial flasher serial vtty ttyacm ttyusb /dev/ttyacm0 /dev/ttyusb0 ch340 ch341 ch343 cp210x ftdi pl2303 cdc-acm otg termux-usb oronix-usb oronix-usb-serial oronix-usb-flash oronix-usb-tools /dev/bus/usb /mnt/usb flash drive external ssd dolphin dualsense switch pro sdl hid hidapi libusb hid 烧录 刷机 串口 虚拟串口 串口透传 嵌入式 单片机 外设 透传 调试器 u盘 移动硬盘 usb存储 可移动存储 文件管理器 体感 陀螺仪 实例usb"));
+        entries.add(new Entry(
+            TARGET_API, secComponents, I18n.t(S.main_set_api),
+            "Oronix API \u00b7 oronix-api \u00b7 termux-*",
+            "api android oronix-api termux-api termux-battery-status termux-brightness termux-volume termux-vibrate termux-torch termux-tts-speak termux-sensor termux-toast termux-notification termux-notification-remove termux-notification-list termux-dialog termux-share termux-clipboard-get termux-clipboard-set termux-fingerprint termux-location termux-wifi-connectioninfo termux-wifi-scaninfo termux-camera-info termux-camera-photo termux-infrared-frequencies termux-infrared-transmit termux-open-url /run/oronix/api-tools /run/user/0/api.sock sensor camera gps location wifi bluetooth nfc infrared ir torch vibrate tts toast share 传感器 相机 拍照 定位 位置 手电筒 震动 语音 红外 蓝牙 设备能力 伴侣"));
         entries.add(new Entry(
             TARGET_HUD, secComponents, I18n.t(S.main_set_hud),
             I18n.t(S.main_set_hud_sub),
@@ -461,6 +466,14 @@ public final class SettingsSearchLogic {
             TARGET_USB, I18n.t(S.main_set_usb), I18n.t(S.setsec_usb_sdl_hid_title),
             I18n.t(S.setsec_usb_sdl_hid_sub),
             "dualsense switch pro sdl hid hidapi libusb hid sdl_hint_hidapi_libusb gyro motion 体感 陀螺仪 直通"));
+        entries.add(new Entry(
+            TARGET_API, I18n.t(S.main_set_api), I18n.t(S.setsec_api_termux_compat_title),
+            I18n.t(S.setsec_api_termux_compat_sub),
+            "termux-api termux-battery-status termux-brightness termux-volume termux-vibrate termux-torch termux-tts-speak termux-sensor termux-toast termux-notification termux-notification-remove termux-notification-list termux-dialog termux-share termux-clipboard-get termux-clipboard-set termux-fingerprint termux-location termux-wifi-connectioninfo termux-wifi-scaninfo termux-camera-info termux-camera-photo termux-infrared-frequencies termux-infrared-transmit termux-open-url /run/oronix/api-tools 兼容 命令 软链"));
+        entries.add(new Entry(
+            TARGET_API, I18n.t(S.main_set_api), I18n.t(S.setsec_api_sec_instances),
+            I18n.t(S.inst_set_api_sub),
+            "instance api opt-in per-instance oronix-api /run/user/0/api.sock 实例api 实例开关 独立开关"));
         entries.add(new Entry(
             TARGET_COMPONENTS, grpComp, I18n.t(S.setsec_comp_base_title),
             I18n.t(S.inst_manage_update_base_sub),

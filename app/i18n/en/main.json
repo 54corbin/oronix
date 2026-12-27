@@ -87,6 +87,7 @@
   "main.set_all_files_on": "On; Linux can read/write /mnt/sdcard",
   "main.set_all_logs": "Logs",
   "main.set_all_logs_short": "App, Wayland & event logs",
+  "main.set_api": "Android API",
   "main.set_app_lang": "App Language",
   "main.set_app_lang_sub": "UI language only; leaves guest locale unchanged",
   "main.set_audio": "Audio",
