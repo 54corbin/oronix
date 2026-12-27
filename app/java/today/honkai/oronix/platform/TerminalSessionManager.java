@@ -446,7 +446,8 @@ public final class TerminalSessionManager {
 
     static void attachOrStartDedicated(Context ctx, int termId, Instance inst, AppCatalog.LinuxApp app,
                                        Uri intentData, DedicatedTerminalUi ui) {
-        if (ctx == null || inst == null || app == null || ui == null) return;
+        if (ctx == null || inst == null || ui == null) return;
+        NEXT_TERM_ID.updateAndGet(next -> Math.max(next, termId + 1));
         DedicatedSession existing = null;
         DedicatedSession created = null;
         synchronized (DEDICATED_SESSIONS) {
@@ -457,7 +458,8 @@ public final class TerminalSessionManager {
                 }
             }
             if (existing == null) {
-                created = new DedicatedSession(termId, inst.id, app.key, app.name, intentData, ui);
+                created = new DedicatedSession(termId, inst.id, app != null ? app.key : "",
+                    app != null ? app.name : I18n.t(S.term_shell_tab, termId), intentData, ui);
                 DEDICATED_SESSIONS.add(created);
             }
         }
@@ -489,7 +491,8 @@ public final class TerminalSessionManager {
 
         SessionManager.notifyStateChanged();
         ReliabilityMonitor.maybeWarnHeavyWorkload(ctx);
-        String script = AppCatalog.buildLaunchScript(ctx, inst, app);
+        // A null app starts an independent interactive shell for a terminal tab.
+        String script = app != null ? AppCatalog.buildLaunchScript(ctx, inst, app) : null;
         startDedicatedScript(ctx.getApplicationContext(), created, inst, script);
     }
 

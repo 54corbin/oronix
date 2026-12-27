@@ -255,6 +255,7 @@ PURE_JVM_FILES=(
     "$JAVA_ROOT/gpu/GpuCatalogLogic.java"
     "$JAVA_ROOT/gpu/TurnipLogic.java"
     "$JAVA_ROOT/platform/AudioFocusLogic.java"
+    "$JAVA_ROOT/platform/TerminalTabsLogic.java"
     "$JAVA_ROOT/platform/DiagnosticsLogic.java"
     "$JAVA_ROOT/platform/ReliabilityLogic.java"
     "$JAVA_ROOT/portal/DbusCodec.java"
