@@ -131,6 +131,18 @@ Open **Settings → Components & Extensions** (under **Components, Drivers & Ext
   - **Create & switch tabs**: Tap **+** in the tab bar to open an independent shell in the same instance, up to **8 tabs in total (including the main tab)**. Tap a tab to switch to it; each tab keeps its own WebView content when switching. The main tab retains the original shared terminal or CLI app session.
   - **Close an extra tab**: Tap its **×** and confirm to close the tab and terminate that shell. The main tab is not closed this way.
   - **Session lifecycle**: Sessions are restored when Android recreates the page after a configuration change. Leaving the terminal page closes extra tabs and terminates their shells, while the main shared shell continues to stay resident under the existing behavior.
+  - **Inline images**: The bundled offline `@xterm/addon-image` **0.8.0**, compatible with the existing `xterm.js` **5.5.0**, supports **SIXEL** and **iTerm2 OSC 1337 inline images (IIP)**. IIP accepts PNG/JPEG/GIF as static frames only. **Kitty graphics is not supported**. Running `cat image.png` does not display an image: the application must emit a supported image protocol.
+  - **Limits & privacy**: Each tab has an independent **16 MiB** image cache, a **4,194,304-pixel** per-image limit, an **8 MiB per-sequence limit for SIXEL**, and an **8 MiB original image-file size limit for IIP** (the declared file size, not the Base64 payload). Base64 transport is approximately 4/3 of the original size, with additional transient decoding memory, so these limits are **not a total process-memory cap**. Over-limit images are not displayed; old cache entries are evicted FIFO and replaced by placeholders. The frontend does not automatically read Android or guest files or download remote images. Images survive tab switching, but after page recreation only the PTY session is retained: limited server scrollback means complete image-history restoration is not guaranteed.
+  - **WebView compatibility**: Some Android WebView/Chromium combinations may have upstream transparent-canvas compatibility issues that cause images to obscure text. Updating Android System WebView may help. This feature does not claim to fix upstream `xtermjs/xterm.js` issue **#5343**.
+
+  To display a local `image.png` from the guest shell without installing an additional image utility, emit IIP with standard shell tools:
+
+  ```sh
+  printf '\033]1337;File=inline=1;size=%s:' "$(wc -c < image.png | tr -d '[:space:]')"
+  base64 < image.png | tr -d '\r\n'
+  printf '\007\n'
+  ```
+
 - **Logs & redacted diagnostics**: View centralized app, Wayland (backed by an in-process `OronixWL` native log ring on OEM ROMs that suppress `logcat`), audio, and runtime logs in **Settings → View All Logs**, or use **one-tap copy / export (`.txt`) / upload (`OX-XXXXXX`)** for a redacted diagnostics report (including runtime ABI and GPU variant warnings) that automatically strips passwords, tokens, proxy URLs, and usernames before you attach it to an issue.
 
 ---

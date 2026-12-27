@@ -131,6 +131,18 @@ Oronix 使用统一、轻量且可读的便携 JSON 格式（`schemaVersion: 1`�
   - **新建与切换标签**：点击标签栏的 **+**，即可在同一实例中新建独立 Shell，**最多 8 个标签（含主标签）**。点击标签即可切换，切换时保留各自的 WebView 内容；主标签保留原共享终端或 CLI 应用会话。
   - **关闭额外标签**：点击额外标签的 **×** 并确认后，关闭该标签并结束对应 Shell。主标签不通过此方式关闭。
   - **会话生命周期**：Android 因配置变更重建页面时会恢复会话；退出终端页面时关闭额外标签并结束对应 Shell，主共享 Shell 仍按原有逻辑驻留。
+  - **内联图片**：固定内置离线 `@xterm/addon-image` **0.8.0**，适配现有 `xterm.js` **5.5.0**，支持 **SIXEL** 和 **iTerm2 OSC 1337 内联图片（IIP）**。IIP 仅支持 PNG/JPEG/GIF 静态帧，**不支持 Kitty graphics**。直接执行 `cat image.png` 不会显示图片，应用必须发送受支持的图片协议。
+  - **限制与隐私**：每个标签拥有独立的 **16 MiB** 图片缓存，单图上限 **4,194,304 像素**，SIXEL **单序列限制为 8 MiB**，IIP **原始图片文件限制为 8 MiB**（声明的文件字节数，而非 Base64 编码负载）。Base64 传输量约为原文件的 4/3，解码还需要额外瞬时内存，因此这些限制**不是总进程内存上限**。超限图片不显示，旧缓存按 FIFO 淘汰并留下占位。前端不会自动读取 Android 或客体文件，也不会下载远端图片。切换标签会保留图片，但页面重建时仅保留 PTY 会话，服务端 scrollback 有限，不能保证完整还原图片历史。
+  - **WebView 兼容性**：部分 Android WebView/Chromium 组合存在上游透明 canvas 兼容问题，可能导致图片遮挡文本，遇到时可尝试更新 Android System WebView。本功能不宣称修复上游 `xtermjs/xterm.js` **#5343** 问题。
+
+  在客体 Shell 中，可用标准 Shell 工具发送 IIP 显示本地 `image.png`，无需另装图片工具：
+
+  ```sh
+  printf '\033]1337;File=inline=1;size=%s:' "$(wc -c < image.png | tr -d '[:space:]')"
+  base64 < image.png | tr -d '\r\n'
+  printf '\007\n'
+  ```
+
 - **集中日志与脱敏诊断报告**：在 **设置 → 查看全部日志** 中统一查看应用、Wayland（在屏蔽 `logcat` 的 OEM ROM 上内置 `OronixWL` 进程内原生日志环自动兜底）、音频与运行时日志；支持**一键复制 / 导出（`.txt`）/ 上报（`OX-XXXXXX`）脱敏诊断报告**（含运行时 ABI 与 GPU 变体告警），提交 Issue 前会自动抹除密码、令牌、代理地址与用户名等敏感信息。
 
 ---

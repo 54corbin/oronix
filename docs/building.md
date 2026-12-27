@@ -91,6 +91,8 @@ Example with bind mounts:
 | Command | Toolchain | What It Verifies |
 | :--- | :--- | :--- |
 | `make test` | C toolchain + JDK 11+ | Full suite: runs `test-janux`, `test-jni`, and `test-java` |
+| `make test-terminal` | Node.js 18+ and `make`, no npm dependencies | Optional frontend transport/configuration, failure-fallback and vendor-integrity mock regressions. Not included in default `make test`; does not verify rendered pixels |
+| `make test-terminal-browser` | Node.js 22+ and Brave/Chromium | Optional real SIXEL/IIP image-pixel and terminal-reply checks using a separate test profile. Set `TERMINAL_BROWSER` to a browser executable if needed. This is not an Android WebView device test |
 | `make test-janux` / `make -C janux test` | `gcc`, `readelf`, `make` | Builds `janux` (0 relocations, 0 `PT_INTERP`) and runs all C regression suites (`fs`, `proc`, `sig`, `sysv`, `execmod`, `android`, `vinput`, `vusb`, `mount`) |
 | `make -C janux test SUITE=<name>` | `gcc`, `readelf`, `make` | Runs a single `janux` suite (equivalent to `./janux/test/run.sh --suite <name>`) |
 | `make bench-janux` / `make -C janux bench` | `gcc`, `readelf`, `make` | Runs the `janux` microbenchmark (`./janux/test/run.sh --bench`, supports `--markdown` / `--json`; see [Benchmarks](./benchmarks.md)) |

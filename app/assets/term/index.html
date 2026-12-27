@@ -13,6 +13,7 @@
 <div id="term"></div>
 <script src="/xterm.min.js"></script>
 <script src="/addon-fit.min.js"></script>
+<script src="/addon-image.min.js"></script>
 <script>
 (() => {
   const params = new URLSearchParams(location.search);
@@ -31,6 +32,32 @@
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
+  // Keep image storage per tab bounded. Decoding needs additional transient memory.
+  // The addon is bundled, including its WASM decoders, with no runtime downloads.
+  let imageAddon;
+  try {
+    imageAddon = new ImageAddon.ImageAddon({
+      enableSizeReports: true,
+      pixelLimit: 4194304,
+      sixelSupport: true,
+      sixelScrolling: true,
+      sixelPaletteLimit: 256,
+      sixelSizeLimit: 8388608,
+      storageLimit: 16,
+      showPlaceholder: true,
+      iipSupport: true,
+      iipSizeLimit: 8388608
+    });
+    term.loadAddon(imageAddon);
+  } catch (error) {
+    // A missing/unsupported decoder must not prevent access to the shell.
+    try {
+      if (imageAddon) imageAddon.dispose();
+    } catch (disposeError) {
+      console.warn("Terminal image cleanup failed", disposeError);
+    }
+    console.warn("Terminal images unavailable; continuing in text mode", error);
+  }
   term.open(document.getElementById("term"));
 
   let ws = null;

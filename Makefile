@@ -1,5 +1,6 @@
 CC ?= gcc
 AR ?= ar
+NODE ?= node
 HOST_ARCH := $(shell uname -m)
 HOST_ZINK_ARCH_FLAGS := $(if $(filter aarch64 arm64,$(HOST_ARCH)),-mno-outline-atomics,)
 
@@ -118,9 +119,17 @@ HOST_MOCK_DTNEEDED_SO := build/host/libmock_dtneeded_ctor.so
 HOST_DEPS := $(WL_CORE_OBJS:.o=.d) $(WL_HARNESS_OBJ:.o=.d) $(WL_TEST_OBJS:.o=.d) $(WLGPU_SC_HOST_OBJS:.o=.d) $(WLGPU_VK_HOST_OBJS:.o=.d) $(ZINK_TEST_OBJ:.o=.d) $(VGBM_TEST_OBJ:.o=.d) $(PA_HOST_OBJS:.o=.d) $(PTY_HOST_OBJS:.o=.d) $(GP_HOST_OBJS:.o=.d)
 
 .SECONDARY: $(WL_CORE_OBJS) $(WL_HARNESS_OBJ) $(WL_TEST_OBJS) $(WLGPU_SC_HOST_OBJS) $(WLGPU_VK_HOST_OBJS) $(ZINK_TEST_OBJ) $(VGBM_TEST_OBJ) $(PA_HOST_OBJS) $(PTY_HOST_OBJS) $(GP_HOST_OBJS)
-.PHONY: all i18n janux test test-janux test-jni test-java bench-janux android-bins apk clean
+.PHONY: all i18n janux test test-janux test-jni test-java test-terminal test-terminal-browser bench-janux android-bins apk clean
 
 all: janux
+
+# Optional dependency-free frontend checks. Keep Node out of the default test suite.
+test-terminal:
+	"$(NODE)" app/test/terminal_frontend_test.cjs
+
+# Optional real SIXEL/IIP pixel checks (Node 22+ and an isolated Chromium browser).
+test-terminal-browser:
+	"$(NODE)" app/test/terminal_browser_test.cjs
 
 i18n: tools/I18nCompiler.java $(wildcard app/i18n/*/*.json)
 	@mkdir -p build/gen build/i18n-assets

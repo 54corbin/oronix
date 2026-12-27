@@ -91,6 +91,8 @@ make -C janux && make -C janux test
 | 命令 | 所需工具链 | 验证内容 |
 | :--- | :--- | :--- |
 | `make test` | C 工具链 + JDK 11+ | 完整测试套件：依次运行 `test-janux`、`test-jni` 与 `test-java` |
+| `make test-terminal` | Node.js 18+ 与 `make`，无 npm 依赖 | 可选的前端传输、配置、失败降级及 vendor 完整性 mock 回归，不加入默认 `make test`；不验证实际渲染像素 |
+| `make test-terminal-browser` | Node.js 22+ 与 Brave/Chromium | 通过独立测试 profile 验证真实 SIXEL/IIP 图片像素与终端回复；可用 `TERMINAL_BROWSER` 指定浏览器程序。这不等同于 Android WebView 真机验收 |
 | `make test-janux` / `make -C janux test` | `gcc`、`readelf`、`make` | 编译 `janux`（校验 0 重定位、0 `PT_INTERP`）并运行全部 C 回归测试套件（`fs`、`proc`、`sig`、`sysv`、`execmod`、`android`、`vinput`、`vusb`、`mount`） |
 | `make -C janux test SUITE=<name>` | `gcc`、`readelf`、`make` | 仅运行单个 `janux` 测试套件（等价于 `./janux/test/run.sh --suite <name>`） |
 | `make bench-janux` / `make -C janux bench` | `gcc`、`readelf`、`make` | 运行 `janux` 微基准测试（`./janux/test/run.sh --bench`，支持 `--markdown` / `--json`；详见 [性能基准测试](./benchmarks.md)） |

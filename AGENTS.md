@@ -36,7 +36,7 @@ Android UI (Java 11, UiKit + FormBuilder, no AndroidX/Compose)
 | `app/java/today/honkai/oronix/` | Root package (10 Manifest/JNI anchors + `I18n`/`I18nAndroid`) + 13 domain subpackages. |
 | `wm/oronix-wm-niri/` | Reference external Linux desktop WM (`oronix-wm-niri`) speaking `oronix-wm-v1` over `/run/user/0/oronix-wm.sock`, packaged with `X-Oronix-Desktop-WM=true` `.desktop` + SVG icon (`Makefile`, `flake.nix`, `test_niri.c`). |
 | `app/i18n/` | Modular per-language JSON tables (`en/`, `zh-CN/`, each with `_meta.json` + 9 domain JSONs) compiled by `tools/I18nCompiler.java` into `S.java` and DEFLATE-compressed `assets/i18n/`. |
-| `app/assets/` | `compat/app-recipes.json` (offline bundled app compatibility rules), `term/` (offline `xterm.js`), `presets-index.json` (10 official presets), and `store-featured.json` (offline curated catalog seeds). Aquicast Web Client is NOT bundled in APK (fetched on demand from `Era-Nova/aquicast`). |
+| `app/assets/` | `compat/app-recipes.json` (offline bundled app compatibility rules), `term/` (offline `xterm.js` + pinned `@xterm/addon-image` 0.8.0 for bounded SIXEL/iTerm2 inline images, vendor provenance and MIT notices), `presets-index.json` (10 official presets), and `store-featured.json` (offline curated catalog seeds). Aquicast Web Client is NOT bundled in APK (fetched on demand from `Era-Nova/aquicast`). |
 | `app/test/` | 22 host-side C test suites (`wl_*_test.c` incl. `wl_primary_selection_test.c`, `wl_stream_test.c`, `wl_log_test.c`, `wl_desktop_proto_test.c`, `wl_desktop_sink_test.c` & `wl_wm_ipc_test.c`, `wlgpu_sc_test.c`, `wlgpu_vk_mode_test.c`, `zinkkopper_test.c`, `vgbm_test.c`, `pabridge_latency_test.c`, `ptybridge_test.c`, `gpbridge_test.c`, shared `wl_test_harness.{c,h}` + `stubs/`) and 47 pure-JVM Java unit tests (incl. `DesktopWmLogicTest`, `SurfaceSinkArbiterLogicTest`, `UpdateManifestLogicTest`, `ComponentHubLogicTest`, `UsbBridgeLogicTest`, `UsbServerLogicTest`, `UsbStorageLogicTest`, `SettingsSearchLogicTest`, `TerminalTabsLogicTest`) under `app/test/today/honkai/oronix/`. |
 | `janux/test/` | Modular `x86_64`/`aarch64` C regression tests & microbenchmark (`run.sh`). |
 | `tools/` | `check-arch.sh` (static architecture gate), `verify-dex-contracts.py` (post-DEX Manifest & JNI callback/native contract gate), `I18nCompiler.java`, `sign-apk.sh`. |
@@ -162,6 +162,12 @@ make i18n
 
 # Static architecture boundary gate
 ./tools/check-arch.sh
+
+# Optional offline terminal frontend checks (Node 18+, no npm install)
+make test-terminal
+
+# Optional real SIXEL/IIP pixels (Node 22+, Brave/Chromium; separate test profile)
+make test-terminal-browser
 
 # Pure-JVM Java unit tests (runs check-arch.sh + i18n + all 47 Java test classes)
 make test-java
