@@ -9,7 +9,6 @@ import android.util.Log;
 import java.io.File;
 import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.zip.ZipEntry;
@@ -46,11 +45,6 @@ public final class UsbToolsExtractor {
 
     private UsbToolsExtractor() {}
 
-    /** Extracts or reuses verified companion USB tools; returns {@code null} on graceful degradation. */
-    public static File extractOrReuse(Context ctx) {
-        return extractOrReuse(ctx, Collections.emptySet());
-    }
-
     /**
      * Extracts or reuses verified companion USB tools into a versioned cache directory, pruning
      * stale versions that are not in {@code activeDirNames}. Must be called off the UI thread.
@@ -59,13 +53,11 @@ public final class UsbToolsExtractor {
         if (ctx == null) return null;
         Context app = ctx.getApplicationContext();
         try {
-            if (!UsbBridgeVerifier.verifyInstalledPackage(app, UsbBridgeLogic.COMPANION_PACKAGE)) {
-                return null;
-            }
             CompanionPackageVerifier.VerifiedPackage vp =
                 CompanionPackageVerifier.verifySameSignaturePackage(
                     app, UsbBridgeLogic.COMPANION_PACKAGE, 0, true);
-            if (!vp.isOk() || vp.packageInfo == null || vp.applicationInfo == null) {
+            if (!vp.isOk() || !CompanionPackageVerifier.isApplicationUid(vp.uid)
+                    || vp.packageInfo == null || vp.applicationInfo == null) {
                 return null;
             }
             PackageInfo pi = vp.packageInfo;

@@ -1,5 +1,7 @@
 package today.honkai.oronix.usb;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -82,18 +84,19 @@ public final class UsbToolsLogic {
             return "Expected ELFDATA2LSB (" + ELFDATA2LSB + "), got " + eiData;
         }
 
-        int eType = u16le(data, 16);
+        ByteBuffer buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
+        int eType = buf.getShort(16) & 0xFFFF;
         if (eType != ET_DYN && eType != ET_EXEC) {
             return "Expected ET_DYN/ET_EXEC, got e_type=" + eType;
         }
-        int eMachine = u16le(data, 18);
+        int eMachine = buf.getShort(18) & 0xFFFF;
         if (eMachine != EM_AARCH64) {
             return "Expected EM_AARCH64 (" + EM_AARCH64 + "), got e_machine=" + eMachine;
         }
 
-        long ePhoff = i64le(data, 32);
-        int ePhentsize = u16le(data, 54);
-        int ePhnum = u16le(data, 56);
+        long ePhoff = buf.getLong(32);
+        int ePhentsize = buf.getShort(54) & 0xFFFF;
+        int ePhnum = buf.getShort(56) & 0xFFFF;
         if (ePhnum <= 0 || ePhnum == 0xFFFF) {
             return "Invalid program header count: " + ePhnum;
         }
@@ -111,10 +114,10 @@ public final class UsbToolsLogic {
         int ptLoadCount = 0;
         for (int i = 0; i < ePhnum; i++) {
             int phOff = (int) (ePhoff + (long) i * (long) ePhentsize);
-            int pType = i32le(data, phOff);
-            long pOffset = i64le(data, phOff + 8);
-            long pFilesz = i64le(data, phOff + 32);
-            long pMemsz = i64le(data, phOff + 40);
+            int pType = buf.getInt(phOff);
+            long pOffset = buf.getLong(phOff + 8);
+            long pFilesz = buf.getLong(phOff + 32);
+            long pMemsz = buf.getLong(phOff + 40);
 
             if (pType == PT_INTERP) {
                 return "Forbidden PT_INTERP segment in static binary";
@@ -134,7 +137,7 @@ public final class UsbToolsLogic {
                 long dynCount = pFilesz / ELF64_DYN_SIZE;
                 for (long d = 0L; d < dynCount; d++) {
                     int dOff = (int) (pOffset + d * ELF64_DYN_SIZE);
-                    long dTag = i64le(data, dOff);
+                    long dTag = buf.getLong(dOff);
                     if (dTag == DT_NULL) {
                         break;
                     }
@@ -169,11 +172,6 @@ public final class UsbToolsLogic {
             if (c == '/' || c == '\\' || c == '\0') return false;
         }
         return true;
-    }
-
-    /** Plans stale cache child names to delete, keeping {@code keepName}. */
-    public static List<String> planStaleCacheRemovals(Collection<String> existingNames, String keepName) {
-        return planStaleCacheRemovals(existingNames, keepName, Collections.emptySet());
     }
 
     /**
@@ -224,6 +222,15 @@ public final class UsbToolsLogic {
         return effectiveUsb && hasUsbTools && hasRuntimeDir;
     }
 
+    /**
+     * Returns {@code true} iff toggling per-instance USB passthrough requires restarting the
+     * instance for bind-mount changes to take effect (the instance is running and its current
+     * USB mount state differs from {@code wantEnabled}).
+     */
+    public static boolean needsRestartAfterToggle(boolean running, boolean usbActiveNow, boolean wantEnabled) {
+        return running && (usbActiveNow != wantEnabled);
+    }
+
     /** Formats the read-only bind spec {@code <hostDir>:/run/oronix/usb-tools:ro}, or {@code null} if invalid. */
     public static String buildUsbToolsBindSpec(String hostDir) {
         String norm = normalizeSafeHostDir(hostDir);
@@ -254,22 +261,5 @@ public final class UsbToolsLogic {
         while (end > 1 && s.charAt(end - 1) == '/') end--;
         if (end <= 1) return null;
         return s.substring(0, end);
-    }
-
-    private static int u16le(byte[] b, int off) {
-        return (b[off] & 0xFF) | ((b[off + 1] & 0xFF) << 8);
-    }
-
-    private static int i32le(byte[] b, int off) {
-        return (b[off] & 0xFF)
-            | ((b[off + 1] & 0xFF) << 8)
-            | ((b[off + 2] & 0xFF) << 16)
-            | ((b[off + 3] & 0xFF) << 24);
-    }
-
-    private static long i64le(byte[] b, int off) {
-        long lo = i32le(b, off) & 0xFFFFFFFFL;
-        long hi = i32le(b, off + 4) & 0xFFFFFFFFL;
-        return lo | (hi << 32);
     }
 }

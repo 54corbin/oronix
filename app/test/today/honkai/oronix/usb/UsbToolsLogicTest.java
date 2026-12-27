@@ -200,7 +200,7 @@ public final class UsbToolsLogicTest {
         List<String> existing = Arrays.asList(
             "100-1000", "101-2000", "102-3000", ".staging-1", "..", ".", "bad/name", "100-1000", null, ""
         );
-        List<String> toRemove = UsbToolsLogic.planStaleCacheRemovals(existing, "102-3000");
+        List<String> toRemove = UsbToolsLogic.planStaleCacheRemovals(existing, "102-3000", Collections.emptySet());
         check(Arrays.asList(".staging-1", "100-1000", "101-2000").equals(toRemove),
             "planStaleCacheRemovals prunes stale + staging, ignores unsafe/dup/keep: " + toRemove);
 
@@ -209,8 +209,8 @@ public final class UsbToolsLogicTest {
         check(Arrays.asList(".staging-1", "100-1000").equals(withActive),
             "planStaleCacheRemovals preserves active running cache dir: " + withActive);
 
-        check(UsbToolsLogic.planStaleCacheRemovals(null, "102-3000").isEmpty(),
-            "planStaleCacheRemovals handles null list");
+        check(UsbToolsLogic.planStaleCacheRemovals(null, "102-3000", null).isEmpty(),
+            "planStaleCacheRemovals handles null list and null activeNames");
 
         /* 5. Effective USB & vtty enablement helpers */
         check(!UsbToolsLogic.isUsbEffectivelyEnabled(false, false), "effectiveUsb(false, false) == false");
@@ -222,6 +222,16 @@ public final class UsbToolsLogicTest {
         check(!UsbToolsLogic.shouldStartVtty(false, true, true), "shouldStartVtty false when usb off");
         check(!UsbToolsLogic.shouldStartVtty(true, false, true), "shouldStartVtty false when tools missing");
         check(!UsbToolsLogic.shouldStartVtty(true, true, false), "shouldStartVtty false when rt missing");
+
+        /* 5b. Per-instance USB toggle restart-needed truth table */
+        check(!UsbToolsLogic.needsRestartAfterToggle(false, false, false), "stopped -> no restart (F,F,F)");
+        check(!UsbToolsLogic.needsRestartAfterToggle(false, false, true), "stopped -> no restart (F,F,T)");
+        check(!UsbToolsLogic.needsRestartAfterToggle(false, true, false), "stopped -> no restart (F,T,F)");
+        check(!UsbToolsLogic.needsRestartAfterToggle(false, true, true), "stopped -> no restart (F,T,T)");
+        check(!UsbToolsLogic.needsRestartAfterToggle(true, false, false), "running without USB, want OFF -> no restart");
+        check(UsbToolsLogic.needsRestartAfterToggle(true, false, true), "running without USB, want ON -> restart");
+        check(UsbToolsLogic.needsRestartAfterToggle(true, true, false), "running with USB, want OFF -> restart");
+        check(!UsbToolsLogic.needsRestartAfterToggle(true, true, true), "running with USB, want ON -> no restart");
 
         /* 6. Bind specs & daemon command */
         check("/data/nb/usb-tools/1-2:/run/oronix/usb-tools:ro".equals(

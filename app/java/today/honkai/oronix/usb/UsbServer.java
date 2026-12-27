@@ -45,8 +45,6 @@ public final class UsbServer {
     private static final Map<String, InstanceEndpoint> endpoints = new HashMap<>();
     private static final CopyOnWriteArrayList<StatusListener> statusListeners =
         new CopyOnWriteArrayList<>();
-    private static final CopyOnWriteArrayList<Runnable> disconnectListeners =
-        new CopyOnWriteArrayList<>();
     private static ExecutorService workerPool;
     private static ExecutorService vfsSyncExec;
     private static boolean clientListenerAttached = false;
@@ -170,18 +168,6 @@ public final class UsbServer {
         }
     }
 
-    public static void addDisconnectListener(Runnable listener) {
-        if (listener != null) {
-            disconnectListeners.addIfAbsent(listener);
-        }
-    }
-
-    public static void removeDisconnectListener(Runnable listener) {
-        if (listener != null) {
-            disconnectListeners.remove(listener);
-        }
-    }
-
     public static int activeInstanceCount() {
         synchronized (LOCK) {
             int count = 0;
@@ -243,16 +229,7 @@ public final class UsbServer {
         }
         cachedAuthorizedCount = 0;
         cachedDeviceCount = 0;
-        notifyDisconnectListeners();
         notifyStatusListeners();
-    }
-
-    private static void notifyDisconnectListeners() {
-        for (Runnable r : disconnectListeners) {
-            try {
-                r.run();
-            } catch (Throwable ignored) {}
-        }
     }
 
     /**
@@ -341,16 +318,25 @@ public final class UsbServer {
         cachedAuthorizedCount = UsbServerLogic.countAuthorizedDevices(initialCopy);
         cachedDeviceCount = initialCopy.size();
 
-        InstanceEndpoint replaced;
+        InstanceEndpoint replaced = null;
         boolean attachListener = false;
+        boolean disabledDuringRegister = false;
         synchronized (LOCK) {
-            appCtx = app;
-            replaced = endpoints.put(instId, ep);
-            ensureExecutorsLocked();
-            if (!clientListenerAttached) {
-                clientListenerAttached = true;
-                attachListener = true;
+            if (!PrefsStore.isUsbBridgeEnabled(app)) {
+                disabledDuringRegister = true;
+            } else {
+                appCtx = app;
+                replaced = endpoints.put(instId, ep);
+                ensureExecutorsLocked();
+                if (!clientListenerAttached) {
+                    clientListenerAttached = true;
+                    attachListener = true;
+                }
             }
+        }
+        if (disabledDuringRegister) {
+            teardownEndpoint(ep);
+            return false;
         }
         if (replaced != null) {
             teardownEndpoint(replaced);
