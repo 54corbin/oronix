@@ -48,6 +48,7 @@ import today.honkai.oronix.gpu.TurnipActivity;
 import today.honkai.oronix.gpu.TurnipLogic;
 import today.honkai.oronix.gpu.TurnipRepo;
 import today.honkai.oronix.gpu.TurnipStore;
+import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.TerminalActivity;
 import today.honkai.oronix.platform.UpdateHubStore;
 import today.honkai.oronix.store.StoreActivity;
@@ -251,12 +252,12 @@ public final class InstanceDetailActivity extends OronixActivity {
             finish();
             return;
         }
-        LinuxService.addStateListener(stateListener);
+        SessionManager.addStateListener(stateListener);
         WaylandServer.addWindowListener(winListener);
         if (pendingStorageCheck) {
             pendingStorageCheck = false;
             if (SystemSettingsIntents.hasAllFilesAccess(this)) {
-                String msg = LinuxService.runningCount() > 0
+                String msg = SessionManager.runningCount() > 0
                     ? I18n.t(S.main_storage_granted_restart)
                     : I18n.t(S.main_storage_granted);
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
@@ -274,7 +275,7 @@ public final class InstanceDetailActivity extends OronixActivity {
     protected void onOronixPause() {
         heroRefreshPending = false;
         mainHandler.removeCallbacks(pendingHeroRefresh);
-        LinuxService.removeStateListener(stateListener);
+        SessionManager.removeStateListener(stateListener);
         WaylandServer.removeWindowListener(winListener);
     }
 
@@ -283,7 +284,7 @@ public final class InstanceDetailActivity extends OronixActivity {
         heroRefreshPending = false;
         mainHandler.removeCallbacks(pendingHeroRefresh);
         mainHandler.removeCallbacks(pendingSearchRender);
-        LinuxService.removeStateListener(stateListener);
+        SessionManager.removeStateListener(stateListener);
         WaylandServer.removeWindowListener(winListener);
         super.onDestroy();
     }
@@ -320,7 +321,7 @@ public final class InstanceDetailActivity extends OronixActivity {
         page.setTitle(inst.name);
         page.setSubtitle(formatSubtitle(inst));
 
-        boolean running = LinuxService.isRunning(inst.id);
+        boolean running = SessionManager.isRunning(inst.id);
         heroHost.removeAllViews();
 
         FrameLayout card = running

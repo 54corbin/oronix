@@ -32,6 +32,8 @@ LinuxService（foregroundServiceType="specialUse|microphone"）
                 └─ 客体 Linux 用户态：Stage-0 Alpine + 共享 /nix + 按实例 glibc 运行时
 ```
 
+`LinuxService` 处理前台服务命令和运行时策略。调用方直接向 `platform/` 中的会话、进程和终端管理器查询状态。X11 通过主进程启动时注册的只读接口 `X11SessionAccess` 查询会话。第 3 项架构门禁将 `core/` 对 Oronix 内部代码的引用限定为 `core.*`、`I18n` 和 `S`。客体命令由 `platform/` 中的 `GuestCommandRunner` 执行。
+
 ---
 
 ## 核心子系统
@@ -67,6 +69,8 @@ LinuxService（foregroundServiceType="specialUse|microphone"）
 ### 内置 Wayland 合成器与原生桥接层
 
 Oronix 内置零外部依赖的纯 C Wayland 合成器（`libwlbridge.so`），在多实例间共享，并采用解耦的非阻塞 GPU / Binder 呈现架构（持有 `g_lock` 期间绝不执行 GPU、Binder 或阻塞调用）。每个 `xdg_toplevel` 1:1 映射为一个独立的 Android 多任务窗口（`WaylandActivity`）或外接显示器 `WaylandPresentation` 表面，或经延迟 `dlopen` 的 EGL/GLES2 桌面合成槽位（`wlgpu_stream.c`）托管于外部 Linux 桌面窗口管理器（`oronix-wm-v1`）之中。
+
+未导出的 `GpuProbeService` 在 `:gpu_probe` 进程中执行系统 Vulkan 只读探测和驱动首次加载预检。主进程按自定义 ICD 的 SHA-256 或系统 Vulkan 指纹缓存预检成功结果。所需 IPC 不可用时，主进程跳过本次驱动加载。呈现器保留独立的 `PENDING` 崩溃标记。探测进程空闲后自行退出。`ReliabilityLogic` 在判断主进程是否被终止时会排除这些退出记录。
 
 #### Wayland 协议支持
 

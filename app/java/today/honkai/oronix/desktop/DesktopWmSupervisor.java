@@ -6,7 +6,6 @@ import android.util.Log;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
-import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
@@ -69,7 +68,7 @@ final class DesktopWmSupervisor {
     }
 
     String getHostSocketPath() {
-        File rtDir = LinuxService.sessionRtDir(instanceId);
+        File rtDir = SessionManager.sessionRtDir(instanceId);
         if (rtDir == null || !rtDir.isDirectory()) return null;
         return new File(rtDir, DesktopWmLogic.SOCKET_NAME).getAbsolutePath();
     }
@@ -138,7 +137,7 @@ final class DesktopWmSupervisor {
     private void spawnAsync(int gen) {
         DesktopHostActivity.DESKTOP_EXEC.execute(() -> {
             if (stopped || gen != generation) return;
-            SessionManager.LaunchParams lp = LinuxService.sessionLaunchParams(instanceId);
+            SessionManager.LaunchParams lp = SessionManager.getLaunchParams(instanceId);
             if (lp == null || lp.rtDir == null || !lp.rtDir.isDirectory()) {
                 AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "wm",
                     "Cannot start WM '" + desktopWm + "': instance session not running");

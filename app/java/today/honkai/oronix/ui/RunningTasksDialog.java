@@ -42,10 +42,15 @@ import today.honkai.oronix.display.WindowTaskMatcher;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
+import today.honkai.oronix.platform.AppProcessRunner;
+import today.honkai.oronix.platform.ProcInstanceMapper;
 import today.honkai.oronix.platform.ReliabilityLogic;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.ReliabilityUi;
+import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.TerminalActivity;
+import today.honkai.oronix.platform.TerminalSessionManager;
+import today.honkai.oronix.platform.WakeLockController;
 
 /**
  * Live-updating dialog listing running Wayland/X11 windows, built-in terminals, and windowless
@@ -56,14 +61,14 @@ public final class RunningTasksDialog {
         public final List<WaylandServer.WindowSnapshot> windows;
         final int[] windowLinkedToken;
         final int[] windowLinkedPid;
-        final List<LinuxService.SharedTerminalInfo> sharedTerminals;
+        final List<TerminalSessionManager.SharedTerminalInfo> sharedTerminals;
         final List<TerminalActivity.DedicatedTerminalInfo> dedicatedTerminals;
-        public final List<LinuxService.RunningAppInfo> backgroundApps;
+        public final List<AppProcessRunner.RunningAppInfo> backgroundApps;
 
         public Snapshot(List<WaylandServer.WindowSnapshot> windows, int[] windowLinkedToken, int[] windowLinkedPid,
-                 List<LinuxService.SharedTerminalInfo> sharedTerminals,
+                 List<TerminalSessionManager.SharedTerminalInfo> sharedTerminals,
                  List<TerminalActivity.DedicatedTerminalInfo> dedicatedTerminals,
-                 List<LinuxService.RunningAppInfo> backgroundApps) {
+                 List<AppProcessRunner.RunningAppInfo> backgroundApps) {
             this.windows = windows;
             this.windowLinkedToken = windowLinkedToken;
             this.windowLinkedPid = windowLinkedPid;
@@ -85,9 +90,9 @@ public final class RunningTasksDialog {
     public static Snapshot collectSnapshot(String instIdFilter) {
         String filter = (instIdFilter != null && !instIdFilter.isEmpty()) ? instIdFilter : null;
         List<WaylandServer.WindowSnapshot> wins = WaylandServer.listWindows(filter);
-        List<LinuxService.SharedTerminalInfo> shared = LinuxService.listSharedTerminals(filter);
+        List<TerminalSessionManager.SharedTerminalInfo> shared = TerminalSessionManager.listSharedTerminals(filter);
         List<TerminalActivity.DedicatedTerminalInfo> dedicated = TerminalActivity.listDedicatedTerminals(filter);
-        List<LinuxService.RunningAppInfo> apps = LinuxService.listRunningApps(filter);
+        List<AppProcessRunner.RunningAppInfo> apps = AppProcessRunner.listRunningApps(filter);
 
         int wn = wins.size();
         int an = apps.size();
@@ -99,7 +104,7 @@ public final class RunningTasksDialog {
         }
         WindowTaskMatcher.AppMatchInput[] appInputs = new WindowTaskMatcher.AppMatchInput[an];
         for (int i = 0; i < an; i++) {
-            LinuxService.RunningAppInfo a = apps.get(i);
+            AppProcessRunner.RunningAppInfo a = apps.get(i);
             appInputs[i] = new WindowTaskMatcher.AppMatchInput(
                 a.token, a.pid, a.instanceId, a.appKey, a.wmClass, a.execBase, a.startTimeMs);
         }
@@ -110,12 +115,12 @@ public final class RunningTasksDialog {
         for (int i = 0; i < wn; i++) {
             int ai = match.windowToApp[i];
             if (ai >= 0 && ai < an) {
-                LinuxService.RunningAppInfo ra = apps.get(ai);
+                AppProcessRunner.RunningAppInfo ra = apps.get(ai);
                 linkedTokens[i] = ra.token;
                 linkedPids[i] = ra.pid;
             }
         }
-        List<LinuxService.RunningAppInfo> bgApps = new ArrayList<>();
+        List<AppProcessRunner.RunningAppInfo> bgApps = new ArrayList<>();
         for (int i = 0; i < an; i++) {
             if (!match.appHasWindow[i]) bgApps.add(apps.get(i));
         }
@@ -218,7 +223,7 @@ public final class RunningTasksDialog {
             syncingSwitch[0] = true;
             if (wakeSw.isChecked() != awake) wakeSw.setChecked(awake);
             syncingSwitch[0] = false;
-            wakeStateTv.setText(ReliabilityUi.wakeLockShortStatus(awake, LinuxService.isCpuWakeLockHeld()));
+            wakeStateTv.setText(ReliabilityUi.wakeLockShortStatus(awake, WakeLockController.isCpuWakeLockHeld()));
         };
         wakeSw.setOnCheckedChangeListener((b, on) -> {
             if (syncingSwitch[0]) return;
@@ -312,7 +317,7 @@ public final class RunningTasksDialog {
 
         Runnable cleanupListeners = () -> {
             healthHandler.removeCallbacks(healthTickRef[0]);
-            LinuxService.removeStateListener(stateListener);
+            SessionManager.removeStateListener(stateListener);
             WaylandServer.removeWindowListener(winListener);
             ExternalDisplayController.getInstance().removeListener(extListener);
         };
@@ -333,7 +338,7 @@ public final class RunningTasksDialog {
         dialog.setOnDismissListener(d -> cleanupListeners.run());
 
         styled.show();
-        LinuxService.addStateListener(stateListener);
+        SessionManager.addStateListener(stateListener);
         WaylandServer.addWindowListener(winListener);
         ExternalDisplayController.getInstance().ensureMonitoring(act);
         ExternalDisplayController.getInstance().addListener(extListener);
@@ -389,7 +394,7 @@ public final class RunningTasksDialog {
                 snap.windowLinkedToken[i], snap.windowLinkedPid[i], global, instNames));
         }
         /* 2. Built-in terminals (shared + dedicated) */
-        for (LinuxService.SharedTerminalInfo st : snap.sharedTerminals) {
+        for (TerminalSessionManager.SharedTerminalInfo st : snap.sharedTerminals) {
             if (count++ > 0) list.addView(UiKit.hairline(act, p, 52));
             list.addView(buildSharedTerminalRow(act, p, dialog, st, global, instNames));
         }
@@ -398,7 +403,7 @@ public final class RunningTasksDialog {
             list.addView(buildDedicatedTerminalRow(act, p, dialog, dt, global, instNames));
         }
         /* 3. Windowless background apps */
-        for (LinuxService.RunningAppInfo ra : snap.backgroundApps) {
+        for (AppProcessRunner.RunningAppInfo ra : snap.backgroundApps) {
             if (count++ > 0) list.addView(UiKit.hairline(act, p, 52));
             list.addView(buildBackgroundAppRow(act, p, dialog, ra, global, instNames));
         }
@@ -492,7 +497,7 @@ public final class RunningTasksDialog {
     }
 
     private static View buildSharedTerminalRow(Activity act, UiKit.Palette p, Dialog dialog,
-                                               LinuxService.SharedTerminalInfo st,
+                                               TerminalSessionManager.SharedTerminalInfo st,
                                                boolean global, Map<String, String> instNames) {
         String instName = !st.instanceName.isEmpty() ? st.instanceName : resolveInstName(instNames, st.instanceId);
         String title = global && !instName.isEmpty() ? I18n.t(S.tasks_term_title_inst, instName) : I18n.t(S.tasks_term_title);
@@ -513,7 +518,7 @@ public final class RunningTasksDialog {
             showTerminalMenu(act, dialog, v, st.instanceId, 0);
             return true;
         });
-        closeBtnOut[0].setOnClickListener(v -> LinuxService.closeTerminal(st.instanceId));
+        closeBtnOut[0].setOnClickListener(v -> TerminalSessionManager.closeSharedTerminal(st.instanceId));
         return row;
     }
 
@@ -548,7 +553,7 @@ public final class RunningTasksDialog {
     }
 
     private static View buildBackgroundAppRow(Activity act, UiKit.Palette p, Dialog dialog,
-                                              LinuxService.RunningAppInfo ra,
+                                              AppProcessRunner.RunningAppInfo ra,
                                               boolean global, Map<String, String> instNames) {
         String title = !ra.name.isEmpty() ? ra.name : (!ra.execBase.isEmpty() ? ra.execBase : ra.appKey);
         List<String> subParts = new ArrayList<>(3);
@@ -572,7 +577,7 @@ public final class RunningTasksDialog {
             showBackgroundAppMenu(act, dialog, v, ra);
             return true;
         });
-        closeBtnOut[0].setOnClickListener(v -> LinuxService.stopApp(ra.token));
+        closeBtnOut[0].setOnClickListener(v -> AppProcessRunner.stopApp(ra.token));
         return row;
     }
 
@@ -648,7 +653,7 @@ public final class RunningTasksDialog {
     private static void showWindowMenu(Activity act, Dialog dialog, View anchor,
                                        WaylandServer.WindowSnapshot w, int linkedToken) {
         int selfPid = Process.myPid();
-        int[] protectedPids = LinuxService.protectedPids();
+        int[] protectedPids = ProcInstanceMapper.protectedPids();
         boolean canForceKill = WindowTaskMatcher.canForceKillWindow(
             w.isX11, w.clientPid, linkedToken, selfPid, protectedPids);
 
@@ -703,8 +708,8 @@ public final class RunningTasksDialog {
                 WaylandServer.requestClose(w.winId);
             } else if (id == 3) {
                 boolean killed = false;
-                if (linkedToken > 0) killed = LinuxService.stopApp(linkedToken);
-                int[] freshProtected = LinuxService.protectedPids();
+                if (linkedToken > 0) killed = AppProcessRunner.stopApp(linkedToken);
+                int[] freshProtected = ProcInstanceMapper.protectedPids();
                 if (WindowTaskMatcher.canForceKillWindowPid(w.isX11, w.clientPid, Process.myPid(), freshProtected)) {
                     forceKillPidAsync(w.clientPid);
                     killed = true;
@@ -777,7 +782,7 @@ public final class RunningTasksDialog {
                 openLogs(act, instId);
             } else if (id == 3) {
                 if (termId > 0) TerminalActivity.closeDedicatedTerminal(termId);
-                else LinuxService.closeTerminal(instId);
+                else TerminalSessionManager.closeSharedTerminal(instId);
             }
             return true;
         });
@@ -785,7 +790,7 @@ public final class RunningTasksDialog {
     }
 
     private static void showBackgroundAppMenu(Activity act, Dialog dialog, View anchor,
-                                              LinuxService.RunningAppInfo ra) {
+                                              AppProcessRunner.RunningAppInfo ra) {
         PopupMenu pm = new PopupMenu(act, anchor);
         pm.getMenu().add(0, 1, 0, I18n.t(S.tasks_menu_logs));
         pm.getMenu().add(0, 2, 1, I18n.t(S.tasks_open_terminal));
@@ -799,7 +804,7 @@ public final class RunningTasksDialog {
                 dialog.dismiss();
                 TerminalActivity.bringTerminalToFront(act, ra.instanceId, 0);
             } else if (id == 3) {
-                LinuxService.stopApp(ra.token);
+                AppProcessRunner.stopApp(ra.token);
             }
             return true;
         });

@@ -25,6 +25,7 @@
 
 ## X11, drops and clipboard
 
+- `DndBridge` and `X11ImeBridge` read session state through `X11SessionAccess.current()`. `OronixApp` installs the `platform/` implementation in the main process. Before installation lookups return no session or sockets. Keep `x11/` free of `platform/` imports.
 - Supervise `xwayland-satellite -glamor none -nolisten tcp` per instance. Respawn on process exit or Unix socket loss. Without DRI3, append `lvp_icd.aarch64.json` for X11 fallback while retaining Wayland hardware ICDs.
 - Respect the 104-byte X11 Unix socket limit. Query XTEST, inspect master and both XTEST and Xwayland slaves, and avoid occupied or modifier keycodes. Use up to 32 temporary slots, reload XKB and pace press/release pairs one character at a time for WPS Qt5 XEmbed.
 - Keep virtual-modifier shortcuts FIFO with XTEST commits (queue limit 64). Route Android and desktop drops to `wl_data_device` or serialized XDND. Complete the atomic handshake at drop time, without hover-time XdndPosition previews.
@@ -53,6 +54,7 @@ java -cp build/test-classes today.honkai.oronix.api.ApiServerLogicTest
 java -cp build/test-classes today.honkai.oronix.api.ApiToolsLogicTest
 java -cp build/test-classes today.honkai.oronix.x11.ClipboardLogicTest
 java -cp build/test-classes today.honkai.oronix.x11.DndLogicTest
+java -cp build/test-classes today.honkai.oronix.x11.X11SessionAccessTest
 java -cp build/test-classes today.honkai.oronix.x11.X11WireCodecTest
 
 # Host C Wayland clipboard & primary-selection isolation suites

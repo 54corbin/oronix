@@ -60,7 +60,7 @@ final class SettingsApiSection implements SettingsSectionActivity.SectionControl
             ApiBridgeClient.getInstance().refreshStatus(act);
         }
         UpdateHubStore.addListener(hubListener);
-        LinuxService.addStateListener(stateListener);
+        SessionManager.addStateListener(stateListener);
         UpdateHubStore.refreshSnapshotAsync(act);
         host.render();
     }
@@ -69,14 +69,14 @@ final class SettingsApiSection implements SettingsSectionActivity.SectionControl
     public void onPause(String section) {
         ApiBridgeClient.getInstance().removeListener(apiListener);
         UpdateHubStore.removeListener(hubListener);
-        LinuxService.removeStateListener(stateListener);
+        SessionManager.removeStateListener(stateListener);
     }
 
     @Override
     public void onDestroy(String section) {
         ApiBridgeClient.getInstance().removeListener(apiListener);
         UpdateHubStore.removeListener(hubListener);
-        LinuxService.removeStateListener(stateListener);
+        SessionManager.removeStateListener(stateListener);
     }
 
     @Override
@@ -298,7 +298,7 @@ final class SettingsApiSection implements SettingsSectionActivity.SectionControl
         if (wantEnabled && !PrefsStore.isApiBridgeEnabled(ctx)) {
             LinuxService.setApiBridgeEnabled(ctx, true);
         }
-        boolean running = LinuxService.isRunning(cur.id);
+        boolean running = SessionManager.isRunning(cur.id);
         boolean apiActive = running && SessionManager.isInstanceApiActive(cur.id);
         return ApiToolsLogic.needsRestartAfterToggle(running, apiActive, wantEnabled)
             ? InstanceApiToggleResult.APPLIED_RESTART_NEEDED
@@ -318,7 +318,7 @@ final class SettingsApiSection implements SettingsSectionActivity.SectionControl
     }
 
     private static String formatInstanceApiSubtitle(String instId, boolean instApiEnabled, boolean globalApiEnabled) {
-        boolean running = LinuxService.isRunning(instId);
+        boolean running = SessionManager.isRunning(instId);
         boolean activeApi = running && SessionManager.isInstanceApiActive(instId);
         if (running) {
             if (instApiEnabled && !globalApiEnabled) return I18n.t(S.setsec_api_inst_running_global_off);
@@ -366,7 +366,7 @@ final class SettingsApiSection implements SettingsSectionActivity.SectionControl
 
     private static boolean hasRunningApiInstanceNeedingRestart(Context ctx) {
         for (Instance inst : InstanceStore.list(ctx)) {
-            if (inst.apiBridgeEnabled && LinuxService.isRunning(inst.id)
+            if (inst.apiBridgeEnabled && SessionManager.isRunning(inst.id)
                     && !SessionManager.isInstanceApiActive(inst.id)) {
                 return true;
             }
@@ -376,7 +376,7 @@ final class SettingsApiSection implements SettingsSectionActivity.SectionControl
 
     private static boolean hasRunningApiActiveInstance(Context ctx) {
         for (Instance inst : InstanceStore.list(ctx)) {
-            if (LinuxService.isRunning(inst.id) && SessionManager.isInstanceApiActive(inst.id)) {
+            if (SessionManager.isRunning(inst.id) && SessionManager.isInstanceApiActive(inst.id)) {
                 return true;
             }
         }

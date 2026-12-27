@@ -40,6 +40,7 @@ import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.platform.AppProcessRunner;
 import today.honkai.oronix.platform.PrivacyController;
 import today.honkai.oronix.platform.ProcInstanceMapper;
+import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.TerminalActivity;
 import today.honkai.oronix.ui.SettingsSectionActivity;
 import today.honkai.oronix.x11.WaylandClipboardBridge;
@@ -114,7 +115,7 @@ public final class WaylandTaskController {
             String wmCmd = DesktopWmLogic.normalizeDesktopWm(app.execClean);
             if (!DesktopWmLogic.isEnabled(wmCmd)) return;
             Intent i;
-            if (LinuxService.isRunning(inst.id) && WaylandServer.isRunning()) {
+            if (SessionManager.isRunning(inst.id) && WaylandServer.isRunning()) {
                 i = DesktopHostActivity.buildIntent(ctx, inst.id, wmCmd, app.name, app.key);
                 i.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
             } else {

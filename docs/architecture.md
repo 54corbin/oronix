@@ -32,6 +32,8 @@ LinuxService (foregroundServiceType="specialUse|microphone")
                 └─ Guest Linux userspace: Stage-0 Alpine + shared /nix + per-instance glibc runtime
 ```
 
+`LinuxService` handles foreground service commands and runtime policy. Callers query the session, process and terminal managers in `platform/` directly. X11 uses the read-only `X11SessionAccess` interface installed at main-process startup. Gate 3 limits Oronix references in `core/` to `core.*`, `I18n` and `S`. `GuestCommandRunner` in `platform/` executes guest commands.
+
 ---
 
 ## Core Subsystems
@@ -67,6 +69,8 @@ For module-level C internals, memory layouts, and compile-time feature flags (`J
 ### Built-In Wayland Compositor & Native Bridges
 
 Oronix ships a zero-dependency pure-C Wayland compositor (`libwlbridge.so`) shared across instances, with decoupled non-blocking GPU/Binder presentation (`g_lock` is never held across GPU, Binder, or blocking calls). Each `xdg_toplevel` maps 1:1 to an Android multitasking window (`WaylandActivity`) or external `WaylandPresentation` surface, or can be hosted inside an external Linux Desktop WM (`oronix-wm-v1`) via the lazy-`dlopen` EGL/GLES2 desktop compositor sink (`wlgpu_stream.c`).
+
+The non-exported `GpuProbeService` runs read-only System Vulkan queries and first-load driver checks in `:gpu_probe`. The main process caches successful checks by custom ICD SHA-256 or System Vulkan fingerprint. If a required IPC call is unavailable, it skips that driver attempt. The presenter keeps its own `PENDING` crash marker. The probe process exits when idle. `ReliabilityLogic` excludes these exits when identifying main-process kills.
 
 #### Wayland Protocol Support
 

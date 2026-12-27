@@ -50,8 +50,10 @@ import today.honkai.oronix.input.WaylandImeController;
 import today.honkai.oronix.input.WaylandImeHost;
 import today.honkai.oronix.input.WaylandKeyHost;
 import today.honkai.oronix.input.WaylandKeyboardController;
+import today.honkai.oronix.platform.AppProcessRunner;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.ReliabilityUi;
+import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.TerminalActivity;
 import today.honkai.oronix.ui.SettingsSectionActivity;
 
@@ -145,7 +147,7 @@ public final class TouchpadControllerActivity extends Activity
         if (isAlive() && isStartMenuOpen()) startMenu.onInstanceStateChanged();
     };
 
-    private final LinuxService.LaunchListener startMenuLaunchListener = new LinuxService.LaunchListener() {
+    private final AppProcessRunner.LaunchListener startMenuLaunchListener = new AppProcessRunner.LaunchListener() {
         @Override public void onAppExited(int token, int exitCode, String tail) {
             PendingStartLaunch psl = pendingStartLaunches.get(token);
             if (psl == null) return;
@@ -238,7 +240,7 @@ public final class TouchpadControllerActivity extends Activity
         if (!attachedToController) { finish(); return; }
 
         WaylandServer.addWindowListener(winListener);
-        LinuxService.addLaunchListener(startMenuLaunchListener);
+        AppProcessRunner.addLaunchListener(startMenuLaunchListener);
         registerBackCallback();
         syncModifierBarVisuals();
         syncCaptureChip();
@@ -346,7 +348,7 @@ public final class TouchpadControllerActivity extends Activity
         ExternalDisplayController ext = ExternalDisplayController.getInstance();
         ext.onControllerResumed(this);
         ext.addListener(extSettingsListener);
-        LinuxService.addStateListener(linuxStateListener);
+        SessionManager.addStateListener(linuxStateListener);
         if (activeWinId > 0) {
             WaylandServer.setSoftCursor(activeWinId, true);
             if (hasWindowFocus() && !isStartMenuOpen()) WaylandServer.setFocus(activeWinId, true);
@@ -378,7 +380,7 @@ public final class TouchpadControllerActivity extends Activity
         resumed = false;
         KeyBridgeClient.getInstance().detachHost(this);
         dismissDockMenu(); dismissStartMenu();
-        LinuxService.removeStateListener(linuxStateListener);
+        SessionManager.removeStateListener(linuxStateListener);
         ExternalDisplayController.getInstance().removeListener(extSettingsListener);
         DimWakeContainer.applyOledWindowBrightness(getWindow(), false);
         keyboard.resetEscapeState();
@@ -460,8 +462,8 @@ public final class TouchpadControllerActivity extends Activity
         dismissDockMenu(); dismissStartMenu();
         pendingStartLaunches.clear();
         if (mouseController != null) mouseController.clearRestoreFlags();
-        LinuxService.removeStateListener(linuxStateListener);
-        LinuxService.removeLaunchListener(startMenuLaunchListener);
+        SessionManager.removeStateListener(linuxStateListener);
+        AppProcessRunner.removeLaunchListener(startMenuLaunchListener);
         ExternalDisplayController.getInstance().removeListener(extSettingsListener);
         DimWakeContainer.applyOledWindowBrightness(getWindow(), false);
         WaylandServer.removeWindowListener(winListener);
@@ -834,7 +836,7 @@ public final class TouchpadControllerActivity extends Activity
             PendingStartLaunch stale = pendingStartLaunches.valueAt(i);
             if (stale == null || (now - stale.launchedAtMs) > 30_000L) pendingStartLaunches.removeAt(i);
         }
-        int token = LinuxService.nextLaunchToken();
+        int token = AppProcessRunner.nextLaunchToken();
         pendingStartLaunches.put(token, new PendingStartLaunch(inst.id, app, now));
         LinuxService.launchApp(this, inst.id, app.key, token);
         Toast.makeText(this, I18n.t(S.launch_starting, app.name), Toast.LENGTH_SHORT).show();

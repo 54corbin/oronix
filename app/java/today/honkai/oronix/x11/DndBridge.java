@@ -32,7 +32,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import today.honkai.oronix.I18n;
-import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
@@ -205,7 +204,7 @@ public final class DndBridge {
             guestPaths, singleImageHostFile, singleImageMime);
         if (entries.isEmpty()) return false;
         if (isX11) {
-            List<String> socks = LinuxService.xwaylandSocketPathsForInstance(instId);
+            List<String> socks = X11SessionAccess.current().xwaylandSocketPathsForInstance(instId);
             int lw = logicalW > 0 ? logicalW : 1280;
             int lh = logicalH > 0 ? logicalH : 720;
             return X11DndBridge.performDrop(socks, title, appId, logicalX, logicalY, lw, lh, entries);
@@ -330,16 +329,17 @@ public final class DndBridge {
         File stageDir = null;
         String stageKey = null;
         boolean delivered = false;
+        X11SessionAccess sessions = X11SessionAccess.current();
         String instId = snap.instId;
         try {
             if ((instId == null || instId.isEmpty()) && snap.clientPid > 0) {
-                instId = LinuxService.instanceIdForPid(snap.clientPid);
+                instId = sessions.instanceIdForPid(snap.clientPid);
             }
             if (instId == null || instId.isEmpty()) {
-                instId = LinuxService.soleRunningInstanceId();
+                instId = sessions.soleRunningInstanceId();
             }
-            File rtDir = LinuxService.sessionRtDir(instId);
-            String[] binds = LinuxService.sessionBinds(instId);
+            File rtDir = sessions.sessionRtDir(instId);
+            String[] binds = sessions.sessionBinds(instId);
             List<DndLogic.PayloadEntry> entries;
             boolean usedStagedCopy = false;
             boolean hasNonImageStaged = false;
@@ -437,7 +437,7 @@ public final class DndBridge {
 
             boolean ok;
             if (snap.isX11) {
-                List<String> socks = LinuxService.xwaylandSocketPathsForInstance(instId);
+                List<String> socks = sessions.xwaylandSocketPathsForInstance(instId);
                 ok = X11DndBridge.performDrop(socks, snap.title, snap.appId,
                     snap.x, snap.y, snap.viewW, snap.viewH, entries);
             } else {

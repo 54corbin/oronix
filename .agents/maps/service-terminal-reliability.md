@@ -5,9 +5,10 @@
 
 ## Boundaries and lifetime
 
-- `app/java/today/honkai/oronix/LinuxService.java` owns Android foreground service actions. Follow session, process, terminal and wake lock ownership into `app/java/today/honkai/oronix/platform/`. Trace bridge startup through partial failure and shutdown, including portal, Xwayland and USB storage.
-- `app/java/today/honkai/oronix/core/` provides preferences, guest launch and shared utilities. Respect the root package and dependency gates. Keep log, script, JSON, reliability and diagnostic logic testable without Android.
-- `OronixApp` initializes language and script support and forwards configuration changes without cold-start script I/O or JNI loading. Atomically sync `app/assets/scripts/bin/` into `/etc/oronix/scripts/` (0755, prune stale scripts) before guest pipe launch and during runtime config sync. Clean stale runtime and retired cache directories in the background.
+- `app/java/today/honkai/oronix/LinuxService.java` owns foreground service commands, notifications and runtime policy changes. In `app/java/today/honkai/oronix/platform/`, query `SessionManager` for instance state, `AppProcessRunner` for launch events and running apps, `TerminalSessionManager` for PTYs, `WakeLockController` for lock state and `ProcInstanceMapper` for PID attribution.
+- `app/java/today/honkai/oronix/core/` supplies configuration, persistence and shared utilities with zero reverse dependencies. Gate 3 allows only `core.*`, `I18n` and `S` within Oronix. `GuestCommandRunner` in `platform/` executes guest commands over PTY pipes and records failures.
+- `OronixApp` compares `Application.getProcessName()` with the package name. Only the main process initializes app state and handles configuration and memory callbacks. Keep script I/O and JNI loading off the cold start path.
+- Atomically sync `app/assets/scripts/bin/` into `/etc/oronix/scripts/` (0755, prune stale scripts) before guest pipe launch and during runtime config sync. Clean stale runtime and retired cache directories in the background.
 - Use the least privileged active subset of `specialUse|microphone`. Preserve notification actions `ACTION_STOP_ALL`, `ACTION_DISABLE_MIC`, `ACTION_DISABLE_USB` (disconnect both device and storage sessions), `ACTION_DISABLE_API` and `ACTION_RESTORE_AUDIO`.
 - Dispatch `today.honkai.oronix.LAUNCH_APP` and `oronix://launch` only to visible, non-terminal GUI catalog apps.
 
@@ -16,7 +17,7 @@
 - `InstanceLifecycleState` publishes only `RUNNING` sessions to launches and notifications. A stop during `STARTING` cancels publication. The starter rolls back its `SessionResources` before aborting. Each instance owns one lease per shared bridge.
 - `SessionManager` detaches a running session into `STOPPING` once. Service destruction queues teardown after any in-flight worker command. Only the matching session can finish teardown. If cleanup throws, wake the waiter with failure and retain the busy slot. Never infer filesystem safety from the running count.
 - Reset and delete reserve the next stopped transition through `runExclusiveInstanceMutation`. Abort on contention, interruption or a 15-second stop timeout. Hold `MUTATING` through all rootfs and store changes.
-- Route microphone, audio focus and CPU wake lock writes through `LinuxService`, including notification actions and config imports. Their `PrefsStore` setters only persist values.
+- Route microphone, audio focus and CPU wake lock writes through `LinuxService`, including notification actions and config imports. `PrefsStore` and `PlatformPrefs` setters only persist values.
 
 ## Terminal and process contracts
 
@@ -29,7 +30,7 @@
 
 | Signal | How to interpret it |
 | --- | --- |
-| WebView `[ISOLATED NOT NEEDED]` or `:sandboxed_process*` | Filter before advancing `KEY_LAST_SEEN_APP_EXIT_TS` or real earlier kills disappear. Label isolated entries in diagnostics. |
+| `:gpu_probe`, WebView `[ISOLATED NOT NEEDED]` or `:sandboxed_process*` | `ReliabilityLogic.isMainAppProcess` excludes these exits before classification and before advancing `KEY_LAST_SEEN_APP_EXIT_TS`. Diagnostics label them as isolated. |
 | MagicOS or EMUI `iAwareF[SystemManager]` and `iAwareF[SystemManagerSwipeUp]` | Distinguish force-stops from benign clear-data exits. |
 | HyperOS or MIUI `SwipeUpClean` and vivo `single-cleaner` | Classify as `OEM_SWIPE_FORCE_STOP`. Leave normal remove-task and update exits at `NONE`. |
 | `MiResMonitor`, `PowerKeeper` or `Millet` | Distinguish wake lock from background kills across `OTHER`, `USER_REQUESTED`, `EXCESSIVE_RESOURCE_USAGE`, `FREEZER` and signals 9/137. |
@@ -46,9 +47,8 @@
 
 ## Known Debt (Do Not Imitate)
 
-- `SessionManager` still coordinates bridge setup and filesystem policy. Keep acquisition and release paired in `SessionResources`. Bypass dead `LinuxService` static compat facades when migrating callers.
-- `PrefsStore` still depends on other domains for settings and summaries. Keep runtime transitions out of persistence. Host tests cover state transitions but leave Android orchestration untested.
-- `probeSystemVulkanGuarded()` still executes OEM HAL code in-process. A native crash can take down diagnostics. Keep startup serialization and the persistent crash breaker until probing is isolated. Never add a raw probe.
+- `SessionManager` still coordinates bridge setup and filesystem policy. Trace portal, Xwayland and USB storage through partial failure and shutdown. Pair acquisition and release in `SessionResources`.
+- `UsbServer` and `ApiServer` still manage raw reference counts. Migrate them to `SharedServiceLease` with host tests for failure and cleanup. Android orchestration remains outside the host suites.
 
 ## Verification
 

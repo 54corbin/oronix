@@ -36,7 +36,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import today.honkai.oronix.I18n;
-import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.R;
 import today.honkai.oronix.S;
 import today.honkai.oronix.distro.AppCatalog;
@@ -45,6 +44,7 @@ import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.input.InputPrefs;
 import today.honkai.oronix.input.KeybindingLogic;
 import today.honkai.oronix.input.WaylandKeyboardController;
+import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.ui.UiKit;
 
 /**
@@ -606,7 +606,7 @@ final class TouchpadStartMenu {
         for (Instance inst : all) {
             if (inst == null || inst.id == null || inst.id.isEmpty()) continue;
             raw.add(new ExternalDisplayLogic.LauncherInstanceInfo(
-                inst.id, inst.name != null ? inst.name : inst.id, LinuxService.isRunning(inst.id)));
+                inst.id, inst.name != null ? inst.name : inst.id, SessionManager.isRunning(inst.id)));
         }
         orderedInstances = ExternalDisplayLogic.orderLauncherInstances(raw);
 

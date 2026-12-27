@@ -14,7 +14,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import today.honkai.oronix.I18n;
-import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
@@ -26,15 +25,38 @@ import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
 
 /**
- * Launches GUI guest applications, tracks active {@link LinuxService.RunningAppInfo} entries,
+ * Launches GUI guest applications, tracks active {@link RunningAppInfo} entries,
  * streams stdout/stderr logs to {@link AppLogStore}, kills process groups, and monitors SIGKILL exits.
  */
 public final class AppProcessRunner {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final AtomicInteger TOKEN_GEN = new AtomicInteger(1);
-    private static final CopyOnWriteArrayList<LinuxService.LaunchListener> LAUNCH_LISTENERS =
+    private static final CopyOnWriteArrayList<LaunchListener> LAUNCH_LISTENERS =
         new CopyOnWriteArrayList<>();
     private static final List<RunningApp> RUNNING_APPS = new ArrayList<>();
+
+    public interface LaunchListener {
+        void onAppExited(int token, int exitCode, String tail);
+        void onLaunchError(int token, String error);
+    }
+
+    public static final class RunningAppInfo {
+        public final int token, pid;
+        public final String instanceId, instanceName, appKey, name, wmClass, execBase;
+        public final long startTimeMs;
+
+        private RunningAppInfo(RunningApp app) {
+            token = app.token;
+            pid = app.pid;
+            instanceId = app.instanceId;
+            instanceName = app.instanceName;
+            appKey = app.appKey;
+            name = app.name;
+            wmClass = app.wmClass;
+            execBase = app.execBase;
+            startTimeMs = app.startTimeMs;
+        }
+    }
 
     private static final class RunningApp {
         final int token;
@@ -102,34 +124,22 @@ public final class AppProcessRunner {
         return TOKEN_GEN.getAndIncrement();
     }
 
-    public static void addLaunchListener(LinuxService.LaunchListener l) {
+    public static void addLaunchListener(LaunchListener l) {
         if (l != null) LAUNCH_LISTENERS.addIfAbsent(l);
     }
 
-    public static void removeLaunchListener(LinuxService.LaunchListener l) {
+    public static void removeLaunchListener(LaunchListener l) {
         if (l != null) LAUNCH_LISTENERS.remove(l);
     }
 
-    public static int runningAppCount(String instanceId) {
-        if (instanceId == null || instanceId.isEmpty()) return 0;
-        int n = 0;
-        synchronized (RUNNING_APPS) {
-            for (RunningApp ra : RUNNING_APPS) {
-                if (instanceId.equals(ra.instanceId)) n++;
-            }
-        }
-        return n;
-    }
-
-    public static List<LinuxService.RunningAppInfo> listRunningApps(String instIdFilter) {
-        List<LinuxService.RunningAppInfo> out = new ArrayList<>();
+    public static List<RunningAppInfo> listRunningApps(String instIdFilter) {
+        List<RunningAppInfo> out = new ArrayList<>();
         synchronized (RUNNING_APPS) {
             for (RunningApp ra : RUNNING_APPS) {
                 if (instIdFilter != null && !instIdFilter.isEmpty() && !instIdFilter.equals(ra.instanceId)) {
                     continue;
                 }
-                out.add(new LinuxService.RunningAppInfo(ra.token, ra.pid, ra.instanceId, ra.instanceName,
-                    ra.appKey, ra.name, ra.wmClass, ra.execBase, ra.startTimeMs));
+                out.add(new RunningAppInfo(ra));
             }
         }
         return out;
@@ -178,7 +188,7 @@ public final class AppProcessRunner {
 
     public static void notifyLaunchError(int token, String err) {
         AppLogStore.append("", AppLogStore.CAT_EVENT, "launch", "Launch failed: " + err);
-        for (LinuxService.LaunchListener l : LAUNCH_LISTENERS) {
+        for (LaunchListener l : LAUNCH_LISTENERS) {
             MAIN.post(() -> { try { l.onLaunchError(token, err); } catch (Throwable ignored) {} });
         }
     }
@@ -279,7 +289,7 @@ public final class AppProcessRunner {
             if (rc == 137 && !userStop) {
                 ReliabilityMonitor.recordSigkill(appCtx, app.name, inst.id, detailed, false, false, tailSnap);
             }
-            for (LinuxService.LaunchListener l : LAUNCH_LISTENERS) {
+            for (LaunchListener l : LAUNCH_LISTENERS) {
                 MAIN.post(() -> { try { l.onAppExited(token, rc, tailSnap); } catch (Throwable ignored) {} });
             }
             SessionManager.notifyStateChanged();

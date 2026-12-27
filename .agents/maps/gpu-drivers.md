@@ -10,6 +10,12 @@
 - Native init attempts one target (`WLGPU_TARGET_CUSTOM_ICD` or `WLGPU_TARGET_SYSVK`). Java controls fallback and crash breakers for Turnip, PanVK, System Vulkan Mode 2A and external ICDs. In Auto on Mali try SysVk first and PanVK after failure or trip. On Adreno prefer custom Turnip.
 - Rank recommended channels first. Compare host and guest families and channels without flagging custom imports, stock Mesa, off/system modes or unsupported devices. Keep matching and cache reads off the UI thread and route status badges to actionable screens.
 
+## Probe isolation
+
+- `TurnipStore.probeSystemVulkanGuarded()` uses the non-exported `GpuProbeService` in `:gpu_probe`. Keep the read-only SysVk query off the UI thread, outside `g_lock` and independent of `g_vk`. `GpuProbeClient` serializes requests. The probe process exits after 1.5 seconds idle without bindings.
+- Run first-load preflight in `:gpu_probe`. Cache success by custom ICD SHA-256 or SysVk fingerprint. If required IPC is unavailable, skip that driver attempt without tripping its breaker or probing locally.
+- The main process persists `PENDING` only for the actual presenter load, including after a cached preflight. A matching leftover marker trips the crash breaker on the next load.
+
 ## Catalog and installation
 
 - Never bundle third-party GPU drivers. Verify `Era-Nova/oronix-gpu` catalog v2 and identity-encoded `.sig` against pinned ECDSA P-256 k1/k2, canonical Base64/ASN.1 DER and monotonic `catalogSeq`.
@@ -36,7 +42,6 @@
 ## Known Debt (Do Not Imitate)
 
 - Until global locks are replaced, keep `GUEST_GPU_LOCK`, `HOST_TURNIP_LOCK` and `HOST_SYSVK_LOCK` outside `NIX_LOCK`. Never reverse `WaylandServer.class` → `HOST_SYSVK_LOCK`. Record sanitized events outside locks without local paths.
-- `probeSystemVulkanGuarded()` still runs risky OEM code in-process. Preserve serialization and breaker state until isolated. Probes must be read-only, off-thread, free of `g_lock` and leave `g_vk` untouched.
 - Markers under `/run/user/0/` currently couple host capabilities to guest launch. `wl-dmabuf` gates Zink, `PANVK_KBASE_DRI3` and managed hardware ICD pinning. `wl-dmabuf-nosync` controls present sync. `wl-dmabuf-heap` reflects `WLGPU_CAP_DMAHEAP_IMPORT` for vGBM. Coordinate publishers and readers before changing these.
 - Extract policy and state ownership before growing `TurnipActivity` with more update and rollback paths.
 

@@ -10,6 +10,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -213,12 +214,6 @@ public final class SessionManager {
         return running.size() == 1 ? running.get(0).id : "";
     }
 
-    public static List<String> snapshotRunningInstanceIds() {
-        List<String> ids = new ArrayList<>();
-        for (InstanceSession s : SESSIONS.snapshotRunning()) ids.add(s.id);
-        return ids;
-    }
-
     public static LaunchParams getLaunchParams(String instanceId) {
         InstanceSession s = getRunningSession(instanceId);
         return s == null ? null : new LaunchParams(
@@ -392,23 +387,11 @@ public final class SessionManager {
     }
 
     public static List<String> xwaylandSocketPathsForInstance(String instanceId) {
-        return xwaylandSocketPaths(instanceId, false);
-    }
-
-    public static List<String> xwaylandSocketPaths(String preferredInstanceId, boolean allowCrossInstanceFallback) {
-        List<String> out = new ArrayList<>();
-        if (preferredInstanceId != null && !preferredInstanceId.isEmpty()) {
-            InstanceSession pref = getRunningSession(preferredInstanceId);
-            String sp = pref != null && pref.resources.xwayland != null ? pref.resources.xwayland.socketPath() : null;
-            if (sp != null) out.add(sp);
-            return out;
-        }
-        if (!allowCrossInstanceFallback) return out;
-        for (InstanceSession s : SESSIONS.snapshotRunning()) {
-            String sp = s.resources.xwayland != null ? s.resources.xwayland.socketPath() : null;
-            if (sp != null && !out.contains(sp)) out.add(sp);
-        }
-        return out;
+        if (instanceId == null || instanceId.isEmpty()) return Collections.emptyList();
+        InstanceSession s = getRunningSession(instanceId);
+        if (s == null || s.resources.xwayland == null) return Collections.emptyList();
+        String path = s.resources.xwayland.socketPath();
+        return path == null ? Collections.emptyList() : Collections.singletonList(path);
     }
 
     /* ---------------- Pending Start / Terminal Waiters ---------------- */

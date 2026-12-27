@@ -77,7 +77,7 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
         }
         UsbStorageManager.addListener(act, storageListener);
         UpdateHubStore.addListener(hubListener);
-        LinuxService.addStateListener(stateListener);
+        SessionManager.addStateListener(stateListener);
         UpdateHubStore.refreshSnapshotAsync(act);
         host.render();
     }
@@ -87,7 +87,7 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
         UsbBridgeClient.getInstance().removeListener(usbListener);
         UsbStorageManager.removeListener(storageListener);
         UpdateHubStore.removeListener(hubListener);
-        LinuxService.removeStateListener(stateListener);
+        SessionManager.removeStateListener(stateListener);
     }
 
     @Override
@@ -95,7 +95,7 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
         UsbBridgeClient.getInstance().removeListener(usbListener);
         UsbStorageManager.removeListener(storageListener);
         UpdateHubStore.removeListener(hubListener);
-        LinuxService.removeStateListener(stateListener);
+        SessionManager.removeStateListener(stateListener);
     }
 
     @Override
@@ -400,7 +400,7 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
         if (wantEnabled && !PrefsStore.isUsbBridgeEnabled(ctx)) {
             LinuxService.setUsbBridgeEnabled(ctx, true);
         }
-        boolean running = LinuxService.isRunning(cur.id);
+        boolean running = SessionManager.isRunning(cur.id);
         boolean usbActive = running && SessionManager.isInstanceUsbActive(cur.id);
         return UsbToolsLogic.needsRestartAfterToggle(running, usbActive, wantEnabled)
             ? InstanceUsbToggleResult.APPLIED_RESTART_NEEDED
@@ -408,7 +408,7 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
     }
 
     private static String formatInstanceUsbSubtitle(String instId, boolean instUsbEnabled, boolean globalUsbEnabled) {
-        boolean running = LinuxService.isRunning(instId);
+        boolean running = SessionManager.isRunning(instId);
         boolean activeUsb = running && SessionManager.isInstanceUsbActive(instId);
         if (running) {
             if (instUsbEnabled && !globalUsbEnabled) return I18n.t(S.setsec_usb_inst_running_global_off);
@@ -456,7 +456,7 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
 
     private static boolean hasRunningUsbInstanceNeedingUsbRestart(Context ctx) {
         for (Instance inst : InstanceStore.list(ctx)) {
-            if (inst.usbBridgeEnabled && LinuxService.isRunning(inst.id)
+            if (inst.usbBridgeEnabled && SessionManager.isRunning(inst.id)
                     && !SessionManager.isInstanceUsbActive(inst.id)) {
                 return true;
             }
@@ -467,7 +467,7 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
     private static boolean hasRunningUsbInstanceNeedingStorageRestart(Context ctx) {
         int runningUsbEnabled = 0;
         for (Instance inst : InstanceStore.list(ctx)) {
-            if (inst.usbBridgeEnabled && LinuxService.isRunning(inst.id)) {
+            if (inst.usbBridgeEnabled && SessionManager.isRunning(inst.id)) {
                 runningUsbEnabled++;
             }
         }

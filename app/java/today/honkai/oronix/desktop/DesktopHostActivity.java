@@ -81,6 +81,7 @@ import today.honkai.oronix.input.WaylandImeController;
 import today.honkai.oronix.input.WaylandImeHost;
 import today.honkai.oronix.input.WaylandInputController;
 import today.honkai.oronix.platform.PrivacyController;
+import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.portal.SafPathResolver;
 import today.honkai.oronix.ui.UiKit;
 import today.honkai.oronix.x11.DndBridge;
@@ -242,7 +243,7 @@ public final class DesktopHostActivity extends Activity implements
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb);
             backCb = cb;
         }
-        LinuxService.addStateListener(instanceStateListener);
+        SessionManager.addStateListener(instanceStateListener);
     }
 
     @Override
@@ -272,7 +273,7 @@ public final class DesktopHostActivity extends Activity implements
         if (intent == null) return null;
         String reqId = intent.getStringExtra(EXTRA_INSTANCE_ID);
         String reqWm = DesktopWmLogic.normalizeDesktopWm(intent.getStringExtra(EXTRA_WM_CMD));
-        if (reqId == null || reqId.isEmpty() || !DesktopWmLogic.isEnabled(reqWm) || !LinuxService.isRunning(reqId)) {
+        if (reqId == null || reqId.isEmpty() || !DesktopWmLogic.isEnabled(reqWm) || !SessionManager.isRunning(reqId)) {
             return null;
         }
         Instance inst = InstanceStore.find(this, reqId);
@@ -422,7 +423,7 @@ public final class DesktopHostActivity extends Activity implements
 
     private void onInstanceStateChanged() {
         if (startMenu != null) startMenu.onInstanceStateChanged();
-        if (!exiting && sessionHost != null && !LinuxService.isRunning(sessionHost.instanceId)) {
+        if (!exiting && sessionHost != null && !SessionManager.isRunning(sessionHost.instanceId)) {
             exitDesktop(false, "instance_stopped");
         }
     }
@@ -431,7 +432,7 @@ public final class DesktopHostActivity extends Activity implements
     protected void onResume() {
         super.onResume();
         if (exiting || sessionHost == null) return;
-        if (!LinuxService.isRunning(sessionHost.instanceId)) {
+        if (!SessionManager.isRunning(sessionHost.instanceId)) {
             exitDesktop(false, "instance_stopped");
             return;
         }
@@ -475,7 +476,7 @@ public final class DesktopHostActivity extends Activity implements
 
     @Override
     protected void onDestroy() {
-        LinuxService.removeStateListener(instanceStateListener);
+        SessionManager.removeStateListener(instanceStateListener);
         if (displayListenerRegistered && displayManager != null) {
             displayListenerRegistered = false;
             try { displayManager.unregisterDisplayListener(this); } catch (Throwable ignored) {}
@@ -950,10 +951,10 @@ public final class DesktopHostActivity extends Activity implements
             boolean ok = false;
             try {
                 if (!uris.isEmpty()) {
-                    String inst = (instId != null && !instId.isEmpty()) ? instId : LinuxService.soleRunningInstanceId();
-                    File rtDir = LinuxService.sessionRtDir(inst);
+                    String inst = (instId != null && !instId.isEmpty()) ? instId : SessionManager.soleRunningInstanceId();
+                    File rtDir = SessionManager.sessionRtDir(inst);
                     File dndRoot = rtDir != null ? new File(rtDir, "dnd") : null;
-                    String[] binds = LinuxService.sessionBinds(inst);
+                    String[] binds = SessionManager.sessionBinds(inst);
                     ContentResolver cr = app.getContentResolver();
                     List<File> files = new ArrayList<>(uris.size());
                     List<String> gPaths = new ArrayList<>(uris.size()), mimes = new ArrayList<>(uris.size());

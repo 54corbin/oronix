@@ -57,5 +57,6 @@ app/java/today/honkai/oronix/usb/UsbStorageLogic.java
 app/java/today/honkai/oronix/usb/UsbToolsLogic.java
 app/java/today/honkai/oronix/x11/ClipboardLogic.java
 app/java/today/honkai/oronix/x11/DndLogic.java
+app/java/today/honkai/oronix/x11/X11SessionAccess.java
 app/java/today/honkai/oronix/x11/X11WireCodec.java
 app/java/today/honkai/oronix/x11/XdndClientSession.java

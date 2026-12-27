@@ -143,11 +143,11 @@ public final class InstanceSettingsActivity extends OronixActivity {
 
     @Override
     protected void onOronixResume() {
-        LinuxService.addStateListener(stateListener);
+        SessionManager.addStateListener(stateListener);
         if (pendingStorageCheck) {
             pendingStorageCheck = false;
             if (SystemSettingsIntents.hasAllFilesAccess(this)) {
-                String msg = LinuxService.runningCount() > 0
+                String msg = SessionManager.runningCount() > 0
                     ? I18n.t(S.main_storage_granted_restart)
                     : I18n.t(S.main_storage_granted);
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
@@ -159,13 +159,13 @@ public final class InstanceSettingsActivity extends OronixActivity {
 
     @Override
     protected void onOronixPause() {
-        LinuxService.removeStateListener(stateListener);
+        SessionManager.removeStateListener(stateListener);
     }
 
     @Override
     protected void onDestroy() {
         gpuSummaryGen.incrementAndGet();
-        LinuxService.removeStateListener(stateListener);
+        SessionManager.removeStateListener(stateListener);
         super.onDestroy();
     }
 
@@ -249,7 +249,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
     }
 
     private String formatSubtitle(Instance inst) {
-        boolean running = LinuxService.isRunning(inst.id);
+        boolean running = SessionManager.isRunning(inst.id);
         return inst.name + "  \u00b7  " + inst.id + "  \u00b7  "
             + I18n.t(running ? S.common_running : S.common_stopped);
     }
@@ -264,7 +264,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
         page.setSubtitle(formatSubtitle(inst));
 
         boolean hasNix = new File(inst.rootfsDir(), "usr/bin/nix").exists();
-        boolean running = LinuxService.isRunning(inst.id);
+        boolean running = SessionManager.isRunning(inst.id);
 
         /* 1. Tools */
         form.section(I18n.t(S.inst_sec_tools), 4, card -> {
@@ -331,7 +331,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
         form.section(I18n.t(S.inst_sec_env), card -> {
             card.nav(I18n.t(S.create_name_label), null, inst.name, () -> showNameDialog(inst));
             card.nav(I18n.t(S.create_sec_user), userSub, userDisplay, () -> {
-                if (LinuxService.isRunning(inst.id)) {
+                if (SessionManager.isRunning(inst.id)) {
                     Toast.makeText(this, I18n.t(S.inst_set_user_err_running), Toast.LENGTH_LONG).show();
                 } else {
                     showUserDialog(inst);
@@ -557,7 +557,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
                 finish();
                 return null;
             }
-            if (LinuxService.isRunning(cur.id)) return I18n.t(S.inst_set_user_err_running);
+            if (SessionManager.isRunning(cur.id)) return I18n.t(S.inst_set_user_err_running);
             String userRaw = raw.trim();
             String user = GuestConfigLogic.sanitizeUsername(userRaw);
             String oldUser = cur.effectiveUsername();

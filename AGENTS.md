@@ -42,18 +42,17 @@ Before coding on any **Known Debt**, cross-domain lifecycle, or repeat bug, chec
 | Grow a capped God class, >8-param ctor, or >10-param method with flags/params | Extract a cohesive resource owner or parameter object. |
 | Copy a third companion bridge or extractor | Share mechanics while keeping companion permission ceilings separate. |
 | Fix a second bug in the same concurrency or lifecycle path | Model transitions and cleanup under one owner/state machine with host tests — never sleeps, retries, or flags. |
-| Call or extend a dead `LinuxService` static compat facade | Call the real owner directly and delete unused forwarders. |
+| Add a static forwarding method to a root Manifest or JNI anchor | Call the owner directly. If that would create a package cycle, define a narrow interface in the consuming package. |
 
 ### Known Debt — Do Not Imitate
 
 | Current debt | Direction when touched |
 | :--- | :--- |
 | `SessionManager` static bridge orchestration & `UsbServer`/`ApiServer` raw `refCount` | Keep pairing acquisition/release in `SessionResources` and migrate remaining bridges to `SharedServiceLease`. |
-| `PrefsStore` remaining cross-domain imports (`GamepadServer`, `display/`, `distro/`, `input/`, `platform/`) | Keep runtime policy out of persistence; move domain keys/summaries to owning packages. |
-| `LinuxService` static compat facades and process-wide static locks | Route directly to owning controllers and narrow synchronization. |
+| Process-wide static locks in runtime, GPU and Nix code | Narrow synchronization around the protected state and preserve the lock order below. |
 | `OronixActivity` `removeAllViews()` rebuilds and switch redraw deferral | Update persistent rows in place while preserving focus and scroll. |
-| Scattered `/run/` marker files & in-process Vulkan probing | Consolidate launch policy; keep crash breaker until probing is isolated. |
-| Duplicated `usb/` and `api/` bridge/extractor code & untested Android orchestration | Share common mechanics; extract host-testable state transitions. |
+| Scattered `/run/` marker files | Trace readers and writers together before consolidating guest launch policy. |
+| Duplicated `usb/` and `api/` bridge/extractor code & untested Android orchestration | Share mechanics and extract host-testable transitions while preserving each companion's permission checks. |
 
 ## 3. True Hard Invariants (Non-Negotiable)
 
@@ -62,7 +61,7 @@ All 9 static gates in `tools/check-arch.sh` run in `make test-java` (including J
 | Gate | Requirement |
 | :--- | :--- |
 | 1–2. Packages & Anchors | Match package to directory; zero internal wildcard imports; keep 6 Manifest (`OronixApp`, `MainActivity`, `ShortcutLaunchActivity`, `OronixDocumentsProvider`, `OronixClipProvider`, `LinuxService`) and 4 JNI (`WaylandServer`, `PulseServer`, `PtyBridge`, `GamepadServer`) anchors in `today.honkai.oronix`. |
-| 3–4. Boundaries | `core/` never references `ui`/`store`/`template`/`gpu`/`portal`/`x11`/`desktop`/`usb`/`api`; `store/` stays isolated from non-UI/template domains. |
+| 3–4. Boundaries | Gate 3 allows only `core.*`, `I18n` and `S` as Oronix references from `core/`. Gate 4 permits only the root, `ui/` and `template/` packages to reference `store/` from outside it. |
 | 5. Pure-JVM | Register pure-JVM production classes once in `tools/pure-jvm-classes.txt`; zero `android.*` refs in manifest classes or `app/test/`; tests auto-discover via `PureJvmTestRunner` on JDK 11+. |
 | 6–7. UI & Manifest | Zero AndroidX, `AlertDialog`, or `Spinner` in `app/java/` (`--release 11 -Xlint:deprecation`); main Manifest/APK declare zero `BIND_ACCESSIBILITY_SERVICE`/`AccessibilityService` and zero USB permissions. |
 | 8. Agent docs | `tools/check-agents.py` enforces budgets, prose density, live paths, 1:1 map index, module ownership, and `<= 12` internal source file refs per map. |
@@ -79,7 +78,7 @@ All 9 static gates in `tools/check-arch.sh` run in `make test-java` (including J
 ```bash
 make i18n                # Compile & validate modular i18n tables (JDK 11+)
 ./tools/check-arch.sh    # All 9 static architecture, doc & ratchet gates
-make test-java           # Arch gates + scripts + all tools/test_*.py + 53 isolated JVM suites
+make test-java           # Arch gates + scripts + all tools/test_*.py + isolated JVM suites
 make test-jni            # Host C bridge tests (Wayland, GPU shims, audio, PTY, gamepad)
 make test-janux          # Host janux build + C regression suite (or make -C janux test SUITE=fs)
 make test                # Full host pyramid (janux + jni + java)

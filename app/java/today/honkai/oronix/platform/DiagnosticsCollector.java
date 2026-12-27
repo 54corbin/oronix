@@ -446,7 +446,7 @@ public final class DiagnosticsCollector {
             .peakChildProcs(peakProcs)
             .batteryOptIgnored(SystemSettingsIntents.isIgnoringBatteryOptimizations(app))
             .keepCpuAwake(PrefsStore.isKeepCpuAwakeEnabled(app))
-            .wakeLockHeld(LinuxService.isCpuWakeLockHeld())
+            .wakeLockHeld(WakeLockController.isCpuWakeLockHeld())
             .allFilesAccessGranted(SystemSettingsIntents.hasAllFilesAccess(app))
             .latestIncidentSummary(incSummary)
             .recentAppExits(collectRecentAppExits(app));
@@ -514,7 +514,7 @@ public final class DiagnosticsCollector {
             long sz = cachedSizes.containsKey(inst.id) ? cachedSizes.get(inst.id) : -1L;
             String mirrorMode = (inst.mirrorId == null || inst.mirrorId.isEmpty())
                 ? "global" : DiagnosticsLogic.sanitizeMirrorId(inst.mirrorId);
-            boolean instRunning = LinuxService.isRunning(inst.id);
+            boolean instRunning = SessionManager.isRunning(inst.id);
             DiagnosticsLogic.RuntimeProbe rtProbe = instRunning
                 ? SessionManager.probeInstanceRuntime(inst.id) : null;
             String envHealth = "";
@@ -546,7 +546,7 @@ public final class DiagnosticsCollector {
             b.gpuVariantWarning(topVariantWarn);
         }
 
-        int sharedTerms = LinuxService.listSharedTerminals(null).size();
+        int sharedTerms = TerminalSessionManager.listSharedTerminals(null).size();
         int dedicatedTerms = TerminalActivity.listDedicatedTerminals(null).size();
         File bootstrapTar = InstanceProvisioner.cachedBootstrapTar(app);
         String bootstrapLabel = bootstrapTar.isFile()
@@ -573,9 +573,9 @@ public final class DiagnosticsCollector {
             .usbStorageSummary(formatUsbStorageSummary(app))
             .apiBridgeSummary(formatApiBridgeSummary(app))
             .activePortalCount(PortalBridge.activeInstanceCount())
-            .runningInstanceCount(LinuxService.runningCount())
+            .runningInstanceCount(SessionManager.runningCount())
             .openWindowCount(WaylandServer.windowCount())
-            .runningAppCount(LinuxService.listRunningApps(null).size())
+            .runningAppCount(AppProcessRunner.listRunningApps(null).size())
             .runningTerminalCount(sharedTerms)
             .runningDedicatedTerminalCount(dedicatedTerms)
             .sharedNixSizeBytes(SharedNixStore.getCachedSharedNixSize())

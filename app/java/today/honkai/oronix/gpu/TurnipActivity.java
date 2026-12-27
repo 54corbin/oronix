@@ -37,7 +37,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import today.honkai.oronix.I18n;
-import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.R;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
@@ -51,7 +50,9 @@ import today.honkai.oronix.distro.GuestFsSync;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
+import today.honkai.oronix.platform.AppProcessRunner;
 import today.honkai.oronix.platform.PrivacyController;
+import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.UpdateHubStore;
 import today.honkai.oronix.ui.AsyncActionRunner;
 import today.honkai.oronix.ui.FormBuilder;
@@ -351,7 +352,7 @@ public final class TurnipActivity extends OronixActivity {
 
             if (customIcd.isEmpty() && GuestConfigLogic.GUEST_GPU_MODE_DEFAULT.equals(mode)) {
                 ls.defaultFollowCount++;
-                if (!ls.anyRunningDefault && LinuxService.isRunning(inst.id)) ls.anyRunningDefault = true;
+                if (!ls.anyRunningDefault && SessionManager.isRunning(inst.id)) ls.anyRunningDefault = true;
             }
             InstanceGpuRowState row = new InstanceGpuRowState(
                 inst, hasNix, customIcd, mode, pinnedPack, resolvedPack, legacyGuest, wsi);
@@ -1994,11 +1995,10 @@ public final class TurnipActivity extends OronixActivity {
 
     private static int evaluateAndMaybeRestartWayland(Context app, InstanceProvisioner.InstallListener progress) {
         if (!WaylandServer.isRunning()) return HOST_IDLE;
-        if (WaylandServer.windowCount() == 0 && LinuxService.listRunningApps(null).isEmpty()) {
-            if (progress != null) progress.onStage(I18n.t(S.turnip_stage_restart_wl), 98);
-            return WaylandServer.restart(app) ? HOST_RESTARTED_OK : HOST_RESTART_FAILED;
-        }
-        return HOST_WINDOWS_OPEN;
+        if (WaylandServer.windowCount() != 0) return HOST_WINDOWS_OPEN;
+        if (!AppProcessRunner.listRunningApps(null).isEmpty()) return HOST_WINDOWS_OPEN;
+        if (progress != null) progress.onStage(I18n.t(S.turnip_stage_restart_wl), 98);
+        return WaylandServer.restart(app) ? HOST_RESTARTED_OK : HOST_RESTART_FAILED;
     }
 
     private void promptRestartWayland(String title, String message) {

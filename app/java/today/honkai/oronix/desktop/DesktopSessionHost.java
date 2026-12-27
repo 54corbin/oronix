@@ -10,11 +10,11 @@ import android.view.Choreographer;
 import android.view.Surface;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
-import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.display.WaylandWindowRegistry;
 import today.honkai.oronix.input.WaylandKeyHost;
+import today.honkai.oronix.platform.SessionManager;
 
 /**
  * Per-instance external Linux WM session host coordinating Stage 1A's native C IPC bridge
@@ -88,8 +88,8 @@ public final class DesktopSessionHost implements
     boolean belongsToThisInstance(String winInstId) {
         if (instanceId.isEmpty()) return false;
         if (winInstId != null && !winInstId.isEmpty()) return instanceId.equals(winInstId);
-        String sole = LinuxService.soleRunningInstanceId();
-        return instanceId.equals(sole) || LinuxService.runningCount() <= 1;
+        String sole = SessionManager.soleRunningInstanceId();
+        return instanceId.equals(sole) || SessionManager.runningCount() <= 1;
     }
 
     /* ======================== SINK & IPC LIFECYCLE ======================== */

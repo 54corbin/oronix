@@ -30,9 +30,11 @@ import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.DesktopEntryLogic;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
+import today.honkai.oronix.platform.AppProcessRunner;
 import today.honkai.oronix.platform.PrivacyController;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.ReliabilityUi;
+import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.TerminalActivity;
 import today.honkai.oronix.ui.LogActivity;
 import today.honkai.oronix.ui.PrivacyLockActivity;
@@ -99,7 +101,7 @@ public final class ShortcutLaunchActivity extends Activity {
         @Override public void onWindowClosed(int winId) {}
     };
 
-    private final LinuxService.LaunchListener launchListener = new LinuxService.LaunchListener() {
+    private final AppProcessRunner.LaunchListener launchListener = new AppProcessRunner.LaunchListener() {
         @Override
         public void onAppExited(int token, int exitCode, String tail) {
             if (token != launchToken || finishedLaunch) return;
@@ -191,7 +193,7 @@ public final class ShortcutLaunchActivity extends Activity {
                 finish();
                 return;
             }
-            if (LinuxService.isRunning(inst.id) && WaylandServer.isRunning()) {
+            if (SessionManager.isRunning(inst.id) && WaylandServer.isRunning()) {
                 launchDesktopActivity(inst.id, desktopWmCmd, app.name, app.key);
                 finish();
                 return;
@@ -260,7 +262,7 @@ public final class ShortcutLaunchActivity extends Activity {
         LinearLayout cancel = UiKit.tonalButton(this, I18n.t(S.common_cancel), 0, p.surfaceMuted, p.textPrimary, p.surfacePressed);
         cancel.setOnClickListener(v -> {
             finishedLaunch = true;
-            if (launchToken > 0) LinuxService.cancelLaunch(launchToken);
+            if (launchToken > 0) AppProcessRunner.stopApp(launchToken);
             finish();
         });
         btnRow.addView(cancel);
@@ -281,7 +283,7 @@ public final class ShortcutLaunchActivity extends Activity {
             main.postDelayed(timeoutTask, launchTimeoutMs);
             LinuxService.ensureInstanceRunning(this, inst.id, ready -> {
                 if (finishedLaunch || isFinishing() || isDestroyed()) return;
-                if (Boolean.TRUE.equals(ready) && LinuxService.isRunning(inst.id) && WaylandServer.isRunning()) {
+                if (Boolean.TRUE.equals(ready) && SessionManager.isRunning(inst.id) && WaylandServer.isRunning()) {
                     launchDesktopActivity(inst.id, desktopWmCmd, app.name, app.key);
                     completeLaunch();
                 } else {
@@ -291,9 +293,9 @@ public final class ShortcutLaunchActivity extends Activity {
             return;
         }
 
-        launchToken = LinuxService.nextLaunchToken();
+        launchToken = AppProcessRunner.nextLaunchToken();
         WaylandServer.addWindowListener(winListener);
-        LinuxService.addLaunchListener(launchListener);
+        AppProcessRunner.addLaunchListener(launchListener);
         WaylandServer.setForeground(this, true);
         LinuxService.launchApp(this, inst.id, app.key, launchToken);
         main.postDelayed(timeoutTask, launchTimeoutMs);
@@ -373,7 +375,7 @@ public final class ShortcutLaunchActivity extends Activity {
         main.removeCallbacks(timeoutTask);
         main.removeCallbacks(exitZeroTask);
         WaylandServer.removeWindowListener(winListener);
-        LinuxService.removeLaunchListener(launchListener);
+        AppProcessRunner.removeLaunchListener(launchListener);
         super.onDestroy();
     }
 

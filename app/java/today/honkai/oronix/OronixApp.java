@@ -6,9 +6,11 @@ import today.honkai.oronix.core.GuestScriptSync;
 import today.honkai.oronix.core.MirrorCatalogStore;
 import today.honkai.oronix.distro.AppCompatStore;
 import today.honkai.oronix.distro.SharedNixStore;
+import today.honkai.oronix.platform.PlatformX11SessionAccess;
 import today.honkai.oronix.platform.PrivacyController;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.SessionManager;
+import today.honkai.oronix.x11.X11SessionAccess;
 
 public final class OronixApp extends Application {
     private boolean isMainProcess() {
@@ -19,6 +21,7 @@ public final class OronixApp extends Application {
     public void onCreate() {
         super.onCreate();
         if (!isMainProcess()) return;
+        X11SessionAccess.install(new PlatformX11SessionAccess());
         I18nAndroid.init(this);
         MirrorCatalogStore.warmAsync(this);
         PrivacyController.init(this);

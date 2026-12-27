@@ -9,7 +9,6 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.util.Log;
 import android.widget.Toast;
-import java.io.File;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -27,7 +26,6 @@ import today.honkai.oronix.platform.AudioFocusController;
 import today.honkai.oronix.platform.AudioFocusLogic;
 import today.honkai.oronix.platform.PlatformPrefs;
 import today.honkai.oronix.platform.PrivacyController;
-import today.honkai.oronix.platform.ProcInstanceMapper;
 import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.TerminalSessionManager;
 import today.honkai.oronix.platform.WakeLockController;
@@ -37,9 +35,8 @@ import today.honkai.oronix.usb.UsbServer;
 import today.honkai.oronix.usb.UsbStorageManager;
 
 /**
- * Thin Android foreground {@link Service} shell coordinating instance commands, worker serialization,
- * and backward-compatible static facades over {@link SessionManager}, {@link AppProcessRunner},
- * {@link TerminalSessionManager}, {@link WakeLockController}, and {@link ProcInstanceMapper}.
+ * Android foreground {@link Service} that serializes instance commands and coordinates
+ * notifications, audio, wake locks and companion bridge policies.
  */
 public final class LinuxService extends Service {
     private static final String TAG = "Oronix";
@@ -57,41 +54,6 @@ public final class LinuxService extends Service {
     private static final String EXTRA_APP_KEY = "app_key";
     private static final String EXTRA_LAUNCH_TOKEN = "launch_token";
 
-    public interface LaunchListener {
-        void onAppExited(int token, int exitCode, String tail);
-        void onLaunchError(int token, String error);
-    }
-
-    public static final class RunningAppInfo {
-        public final int token, pid;
-        public final String instanceId, instanceName, appKey, name, wmClass, execBase;
-        public final long startTimeMs;
-
-        public RunningAppInfo(int token, int pid, String instanceId, String instanceName,
-                       String appKey, String name, String wmClass, String execBase, long startTimeMs) {
-            this.token = token;
-            this.pid = pid;
-            this.instanceId = instanceId != null ? instanceId : "";
-            this.instanceName = instanceName != null ? instanceName : "";
-            this.appKey = appKey != null ? appKey : "";
-            this.name = name != null ? name : "";
-            this.wmClass = wmClass != null ? wmClass : "";
-            this.execBase = execBase != null ? execBase : "";
-            this.startTimeMs = startTimeMs;
-        }
-    }
-
-    public static final class SharedTerminalInfo {
-        public final String instanceId, instanceName;
-        public final int pid;
-
-        public SharedTerminalInfo(String instanceId, String instanceName, int pid) {
-            this.instanceId = instanceId != null ? instanceId : "";
-            this.instanceName = instanceName != null ? instanceName : "";
-            this.pid = pid;
-        }
-    }
-
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile LinuxService instance;
     private static volatile boolean micFgsDeferred;
@@ -106,41 +68,6 @@ public final class LinuxService extends Service {
     private volatile boolean destroyed;
     private int inFlightCommands;
     private int latestStartId;
-
-    /* ---------------- Backward-compatible static facades ---------------- */
-
-    public static boolean isCpuWakeLockHeld() { return WakeLockController.isCpuWakeLockHeld(); }
-    public static int nextLaunchToken() { return AppProcessRunner.nextLaunchToken(); }
-    public static void addStateListener(Runnable r) { SessionManager.addStateListener(r); }
-    public static void removeStateListener(Runnable r) { SessionManager.removeStateListener(r); }
-    public static void addLaunchListener(LaunchListener l) { AppProcessRunner.addLaunchListener(l); }
-    public static void removeLaunchListener(LaunchListener l) { AppProcessRunner.removeLaunchListener(l); }
-    public static boolean isRunning(String instanceId) { return SessionManager.isRunning(instanceId); }
-    public static int runningCount() { return SessionManager.runningCount(); }
-    static int runningAppCount(String instanceId) { return AppProcessRunner.runningAppCount(instanceId); }
-    public static List<RunningAppInfo> listRunningApps(String instIdFilter) { return AppProcessRunner.listRunningApps(instIdFilter); }
-    public static List<SharedTerminalInfo> listSharedTerminals(String instIdFilter) { return TerminalSessionManager.listSharedTerminals(instIdFilter); }
-    static int runningTerminalPid(String instanceId) { return TerminalSessionManager.runningSharedTerminalPid(instanceId); }
-    public static boolean closeTerminal(String instanceId) { return TerminalSessionManager.closeSharedTerminal(instanceId); }
-    public static int[] protectedPids() { return ProcInstanceMapper.protectedPids(); }
-    public static int[] readProcPgidSid(int pid) { return ProcInstanceMapper.readProcPgidSid(pid); }
-    static boolean isServiceAlive() { return instance != null; }
-    public static String[] sessionBinds(String instanceId) { return SessionManager.sessionBinds(instanceId); }
-    public static File sessionRtDir(String instanceId) { return SessionManager.sessionRtDir(instanceId); }
-    public static SessionManager.LaunchParams sessionLaunchParams(String instanceId) { return SessionManager.getLaunchParams(instanceId); }
-    public static List<String> runningInstanceIds() { return SessionManager.snapshotRunningInstanceIds(); }
-    public static String xwaylandInstanceForPid(int pid) { return ProcInstanceMapper.xwaylandInstanceForPid(pid); }
-    public static String instanceIdForPid(int pid) { return ProcInstanceMapper.instanceIdForPid(pid); }
-    public static List<String> xwaylandSocketPathsForInstance(String instanceId) { return SessionManager.xwaylandSocketPathsForInstance(instanceId); }
-    static List<String> xwaylandSocketPaths(String preferredInstanceId, boolean allowCrossInstanceFallback) {
-        return SessionManager.xwaylandSocketPaths(preferredInstanceId, allowCrossInstanceFallback);
-    }
-    public static String soleRunningInstanceId() { return SessionManager.soleRunningInstanceId(); }
-    static void notifyStateChanged() { SessionManager.notifyStateChanged(); }
-    public static void cancelLaunch(int token) { AppProcessRunner.stopApp(token); }
-    public static boolean stopApp(int token) { return AppProcessRunner.stopApp(token); }
-    static void onBeforeWaylandRestart() { if (instance != null) SessionManager.onBeforeWaylandRestart(); }
-    static void onWaylandRestarted() { if (instance != null) SessionManager.onWaylandRestarted(); }
 
     /* ---------------- Service runtime controllers ---------------- */
 

@@ -54,6 +54,7 @@ import today.honkai.oronix.input.InputPrefs;
 import today.honkai.oronix.platform.PlatformPrefs;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.ReliabilityUi;
+import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.UpdateHubStore;
 import today.honkai.oronix.portal.PortalBridge;
 import today.honkai.oronix.store.NixGcHelper;
@@ -410,7 +411,7 @@ public final class MainActivity extends OronixActivity {
     @Override
     protected void onOronixResume() {
         resumed = true;
-        LinuxService.addStateListener(stateListener);
+        SessionManager.addStateListener(stateListener);
         WaylandServer.addWindowListener(winListener);
         ReliabilityMonitor.addIncidentListener(incidentListener);
         ExternalDisplayController.getInstance().ensureMonitoring(this);
@@ -423,7 +424,7 @@ public final class MainActivity extends OronixActivity {
         if (pendingStorageCheck) {
             pendingStorageCheck = false;
             if (SystemSettingsIntents.hasAllFilesAccess(this)) {
-                String msg = LinuxService.runningCount() > 0
+                String msg = SessionManager.runningCount() > 0
                     ? I18n.t(S.main_storage_granted_restart)
                     : I18n.t(S.main_storage_granted);
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
@@ -457,7 +458,7 @@ public final class MainActivity extends OronixActivity {
         resumed = false;
         renderPending = false;
         mainHandler.removeCallbacks(pendingRenderTask);
-        LinuxService.removeStateListener(stateListener);
+        SessionManager.removeStateListener(stateListener);
         WaylandServer.removeWindowListener(winListener);
         ReliabilityMonitor.removeIncidentListener(incidentListener);
         ExternalDisplayController.getInstance().removeListener(extDisplayListener);
@@ -683,7 +684,7 @@ public final class MainActivity extends OronixActivity {
             globalGpu, WaylandServer.isGpuAvailable(), WaylandServer.gpuShortLabel(this), globalFam);
         String chipText = "Janux · " + I18n.t(S.main_rootless) + " · " + gpuLabel;
         bannerInner.addView(UiKit.metaChip(this, p, chipText, R.drawable.ic_chip, true));
-        int running = LinuxService.runningCount();
+        int running = SessionManager.runningCount();
         int totalItems = RunningTasksDialog.activeItemCount(null);
         String bannerLabel = WindowTaskMatcher.formatBannerRunningLabel(running, totalItems);
         if (!bannerLabel.isEmpty()) {
@@ -820,7 +821,7 @@ public final class MainActivity extends OronixActivity {
     }
 
     private View buildInstanceCard(Instance inst) {
-        boolean running = LinuxService.isRunning(inst.id);
+        boolean running = SessionManager.isRunning(inst.id);
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(UiKit.rippleRound(this, p.surface, p.surfacePressed, 20f));
@@ -1195,7 +1196,7 @@ public final class MainActivity extends OronixActivity {
                 break;
             case SettingsSearchLogic.TARGET_TASKS: {
                 RunningTasksDialog.Snapshot snap = RunningTasksDialog.collectSnapshot(null);
-                if (LinuxService.runningCount() > 0 || snap.totalCount() > 0) {
+                if (SessionManager.runningCount() > 0 || snap.totalCount() > 0) {
                     RunningTasksDialog.show(this, null);
                 } else {
                     Toast.makeText(this, I18n.t(S.desktop_status_idle), Toast.LENGTH_SHORT).show();
@@ -1289,7 +1290,7 @@ public final class MainActivity extends OronixActivity {
                 : I18n.t(S.main_set_components_up_to_date);
         }
 
-        int runCnt = LinuxService.runningCount();
+        int runCnt = SessionManager.runningCount();
         RunningTasksDialog.Snapshot snap = RunningTasksDialog.collectSnapshot(null);
         boolean canOpenTasks = runCnt > 0 || snap.totalCount() > 0;
         String connSub = WindowTaskMatcher.formatConnectionStatusSubtitle(

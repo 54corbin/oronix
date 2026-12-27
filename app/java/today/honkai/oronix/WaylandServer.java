@@ -32,6 +32,7 @@ import today.honkai.oronix.gpu.TurnipLogic;
 import today.honkai.oronix.gpu.TurnipStore;
 import today.honkai.oronix.input.GraphicsTabletLogic;
 import today.honkai.oronix.input.InputPrefs;
+import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.x11.DndLogic;
 import today.honkai.oronix.x11.WaylandClipboardBridge;
 
@@ -405,7 +406,7 @@ public final class WaylandServer {
     }
 
     private static boolean restartLocked(Context ctx) {
-        LinuxService.onBeforeWaylandRestart();
+        SessionManager.onBeforeWaylandRestart();
         if (isRunning()) {
             LEASE.markStopped();
             stopInternal();
@@ -421,7 +422,7 @@ public final class WaylandServer {
             AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland",
                 ok ? "Wayland compositor restarted" : "Wayland compositor restart failed");
         }
-        if (ok) LinuxService.onWaylandRestarted();
+        if (ok) SessionManager.onWaylandRestarted();
         return ok;
     }
 
@@ -444,7 +445,7 @@ public final class WaylandServer {
             AppLogStore.append(instId != null ? instId : "", AppLogStore.CAT_EVENT, "wayland",
                 ok ? "Wayland compositor restarted" : "Wayland compositor restart failed");
         }
-        if (ok) LinuxService.onWaylandRestarted();
+        if (ok) SessionManager.onWaylandRestarted();
         return ok;
     }
 

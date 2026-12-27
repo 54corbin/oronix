@@ -11,12 +11,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
-import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.input.ImePolicyLogic;
 import today.honkai.oronix.input.InputPrefs;
+import today.honkai.oronix.platform.SessionManager;
 
 /**
  * 7-field per-window display override store and unified inheritance resolver.
@@ -231,7 +231,7 @@ final class WindowDisplayOverrides {
                                          Consumer<WaylandWindowRegistry.WindowEntry> onDisplayChanged,
                                          IntConsumer onWindowSizeChanged) {
         if (inst == null) return;
-        String sole = LinuxService.soleRunningInstanceId();
+        String sole = SessionManager.soleRunningInstanceId();
         int n = windows.size();
         List<WaylandWindowRegistry.WindowEntry> targets = new ArrayList<>(n);
         List<Snapshot> prevSnapshots = new ArrayList<>(n);
@@ -334,7 +334,7 @@ final class WindowDisplayOverrides {
         /* Tier 3: fuzzy AppOverride match by appId + instance-level scale120 fallback. */
         if (ctx != null && !d.allFilled()) {
             String effInst = WaylandWindowRegistry.effectiveInstanceId(e);
-            String targetInst = !effInst.isEmpty() ? effInst : LinuxService.soleRunningInstanceId();
+            String targetInst = !effInst.isEmpty() ? effInst : SessionManager.soleRunningInstanceId();
             Instance inst = !targetInst.isEmpty() ? InstanceStore.find(ctx, targetInst) : null;
             if (inst != null) {
                 if (!e.appId.isEmpty()) {

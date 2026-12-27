@@ -39,6 +39,17 @@ import today.honkai.oronix.gpu.GuestGpuStore;
 public final class TerminalSessionManager {
     private static final String TAG = "Oronix";
 
+    public static final class SharedTerminalInfo {
+        public final String instanceId, instanceName;
+        public final int pid;
+
+        private SharedTerminalInfo(String instanceId, String instanceName, int pid) {
+            this.instanceId = instanceId != null ? instanceId : "";
+            this.instanceName = instanceName != null ? instanceName : "";
+            this.pid = pid;
+        }
+    }
+
     interface SharedTerminalUi {
         String instanceId();
         Activity activity();
@@ -325,29 +336,19 @@ public final class TerminalSessionManager {
         }
     }
 
-    public static List<LinuxService.SharedTerminalInfo> listSharedTerminals(String instIdFilter) {
+    public static List<SharedTerminalInfo> listSharedTerminals(String instIdFilter) {
         List<SharedSession> copy;
         synchronized (SHARED_SESSIONS) { copy = new ArrayList<>(SHARED_SESSIONS.values()); }
-        List<LinuxService.SharedTerminalInfo> out = new ArrayList<>();
+        List<SharedTerminalInfo> out = new ArrayList<>();
         for (SharedSession s : copy) {
             if (instIdFilter != null && !instIdFilter.isEmpty() && !instIdFilter.equals(s.instanceId)) continue;
             synchronized (s.lock) {
                 if (s.termServer != null && s.termServer.isRunning()) {
-                    out.add(new LinuxService.SharedTerminalInfo(s.instanceId, s.instanceLabel, s.ptyPid));
+                    out.add(new SharedTerminalInfo(s.instanceId, s.instanceLabel, s.ptyPid));
                 }
             }
         }
         return out;
-    }
-
-    public static int runningSharedTerminalPid(String instanceId) {
-        if (instanceId == null || instanceId.isEmpty()) return -1;
-        SharedSession s;
-        synchronized (SHARED_SESSIONS) { s = SHARED_SESSIONS.get(instanceId); }
-        if (s == null) return -1;
-        synchronized (s.lock) {
-            return (s.termServer != null && s.termServer.isRunning()) ? s.ptyPid : -1;
-        }
     }
 
     static int[] sharedTerminalPids() {

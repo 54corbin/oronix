@@ -37,6 +37,7 @@ import today.honkai.oronix.distro.SharedNixStore;
 import today.honkai.oronix.platform.AudioFocusLogic;
 import today.honkai.oronix.platform.PlatformPrefs;
 import today.honkai.oronix.platform.ReliabilityUi;
+import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.store.NixGcHelper;
 
 /**
@@ -86,7 +87,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
         if (pendingStorageCheck) {
             pendingStorageCheck = false;
             if (SystemSettingsIntents.hasAllFilesAccess(act)) {
-                String msg = LinuxService.runningCount() > 0
+                String msg = SessionManager.runningCount() > 0
                     ? I18n.t(S.main_storage_granted_restart)
                     : I18n.t(S.main_storage_granted);
                 Toast.makeText(act, msg, Toast.LENGTH_LONG).show();

@@ -500,7 +500,7 @@ public final class ReliabilityUi {
 
     private static String formatWakeLockSubtitle(boolean keepAwake) {
         if (!keepAwake) return I18n.t(S.rel_wakelock_sub_off);
-        return I18n.t(LinuxService.isCpuWakeLockHeld() ? S.rel_wakelock_sub_active : S.rel_wakelock_sub_standby);
+        return I18n.t(WakeLockController.isCpuWakeLockHeld() ? S.rel_wakelock_sub_active : S.rel_wakelock_sub_standby);
     }
 
     static void openDeveloperOptionsOrGuide(Activity act, UiKit.Palette p) {
