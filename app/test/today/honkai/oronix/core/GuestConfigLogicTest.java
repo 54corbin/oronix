@@ -306,24 +306,32 @@ public final class GuestConfigLogicTest {
             "/nb/usb-tools/1-2:/run/oronix/usb-tools:ro",
             "/nb/vtty/nix:/run/oronix/vtty",
             "/storage:/mnt/.android-storage",
-            "/usb-storage/rt:/mnt/usb"
+            "/usb-storage/rt:/mnt/usb",
+            "/vapi/ctl:/run/user/0/api.sock",
+            "/nb/api-tools/1-2-t1:/run/oronix/api-tools:ro"
         );
-        check(fullSysBinds.size() == 21 && fullSysBinds.size() <= GuestConfigLogic.RESERVED_SYSTEM_BINDS,
-            "full system bind set (21 incl. :ro /run/oronix/gpu, vinput, vusb, usb-tools, vtty, usb-storage, libvgbm.so & shared ~/.ssh) fits within RESERVED_SYSTEM_BINDS (24)");
+        check(fullSysBinds.size() == 23 && fullSysBinds.size() <= GuestConfigLogic.RESERVED_SYSTEM_BINDS,
+            "full system bind set (23 incl. :ro /run/oronix/gpu, vinput, vusb, usb-tools, vtty, usb-storage, vapi, api-tools, libvgbm.so & shared ~/.ssh) fits within RESERVED_SYSTEM_BINDS (24)");
 
         /* :ro system bind deduplicates user binds attempting to shadow the same guest path */
         String[] roMerged = GuestConfigLogic.mergeBinds(
-            Collections.singletonList("/data/files/gpu-guest:/run/oronix/gpu:ro"),
+            Arrays.asList(
+                "/data/files/gpu-guest:/run/oronix/gpu:ro",
+                "/nb/api-tools/1-2-t1:/run/oronix/api-tools:ro"),
             new String[]{
                 "/evil/gpu:/run/oronix/gpu",
                 "/evil/gpu2:/run/oronix/gpu/",
                 "/evil/gpu3:/run/oronix/gpu:rw",
+                "/evil/api:/run/oronix/api-tools",
+                "/evil/api2:/run/oronix/api-tools/",
+                "/evil/api3:/run/oronix/api-tools:rw",
                 "/storage/emulated/0:/mnt/sdcard"
             });
-        check(roMerged.length == 2
+        check(roMerged.length == 3
             && "/data/files/gpu-guest:/run/oronix/gpu:ro".equals(roMerged[0])
-            && "/storage/emulated/0:/mnt/sdcard".equals(roMerged[1]),
-            ":ro system bind prevents user binds from shadowing /run/oronix/gpu");
+            && "/nb/api-tools/1-2-t1:/run/oronix/api-tools:ro".equals(roMerged[1])
+            && "/storage/emulated/0:/mnt/sdcard".equals(roMerged[2]),
+            ":ro system binds prevent user binds from shadowing /run/oronix/gpu and /run/oronix/api-tools");
 
         check("".equals(GuestConfigLogic.normalizeProxySpec("")) && "".equals(GuestConfigLogic.normalizeProxySpec("   ")), "empty proxy");
         check("127.0.0.1:7890".equals(GuestConfigLogic.normalizeProxySpec(" 127.0.0.1:7890 ")), "bare host:port proxy");
@@ -1342,6 +1350,35 @@ public final class GuestConfigLogicTest {
                     "usb-tools profile handles unset PATH cleanly");
             } finally {
                 deleteRec(tmpUsb);
+            }
+        }
+
+        /* Conditional /run/oronix/api-tools PATH profile */
+        check("/run/oronix/api-tools".equals(GuestConfigLogic.API_TOOLS_GUEST_DIR),
+            "API_TOOLS_GUEST_DIR constant matches /run/oronix/api-tools");
+        String apiToolsProf = GuestConfigLogic.buildApiToolsProfile();
+        check(apiToolsProf.contains("if [ -d /run/oronix/api-tools ]; then")
+                && apiToolsProf.contains("export PATH=\"${PATH:-/usr/bin:/bin}:/run/oronix/api-tools\""),
+            "buildApiToolsProfile checks /run/oronix/api-tools directory before appending to PATH");
+        if (new File("/bin/sh").canExecute()) {
+            File tmpApi = java.nio.file.Files.createTempDirectory("oronix-api-tools-prof-").toFile();
+            try {
+                File toolsDir = new File(tmpApi, "api-tools");
+                String rewritten = apiToolsProf.replace(GuestConfigLogic.API_TOOLS_GUEST_DIR, toolsDir.getAbsolutePath());
+                /* Absent directory -> PATH untouched */
+                check("/usr/bin:/bin".equals(evalPathSnippet("/usr/bin:/bin", rewritten)),
+                    "api-tools profile leaves PATH untouched when dir absent");
+                /* Present directory -> appended, deduplicated, and handles unset PATH */
+                check(toolsDir.mkdirs(), "mkdir temp api-tools");
+                String expected = "/usr/bin:/bin:" + toolsDir.getAbsolutePath();
+                check(expected.equals(evalPathSnippet("/usr/bin:/bin", rewritten)),
+                    "api-tools profile appends tools dir when present");
+                check(expected.equals(evalPathSnippet(expected, rewritten)),
+                    "api-tools profile does not duplicate existing tools dir");
+                check(expected.equals(evalPathSnippet(null, rewritten)),
+                    "api-tools profile handles unset PATH cleanly");
+            } finally {
+                deleteRec(tmpApi);
             }
         }
 

@@ -32,6 +32,7 @@ public final class GuestConfigLogic {
     public static final String WL_DMABUF_HEAP_MARKER = "wl-dmabuf-heap";
     public static final String USB_SDL_HID_MARKER = "usb-sdl-hid";
     public static final String USB_TOOLS_GUEST_DIR = "/run/oronix/usb-tools";
+    public static final String API_TOOLS_GUEST_DIR = "/run/oronix/api-tools";
     public static final String HOST_GPU_MODE_AUTO = "auto";
     public static final String HOST_GPU_MODE_SYSTEM = "system";
     public static final String HOST_GPU_MODE_CUSTOM = "custom";
@@ -964,6 +965,19 @@ public final class GuestConfigLogic {
             + "  case \":${PATH:-}:\" in\n"
             + "    *:" + USB_TOOLS_GUEST_DIR + ":*) ;;\n"
             + "    *) export PATH=\"${PATH:-/usr/bin:/bin}:" + USB_TOOLS_GUEST_DIR + "\" ;;\n"
+            + "  esac\n"
+            + "fi\n";
+    }
+
+    /**
+     * Generates {@code /etc/profile.d/oronix-api-tools.sh}: appends {@code /run/oronix/api-tools}
+     * to {@code PATH} only when the companion API tools read-only bind mount is present.
+     */
+    public static String buildApiToolsProfile() {
+        return "if [ -d " + API_TOOLS_GUEST_DIR + " ]; then\n"
+            + "  case \":${PATH:-}:\" in\n"
+            + "    *:" + API_TOOLS_GUEST_DIR + ":*) ;;\n"
+            + "    *) export PATH=\"${PATH:-/usr/bin:/bin}:" + API_TOOLS_GUEST_DIR + "\" ;;\n"
             + "  esac\n"
             + "fi\n";
     }

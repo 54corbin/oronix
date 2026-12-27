@@ -65,16 +65,21 @@ public final class UpdateManifestLogicTest {
             .equals(UpdateManifestLogic.KEYBRIDGE_RELEASE_META_URL), "KEYBRIDGE_RELEASE_META_URL");
         check("https://raw.githubusercontent.com/Era-Nova/oronix-usbbridge/release-meta/release-manifest.json"
             .equals(UpdateManifestLogic.USBBRIDGE_RELEASE_META_URL), "USBBRIDGE_RELEASE_META_URL");
+        check("https://raw.githubusercontent.com/Era-Nova/oronix-api/release-meta/release-manifest.json"
+            .equals(UpdateManifestLogic.API_RELEASE_META_URL), "API_RELEASE_META_URL");
         check(UpdateManifestLogic.isAllowedOfficialUrl(UpdateManifestLogic.ORONIX_RELEASE_META_URL),
             "ORONIX_RELEASE_META_URL allowed");
         check(UpdateManifestLogic.isAllowedOfficialUrl(UpdateManifestLogic.KEYBRIDGE_RELEASE_META_URL),
             "KEYBRIDGE_RELEASE_META_URL allowed");
         check(UpdateManifestLogic.isAllowedOfficialUrl(UpdateManifestLogic.USBBRIDGE_RELEASE_META_URL),
             "USBBRIDGE_RELEASE_META_URL allowed");
+        check(UpdateManifestLogic.isAllowedOfficialUrl(UpdateManifestLogic.API_RELEASE_META_URL),
+            "API_RELEASE_META_URL allowed");
 
         check("oronix".equals(UpdateManifestLogic.ID_ORONIX), "ID_ORONIX");
         check("keybridge".equals(UpdateManifestLogic.ID_KEYBRIDGE), "ID_KEYBRIDGE");
         check("usbbridge".equals(UpdateManifestLogic.ID_USBBRIDGE), "ID_USBBRIDGE");
+        check("api".equals(UpdateManifestLogic.ID_API), "ID_API");
         check("gpu_driver".equals(UpdateManifestLogic.ID_GPU_DRIVER), "ID_GPU_DRIVER");
         check("managed_base".equals(UpdateManifestLogic.ID_MANAGED_BASE), "ID_MANAGED_BASE");
         check("app_compat".equals(UpdateManifestLogic.ID_APP_COMPAT), "ID_APP_COMPAT");
@@ -85,6 +90,8 @@ public final class UpdateManifestLogicTest {
         check(UpdateManifestLogic.HOST_KEYBRIDGE_PROTOCOL_VERSION == 1, "HOST_KEYBRIDGE_PROTOCOL_VERSION == 1");
         check("today.honkai.oronix.usbbridge".equals(UpdateManifestLogic.USBBRIDGE_PACKAGE), "USBBRIDGE_PACKAGE");
         check(UpdateManifestLogic.HOST_USBBRIDGE_PROTOCOL_VERSION == 1, "HOST_USBBRIDGE_PROTOCOL_VERSION == 1");
+        check("today.honkai.oronix.api".equals(UpdateManifestLogic.API_PACKAGE), "API_PACKAGE");
+        check(UpdateManifestLogic.HOST_API_PROTOCOL_VERSION == 1, "HOST_API_PROTOCOL_VERSION == 1");
     }
 
     private static void testCommitRevAndSha256Validators() {
@@ -133,6 +140,8 @@ public final class UpdateManifestLogicTest {
             { "https://github.com/Era-Nova/oronix-keyboard/releases/tag/v1.0.0", true, true, "official Era-Nova/oronix-keyboard tag page" },
             { "https://github.com/Era-Nova/oronix-usbbridge/releases/download/v0.1.0/oronix-usbbridge-v0.1.0.apk", true, true, "official Era-Nova/oronix-usbbridge release APK" },
             { "https://github.com/Era-Nova/oronix-usbbridge/releases/tag/v0.1.0", true, true, "official Era-Nova/oronix-usbbridge tag page" },
+            { "https://github.com/Era-Nova/oronix-api/releases/download/v1.0.0/oronix-api-v1.0.0.apk", true, true, "official Era-Nova/oronix-api release APK" },
+            { "https://github.com/Era-Nova/oronix-api/releases/tag/v1.0.0", true, true, "official Era-Nova/oronix-api tag page" },
             { "https://github.com/ERA-NOVA/oronix", false, true, "case-insensitive Era-Nova repo root allowed for releaseUrl only" },
             { "https://raw.githubusercontent.com/Era-Nova/oronix-packages/master/apk/kb.apk", true, false, "raw Era-Nova official download" },
             { "https://github.com/era-nova-evil/oronix/releases/download/v1/a.apk", false, false, "rejects Era-Nova owner suffix spoof" },
@@ -430,6 +439,7 @@ public final class UpdateManifestLogicTest {
             { UpdateManifestLogic.ID_ORONIX, UpdateManifestLogic.ORONIX_RELEASE_META_URL, UpdateManifestLogic.HOST_PACKAGE },
             { UpdateManifestLogic.ID_KEYBRIDGE, UpdateManifestLogic.KEYBRIDGE_RELEASE_META_URL, UpdateManifestLogic.KEYBRIDGE_PACKAGE },
             { UpdateManifestLogic.ID_USBBRIDGE, UpdateManifestLogic.USBBRIDGE_RELEASE_META_URL, UpdateManifestLogic.USBBRIDGE_PACKAGE },
+            { UpdateManifestLogic.ID_API, UpdateManifestLogic.API_RELEASE_META_URL, UpdateManifestLogic.API_PACKAGE },
             { UpdateManifestLogic.ID_GPU_DRIVER, "", "" },
             { UpdateManifestLogic.ID_MANAGED_BASE, "", "" },
             { UpdateManifestLogic.ID_APP_COMPAT, "", "" },
@@ -480,6 +490,39 @@ public final class UpdateManifestLogicTest {
         check("2026-12-26".equals(usb.date), "single usbbridge date");
         check("Oronix UsbBridge v1.0.0".equals(usb.summary(false)), "single usbbridge summary EN");
         check("Oronix UsbBridge v1.0.0 中文".equals(usb.summary(true)), "single usbbridge summary zh-CN");
+
+        /* 1b. Oronix API companion single-package manifest */
+        String apiJson = "{\n"
+            + "  \"schemaVersion\": 1,\n"
+            + "  \"generatedAt\": \"2026-12-27T12:00:00Z\",\n"
+            + "  \"id\": \"api\",\n"
+            + "  \"packageName\": \"today.honkai.oronix.api\",\n"
+            + "  \"versionCode\": 1,\n"
+            + "  \"versionName\": \"1.0.0\",\n"
+            + "  \"sha256\": \"" + VALID_SHA + "\",\n"
+            + "  \"sizeBytes\": 654321,\n"
+            + "  \"apkUrl\": \"https://github.com/Era-Nova/oronix-api/releases/download/v1.0.0/oronix-api-v1.0.0.apk\",\n"
+            + "  \"releaseUrl\": \"https://github.com/Era-Nova/oronix-api/releases/tag/v1.0.0\",\n"
+            + "  \"minHostVersionCode\": 30,\n"
+            + "  \"protocolVersion\": 1,\n"
+            + "  \"date\": \"2026-12-27\",\n"
+            + "  \"summary\": {\n"
+            + "    \"en\": \"Oronix API v1.0.0\",\n"
+            + "    \"zh-CN\": \"Oronix API v1.0.0 中文\"\n"
+            + "  }\n"
+            + "}\n";
+        UpdateManifestLogic.PackageRelease api = UpdateManifestLogic.parseSinglePackageManifest(
+            apiJson, UpdateManifestLogic.ID_API, UpdateManifestLogic.API_PACKAGE);
+        check("api".equals(api.id), "single api id");
+        check(UpdateManifestLogic.API_PACKAGE.equals(api.packageName), "single api packageName");
+        check(api.versionCode == 1 && "1.0.0".equals(api.versionName), "single api version");
+        check(VALID_SHA.equals(api.sha256) && api.sizeBytes == 654321L && api.isValidDirectDownload(),
+            "single api direct download valid");
+        check(api.minHostVersionCode == 30 && api.protocolVersion == 1, "single api compat metadata");
+        check("Oronix API v1.0.0".equals(api.summary(false))
+            && "Oronix API v1.0.0 中文".equals(api.summary(true)), "single api bilingual summary");
+        expectSingleIllegalArg(apiJson, UpdateManifestLogic.ID_USBBRIDGE, UpdateManifestLogic.USBBRIDGE_PACKAGE,
+            "single api manifest rejected when expecting usbbridge");
 
         /* 2. Oronix host release using legacy 'size', plain summary + summaryZh, and untrusted URL sanitization */
         String hostJson = "{\n"
