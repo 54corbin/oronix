@@ -34,11 +34,11 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 
 #### Bug 修复
 - 修复可靠性诊断将 `remove task` 误判为省电查杀的问题，并补齐异常退出尾日志与信号采集
-  - 在退出归因中将 `SIGNALED (9/137)` / `USER_REQUESTED` 的 `remove task` 识别为正常划掉任务，新增 vivo `single-cleaner` 归类，改为依据 `ApplicationExitInfo.getImportance()` 判断前后台状态，并对无明确原因的 `SIGNALED` 下调置信度、明确标注重启后内存快照
-  - 在应用与专用终端退出日志中区分真实 POSIX 信号、退出码、PID、运行时长与主动停止状态，并在诊断报告中新增独立脱敏的最近 5 次异常退出尾日志区块（避免被后续日志刷屏冲掉）
+  - 在退出归因中将 `SIGNALED (9/137)` / `USER_REQUESTED` 的 `remove task` 识别为正常划掉任务，新增 vivo `single-cleaner` 归类，改为依据 `ApplicationExitInfo.getImportance()` 判断前后台状态，并对无明确原因的 `SIGNALED` 下调置信度、明确标注重启后内存快照（`OX-7E58DD`、`OX-918C55`）
+  - 在应用与专用终端退出日志中区分真实 POSIX 信号、退出码、PID、运行时长与主动停止状态，并在诊断报告中新增独立脱敏的最近 5 次异常退出尾日志区块（避免被后续日志刷屏冲掉）（`OX-FD40ED`、`OX-D7DD92`）
 - 加固 Guest 登录环境与 `PATH` 同步，修复 `oronix-wm-niri` 静默退出与 `inotify` 权限报错刷屏
-  - 将 `/etc/profile.d/zz-oronix-nix.sh` 同步独立拆出并强制 `0644` 权限，修复异常 `.nix-profile` 软链自愈与同步告警上报，在应用启动脚本开头加入幂等 `PATH` 兜底，并在诊断实例摘要中展示环境健康状态
-  - 为 `oronix-wm-niri` 补齐连接超时与路径异常的 `stderr` 诊断输出（含 socket 路径、真实 `errno` 与 `Oronix >= v0.5.9` 宿主提示），并在 `janux` 中为被 SELinux 拒绝的 `/proc/sys/fs/inotify/*` 提供只读默认值回退
+  - 将 `/etc/profile.d/zz-oronix-nix.sh` 同步独立拆出并强制 `0644` 权限，修复异常 `.nix-profile` 软链自愈与同步告警上报，在应用启动脚本开头加入幂等 `PATH` 兜底，并在诊断实例摘要中展示环境健康状态（`OX-7E58DD`）
+  - 为 `oronix-wm-niri` 补齐连接超时与路径异常的 `stderr` 诊断输出（含 socket 路径、真实 `errno` 与 `Oronix >= v0.5.9` 宿主提示，`OX-918C55`、`OX-192CA6`），并在 `janux` 中为被 SELinux 拒绝的 `/proc/sys/fs/inotify/*` 提供只读默认值回退（`OX-D7DD92`、`OX-FD40ED`）
 - 改善 IPv6 出口异常网络下 Stage-0 `apk` 引导超时卡死的问题
   - 为 `InstanceProvisioner` 的 Stage-0 引导与 `brotli` 补装 `apk` 命令增加 `--timeout 20`，在未配置代理且非 `SIGKILL` 失败时使用 `FETCH_BIND_ADDRESS=0.0.0.0` 仅对当前 `apk` 进程回退 IPv4 重试一次（不覆写 `/etc/hosts`、不阻塞 `syncRuntimeConfig`），并在对应 `apk` 报错中补充排查提示
 
@@ -74,11 +74,11 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 
 #### Fixed
 - Fix `remove task` misdiagnosis in reliability alerts and capture isolated abnormal app exit tails
-  - Recognizes `remove task` under `SIGNALED (9/137)` / `USER_REQUESTED` as benign task removal, classifies vivo `single-cleaner` kills, derives foreground/background attribution from `ApplicationExitInfo.getImportance()`, lowers confidence for unconfirmed generic `SIGNALED` exits, and distinguishes post-restart memory snapshots in telemetry
-  - Logs PID, POSIX signal vs exit code, monotonic uptime, and `userStopped` on GUI app and dedicated CLI exits, exporting a dedicated redacted `[Recent Abnormal App Exits]` ring (up to 5 launches × 20 tail lines) in diagnostic reports
+  - Recognizes `remove task` under `SIGNALED (9/137)` / `USER_REQUESTED` as benign task removal, classifies vivo `single-cleaner` kills, derives foreground/background attribution from `ApplicationExitInfo.getImportance()`, lowers confidence for unconfirmed generic `SIGNALED` exits, and distinguishes post-restart memory snapshots in telemetry (`OX-7E58DD`, `OX-918C55`)
+  - Logs PID, POSIX signal vs exit code, monotonic uptime, and `userStopped` on GUI app and dedicated CLI exits, exporting a dedicated redacted `[Recent Abnormal App Exits]` ring (up to 5 launches × 20 tail lines) in diagnostic reports (`OX-FD40ED`, `OX-D7DD92`)
 - Harden guest login environment sync, `oronix-wm-niri` startup errors, and `janux` inotify sysctl fallbacks
-  - Splits `/etc/profile.d/zz-oronix-nix.sh` sync into an isolated `0644` step, repairs malformed `.nix-profile`/runtime symlinks with sanitized warnings, prepends an idempotent `PATH` fallback to launch scripts, and reports per-instance guest env health in diagnostics
-  - Prints actionable `stderr` diagnostics (socket path, preserved `errno`, and `Oronix >= v0.5.9` Desktop WM host hint) when `oronix-wm-niri` fails to connect, and synthesizes read-only `-EACCES` fallbacks for `/proc/sys/fs/inotify/{max_user_watches,max_user_instances,max_queued_events}` in `janux`
+  - Splits `/etc/profile.d/zz-oronix-nix.sh` sync into an isolated `0644` step, repairs malformed `.nix-profile`/runtime symlinks with sanitized warnings, prepends an idempotent `PATH` fallback to launch scripts, and reports per-instance guest env health in diagnostics (`OX-7E58DD`)
+  - Prints actionable `stderr` diagnostics (socket path, preserved `errno`, and `Oronix >= v0.5.9` Desktop WM host hint; `OX-918C55`, `OX-192CA6`) when `oronix-wm-niri` fails to connect, and synthesizes read-only `-EACCES` fallbacks for `/proc/sys/fs/inotify/{max_user_watches,max_user_instances,max_queued_events}` in `janux` (`OX-D7DD92`, `OX-FD40ED`)
 - Improve Stage-0 `apk` bootstrap resilience on networks with blackholed IPv6 egress
   - Adds `--timeout 20` to `InstanceProvisioner`'s Stage-0 bootstrap and `brotli` `apk` commands, retries once with `FETCH_BIND_ADDRESS=0.0.0.0` on non-`SIGKILL` failure when no proxy is configured (without modifying `/etc/hosts` or blocking `syncRuntimeConfig`), and appends a targeted troubleshooting hint on `apk` failure
 

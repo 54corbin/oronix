@@ -136,7 +136,7 @@ Append bilingual (`### 中文` / `### English`) 2-level entries under `## Unrele
   - 细节 1
 ```
 
-Keep top-level bullets short: `.github/workflows/release.yml` and Telegram webhooks strip indented sub-bullets and publish only top-level summaries.
+Keep top-level bullets short: `.github/workflows/release.yml` and Telegram webhooks strip indented sub-bullets and publish only top-level summaries. When a fix originates from diagnostic reports (`OX-XXXXXX`), cite those IDs in the commit body/trailer (`Refs: OX-XXXXXX`) and on indented `CHANGELOG.md` detail bullets (not top-level release headlines).
 
 ### Settings, i18n & Agent-Doc Sync
 
