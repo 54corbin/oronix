@@ -1047,14 +1047,8 @@ static int path_has_entry(const char *path, const char *entry) {
     return 0;
 }
 
-static int run_usb_tools_path_check(int expect_present) {
-    const char *path = getenv("PATH");
-    TEST_ASSERT(path != NULL);
-    if (expect_present) {
-        TEST_ASSERT(strcmp(path,
-            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/oronix/usb-tools") == 0);
-        TEST_ASSERT(path_has_entry(path, "/run/oronix/usb-tools") == 1);
-
+static void assert_probe_exec(const char *prog, const char *expected_out, int expect_found) {
+    if (expect_found) {
         int ppipe[2];
         TEST_ASSERT(pipe(ppipe) == 0);
         pid_t fp = fork();
@@ -1062,7 +1056,7 @@ static int run_usb_tools_path_check(int expect_present) {
             close(ppipe[0]);
             TEST_ASSERT(dup2(ppipe[1], STDOUT_FILENO) == STDOUT_FILENO);
             close(ppipe[1]);
-            execlp("oronix-usb-probe", "oronix-usb-probe", (char *)NULL);
+            execlp(prog, prog, (char *)NULL);
             _exit(127);
         }
         close(ppipe[1]);
@@ -1074,22 +1068,67 @@ static int run_usb_tools_path_check(int expect_present) {
                     WIFEXITED(wst) && WEXITSTATUS(wst) == 0);
         TEST_ASSERT(n > 0);
         out[n] = '\0';
-        TEST_ASSERT(strcmp(out, "USB_TOOL_EXEC_OK\n") == 0);
-        printf("VTTY_USB_TOOLS_PATH_OK\n");
+        TEST_ASSERT(strcmp(out, expected_out) == 0);
     } else {
-        TEST_ASSERT(strcmp(path,
-            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin") == 0);
-        TEST_ASSERT(path_has_entry(path, "/run/oronix/usb-tools") == 0);
-
         pid_t fp = fork();
         if (fp == 0) {
-            execlp("oronix-usb-probe", "oronix-usb-probe", (char *)NULL);
+            execlp(prog, prog, (char *)NULL);
             _exit(errno == ENOENT ? 42 : 99);
         }
         int wst = 0;
         TEST_ASSERT(fp > 0 && waitpid(fp, &wst, 0) == fp &&
                     WIFEXITED(wst) && WEXITSTATUS(wst) == 42);
+    }
+}
+
+static int run_usb_tools_path_check(int expect_present) {
+    const char *path = getenv("PATH");
+    TEST_ASSERT(path != NULL);
+    if (expect_present) {
+        TEST_ASSERT(strcmp(path,
+            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/oronix/usb-tools") == 0);
+        TEST_ASSERT(path_has_entry(path, "/run/oronix/usb-tools") == 1);
+        TEST_ASSERT(path_has_entry(path, "/run/oronix/api-tools") == 0);
+        assert_probe_exec("oronix-usb-probe", "USB_TOOL_EXEC_OK\n", 1);
+        printf("VTTY_USB_TOOLS_PATH_OK\n");
+    } else {
+        TEST_ASSERT(strcmp(path,
+            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin") == 0);
+        TEST_ASSERT(path_has_entry(path, "/run/oronix/usb-tools") == 0);
+        TEST_ASSERT(path_has_entry(path, "/run/oronix/api-tools") == 0);
+        assert_probe_exec("oronix-usb-probe", NULL, 0);
         printf("VTTY_NO_USB_TOOLS_PATH_OK\n");
+    }
+    return 0;
+}
+
+static int run_api_tools_path_check(int expect_usb, int expect_api) {
+    const char *path = getenv("PATH");
+    TEST_ASSERT(path != NULL);
+    if (!expect_usb && expect_api) {
+        TEST_ASSERT(strcmp(path,
+            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/oronix/api-tools") == 0);
+        TEST_ASSERT(path_has_entry(path, "/run/oronix/usb-tools") == 0);
+        TEST_ASSERT(path_has_entry(path, "/run/oronix/api-tools") == 1);
+        assert_probe_exec("oronix-api-probe", "API_TOOL_EXEC_OK\n", 1);
+        assert_probe_exec("oronix-usb-probe", NULL, 0);
+        printf("VTTY_API_TOOLS_PATH_OK\n");
+    } else if (expect_usb && expect_api) {
+        TEST_ASSERT(strcmp(path,
+            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:"
+            "/run/oronix/usb-tools:/run/oronix/api-tools") == 0);
+        TEST_ASSERT(path_has_entry(path, "/run/oronix/usb-tools") == 1);
+        TEST_ASSERT(path_has_entry(path, "/run/oronix/api-tools") == 1);
+        assert_probe_exec("oronix-usb-probe", "USB_TOOL_EXEC_OK\n", 1);
+        assert_probe_exec("oronix-api-probe", "API_TOOL_EXEC_OK\n", 1);
+        printf("VTTY_BOTH_TOOLS_PATH_OK\n");
+    } else {
+        TEST_ASSERT(strcmp(path,
+            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin") == 0);
+        TEST_ASSERT(path_has_entry(path, "/run/oronix/usb-tools") == 0);
+        TEST_ASSERT(path_has_entry(path, "/run/oronix/api-tools") == 0);
+        assert_probe_exec("oronix-api-probe", NULL, 0);
+        printf("VTTY_NO_API_TOOLS_PATH_OK\n");
     }
     return 0;
 }
@@ -1120,11 +1159,24 @@ int main(int argc, char **argv) {
         printf("USB_TOOL_EXEC_OK\n");
         return 0;
     }
+    if (argc >= 2 && strcmp(argv[1], "--api-tool-ok") == 0) {
+        printf("API_TOOL_EXEC_OK\n");
+        return 0;
+    }
     if (argc >= 2 && strcmp(argv[1], "--usb-tools-path") == 0) {
         return run_usb_tools_path_check(1);
     }
     if (argc >= 2 && strcmp(argv[1], "--no-usb-tools-path") == 0) {
         return run_usb_tools_path_check(0);
+    }
+    if (argc >= 2 && strcmp(argv[1], "--api-tools-path") == 0) {
+        return run_api_tools_path_check(0, 1);
+    }
+    if (argc >= 2 && strcmp(argv[1], "--both-tools-path") == 0) {
+        return run_api_tools_path_check(1, 1);
+    }
+    if (argc >= 2 && strcmp(argv[1], "--no-api-tools-path") == 0) {
+        return run_api_tools_path_check(0, 0);
     }
     int with_vinput = (argc >= 2 && strcmp(argv[1], "--with-vinput") == 0);
     int with_vusb = (argc >= 2 && strcmp(argv[1], "--with-vusb") == 0);

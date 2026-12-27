@@ -132,6 +132,7 @@ VTTY_DIR="$(mktemp -d /tmp/janux-vtty.XXXXXX)"
 VTTY_LONG_DIR=""
 VTTY_SRV_PID=""
 USB_TOOLS_DIR=""
+API_TOOLS_DIR=""
 RO_BIND_HOST="$(mktemp -d /tmp/janux-robind.XXXXXX)"
 RO_BIND_RW_SUB="$(mktemp -d /tmp/janux-robind-rw.XXXXXX)"
 BIND_LINK="${BIND_HOST}-link"
@@ -144,7 +145,7 @@ cleanup() {
     [ -n "$VUSB_SRV_PID" ] && kill "$VUSB_SRV_PID" 2>/dev/null || true
     [ -n "$VTTY_SRV_PID" ] && kill "$VTTY_SRV_PID" 2>/dev/null || true
     chmod -R u+w "$ROOT/nix" "$ROOT/tmp" 2>/dev/null || true
-    rm -rf "$ROOT" "$BIND_HOST" "$BIND_SUB" "$BIND_LINK" "$VINPUT_DIR" "$VUSB_DIR" ${VUSB_LONG_DIR:+"$VUSB_LONG_DIR"} "$VTTY_DIR" ${VTTY_LONG_DIR:+"$VTTY_LONG_DIR"} ${USB_TOOLS_DIR:+"$USB_TOOLS_DIR"} "$RO_BIND_HOST" "$RO_BIND_RW_SUB"
+    rm -rf "$ROOT" "$BIND_HOST" "$BIND_SUB" "$BIND_LINK" "$VINPUT_DIR" "$VUSB_DIR" ${VUSB_LONG_DIR:+"$VUSB_LONG_DIR"} "$VTTY_DIR" ${VTTY_LONG_DIR:+"$VTTY_LONG_DIR"} ${USB_TOOLS_DIR:+"$USB_TOOLS_DIR"} ${API_TOOLS_DIR:+"$API_TOOLS_DIR"} "$RO_BIND_HOST" "$RO_BIND_RW_SUB"
 }
 trap cleanup EXIT
 
@@ -925,6 +926,32 @@ suite_vtty() {
     assert_eq "VTTY_NO_USB_TOOLS_PATH_OK" \
         "$("$JANUX_BIN" -b "$USB_TOOLS_DIR:/run/oronix:ro" "$ROOT" /bin/t_vtty --no-usb-tools-path)" \
         "usb-tools absent from PATH with parent /run/oronix bind"
+
+    # 10. Non-login child PATH injection for exact /run/oronix/api-tools bind mount (alone & alongside usb-tools)
+    API_TOOLS_DIR="$(mktemp -d /tmp/janux-apitools.XXXXXX)"
+    printf '#!/bin/t_vtty --api-tool-ok\n' > "$API_TOOLS_DIR/oronix-api-probe"
+    chmod 0755 "$API_TOOLS_DIR/oronix-api-probe"
+    assert_eq "VTTY_API_TOOLS_PATH_OK" \
+        "$(PATH="/bogus" "$JANUX_BIN" -b "$API_TOOLS_DIR:/run/oronix/api-tools:ro" "$ROOT" /bin/t_vtty --api-tools-path)" \
+        "api-tools PATH injected and executable resolved with :ro bind"
+    assert_eq "VTTY_API_TOOLS_PATH_OK" \
+        "$("$JANUX_BIN" --no-fake-root --ro-root -w /tmp -b "$API_TOOLS_DIR:/run/oronix/api-tools/:ro" "$ROOT" /bin/t_vtty --api-tools-path)" \
+        "api-tools PATH injected under --ro-root with trailing-slash :ro bind"
+    assert_eq "VTTY_BOTH_TOOLS_PATH_OK" \
+        "$(PATH="/bogus" "$JANUX_BIN" -b "$USB_TOOLS_DIR:/run/oronix/usb-tools:ro" -b "$API_TOOLS_DIR:/run/oronix/api-tools:ro" "$ROOT" /bin/t_vtty --both-tools-path)" \
+        "usb-tools and api-tools PATH coexist and both executables resolve"
+    assert_eq "VTTY_BOTH_TOOLS_PATH_OK" \
+        "$("$JANUX_BIN" --no-fake-root --ro-root -w /tmp -b "$API_TOOLS_DIR:/run/oronix/api-tools:ro" -b "$USB_TOOLS_DIR:/run/oronix/usb-tools:ro" "$ROOT" /bin/t_vtty --both-tools-path)" \
+        "usb-tools and api-tools PATH coexist in canonical order regardless of -b order"
+    assert_eq "VTTY_NO_API_TOOLS_PATH_OK" \
+        "$(PATH="/usr/bin:/run/oronix/api-tools" "$JANUX_BIN" "$ROOT" /bin/t_vtty --no-api-tools-path)" \
+        "api-tools absent from PATH without bind (even if present in host PATH)"
+    assert_eq "VTTY_NO_API_TOOLS_PATH_OK" \
+        "$("$JANUX_BIN" -b "$API_TOOLS_DIR:/run/oronix/api-tools-extra:ro" "$ROOT" /bin/t_vtty --no-api-tools-path)" \
+        "api-tools absent from PATH with non-exact /run/oronix/api-tools-extra bind"
+    assert_eq "VTTY_NO_API_TOOLS_PATH_OK" \
+        "$("$JANUX_BIN" -b "$API_TOOLS_DIR:/run/oronix:ro" "$ROOT" /bin/t_vtty --no-api-tools-path)" \
+        "api-tools absent from PATH with parent /run/oronix bind"
 }
 
 find_host_bwrap() {
