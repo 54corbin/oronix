@@ -182,18 +182,18 @@ public final class PortalFileChooserLogic {
      * Returns true when a {@code FileChooser} portal request should try the in-container native
      * Wayland backend ({@code zenity}/{@code kdialog}) first rather than Android SAF directly.
      */
-    public static boolean shouldUseNativeChooser(String mode, boolean projecting, boolean casting) {
-        return projecting || casting
+    public static boolean shouldUseNativeChooser(String mode, boolean projecting) {
+        return projecting
             || !ExternalDisplayLogic.FILE_DIALOG_ANDROID_SAF.equals(
                 ExternalDisplayLogic.normalizeFileDialogMode(mode));
     }
 
     /**
      * Returns true only when GTK apps should receive {@code GTK_USE_PORTAL=1} / {@code GDK_DEBUG=portals}
-     * (explicit Android SAF opt-in while neither projecting to an external display nor streaming via Aquicast).
+     * (explicit Android SAF opt-in while not projecting to an external display).
      */
-    public static boolean shouldExportGtkUsePortal(String mode, boolean projecting, boolean casting) {
-        return !shouldUseNativeChooser(mode, projecting, casting);
+    public static boolean shouldExportGtkUsePortal(String mode, boolean projecting) {
+        return !shouldUseNativeChooser(mode, projecting);
     }
 
     /** Returns true when {@code runNativeChooser} should proceed to the next backend after {@code kind}. */

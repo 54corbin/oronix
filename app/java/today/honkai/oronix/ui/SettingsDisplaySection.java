@@ -1,12 +1,6 @@
 package today.honkai.oronix.ui;
 
 import android.app.Activity;
-import android.content.ClipData;
-import android.content.ClipboardManager;
-import android.content.Context;
-import android.content.Intent;
-import android.graphics.Typeface;
-import android.net.Uri;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.ViewGroup;
@@ -16,23 +10,14 @@ import android.widget.Toast;
 import java.util.Arrays;
 import java.util.List;
 import today.honkai.oronix.I18n;
-import today.honkai.oronix.LinuxService;
-import today.honkai.oronix.R;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
-import today.honkai.oronix.core.ComponentHubLogic;
 import today.honkai.oronix.core.PrefsStore;
-import today.honkai.oronix.core.UpdateManifestLogic;
 import today.honkai.oronix.display.ExternalDisplayController;
 import today.honkai.oronix.display.ExternalDisplayLogic;
 import today.honkai.oronix.display.HudLogic;
 import today.honkai.oronix.display.ViewportLayoutLogic;
 import today.honkai.oronix.input.GraphicsTabletLogic;
-import today.honkai.oronix.platform.CastAtlasLogic;
-import today.honkai.oronix.platform.CastProtocolLogic;
-import today.honkai.oronix.platform.CastServer;
-import today.honkai.oronix.platform.PrivacyController;
-import today.honkai.oronix.platform.UpdateHubStore;
 import today.honkai.oronix.portal.PortalBridge;
 
 /**
@@ -43,11 +28,8 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
 
     private TextView cutoutDetectTv;
     private String cutoutDraft = "";
-    private boolean hubListenerRegistered;
 
     private final ExternalDisplayController.ExternalDisplayListener extDisplayListener = this::onExternalDisplayChanged;
-    private final Runnable castStatusListener = this::onExternalDisplayChanged;
-    private final Runnable hubListener = this::onExternalDisplayChanged;
 
     SettingsDisplaySection(SettingsSectionActivity.Host host) {
         this.host = host;
@@ -75,22 +57,9 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
             ExternalDisplayController.getInstance().ensureMonitoring(act);
             ExternalDisplayController.getInstance().addListener(extDisplayListener);
             host.render();
-        } else if (SettingsSectionActivity.SECTION_AQUICAST.equals(section)) {
-            Activity act = host.activity();
-            CastServer.addStatusListener(castStatusListener);
-            registerHubListener(act);
-            host.render();
         } else if (SettingsSectionActivity.SECTION_CUTOUT.equals(section)) {
             host.page().root.post(this::refreshCutoutHint);
         }
-    }
-
-    private void registerHubListener(Activity act) {
-        if (!hubListenerRegistered) {
-            hubListenerRegistered = true;
-            UpdateHubStore.addListener(hubListener);
-        }
-        UpdateHubStore.refreshSnapshotAsync(act);
     }
 
     @Override
@@ -112,11 +81,6 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
 
     private void unregisterListeners() {
         ExternalDisplayController.getInstance().removeListener(extDisplayListener);
-        CastServer.removeStatusListener(castStatusListener);
-        if (hubListenerRegistered) {
-            hubListenerRegistered = false;
-            UpdateHubStore.removeListener(hubListener);
-        }
     }
 
     @Override
@@ -131,9 +95,6 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
                 break;
             case SettingsSectionActivity.SECTION_EXT_DISPLAY:
                 renderExtDisplay(form);
-                break;
-            case SettingsSectionActivity.SECTION_AQUICAST:
-                renderAquicast(form);
                 break;
             case SettingsSectionActivity.SECTION_HUD:
                 renderHud(form);
@@ -444,203 +405,6 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
             WaylandServer.refreshDisplaySettings();
             host.render();
         });
-    }
-
-    /* ======================== AQUICAST ======================== */
-
-    private void renderAquicast(FormBuilder form) {
-        Activity act = host.activity();
-        UiKit.Palette p = host.palette();
-        host.page().setTitle(I18n.t(S.main_set_aquicast));
-        host.page().setSubtitle(null);
-
-        boolean running = CastServer.isRunning();
-        form.card(6, card -> card.toggle(
-            I18n.t(S.setsec_cast_enable_title), I18n.t(S.setsec_cast_enable_sub),
-            running, on -> {
-                if (on) {
-                    if (!WaylandServer.isRunning()) {
-                        Toast.makeText(act, I18n.t(S.setsec_cast_need_instance), Toast.LENGTH_LONG).show();
-                        host.render();
-                        return;
-                    }
-                    if (PrivacyController.shouldWarnOnCastStart()) {
-                        host.render();
-                        Runnable showWarn = () -> {
-                            if (!host.isAlive()) return;
-                            UiKit.styledConfirmDialog(act, p,
-                                I18n.t(S.privacy_cast_warn_title),
-                                I18n.t(S.privacy_cast_warn_msg),
-                                I18n.t(S.privacy_cast_warn_confirm),
-                                false,
-                                () -> {
-                                    if (WaylandServer.isRunning()) LinuxService.startCast(act);
-                                });
-                        };
-                        if (PrivacyController.isAppLockEnabled()) {
-                            PrivacyController.requireSensitiveAuth(act,
-                                I18n.t(S.privacy_auth_cast_title),
-                                I18n.t(S.privacy_auth_cast_sub),
-                                showWarn);
-                        } else {
-                            showWarn.run();
-                        }
-                        return;
-                    }
-                    LinuxService.startCast(act);
-                } else {
-                    LinuxService.stopCast(act);
-                }
-            }));
-
-        if (running) {
-            int port = CastServer.activePort();
-            int clientCount = CastServer.connectedClientCount();
-            boolean connected = clientCount > 0;
-            String url = CastServer.launchUrl();
-            String lanUrl = CastServer.lanLaunchUrl();
-            String adbCmd = "adb forward tcp:" + port + " tcp:" + port;
-
-            form.surfaceCard(10, card -> {
-                LinearLayout head = new LinearLayout(act);
-                head.setOrientation(LinearLayout.HORIZONTAL);
-                head.setGravity(Gravity.CENTER_VERTICAL);
-                head.addView(UiKit.text(act, I18n.t(S.setsec_cast_status_title), 14.5f, p.textPrimary, UiKit.SANS_BOLD),
-                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                String pillLabel = clientCount > 1
-                    ? I18n.t(S.setsec_cast_state_connected_multi, clientCount)
-                    : (connected
-                        ? I18n.t(S.setsec_cast_state_connected)
-                        : I18n.t(S.setsec_cast_state_listening, port));
-                head.addView(UiKit.pill(act, pillLabel,
-                    connected ? p.greenPill : p.accentSoft,
-                    connected ? p.greenPillText : p.accentText,
-                    0, 24, 11.5f, 999f));
-                card.addView(head);
-
-                TextView sumTv = UiKit.text(act, CastServer.statusSummary(), 13f, p.textSecondary, UiKit.SANS);
-                sumTv.setPadding(0, host.dpPx(6), 0, 0);
-                card.addView(sumTv);
-
-                if (lanUrl != null) {
-                    TextView lanTv = UiKit.text(act, I18n.t(S.setsec_cast_lan_hint, lanUrl), 12f, p.accentText, Typeface.MONOSPACE);
-                    lanTv.setPadding(0, host.dpPx(6), 0, 0);
-                    lanTv.setClickable(true);
-                    lanTv.setOnClickListener(v -> copyText(act, "Aquicast LAN URL", lanUrl, I18n.t(S.setsec_cast_copied_lan_url)));
-                    card.addView(lanTv);
-                }
-
-                TextView adbTv = UiKit.text(act, I18n.t(S.setsec_cast_adb_hint, adbCmd), 12f, p.textSecondary, Typeface.MONOSPACE);
-                adbTv.setPadding(0, host.dpPx(6), 0, 0);
-                adbTv.setClickable(true);
-                adbTv.setOnClickListener(v -> copyText(act, "Aquicast ADB", adbCmd, I18n.t(S.setsec_cast_copied_cmd)));
-                card.addView(adbTv);
-
-                LinearLayout btns = UiKit.buttonRow(act);
-                LinearLayout copyBtn = UiKit.tonalButton(act, I18n.t(S.setsec_cast_btn_copy_url),
-                    R.drawable.ic_copy, p.surfaceMuted, p.textPrimary, p.surfacePressed);
-                copyBtn.setOnClickListener(v -> copyText(act, "Aquicast URL", url, I18n.t(S.setsec_cast_copied_url)));
-                btns.addView(copyBtn);
-
-                LinearLayout openBtn = UiKit.tonalButton(act, I18n.t(S.setsec_cast_btn_open_browser),
-                    R.drawable.ic_display, p.accentSoft, p.accentText, p.accentPressed);
-                openBtn.setOnClickListener(v -> openCastInBrowser(act, url));
-                btns.addView(openBtn, UiKit.lpWrap(act, 8, 0, 0, 0));
-                card.addView(btns, UiKit.lpMatchWrap(act, 12, 0));
-
-                if (lanUrl != null) {
-                    LinearLayout lanBtns = UiKit.buttonRow(act);
-                    LinearLayout copyLanBtn = UiKit.tonalButton(act, I18n.t(S.setsec_cast_btn_copy_lan_url),
-                        R.drawable.ic_copy, p.accentSoft, p.accentText, p.accentPressed);
-                    copyLanBtn.setOnClickListener(v -> copyText(act, "Aquicast LAN URL", lanUrl, I18n.t(S.setsec_cast_copied_lan_url)));
-                    lanBtns.addView(copyLanBtn);
-                    card.addView(lanBtns, UiKit.lpMatchWrap(act, 8, 0));
-                }
-            });
-        }
-
-        /* Slim 1-row Web Client status card routing to Components Hub */
-        UpdateHubStore.HubSnapshot hubSnap = UpdateHubStore.getCachedSnapshot();
-        ComponentHubLogic.ComponentStatus castSt = hubSnap != null
-            ? hubSnap.byId(UpdateManifestLogic.ID_AQUICAST) : null;
-        String webVal;
-        if (castSt == null || !castSt.installed) {
-            webVal = I18n.t(S.setsec_cast_web_state_missing);
-        } else if (castSt.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE) {
-            String av = !castSt.availableVersion.isEmpty()
-                ? ComponentsActivity.formatVerTag(castSt.availableVersion, UpdateManifestLogic.ID_AQUICAST)
-                : "";
-            webVal = !av.isEmpty() ? I18n.t(S.setsec_kb_manage_upd, av) : I18n.t(S.setsec_cast_web_state_update);
-        } else {
-            webVal = "local".equalsIgnoreCase(castSt.installedVersion)
-                ? I18n.t(S.setsec_cast_web_state_local)
-                : (!castSt.installedVersion.isEmpty()
-                    ? ComponentsActivity.formatVerTag(castSt.installedVersion, UpdateManifestLogic.ID_AQUICAST)
-                    : I18n.t(S.main_installed));
-        }
-        form.section(I18n.t(S.setsec_cast_sec_web), card -> card
-            .nav(I18n.t(S.setsec_cast_web_title), null, webVal,
-                () -> act.startActivity(ComponentsActivity.intent(act))));
-
-        List<FormBuilder.RadioOption> codecOpts = Arrays.asList(
-            FormBuilder.RadioOption.of(CastProtocolLogic.CODEC_PREF_AUTO,
-                I18n.t(S.setsec_cast_codec_auto_title), I18n.t(S.setsec_cast_codec_auto_sub)),
-            FormBuilder.RadioOption.of(CastProtocolLogic.CODEC_PREF_H264,
-                I18n.t(S.setsec_cast_codec_h264_title), null),
-            FormBuilder.RadioOption.of(CastProtocolLogic.CODEC_PREF_HEVC,
-                I18n.t(S.setsec_cast_codec_hevc_title), null)
-        );
-        form.radioSection(I18n.t(S.setsec_cast_sec_codec), codecOpts, PrefsStore.getCastCodec(act), key -> {
-            PrefsStore.setCastCodec(act, key);
-            CastServer.onSettingsChanged();
-            host.render();
-        });
-
-        List<FormBuilder.RadioOption> resOpts = Arrays.asList(
-            FormBuilder.RadioOption.of(CastAtlasLogic.RES_CAP_AUTO,
-                I18n.t(S.setsec_cast_res_auto_title), null),
-            FormBuilder.RadioOption.of(CastAtlasLogic.RES_CAP_4K,
-                I18n.t(S.setsec_cast_res_4k_title), I18n.t(S.setsec_cast_res_4k_sub))
-        );
-        form.radioSection(I18n.t(S.setsec_cast_sec_res), resOpts, PrefsStore.getCastResCap(act), key -> {
-            PrefsStore.setCastResCap(act, key);
-            CastServer.onSettingsChanged();
-            host.render();
-        });
-
-        form.section(I18n.t(S.setsec_cast_sec_security), card -> card
-            .toggle(I18n.t(S.setsec_cast_lan_http_title), I18n.t(S.setsec_cast_lan_http_sub),
-                PrefsStore.isCastAllowLanHttp(act), on -> {
-                    PrefsStore.setCastAllowLanHttp(act, on);
-                    if (CastServer.isRunning()) LinuxService.startCast(act);
-                })
-            .toggle(I18n.t(S.setsec_cast_lan_launcher_title), I18n.t(S.setsec_cast_lan_launcher_sub),
-                PrefsStore.isCastAllowLanLauncher(act), on -> {
-                    PrefsStore.setCastAllowLanLauncher(act, on);
-                    CastServer.onSettingsChanged();
-                })
-            .toggle(I18n.t(S.setsec_cast_proxy_title), I18n.t(S.setsec_cast_proxy_sub),
-                PrefsStore.isCastAllowRemoteProxy(act), on -> PrefsStore.setCastAllowRemoteProxy(act, on)));
-    }
-
-    private static void copyText(Activity act, String label, String text, String toastMsg) {
-        if (text == null || text.isEmpty()) return;
-        ClipboardManager cm = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm != null) {
-            cm.setPrimaryClip(ClipData.newPlainText(label, text));
-            Toast.makeText(act, toastMsg, Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private static void openCastInBrowser(Activity act, String url) {
-        if (url == null || url.isEmpty()) return;
-        try {
-            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            act.startActivity(i);
-        } catch (Throwable e) {
-            copyText(act, "Aquicast URL", url, I18n.t(S.setsec_cast_no_browser));
-        }
     }
 
     private static int indexOf(String[] arr, String target) {

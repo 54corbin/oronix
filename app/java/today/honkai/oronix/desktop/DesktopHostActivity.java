@@ -573,7 +573,7 @@ public final class DesktopHostActivity extends Activity implements
     }
 
     private void openDualSiblingSink(SurfaceHolder holder, int width, int height) {
-        if (sv == null || sessionHost == null || sessionHost.sinkSuspended) return;
+        if (sv == null || sessionHost == null) return;
         SurfaceControl rootSc = sv.getSurfaceControl();
         Surface cursorParentSurface = holder != null ? holder.getSurface() : null;
         if (rootSc == null || !rootSc.isValid() || cursorParentSurface == null || !cursorParentSurface.isValid()) return;
@@ -615,23 +615,6 @@ public final class DesktopHostActivity extends Activity implements
         if (sessionHost != null) sessionHost.stopWmAndIpc();
         boolean drained = sessionHost == null || sessionHost.closeSinkBounded(notifyRestore, 150);
         if (drained) releaseChildSurface(surf, sc);
-    }
-
-    void onSinkSuspended(boolean drained) {
-        SurfaceControl sc = desktopSc;
-        Surface surf = desktopSurface;
-        detachChildSurfaceRefs(sc);
-        if (sessionHost != null) sessionHost.onSurfaceSinkClosed();
-        if (drained) releaseChildSurface(surf, sc);
-    }
-
-    void onSinkResumed() {
-        if (!isHostAlive() || exiting || sv == null) return;
-        SurfaceHolder h = sv.getHolder();
-        int w = sv.getWidth(), hPx = sv.getHeight();
-        if (h != null && h.getSurface() != null && h.getSurface().isValid() && w > 0 && hPx > 0) {
-            openDualSiblingSink(h, w, hPx);
-        }
     }
 
     private void detachChildSurfaceRefs(SurfaceControl sc) {
@@ -990,14 +973,14 @@ public final class DesktopHostActivity extends Activity implements
                                 if (!stageDir.mkdirs() && !stageDir.isDirectory()) break;
                             }
                             File dest = SafPathResolver.uniqueChild(stageDir,
-                                DndBridge.sanitizeCastFileName(SafPathResolver.queryDisplayName(cr, uri), mime, "drop-" + idx));
+                                DndBridge.sanitizeDropFileName(SafPathResolver.queryDisplayName(cr, uri), mime, "drop-" + idx));
                             if (copyUriBounded(cr, uri, dest)) {
                                 files.add(dest); gPaths.add(DndBridge.GUEST_DND_DIR + "/" + batchId + "/" + dest.getName());
                                 mimes.add(mime != null ? mime : "");
                             }
                         }
                     }
-                    ok = DndBridge.deliverCastDrop(inst, winId, isX11, title, appId, lx, ly, lx, ly, cw, ch, dndRoot, stageDir, files, gPaths, mimes);
+                    ok = DndBridge.deliverStagedDrop(inst, winId, isX11, title, appId, lx, ly, lx, ly, cw, ch, dndRoot, stageDir, files, gPaths, mimes);
                     if (!ok && stageDir != null) PosixFs.deleteRecursive(stageDir);
                 } else {
                     List<DndLogic.PayloadEntry> entries = new ArrayList<>(5);

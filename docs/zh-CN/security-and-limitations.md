@@ -2,7 +2,7 @@
 
 # 安全模型、兼容性与已知限制
 
-本文档说明 Oronix 的安全边界、可配置的沙盒与剪贴板隔离开关、Aquicast 网络安全注意事项，以及当前已知的运行时与平台限制。
+本文档说明 Oronix 的安全边界、可配置的沙盒与剪贴板隔离开关、隐私模式，以及当前已知的运行时与平台限制。
 
 ---
 
@@ -10,9 +10,7 @@
 
 Oronix 完全运行在 Android 标准的非特权 `untrusted_app` 应用沙盒内——**不需要 Root 权限**，也**无法访问其他应用的私有数据**。在应用内部，宿主机各桥接层默认遵循纵深防御策略：
 
-- **仅监听回环地址的本地服务**：
-  - `TermServer` 仅绑定 `127.0.0.1` 的随机临时端口，采用 128 位随机 Token 鉴权，拒绝重复的 `Origin` 请求头，并严格校验 WebSocket `Origin`（拒绝 `"null"` 及跨源请求）。
-  - `CastServer`（Aquicast）**默认关闭**，开启后默认仅绑定 `127.0.0.1`，通过 URL `#token=` 配合常量时间比对的 `client_hello.auth` 鉴权、严格的 WebSocket `Origin` 校验，以及 HTTP 侧信道（`/drop`、`/clip/image`）的 `Authorization: Bearer <token>` 保护。
+- **仅监听回环地址的本地终端服务**：`TermServer` 仅绑定 `127.0.0.1` 的随机临时端口，采用 128 位随机 Token 鉴权，拒绝重复的 `Origin` 请求头，并严格校验 WebSocket `Origin`（拒绝 `"null"` 及跨源请求）。
 - **带认证的音频桥**：`PulseServer` 使用 256 字节、`0600` 权限的随机 Cookie 对 PulseAudio TCP 连接进行认证；麦克风采集源（`oronix-source`）**默认关闭**（需手动开启并授予运行时 `RECORD_AUDIO` 权限，且在通知栏展示就绪/录音状态并提供一键「关闭麦克风」熔断）。
 - **防符号链接逃逸的文件共享与 `.ssh` 保护**：`OronixDocumentsProvider` 与 `PortalOpenUri`（`OpenFile`）强制执行 `S_ISREG` 与 `O_NOFOLLOW` 校验，防止符号链接越权并阻止 `.ssh` 暴露。按实例共享的 `~/.ssh` 存放在 `0700` 权限的宿主机私有目录中，且被排除在 Android 云备份与 SAF 访问范围之外。
 - **HTTP 重定向与 SSRF 加固、官方签名镜像目录与 Stage-0 SHA-256 校验**：`HttpClient` 与 `VerifiedFetch` 通过 `MirrorLogic.validateHttpRedirect()` 逐跳拦截 `https:// → http://` 降级与指向回环、私网、CGNAT（`100.64/10`）、`198.18/15`、NAT64/6to4/Teredo 及异常八进制/纯数字后缀域名的 SSRF 重定向，并在无代理的镜像候选上启用 `requirePublicDns`。`Era-Nova/oronix-mirrors` 官方目录复用 `EcdsaP256Logic` 规范 ASN.1 DER / Base64 验签（钉扎独立 `mirrors-k1`/`k2` 公钥）与 `catalogSeq` 防回滚。`InstanceProvisioner.ensureBootstrapTar()` 在缓存复用与重新下载两条路径均强制校验官方 Alpine 3.21.3 minirootfs 的 SHA-256 摘要与 32 MiB 上限；宿主机 `GithubFlakeFetcher` 强制执行 64 MiB tarball 体积上限、`<rootfs>/tmp` 与解包 `/nix/store` 目录的防符号链接逃逸校验、显式 commit SHA 校验及 `narHash` 钉死。
@@ -55,34 +53,21 @@ Oronix 完全运行在 Android 标准的非特权 `untrusted_app` 应用沙盒�
 
 ---
 
-## Aquicast 网络安全
-
-Aquicast（实验性多窗与 VR 浏览器串流，详见 [桌面、外接投屏与串流](./desktop-and-casting.md)）默认遵循最小权限网络原则：
-
-- **默认关闭**：关闭时零后台线程、零编码器及 EGL 开销；开启后若当前无打开窗口，`MediaCodec` 与 EGL 也会自动保持关闭状态。
-- **默认仅监听回环地址**：仅绑定 `127.0.0.1`（供本机浏览器、USB `adb forward` 或用户自建 HTTPS 反向代理使用）。
-- **显式开启的局域网 / USB 网络共享直连模式**：采用**明文未加密 HTTP**，仅应在可信的本地网络中开启。
-- **受限的远程应用启动**：局域网远程启动应用默认关闭，需另行显式授权。即便放行，远程启动也严格受限于已运行实例内 `AppCatalog` 的封闭白名单（仅限可见的非终端图形应用，并配套频率限制、审计日志与本机 Toast 提示）。
-- **按需拉取且经校验的 Web 客户端**：APK 内零内置网页 HTML。Web 客户端按需从 [`Era-Nova/aquicast`](https://github.com/Era-Nova/aquicast) 下载（协议 v1，强制 SHA-256 校验）并离线缓存在应用私有存储中。
-- **可见状态提示与一键熔断**：串流活跃时，主页会显示状态与局域网安全警告横幅，前台通知栏亦提供一键熔断开关，可立即停止串流并断开所有客户端。
-
----
-
 ## 隐私模式与威胁边界
 
 在 **设置 → 隐私模式** 中，Oronix 提供按需开启、**仅限本机生效**的隐私保护能力（**默认关闭**，且绝不随便携 JSON 备份导入、导出或同步）：
 
 - **应用锁（API 29+ 零 AndroidX 原生生物识别 / 锁屏认证）**：直接调用 Android 平台原生 `BiometricPrompt`——Android 11+（API 30+）使用 `BIOMETRIC_WEAK | DEVICE_CREDENTIAL`，Android 10（API 29）使用 `BiometricPrompt`（`setDeviceCredentialAllowed(true)`）并在无生物识别时自动回退至 `KeyguardManager.createConfirmDeviceCredentialIntent` 锁屏密码验证。支持自动锁定超时（`立即` / `1 分钟`[默认] / `5 分钟` / `仅熄屏时`）、熄屏立即锁定、一键「立即锁定」、单次有界外部 Intent 宽限（如系统 SAF 文件选择器，熄屏立即失效），以及在关闭应用锁或放宽锁定策略前要求二次验证。若系统锁屏密码被移除，应用锁会自动降级放行以防死锁，但 `FLAG_SECURE` 仍保持有效。
 - **防截屏与最近任务模糊（`FLAG_SECURE`）**：独立于应用锁生效，覆盖 Oronix 全部 Activity、对话框及新打开的 Linux / 桌面 `SurfaceView`（已运行的 Linux / 桌面窗口在不杀进程的前提下，重开后启用完整 Surface 保护）。在**不支持 HDCP 的无线投屏或虚拟外接显示器**上，Android 会将 `FLAG_SECURE` 内容置为黑屏，Oronix 在向非安全显示器投屏时会给出明确提示。
-- **隐藏通知敏感详情**：隐藏前台服务、后台启动窗口、Aquicast 串流与音频/Portal 通知中的实例名、窗口标题与串流地址，并在锁屏下设为 `VISIBILITY_SECRET`（锁定期间亦自动强制脱敏）。
-- **锁定态 SAF / 敏感导出保护与 Aquicast 故障关闭（Fail-Closed）**：锁定期间，`OronixDocumentsProvider` 自动隐藏根目录并拒绝外部 SAF 读取，桌面快捷方式（`ShortcutLaunchActivity`）延迟至解锁后再放行，外接显示器投屏界面自动遮罩锁定层；开启应用锁与敏感导出保护后，备份、实例配置、日志与诊断报告导出均需身份验证。在启用隐私模式或 `FLAG_SECURE` 时开启 Aquicast 会弹出绕过风险提示（应用锁开启时还需先验身份），且 Oronix 一旦锁定会**立即停止正在运行的 Aquicast 串流**（Fail-Closed）。
+- **隐藏通知敏感详情**：隐藏前台服务、后台启动窗口与音频/Portal 通知中的实例名和窗口标题，并在锁屏下设为 `VISIBILITY_SECRET`（锁定期间亦自动强制脱敏）。
+- **锁定态 SAF 与敏感导出保护**：锁定期间，`OronixDocumentsProvider` 自动隐藏根目录并拒绝外部 SAF 读取，桌面快捷方式（`ShortcutLaunchActivity`）延迟至解锁后再放行，外接显示器投屏界面自动遮罩锁定层；开启应用锁与敏感导出保护后，备份、实例配置、日志与诊断报告导出均需身份验证。
 
 | 保护范围 | 是否防护 | 说明 |
 | :--- | :--- | :--- |
 | 旁人偷窥、借机误触、最近任务缩略图、截屏与录屏 | **能防** | 由 `PrivacyLockActivity` + 平台原生生物识别/锁屏验证与全局 `FLAG_SECURE` 共同保护。 |
-| 锁屏通知与通知栏信息泄露 | **能防** | 开启通知脱敏或处于锁定态时自动隐藏实例/窗口/串流详情并标记 `VISIBILITY_SECRET`。 |
+| 锁屏通知与通知栏信息泄露 | **能防** | 开启通知脱敏或处于锁定态时自动隐藏实例与窗口详情并标记 `VISIBILITY_SECRET`。 |
 | 外部 SAF 浏览实例文件（`OronixDocumentsProvider`）与未授权导出备份/日志/诊断 | **能防** | 锁定时拒绝 SAF 访问；导出备份/日志/诊断以及关闭/放宽应用锁前均要求身份验证。 |
-| 后台 Linux 会话、终端与编译任务 | **保持运行** | 锁定会隐藏界面与外接投屏并停止 Aquicast，但刻意不中断后台 Linux 进程。 |
+| 后台 Linux 会话、终端与编译任务 | **保持运行** | 锁定会隐藏界面与外接投屏，但刻意不中断后台 Linux 进程。 |
 | 内核级沙盒隔离、同 UID 进程内（`--no-sandbox`）恶意客体代码、Root 或 ADB 取证 | **不能防** | 隐私模式是 Android `untrusted_app` 沙盒内的界面/Surface/Provider 访问边界，不隔离同 UID 客体代码，不在 Android FBE 之外额外加密 rootfs，也无法防御 Root 或 ADB 调试访问。 |
 
 ---
@@ -145,10 +130,6 @@ Aquicast（实验性多窗与 VR 浏览器串流，详见 [桌面、外接投屏
   - 由于 Android SELinux 拒绝以 `O_RDONLY` 重开 `/proc/self/fd/<memfd>`，且 Linux `< 6.7` 内核会拒绝在带 `F_SEAL_WRITE` 的 `O_RDWR` `memfd` 上执行 `mmap(PROT_READ, MAP_SHARED)`（影响 Electron 43、Chromium 等 `wl_seat < 7` 客户端），`libwlbridge.so` 优先通过 Wayland socket 同级已解链的 `0400` `O_RDONLY` 普通文件分发只读 XKB 键盘映射（必要时回退至 `F_SEAL_FUTURE_WRITE | F_SEAL_SEAL` 封存的 `memfd`）。
 - **`dmabuf` 格式**：
   - 仅支持单平面 `create_immed` 缓冲（`XRGB8888`、`ARGB8888`、`XBGR8888`、`ABGR8888`），拒绝 v1 异步 `create`。
-- **Aquicast（实验性）**：
-  - 最多支持 **4 个并发浏览器窗口**（超限返回 `4004 max_clients`）与 **4 个活跃可见图集槽**共享单路硬件编码器；其余离屏窗口按 MRU 策略点击即晋升恢复；在 4K 且可见槽数 `>= 3` 时强制触发 `3840×2160@30fps` VPU / 温控护栏。
-  - 部分固定尺寸应用可能会忽略调整大小的 `configure` 事件（将在其图集槽内等比缩放居中，并自动反算指针/触控输入坐标）。
-  - 音频不经网络传输（保留在宿主机 AAudio 播放）。
 
 ### 音频、USB 透传与桌面 Portal
 

@@ -188,6 +188,42 @@ public final class ExternalDisplayLogicTest {
         checkEq(picked.displayId, 8, "preferred displayId wins even if simulated");
         picked = ExternalDisplayLogic.selectBestDisplay(Arrays.asList(priv, sim), 2);
         checkEq(picked.displayId, 5, "unusable preferred falls back to usable simulated");
+
+        /* scrcpy --new-display virtual displays: excluded from Presentation auto-project & banners */
+        check(ExternalDisplayLogic.isScrcpyVirtualDisplayName("scrcpy"), "exact scrcpy");
+        check(ExternalDisplayLogic.isScrcpyVirtualDisplayName("  SCRCPY "), "trimmed uppercase SCRCPY");
+        check(ExternalDisplayLogic.isScrcpyVirtualDisplayName("scrcpy-1"), "scrcpy-1");
+        check(ExternalDisplayLogic.isScrcpyVirtualDisplayName("scrcpy_2"), "scrcpy_2");
+        check(ExternalDisplayLogic.isScrcpyVirtualDisplayName("scrcpy #1"), "scrcpy #1");
+        check(ExternalDisplayLogic.isScrcpyVirtualDisplayName("scrcpy2"), "scrcpy2");
+        check(!ExternalDisplayLogic.isScrcpyVirtualDisplayName(null), "null not scrcpy");
+        check(!ExternalDisplayLogic.isScrcpyVirtualDisplayName(""), "empty not scrcpy");
+        check(!ExternalDisplayLogic.isScrcpyVirtualDisplayName("HDMI Screen"), "HDMI Screen not scrcpy");
+        check(!ExternalDisplayLogic.isScrcpyVirtualDisplayName("Overlay #1"), "Overlay #1 not scrcpy");
+        check(!ExternalDisplayLogic.isScrcpyVirtualDisplayName("scrcpymonitor"), "scrcpymonitor not scrcpy");
+
+        ExternalDisplayLogic.DisplaySpec scrcpyPub = new ExternalDisplayLogic.DisplaySpec(
+            20, "scrcpy", 1920, 1080, 60f, 1f, 160f, 160f, true, true, false);
+        ExternalDisplayLogic.DisplaySpec scrcpyDash = new ExternalDisplayLogic.DisplaySpec(
+            21, "scrcpy-1", 1920, 1080, 60f, 1f, 160f, 160f, true, true, false);
+        ExternalDisplayLogic.DisplaySpec scrcpyUnderscore = new ExternalDisplayLogic.DisplaySpec(
+            22, "scrcpy_2", 1920, 1080, 60f, 1f, 160f, 160f, true, true, false);
+        ExternalDisplayLogic.DisplaySpec scrcpyHash = new ExternalDisplayLogic.DisplaySpec(
+            23, "scrcpy #1", 1920, 1080, 60f, 1f, 160f, 160f, true, true, false);
+        ExternalDisplayLogic.DisplaySpec scrcpyNum = new ExternalDisplayLogic.DisplaySpec(
+            24, "scrcpy2", 1920, 1080, 60f, 1f, 160f, 160f, true, true, false);
+        ExternalDisplayLogic.DisplaySpec scrcpyMonitor = new ExternalDisplayLogic.DisplaySpec(
+            25, "scrcpymonitor", 1920, 1080, 60f, 1f, 160f, 160f, true, true, false);
+        check(!ExternalDisplayLogic.isUsableExternalDisplay(scrcpyPub), "public scrcpy rejected");
+        check(!ExternalDisplayLogic.isUsableExternalDisplay(scrcpyDash), "scrcpy-1 rejected");
+        check(!ExternalDisplayLogic.isUsableExternalDisplay(scrcpyUnderscore), "scrcpy_2 rejected");
+        check(!ExternalDisplayLogic.isUsableExternalDisplay(scrcpyHash), "scrcpy #1 rejected");
+        check(!ExternalDisplayLogic.isUsableExternalDisplay(scrcpyNum), "scrcpy2 rejected");
+        check(ExternalDisplayLogic.isUsableExternalDisplay(scrcpyMonitor), "scrcpymonitor accepted");
+        check(ExternalDisplayLogic.selectBestDisplay(Arrays.asList(scrcpyPub, scrcpyDash), -1) == null,
+            "only scrcpy displays -> null selection");
+        picked = ExternalDisplayLogic.selectBestDisplay(Arrays.asList(scrcpyPub, sim), 20);
+        checkEq(picked.displayId, 5, "scrcpy preferred ignored; falls back to Overlay #1");
     }
 
     private static void testPhysicalMetricsSanitization() {
@@ -772,76 +808,10 @@ public final class ExternalDisplayLogicTest {
             "native_desktop mode always yields");
     }
 
-    private static void testCastConflictPolicy() {
-        /* Recovery target constants */
-        checkEq(ExternalDisplayLogic.RECOVERY_NONE, 0, "RECOVERY_NONE == 0");
-        checkEq(ExternalDisplayLogic.RECOVERY_EXTERNAL, 1, "RECOVERY_EXTERNAL == 1");
-        checkEq(ExternalDisplayLogic.RECOVERY_LOCAL, 2, "RECOVERY_LOCAL == 2");
-        checkEq(ExternalDisplayLogic.RECOVERY_DESKTOP, 3, "RECOVERY_DESKTOP == 3");
-
-        /* shouldExcludeWindowFromCast (1-arg and 2-arg) */
-        check(ExternalDisplayLogic.shouldExcludeWindowFromCast(true),
-            "externally hosted window excluded from cast");
-        check(!ExternalDisplayLogic.shouldExcludeWindowFromCast(false),
-            "non-external window eligible for cast");
-        check(!ExternalDisplayLogic.shouldExcludeWindowFromCast(false, false),
-            "plain local window eligible for cast");
-        check(ExternalDisplayLogic.shouldExcludeWindowFromCast(true, false),
-            "external window excluded from cast (2-arg)");
-        check(ExternalDisplayLogic.shouldExcludeWindowFromCast(false, true),
-            "desktop-hosted window excluded from cast (2-arg)");
-        check(ExternalDisplayLogic.shouldExcludeWindowFromCast(true, true),
-            "external + desktop excluded from cast (2-arg)");
-
-        /* shouldHandbackToLocalPhone: all 4 truth-table cases */
-        check(ExternalDisplayLogic.shouldHandbackToLocalPhone(false, false),
-            "no cast connected -> handback to phone");
-        check(ExternalDisplayLogic.shouldHandbackToLocalPhone(false, true),
-            "cast disconnected even if canAccept=true -> handback to phone");
-        check(ExternalDisplayLogic.shouldHandbackToLocalPhone(true, false),
-            "cast connected but full -> handback to phone");
-        check(!ExternalDisplayLogic.shouldHandbackToLocalPhone(true, true),
-            "cast connected with capacity -> skip local phone handback");
-
-        /* postStreamRecoveryTarget: all 8 truth-table cases */
-        checkEq(ExternalDisplayLogic.postStreamRecoveryTarget(true, false, false),
-            ExternalDisplayLogic.RECOVERY_NONE, "still streaming (no hosts) -> none");
-        checkEq(ExternalDisplayLogic.postStreamRecoveryTarget(true, false, true),
-            ExternalDisplayLogic.RECOVERY_NONE, "still streaming (local alive) -> none");
-        checkEq(ExternalDisplayLogic.postStreamRecoveryTarget(true, true, false),
-            ExternalDisplayLogic.RECOVERY_NONE, "still streaming (external alive) -> none");
-        checkEq(ExternalDisplayLogic.postStreamRecoveryTarget(true, true, true),
-            ExternalDisplayLogic.RECOVERY_NONE, "still streaming (both alive) -> none");
-
-        checkEq(ExternalDisplayLogic.postStreamRecoveryTarget(false, true, false),
-            ExternalDisplayLogic.RECOVERY_EXTERNAL, "post-stream external alive -> external");
-        checkEq(ExternalDisplayLogic.postStreamRecoveryTarget(false, true, true),
-            ExternalDisplayLogic.RECOVERY_EXTERNAL, "post-stream both alive -> external takes precedence");
-        checkEq(ExternalDisplayLogic.postStreamRecoveryTarget(false, false, true),
-            ExternalDisplayLogic.RECOVERY_LOCAL, "post-stream local alive -> local");
-        checkEq(ExternalDisplayLogic.postStreamRecoveryTarget(false, false, false),
-            ExternalDisplayLogic.RECOVERY_NONE, "post-stream no live host -> none");
-
-        /* 4-arg postStreamRecoveryTarget: exhaustive 16-case truth table */
-        for (int mask = 0; mask < 16; mask++) {
-            boolean streaming = (mask & 1) != 0;
-            boolean extAlive = (mask & 2) != 0;
-            boolean deskAlive = (mask & 4) != 0;
-            boolean locAlive = (mask & 8) != 0;
-            int expected = streaming ? ExternalDisplayLogic.RECOVERY_NONE
-                : (extAlive ? ExternalDisplayLogic.RECOVERY_EXTERNAL
-                    : (deskAlive ? ExternalDisplayLogic.RECOVERY_DESKTOP
-                        : (locAlive ? ExternalDisplayLogic.RECOVERY_LOCAL
-                            : ExternalDisplayLogic.RECOVERY_NONE)));
-            checkEq(ExternalDisplayLogic.postStreamRecoveryTarget(streaming, extAlive, deskAlive, locAlive),
-                expected, "postStreamRecoveryTarget 4-arg mask=" + mask);
-        }
-    }
-
     private static void testLocalDesktopRoutingAndConcurrency() {
-        /* Named scenarios: single-window external stays OWNER_NONE; only an already-open local desktop absorbs new windows */
+        /* Named scenarios: single-window external keeps priority; only an already-open local desktop absorbs new windows */
         check(!ExternalDisplayLogic.shouldRouteWindowToLocalDesktop(false, false),
-            "no active desktop -> Rootless 1:1 (or Aquicast)");
+            "no active desktop -> Rootless 1:1");
         check(ExternalDisplayLogic.shouldRouteWindowToLocalDesktop(true, false),
             "active local desktop + not externally projecting -> route to local desktop");
         check(!ExternalDisplayLogic.shouldRouteWindowToLocalDesktop(true, true),
@@ -937,7 +907,6 @@ public final class ExternalDisplayLogicTest {
         testLauncherInstanceSelection();
         testHwKbdAndFileDialogModes();
         testDesktopModeAutoYield();
-        testCastConflictPolicy();
         testLocalDesktopRoutingAndConcurrency();
         testStartMenuDirectTypingPolicy();
         System.out.println("ExternalDisplayLogicTest: " + passed + " checks passed");

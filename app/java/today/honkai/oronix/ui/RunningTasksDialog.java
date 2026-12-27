@@ -42,7 +42,6 @@ import today.honkai.oronix.display.WindowTaskMatcher;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
-import today.honkai.oronix.platform.CastServer;
 import today.honkai.oronix.platform.ReliabilityLogic;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.ReliabilityUi;
@@ -316,7 +315,6 @@ public final class RunningTasksDialog {
             LinuxService.removeStateListener(stateListener);
             WaylandServer.removeWindowListener(winListener);
             ExternalDisplayController.getInstance().removeListener(extListener);
-            CastServer.removeStatusListener(stateListener);
         };
 
         refreshRef[0] = () -> {
@@ -339,7 +337,6 @@ public final class RunningTasksDialog {
         WaylandServer.addWindowListener(winListener);
         ExternalDisplayController.getInstance().ensureMonitoring(act);
         ExternalDisplayController.getInstance().addListener(extListener);
-        CastServer.addStatusListener(stateListener);
         refreshRef[0].run();
         healthHandler.postDelayed(healthTickRef[0], healthRefreshMs);
     }
@@ -411,15 +408,10 @@ public final class RunningTasksDialog {
                                        WaylandServer.WindowSnapshot w, int linkedToken, int linkedPid,
                                        boolean global, Map<String, String> instNames) {
         String title = !w.title.isEmpty() ? w.title : (!w.appId.isEmpty() ? w.appId : ("Linux #" + w.winId));
-        boolean streaming = WaylandWindowRegistry.isStreamingWindow(w.winId);
         boolean desktopHosted = WaylandWindowRegistry.isDesktopHosted(w.winId);
         String badge;
         int badgeBg, badgeFg;
-        if (streaming) {
-            badge = I18n.t(S.tasks_badge_cast_win);
-            badgeBg = p.greenPill;
-            badgeFg = p.greenPillText;
-        } else if (w.projected) {
+        if (w.projected) {
             badge = I18n.t(S.tasks_badge_ext_win);
             badgeBg = p.greenPill;
             badgeFg = p.greenPillText;
@@ -450,8 +442,7 @@ public final class RunningTasksDialog {
             String instName = resolveInstName(instNames, w.instanceId);
             if (!instName.isEmpty()) subParts.add(instName);
         }
-        if (streaming) subParts.add(I18n.t(S.tasks_streaming_sub));
-        else if (w.projected) subParts.add(I18n.t(S.tasks_projected_sub));
+        if (w.projected) subParts.add(I18n.t(S.tasks_projected_sub));
         else if (desktopHosted) subParts.add(I18n.t(S.tasks_desktop_sub));
         else if (!w.hasActivity) subParts.add(I18n.t(S.tasks_tap_restore));
         if (w.closeRequested) subParts.add(I18n.t(S.tasks_close_requested));
@@ -484,10 +475,6 @@ public final class RunningTasksDialog {
 
         row.setOnClickListener(v -> {
             dialog.dismiss();
-            if (WaylandWindowRegistry.isStreamingWindow(w.winId)) {
-                Toast.makeText(act, I18n.t(S.tasks_streaming_tap_hint), Toast.LENGTH_SHORT).show();
-                return;
-            }
             focusOrSwitchWindow(act, ExternalDisplayController.getInstance(), ExternalDisplayController.isProjecting(), w.winId);
         });
         row.setOnLongClickListener(v -> {

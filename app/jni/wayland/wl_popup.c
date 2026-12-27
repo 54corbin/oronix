@@ -135,7 +135,7 @@ void place_popup(struct wl_popup *p, const struct xdg_pos *pos) {
     int32_t min_x = 0, min_y = 0;
     int32_t max_x = phys_to_log(w->phys_w > 0 ? w->phys_w : g_disp_w, s120);
     int32_t max_y = phys_to_log(w->phys_h > 0 ? w->phys_h : g_disp_h, s120);
-    if (w->in_use && w->stream_is_desktop && w->desk_w > 0 && w->desk_h > 0) {
+    if (w->in_use && w->stream_active && w->desk_w > 0 && w->desk_h > 0) {
         min_x = -phys_to_log_signed(w->desk_x, s120);
         max_x = phys_to_log_signed(w->desk_w - w->desk_x, s120);
         min_y = -phys_to_log_signed(w->desk_y, s120);
@@ -228,13 +228,8 @@ void dismiss_popup_tree_collect(int pidx, struct gw_list *det) {
         if (p->win_idx >= 0 && p->win_idx < MAX_WINS &&
             g_wins[p->win_idx].in_use && g_wins[p->win_idx].stream_active &&
             !g_wins[p->win_idx].stream_culled) {
-            if (g_wins[p->win_idx].stream_is_desktop) {
-                wlgpu_stream_sink_mark_dirty();
-                queue_cb_desktop_vsync_locked();
-            } else {
-                wlgpu_stream_sink_mark_dirty();
-                wake_server();
-            }
+            wlgpu_stream_sink_mark_dirty();
+            queue_cb_desktop_vsync_locked();
         }
         queue_cb(CB_POPUP_CLOSE, p->popup_id, NULL, NULL);
     }
@@ -361,13 +356,8 @@ void destroy_popup(struct wl_popup *p, int notify_java) {
         sync_win_popup_z_orders(wi);
         if (wi >= 0 && wi < MAX_WINS && g_wins[wi].in_use &&
             g_wins[wi].stream_active && !g_wins[wi].stream_culled) {
-            if (g_wins[wi].stream_is_desktop) {
-                wlgpu_stream_sink_mark_dirty();
-                queue_cb_desktop_vsync_locked();
-            } else {
-                wlgpu_stream_sink_mark_dirty();
-                wake_server();
-            }
+            wlgpu_stream_sink_mark_dirty();
+            queue_cb_desktop_vsync_locked();
         }
         if (notify_java) queue_cb(CB_POPUP_CLOSE, pid, NULL, NULL);
     }

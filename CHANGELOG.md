@@ -16,6 +16,9 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - 加固镜像 URL / SSRF 校验（拦截 CGNAT、基准测试/Fake-IP、NAT64/6to4/Teredo、非规范八进制与纯数字顶级域，镜像候选无代理时启用公网 DNS 校验），并为 Stage-0 Alpine 3.21.3 引导包在缓存复用与新下载路径强制校验 SHA-256 与 32 MiB 上限
 
 #### 优化改进
+- 专项优化 `scrcpy --new-display` 虚拟屏串流体验，支持在虚拟屏内直接拉起桌面与终端
+  - 通过调用方显示器绑定（`setLaunchDisplayId`）让从 `scrcpy` 虚拟屏中打开的 `DesktopHostActivity`、无根 Linux 窗口与内置终端停留在当前虚拟屏，不再跳回手机主屏
+  - 外接显示器自动投屏守卫自动忽略 `"scrcpy"` 虚拟显示器，避免自动投屏或 OLED 触控板伴侣抢占 `scrcpy` 会话，并在文档中提供单窗桌面 WM 与多窗 `scrcpy` 工作流指南
 - 全面精简设置页布局与全站中英文 i18n 文案，提升移动端可读性
   - 收短主设置页全部行标题至单行（避免窄屏折行），主设置页常驻副标题由 17 项减至 4 项，并移除「代理与加速」「镜像源」「软件源」及各设置子页的冗长底部注脚与自明选项副标题
   - 全站 10 组双语 i18n 文案瘦身约一半（清理 183 个无效 key，中文总字数 -49.0%、英文总字符数 -52.1%，80 字以上中文长段落清零），同时完整保留占位符、关键安全提示与设置搜索排序
@@ -23,6 +26,11 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 #### Bug 修复
 - 改善 IPv6 出口异常网络下 Stage-0 `apk` 引导超时卡死的问题
   - 为 `InstanceProvisioner` 的 Stage-0 引导与 `brotli` 补装 `apk` 命令增加 `--timeout 20`，在未配置代理且非 `SIGKILL` 失败时使用 `FETCH_BIND_ADDRESS=0.0.0.0` 仅对当前 `apk` 进程回退 IPv4 重试一次（不覆写 `/etc/hosts`、不阻塞 `syncRuntimeConfig`），并在对应 `apk` 报错中补充排查提示
+
+#### 破坏性变更
+- 移除实验性 Aquicast 浏览器/VR 串流，电脑端串流推荐改用 `scrcpy --new-display`
+  - 移除内置 `CastServer`、按需 Web 客户端下载管理及对应设置项、搜索索引与中英文 i18n 文案；完整保留外接显示器投屏（含数位板模式）与外部 Linux 桌面窗口管理器（`oronix-wm-v1` / Niri）
+  - 兼容读取旧版 `schemaVersion: 1` 便携配置备份时静默忽略已废弃的串流字段，并在后台自动清理历史残留的本地缓存目录
 
 ### English
 
@@ -33,6 +41,9 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - Hardens mirror/SSRF checks (blocking CGNAT, benchmarking/Fake-IP, NAT64/6to4/Teredo, malformed octal/numeric-TLD hosts, and enforcing public DNS on unproxied mirrored fetches) and verifies Stage-0 Alpine 3.21.3 minirootfs SHA-256 with a 32 MiB cap on both cached reuse and fresh downloads
 
 #### Improved
+- Polish `scrcpy --new-display` virtual-display workflows for desktop and terminal launches
+  - Pins `DesktopHostActivity`, rootless Linux windows, and built-in terminals to the caller's display (`setLaunchDisplayId`) so apps opened inside a `scrcpy` virtual display stay on that display instead of jumping back to the phone screen
+  - Automatically ignores `"scrcpy"` virtual displays in the External Display auto-projection guard so `WaylandPresentation` and the OLED touchpad companion never hijack `scrcpy` sessions, paired with updated single-window Desktop WM and multi-window `scrcpy` guides
 - Streamline Settings screens and condense all bilingual i18n copy across the app
   - Shortens main Settings row titles to prevent two-line wrapping, cuts persistent main-list subtitles from 17 to 4, and removes verbose textbook footers and self-explanatory option subtitles across Network/Proxy, Mirrors, Sources, and settings subpages
   - Cuts total i18n copy roughly in half across all 10 domain files (-183 unused keys, -49.0% zh-CN chars, -52.1% en chars, zero >80-char Chinese walls) while preserving format specifiers, safety notices, and search ranking
@@ -40,6 +51,11 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 #### Fixed
 - Improve Stage-0 `apk` bootstrap resilience on networks with blackholed IPv6 egress
   - Adds `--timeout 20` to `InstanceProvisioner`'s Stage-0 bootstrap and `brotli` `apk` commands, retries once with `FETCH_BIND_ADDRESS=0.0.0.0` on non-`SIGKILL` failure when no proxy is configured (without modifying `/etc/hosts` or blocking `syncRuntimeConfig`), and appends a targeted troubleshooting hint on `apk` failure
+
+#### Breaking Changes
+- Remove experimental Aquicast browser/VR streaming in favor of `scrcpy --new-display`
+  - Removes built-in `CastServer`, on-demand Web client management, settings, search entries, and bilingual i18n copy while fully preserving External Display projection (with Graphics Tablet Mode) and external Linux Desktop WMs (`oronix-wm-v1` / Niri)
+  - Silently ignores retired streaming keys when importing legacy `schemaVersion: 1` portable config backups and cleans up leftover legacy local cache directories in the background
 
 ## v0.5.11 (2026-12-27)
 

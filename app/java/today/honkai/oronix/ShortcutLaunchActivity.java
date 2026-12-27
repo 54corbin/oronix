@@ -24,6 +24,7 @@ import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.GuestPathResolver;
 import today.honkai.oronix.desktop.DesktopHostActivity;
 import today.honkai.oronix.desktop.DesktopWmLogic;
+import today.honkai.oronix.display.WaylandTaskController;
 import today.honkai.oronix.display.WindowTaskMatcher;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.DesktopEntryLogic;
@@ -178,7 +179,8 @@ public final class ShortcutLaunchActivity extends Activity {
 
         if (app.terminal) {
             /* Independent document task prevents inheriting ShortcutLaunchActivity's excludeFromRecents="true". */
-            startActivity(TerminalActivity.buildDedicatedIntent(this, inst.id, app.key));
+            WaylandTaskController.startActivityOnCallerDisplay(
+                this, TerminalActivity.buildDedicatedIntent(this, inst.id, app.key));
             finish();
             return;
         }
@@ -302,7 +304,7 @@ public final class ShortcutLaunchActivity extends Activity {
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
             | Intent.FLAG_ACTIVITY_SINGLE_TOP
             | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-        startActivity(i);
+        WaylandTaskController.startActivityOnCallerDisplay(this, i);
     }
 
     private void showFailure(String msg, String tail) {

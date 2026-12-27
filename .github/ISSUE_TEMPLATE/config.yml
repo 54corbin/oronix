@@ -9,9 +9,9 @@ contact_links:
   - name: "📦 Bases, Presets & Recipes / 托管底座、预设与配方 (oronix-packages)"
     url: https://github.com/Era-Nova/oronix-packages
     about: "Desktop/CLI bases, official presets & app-recipes.json / 底座、官方预设、精选商店与兼容配方"
-  - name: "🧩 Companions & Aquicast / 伴生插件与网页端"
+  - name: "🧩 Companion Repositories / 伴生插件与配套仓库"
     url: https://github.com/Era-Nova/oronix/blob/master/docs/getting-started.md#companion-repositories
-    about: "KeyBridge, UsbBridge, NUR packages & Aquicast Web / KeyBridge、UsbBridge、NUR 与 Aquicast 独立仓库"
+    about: "KeyBridge, UsbBridge, Mirrors & NUR packages / KeyBridge、UsbBridge、镜像与 NUR 独立仓库"
   - name: "🔒 Security Vulnerability / 安全漏洞私密反馈"
     url: https://github.com/Era-Nova/oronix/security
     about: "Report security issues privately via GitHub Security / 安全漏洞请勿公开提交，请走私密渠道"

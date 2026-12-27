@@ -39,29 +39,21 @@ public final class PortalFileChooserLogicTest {
         String saf = ExternalDisplayLogic.FILE_DIALOG_ANDROID_SAF;
 
         /* Linux native mode (default): native chooser always, never export GTK_USE_PORTAL=1 */
-        check(PortalFileChooserLogic.shouldUseNativeChooser(nat, false, false), "native local -> native");
-        check(!PortalFileChooserLogic.shouldExportGtkUsePortal(nat, false, false), "native local -> no GTK_USE_PORTAL");
-        check(PortalFileChooserLogic.shouldUseNativeChooser(nat, true, false), "native projecting -> native");
-        check(!PortalFileChooserLogic.shouldExportGtkUsePortal(nat, true, false), "native projecting -> no GTK_USE_PORTAL");
-        check(PortalFileChooserLogic.shouldUseNativeChooser(nat, false, true), "native casting -> native");
-        check(!PortalFileChooserLogic.shouldExportGtkUsePortal(nat, false, true), "native casting -> no GTK_USE_PORTAL");
-        check(PortalFileChooserLogic.shouldUseNativeChooser(nat, true, true), "native both -> native");
-        check(!PortalFileChooserLogic.shouldExportGtkUsePortal(nat, true, true), "native both -> no GTK_USE_PORTAL");
+        check(PortalFileChooserLogic.shouldUseNativeChooser(nat, false), "native local -> native");
+        check(!PortalFileChooserLogic.shouldExportGtkUsePortal(nat, false), "native local -> no GTK_USE_PORTAL");
+        check(PortalFileChooserLogic.shouldUseNativeChooser(nat, true), "native projecting -> native");
+        check(!PortalFileChooserLogic.shouldExportGtkUsePortal(nat, true), "native projecting -> no GTK_USE_PORTAL");
 
-        /* Android SAF opt-in: SAF only on local display when neither projecting nor casting */
-        check(!PortalFileChooserLogic.shouldUseNativeChooser(saf, false, false), "saf local -> SAF");
-        check(PortalFileChooserLogic.shouldExportGtkUsePortal(saf, false, false), "saf local -> export GTK_USE_PORTAL");
-        check(PortalFileChooserLogic.shouldUseNativeChooser(saf, true, false), "saf projecting -> native override");
-        check(!PortalFileChooserLogic.shouldExportGtkUsePortal(saf, true, false), "saf projecting -> no GTK_USE_PORTAL");
-        check(PortalFileChooserLogic.shouldUseNativeChooser(saf, false, true), "saf casting -> native override");
-        check(!PortalFileChooserLogic.shouldExportGtkUsePortal(saf, false, true), "saf casting -> no GTK_USE_PORTAL");
-        check(PortalFileChooserLogic.shouldUseNativeChooser(saf, true, true), "saf both -> native override");
-        check(!PortalFileChooserLogic.shouldExportGtkUsePortal(saf, true, true), "saf both -> no GTK_USE_PORTAL");
+        /* Android SAF opt-in: SAF only on local display when not projecting */
+        check(!PortalFileChooserLogic.shouldUseNativeChooser(saf, false), "saf local -> SAF");
+        check(PortalFileChooserLogic.shouldExportGtkUsePortal(saf, false), "saf local -> export GTK_USE_PORTAL");
+        check(PortalFileChooserLogic.shouldUseNativeChooser(saf, true), "saf projecting -> native override");
+        check(!PortalFileChooserLogic.shouldExportGtkUsePortal(saf, true), "saf projecting -> no GTK_USE_PORTAL");
 
         /* Null / unknown mode normalizes to Linux native */
-        check(PortalFileChooserLogic.shouldUseNativeChooser(null, false, false), "null -> native");
-        check(!PortalFileChooserLogic.shouldExportGtkUsePortal("unknown", false, false), "unknown -> no GTK_USE_PORTAL");
-        check(!PortalFileChooserLogic.shouldUseNativeChooser("  ANDROID_SAF ", false, false), "trim/case android_saf");
+        check(PortalFileChooserLogic.shouldUseNativeChooser(null, false), "null -> native");
+        check(!PortalFileChooserLogic.shouldExportGtkUsePortal("unknown", false), "unknown -> no GTK_USE_PORTAL");
+        check(!PortalFileChooserLogic.shouldUseNativeChooser("  ANDROID_SAF ", false), "trim/case android_saf");
 
         /* Sequential backend retry policy */
         check(PortalFileChooserLogic.shouldTryNextBackend(PortalFileChooserLogic.ResultKind.NOT_INSTALLED),

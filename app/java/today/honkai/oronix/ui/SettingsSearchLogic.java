@@ -17,7 +17,6 @@ public final class SettingsSearchLogic {
     public static final String TARGET_STATUS_BAR = "status_bar";
     public static final String TARGET_CUTOUT = "cutout";
     public static final String TARGET_EXT_DISPLAY = "ext_display";
-    public static final String TARGET_AQUICAST = "aquicast";
     public static final String TARGET_INPUT_CONTROLS = "input_controls";
     public static final String TARGET_KEYBINDINGS = "keybindings";
     public static final String TARGET_IME_MODE = "ime_mode";
@@ -218,13 +217,13 @@ public final class SettingsSearchLogic {
     }
 
     /**
-     * Builds the default Global Settings catalog covering all 35 primary targets plus deep sub-settings
+     * Builds the default Global Settings catalog covering all 34 primary targets plus deep sub-settings
      * across the 7 Global Settings sections, with bilingual new and legacy aliases.
      * Top-level settings are placed first so ties favor primary destinations, while deep sub-settings
      * rank above parent rows whenever a query directly matches the sub-setting title.
      */
     public static List<Entry> buildDefaultCatalog(boolean api31Plus, boolean api33Plus) {
-        List<Entry> entries = new ArrayList<>(82);
+        List<Entry> entries = new ArrayList<>(80);
 
         String secAppearance = I18n.t(S.main_sec_appearance_only);
         String secWindow = I18n.t(S.main_sec_window_display);
@@ -234,7 +233,7 @@ public final class SettingsSearchLogic {
         String secDefaultsData = I18n.t(S.main_sec_defaults_data);
         String secServiceAbout = I18n.t(S.main_sec_service_about);
 
-        /* ======================== TOP-LEVEL SETTINGS (ALL 35 TARGETS) ======================== */
+        /* ======================== TOP-LEVEL SETTINGS (ALL 34 TARGETS) ======================== */
 
         /* 1. Appearance */
         entries.add(new Entry(
@@ -259,10 +258,6 @@ public final class SettingsSearchLogic {
             TARGET_EXT_DISPLAY, secWindow, I18n.t(S.main_set_ext_display),
             I18n.t(S.main_set_ext_display_short),
             "external display monitor usb-c hdmi dp dex presentation projection oled dim resolution hidpi 1080p 4k stylus pen tablet 外接 显示器 投屏 扩展屏 分辨率 缩放 暗屏 数位板 手写笔"));
-        entries.add(new Entry(
-            TARGET_AQUICAST, secWindow, I18n.t(S.main_set_aquicast),
-            I18n.t(S.main_set_aquicast_short),
-            "aquicast cast stream streaming browser vr xr quest niri webcodecs codec h264 hevc mse 1080p 4k lan tailscale https origin 串流 投屏 浏览器 局域网 编码 分辨率 反代 远程 启动器"));
 
         /* 3. Input & Keyboard */
         entries.add(new Entry(
@@ -294,7 +289,7 @@ public final class SettingsSearchLogic {
         entries.add(new Entry(
             TARGET_COMPONENTS, secComponents, I18n.t(S.main_set_components),
             I18n.t(S.main_set_components_sub),
-            "components extensions hub plugins companion oronix desktop keybridge usbbridge aquicast web client guest base runtime bases app compat rules recipes apk self update 组件 扩展 扩展插件 桌面扩展 伴侣 基础环境 底座 兼容规则 应用兼容 主程序 更新"));
+            "components extensions hub plugins companion oronix desktop keybridge usbbridge guest base runtime bases app compat rules recipes apk self update 组件 扩展 扩展插件 桌面扩展 伴侣 基础环境 底座 兼容规则 应用兼容 主程序 更新"));
         entries.add(new Entry(
             TARGET_USB, secComponents, I18n.t(S.main_set_usb),
             "UsbBridge · OTG · /dev/bus/usb · /mnt/usb",
@@ -474,10 +469,6 @@ public final class SettingsSearchLogic {
             TARGET_COMPONENTS, grpComp, I18n.t(S.setsec_comp_compat_title),
             "app-recipes.json",
             "app compatibility rules recipes app-recipes.json refresh 应用兼容规则 兼容规则 兼容 配方"));
-        entries.add(new Entry(
-            TARGET_COMPONENTS, grpComp, I18n.t(S.setsec_cast_web_title),
-            I18n.t(S.setsec_comp_cast_missing_sub),
-            "aquicast web client bundle html download update Web客户端 客户端"));
         entries.add(new Entry(
             TARGET_COMPONENTS, grpComp, I18n.t(S.setsec_comp_oronix_title),
             I18n.t(S.setsec_about_update_title),

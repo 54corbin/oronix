@@ -1,7 +1,6 @@
 package today.honkai.oronix.core;
 
 import java.util.Collections;
-import java.util.Map;
 
 /** Pure-JVM table-driven unit tests for UpdateManifestLogic (schema v1, URL/SHA/rev validation, JsonStream parsing). */
 public final class UpdateManifestLogicTest {
@@ -76,7 +75,6 @@ public final class UpdateManifestLogicTest {
         check("oronix".equals(UpdateManifestLogic.ID_ORONIX), "ID_ORONIX");
         check("keybridge".equals(UpdateManifestLogic.ID_KEYBRIDGE), "ID_KEYBRIDGE");
         check("usbbridge".equals(UpdateManifestLogic.ID_USBBRIDGE), "ID_USBBRIDGE");
-        check("aquicast".equals(UpdateManifestLogic.ID_AQUICAST), "ID_AQUICAST");
         check("gpu_driver".equals(UpdateManifestLogic.ID_GPU_DRIVER), "ID_GPU_DRIVER");
         check("managed_base".equals(UpdateManifestLogic.ID_MANAGED_BASE), "ID_MANAGED_BASE");
         check("app_compat".equals(UpdateManifestLogic.ID_APP_COMPAT), "ID_APP_COMPAT");
@@ -432,7 +430,6 @@ public final class UpdateManifestLogicTest {
             { UpdateManifestLogic.ID_ORONIX, UpdateManifestLogic.ORONIX_RELEASE_META_URL, UpdateManifestLogic.HOST_PACKAGE },
             { UpdateManifestLogic.ID_KEYBRIDGE, UpdateManifestLogic.KEYBRIDGE_RELEASE_META_URL, UpdateManifestLogic.KEYBRIDGE_PACKAGE },
             { UpdateManifestLogic.ID_USBBRIDGE, UpdateManifestLogic.USBBRIDGE_RELEASE_META_URL, UpdateManifestLogic.USBBRIDGE_PACKAGE },
-            { UpdateManifestLogic.ID_AQUICAST, "", "" },
             { UpdateManifestLogic.ID_GPU_DRIVER, "", "" },
             { UpdateManifestLogic.ID_MANAGED_BASE, "", "" },
             { UpdateManifestLogic.ID_APP_COMPAT, "", "" },

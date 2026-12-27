@@ -444,10 +444,6 @@ public final class WaylandActivity extends Activity
         viewport.onSurfaceChanged(holder, width, height);
     }
 
-    void reattachSurface() {
-        viewport.reattachSurface();
-    }
-
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
         viewport.cancelPendingReattach();

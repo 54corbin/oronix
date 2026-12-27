@@ -311,18 +311,6 @@ public final class PrivacyModeLogicTest {
         check(!PrivacyModeLogic.shouldBlockDocumentsProvider(true, false, true), "allows provider when unlocked");
         check(!PrivacyModeLogic.shouldBlockDocumentsProvider(false, true, true), "allows provider when appLock=false");
         check(!PrivacyModeLogic.shouldBlockDocumentsProvider(true, true, false), "allows provider when deviceSecure=false");
-
-        /* shouldStopCastOnLock */
-        check(PrivacyModeLogic.shouldStopCastOnLock(true, true, true), "stops cast when locked");
-        check(!PrivacyModeLogic.shouldStopCastOnLock(true, false, true), "keeps cast when unlocked");
-        check(!PrivacyModeLogic.shouldStopCastOnLock(false, true, true), "keeps cast when appLock=false");
-        check(!PrivacyModeLogic.shouldStopCastOnLock(true, true, false), "keeps cast when deviceSecure=false");
-
-        /* shouldWarnOnCastStart */
-        check(!PrivacyModeLogic.shouldWarnOnCastStart(false, false), "no cast warning when privacy off");
-        check(PrivacyModeLogic.shouldWarnOnCastStart(true, false), "cast warning when appLock=true");
-        check(PrivacyModeLogic.shouldWarnOnCastStart(false, true), "cast warning when screenSecure=true");
-        check(PrivacyModeLogic.shouldWarnOnCastStart(true, true), "cast warning when both true");
     }
 
     private static void testSelectAuthStrategy() {

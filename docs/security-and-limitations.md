@@ -2,7 +2,7 @@
 
 # Security, Compatibility & Known Limitations
 
-This document describes Oronix's security boundaries, configurable sandbox/clipboard toggles, Aquicast network precautions, and known runtime and platform limitations.
+This document describes Oronix's security boundaries, configurable sandbox/clipboard toggles, Privacy Mode, and known runtime and platform limitations.
 
 ---
 
@@ -10,9 +10,7 @@ This document describes Oronix's security boundaries, configurable sandbox/clipb
 
 Oronix runs entirely inside Android's standard unprivileged `untrusted_app` sandbox — it requires **no root privileges** and has **no access to other applications' private data**. Within the app, host bridges enforce defense-in-depth defaults:
 
-- **Loopback-only local servers**:
-  - `TermServer` binds `127.0.0.1` on an ephemeral port, authenticates with a 128-bit random token, rejects duplicate `Origin` headers, and validates WebSocket `Origin` (rejecting `"null"` and cross-origin requests).
-  - `CastServer` (Aquicast) is **disabled by default** and binds `127.0.0.1` when enabled, using URL `#token=` authentication paired with constant-time `client_hello.auth`, strict WebSocket `Origin` validation, and `Authorization: Bearer <token>` on HTTP side-channels (`/drop`, `/clip/image`).
+- **Loopback-only local terminal server**: `TermServer` binds `127.0.0.1` on an ephemeral port, authenticates with a 128-bit random token, rejects duplicate `Origin` headers, and validates WebSocket `Origin` (rejecting `"null"` and cross-origin requests).
 - **Authenticated audio bridge**: `PulseServer` authenticates PulseAudio TCP connections using a 256-byte `0600` random cookie, and keeps microphone capture (`oronix-source`) **disabled by default** (requiring both opt-in and runtime `RECORD_AUDIO` permission, with a notification status badge + one-tap **Disable Mic** kill-switch).
 - **Symlink-safe file sharing & `.ssh` protection**: `OronixDocumentsProvider` and `PortalOpenUri` (`OpenFile`) enforce `S_ISREG` and `O_NOFOLLOW` checks to prevent symlink escapes and block `.ssh` exposure. Per-instance shared `~/.ssh` is stored in a `0700` host-private directory excluded from Android backup and SAF.
 - **Hardened HTTP redirects, signed mirrors catalog & Stage-0 SHA-256 verification**: `HttpClient` and `VerifiedFetch` enforce `MirrorLogic.validateHttpRedirect()` (blocking `https:// → http://` downgrades and SSRF redirects to loopback, private, CGNAT `100.64/10`, `198.18/15`, NAT64/6to4/Teredo, and malformed octal/numeric-TLD hosts) plus `requirePublicDns` on unproxied mirrored candidates. Official `Era-Nova/oronix-mirrors` updates share `EcdsaP256Logic` canonical ASN.1 DER / Base64 verification (pinned dedicated `mirrors-k1`/`k2` keys) and `catalogSeq` anti-rollback. `InstanceProvisioner.ensureBootstrapTar()` verifies official Alpine 3.21.3 minirootfs SHA-256 digests on both cached reuse and fresh downloads under a 32 MiB cap, and host-side `GithubFlakeFetcher` enforces a 64 MiB tarball cap, canonical non-symlink containment for `<rootfs>/tmp` and unpacked `/nix/store` trees, explicit commit-SHA verification, and `narHash` pinning.
@@ -55,34 +53,21 @@ Under **Settings → Rendering & Compatibility** (in the **Compatibility & Secur
 
 ---
 
-## Aquicast Network Security
-
-Aquicast (experimental multi-window & VR browser streaming; see [Desktop, External Display & Casting](./desktop-and-casting.md)) follows a least-privilege network posture:
-
-- **Off by default**: Zero background threads, zero encoder or EGL overhead when disabled, and `MediaCodec`/EGL stay closed when zero windows are open.
-- **Loopback by default**: Binds `127.0.0.1` only (for local browser, USB `adb forward`, or a user-managed HTTPS reverse proxy).
-- **Opt-in LAN / USB tethering direct mode**: Uses **unencrypted HTTP** and should only be enabled on trusted local networks.
-- **Restricted remote app launching**: LAN remote app launch stays disabled unless separately opted in. Even when allowed, remote launching is restricted to a closed `AppCatalog` allowlist of visible non-terminal GUI apps in already-running instances (with rate limiting, audit logging, and an on-device Toast).
-- **On-demand verified Web client**: Zero web HTML is bundled inside the APK. The Web client is downloaded on demand from [`Era-Nova/aquicast`](https://github.com/Era-Nova/aquicast) (protocol v1, mandatory SHA-256 verification) and cached offline in app storage.
-- **Visibility & kill-switch**: Active casting displays a Home status / LAN warning banner and a foreground notification kill-switch that immediately stops streaming and disconnects all clients.
-
----
-
 ## Privacy Mode & Threat Boundaries
 
 Under **Settings → Privacy Mode**, Oronix provides opt-in, **device-local** privacy controls (**disabled by default**, never exported or imported in portable JSON backups or cloud sync):
 
 - **App Lock (zero-AndroidX native authentication, API 29+)**: Uses Android's platform `BiometricPrompt` directly — `BIOMETRIC_WEAK | DEVICE_CREDENTIAL` on Android 11+ (API 30+), and `BiometricPrompt` (`setDeviceCredentialAllowed(true)`) with `KeyguardManager.createConfirmDeviceCredentialIntent` PIN/pattern/password fallback on Android 10 (API 29). Supports configurable auto-lock timeout (`Immediate`, `1 minute` [default], `5 minutes`, `Screen off only`), immediate lock on screen off, one-tap **Lock Now**, single-use bounded external-intent grace (e.g., SAF picker, immediately invalidated on screen off), and re-authentication before disabling App Lock or relaxing lock policies. If the device screen lock is removed, App Lock degrades automatically to unlocked to prevent lockout while preserving `FLAG_SECURE`.
 - **Block Screenshots & Blur Recents (`FLAG_SECURE`)**: Works independently of App Lock across Oronix Activities, dialogs, and newly opened Linux/desktop `SurfaceView`s (existing Linux/desktop windows apply full Surface protection after reopening without killing active sessions). On **non-HDCP wireless or virtual external displays**, Android blanks `FLAG_SECURE` content; Oronix surfaces an explanatory toast when projecting to a non-secure display.
-- **Hide Sensitive Notification Details**: Redacts instance names, window titles, Aquicast addresses, and audio/portal details from notifications and applies `VISIBILITY_SECRET` on the lock screen (also enforced automatically while locked).
-- **Locked SAF & Export Gating + Aquicast Fail-Closed**: While locked, `OronixDocumentsProvider` hides roots and denies external SAF document access, desktop shortcuts (`ShortcutLaunchActivity`) defer behind the lock gate, and external display projection masks its secondary presentation behind a lock overlay. Backup, instance config, log, and diagnostic exports require identity verification when App Lock and export protection are enabled. Starting Aquicast while Privacy Mode or `FLAG_SECURE` is active displays a warning (and requires authentication when App Lock is on) because WebSocket video encoding bypasses `FLAG_SECURE`; locking Oronix immediately stops any active Aquicast stream (fail-closed).
+- **Hide Sensitive Notification Details**: Redacts instance names, window titles, and audio/portal details from notifications and applies `VISIBILITY_SECRET` on the lock screen (also enforced automatically while locked).
+- **Locked SAF & Export Gating**: While locked, `OronixDocumentsProvider` hides roots and denies external SAF document access, desktop shortcuts (`ShortcutLaunchActivity`) defer behind the lock gate, and external display projection masks its secondary presentation behind a lock overlay. Backup, instance config, log, and diagnostic exports require identity verification when App Lock and export protection are enabled.
 
 | Scope | Protected? | Details |
 | :--- | :--- | :--- |
 | Casual shoulder-surfing, unlocked hand-off, Recents thumbnails, screenshots & screen recording | **Yes** | Gated by `PrivacyLockActivity` + native biometric/credential prompt and `FLAG_SECURE` across Activities, dialogs, and surfaces. |
-| Lock-screen & notification-shade leakage | **Yes** | Redacts instance, window, and stream details and sets `VISIBILITY_SECRET` when enabled or locked. |
+| Lock-screen & notification-shade leakage | **Yes** | Redacts instance and window details and sets `VISIBILITY_SECRET` when enabled or locked. |
 | External SAF browsing (`OronixDocumentsProvider`) & unauthorized config/log/diagnostic exports | **Yes** | Hides/denies SAF roots while locked; requires re-authentication before sensitive exports and before disabling/relaxing App Lock. |
-| Running Linux processes & background services | **Preserved** | Locking hides UI/external presentation and stops Aquicast, but intentionally keeps terminals, builds, and Linux services running. |
+| Running Linux processes & background services | **Preserved** | Locking hides UI/external presentation, but intentionally keeps terminals, builds, and Linux services running. |
 | Kernel sandboxing, hostile in-process (`--no-sandbox`) Linux code, or Root / ADB access | **No** | Privacy Mode is an app-level UI/surface/provider boundary inside Android's `untrusted_app` UID; it does not isolate same-UID guest code, add custom at-rest rootfs encryption beyond Android FBE, or defend against Root / ADB inspection. |
 
 ---
@@ -145,10 +130,6 @@ Under **Settings → Privacy Mode**, Oronix provides opt-in, **device-local** pr
   - Because Android SELinux denies reopening `/proc/self/fd/<memfd>` `O_RDONLY` and Linux `< 6.7` rejects `mmap(PROT_READ, MAP_SHARED)` on `F_SEAL_WRITE` + `O_RDWR` memfds (affecting `wl_seat < 7` clients such as Electron 43 and Chromium), `libwlbridge.so` delivers the shared XKB keymap via an unlinked `0400` `O_RDONLY` regular file next to the Wayland socket (falling back to a `F_SEAL_FUTURE_WRITE | F_SEAL_SEAL` memfd when needed).
 - **`dmabuf` formats**:
   - Supports single-plane `create_immed` buffers (`XRGB8888`, `ARGB8888`, `XBGR8888`, `ABGR8888`), rejecting v1 async `create`.
-- **Aquicast (Experimental)**:
-  - Supports up to **4 concurrent browser windows** (`4004 max_clients`) and **4 active visible atlas tiles** sharing a single hardware encoder, with MRU click-to-resume promotion for additional offscreen windows and a `3840×2160@30fps` VPU/thermal guardrail at 4K with `>= 3` visible tiles.
-  - Some fixed-size apps may ignore resize `configure` events (aspect-fitted inside their tile with reverse-mapped pointer/touch input).
-  - Audio is not streamed over the network (remains on host AAudio).
 
 ### Audio, USB & Portals
 

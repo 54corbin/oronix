@@ -9,7 +9,7 @@ Oronix (`today.honkai.oronix`, `arm64-v8a`, `minSdk=29`, `targetSdk=35`) runs un
 ```text
 Android UI (Java 11, UiKit + FormBuilder — zero AndroidX/Compose)
   └─► LinuxService (foregroundServiceType="specialUse|microphone")
-        ├─► TermServer / CastServer     (127.0.0.1 xterm.js PTY; Aquicast v1.3 multi-WS atlas)
+        ├─► TermServer                  (127.0.0.1 offline xterm.js PTY bridge)
         ├─► PulseServer / GamepadServer (libpabridge.so AAudio; libgpbridge.so virtual evdev)
         ├─► UsbServer / PortalBridge    (SOCK_SEQPACKET + UsbBridge OTG; per-instance D-Bus portal)
         ├─► XwaylandSupervisor          (xwayland-satellite + rootless X11 IME/clipboard/XDND)
@@ -32,7 +32,7 @@ Source roots: `app/java/today/honkai/oronix/` (root anchors + domain packages), 
 | `.agents/maps/janux-runtime.md` | `janux/`, `app/jni/pty/` | seccomp/SIGSYS, procfs/mount/`:ro` binds, ELF preload, PTY spawn, Linux 4.9/5.x |
 | `.agents/maps/wayland-compositor.md` | `app/jni/wayland/`, `WaylandServer` | `libwlbridge.so`, `g_lock`, Mailbox/vsync/`wp_presentation`, XKB/cursor, `wl_wm_ipc` |
 | `.agents/maps/gpu-drivers.md` | `app/jni/gpu/`, `gpu/` | Host Vulkan (Turnip/PanVK/SysVk), `zinkkopper`/`vgbm`/`hwstub`, `/run/oronix/gpu:ro` |
-| `.agents/maps/display-desktop-cast.md` | `display/`, `desktop/`, `wm/` | `WaylandActivity`, external display, HUD, sink arbiter, `oronix-wm-niri`, Aquicast |
+| `.agents/maps/display-desktop-cast.md` | `display/`, `desktop/`, `wm/` | `WaylandActivity`, external display, `scrcpy` VD polish, HUD, `oronix-wm-niri` |
 | `.agents/maps/input-ime-keybridge.md` | `input/` | Touch/trackpad/stylus, IME modes & soft-mod routing, modifier rail, `KeyBridge` |
 | `.agents/maps/audio-gamepad-usb.md` | `app/jni/audio/`, `app/jni/gamepad/`, `usb/` | PulseAudio↔AAudio playback & mic hub, virtual evdev, `UsbServer`/`UsbBridge`/OTG |
 | `.agents/maps/portal-x11-clipboard.md` | `portal/`, `x11/` | D-Bus portal (`OpenURI`/`FileChooser`), Documents/Clip providers, X11 clipboard/XDND |
@@ -156,4 +156,3 @@ Keep top-level bullets short: `.github/workflows/release.yml` and Telegram webho
 | `Era-Nova/oronix-keyboard` | Zero-network, zero-permission `Oronix KeyBridge` companion APK (`today.honkai.oronix.keybridge`, Binder IPC v1, same cert). |
 | `Era-Nova/oronix-usbbridge` | Zero-network `Oronix UsbBridge` companion APK (`today.honkai.oronix.usbbridge`, Binder IPC v1, policy ceiling) + Linux CLIs. |
 | `qrzbing/nur-packages` | Built-in NUR Flake package source paired with Honkai Attic binary cache (`NixStoreLogic.QRZ_NUR_SOURCE_ID`). |
-| `Era-Nova/aquicast` | Aquicast v1.x wire protocol spec, golden vectors, and SHA-256-verified on-demand WebCodecs/fMP4 Web client (`web-v1.json`). |

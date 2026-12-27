@@ -1,5 +1,4 @@
 {
-  "cast.toast_remote_launch": "Aquicast 已启动：%s",
   "desktop_wm.btn_apps": "应用",
   "desktop_wm.btn_retry": "重试 WM",
   "desktop_wm.btn_rootless": "多窗",
@@ -66,7 +65,6 @@
   "ext.toast_pointer_released": "已释放指针，点击触控区重新捕获",
   "tasks.badge_bg_proc": "后台进程",
   "tasks.badge_bg_win": "后台",
-  "tasks.badge_cast_win": "Aquicast",
   "tasks.badge_child_win": "子窗口",
   "tasks.badge_desktop_win": "桌面",
   "tasks.badge_ext_win": "外接屏",
@@ -96,8 +94,6 @@
   "tasks.open_terminal": "打开终端",
   "tasks.projected_sub": "外接屏显示中",
   "tasks.stop_proc": "结束进程",
-  "tasks.streaming_sub": "Aquicast 串流中",
-  "tasks.streaming_tap_hint": "正在 Aquicast 串流，停止后可切回手机",
   "tasks.tap_restore": "点击恢复",
   "tasks.term_dedicated": "独立终端",
   "tasks.term_shared": "共享会话",
@@ -148,9 +144,6 @@
   "wl.rail_super": "Super",
   "wl.rail_undo": "撤销",
   "wl.rail_unlock": "解锁",
-  "wl.toast_already_in_cast": "已在 Aquicast 打开：%s",
-  "wl.toast_cast_limit_local": "Aquicast 达 %d 窗上限，已本地打开",
-  "wl.toast_sent_to_cast": "已发送至 Aquicast：%s",
   "wl.toast_switched_child": "已切至子窗口：%s",
   "wl.toast_switched_modal": "已切至模态窗：%s"
 }

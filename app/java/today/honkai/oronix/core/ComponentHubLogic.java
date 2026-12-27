@@ -6,7 +6,6 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -20,7 +19,6 @@ public final class ComponentHubLogic {
     public enum ComponentKind {
         HOST_APP,
         COMPANION_APK,
-        MANAGED_BUNDLE,
         GPU_DRIVER,
         GUEST_BASE,
         DATA_RULES
@@ -342,76 +340,7 @@ public final class ComponentHubLogic {
             && installedProtocolVersion != hostProtocolVersion;
     }
 
-    /* ======================== 3. AQUICAST WEB BUNDLE EVALUATION ======================== */
-
-    public static ComponentStatus evaluateAquicastBundle(boolean installed,
-                                                         String installedVersion,
-                                                         String installedSha256,
-                                                         String remoteVersion,
-                                                         String remoteSha256,
-                                                         String releaseDate,
-                                                         String releaseSummary,
-                                                         Map<String, String> skippedVersions) {
-        String instVer = nn(installedVersion).trim();
-        String remVer = nn(remoteVersion).trim();
-        String normInstSha = UpdateManifestLogic.normalizeSha256(installedSha256);
-        String normRemSha = UpdateManifestLogic.normalizeSha256(remoteSha256);
-        String cmpInstSha = !normInstSha.isEmpty() ? normInstSha : nn(installedSha256).trim().toLowerCase(Locale.ROOT);
-        String cmpRemSha = !normRemSha.isEmpty() ? normRemSha : nn(remoteSha256).trim().toLowerCase(Locale.ROOT);
-
-        if (!installed) {
-            return new ComponentStatus(
-                UpdateManifestLogic.ID_AQUICAST,
-                ComponentKind.MANAGED_BUNDLE,
-                UpdateTier.NOTIFY_BINARY,
-                InstallState.NOT_INSTALLED,
-                false, "", 0,
-                remVer, 0,
-                "", false, false,
-                nn(releaseDate).trim(), nn(releaseSummary).trim(),
-                "", "", normRemSha, 0L, "");
-        }
-
-        boolean hasRemote = !remVer.isEmpty() || !cmpRemSha.isEmpty();
-        boolean differs;
-        if (!hasRemote) {
-            differs = false;
-        } else if (!cmpRemSha.isEmpty() && !cmpInstSha.isEmpty()) {
-            differs = !cmpRemSha.equals(cmpInstSha);
-        } else if (!remVer.isEmpty() && !instVer.isEmpty()) {
-            differs = !remVer.equals(instVer);
-        } else {
-            differs = !cmpRemSha.isEmpty() ? !cmpRemSha.equals(cmpInstSha) : !remVer.equals(instVer);
-        }
-
-        if (differs) {
-            String skipKey = !cmpRemSha.isEmpty() ? cmpRemSha : remVer;
-            boolean skipped = isVersionSkipped(skippedVersions, UpdateManifestLogic.ID_AQUICAST, skipKey);
-            return new ComponentStatus(
-                UpdateManifestLogic.ID_AQUICAST,
-                ComponentKind.MANAGED_BUNDLE,
-                UpdateTier.NOTIFY_BINARY,
-                InstallState.UPDATE_AVAILABLE,
-                true, instVer, 0,
-                remVer, 0,
-                skipKey, skipped, !skipped,
-                nn(releaseDate).trim(), nn(releaseSummary).trim(),
-                "", "", normRemSha, 0L, "");
-        }
-
-        return new ComponentStatus(
-            UpdateManifestLogic.ID_AQUICAST,
-            ComponentKind.MANAGED_BUNDLE,
-            UpdateTier.NOTIFY_BINARY,
-            InstallState.INSTALLED_OK,
-            true, instVer, 0,
-            remVer, 0,
-            "", false, false,
-            nn(releaseDate).trim(), nn(releaseSummary).trim(),
-            "", "", normRemSha, 0L, "");
-    }
-
-    /* ======================== 4. MANAGED BASE EVALUATION ======================== */
+    /* ======================== 3. MANAGED BASE EVALUATION ======================== */
 
     public static ComponentStatus evaluateManagedBase(int nixInstanceCount,
                                                       List<String> installedBaseRevs,

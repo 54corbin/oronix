@@ -1,5 +1,4 @@
 {
-  "cast.toast_remote_launch": "Aquicast: %s",
   "desktop_wm.btn_apps": "Apps",
   "desktop_wm.btn_retry": "Retry WM",
   "desktop_wm.btn_rootless": "Rootless",
@@ -66,7 +65,6 @@
   "ext.toast_pointer_released": "Pointer released; tap to capture",
   "tasks.badge_bg_proc": "Background",
   "tasks.badge_bg_win": "Background",
-  "tasks.badge_cast_win": "Aquicast",
   "tasks.badge_child_win": "Child",
   "tasks.badge_desktop_win": "Desktop",
   "tasks.badge_ext_win": "External",
@@ -96,8 +94,6 @@
   "tasks.open_terminal": "Open Terminal",
   "tasks.projected_sub": "External display",
   "tasks.stop_proc": "Stop",
-  "tasks.streaming_sub": "Aquicast",
-  "tasks.streaming_tap_hint": "Streaming on Aquicast; stop cast to return to phone",
   "tasks.tap_restore": "Tap to restore",
   "tasks.term_dedicated": "Dedicated",
   "tasks.term_shared": "Shared",
@@ -148,9 +144,6 @@
   "wl.rail_super": "Super",
   "wl.rail_undo": "Undo",
   "wl.rail_unlock": "Unlock",
-  "wl.toast_already_in_cast": "Open in Aquicast: %s",
-  "wl.toast_cast_limit_local": "Aquicast %d-window cap; opened locally",
-  "wl.toast_sent_to_cast": "Sent to Aquicast: %s",
   "wl.toast_switched_child": "Child window: %s",
   "wl.toast_switched_modal": "Modal: %s"
 }

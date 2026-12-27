@@ -56,7 +56,7 @@
 - Guest GPU driver installation stays strictly zero-Nix (`/run/oronix/gpu:ro`).
 - **Nix `--priority` syntax & rollback**: `buildInstallCmd`/`buildRestoreFlakeCmd`/`buildInstallStorePathCmd` must emit space-separated `--priority <N>` (NEVER `--priority=<N>`) and guard replacement installs after `remove` with an `OLD_PROF`-verified `nix profile rollback`.
 - **Default flake pin alignment**: `NixStoreLogic.DEFAULT_REV`, `DEFAULT_NAR_HASH`, and `DEFAULT_STORE_PATH` must match `Era-Nova/oronix-packages/flake.lock` (checked by `NixStoreLogicTest`).
-- **Strict per-hop GitHub PAT gate**: `HttpClient` and `CastWebStore` re-evaluate `GithubMirrorPolicy.shouldAttachGithubToken(cur)` on every redirect hop (`HttpClient.probeGithubRateLimit()` disables redirects).
+- **Strict per-hop GitHub PAT gate**: `HttpClient` re-evaluates `GithubMirrorPolicy.shouldAttachGithubToken(cur)` on every redirect hop (`HttpClient.probeGithubRateLimit()` disables redirects).
 - `Authorization: Bearer` attaches ONLY on direct HTTPS port-443 first-party GitHub hosts (`api.github.com`, `github.com`, `codeload.github.com`, `raw.githubusercontent.com`, `gist.githubusercontent.com`, no userinfo) — NEVER mirrors, HTTP, or presigned CDNs (`objects.githubusercontent.com`, `release-assets.githubusercontent.com`).
 - **Third-party template source isolation**: `TemplateSourceLogic` caps custom catalogs at 16 (`<filesDir>/template-sources/<sourceId>.{json,etag}`), enforces `<sourceId>:<rawId>` anti-shadowing IDs, HTTPS-only + SSRF/userinfo rejection, and official-only quick-start/default.
 - Third-party presets force `allowLocalBuild = false`, zero green-light auto-install, and a mandatory Review dialog with default-unchecked `customApps` and `extraEnv`/`extraArgs`.

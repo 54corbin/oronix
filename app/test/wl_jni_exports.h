@@ -27,19 +27,6 @@ JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeDetachSurfac
     JNIEnv *env, jclass cls, jint winId);
 JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeDetachSurfaceIfMatch(
     JNIEnv *env, jclass cls, jint winId, jobject expectedSurface);
-JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpen(
-    JNIEnv *env, jclass cls, jobject encSurface, jint width, jint height, jint fps);
-JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeStreamSinkClose(
-    JNIEnv *env, jclass cls);
-JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeStreamSetLayout(
-    JNIEnv *env, jclass cls, jint layoutEpoch,
-    jintArray jWinIds, jintArray jTileRects, jintArray jLogicalSizes, jintArray jScales120);
-JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeStreamResubmitLast(
-    JNIEnv *env, jclass cls);
-JNIEXPORT jlong JNICALL Java_today_honkai_oronix_WaylandServer_nativeStreamSubmittedCount(
-    JNIEnv *env, jclass cls);
-JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeStreamLookupMeta(
-    JNIEnv *env, jclass cls, jlong ptsUs, jlongArray jOutMeta);
 JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeUpdateDisplayInfo(
     JNIEnv *env, jclass cls, jint w, jint h, jint mmW, jint mmH, jint scale120, jint refreshMhz);
 JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeDismissPopups(
@@ -86,8 +73,6 @@ JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativePointerRelat
     JNIEnv *env, jclass cls, jint winId, jfloat dx, jfloat dy, jlong timeUs);
 JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativePointerUnlock(
     JNIEnv *env, jclass cls, jint winId);
-JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeStreamSetPointerLock(
-    JNIEnv *env, jclass cls, jint winId, jboolean locked);
 JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeHasActivePointerConstraint(
     JNIEnv *env, jclass cls, jint winId);
 JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeHasPointerGestures(

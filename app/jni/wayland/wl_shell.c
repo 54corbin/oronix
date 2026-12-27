@@ -306,7 +306,7 @@ void send_frac_scale(struct wl_client *c, struct wl_surf *s) {
 
 uint8_t win_negotiate_deco_mode(const struct wl_win *w) {
     if (!w || !w->in_use) return WL_DECO_MODE_SERVER;
-    if (!w->stream_is_desktop) return WL_DECO_MODE_SERVER;
+    if (!w->stream_active) return WL_DECO_MODE_SERVER;
     return (w->deco_client_req == WL_DECO_MODE_CLIENT) ? WL_DECO_MODE_CLIENT : WL_DECO_MODE_SERVER;
 }
 
@@ -331,7 +331,7 @@ void send_win_configure(struct wl_win *w) {
     }
 
     int32_t lw = 0, lh = 0;
-    if (w->stream_is_desktop || !w->unmaximized) {
+    if (w->stream_active || !w->unmaximized) {
         int32_t s120 = win_eff_scale120(c, w);
         lw = phys_to_log(w->phys_w, s120);
         lh = phys_to_log(w->phys_h, s120);
@@ -340,7 +340,7 @@ void send_win_configure(struct wl_win *w) {
     uint32_t states[10];
     uint32_t ns = 0;
     struct wl_obj *to = obj_get(c, w->toplevel_id);
-    if (w->stream_is_desktop) {
+    if (w->stream_active) {
         uint32_t wm = w->wm_states;
         if (wm & WL_DESK_STATE_MAXIMIZED)  states[ns++] = 1; /* XDG_TOPLEVEL_STATE_MAXIMIZED */
         if (wm & WL_DESK_STATE_FULLSCREEN) states[ns++] = 2; /* XDG_TOPLEVEL_STATE_FULLSCREEN */
@@ -410,12 +410,8 @@ void destroy_win(struct wl_win *w, int notify_java) {
     }
     int wid = w->win_id;
     int was_mapped = w->mapped;
-    int was_stream = w->stream_active;
-    int was_culled = w->stream_culled;
     w->stream_active = 0;
     w->stream_culled = 0;
-    w->stream_fit_active = 0;
-    w->stream_ptr_locked = 0;
     cursor_on_win_destroy(wid);
     struct wl_client *c = &g_clients[w->client_idx];
     win_mailbox_discard(c, w, c->in_use && !c->dead);
@@ -461,9 +457,6 @@ void destroy_win(struct wl_win *w, int notify_java) {
     w->dialog_id = 0;
     w->dialog_modal = 0;
     memset(w, 0, sizeof(*w));
-    if (was_stream && !was_culled) {
-        if (wlgpu_stream_sink_request_resubmit()) wake_server();
-    }
     if (c->in_use && !c->dead) sync_client_output_scale(c);
     if (notify_java && was_mapped) queue_cb(CB_CLOSE, wid, NULL, NULL);
 }

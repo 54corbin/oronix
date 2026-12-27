@@ -24,7 +24,6 @@ import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
-import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.OronixDocumentsProvider;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.PrivacyModeLogic;
@@ -291,16 +290,6 @@ public final class PrivacyController {
             appLockEnabled, protectExportsEnabled, isDeviceSecure(effective));
     }
 
-    public static boolean shouldStopCastOnLock() {
-        if (!appLockEnabled) return false;
-        return PrivacyModeLogic.shouldStopCastOnLock(
-            appLockEnabled, isLocked(), isDeviceSecure(appCtx));
-    }
-
-    public static boolean shouldWarnOnCastStart() {
-        return PrivacyModeLogic.shouldWarnOnCastStart(appLockEnabled, screenSecureEnabled);
-    }
-
     /* ======================== DEVICE SECURITY & AUTH STRATEGY ======================== */
 
     public static boolean isDeviceSecure(Context ctx) {
@@ -478,7 +467,7 @@ public final class PrivacyController {
 
     /**
      * Prompts native biometric/device-credential verification before sensitive actions
-     * (e.g., disabling App Lock, starting Aquicast, or exporting data).
+     * (e.g., disabling App Lock or exporting data).
      * Automatically degrades to {@code onAuthed} when device security is absent to prevent deadlock.
      */
     public static void requireSensitiveAuth(Activity act, String title, String subtitle, Runnable onAuthed) {
@@ -653,11 +642,6 @@ public final class PrivacyController {
 
     private static void onLockStateTransition(boolean nowLocked, PrivacyLockActivity excludeFinish) {
         Context ctx = appCtx;
-        if (nowLocked && ctx != null
-                && PrivacyModeLogic.shouldStopCastOnLock(appLockEnabled, true, isDeviceSecure(ctx))
-                && CastServer.isRunning()) {
-            LinuxService.stopCast(ctx);
-        }
         if (ctx != null) {
             OronixDocumentsProvider.notifyRootsChanged(ctx);
         }

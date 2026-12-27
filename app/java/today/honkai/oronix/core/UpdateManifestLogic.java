@@ -35,7 +35,6 @@ public final class UpdateManifestLogic {
     public static final String ID_ORONIX = "oronix";
     public static final String ID_KEYBRIDGE = "keybridge";
     public static final String ID_USBBRIDGE = "usbbridge";
-    public static final String ID_AQUICAST = "aquicast";
     public static final String ID_GPU_DRIVER = "gpu_driver";
     public static final String ID_MANAGED_BASE = "managed_base";
     public static final String ID_APP_COMPAT = "app_compat";

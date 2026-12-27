@@ -25,7 +25,7 @@ English | [简体中文](README_zh.md) | [Releases](https://github.com/Era-Nova/
 ## Why Oronix?
 
 - **Fast in-process runtime (`janux`)**: Selective `seccomp-bpf` + `SIGSYS` runs hot syscalls natively without `proot` or a VM, with `bwrap` and OverlayFS.
-- **Native Wayland & rootless X11**: Each app is an Android window, with external display, Graphics Tablet Mode, and experimental Aquicast VR/browser streaming.
+- **Native Wayland & rootless X11**: Each app is an Android window, with external display projection, Graphics Tablet Mode, pluggable external Linux Desktop WMs (`oronix-wm-v1`), and `scrcpy --new-display` virtual-display support.
 - **Optional GPU acceleration (Adreno & experimental Mali)**: Dual-side Turnip (Qualcomm Adreno) and experimental `PanVK-kbase` / System Vulkan Mode 2A (Mali v6–v14, e.g. MediaTek Dimensity & Xiaomi XRing O1) for Vulkan 1.4 & Zink OpenGL 4.6 over zero-copy `dmabuf` — with shared Global Default or per-instance Guest drivers, historical versions, local `.so`/`.zip` offline Nix repack import, and automatic CPU fallback elsewhere.
 - **Multi-instance Nix, managed bases, portable backup & zero-compile Store**: Shared `/nix`, isolated glibc roots (`Desktop` & lightweight `CLI` managed bases from `oronix-packages`), hot-updatable app compat rules, one-tap portable JSON backup/share & SAF/URL sync, `--max-jobs 0`, mirrors, and 1-click official + custom presets (Starter, CLI, Dev, Creative, Vulkan AI, Box64+Wine).
 - **Full desktop integration**: Low-latency PulseAudio ↔ AAudio (playback + opt-in mic), soft-keyboard & customizable shortcuts, key remapping, optional zero-network KeyBridge & UsbBridge (`/dev/bus/usb` OTG passthrough with live `NETLINK_KOBJECT_UEVENT` hotplug for `libusb`/`fastboot`/`dfu-util`/`openocd`, opt-in SDL HID `libusb` passthrough for DualSense/Switch Pro, 1-tap notification **Disconnect USB** kill-switch, plus live hot-plug `/mnt/usb` removable USB storage mapping) companion APKs, rumble gamepads, native file dialogs + Android Files, offline `xterm.js`, and Android 12+ guardrails.
@@ -66,10 +66,10 @@ English | [简体中文](README_zh.md) | [Releases](https://github.com/Era-Nova/
 | **Syscall / I/O** | Native hot path; 6–30× vs `proot` | Native hot path; slower `exec`/paths vs `janux` | `ptrace` path/exec overhead | Zero overhead native; `proot` slow | Native guest; VM RAM/boot |
 | **GUI & GPU** | Built-in Wayland/X11; Turnip + exp. Mali PanVK (GL 4.6 / Vk 1.4) | Built-in Smithay/X11; `libhybris` stock GLES (no Desktop GL) | External `Termux:X11` / VNC | Separate `Termux:X11` | Early display / `virgl` |
 | **Distro / Nix** | Shared `/nix` instances, Store, presets | Stock Arch ARM / Debian (`pacman`/`apt`) | Declarative `nix-on-droid` | `pkg`/`apt`; `proot` distros | Manual Nix in Debian |
-| **Extras / Media** | Audio, rumble gamepad, stylus, external screen, VR cast, Box64+Wine | Native Termux terminal, built-in SSH/SFTP relay, Zstd export | CLI / SSH focus | `Termux:API` / `Termux:Boot` | Real kernel (`systemd`/Docker/FUSE) |
+| **Extras / Media** | Audio, rumble gamepad, stylus, external screen, Desktop WM, Box64+Wine | Native Termux terminal, built-in SSH/SFTP relay, Zstd export | CLI / SSH focus | `Termux:API` / `Termux:Boot` | Real kernel (`systemd`/Docker/FUSE) |
 | **Device & APK** | Android 10+ (`arm64-v8a`); ~1.4 MB | Android 10+ (`arm64-v8a`); ~15 MB (F-Droid) | Android 7+ (`arm64-v8a`) | Android 7+; multi-app | Pixel / select Android 15+ |
 
-- **Choose Oronix** for a fast, all-in-one Linux desktop (OpenGL 4.6 / VS Code / Blender / Wine, audio, peripherals, multi-screen / VR cast, shared `/nix`) in a ~1.4 MB APK.
+- **Choose Oronix** for a fast, all-in-one Linux desktop (OpenGL 4.6 / VS Code / Blender / Wine, audio, peripherals, multi-screen / Desktop WM, shared `/nix`) in a ~1.4 MB APK.
 - **Choose TAWC** for stock Arch/Debian (`pacman`/`apt`), stock-driver GLES on GPUs like Pixel 10 PowerVR, native Termux tabs, built-in SSH relay, and F-Droid reproducible builds.
 - **Choose `nix-on-droid`** for a declarative CLI setup via `nix-on-droid switch` and Home Manager.
 - **Choose Termux** for zero-overhead native Bionic CLI tools, scripting, and `Termux:API`.
@@ -85,7 +85,7 @@ Requires **Android 10+** (`arm64-v8a`).
 
 1. Install the APK from [GitHub Releases](https://github.com/Era-Nova/oronix/releases).
 2. Create an instance from the first-run **Quick Start** cards or a one-click preset (`--max-jobs 0` binary caches by default).
-3. *(Optional, Adreno & experimental Mali v6–v14)* Open **Settings → GPU Drivers** (under **Components, Drivers & Extensions**, or tap a GPU status badge on a Home card) for one-tap Host & Guest Vulkan setup — see [GPU Acceleration](docs/gpu-acceleration.md). Manage optional companion extensions (KeyBridge, UsbBridge, Aquicast Web Client) and updates in **Settings → Components & Extensions** (and configure USB OTG passthrough under **Settings → USB Devices (UsbBridge)**).
+3. *(Optional, Adreno & experimental Mali v6–v14)* Open **Settings → GPU Drivers** (under **Components, Drivers & Extensions**, or tap a GPU status badge on a Home card) for one-tap Host & Guest Vulkan setup — see [GPU Acceleration](docs/gpu-acceleration.md). Manage optional companion extensions (KeyBridge, UsbBridge) and updates in **Settings → Components & Extensions** (and configure USB OTG passthrough under **Settings → USB Devices (UsbBridge)**).
 4. *(Recommended, Android 12+)* Lift child-process limits under **Settings → Permissions & Background → Android 12+ Phantom Process Limit** or via ADB:
 
 ```bash
@@ -121,17 +121,17 @@ adb shell "settings put global settings_enable_monitor_phantom_procs false"
 | [Getting Started](docs/getting-started.md) | Install, presets, Nix store & mirrors, storage/GC, `~/.ssh`, Android 12+ reliability |
 | [Comparison](docs/comparison.md) | Oronix vs [TAWC](docs/comparisons/tawc.md), `nix-on-droid`, Termux + `proot-distro`, AVF |
 | [GPU Acceleration](docs/gpu-acceleration.md) | Adreno Turnip & experimental Mali PanVK + Zink, opt-in Chromium/Electron `vGBM`, `oronix-gpu-smoke`, Box64+Wine+DXVK |
-| [Desktop & Casting](docs/desktop-and-casting.md) | Wayland/X11, input/IME/DnD, audio/gamepad/portals, external display, Tablet Mode, Aquicast |
+| [Desktop, External Display & `scrcpy`](docs/desktop-and-casting.md) | Wayland/X11, input/IME/DnD, audio/gamepad/portals, external display, Tablet Mode, Desktop WM, `scrcpy --new-display` |
 | [Keyboard, IME & KeyBridge](docs/keyboard-and-ime.md) | Soft-keyboard modifier shortcuts, customizable shortcuts & remaps, optional zero-network KeyBridge companion APK |
 | [Benchmarks](docs/benchmarks.md) | Full 10-row CPU table, Adreno 830 GPU results, verified apps |
 | [Package Manager Benchmarks](docs/package-manager-benchmarks.md) | `git`, `npm`, `pnpm`, `bun`, `pip`, `uv` & `linkat` vs `tawcroot`/`proot` |
-| [Security & Limitations](docs/security-and-limitations.md) | Security model, `--no-sandbox` toggles, Aquicast caveats, Known Limitations |
+| [Security & Limitations](docs/security-and-limitations.md) | Security model, `--no-sandbox` toggles, Privacy Mode, Known Limitations |
 | [Architecture](docs/architecture.md) | Diagram, subsystems, Wayland protocols, repo layout |
 | [Building from Source](docs/building.md) | Gradle-free APK build, signing, standalone Linux `janux` CLI, tests |
 
 **Developer docs**: [janux/README.md](janux/README.md) · [AGENTS.md](AGENTS.md) · [app/i18n/README.md](app/i18n/README.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
 
-**Companion repos**: [`Era-Nova/oronix-gpu`](https://github.com/Era-Nova/oronix-gpu) (signed GPU drivers) · [`Era-Nova/oronix-mirrors`](https://github.com/Era-Nova/oronix-mirrors) (signed mirrors) · [`Era-Nova/oronix-packages`](https://github.com/Era-Nova/oronix-packages) (bases / presets / Store) · [`Era-Nova/oronix-keyboard`](https://github.com/Era-Nova/oronix-keyboard) (KeyBridge companion APK) · [`Era-Nova/oronix-usbbridge`](https://github.com/Era-Nova/oronix-usbbridge) (UsbBridge companion APK & embedded `oronix-usb` / `serial` / `flash` CLIs) · [`qrzbing/nur-packages`](https://github.com/qrzbing/nur-packages) (NUR/Attic) · [`Era-Nova/aquicast`](https://github.com/Era-Nova/aquicast) (Web client)
+**Companion repos**: [`Era-Nova/oronix-gpu`](https://github.com/Era-Nova/oronix-gpu) (signed GPU drivers) · [`Era-Nova/oronix-mirrors`](https://github.com/Era-Nova/oronix-mirrors) (signed mirrors) · [`Era-Nova/oronix-packages`](https://github.com/Era-Nova/oronix-packages) (bases / presets / Store) · [`Era-Nova/oronix-keyboard`](https://github.com/Era-Nova/oronix-keyboard) (KeyBridge companion APK) · [`Era-Nova/oronix-usbbridge`](https://github.com/Era-Nova/oronix-usbbridge) (UsbBridge companion APK & embedded `oronix-usb` / `serial` / `flash` CLIs) · [`qrzbing/nur-packages`](https://github.com/qrzbing/nur-packages) (NUR/Attic)
 
 ---
 
@@ -142,7 +142,7 @@ adb shell "settings put global settings_enable_monitor_phantom_procs false"
 
 - **GPU coverage**: Hardware acceleration supports Qualcomm Adreno (Turnip) and experimental Mali v6–v14 (`PanVK-kbase` / System Vulkan Mode 2A); Mali-G2 v15 (XRing O3), PowerVR, Maleoon, and Xclipse fall back to CPU rendering.
 - **No kernel containers**: No kernel `systemd`, Docker, or FUSE (`/dev/fuse`); `bwrap`/OverlayFS lack kernel net/PID isolation.
-- **Background & Aquicast**: OEM battery killers can stop sessions; opt-in LAN streaming uses plain HTTP without audio.
+- **Background limits**: OEM battery killers and Android 12+ phantom-process caps can stop background sessions.
 
 [Security, Compatibility & Known Limitations →](docs/security-and-limitations.md)
 
