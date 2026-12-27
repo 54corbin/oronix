@@ -21,6 +21,8 @@ import today.honkai.oronix.core.ComponentHubLogic;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.SystemSettingsIntents;
 import today.honkai.oronix.core.UpdateManifestLogic;
+import today.honkai.oronix.distro.Instance;
+import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.UpdateHubStore;
 import today.honkai.oronix.usb.UsbBridgeClient;
@@ -44,6 +46,7 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
     private final UsbBridgeClient.Listener usbListener;
     private final UsbStorageManager.Listener storageListener;
     private final Runnable hubListener;
+    private final Runnable stateListener;
 
     SettingsUsbSection(SettingsSectionActivity.Host host) {
         this.host = host;
@@ -59,6 +62,10 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
             host.uiHandler().post(() -> {
                 if (host.isAlive()) host.render();
             });
+        this.stateListener = () ->
+            host.uiHandler().post(() -> {
+                if (host.isAlive()) host.render();
+            });
     }
 
     @Override
@@ -70,6 +77,7 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
         }
         UsbStorageManager.addListener(act, storageListener);
         UpdateHubStore.addListener(hubListener);
+        LinuxService.addStateListener(stateListener);
         UpdateHubStore.refreshSnapshotAsync(act);
         host.render();
     }
@@ -79,6 +87,7 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
         UsbBridgeClient.getInstance().removeListener(usbListener);
         UsbStorageManager.removeListener(storageListener);
         UpdateHubStore.removeListener(hubListener);
+        LinuxService.removeStateListener(stateListener);
     }
 
     @Override
@@ -86,6 +95,7 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
         UsbBridgeClient.getInstance().removeListener(usbListener);
         UsbStorageManager.removeListener(storageListener);
         UpdateHubStore.removeListener(hubListener);
+        LinuxService.removeStateListener(stateListener);
     }
 
     @Override
@@ -234,7 +244,7 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
                                 UsbStorageManager.refreshAsync(act);
                             }
                             if (PrefsStore.isUsbBridgeEnabled(act)
-                                    && LinuxService.runningCount() > UsbStorageManager.registeredInstanceCount()) {
+                                    && hasRunningUsbInstanceNeedingStorageRestart(act)) {
                                 Toast.makeText(act, I18n.t(S.setsec_usb_restart_hint_toast), Toast.LENGTH_LONG).show();
                             }
                         } else {
@@ -252,6 +262,42 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
                     });
             }
         });
+
+        /* 2b. Per-Instance USB Opt-In Quick Toggles */
+        List<Instance> instances = InstanceStore.list(act);
+        if (companionVerified || enabled || !instances.isEmpty()) {
+            form.section(I18n.t(S.setsec_usb_sec_instances), card -> {
+                if (instances.isEmpty()) {
+                    card.info(I18n.t(S.setsec_usb_inst_empty_title), I18n.t(S.setsec_usb_inst_empty_sub));
+                    return;
+                }
+                for (Instance inst : instances) {
+                    boolean running = LinuxService.isRunning(inst.id);
+                    boolean activeUsb = running && SessionManager.isInstanceUsbActive(inst.id);
+                    String rowSub;
+                    if (running) {
+                        if (inst.usbBridgeEnabled && !enabled) {
+                            rowSub = I18n.t(S.setsec_usb_inst_running_global_off);
+                        } else if (inst.usbBridgeEnabled && activeUsb) {
+                            rowSub = I18n.t(S.setsec_usb_inst_running_active);
+                        } else if (inst.usbBridgeEnabled) {
+                            rowSub = I18n.t(S.setsec_usb_inst_running_restart_on);
+                        } else if (activeUsb) {
+                            rowSub = I18n.t(S.setsec_usb_inst_running_restart_off);
+                        } else {
+                            rowSub = I18n.t(S.common_running);
+                        }
+                    } else if (inst.usbBridgeEnabled && !enabled) {
+                        rowSub = I18n.t(S.setsec_usb_inst_stopped_global_off, inst.id);
+                    } else {
+                        rowSub = inst.id;
+                    }
+                    String targetId = inst.id;
+                    card.toggle(inst.name, rowSub, inst.usbBridgeEnabled,
+                        on -> onToggleInstanceUsb(act, targetId, companionVerified, on));
+                }
+            });
+        }
 
         /* 3. Connected USB Devices (/dev/bus/usb) */
         if (enabled && companionVerified) {
@@ -350,26 +396,85 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
         form.footer(I18n.t(S.setsec_usb_footer));
     }
 
-    private void applyUsbBridgeEnabled(Activity act, boolean on) {
-        PrefsStore.setUsbBridgeEnabled(act, on);
-        UsbBridgeClient.getInstance().onConfigChanged(act);
+    static void applyGlobalUsbBridgeEnabled(Context ctx, boolean on) {
+        if (ctx == null) return;
+        Context app = ctx.getApplicationContext();
+        PrefsStore.setUsbBridgeEnabled(app, on);
+        UsbBridgeClient.getInstance().onConfigChanged(app);
         if (on) {
-            UsbServer.onUsbBridgeEnabledChanged(act, true);
-            if (PrefsStore.isUsbStorageMountEnabled(act) && UsbStorageManager.hasStoragePermission(act)) {
-                UsbStorageManager.reconnectAllSessions(act);
-                UsbStorageManager.refreshAsync(act);
+            UsbServer.onUsbBridgeEnabledChanged(app, true);
+            SessionManager.onUsbBridgeReenabled(app);
+            if (PrefsStore.isUsbStorageMountEnabled(app) && UsbStorageManager.hasStoragePermission(app)) {
+                UsbStorageManager.reconnectAllSessions(app);
+                UsbStorageManager.refreshAsync(app);
             }
-            UsbBridgeClient.getInstance().refreshDevices(act);
+            UsbBridgeClient.getInstance().refreshDevices(app);
         } else {
+            SessionManager.onUsbBridgeDisabled();
             UsbServer.disconnectAllSessions();
             UsbStorageManager.disconnectAllSessions();
         }
-        SessionManager.syncUsbSdlHidMarkerAll(act);
+        SessionManager.syncUsbSdlHidMarkerAll(app);
         LinuxService.syncUsbNotifState();
-        if (LinuxService.runningCount() > 0 && on && UsbServer.activeInstanceCount() == 0) {
+    }
+
+    private void applyUsbBridgeEnabled(Activity act, boolean on) {
+        applyGlobalUsbBridgeEnabled(act, on);
+        if (on && hasRunningUsbInstanceNeedingUsbRestart(act)) {
             Toast.makeText(act, I18n.t(S.setsec_usb_restart_hint_toast), Toast.LENGTH_LONG).show();
         }
         host.render();
+    }
+
+    private void onToggleInstanceUsb(Activity act, String instId, boolean companionVerified, boolean on) {
+        Instance cur = InstanceStore.find(act, instId);
+        if (cur == null) {
+            host.render();
+            return;
+        }
+        if (on) {
+            if (!companionVerified) {
+                Toast.makeText(act, I18n.t(S.setsec_usb_inst_need_companion_toast), Toast.LENGTH_SHORT).show();
+                host.render();
+                return;
+            }
+            cur.usbBridgeEnabled = true;
+            InstanceStore.save(act, cur);
+            if (!PrefsStore.isUsbBridgeEnabled(act)) {
+                applyGlobalUsbBridgeEnabled(act, true);
+            }
+            if (LinuxService.isRunning(cur.id) && !SessionManager.isInstanceUsbActive(cur.id)) {
+                Toast.makeText(act, I18n.t(S.inst_set_usb_restart_toast), Toast.LENGTH_LONG).show();
+            }
+            host.render();
+            return;
+        }
+        cur.usbBridgeEnabled = false;
+        InstanceStore.save(act, cur);
+        if (LinuxService.isRunning(cur.id) && SessionManager.isInstanceUsbActive(cur.id)) {
+            Toast.makeText(act, I18n.t(S.inst_set_usb_restart_toast), Toast.LENGTH_LONG).show();
+        }
+        host.render();
+    }
+
+    private static boolean hasRunningUsbInstanceNeedingUsbRestart(Context ctx) {
+        for (Instance inst : InstanceStore.list(ctx)) {
+            if (inst.usbBridgeEnabled && LinuxService.isRunning(inst.id)
+                    && !SessionManager.isInstanceUsbActive(inst.id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasRunningUsbInstanceNeedingStorageRestart(Context ctx) {
+        int runningUsbEnabled = 0;
+        for (Instance inst : InstanceStore.list(ctx)) {
+            if (inst.usbBridgeEnabled && LinuxService.isRunning(inst.id)) {
+                runningUsbEnabled++;
+            }
+        }
+        return runningUsbEnabled > UsbStorageManager.registeredInstanceCount();
     }
 
     private static void refreshAll(Activity act) {

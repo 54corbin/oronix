@@ -303,11 +303,13 @@ public final class GuestConfigLogicTest {
             "/usb/sdu:/sys/devices/virtual/usb",
             "/usb/sbu:/sys/bus/usb/devices",
             "/usb/ctl:/run/user/0/usb.sock",
+            "/nb/usb-tools/1-2:/run/oronix/usb-tools:ro",
+            "/nb/vtty/nix:/run/oronix/vtty",
             "/storage:/mnt/.android-storage",
             "/usb-storage/rt:/mnt/usb"
         );
-        check(fullSysBinds.size() == 19 && fullSysBinds.size() <= GuestConfigLogic.RESERVED_SYSTEM_BINDS,
-            "full system bind set (19 incl. :ro /run/oronix/gpu, vinput, vusb, usb-storage, libvgbm.so & shared ~/.ssh) fits within RESERVED_SYSTEM_BINDS (24)");
+        check(fullSysBinds.size() == 21 && fullSysBinds.size() <= GuestConfigLogic.RESERVED_SYSTEM_BINDS,
+            "full system bind set (21 incl. :ro /run/oronix/gpu, vinput, vusb, usb-tools, vtty, usb-storage, libvgbm.so & shared ~/.ssh) fits within RESERVED_SYSTEM_BINDS (24)");
 
         /* :ro system bind deduplicates user binds attempting to shadow the same guest path */
         String[] roMerged = GuestConfigLogic.mergeBinds(
@@ -1316,6 +1318,33 @@ public final class GuestConfigLogicTest {
             }
         }
 
+        /* Conditional /run/oronix/usb-tools PATH profile */
+        String usbToolsProf = GuestConfigLogic.buildUsbToolsProfile();
+        check(usbToolsProf.contains("if [ -d /run/oronix/usb-tools ]; then")
+                && usbToolsProf.contains("export PATH=\"${PATH:-/usr/bin:/bin}:/run/oronix/usb-tools\""),
+            "buildUsbToolsProfile checks /run/oronix/usb-tools directory before appending to PATH");
+        if (new File("/bin/sh").canExecute()) {
+            File tmpUsb = java.nio.file.Files.createTempDirectory("oronix-usb-tools-prof-").toFile();
+            try {
+                File toolsDir = new File(tmpUsb, "usb-tools");
+                String rewritten = usbToolsProf.replace(GuestConfigLogic.USB_TOOLS_GUEST_DIR, toolsDir.getAbsolutePath());
+                /* Absent directory -> PATH untouched */
+                check("/usr/bin:/bin".equals(evalPathSnippet("/usr/bin:/bin", rewritten)),
+                    "usb-tools profile leaves PATH untouched when dir absent");
+                /* Present directory -> appended, deduplicated, and handles unset PATH */
+                check(toolsDir.mkdirs(), "mkdir temp usb-tools");
+                String expected = "/usr/bin:/bin:" + toolsDir.getAbsolutePath();
+                check(expected.equals(evalPathSnippet("/usr/bin:/bin", rewritten)),
+                    "usb-tools profile appends tools dir when present");
+                check(expected.equals(evalPathSnippet(expected, rewritten)),
+                    "usb-tools profile does not duplicate existing tools dir");
+                check(expected.equals(evalPathSnippet(null, rewritten)),
+                    "usb-tools profile handles unset PATH cleanly");
+            } finally {
+                deleteRec(tmpUsb);
+            }
+        }
+
         System.out.println("GuestConfigLogicTest: " + passed + " checks passed");
     }
 
@@ -1462,6 +1491,23 @@ public final class GuestConfigLogicTest {
             return new String(out, StandardCharsets.UTF_8);
         } catch (Exception e) {
             throw new AssertionError("sh eval failed: " + e.getMessage(), e);
+        }
+    }
+
+    private static String evalPathSnippet(String initialPath, String snippet) {
+        try {
+            String cmd = (initialPath == null ? "unset PATH; " : "")
+                + snippet + "printf '%s' \"${PATH:-}\"";
+            ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-c", cmd);
+            if (initialPath == null) pb.environment().remove("PATH");
+            else pb.environment().put("PATH", initialPath);
+            Process p = pb.start();
+            byte[] out = p.getInputStream().readAllBytes();
+            int rc = p.waitFor();
+            check(rc == 0, "usb-tools sh exit " + rc);
+            return new String(out, StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            throw new AssertionError("usb-tools sh eval failed: " + e.getMessage(), e);
         }
     }
 }

@@ -437,6 +437,7 @@ test-java:
 			app/java/today/honkai/oronix/usb/UsbBridgeLogic.java \
 			app/java/today/honkai/oronix/usb/UsbServerLogic.java \
 			app/java/today/honkai/oronix/usb/UsbStorageLogic.java \
+			app/java/today/honkai/oronix/usb/UsbToolsLogic.java \
 			app/java/today/honkai/oronix/ui/SettingsSearchLogic.java \
 			app/test/today/honkai/oronix/I18nTest.java \
 			app/test/today/honkai/oronix/core/ComponentHubLogicTest.java \
@@ -487,6 +488,7 @@ test-java:
 			app/test/today/honkai/oronix/usb/UsbBridgeLogicTest.java \
 			app/test/today/honkai/oronix/usb/UsbServerLogicTest.java \
 			app/test/today/honkai/oronix/usb/UsbStorageLogicTest.java \
+			app/test/today/honkai/oronix/usb/UsbToolsLogicTest.java \
 			app/test/today/honkai/oronix/ui/SettingsSearchLogicTest.java && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.I18nTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.ComponentHubLogicTest && \
@@ -537,6 +539,7 @@ test-java:
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.usb.UsbBridgeLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.usb.UsbServerLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.usb.UsbStorageLogicTest && \
+		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.usb.UsbToolsLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.ui.SettingsSearchLogicTest; \
 	fi
 

@@ -45,6 +45,8 @@ public final class UsbServer {
     private static final Map<String, InstanceEndpoint> endpoints = new HashMap<>();
     private static final CopyOnWriteArrayList<StatusListener> statusListeners =
         new CopyOnWriteArrayList<>();
+    private static final CopyOnWriteArrayList<Runnable> disconnectListeners =
+        new CopyOnWriteArrayList<>();
     private static ExecutorService workerPool;
     private static ExecutorService vfsSyncExec;
     private static boolean clientListenerAttached = false;
@@ -168,6 +170,18 @@ public final class UsbServer {
         }
     }
 
+    public static void addDisconnectListener(Runnable listener) {
+        if (listener != null) {
+            disconnectListeners.addIfAbsent(listener);
+        }
+    }
+
+    public static void removeDisconnectListener(Runnable listener) {
+        if (listener != null) {
+            disconnectListeners.remove(listener);
+        }
+    }
+
     public static int activeInstanceCount() {
         synchronized (LOCK) {
             int count = 0;
@@ -229,7 +243,16 @@ public final class UsbServer {
         }
         cachedAuthorizedCount = 0;
         cachedDeviceCount = 0;
+        notifyDisconnectListeners();
         notifyStatusListeners();
+    }
+
+    private static void notifyDisconnectListeners() {
+        for (Runnable r : disconnectListeners) {
+            try {
+                r.run();
+            } catch (Throwable ignored) {}
+        }
     }
 
     /**

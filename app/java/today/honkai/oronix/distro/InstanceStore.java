@@ -14,6 +14,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import today.honkai.oronix.OronixDocumentsProvider;
 import today.honkai.oronix.core.GuestPathResolver;
+import today.honkai.oronix.core.PrefsStore;
 
 public final class InstanceStore {
     private static final Object LOCK = new Object();
@@ -235,9 +236,25 @@ public final class InstanceStore {
             }
         }
 
+        boolean needMarkUsbMigrated = false;
+        if (!PrefsStore.isUsbPerInstanceMigrated(ctx)) {
+            if (PrefsStore.isUsbBridgeEnabled(ctx)) {
+                for (Instance inst : list) {
+                    if (!inst.usbBridgeEnabled) {
+                        inst.usbBridgeEnabled = true;
+                        dirty = true;
+                    }
+                }
+            }
+            needMarkUsbMigrated = true;
+        }
+
         if (dirty) {
             cache = list;
             saveLocked(ctx);
+        }
+        if (needMarkUsbMigrated) {
+            PrefsStore.setUsbPerInstanceMigrated(ctx, true);
         }
         for (Instance inst : list) SharedNixStore.syncInstanceNixLinks(ctx, inst);
         return list;

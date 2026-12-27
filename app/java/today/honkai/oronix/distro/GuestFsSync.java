@@ -624,6 +624,8 @@ public final class GuestFsSync {
             else pf.delete();
             /* Only activates when PortalBridge placed /run/user/0/bin/xdg-open for an instance with dbus-daemon. */
             PosixFs.writeTextIfChanged(new File(profDir, "oronix-portal.sh"), GuestConfigLogic.buildPortalProfile());
+            /* Only appends /run/oronix/usb-tools to PATH when companion USB tools are bind-mounted. */
+            PosixFs.writeTextIfChanged(new File(profDir, "oronix-usb-tools.sh"), GuestConfigLogic.buildUsbToolsProfile());
         } catch (Throwable ignored) {}
     }
 

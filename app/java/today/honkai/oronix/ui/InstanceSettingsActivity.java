@@ -48,6 +48,7 @@ import today.honkai.oronix.template.TemplateApplyHelper;
 import today.honkai.oronix.template.TemplateLogic;
 import today.honkai.oronix.template.TemplateStore;
 import today.honkai.oronix.template.TemplatesActivity;
+import today.honkai.oronix.usb.UsbBridgeClient;
 
 /**
  * Full-screen instance management and instant-save settings page consolidating
@@ -354,6 +355,11 @@ public final class InstanceSettingsActivity extends OronixActivity {
                 InstanceStore.save(this);
                 FlakeAssetSync.syncRuntimeConfigAsync(this, cur);
             });
+            boolean globalUsbEnabled = PrefsStore.isUsbBridgeEnabled(this);
+            String usbSub = (inst.usbBridgeEnabled && !globalUsbEnabled)
+                ? I18n.t(S.inst_set_usb_sub_global_off)
+                : I18n.t(S.inst_set_usb_sub);
+            card.toggle(I18n.t(S.inst_set_usb_title), usbSub, inst.usbBridgeEnabled, this::onToggleInstanceUsb);
         });
 
         /* 3. Graphics, Display & Compatibility */
@@ -436,6 +442,43 @@ public final class InstanceSettingsActivity extends OronixActivity {
                 () -> confirmDelete(inst))
                 .lastRow().setTitleColor(p.danger);
         });
+    }
+
+    private void onToggleInstanceUsb(boolean on) {
+        Instance cur = InstanceStore.find(this, instanceId);
+        if (cur == null) {
+            finish();
+            return;
+        }
+        if (on) {
+            UsbBridgeClient.StatusSnapshot snap = UsbBridgeClient.getInstance().getStatusSnapshot(this);
+            boolean companionVerified = snap.installed && snap.signatureValid && !snap.packageDisabled;
+            if (!companionVerified) {
+                renderPage();
+                UiKit.styledConfirmDialog(this, p,
+                    I18n.t(S.inst_set_usb_need_companion_title),
+                    I18n.t(S.inst_set_usb_need_companion_msg),
+                    I18n.t(S.inst_set_usb_open_settings), false,
+                    () -> startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_USB)));
+                return;
+            }
+            cur.usbBridgeEnabled = true;
+            InstanceStore.save(this, cur);
+            if (!PrefsStore.isUsbBridgeEnabled(this)) {
+                SettingsUsbSection.applyGlobalUsbBridgeEnabled(this, true);
+            }
+            if (LinuxService.isRunning(cur.id)) {
+                Toast.makeText(this, I18n.t(S.inst_set_usb_restart_toast), Toast.LENGTH_LONG).show();
+            }
+            renderPage();
+            return;
+        }
+        cur.usbBridgeEnabled = false;
+        InstanceStore.save(this, cur);
+        if (LinuxService.isRunning(cur.id)) {
+            Toast.makeText(this, I18n.t(S.inst_set_usb_restart_toast), Toast.LENGTH_LONG).show();
+        }
+        renderPage();
     }
 
     private void addTriStateRow(FormBuilder.CardBuilder card, int titleRes, int subRes,

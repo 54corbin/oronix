@@ -257,6 +257,7 @@ public final class LinuxService extends Service {
         if (app == null) return;
         PrefsStore.setUsbBridgeEnabled(app, false);
         UsbBridgeClient.getInstance().onConfigChanged(app);
+        SessionManager.onUsbBridgeDisabled();
         UsbServer.disconnectAllSessions();
         UsbStorageManager.disconnectAllSessions();
         SessionManager.syncUsbSdlHidMarkerAll(app);
