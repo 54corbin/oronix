@@ -87,12 +87,12 @@ final class SettingsNetworkSection implements SettingsSectionActivity.SectionCon
     private void renderNetwork(FormBuilder form) {
         Activity act = host.activity();
         host.page().setTitle(I18n.t(S.main_set_network));
-        host.page().setSubtitle(I18n.t(S.setsec_net_sub));
+        host.page().setSubtitle(null);
 
         /* HTTP Proxy */
         String savedProxy = PrefsStore.getProxy(act);
         form.section(I18n.t(S.setsec_net_sec_proxy), card -> card
-            .option(I18n.t(S.setsec_net_proxy_sys_title), I18n.t(S.setsec_net_proxy_sys_sub), !proxyCustomMode, () -> {
+            .option(I18n.t(S.setsec_net_proxy_sys_title), null, !proxyCustomMode, () -> {
                 if (proxyCustomMode || !PrefsStore.getProxy(act).isEmpty()) {
                     proxyCustomMode = false;
                     PrefsStore.setProxy(act, "");
@@ -102,8 +102,7 @@ final class SettingsNetworkSection implements SettingsSectionActivity.SectionCon
                 }
             })
             .option(I18n.t(S.setsec_net_proxy_custom_title),
-                savedProxy.isEmpty() ? I18n.t(S.setsec_net_proxy_custom_sub)
-                    : I18n.t(S.setsec_net_proxy_active, savedProxy),
+                savedProxy.isEmpty() ? null : savedProxy,
                 proxyCustomMode, () -> {
                     if (!proxyCustomMode) {
                         proxyCustomMode = true;
@@ -173,7 +172,7 @@ final class SettingsNetworkSection implements SettingsSectionActivity.SectionCon
                     host.render();
                 }
             })
-            .option(I18n.t(S.setsec_net_gh_direct_title), I18n.t(S.setsec_net_gh_direct_sub), isGhDirect, () -> {
+            .option(I18n.t(S.setsec_net_gh_direct_title), null, isGhDirect, () -> {
                 if (!isGhDirect || !GithubMirrorPolicy.GH_MIRROR_MODE_DIRECT.equals(PrefsStore.getGithubMirrorMode(act))) {
                     mirrorModeDraft = GithubMirrorPolicy.GH_MIRROR_MODE_DIRECT;
                     PrefsStore.setGithubMirrorConfig(act, GithubMirrorPolicy.GH_MIRROR_MODE_DIRECT, "");
@@ -182,9 +181,7 @@ final class SettingsNetworkSection implements SettingsSectionActivity.SectionCon
                 }
             })
             .option(I18n.t(S.setsec_net_gh_custom_title),
-                (isGhCustom && !savedCustomMirror.isEmpty())
-                    ? I18n.t(S.setsec_net_proxy_active, savedCustomMirror)
-                    : I18n.t(S.setsec_net_gh_custom_sub),
+                (isGhCustom && !savedCustomMirror.isEmpty()) ? savedCustomMirror : null,
                 isGhCustom, () -> {
                     if (!isGhCustom) {
                         mirrorModeDraft = GithubMirrorPolicy.GH_MIRROR_MODE_CUSTOM;
@@ -232,14 +229,13 @@ final class SettingsNetworkSection implements SettingsSectionActivity.SectionCon
         String maskedToken = hasSavedToken ? GithubMirrorPolicy.maskGithubToken(savedToken) : "";
         form.section(I18n.t(S.setsec_net_sec_gh_token), card -> {
             card.option(I18n.t(S.setsec_net_gh_token_none_title),
-                    I18n.t(S.setsec_net_gh_token_none_sub), !tokenCustomMode, () -> {
+                    null, !tokenCustomMode, () -> {
                         if (tokenCustomMode || PrefsStore.hasGithubToken(act)) {
                             clearGithubToken();
                         }
                     })
                 .option(I18n.t(S.setsec_net_gh_token_custom_title),
-                    hasSavedToken ? I18n.t(S.setsec_net_gh_token_active, maskedToken)
-                        : I18n.t(S.setsec_net_gh_token_custom_sub),
+                    hasSavedToken ? maskedToken : null,
                     tokenCustomMode, () -> {
                         if (!tokenCustomMode) {
                             tokenCustomMode = true;
@@ -248,7 +244,7 @@ final class SettingsNetworkSection implements SettingsSectionActivity.SectionCon
                     });
             if (hasSavedToken) {
                 card.nav(I18n.t(S.setsec_net_gh_token_test_title),
-                    I18n.t(S.setsec_net_gh_token_test_sub),
+                    null,
                     this::testSavedGithubToken);
             }
         });
@@ -263,7 +259,6 @@ final class SettingsNetworkSection implements SettingsSectionActivity.SectionCon
                 .inputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
                     | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
                 .monospace()
-                .tip(I18n.t(S.setsec_net_gh_token_tip))
                 .onDraftChanged(v -> tokenDraft = v)
                 .primary(I18n.t(S.setsec_net_gh_token_save), raw -> {
                     if (raw.isEmpty()) {
@@ -287,11 +282,9 @@ final class SettingsNetworkSection implements SettingsSectionActivity.SectionCon
         }
 
         form.section(I18n.t(S.setsec_net_sec_related), card -> card
-            .nav(I18n.t(S.main_set_mirrors_caches), I18n.t(S.setsec_net_mirrors_nav_sub),
+            .nav(I18n.t(S.main_set_mirrors_caches), null,
                 PrefsStore.mirrorLabel(act),
                 () -> act.startActivity(new Intent(act, MirrorsActivity.class))));
-
-        form.footer(I18n.t(S.setsec_net_footer));
     }
 
     private static String buildGithubAutoSubtitle(Context ctx) {
@@ -304,8 +297,7 @@ final class SettingsNetworkSection implements SettingsSectionActivity.SectionCon
                 hosts.append(h);
             }
         }
-        String base = I18n.t(S.setsec_net_gh_auto_sub);
-        return hosts.length() > 0 ? (base + " (" + hosts + ")") : base;
+        return hosts.length() > 0 ? hosts.toString() : null;
     }
 
     private void clearGithubToken() {
@@ -371,24 +363,22 @@ final class SettingsNetworkSection implements SettingsSectionActivity.SectionCon
     private void renderLang(FormBuilder form) {
         Activity act = host.activity();
         host.page().setTitle(I18n.t(S.main_set_lang));
-        host.page().setSubtitle(I18n.t(S.setsec_lang_sub));
+        host.page().setSubtitle(null);
 
         String cur = PrefsStore.getLang(act);
         boolean isDefault = !langCustomMode && (cur.isEmpty() || GuestConfigLogic.DEFAULT_LANG.equals(cur));
         boolean isZh = !langCustomMode && "zh_CN.UTF-8".equals(cur);
         boolean isPosix = !langCustomMode && GuestConfigLogic.FALLBACK_LANG.equals(cur);
         boolean isCustom = langCustomMode || isCustomLangValue(cur);
-        String customSub = isCustomLangValue(cur)
-            ? I18n.t(S.setsec_lang_cur, cur)
-            : I18n.t(S.setsec_lang_custom_sub);
+        String customSub = isCustomLangValue(cur) ? cur : null;
 
         form.card(6, card -> card
             .option(I18n.t(S.setsec_lang_def_title, GuestConfigLogic.DEFAULT_LANG),
-                I18n.t(S.setsec_lang_def_sub), isDefault, () -> applyLangPreset(""))
+                null, isDefault, () -> applyLangPreset(""))
             .option(I18n.t(S.setsec_lang_zh_title),
-                I18n.t(S.setsec_lang_zh_sub), isZh, () -> applyLangPreset("zh_CN.UTF-8"))
+                null, isZh, () -> applyLangPreset("zh_CN.UTF-8"))
             .option(I18n.t(S.setsec_lang_c_title),
-                I18n.t(S.setsec_lang_c_sub), isPosix, () -> applyLangPreset(GuestConfigLogic.FALLBACK_LANG))
+                null, isPosix, () -> applyLangPreset(GuestConfigLogic.FALLBACK_LANG))
             .option(I18n.t(S.common_custom), customSub, isCustom, () -> {
                 if (!langCustomMode) {
                     langCustomMode = true;
@@ -420,8 +410,6 @@ final class SettingsNetworkSection implements SettingsSectionActivity.SectionCon
                 })
                 .secondary(I18n.t(S.common_reset_default), () -> applyLangPreset("")));
         }
-
-        form.footer(I18n.t(S.setsec_lang_footer));
     }
 
     private void applyLangPreset(String val) {
@@ -447,19 +435,19 @@ final class SettingsNetworkSection implements SettingsSectionActivity.SectionCon
     private void renderVkIcd(FormBuilder form) {
         Activity act = host.activity();
         host.page().setTitle(I18n.t(S.main_set_vk_icd));
-        host.page().setSubtitle(I18n.t(S.setsec_vk_sub));
+        host.page().setSubtitle(null);
 
         String saved = PrefsStore.getVkIcd(act);
         form.card(6, card -> card
             .option(I18n.t(S.setsec_vk_auto_title),
-                I18n.t(S.setsec_vk_auto_sub, InstanceProvisioner.DEFAULT_VK_ICD_DIR, InstanceProvisioner.FALLBACK_VK_ICD),
+                null,
                 !vkCustomMode, () -> {
                     if (vkCustomMode || !saved.isEmpty()) {
                         resetVkIcdAuto();
                     }
                 })
             .option(I18n.t(S.setsec_vk_custom_title),
-                saved.isEmpty() ? I18n.t(S.setsec_vk_custom_sub) : I18n.t(S.setsec_lang_cur, saved),
+                saved.isEmpty() ? null : saved,
                 vkCustomMode, () -> {
                     if (!vkCustomMode) {
                         vkCustomMode = true;
@@ -490,8 +478,6 @@ final class SettingsNetworkSection implements SettingsSectionActivity.SectionCon
                 })
                 .secondary(I18n.t(S.setsec_vk_reset_auto), this::resetVkIcdAuto));
         }
-
-        form.footer(I18n.t(S.setsec_vk_footer));
     }
 
     private void resetVkIcdAuto() {

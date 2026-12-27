@@ -178,7 +178,7 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
     private void renderImeMode(FormBuilder form) {
         Activity act = host.activity();
         host.page().setTitle(I18n.t(S.main_set_ime_mode));
-        host.page().setSubtitle(I18n.t(S.setsec_ime_sub));
+        host.page().setSubtitle(null);
 
         List<FormBuilder.RadioOption> opts = Arrays.asList(
             FormBuilder.RadioOption.of(ImePolicyLogic.IME_MODE_RESIZE,
@@ -190,7 +190,7 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
             PrefsStore.setImeMode(act, key);
             WaylandServer.refreshDisplaySettings();
             host.render();
-        }).footer(I18n.t(S.setsec_ime_footer));
+        });
     }
 
     /* ======================== BACK MODE ======================== */
@@ -198,24 +198,24 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
     private void renderBackMode(FormBuilder form) {
         Activity act = host.activity();
         host.page().setTitle(I18n.t(S.main_set_back_mode));
-        host.page().setSubtitle(I18n.t(S.setsec_back_sub));
+        host.page().setSubtitle(null);
 
         List<FormBuilder.RadioOption> opts = Arrays.asList(
             FormBuilder.RadioOption.of(ViewportLayoutLogic.BACK_MODE_ESC,
-                I18n.t(S.setsec_back_esc_title), I18n.t(S.setsec_back_esc_sub)),
+                I18n.t(S.setsec_back_esc_title), null),
             FormBuilder.RadioOption.of(ViewportLayoutLogic.BACK_MODE_NAV_BACK,
-                I18n.t(S.distro_back_nav_back), I18n.t(S.setsec_back_nav_sub)),
+                I18n.t(S.distro_back_nav_back), null),
             FormBuilder.RadioOption.of(ViewportLayoutLogic.BACK_MODE_BACKGROUND,
-                I18n.t(S.distro_back_background), I18n.t(S.setsec_back_bg_sub)),
+                I18n.t(S.distro_back_background), null),
             FormBuilder.RadioOption.of(ViewportLayoutLogic.BACK_MODE_DOUBLE_CLOSE,
                 I18n.t(S.distro_back_double_close), I18n.t(S.setsec_back_dbl_sub)),
             FormBuilder.RadioOption.of(ViewportLayoutLogic.BACK_MODE_IGNORE,
-                I18n.t(S.distro_back_ignore), I18n.t(S.setsec_back_ignore_sub))
+                I18n.t(S.distro_back_ignore), null)
         );
         form.radioCard(6, opts, PrefsStore.getBackMode(act), key -> {
             PrefsStore.setBackMode(act, key);
             host.render();
-        }).footer(I18n.t(S.setsec_back_footer));
+        });
     }
 
     /* ======================== INPUT CONTROLS ======================== */
@@ -223,7 +223,7 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
     private void renderInputControls(FormBuilder form) {
         Activity act = host.activity();
         host.page().setTitle(I18n.t(S.main_set_input_controls));
-        host.page().setSubtitle(I18n.t(S.setsec_input_sub));
+        host.page().setSubtitle(null);
 
         boolean trackpadMode = PrefsStore.isTrackpadMode(act);
         float sens = PrefsStore.getTrackpadSensitivity(act);
@@ -236,7 +236,7 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
         /* 1. Touch Input Mode */
         List<FormBuilder.RadioOption> modeOpts = Arrays.asList(
             FormBuilder.RadioOption.of(PrefsStore.TOUCH_MODE_DIRECT,
-                I18n.t(S.setsec_input_mode_direct_title), I18n.t(S.setsec_input_mode_direct_sub)),
+                I18n.t(S.setsec_input_mode_direct_title), null),
             FormBuilder.RadioOption.of(PrefsStore.TOUCH_MODE_TRACKPAD,
                 I18n.t(S.setsec_input_mode_trackpad_title), I18n.t(S.setsec_input_mode_trackpad_sub))
         );
@@ -264,7 +264,7 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
                 WaylandServer.refreshDisplaySettings();
                 host.render();
             })
-            .toggle(I18n.t(S.setsec_input_tp_natural_title), I18n.t(S.setsec_input_tp_natural_sub),
+            .toggle(I18n.t(S.setsec_input_tp_natural_title), null,
                 naturalScroll, on -> {
                     PrefsStore.setTrackpadNaturalScroll(act, on);
                     WaylandServer.refreshDisplaySettings();
@@ -286,9 +286,9 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
 
         List<FormBuilder.RadioOption> edgeOpts = Arrays.asList(
             FormBuilder.RadioOption.of("left",
-                I18n.t(S.setsec_input_rail_edge_left), I18n.t(S.setsec_input_rail_edge_left_sub)),
+                I18n.t(S.setsec_input_rail_edge_left), null),
             FormBuilder.RadioOption.of("right",
-                I18n.t(S.setsec_input_rail_edge_right), I18n.t(S.setsec_input_rail_edge_right_sub))
+                I18n.t(S.setsec_input_rail_edge_right), null)
         );
         form.radioSection(I18n.t(S.setsec_input_rail_edge_sec), edgeOpts, dockRight ? "right" : "left", key -> {
             PrefsStore.setModRailRight(act, "right".equals(key));
@@ -303,8 +303,6 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
                     PrefsStore.setThreeFingerMmbEnabled(act, on);
                     WaylandServer.refreshDisplaySettings();
                 }));
-
-        form.footer(I18n.t(S.setsec_input_footer));
     }
 
     /* ======================== KEYBOARD SHORTCUTS & REMAPPING ======================== */
@@ -321,13 +319,10 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
     }
 
     private static String actionSubtitle(KeybindingLogic.Action a) {
-        switch (a) {
-            case UNLOCK_POINTER:   return I18n.t(S.setsec_kbd_act_unlock_sub);
-            case EXT_CYCLE_WINDOW: return I18n.t(S.setsec_kbd_act_cycle_sub);
-            case EXT_START_MENU:   return I18n.t(S.setsec_kbd_act_menu_sub);
-            case TOGGLE_IME:       return I18n.t(S.setsec_kbd_act_ime_sub);
-            default:               return "";
+        if (a == KeybindingLogic.Action.EXT_CYCLE_WINDOW) {
+            return I18n.t(S.setsec_kbd_act_cycle_sub);
         }
+        return null;
     }
 
     private static String remapSlotTitle(KeybindingLogic.RemapSlot slot) {
@@ -335,17 +330,6 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
             return I18n.t(S.setsec_kbd_remap_grave_title);
         }
         return KeybindingLogic.evdevLabel(slot.srcEvdev);
-    }
-
-    private static String remapSlotSubtitle(KeybindingLogic.RemapSlot slot) {
-        switch (slot) {
-            case CAPS_LOCK:  return I18n.t(S.setsec_kbd_remap_caps_sub);
-            case RIGHT_ALT:  return I18n.t(S.setsec_kbd_remap_ralt_sub);
-            case RIGHT_CTRL: return I18n.t(S.setsec_kbd_remap_rctrl_sub);
-            case ESC:        return I18n.t(S.setsec_kbd_remap_esc_sub);
-            case GRAVE:      return I18n.t(S.setsec_kbd_remap_grave_sub);
-            default:         return "";
-        }
     }
 
     private static String remapTargetLabel(KeybindingLogic.RemapSlot slot, int dstEvdev) {
@@ -489,26 +473,22 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
             ? hubSnap.byId(UpdateManifestLogic.ID_KEYBRIDGE) : null;
         boolean kbUpdAvail = kbHubSt != null
             && kbHubSt.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE;
-        String kbManageSub;
         String kbManageVal;
         if (kbUpdAvail) {
             String ver = ComponentsActivity.formatVerTag(kbHubSt.availableVersion, UpdateManifestLogic.ID_KEYBRIDGE);
-            kbManageSub = I18n.t(S.setsec_kb_manage_sub_upd, !ver.isEmpty() ? ver : I18n.t(S.common_update));
             kbManageVal = !ver.isEmpty() ? I18n.t(S.setsec_kb_manage_upd, ver) : I18n.t(S.common_update);
         } else if (!snap.installed) {
-            kbManageSub = I18n.t(S.setsec_kb_manage_sub_install);
             kbManageVal = I18n.t(S.setsec_kb_manage_install);
         } else {
-            kbManageSub = I18n.t(S.setsec_kb_manage_sub_manage);
             kbManageVal = I18n.t(S.setsec_kb_manage_manage);
         }
         form.card(10, card -> card
-            .nav(I18n.t(S.setsec_kb_manage_title), kbManageSub, kbManageVal,
+            .nav(I18n.t(S.setsec_kb_manage_title), null, kbManageVal,
                 () -> act.startActivity(ComponentsActivity.intent(act))));
 
         List<FormBuilder.RadioOption> scopeOpts = Arrays.asList(
             FormBuilder.RadioOption.of(KeyBridgeLogic.SCOPE_KEY_OFF,
-                I18n.t(S.setsec_kb_scope_off_title), I18n.t(S.setsec_kb_scope_off_sub)),
+                I18n.t(S.setsec_kb_scope_off_title), null),
             FormBuilder.RadioOption.of(KeyBridgeLogic.SCOPE_KEY_SHORTCUTS,
                 I18n.t(S.setsec_kb_scope_short_title), I18n.t(S.setsec_kb_scope_short_sub)),
             FormBuilder.RadioOption.of(KeyBridgeLogic.SCOPE_KEY_EXTENDED,
@@ -538,11 +518,9 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
         Activity act = host.activity();
         UiKit.Palette p = host.palette();
         host.page().setTitle(I18n.t(S.main_set_keybindings));
-        host.page().setSubtitle(I18n.t(S.setsec_kbd_sub));
+        host.page().setSubtitle(null);
 
         KeybindingLogic.Config cfg = PrefsStore.getKeybindings(act);
-
-        form.banner(I18n.t(S.setsec_kbd_info_banner), p.accentSoft, p.accentText, 6, 4);
 
         /* 1. Local Physical Keyboard Input Mode */
         String localHwKbdMode = PrefsStore.getLocalHwKbdMode(act);
@@ -561,7 +539,7 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
         if (PrefsStore.EXT_HW_KBD_ANDROID_IME.equals(localHwKbdMode)) {
             List<FormBuilder.RadioOption> imeWinOpts = Arrays.asList(
                 FormBuilder.RadioOption.of(ImePolicyLogic.HW_KBD_IME_WIN_OFF,
-                    I18n.t(S.setsec_ime_hw_win_off_title), I18n.t(S.setsec_ime_hw_win_off_sub)),
+                    I18n.t(S.setsec_ime_hw_win_off_title), null),
                 FormBuilder.RadioOption.of(ImePolicyLogic.HW_KBD_IME_WIN_MANUAL,
                     I18n.t(S.setsec_ime_hw_win_manual_title), I18n.t(S.setsec_ime_hw_win_manual_sub)),
                 FormBuilder.RadioOption.of(ImePolicyLogic.HW_KBD_IME_WIN_AUTO,
@@ -592,9 +570,8 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
             for (KeybindingLogic.RemapSlot slot : KeybindingLogic.RemapSlot.values()) {
                 int curDst = cfg.remapFor(slot.srcEvdev);
                 String slotTitle = remapSlotTitle(slot);
-                String slotSub = remapSlotSubtitle(slot);
                 String curLabel = remapTargetLabel(slot, curDst);
-                card.nav(slotTitle, slotSub, curLabel, () -> {
+                card.nav(slotTitle, null, curLabel, () -> {
                     int[] targets = slot.allowedTargets();
                     List<SelectionDialog.Option> opts = new ArrayList<>(targets.length);
                     for (int dst : targets) {
@@ -604,7 +581,7 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
                             Integer.toString(dst), remapTargetLabel(slot, dst), optSub));
                     }
                     SelectionDialog.showSingleChoice(
-                        act, p, slotTitle, slotSub, opts, Integer.toString(curDst), opt -> {
+                        act, p, slotTitle, null, opts, Integer.toString(curDst), opt -> {
                             int dst;
                             try {
                                 dst = Integer.parseInt(opt.key);
@@ -622,7 +599,7 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
 
         /* 5. Reset */
         form.section(I18n.t(S.setsec_kbd_sec_reset), card -> card
-            .action(I18n.t(S.setsec_kbd_reset_title), I18n.t(S.setsec_kbd_reset_sub), true, () -> {
+            .action(I18n.t(S.setsec_kbd_reset_title), null, true, () -> {
                 if (cfg.isDefault()) {
                     Toast.makeText(act, I18n.t(S.setsec_kbd_already_default), Toast.LENGTH_SHORT).show();
                     return;
@@ -637,8 +614,6 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
                         host.render();
                     });
             }));
-
-        form.footer(I18n.t(S.setsec_kbd_footer));
     }
 
     /* ======================== GAMEPAD ======================== */
@@ -647,7 +622,7 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
         Activity act = host.activity();
         UiKit.Palette p = host.palette();
         host.page().setTitle(I18n.t(S.main_set_gamepad));
-        host.page().setSubtitle(I18n.t(S.setsec_gamepad_sub));
+        host.page().setSubtitle(null);
 
         form.section(I18n.t(S.setsec_gamepad_sec_options), card -> card
             .toggle(I18n.t(S.setsec_gamepad_bridge_title), I18n.t(S.setsec_gamepad_bridge_sub),
@@ -656,7 +631,7 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
                     GamepadServer.setEnabled(act, on);
                     host.render();
                 })
-            .toggle(I18n.t(S.setsec_gamepad_rumble_title), I18n.t(S.setsec_gamepad_rumble_sub),
+            .toggle(I18n.t(S.setsec_gamepad_rumble_title), null,
                 PrefsStore.isGamepadRumbleEnabled(act), on -> {
                     PrefsStore.setGamepadRumbleEnabled(act, on);
                     GamepadServer.setRumbleEnabled(on);
@@ -696,7 +671,6 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
         LinearLayout refreshBtn = UiKit.compactTonalButton(act, I18n.t(S.common_refresh), R.drawable.ic_refresh,
             p.surfaceMuted, p.textPrimary, p.surfacePressed);
         refreshBtn.setOnClickListener(v -> host.render());
-        form.addWrapView(refreshBtn, 12)
-            .footer(I18n.t(S.setsec_gamepad_footer));
+        form.addWrapView(refreshBtn, 12);
     }
 }
