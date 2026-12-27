@@ -11,7 +11,7 @@ Android UI (Java 11, UiKit + FormBuilder — zero AndroidX/Compose)
   └─► LinuxService (foregroundServiceType="specialUse|microphone")
         ├─► TermServer                  (127.0.0.1 offline xterm.js PTY bridge)
         ├─► PulseServer / GamepadServer (libpabridge.so AAudio; libgpbridge.so virtual evdev)
-        ├─► UsbServer / PortalBridge    (SOCK_SEQPACKET + UsbBridge OTG; per-instance D-Bus portal)
+        ├─► UsbServer / ApiServer / PortalBridge (UsbBridge OTG; Oronix API; D-Bus portal)
         ├─► XwaylandSupervisor          (xwayland-satellite + rootless X11 IME/clipboard/XDND)
         ├─► WaylandServer (libwlbridge.so → ASurfaceControl)
         │     └─ wl_shm | linux-dmabuf → Host Vulkan (Turnip/PanVK/SysVk) → AHardwareBuffer
@@ -35,7 +35,7 @@ Source roots: `app/java/today/honkai/oronix/` (root anchors + domain packages), 
 | `.agents/maps/display-desktop-cast.md` | `display/`, `desktop/`, `wm/` | `WaylandActivity`, external display, `scrcpy` VD polish, HUD, `oronix-wm-niri` |
 | `.agents/maps/input-ime-keybridge.md` | `input/` | Touch/trackpad/stylus, IME modes & soft-mod routing, modifier rail, `KeyBridge` |
 | `.agents/maps/audio-gamepad-usb.md` | `app/jni/audio/`, `app/jni/gamepad/`, `usb/` | PulseAudio↔AAudio playback & mic hub, virtual evdev, `UsbServer`/`UsbBridge`/OTG |
-| `.agents/maps/portal-x11-clipboard.md` | `portal/`, `x11/` | D-Bus portal (`OpenURI`/`FileChooser`), Documents/Clip providers, X11 clipboard/XDND |
+| `.agents/maps/portal-x11-clipboard.md` | `portal/`, `x11/`, `api/` | D-Bus portal (`OpenURI`/`FileChooser`/Notifications), `Oronix API` bridge, Documents/Clip, X11 |
 | `.agents/maps/nix-distro-store-templates.md` | `distro/`, `store/`, `template/` | Instances, managed bases, shared `/nix`, Flake prefetch, Store, presets, backup |
 | `.agents/maps/service-terminal-reliability.md` | `core/`, `platform/`, `LinuxService` | Session lifecycle, `TermServer`/terminals, WakeLock, OEM/phantom reliability, doctor |
 | `.agents/maps/ui-settings-i18n.md` | `ui/`, `app/i18n/` | `UiKit`/`FormBuilder`, Global & Instance Settings, `SettingsSearchLogic`, i18n |
@@ -52,8 +52,8 @@ All 8 gates run in `make test-java` and must pass:
 
 1. **Package consistency & zero wildcards**: `.java` `package` matches directory; `today.honkai.oronix...*` wildcards are forbidden in `app/java/` and `app/test/`.
 2. **Root anchor pinning**: 6 Manifest (`OronixApp`, `MainActivity`, `ShortcutLaunchActivity`, `OronixDocumentsProvider`, `OronixClipProvider`, `LinuxService`) and 4 JNI (`WaylandServer`, `PulseServer`, `PtyBridge`, `GamepadServer`) anchors stay in `today.honkai.oronix`.
-3. **`core/` boundary**: `core/` never references `ui`, `store`, `template`, `gpu`, `portal`, `x11`, `desktop`, or `usb`.
-4. **`store/` isolation**: `core`, `distro`, `gpu`, `display`, `input`, `x11`, `portal`, `platform`, `desktop`, and `usb` never reference `store/`.
+3. **`core/` boundary**: `core/` never references `ui`, `store`, `template`, `gpu`, `portal`, `x11`, `desktop`, `usb`, or `api`.
+4. **`store/` isolation**: `core`, `distro`, `gpu`, `display`, `input`, `x11`, `portal`, `platform`, `desktop`, `usb`, and `api` never reference `store/`.
 5. **Pure-JVM boundary**: every class in `PURE_JVM_FILES` (`tools/check-arch.sh`, mirrored in `Makefile`) has zero `android.*` refs and runs on host JDK 11+ (`main()` tests, no JUnit).
 6. **Zero AndroidX & legacy widgets**: no `androidx.*`, `AlertDialog`, or `Spinner` under `app/java/`; use `UiKit`/`FormBuilder` (`--release 11 -Xlint:deprecation`).
 7. **Manifest hygiene**: `app/AndroidManifest.xml` (and APK) declare zero `BIND_ACCESSIBILITY_SERVICE`/`AccessibilityService` and zero USB permissions; companions stay separate.
@@ -155,4 +155,5 @@ Keep top-level bullets short: `.github/workflows/release.yml` and Telegram webho
 | `Era-Nova/oronix-packages` | Managed `bases.{desktop,cli}`, zero-compile glue packages, `app-recipes.json`, presets, Store seeds, legacy `updates-v1.json`. |
 | `Era-Nova/oronix-keyboard` | Zero-network, zero-permission `Oronix KeyBridge` companion APK (`today.honkai.oronix.keybridge`, Binder IPC v1, same cert). |
 | `Era-Nova/oronix-usbbridge` | Zero-network `Oronix UsbBridge` companion APK (`today.honkai.oronix.usbbridge`, Binder IPC v1, policy ceiling) + Linux CLIs. |
+| `Era-Nova/oronix-api` | Zero-network `Oronix API` companion APK (`today.honkai.oronix.api`, Binder IPC v1, 5-domain policy ceiling) + `oronix-api-tools`. |
 | `qrzbing/nur-packages` | Built-in NUR Flake package source paired with Honkai Attic binary cache (`NixStoreLogic.QRZ_NUR_SOURCE_ID`). |

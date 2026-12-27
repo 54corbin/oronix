@@ -37,7 +37,7 @@ PtyBridge.java -> libptybridge.so (pre-fork argv/envp + --ro-root/-w + PTY/pipes
 - For `!fakeRoot` instances, auto-emits `--ro-root` + `-w` writable overrides; strips `:rw` cleanly and never emits `-w` for `:ro` binds.
 - Writes an async-signal-safe `execve` errno diagnostic to stderr before `_exit(127)` on child exec failure.
 - Defaults `GTK_A11Y=none` (`overwrite=0`), reads `<rtDir>/usb-sdl-hid` -> `SDL_HINT_HIDAPI_LIBUSB=1`, and gates GPU env on `/run/user/0/wl-dmabuf`.
-- `janux/src/jx_main.c` strips host `PATH` and appends `/run/oronix/usb-tools` to the default guest `PATH` iff an exact `/run/oronix/usb-tools` bind mount is present.
+- `janux/src/jx_main.c` strips host `PATH` and appends `/run/oronix/usb-tools` and/or `/run/oronix/api-tools` to the default guest `PATH` iff exact bind mounts are present.
 
 ### Virtual TTY Subsystem (`vtty`) & Shared `vdev_*` Primitives
 
@@ -49,7 +49,7 @@ PtyBridge.java -> libptybridge.so (pre-fork argv/envp + --ro-root/-w + PTY/pipes
 ### Host Helpers & Runtime ABI Contract
 
 - `libptybridge.so` provides detailed `waitpid`, `/proc` child-process counting, and NDK `__system_property_get` (phantom-process monitor flag).
-- Exports Unix `SOCK_SEQPACKET` + `SCM_RIGHTS` (`MSG_CMSG_CLOEXEC`, `RECV_MAX_FDS = 16`, overflow-FD cleanup) and `sendUnixPacketNoWait` for `UsbServer`.
+- Exports Unix `SOCK_SEQPACKET` + `SCM_RIGHTS` (`MSG_CMSG_CLOEXEC`, `RECV_MAX_FDS = 16`, overflow-FD cleanup, `recvUnixPacketWithFd`/`sendUnixPacketWithFd`) and `sendUnixPacketNoWait` for `UsbServer` and `ApiServer`.
 - `MirrorLogic.evaluateRuntimeAbi` + `InstanceProvisioner.runtimeAbiStatus` cross-check `Os.uname().machine`, `Build.SUPPORTED_64_BIT_ABIS`, and `libjanux.so` ELF64 `e_machine` to enforce native `arm64-v8a` only (blocking x86_64 / ARM-translated emulators before provisioning).
 
 ## 3. Hard Invariants
