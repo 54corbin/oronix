@@ -187,21 +187,45 @@ static int run_proc_identity(int argc, char **argv) {
     }
     TEST_ASSERT(cp > 0 && waitpid(cp, &st, 0) == cp && WIFEXITED(st) && WEXITSTATUS(st) == 0);
 
-    /* 9. Empty argv ({ NULL }, argc == 0) clears /proc/self/cmdline safely */
+    /* 9. CVE-2021-4034: empty argv ({ NULL } and NULL) synthesizes argc==1, argv=={"", NULL},
+     *    and stays compatible with #! scripts without injecting a spurious trailing empty arg. */
     cp = fork();
     if (cp == 0) {
         char *ea[] = { NULL };
-        execv("/tmp/child_proc", ea);
+        execve("/tmp/child_proc", ea, environ);
         _exit(127);
     }
     TEST_ASSERT(cp > 0 && waitpid(cp, &st, 0) == cp && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+
+    cp = fork();
+    if (cp == 0) {
+        syscall(SYS_execve, "/tmp/child_proc", (char *const *)NULL, environ);
+        _exit(127);
+    }
+    TEST_ASSERT(cp > 0 && waitpid(cp, &st, 0) == cp && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+
+    sfd = open("/tmp/empty_argv_sc.sh", O_CREAT | O_WRONLY | O_TRUNC, 0755);
+    TEST_ASSERT(sfd >= 0);
+    const char *sc_empty = "#!/bin/test_proc_cred --proc-script-empty\n";
+    TEST_ASSERT(write(sfd, sc_empty, strlen(sc_empty)) == (ssize_t)strlen(sc_empty));
+    close(sfd);
+    cp = fork();
+    if (cp == 0) {
+        char *ea[] = { NULL };
+        execve("/tmp/empty_argv_sc.sh", ea, environ);
+        _exit(127);
+    }
+    TEST_ASSERT(cp > 0 && waitpid(cp, &st, 0) == cp && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    TEST_ASSERT(unlink("/tmp/empty_argv_sc.sh") == 0);
 
     printf("PROC_IDENTITY_OK\n");
     return 0;
 }
 
 int main(int argc, char **argv) {
-    if (argc == 0) {
+    TEST_ASSERT(argc >= 1 && argv[0] != NULL);
+    if (argc == 1 && argv[0][0] == '\0') {
+        TEST_ASSERT(argv[1] == NULL);
         char comm[32], cmd[8192];
         read_proc_comm("/proc/self/comm", comm, sizeof(comm));
         TEST_ASSERT(strcmp(comm, "child_proc") == 0);
@@ -476,6 +500,17 @@ int main(int argc, char **argv) {
         ssize_t cn = read_proc_cmdline("/proc/self/cmdline", cmd, sizeof(cmd));
         TEST_ASSERT(cn > 0 && cmd[cn - 1] == '\0');
         TEST_ASSERT(strcmp(cmd, "/bin/test_proc_cred") == 0);
+        return 0;
+    }
+
+    if (argc >= 2 && strcmp(argv[1], "--proc-script-empty") == 0) {
+        TEST_ASSERT(argc == 3);
+        TEST_ASSERT(strcmp(argv[0], "/bin/test_proc_cred") == 0);
+        TEST_ASSERT(strcmp(argv[2], "/tmp/empty_argv_sc.sh") == 0);
+        TEST_ASSERT(argv[3] == NULL);
+        char comm[32];
+        read_proc_comm("/proc/self/comm", comm, sizeof(comm));
+        TEST_ASSERT(strcmp(comm, "empty_argv_sc.s") == 0);
         return 0;
     }
 

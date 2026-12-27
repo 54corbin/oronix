@@ -2469,6 +2469,47 @@ static void test_overlay_redteam_edges(void) {
             close(ov_fd);
             TEST_ASSERT(unlink("/tmp/ovl_rt/mnt/same_empty_lnk.txt") == 0);
         }
+        {
+            /* OverlayFS *at/linkat/unlinkat error precedence: ENOTDIR/EBADF before EXDEV, EINVAL before ENOTDIR/EBADF */
+            int ov_dfd = open("/tmp/ovl_rt/mnt", O_RDONLY | O_DIRECTORY);
+            int ov_file = open("/tmp/ovl_rt/mnt/same.txt", O_RDONLY);
+            int ext_file = open("/etc/os-release", O_RDONLY);
+            TEST_ASSERT(ov_dfd >= 0 && ov_file >= 0 && ext_file >= 0);
+            int bad_fd = dup(ov_dfd);
+            TEST_ASSERT(bad_fd >= 0 && close(bad_fd) == 0);
+
+            /* Non-dir dirfd (external or in-overlay) with relative path -> ENOTDIR (NOT EXDEV) */
+            TEST_ASSERT_ERRNO(linkat(ext_file, "same.txt", ov_dfd, "lnk_enotdir1", 0), ENOTDIR);
+            TEST_ASSERT_ERRNO(linkat(ov_dfd, "same.txt", ext_file, "lnk_enotdir2", 0), ENOTDIR);
+            TEST_ASSERT_ERRNO(linkat(ov_file, "same.txt", ov_dfd, "lnk_enotdir3", 0), ENOTDIR);
+            TEST_ASSERT_ERRNO(linkat(ov_dfd, "same.txt", ov_file, "lnk_enotdir4", 0), ENOTDIR);
+            /* Cross-mount non-dir intermediate component -> ENOTDIR (NOT EXDEV) */
+            TEST_ASSERT_ERRNO(linkat(AT_FDCWD, "/etc/os-release/sub", ov_dfd, "lnk_enotdir5", 0), ENOTDIR);
+            TEST_ASSERT_ERRNO(linkat(ov_dfd, "same.txt", AT_FDCWD, "/etc/os-release/sub", 0), ENOTDIR);
+
+            /* Invalid dirfd -> EBADF (NOT ENOENT or EXDEV) across *at ops under overlay */
+            TEST_ASSERT_ERRNO(linkat(bad_fd, "same.txt", ov_dfd, "lnk_ebadf1", 0), EBADF);
+            TEST_ASSERT_ERRNO(linkat(ov_dfd, "same.txt", bad_fd, "lnk_ebadf2", 0), EBADF);
+            TEST_ASSERT_ERRNO(openat(bad_fd, "same.txt", O_RDONLY), EBADF);
+            TEST_ASSERT_ERRNO(fstatat(bad_fd, "same.txt", &st, 0), EBADF);
+            TEST_ASSERT_ERRNO(mkdirat(bad_fd, "mk_ebadf", 0755), EBADF);
+            TEST_ASSERT_ERRNO(mknodat(bad_fd, "mkn_ebadf", S_IFREG | 0644, 0), EBADF);
+            TEST_ASSERT_ERRNO(unlinkat(bad_fd, "same.txt", 0), EBADF);
+
+            /* unlinkat invalid flags (including 9999 which sets AT_REMOVEDIR + junk bits) -> EINVAL first */
+            TEST_ASSERT_ERRNO(unlinkat(ov_dfd, "same.txt", 9999), EINVAL);
+            TEST_ASSERT_ERRNO(unlinkat(bad_fd, "same.txt", 9999), EINVAL);
+            TEST_ASSERT_ERRNO(unlinkat(ext_file, "same.txt", 9999), EINVAL);
+            TEST_ASSERT_ERRNO(unlinkat(ov_file, "same.txt", 0), ENOTDIR);
+
+            /* Absolute paths inside overlay still ignore bad/non-dir dirfd */
+            TEST_ASSERT(linkat(bad_fd, "/tmp/ovl_rt/mnt/same.txt", ext_file, "/tmp/ovl_rt/mnt/abs_lnk.txt", 0) == 0);
+            TEST_ASSERT(unlinkat(bad_fd, "/tmp/ovl_rt/mnt/abs_lnk.txt", 0) == 0);
+
+            close(ext_file);
+            close(ov_file);
+            close(ov_dfd);
+        }
         TEST_ASSERT(umount2("/tmp/ovl_rt/mnt2", 0) == 0);
 
         /* utimensat(AT_SYMLINK_NOFOLLOW) and lchown on lower symlink copy up without mutating lower */

@@ -407,6 +407,74 @@ int main(int argc, char **argv) {
         TEST_ASSERT(unlink("/tmp/lat_sym_dst") == 0);
     }
 
+    /* 3c. *at() dirfd validation: invalid dirfd -> EBADF, non-dir dirfd -> ENOTDIR, abs path ignores dirfd */
+    {
+        int tmp_dfd = open("/tmp", O_RDONLY | O_DIRECTORY);
+        int file_fd = open("/etc/os-release", O_RDONLY);
+        int opath_file_fd = open("/etc/os-release", O_PATH);
+        int opath_dir_fd = open("/etc", O_PATH | O_DIRECTORY);
+        int pfd[2];
+        TEST_ASSERT(tmp_dfd >= 0 && file_fd >= 0 && opath_file_fd >= 0 &&
+                    opath_dir_fd >= 0 && pipe(pfd) == 0);
+        int closed_fd = dup(tmp_dfd);
+        TEST_ASSERT(closed_fd >= 0 && close(closed_fd) == 0);
+
+        /* Closed positive dirfd and negative dirfd on relative paths MUST return EBADF (not ENOENT) */
+        int bad_fds[2] = { closed_fd, -1 };
+        for (int bi = 0; bi < 2; bi++) {
+            int bfd = bad_fds[bi];
+            TEST_ASSERT_ERRNO(openat(bfd, "rel_ebadf", O_RDONLY), EBADF);
+            TEST_ASSERT_ERRNO(fstatat(bfd, "rel_ebadf", &st, 0), EBADF);
+            TEST_ASSERT_ERRNO(unlinkat(bfd, "rel_ebadf", 0), EBADF);
+            TEST_ASSERT_ERRNO(mkdirat(bfd, "rel_ebadf", 0755), EBADF);
+            TEST_ASSERT_ERRNO(mknodat(bfd, "rel_ebadf", S_IFREG | 0644, 0), EBADF);
+            TEST_ASSERT_ERRNO(linkat(bfd, "rel_ebadf", tmp_dfd, "dst_ebadf", 0), EBADF);
+            TEST_ASSERT_ERRNO(linkat(tmp_dfd, "abs_link", bfd, "dst_ebadf", 0), EBADF);
+            TEST_ASSERT_ERRNO(renameat(bfd, "rel_ebadf", tmp_dfd, "dst_ebadf"), EBADF);
+        }
+
+        /* Non-directory fds (regular file, O_PATH regular file, pipe) on relative paths MUST return ENOTDIR */
+        int nondir_fds[3] = { file_fd, opath_file_fd, pfd[0] };
+        for (int ni = 0; ni < 3; ni++) {
+            int nfd = nondir_fds[ni];
+            TEST_ASSERT_ERRNO(openat(nfd, "sub", O_RDONLY), ENOTDIR);
+            TEST_ASSERT_ERRNO(openat(nfd, ".", O_RDONLY), ENOTDIR);
+            TEST_ASSERT_ERRNO(openat(nfd, "../os-release", O_RDONLY), ENOTDIR);
+            TEST_ASSERT_ERRNO(fstatat(nfd, "sub", &st, 0), ENOTDIR);
+            TEST_ASSERT_ERRNO(unlinkat(nfd, "sub", 0), ENOTDIR);
+            TEST_ASSERT_ERRNO(mkdirat(nfd, "sub", 0755), ENOTDIR);
+            TEST_ASSERT_ERRNO(mknodat(nfd, "sub", S_IFREG | 0644, 0), ENOTDIR);
+            TEST_ASSERT_ERRNO(linkat(nfd, "sub", tmp_dfd, "dst_enotdir", 0), ENOTDIR);
+        }
+
+        /* POSIX: absolute paths MUST ignore invalid or non-directory dirfd */
+        int ignored_fds[3] = { closed_fd, -1, file_fd };
+        for (int ii = 0; ii < 3; ii++) {
+            int ifd_t = ignored_fds[ii];
+            int ok_fd = openat(ifd_t, "/etc/os-release", O_RDONLY);
+            TEST_ASSERT(ok_fd >= 0);
+            close(ok_fd);
+            TEST_ASSERT(fstatat(ifd_t, "/etc/os-release", &st, 0) == 0 && S_ISREG(st.st_mode));
+            (void)rmdir("/tmp/abs_ignore_dir");
+            TEST_ASSERT(mkdirat(ifd_t, "/tmp/abs_ignore_dir", 0755) == 0);
+            TEST_ASSERT(unlinkat(ifd_t, "/tmp/abs_ignore_dir", AT_REMOVEDIR) == 0);
+        }
+
+        /* Valid O_PATH|O_DIRECTORY dirfd MUST allow relative lookup */
+        TEST_ASSERT(fstatat(opath_dir_fd, "os-release", &st, 0) == 0 && S_ISREG(st.st_mode));
+
+        /* unlinkat invalid flags MUST return EINVAL before dirfd lookup */
+        TEST_ASSERT_ERRNO(unlinkat(tmp_dfd, "no_such", 9999), EINVAL);
+        TEST_ASSERT_ERRNO(unlinkat(closed_fd, "no_such", 9999), EINVAL);
+
+        close(pfd[0]);
+        close(pfd[1]);
+        close(opath_dir_fd);
+        close(opath_file_fd);
+        close(file_fd);
+        close(tmp_dfd);
+    }
+
     /* 4. Immutable /nix/store cache (RO entry, negative cache, empty dir, symlink, .. escape, RW entry) */
     TEST_ASSERT(access("/nix/store/ro-pkg/share/icons/ok.txt", F_OK) == 0);
     TEST_ASSERT_ERRNO(access("/nix/store/ro-pkg/share/icons/missing/a/b.png", F_OK), ENOENT);

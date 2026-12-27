@@ -5,7 +5,7 @@
 # Note:   xfail:sigsys is forbidden — SIGSYS (159) is always a REGRESSION.
 
 # --- A. Path virtualization / *at / O_PATH / symlinks ---
-openat01         | nofakeroot | xfail:tfail   | jx_path.c returns ENOENT instead of EBADF for invalid dirfd via /proc/self/fd readlinkat
+openat01         | nofakeroot | pass          |
 open01           | nofakeroot | pass          |
 open03           | nofakeroot | pass          |
 open06           | nofakeroot | pass          |
@@ -16,17 +16,17 @@ openat202        | nofakeroot | xfail:tfail   | jx_seccomp.c fast-returns ENOSYS
 openat203        | nofakeroot | xfail:tfail   | jx_seccomp.c fast-returns ENOSYS for __NR_openat2 in BPF filter
 statx02          | nofakeroot | pass          |
 statx03          | nofakeroot | xfail:tbrok   | SIGSYS handler dereferences bad user path without EFAULT guard (child SIGSEGV -> LTP TBROK)
-fstatat01        | nofakeroot | xfail:tfail   | jx_path.c returns ENOENT instead of EBADF for invalid dirfd
+fstatat01        | nofakeroot | pass          |
 faccessat01      | nofakeroot | pass          |
 faccessat201     | nofakeroot | pass          |
 readlinkat01     | nofakeroot | pass          |
 symlinkat01      | nofakeroot | pass          |
 linkat01         | nofakeroot | pass          |
 renameat201      | nofakeroot | pass          |
-unlinkat01       | nofakeroot | xfail:tfail   | jx_path.c returns ENOENT instead of EBADF for invalid dirfd
-mkdirat01        | nofakeroot | xfail:tfail   | jx_path.c returns ENOENT instead of EBADF for invalid dirfd
+unlinkat01       | nofakeroot | pass          |
+mkdirat01        | nofakeroot | pass          |
 rmdir01          | nofakeroot | pass          |
-mknodat01        | nofakeroot | xfail:tfail   | jx_path.c returns ENOENT instead of EBADF for invalid dirfd
+mknodat01        | nofakeroot | pass          |
 
 # --- B. cwd / chroot / metadata / xattr / statfs ---
 chdir02          | nofakeroot | pass          |
@@ -59,7 +59,7 @@ execve01         | fakeroot   | pass          |
 execve03         | fakeroot   | xfail:tbrok   | SIGSYS execve handler dereferences bad user path without EFAULT guard (child SIGSEGV -> LTP TBROK)
 execve04         | nofakeroot | xfail:tfail   | userspace ELF loader opens target O_RDONLY and does not enforce ETXTBSY on open-for-write binary
 execve05         | nofakeroot | pass          |
-execve06         | nofakeroot | xfail:tfail   | jx_elf.c forwards argc=0 for empty argv={NULL} instead of Linux CVE-2021-4034 argc=1 empty string
+execve06         | nofakeroot | pass          |
 execveat01       | nofakeroot | pass          |
 execveat02       | nofakeroot | pass          |
 sigaltstack01    | nofakeroot | xfail:tfail   | jx_dispatch.c ignores guest sigaltstack <32 KiB (SIGSTKSZ) to protect SIGSYS arena
@@ -74,20 +74,20 @@ vfork01          | nofakeroot | pass          |
 vfork02          | nofakeroot | pass          |
 
 # --- D. OverlayFS & dynamic mounts (unprivileged ovl_shim) ---
-openat01         | overlay    | xfail:tfail   | jx_path.c returns ENOENT instead of EBADF for invalid dirfd under overlayfs
+openat01         | overlay    | pass          |
 open01           | overlay    | pass          |
 open13           | overlay    | pass          |
 statx02          | overlay    | pass          |
-fstatat01        | overlay    | xfail:tfail   | jx_path.c returns ENOENT instead of EBADF for invalid dirfd under overlayfs
+fstatat01        | overlay    | pass          |
 faccessat01      | overlay    | pass          |
 readlinkat01     | overlay    | pass          |
 symlinkat01      | overlay    | pass          |
-linkat01         | overlay    | xfail:tfail   | jx_overlay.c ovl_handle_link returns EXDEV before ENOTDIR on non-directory dirfd
+linkat01         | overlay    | pass          |
 renameat201      | overlay    | pass          |
-unlinkat01       | overlay    | xfail:tfail   | jx_path.c returns ENOENT for bad dirfd and jx_overlay.c returns ENOTDIR instead of EINVAL for bad flags
-mkdirat01        | overlay    | xfail:tfail   | jx_path.c returns ENOENT instead of EBADF for invalid dirfd under overlayfs
+unlinkat01       | overlay    | pass          |
+mkdirat01        | overlay    | pass          |
 rmdir01          | overlay    | pass          |
-mknodat01        | overlay    | xfail:tfail   | jx_path.c returns ENOENT instead of EBADF for invalid dirfd under overlayfs
+mknodat01        | overlay    | pass          |
 chmod01          | overlay    | pass          |
 fchmodat01       | overlay    | pass          |
 truncate02       | overlay    | pass          |

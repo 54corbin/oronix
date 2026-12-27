@@ -832,6 +832,13 @@ static int exec_guest_image(int dirfd, const char *guest_path, char *const *u_ar
             spos += l;
         }
     }
+    if (argc == 0) {
+        /* Linux >= 5.18 (CVE-2021-4034): synthesize argv[0] = "" when argv is empty or NULL. */
+        if (spos + 1 > EXEC_STR_CAP) { rc = -E2BIG; goto out; }
+        es->strings[spos] = '\0';
+        es->s_argv[argc++] = es->strings + spos;
+        spos += 1;
+    }
     if (u_envp) {
         while (u_envp[envc]) {
             if (envc >= MAX_EXEC_ENVS) { rc = -E2BIG; goto out; }

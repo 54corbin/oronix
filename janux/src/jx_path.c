@@ -281,7 +281,10 @@ static int __attribute__((noinline)) get_base_vpath(int dirfd, char *vpath, size
         char fd_path[64];
         fmt_proc_fd(fd_path, dirfd);
         long r = sc4(__NR_readlinkat, AT_FDCWD, (long)fd_path, (long)host_base, (long)(host_base_sz - 1));
-        if (r < 0) return (int)r;
+        if (r < 0) {
+            if (sc3(__NR_fcntl, dirfd, F_GETFD, 0) == -EBADF) return -EBADF;
+            return (int)r;
+        }
         host_base[r] = '\0';
         if (__builtin_expect(dyn_mnt_active(), 0) &&
             dmnt_dfd_lookup(dirfd, host_base, vpath, vpath_sz)) {
@@ -295,6 +298,20 @@ static int __attribute__((noinline)) get_base_vpath(int dirfd, char *vpath, size
     if (hlen + 1 > vpath_sz) return -ENAMETOOLONG;
     memcpy(vpath, host_base, hlen + 1);
     return 0;
+}
+
+/* Resolve base vpath for relative *at() lookups: enforce POSIX dirfd validity (-EBADF)
+ * and directory requirement (-ENOTDIR) when dirfd != AT_FDCWD (AT_FDCWD & abs paths untouched). */
+static int __attribute__((noinline)) get_dirfd_vpath(int dirfd, char *vpath, size_t vpath_sz,
+                                                     char *host_base, size_t host_base_sz) {
+    if (dirfd != AT_FDCWD) {
+        if (dirfd < 0) return -EBADF;
+        struct stat st;
+        long sr = sc2(__NR_fstat, dirfd, (long)&st);
+        if (sr < 0) return (int)sr;
+        if (!S_ISDIR(st.st_mode)) return -ENOTDIR;
+    }
+    return get_base_vpath(dirfd, vpath, vpath_sz, host_base, host_base_sz);
 }
 
 static int static_bind_is_ro(const char *vpath) {
@@ -694,7 +711,7 @@ static int __attribute__((noinline)) resolve_guest_path_bufs(
         vpath[0] = '/';
         vpath[1] = '\0';
     } else {
-        int rc = get_base_vpath(dirfd, vpath, PATH_MAX_LEN, host_out, host_sz);
+        int rc = get_dirfd_vpath(dirfd, vpath, PATH_MAX_LEN, host_out, host_sz);
         if (rc < 0) return rc;
         if (nix_ok && c_strncmp(vpath, "/nix/store/", 11) == 0 && vpath[11] != '\0') {
             size_t eend = 11;

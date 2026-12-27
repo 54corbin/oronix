@@ -1238,6 +1238,10 @@ static inline int dispatch_fs_syscall(long nr, long a1, long a2, long a3, long a
     }
 #endif
     case __NR_unlinkat: {
+        if ((a3 & ~(long)AT_REMOVEDIR) != 0) {
+            ret = -EINVAL;
+            break;
+        }
         int ovl_on = dyn_mnt_has_overlay();
         int rc = resolve_guest_path_slot((int)a1, (const char *)a2, RP_CHECK_RO | RP_CHECK_RO_DIRENT, p1, PATH_MAX_LEN,
                                          ovl_on ? p2 : NULL, ovl_on ? PATH_MAX_LEN : 0, sc);
