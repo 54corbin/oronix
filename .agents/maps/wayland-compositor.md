@@ -3,95 +3,46 @@
 
 # Wayland Compositor (`libwlbridge.so`)
 
-Modular zero-dependency rootless Wayland compositor mapping each `xdg_toplevel` 1:1 to an Android `ANativeWindow` and popups, subsurfaces, and cursors to child `ASurfaceControl` layers.
+## Compositor boundary
 
-## 1. Scope & Key Files
+`app/java/today/honkai/oronix/WaylandServer.java` is the pinned, lazy JNI anchor. `app/jni/wayland/wlbridge.c` runs the server loop. Follow client requests in `app/jni/wayland/` through commit, presentation in `app/jni/gpu/`, release and disconnect. Each rootless xdg_toplevel maps to one ANativeWindow with child ASurfaceControl layers for popups, subsurfaces and cursors.
 
-| Path | Role |
-| :--- | :--- |
-| `app/jni/wayland/wl_types.h`, `app/jni/wayland/wlbridge_priv.h` | Core compositor structs (`wl_client`, `wl_win`, `wl_popup`, `wl_sel`), shared globals & inline helpers |
-| `app/jni/wayland/wlbridge.c`, `app/jni/wayland/wl_wire.h`, `app/jni/wayland/wl_wire.c` | Main `poll()` server loop, client lifecycle, vsync dispatch & Wayland wire codec |
-| `app/jni/wayland/wl_cb.c`, `app/jni/wayland/wl_log.h`, `app/jni/wayland/wl_log.c` | Deferred JNI callback queue (`g_cbs`, `drain_cbs()`) & 32 KiB static BSS ring log |
-| `app/jni/wayland/wl_present.c`, `app/jni/wayland/wl_subsurface.c`, `app/jni/wayland/wl_popup.c` | Frame presentation, 1-slot dmabuf Mailbox (root + subsurface `g_nsub_mbs`) & popup holding/stacking |
-| `app/jni/wayland/wl_shell.h`, `app/jni/wayland/wl_shell.c` | `xdg_wm_base`, `xdg_toplevel`, `xdg_decoration`, modal/limits & activation tokens |
-| `app/jni/wayland/wl_seat.h`, `app/jni/wayland/wl_seat.c`, `app/jni/wayland/wl_pointer.c` | Seat, keyboard, `zwp_text_input_v3` IME, relative/locked pointer & tablet/gesture dispatch |
-| `app/jni/wayland/wl_cursor.c`, `app/jni/wayland/wl_cursor_raster.c`, `app/jni/wayland/wl_data.c` | Hardware/software cursor rasterization, `wl_data_device`, `ext_data_control` & `zwp_primary_selection_v1` |
-| `app/jni/wayland/wl_dispatch.c`, `app/jni/wayland/wl_dispatch_surface.c`, `app/jni/wayland/wl_dispatch_input.c` | Protocol request routers (core globals, surfaces/buffers/dmabuf, input/seat) |
-| `app/jni/wayland/wl_jni.c`, `app/jni/wayland/wl_jni_input.c`, `app/jni/wayland/wl_jni_data.c` | JNI entrypoints (`nativeStart`, `nativeVsync`, XKB keymap fd, input/IME & clipboard/DnD) |
-| `app/jni/wayland/oronix_wm_proto.h`, `app/jni/wayland/wl_wm_ipc.h`, `app/jni/wayland/wl_wm_ipc.c` | `oronix-wm-v1` external Linux WM binary IPC bridge over `/run/user/0/oronix-wm.sock` |
-| `app/java/today/honkai/oronix/WaylandServer.java` | Pinned root JNI anchor (lazy-loads `libwlbridge.so` via private static holder) |
-| `app/jni/gpu/wlgpu_sc.c`, `app/jni/gpu/wlgpu_present.c`, `app/jni/gpu/wlgpu_stream.c` | Cross-ref GPU/sink units linked into `libwlbridge.so` (owned by `.agents/maps/gpu-drivers.md`) |
+- Keep `libwlbridge.so` 16 KB aligned with no static `DT_NEEDED` on EGL, GLESv2 or Vulkan. Load the EGL/GLES2 desktop sink on demand.
+- `app/jni/wayland/oronix_wm_proto.h` defines `oronix-wm-v1` at `/run/user/0/oronix-wm.sock`. Use read/write for frames to avoid Janux SIGSYS traps. Send SCM_RIGHTS only once per `ORWM_C2H_OVERLAY_ATTACH`.
 
-## 2. Runtime Flow & Contracts
+## Lock order and presentation
 
-```text
-Wayland client -> wl_dispatch*.c (under g_lock) -> queue_cb / dmabuf_present_req
-  ├─► wl_shm       -> wlgpu_present_shm / ANativeWindow (outside g_lock)
-  ├─► linux-dmabuf -> 1-slot Mailbox -> wlgpu_present_rect[_try] -> AHB -> ASurfaceControl
-  ├─► Desktop WM   -> wlgpu_stream.c (lazy-dlopen EGL/GLES2 desktop sink) + wl_wm_ipc.c
-  └─► Java events  -> g_cbs drained by wl_cb.c:drain_cbs() strictly outside g_lock
-```
+- While these locks exist, serialize GPU init, start and stop with `g_lifecycle_lock` outside `g_lock`. Never hold `g_lock` across GPU, EGL, Vulkan, Binder, ASurfaceControl, JNI callbacks, blocking I/O or per-layer `op_lock`. Drain deferred callbacks after unlocking.
+- Keep GPU capability queries lock-free, `g_vk_err_lock`, `g_wl_log_lock` and `wlgpu_win.lock` as leaves, and `WaylandServer.class` → `HOST_SYSVK_LOCK` acyclic. Marshal close state and window notifications to the Android main thread.
+- Keep paced and uncapped dmabuf commits nonblocking for both roots and subsurfaces. A one-slot mailbox coalesces frames (max busy 3, age below 500 ms). Two transactions can overlap the current slot. Waiting for completion in the loop stalls 120/144 Hz displays.
+- Keep SHM/RGBA cursor waits (40 ms) independent of blocking dmabuf waits (100 ms). Detach or destroy must invalidate in-flight presents via generation change and abort waiting. Discard mailboxes for self, pending and committed children and disconnected clients. Release buffers and balance the subsurface count.
+- `wp_presentation` v1 consumes full 64-bit `CLOCK_MONOTONIC` nanoseconds through Java and JNI vsync. Report `seq = 0` and `VSYNC` on physical displays. Never fabricate `HW_CLOCK`.
+- Promote or discard feedback with its actual mailbox or held popup frame. Check attachment sequence against reuse, committed tree membership and vsync eligibility. Discard culled desktop windows. With no feedback in flight skip clocks and object scans in O(1). Keep the disabled HUD check a relaxed atomic.
 
-### 1-Slot Non-Blocking dmabuf Mailbox & Slot Timeouts
+## Wire and input behavior
 
-- Root windows (`w->mb_buf`, paced and uncapped commits) and `wl_subsurface` (`sub->mb_buf`, counted in `g_nsub_mbs`) share 1-slot Mailbox coalescing (`max_busy = 3`, `age < 500 ms`).
-- Pipelining 2 pending `ASurfaceTransaction`s alongside `cur_slot` eliminates 120/144 Hz `on_tx_complete` stop-and-wait bubbles without blocking `server_loop`.
-- `app/jni/gpu/wlgpu_sc.c` uses explicit `pick_slot(..., wait_ms, ...)` to isolate 40 ms SHM/RGBA cursor waits from 100 ms blocking dmabuf waits.
-- `wlgpu_win_cancel_wait()` bumps atomic `detach_gen` so in-flight presents abort (`WLGPU_PRESENT_ABORTED`) on detach or destroy.
+| Protocol | Required behavior |
+| --- | --- |
+| `wl_shm_pool` | Validate signed offset ≥0 and positive width, height and stride before overflow-safe 64-bit bounds checks. Validate resize. Preserve `INVALID_FORMAT`, `INVALID_STRIDE` and `INVALID_FD`. |
+| Surface tree | Keep frame callbacks FIFO (16 fixed slots). Reject nonpositive scale with `INVALID_SCALE`. Flush nested synchronized cached commits on ancestor commit or desync. |
+| Region and pointer | Honor input regions in tree hit tests (16 fixed rectangles, four-way subtract, bounding-box fallback). Clamp confinement to `(x1 - 1) * 256`. Preserve implicit drag grabs and re-hit-test stationary pointers on commit. |
+| `wp_viewporter` | Source coordinates are surface-local 24.8. Avoid dividing by scale twice. Enforce `BAD_SIZE` and `OUT_OF_BUFFER`. |
+| xdg shell and decoration | Validate existing role and buffer, reject cyclic parents, handle `ORPHANED` and configure decorations immediately. |
+| `zwp_pointer_constraints_v1` | Coordinate locked/confined relative motion with Android pointer capture. Invalidate cached view geometry on scale or layout changes. |
+| `zwp_text_input_v3` | Floor cursor offsets to UTF-8 boundaries. Clear preedit with `preedit_string(NULL, 0, 0)`. |
+| Clipboard | Keep ext and zwlr data-control managers off unless explicitly enabled. Preserve focused `wl_data_device`. Isolate `zwp_primary_selection_v1` from Android and hide it from Box64. Never issue `CB_CLIP_*` for primary selection. |
 
-### `wp_presentation` v1 (`G_PRESENTATION`) Contract
+## Kernel and OEM pitfalls
 
-- Consumes full 64-bit `CLOCK_MONOTONIC` nanoseconds via `WaylandServer.onVsync(int, long)` -> `nativeVsync(int, long)` and `drain_external_vsyncs_locked()`.
-- Always reports `seq = 0` and never fabricates `HW_CLOCK` (`flags = VSYNC` on physical displays).
-- Couples promotion/discard directly to Mailbox (`mb_pres_fb`), popup held frames (`held_pres_fb`), `win_can_present_vsync()` (discarding `stream_culled` Desktop WM windows), `sub_in_committed_tree()`, and `attach_seq` ABA guards.
-- Keeps `c->pres_fb_inflight == 0` strictly O(1) with zero `clock_gettime` calls or object-table scans.
+- Stage XKB keymaps beside the socket with `O_WRONLY`, chmod 0400, reopen `O_RDONLY | O_NOFOLLOW`, verify inode by fstat and unlink immediately. If SELinux blocks `/proc/self/fd` reopen, fall back to a memfd with `F_SEAL_FUTURE_WRITE | F_SEAL_SEAL`.
+- Never add `F_SEAL_WRITE` to an O_RDWR memfd. Linux before 6.7 can reject `mmap(PROT_READ, MAP_SHARED)` with EPERM, breaking Chromium and Electron 43 XKB loading.
+- OEMs may suppress logcat. Retain display errors, rate-limited dmabuf failures and first-frame summaries in a 32 KiB BSS ring sanitized for JNI Modified UTF-8. Reading it must never load the bridge.
 
-### Pointer Constraints, IME & 32 KiB Ring Log
+## Known Debt (Do Not Imitate)
 
-- `zwp_pointer_constraints_v1` (`app/jni/wayland/wl_pointer.c`) coordinates with Android `requestPointerCapture()` for locked/confined pointer relative deltas and invalidates cached view state on geometry or scale changes.
-- `zwp_text_input_v3` (`app/jni/wayland/wl_seat.c`, `app/jni/wayland/wl_jni_input.c`) applies `utf8_floor_boundary` cursor clamping and explicit `preedit_string(NULL, 0, 0)` clearing.
-- `app/jni/wayland/wl_log.c` mirrors `OronixWL` logs (`wl_display.error`, rate-limited dmabuf failures, one-shot per-window first-frame summaries) into a 32 KiB static BSS ring, Modified-UTF-8 sanitized for JNI (`WaylandServer.recentNativeLogs()` without eager `.so` loading) for OEM ROMs that suppress `logcat`.
+The global compositor lock couples unrelated clients. When a lifecycle race recurs, make one owner responsible for the affected buffer or surface through commit, cancellation and release. Keep the lock order above during migration.
 
-## 3. Hard Invariants
-
-### Lock Hierarchy & `g_lock` Decoupling
-
-- **`g_lock` MUST NEVER be held across GPU/Vulkan/EGL, Binder/`ASurfaceControl`, JNI callbacks, or blocking I/O** (`app/test/wl_glock_decouple_test.c`).
-- `g_lifecycle_lock` serializes `nativeInitGpu`, `nativeStart`, and `nativeStop` outside `g_lock`.
-- `g_vk_caps` serves lock-free status queries; `g_vk_err_lock` and `g_wl_log_lock` are pure **leaf mutexes** (`app/test/wl_log_test.c`).
-- Per-layer `wlgpu_win.op_lock` is never acquired under `g_lock`; `wlgpu_win.lock` is a leaf mutex; `WaylandServer.class -> TurnipStore.HOST_SYSVK_LOCK` stays acyclic.
-
-### Mailbox & Surface Destruction Hygiene
-
-- **`sub_mailbox_discard()` is mandatory** on `wl_surface.destroy` (self + `p_stack`/`c_stack` children) and `client_destroy()` so no dangling buffer ref or stuck `g_nsub_mbs` count survives.
-- `WaylandServer.requestClose()` marshals `markCloseRequested`/`notifyWindowChanged` onto `MAIN` to prevent off-thread UI view-tree poisoning.
-- `wl_shm_pool.create_buffer`/`resize` validate signed `off/w/h/st > 0` before `uint64_t` overflow-safe bounds checks (`WL_SHM_ERROR_INVALID_FORMAT`/`INVALID_STRIDE`/`INVALID_FD`), `wl_surface.frame` uses a 16-slot zero-heap FIFO array (`WL_MAX_FRAME_CBS`), `set_buffer_scale(<= 0)` emits `WL_SURFACE_ERROR_INVALID_SCALE`, and nested `sync -> desync` subsurfaces flush `has_sync_cached` on ancestor commit or `set_desync`.
-- `wl_region` stores up to 16 zero-heap rects (`WL_MAX_REGION_RECTS`, 4-way subtract + bbox fallback) enforced by `wl_surf_tree_hit_test()`, `wl_pointer.c` clamps confined bounds to `(x1 - 1) * 256`, and subsurfaces keep implicit pointer drag grabs and re-hit-test stationary pointers on commit.
-- `wp_viewporter` keeps 24.8 surface-local source coords without double-dividing by `s->scale` and enforces `BAD_SIZE` / `OUT_OF_BUFFER`; `xdg_surface` / `xdg_toplevel` / `xdg_decoration` validate existing role/buffer, cyclic `set_parent`, `ORPHANED`, and immediate decoration configure.
-
-### Clipboard, Primary Selection & Binary Linkage
-
-- **`ext_data_control_manager_v1` / `zwlr_data_control_manager_v1` are OFF by default** (`g_allow_data_control = 0`, opt-in via `PrefsStore.isAllowDataControl`) to block unfocused background clipboard snooping while preserving focused `wl_data_device` copy/paste.
-- **`zwp_primary_selection_v1` (`g_prim_sel`) is strictly isolated** from Android's clipboard (never emits `CB_CLIP_*`) and hidden from Box64 (`c->is_box64`).
-- **`libwlbridge.so` MUST have 0 static `DT_NEEDED` on `libEGL`, `libGLESv2`, or `libvulkan`** (`Makefile` `android-bins`) and 16 KB page alignment.
-- `WaylandServer` stays pinned in `today.honkai.oronix` and lazy-loaded so `MainActivity` cold start maps zero bridge `.so`s.
-
-## 4. Why & Footguns
-
-### XKB Keymap `O_RDONLY` Staging & Linux `< 6.7` `F_SEAL_WRITE` Trap
-
-- `app/jni/wayland/wl_jni.c` (`wl_create_keymap_fd_ex`) stages an `O_WRONLY` file next to `g_sock_path`, calls `fchmod(0400)`, reopens `O_RDONLY | O_NOFOLLOW` with `fstat` inode verification, and immediately unlinks it.
-- Falls back to a `F_SEAL_FUTURE_WRITE | F_SEAL_SEAL` memfd when SELinux blocks `/proc/self/fd` reopen.
-- **NEVER add `F_SEAL_WRITE` to an `O_RDWR` memfd**: Linux `< 6.7` kernels reject client `mmap(PROT_READ, MAP_SHARED)` with `-EPERM`, breaking Electron 43 / Chromium XKB keymap loading.
-
-### Performance & Linkage Footguns
-
-- Never revert root or subsurface dmabuf commits to synchronous `wlgpu_present_rect` on the main Wayland loop: 120/144 Hz displays immediately stall on `on_tx_complete`.
-- Preserve `g_hud_enabled == 0` relaxed atomic checks and `c->pres_fb_inflight == 0` fast skips so normal frames incur zero extra syscalls or scans.
-- Never add `-lEGL`, `-lGLESv2`, or `-lvulkan` to `libwlbridge.so`: breaks `android-bins` and eagerly pulls vendor GPU drivers into cold startup.
-- Keep `app/jni/wayland/oronix_wm_proto.h` hot-path frames strictly `read()`/`write()` (`SCM_RIGHTS` only once per `ORWM_C2H_OVERLAY_ATTACH`) for zero `janux` `SIGSYS` traps.
-
-## 5. Verification
+## Verification
 
 ```bash
 # Run all Wayland C suites + GPU/audio/pty/gamepad host C tests
@@ -105,16 +56,4 @@ make build/wl_desktop_sink_test && ./build/wl_desktop_sink_test
 make build/wl_wm_ipc_test && ./build/wl_wm_ipc_test
 ```
 
-### Host Wayland C Test Suites (`app/test/`)
-
-- Harness & stubs: `app/test/wl_test_harness.c`, `app/test/wl_test_harness.h`, `app/test/wl_jni_exports.h`, `app/test/stubs/`.
-- Core, conformance & locks: `app/test/wl_glock_decouple_test.c`, `app/test/wl_log_test.c`, `app/test/wl_opaque_region_test.c`, `app/test/wl_xdg_dialog_test.c`, `app/test/wl_protocol_conformance_test.c`.
-- Input & clipboard: `app/test/wl_pointer_constraints_test.c`, `app/test/wl_input_gestures_test.c`, `app/test/wl_cursor_test.c`, `app/test/wl_tablet_cursor_test.c`.
-- Selection, display & desktop: `app/test/wl_clipboard_test.c`, `app/test/wl_primary_selection_test.c`, `app/test/wl_hud_test.c`, `app/test/wl_external_display_test.c`.
-- Desktop WM sink & IPC: `app/test/wl_desktop_proto_test.c`, `app/test/wl_desktop_sink_test.c`, `app/test/wl_wm_ipc_test.c`.
-- Upstream WLCS conformance (`make test-wlcs`, optional host plugin): `app/test/wlcs/wlcs_oronix.c`, `app/test/wlcs/expectations.txt`, `tools/run-wlcs.py`, `.github/workflows/wayland-conformance.yml`.
-
-### Binary & DEX Contract Gates
-
-- `make android-bins` asserts 0 static `DT_NEEDED` on `libEGL`/`libGLESv2`/`libvulkan` and 16 KB ELF alignment.
-- `make apk` runs `tools/verify-dex-contracts.py` against `WaylandServer` JNI callbacks and native methods.
+Optional `make test-wlcs` runs upstream conformance through `app/test/wlcs/`. Run `make android-bins` for dependency and alignment checks and `make apk` for `tools/verify-dex-contracts.py`.

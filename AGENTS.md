@@ -19,20 +19,22 @@ Android UI (Java 11, UiKit + FormBuilder — zero AndroidX/Compose)
               └─ seccomp-bpf + SIGSYS → Stage-0 Alpine + shared /nix + per-instance glibc rootfs
 ```
 
-Source roots: `app/java/today/honkai/oronix/` (root anchors + domain packages), `app/jni/`, `janux/`, `wm/`, `app/i18n/`, `app/assets/`, `app/test/`, `tools/`.
+Source roots include `app/java/today/honkai/oronix/` (root anchors + domain packages), `app/jni/`, `janux/`, `wm/`, `app/i18n/`, `app/assets/`, `app/test/`, `tools/`.
 
 ---
 
 ## 2. Domain Maps (Read On Demand)
 
-**Before editing any subsystem, read only the 1–2 affected `.agents/maps/<domain>.md` files.** Java subpackages below live under `app/java/today/honkai/oronix/`.
+For a local edit, read the 1–2 affected maps first. Java packages below are relative to `app/java/today/honkai/oronix/`.
+
+**For lifecycle, state ownership, settings or policy changes, trace actual callers across domains.** Follow the initiating UI or IPC call through persistence, runtime consumers and native or guest boundaries. Find who can cancel, fail, restart or release the operation. Read any additional maps those paths touch and test the behavior across the boundary.
 
 | Domain Map | Owned Areas | Read Before Editing |
 | :--- | :--- | :--- |
 | `.agents/maps/janux-runtime.md` | `janux/`, `app/jni/pty/` | seccomp/SIGSYS, procfs/mount/`:ro` binds, ELF preload, PTY spawn, Linux 4.9/5.x |
 | `.agents/maps/wayland-compositor.md` | `app/jni/wayland/`, `WaylandServer` | `libwlbridge.so`, `g_lock`, Mailbox/vsync/`wp_presentation`, XKB/cursor, `wl_wm_ipc` |
 | `.agents/maps/gpu-drivers.md` | `app/jni/gpu/`, `gpu/` | Host Vulkan (Turnip/PanVK/SysVk), `zinkkopper`/`vgbm`/`hwstub`, `/run/oronix/gpu:ro` |
-| `.agents/maps/display-desktop-cast.md` | `display/`, `desktop/`, `wm/` | `WaylandActivity`, external display, `scrcpy` VD polish, HUD, `oronix-wm-niri` |
+| `.agents/maps/display-desktop-cast.md` | `display/`, `desktop/`, `wm/` | `WaylandActivity`, external displays, `scrcpy` virtual displays, HUD, `oronix-wm-niri` |
 | `.agents/maps/input-ime-keybridge.md` | `input/` | Touch/trackpad/stylus, IME modes & soft-mod routing, modifier rail, `KeyBridge` |
 | `.agents/maps/audio-gamepad-usb.md` | `app/jni/audio/`, `app/jni/gamepad/`, `usb/` | PulseAudio↔AAudio playback & mic hub, virtual evdev, `UsbServer`/`UsbBridge`/OTG |
 | `.agents/maps/portal-x11-clipboard.md` | `portal/`, `x11/`, `api/` | D-Bus portal (`OpenURI`/`FileChooser`/Notifications), `Oronix API` bridge, Documents/Clip, X11 |
@@ -44,107 +46,93 @@ Source roots: `app/java/today/honkai/oronix/` (root anchors + domain packages), 
 
 ---
 
-## 3. Non-Negotiable Global Invariants
+## 3. Invariants, Refactoring & Debt
 
-### Static Architecture Gates (`tools/check-arch.sh`)
+### True Hard Invariants (Non-Negotiable)
 
-All 8 gates run in `make test-java` and must pass:
+Keep the non-root Android execution model in section 1. Build without Gradle or bundled GPU drivers. All eight `tools/check-arch.sh` gates run in `make test-java`.
 
-1. **Package consistency & zero wildcards**: `.java` `package` matches directory; `today.honkai.oronix...*` wildcards are forbidden in `app/java/` and `app/test/`.
-2. **Root anchor pinning**: 6 Manifest (`OronixApp`, `MainActivity`, `ShortcutLaunchActivity`, `OronixDocumentsProvider`, `OronixClipProvider`, `LinuxService`) and 4 JNI (`WaylandServer`, `PulseServer`, `PtyBridge`, `GamepadServer`) anchors stay in `today.honkai.oronix`.
-3. **`core/` boundary**: `core/` never references `ui`, `store`, `template`, `gpu`, `portal`, `x11`, `desktop`, `usb`, or `api`.
-4. **`store/` isolation**: `core`, `distro`, `gpu`, `display`, `input`, `x11`, `portal`, `platform`, `desktop`, `usb`, and `api` never reference `store/`.
-5. **Pure-JVM boundary**: every class in `PURE_JVM_FILES` (`tools/check-arch.sh`, mirrored in `Makefile`) has zero `android.*` refs and runs on host JDK 11+ (`main()` tests, no JUnit).
-6. **Zero AndroidX & legacy widgets**: no `androidx.*`, `AlertDialog`, or `Spinner` under `app/java/`; use `UiKit`/`FormBuilder` (`--release 11 -Xlint:deprecation`).
-7. **Manifest hygiene**: `app/AndroidManifest.xml` (and APK) declare zero `BIND_ACCESSIBILITY_SERVICE`/`AccessibilityService` and zero USB permissions; companions stay separate.
-8. **Agent docs gate (`tools/check-agents.py`)**: enforces budgets, anti-prose-wall limits, path & 1:1 map index liveness, and top-level module ownership.
+| Gate | Requirement |
+| --- | --- |
+| 1. Packages | Match Java packages to directories in `app/java/` and `app/test/`. No internal wildcard imports. |
+| 2. Root anchors | Keep Manifest anchors `OronixApp`, `MainActivity`, `ShortcutLaunchActivity`, `OronixDocumentsProvider`, `OronixClipProvider`, `LinuxService` and JNI anchors `WaylandServer`, `PulseServer`, `PtyBridge`, `GamepadServer` in `today.honkai.oronix`. |
+| 3. Core | `core/` cannot reference `ui`, `store`, `template`, `gpu`, `portal`, `x11`, `desktop`, `usb` or `api`. |
+| 4. Store | `core`, `distro`, `gpu`, `display`, `input`, `x11`, `portal`, `platform`, `desktop`, `usb` and `api` cannot reference `store/`. |
+| 5. Host JVM | Keep `PURE_JVM_FILES` free of `android.*`. Register new pure classes in `tools/check-arch.sh` and `Makefile` with plain `main()` tests on JDK 11+. |
+| 6. UI | No AndroidX, `AlertDialog` or `Spinner` in `app/java/`. Use `UiKit` and `FormBuilder` with `--release 11 -Xlint:deprecation`. |
+| 7. Manifest | No `BIND_ACCESSIBILITY_SERVICE` or `AccessibilityService` in the main Manifest or APK. The main APK must also declare zero USB permissions. |
+| 8. Agent docs | `tools/check-agents.py` checks budgets, prose density, live paths, map headers and index parity, module ownership and a per-map source reference cap. |
 
-### Lock Ordering, Threading & Native `.so` Baselines
+- **Mandatory redaction** applies to every diagnostic report and upload. Strip credentials, tokens, proxy values and private paths. Keep secrets out of logs and backups.
+- **Nix.** Use `--max-jobs 0` for substitution. Only allowlisted offline glue may build locally. Never combine `--max-jobs 1` with `--option fallback true`.
+- **Responsiveness.** Load JNI bridges lazily so a cold `MainActivity` maps none. Keep I/O, `/proc`, logcat, probes and Nix off the UI thread.
+- **While static locks remain**, serialize shared `/nix` writes with `SharedNixStore.NIX_LOCK`. Keep HTTP prefetch and `GUEST_GPU_LOCK`, `HOST_TURNIP_LOCK`, `HOST_SYSVK_LOCK` outside it. Never invert `WaylandServer.class` → `HOST_SYSVK_LOCK`.
+- **Wayland.** Never hold `g_lock` across GPU, Binder or blocking calls. Serialize lifecycle via `g_lifecycle_lock` while present. Keep `g_vk_err_lock` and `g_wl_log_lock` leaf mutexes.
+- **Zero internal compat shells.** Change all callers and tests together. Delete dead and test-only overloads. Preserve required persisted-data and wire migrations and Android API compatibility.
 
-- **`SharedNixStore.NIX_LOCK`**: serializes `<filesDir>/nix`. Never nest `GUEST_GPU_LOCK`, `HOST_TURNIP_LOCK`, or `HOST_SYSVK_LOCK` inside `NIX_LOCK`; keep `WaylandServer.class` → `HOST_SYSVK_LOCK` acyclic; run HTTP prefetch outside `NIX_LOCK`.
-- **Wayland `g_lock`**: never hold `g_lock` in `libwlbridge.so` across GPU, Binder, or blocking calls (`g_lifecycle_lock` serializes lifecycle; `g_vk_err_lock` & `g_wl_log_lock` are leaf mutexes).
-- **JNI lazy loading & UI thread**: `WaylandServer`, `PulseServer`, and `GamepadServer` lazy-load `.so`s via static holders so `MainActivity` cold start maps zero bridges. Keep I/O, `/proc`, logcat, probes, and Nix off the UI thread (`AsyncActionRunner`).
-- **16 KB alignment (`Makefile` `android-bins`)**: all 8 `arm64-v8a` `.so` libs (`libjanux`, `libptybridge`, `libpabridge`, `libwlbridge`, `libgpbridge`, `libzinkkopper`, `libvgbm`, `libhardware`) require `-Wl,-z,max-page-size=16384`.
-- **Standalone & shim ELF checks**: `libjanux.so` has 0 `R_AARCH64_*` relocs & 0 `PT_INTERP`; `libzinkkopper.so` & `libvgbm.so` have 0 `DT_NEEDED` & 0 Android/RELR relocs (`libvgbm.so`: 0 internal `JUMP_SLOT`/`GLOB_DAT`).
-- **Compositor & stub ELF checks**: `libwlbridge.so` has 0 static `DT_NEEDED` on `libEGL`/`libGLESv2`/`libvulkan`; `libhardware.so` exports unversioned `hw_get_module` + `call_once` with 0 `VERDEF`.
-- **Platform & doc hygiene**: Nix uses `--max-jobs 0` (never `--max-jobs 1` + `--option fallback true`); no Gradle or bundled GPU `.so`s; never hardcode drifting test/file counts in docs (point to `tools/check-arch.sh` and `Makefile`).
-- **Zero internal compat shells**: this repo is not an external SDK; when changing internal constructor/method signatures, update all in-repo callers and tests in the same change and delete dead or test-only compatibility overloads immediately (keep only persisted user-data/wire-format migrations and Android API-level compat).
+`make android-bins` requires 16 KB `PT_LOAD` alignment (`-Wl,-z,max-page-size=16384`) for every arm64 library, including PTY, audio and gamepad bridges.
 
----
+| ELF | Additional requirements |
+| --- | --- |
+| `libjanux.so` | Standalone static PIE, no libc, `PT_INTERP` or `R_AARCH64_*` relocations. |
+| `libzinkkopper.so` and `libvgbm.so` | No `DT_NEEDED` or Android/RELR relocations. No internal `JUMP_SLOT` or `GLOB_DAT` in vGBM. |
+| `libwlbridge.so` | No static dependency on EGL, GLES or Vulkan. |
+| `libhardware.so` | Export unversioned `hw_get_module` and `call_once` without `VERDEF`. |
+
+### Architecture Discipline & Stop-and-Refactor Triggers (Anti-Band-Aid Rule)
+
+**Architectural soundness overrides outdated map implementation details.** Preserve the observable contract. Split, rename or delete internals as needed and update or delete stale map notes in the same change.
+
+Stop adding patches when any trigger below applies. Extract the responsibility and test the failure path. If extraction crosses the authorized scope, propose the change and identify the affected callers.
+
+| Stop when the change would… | Structural response |
+| --- | --- |
+| Cancel another layer’s implicit behavior, e.g. add an env flag to undo preload injection | Give one layer explicit launch policy and test its consumers. |
+| Grow a capped class or giant constructor (`SessionManager`, `PrefsStore`, `TurnipActivity`) with parameters or rollback booleans | Extract a resource owner or move policy into its domain. |
+| Copy a third companion bridge or extractor | Share the implementation and keep each companion’s permission rules explicit. |
+| Fix a second bug in the same concurrency or lifecycle path | Put transitions and cleanup under one owner or state machine. Test conflicting event orders. Do not patch the race with sleeps, retries or flags. |
+| Call or extend a dead `LinuxService` static compatibility facade | Route callers to the actual owner and remove the unused forwarder. |
+
+### Known Debt — Do Not Imitate
+
+| Current debt | Direction when touched |
+| --- | --- |
+| `SessionManager.InstanceSession` has 23 parameters and manual rollback | Pair acquisition and release under one owner. |
+| `PrefsStore` has reverse dependencies and setters with runtime effects | Separate stored values from applying policy. |
+| `LinuxService` static compat facades and global locks | Expose the owner and narrow synchronization. |
+| `OronixActivity` rebuilds with `removeAllViews()` and defers redraws for switches | Update persistent rows while preserving focus and scroll. |
+| Scattered `/run/` marker files | Identify readers and writers, then consolidate publication and cleanup. |
+| In-process Vulkan probing | Preserve crash protection and isolate risky work. |
+| Duplicated `usb/` and `api/` bridge and extraction code | Share mechanics while preserving separate permission ceilings. |
+| Untested Android orchestration paths | Extract testable decisions and verify Android lifecycle behavior separately. |
 
 ## 4. Common Commands & CI Pitfalls
 
 ```bash
-# Compile & validate modular i18n tables (JDK 11+)
 make i18n
-
-# Static architecture & agent-doc gate (8 gates)
 ./tools/check-arch.sh
-
-# Pure-JVM Java unit tests (check-arch.sh + i18n + all test classes in Makefile)
 make test-java
-
-# Host C bridge tests (Wayland, GPU shims, audio, PTY, gamepad)
 make test-jni
-
-# Host janux build + C regression suite (SUITE=fs|proc|sig|sysv|execmod|android|vinput|vusb|mount|robind)
 make test-janux
 make -C janux test SUITE=fs
-
-# Full host test suite (test-janux + test-jni + test-java)
-make test
-
-# Python tool tests & offline fallback asset sync
+make test                 # all three host suites
 python3 -m unittest tools/test_check_agents.py tools/test_gen_release_manifest.py -v
 make sync-assets
-
-# Build arm64-v8a .so libs & sign APK (BUILD_TYPE=release uses R8 + DEX checks)
 make android-bins
-make apk
+make apk                  # release with R8 and DEX checks
 make apk BUILD_TYPE=debug
 ```
 
-### Ubuntu CI `_FORTIFY_SOURCE=3` & ARM64 glibc `-Werror` Pitfalls
+Ubuntu glibc with `_FORTIFY_SOURCE=3` and `-Werror` catches ignored return values even with `(void)` casts. Check results and avoid literal `NULL` for `__nonnull` arguments. See the build map for the smoke compile and ARM64 toolchain details.
 
-Host C tests (`janux/test/` uses `-O2 -Wall -Wextra -Werror`) face stricter Ubuntu glibc headers than NixOS GCC:
+## 5. UI, Release & Documentation
 
-- **Check `warn_unused_result`**: `(void)read(...)`, `(void)write(...)`, `(void)chdir(...)`, `(void)ftruncate(...)`, `(void)chown(...)`, and `(void)getcwd(...)` fail `-Werror=unused-result` under `_FORTIFY_SOURCE=3`. Always inspect return values.
-- **No literal `NULL` for `__nonnull` wrappers**: `utimensat(fd, NULL, ts, 0)` fails `-Werror=nonnull` on Ubuntu ARM64 glibc; use `futimens(fd, ts)` or `syscall(SYS_utimensat, fd, (const char *)NULL, ts, 0)`.
-- **Local CI smoke-compile**: run `cc -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -Wall -Wextra -Werror -Ijanux/test <file.c> -o /tmp/check && rm -f /tmp/check`; on CI failure check both `build` and `test-janux-arm64` in `.github/workflows/ci.yml`.
-
----
-
-## 5. UI, Release, CHANGELOG & Doc-Sync Rules
-
-### LSPosed-Style Settings & UI
-
-- **Strict App vs. Instance scope**: Android permissions live only in Global Settings (`SECTION_PERMISSIONS`), never in `InstanceSettingsActivity`. Avoid duplicate menu entries; screens with >5 actions use `OronixActivity` + `FormBuilder` instant-save cards preserving scroll.
-- **Restrained presentation**: omit decorative leading row icons; keep cards focused (2–6 rows); use `null` or 1-line subtitles when a right-hand summary suffices; wrap multi-chip/hero rows with `UiKit.flowRow()` (`UiKit.FlowLayout`) + `ChipLinearLayout`.
-
-### Release Workflow: RC (`vX.Y.Z-rcN`) vs. Formal (`vX.Y.Z`)
-
-- **3 version files + monotonic `versionCode`**: bump `android:versionCode` (+1 per RC and +1 on final release) and set `versionName` in `app/AndroidManifest.xml`, `app/java/today/honkai/oronix/core/MirrorLogic.java` (`DEFAULT_USER_AGENT`), and `app/java/today/honkai/oronix/ui/OronixActivity.java` (`FALLBACK_VERSION`).
-- **RC (`vX.Y.Z-rcN`)**: target the *next* version; never rename `## Unreleased` or add `## vX.Y.Z-rcN` in `CHANGELOG.md`; tag publishes GitHub prerelease + Telegram dev Debug APK.
-- **Formal (`vX.Y.Z`)**: promote `## Unreleased` in `CHANGELOG.md` to `## vX.Y.Z (YYYY-MM-DD)`, optionally run `make sync-assets`, then tag & push → GitHub Latest + `release-manifest.json` + `release-meta` + Telegram formal & dev notices.
-
-### 2-Level `CHANGELOG.md` `## Unreleased` Rule
-
-Append bilingual (`### 中文` / `### English`) 2-level entries under `## Unreleased` in `CHANGELOG.md` for notable user-facing changes (never rewrite past `## v*` entries or add RC headings):
-
-```markdown
-- 概括内容（简短摘要，不堆砌类名与符号列表）
-  - 细节 1
-```
-
-Keep top-level bullets short: `.github/workflows/release.yml` and Telegram webhooks strip indented sub-bullets and publish only top-level summaries. When a fix originates from diagnostic reports (`OX-XXXXXX`), cite those IDs in the commit body/trailer (`Refs: OX-XXXXXX`) and on indented `CHANGELOG.md` detail bullets (not top-level release headlines).
-
-### Settings, i18n & Agent-Doc Sync
-
-- **Settings & user docs**: when changing settings, sync `SettingsSearchLogic` (+ `SettingsSearchLogicTest`), `MainActivity.openSettingsSearchTarget()`, `app/i18n/en/` & `app/i18n/zh-CN/` (`make i18n`), and paired EN + `docs/zh-CN/` files under `docs/`.
-- **Pure-JVM registration**: register every new pure-JVM `*Logic` class in both `tools/check-arch.sh` and `Makefile`.
-- **Agent-doc maintenance**: put subsystem details and pitfalls in the owning `.agents/maps/<domain>.md` — **never** append feature logs to root `AGENTS.md`. Claim any new top-level module directory in a map's `<!-- owns: ... -->` header and run `./tools/check-arch.sh`.
-
----
+- Keep Android permissions in Global Settings. Use categorized, instant-save `OronixActivity` cards for more than five actions. Preserve scroll, wrap chips and avoid duplicate actions or decorative row icons.
+- Sync settings changes with `SettingsSearchLogic`, its test, `MainActivity.openSettingsSearchTarget()`, both locales in `app/i18n/` and paired English and `docs/zh-CN/` pages. Run `make i18n`.
+- Increment `android:versionCode` by one for **each** RC and final release. Match `android:versionName` in `app/AndroidManifest.xml`, `MirrorLogic.DEFAULT_USER_AGENT` and `OronixActivity.FALLBACK_VERSION` to the tag without `v`.
+- RCs (`vX.Y.Z-rcN`) target the next version and leave `## Unreleased` intact. For `vX.Y.Z` promote it to `## vX.Y.Z (YYYY-MM-DD)` before tagging. See the release map for publication.
+- For notable user changes append `### 中文` and `### English` entries under `## Unreleased` in `CHANGELOG.md`. Preserve history and omit RC headings. Write short top-level summaries with indented detail bullets. Telegram strips details. Cite diagnostic IDs only in details and the commit body or trailer (`Refs: OX-XXXXXX`).
+- Document boundaries, real pitfalls and verification in the owning map. Claim new modules in `<!-- owns: ... -->` and run `./tools/check-arch.sh`. Keep feature logs and drifting test or file counts out of this guide.
 
 ## 6. External Companion Repositories
 

@@ -228,6 +228,88 @@ class CheckAgentsTest(unittest.TestCase):
         self.assertTrue(any("tools/ghost.py:12" in e for e in errors), errors)
         self.assertTrue(any("Makefile.nope" in e for e in errors), errors)
 
+    def _source_refs_at_limit(self) -> str:
+        paths = [
+            "app/java/today/honkai/oronix/core/Entry.java",
+            "app/jni/gpu/driver.c",
+            "janux/test/driver.c",
+            "wm/oronix-wm-niri/protocol.h",
+        ]
+        paths.extend(f"janux/unit{i}.c" for i in range(MOD.MAX_MAP_SOURCE_FILE_REFS - len(paths)))
+        for path in paths:
+            self._write(path, "")
+        return "".join(f"- `{path}`\n" for path in paths)
+
+    def _append(self, rel: str, text: str) -> None:
+        with (self.root / rel).open("a", encoding="utf-8") as f:
+            f.write("\n" + text)
+
+    def test_source_refs_limit_per_map_and_one_over(self) -> None:
+        refs = self._source_refs_at_limit()
+        self._append(".agents/maps/app.md", refs)
+        # runtime.md already has one source reference. The root guide is uncapped.
+        self._append("AGENTS.md", refs)
+        self.assertEqual(MOD.run_checks(self.root)[0], [])
+
+        self._write("janux/extra.h", "")
+        self._append(".agents/maps/app.md", "| Extra | `janux/extra.h:12` |\n")
+        errors, _ = MOD.run_checks(self.root)
+        limit = MOD.MAX_MAP_SOURCE_FILE_REFS
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(f"[E Source refs] .agents/maps/app.md: {limit + 1} unique", errors[0])
+        self.assertIn(f"max {limit}", errors[0])
+        self.assertIn("boundaries", errors[0])
+        self.assertIn("anchors", errors[0])
+
+    def test_source_refs_deduplicate_normalized_line_references(self) -> None:
+        self._append(
+            ".agents/maps/app.md",
+            self._source_refs_at_limit()
+            + "Again `janux/unit0.c`, `janux/unit0.c:7:3`, ``janux/unit0.c#L3-L5``, "
+            "`janux/unit0.c:12-18,` and `janux/./unit0.c`.\n",
+        )
+        self.assertEqual(MOD.run_checks(self.root)[0], [])
+
+    def test_source_refs_ignore_tests_directories_and_non_sources(self) -> None:
+        for path in (
+            "app/test/Test.java",
+            "app/test/mock.h",
+            "app/test/test.c",
+            "tools/tool.c",
+            "janux/build.mk",
+            "wm/main.cpp",
+        ):
+            self._write(path, "")
+        (self.root / "janux/dir.h").mkdir()
+        self._append(
+            ".agents/maps/app.md",
+            self._source_refs_at_limit()
+            + "- `app/test/Test.java` `app/test/mock.h` `app/test/test.c` `tools/tool.c`\n"
+            "- `app/jni/` `janux/dir.h/` `janux/dir.h` `janux/build.mk` `wm/main.cpp`\n"
+            "- `janux/*.c` `wm/<file>.h` `file.java` janux/plain.c\n",
+        )
+        self.assertEqual(MOD.run_checks(self.root)[0], [])
+
+    def test_source_ref_exclusions_still_require_live_paths(self) -> None:
+        self._append(
+            ".agents/maps/app.md",
+            self._source_refs_at_limit() + "- `app/test/Missing.java`\n",
+        )
+        errors, _ = MOD.run_checks(self.root)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("[C Liveness]", errors[0])
+        self.assertIn("app/test/Missing.java", errors[0])
+
+    def test_source_refs_ignore_fenced_code(self) -> None:
+        self._write("janux/example.h", "")
+        self._append(
+            ".agents/maps/app.md",
+            self._source_refs_at_limit()
+            + "```md\n`janux/example.h`\n```\n"
+            "  ~~~~\n`janux/example.h`\n  ~~~~\n",
+        )
+        self.assertEqual(MOD.run_checks(self.root)[0], [])
+
     def test_map_index_asymmetry_detected(self) -> None:
         # 1. Extra map on disk not indexed in AGENTS.md
         self._write(

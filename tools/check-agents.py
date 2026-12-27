@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Static doc-rot gate for AGENTS.md, CLAUDE.md, and .agents/maps/*.md (Gate 8).
 
-Enforces 4 high-signal checks with zero third-party dependencies:
+Enforces 5 high-signal checks with zero third-party dependencies:
   A. Budget          -- AGENTS.md <= 16,384 B / 220 lines; each map <= 14,336 B / 260 lines;
                         CLAUDE.md exists and includes @AGENTS.md.
   B. Anti-Prose-Wall -- Outside fenced code blocks and Markdown tables:
@@ -9,6 +9,7 @@ Enforces 4 high-signal checks with zero third-party dependencies:
   C. Path & Index    -- Backticked repo paths exist on disk; AGENTS.md .agents/maps/*.md refs
                         match disk 1:1; every map has <!-- owns: ... --> & <!-- tests: ... -->.
   D. Module Ownership-- Every owns entry exists; all top-level Java/JNI/repo modules are claimed.
+  E. Source refs     -- Each map may cite at most 20 distinct internal Java/C source or header paths.
 """
 
 from __future__ import annotations
@@ -22,6 +23,9 @@ AGENTS_MAX_BYTES = 16_384
 AGENTS_MAX_LINES = 220
 MAP_MAX_BYTES = 14_336
 MAP_MAX_LINES = 260
+MAX_MAP_SOURCE_FILE_REFS = 20
+SOURCE_DIR_PREFIXES = ("app/java/", "app/jni/", "janux/", "wm/")
+SOURCE_EXTENSIONS = (".java", ".c", ".h")
 MAX_LINE_BYTES = 480
 MAX_BLOCK_BYTES = 1_000
 MAX_BLOCK_LINES = 6
@@ -201,21 +205,37 @@ def _path_exists_in_root(root: Path, rel_cand: str) -> bool:
     return (root / p).exists()
 
 
-def check_backtick_paths(root: Path, rel_path: str, text: str) -> list[str]:
-    """Check C (liveness): validate concrete backticked repo paths outside fenced blocks."""
-    errors: list[str] = []
+def _iter_backtick_paths(text: str):
+    """Share inline code parsing and path normalization between checks C and E."""
     for lineno, line in _iter_non_fenced_lines(text):
         for m in INLINE_CODE_RE.finditer(line):
             raw = m.group(2)
             cand = normalize_path_token(raw)
-            if cand is None:
-                continue
-            if not _path_exists_in_root(root, cand):
-                errors.append(
-                    f"[C Liveness] {rel_path}:{lineno}: dead path `{raw}` "
-                    f"(not found at '{cand}') -- fix or remove reference"
-                )
+            if cand is not None:
+                yield lineno, raw, cand
+
+
+def check_backtick_paths(root: Path, rel_path: str, text: str) -> list[str]:
+    """Check C (liveness): validate concrete backticked repo paths outside fenced blocks."""
+    errors: list[str] = []
+    for lineno, raw, cand in _iter_backtick_paths(text):
+        if not _path_exists_in_root(root, cand):
+            errors.append(
+                f"[C Liveness] {rel_path}:{lineno}: dead path `{raw}` "
+                f"(not found at '{cand}') -- fix or remove reference"
+            )
     return errors
+
+
+def map_source_file_refs(root: Path, text: str) -> set[Path]:
+    """Check E counts unique internal source paths, including references in tables."""
+    refs: set[Path] = set()
+    for _, _, cand in _iter_backtick_paths(text):
+        if cand.startswith(SOURCE_DIR_PREFIXES) and cand.endswith(SOURCE_EXTENSIONS):
+            path = Path(cand)
+            if ".." not in path.parts and not (root / path).is_dir():
+                refs.add(path)
+    return refs
 
 
 def _extract_map_header(text: str) -> str:
@@ -254,7 +274,7 @@ def _is_module_claimed(root: Path, mod: str, owned_paths: set[str]) -> bool:
 
 
 def run_checks(root: Path) -> tuple[list[str], str]:
-    """Run Checks A, B, C, and D against root. Returns (errors, summary)."""
+    """Run Checks A through E against root. Returns (errors, summary)."""
     errors: list[str] = []
     root = root.resolve()
 
@@ -397,6 +417,16 @@ def run_checks(root: Path) -> tuple[list[str], str]:
             errors.append(
                 f"[D Ownership] Orphan top-level module '{mod}' "
                 "-- claim it in `<!-- owns: ... -->` of a .agents/maps/*.md file"
+            )
+
+    # --- Check E: Guard against exhaustive source file catalogs ---
+    for rel, txt in map_texts.items():
+        count = len(map_source_file_refs(root, txt))
+        if count > MAX_MAP_SOURCE_FILE_REFS:
+            errors.append(
+                f"[E Source refs] {rel}: {count} unique internal source file references "
+                f"(max {MAX_MAP_SOURCE_FILE_REFS}) -- document package boundaries and "
+                "entry anchors instead of exhaustive file catalogs"
             )
 
     summary = (

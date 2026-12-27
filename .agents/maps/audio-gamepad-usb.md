@@ -3,104 +3,44 @@
 
 # Audio, Gamepad & USB OTG / Storage
 
-PulseAudio TCP v21 <-> AAudio playback & opt-in mic capture (`libpabridge.so`), virtual evdev/hidraw gamepad bridge (`libgpbridge.so`), opt-in per-instance `Oronix UsbBridge` OTG broker (`UsbServer`), companion-embedded `oronix-usb-tools` + virtual USB serial (`VttySupervisor`, `/dev/ttyACM*` / `/dev/ttyUSB*`), and zero-restart hot-plug removable USB storage (`/mnt/usb`).
+## Bridge boundaries
 
-## 1. Scope & Key Files
+Pinned `PulseServer` and `GamepadServer` lazy-load 16 KB aligned `libpabridge.so` and `libgpbridge.so` from `app/jni/audio/` and `app/jni/gamepad/`. `usb/` owns companion IPC, device projection, tools and storage. Keep it independent of `store/`. Follow policy changes through `LinuxService`, instance registration, Janux and guest clients.
 
-| Path | Role |
-| :--- | :--- |
-| `app/jni/audio/pabridge_priv.h`, `app/jni/audio/pabridge.c`, `app/jni/audio/pa_proto.c`, `app/jni/audio/pa_aaudio.c`, `app/jni/audio/pa_dsp.c`, `app/jni/audio/pa_cmd.c` | PulseAudio native TCP v21 server (`libpabridge.so`): 256B cookie, DSP, AAudio playback & `g_rec_hub` mic |
-| `app/java/today/honkai/oronix/PulseServer.java`, `app/java/today/honkai/oronix/platform/AudioFocusController.java`, `app/java/today/honkai/oronix/platform/AudioFocusLogic.java` | Root JNI anchor (lazy-loaded) + audio focus & dynamic `MICROPHONE` FGS mode policy |
-| `app/jni/gamepad/gpbridge.c`, `janux/include/jx_vinput_proto.h`, `janux/src/jx_vinput.c` | Virtual evdev/hidraw daemon (`libgpbridge.so`), frozen `OXGP` wire contract & guest interceptor |
-| `app/java/today/honkai/oronix/GamepadServer.java`, `app/java/today/honkai/oronix/input/GamepadLogic.java`, `app/java/today/honkai/oronix/input/GamepadApi31.java` | Root JNI anchor (lazy-loaded), device classification & API 31+ `VibratorManager` rumble |
-| `app/java/today/honkai/oronix/usb/UsbBridgeLogic.java`, `app/java/today/honkai/oronix/usb/UsbServerLogic.java`, `app/java/today/honkai/oronix/usb/UsbStorageLogic.java`, `app/java/today/honkai/oronix/usb/UsbToolsLogic.java` | Pure-JVM USB companion policy, VFS/broker protocol, `/mnt/usb` planner & static arm64 ELF64 / vtty helpers |
-| `app/java/today/honkai/oronix/usb/UsbBridgeProtocol.java`, `app/java/today/honkai/oronix/usb/UsbBridgeVerifier.java`, `app/java/today/honkai/oronix/usb/UsbBridgeClient.java` | Zero-wake Binder IPC v1 client & peer signer verifier for `today.honkai.oronix.usbbridge` |
-| `app/java/today/honkai/oronix/usb/UsbVfsManager.java`, `app/java/today/honkai/oronix/usb/UsbServer.java`, `app/java/today/honkai/oronix/usb/UsbStorageManager.java`, `app/java/today/honkai/oronix/usb/UsbToolsExtractor.java` | Symlink-safe `/dev/bus/usb` + `/sys` + udev projection, `SOCK_SEQPACKET` broker, `/mnt/usb` & verified companion tool extractor |
-| `app/java/today/honkai/oronix/platform/VttySupervisor.java`, `janux/include/jx_vtty_proto.h`, `janux/src/jx_vtty.c` | Serialized per-instance `vtty-daemon` supervisor, frozen `TTY1` wire contract & guest `/dev/ttyACM*` / `/dev/ttyUSB*` interceptor |
-| `janux/include/jx_vusb_proto.h`, `janux/src/jx_vusb.c`, `app/jni/pty/ptybridge.c` | Cross-refs: frozen `USB1` wire contract, guest USB interceptor & `SCM_RIGHTS` / `usb-sdl-hid` helpers |
+## PulseAudio and microphone privacy
 
-## 2. Runtime Flow & Contracts
+- Require a random 256-byte cookie stored 0600 before accepting commands (5 s auth timeout). Native TCP v21 exposes `oronix-sink` and `oronix-source` at 48 kHz by default. Cap clients at 16, playback streams at 12 and recorders at four. Source dynamic latency is 0x0040, sink is 0x0080.
+- Mic defaults off. Require user opt-in, runtime `RECORD_AUDIO` and least-privilege dynamic `MICROPHONE` foreground service on API 30–35. Preserve the notification badge, one-tap disable and audit events.
+- Share one AAudio capture stream across recorders. Publish hot-plug, mute, preset and disable state without tearing (packed 64-bit atomics). Disable must immediately return `AAUDIO_CALLBACK_RESULT_STOP`. Preserve the Dekker `SEQ_CST` real-time callback barrier. Keep `MIC_CFG_LOCK` a leaf and never block UI config on native shutdown.
 
-```text
-Audio:   Guest PA TCP v21 (256B cookie) -> libpabridge.so -> AAudio playback / shared g_rec_hub mic
-Gamepad: Android InputDevice -> GamepadServer -> libgpbridge.so <-> oxvd: AF_UNIX <-> janux/src/jx_vinput.c
-USB OTG: Guest /dev/bus/usb | oronix-usb -> /run/user/0/usb.sock (SEQPACKET+SCM_RIGHTS) -> UsbServer -> UsbBridge
-vTTY:    Guest /dev/ttyACM* | /dev/ttyUSB* -> janux/src/jx_vtty.c <-> /run/oronix/vtty/{ctl,data} <-> VttySupervisor
-Storage: Android StorageManager/media -> UsbStorageManager -> /mnt/.android-storage + <no_backup>/usb-storage:/mnt/usb
-```
+## Gamepad and virtual input
 
-### Audio (`PulseServer`, `libpabridge.so`, `AudioFocusLogic`)
+- `janux/include/jx_vinput_proto.h` covers virtual evdev (major 13, minors 64+), hidraw (240), uevents and `FF_RUMBLE`. Zero caps means no rumble and remains a valid device.
+- Abstract AF_UNIX address `oxvd:<e|h><idx><r|w>:<16-hex-cookie>` preserves open mode across dup, fork, exec and SCM_RIGHTS. Order pending `write(EV_FF)` before control ioctls.
+- BLE HID keyboards may report `SOURCE_JOYSTICK` via Consumer Control `ABS_VOLUME`. Exclude OEM `uinput*` devices unconditionally. Retain exact touchscreen and internal zero-VID/PID alphabetic keyboard guards. Align virtual device filtering with physical keyboard detection.
 
-- PulseAudio native TCP v21 (`oronix-sink` / `oronix-source`, 48 kHz default, max 16 clients / 12 playback / 4 record streams) backed by AAudio.
-- Opt-in mic capture runs one shared AAudio hub (`g_rec_hub`) fanned out across concurrent guest recorders.
-- Packed 64-bit atomics (`g_mic_state`, `g_mic_preset_state`, `g_source_state`) synchronize tear-free hot-plug/mute/preset/kill-switch state with instant `AAUDIO_CALLBACK_RESULT_STOP` on disable.
-- `AudioFocusLogic.desiredFgsMode` drives least-privilege dynamic API 30–35 `FOREGROUND_SERVICE_TYPE_MICROPHONE` in `LinuxService`.
+## USB authority and teardown
 
-### Gamepad (`GamepadServer`, `libgpbridge.so`, `jx_vinput_proto.h`)
+- Main APK declares no USB permissions. Query only `today.honkai.oronix.usbbridge` for USB. The same-cert, zero-network companion owns the Binder v1 policy ceiling (`off`, `ask`, `allow_attach`).
+- Require both global and instance switches. New instances default off. Migrate existing instances once if the legacy global setting was on. Allocate no broker threads, sockets or Binder connections until enabled and registered. Inactive storage needs no threads or receivers.
+- Route global toggles and `ACTION_DISABLE_USB` through one transition. For each OFF, pause serial daemons and wipe their directories exactly once, disconnect all device and storage sessions, and recheck global state at both session and broker registration commit to defeat in-flight startup.
+- `janux/include/jx_vusb_proto.h` defines USB1 at `/run/user/0/usb.sock` (per-instance seqpacket with SCM_RIGHTS). Preserve OPEN, LIST, REQ_PERM, STATUS and SUBSCRIBE_UEVENT. Deliver NETLINK_KOBJECT_UEVENT without blocking to at most 16 subscribers per instance.
+- Project symlink-safe `/dev/bus/usb` and `/sys/bus/usb/devices`. Prune only `c189:*` in `/run/udev/data` and `189:*` in `/sys/dev/char` to preserve gamepads.
+- Hot-plug validated `/storage/<UUID>` via `/mnt/.android-storage` and atomic symlinks in `<no_backup>/usb-storage/<runtimeId>:/mnt/usb`. Never hold the storage leaf lock across StorageManager, receiver registration, filesystem I/O or callbacks.
 
-- Projects virtual `/dev/input/event*` (major 13, minor 64+) and `/dev/hidraw*` (major 240) + uevent + `FF_RUMBLE`.
-- Uses abstract `AF_UNIX` client bind addresses `oxvd:<e|h><idx><r|w>:<16-hex-cookie>` (stateless across `dup`/`fork`/`execve`/`SCM_RIGHTS`, carries open mode & linearizes pending `write(EV_FF)` before control ioctls).
+## Companion tools and virtual serial
 
-### USB OTG (`UsbServer`, `Era-Nova/oronix-usbbridge`) & Hot-Plug Storage
+- Extract `assets/bin/arm64-v8a/oronix-usb-tools` offline only after verifying exclusive UID, sole signer SHA-256, ≤4 MiB and static arm64 ELF64 with no PT_INTERP or DT_NEEDED. Older companions can lack tools. Keep musl CLIs in assets, never executed by the companion (no permissions, shared libraries or native DEX methods).
+- Atomically publish the 0555 binary with relative `oronix-usb`, `oronix-usb-serial` and `oronix-usb-flash` links under `<no_backup>/usb-tools/<verCode>-<lastUpdateTime>`. Bind read-only at `/run/oronix/usb-tools` for opted-in instances and expose on login and non-login PATH.
+- `janux/include/jx_vtty_proto.h` defines TTY1. Exact `/run/oronix/vtty` bind exposes `/dev/ttyACM<0..15>` (166) and `/dev/ttyUSB<0..15>` (188). Use `oxtt:<a|u><idx><r|w>:<16-hex-cookie>` streams and seqpacket ioctl/flock RPC.
+- One owner per enabled session runs `oronix-usb-serial --vtty-daemon /run/oronix/vtty` with fake root. Serialize lifecycle separately from nonblocking state access. Pause permits restart, permanent close forbids it. Await reap, reader exit and cleanup before restart. Back off 250/500/1000/2000 ms on crashes.
+- Poll until a real deadline without idle clamps. Hold nonblocking flock on `<vttyDir>/.lock`. Verify socket device and inode before unlink.
 
-- Standalone zero-network companion APK (`today.honkai.oronix.usbbridge`, frozen Binder IPC v1, `PROTOCOL_VERSION=1`, companion-owned policy ceiling `off`/`ask`/`allow_attach`, pure-C11 Linux CLIs `oronix-usb`, `oronix-usb-serial`, `oronix-usb-flash`).
-- Shares release signing cert, 4 vendored Java contract classes (`CompanionPackageVerifier`, `UsbBridgeLogic`, `UsbBridgeProtocol`, `UsbBridgeVerifier`), and `jx_vusb_proto.h` (`make check-sync` & `make verify-apk`).
-- Zero-cost when disabled: `UsbServer` allocates 0 threads, 0 sockets, and 0 Binder connections unless USB Bridge is enabled AND an instance registers.
-- `UsbVfsManager` projects symlink-safe `/dev/bus/usb`, `/sys/bus/usb/devices`, `/run/udev/data/c189:*`, and `/sys/dev/char/189:*` (cleanly sharing `vinput` dirs when gamepad is active).
+## Known Debt (Do Not Imitate)
 
-### USB Broker Protocol & Hot-Plug `/mnt/usb`
+USB and API duplicate companion verification, extraction and lifecycle code. Extract shared mechanics before adding another bridge. Keep permission ceilings separate. The `usb-sdl-hid` runtime marker currently tells PTY to export `SDL_HINT_HIDAPI_LIBUSB=1` on opt-in. Trace both ends before consolidating launch policy.
 
-- Per-instance `SOCK_SEQPACKET` + `SCM_RIGHTS` broker speaks `jx_vusb_proto.h` (`VUSB_OP_OPEN`/`LIST`/`REQ_PERM`/`STATUS`/`SUBSCRIBE_UEVENT`) on `/run/user/0/usb.sock`.
-- Pushes live `NETLINK_KOBJECT_UEVENT` datagrams non-blockingly via `PtyBridge.sendUnixPacketNoWait` (capped at **16 subscribers/instance**).
-- Opt-in `<rtDir>/usb-sdl-hid` marker instructs `app/jni/pty/ptybridge.c` to export `SDL_HINT_HIDAPI_LIBUSB=1`.
-- `UsbStorageManager` projects validated `/storage/<UUID>` volumes live without instance restart via `/mnt/.android-storage` + atomic symlink-only `<no_backup>/usb-storage/<runtimeId>:/mnt/usb`.
-
-### Companion USB Tools, Per-Instance Opt-In & Virtual Serial (vTTY)
-
-- **Per-instance opt-in & migration**: `Instance.usbBridgeEnabled` defaults to `false`; effective USB requires both the global switch and instance flag (`UsbToolsLogic.isUsbEffectivelyEnabled`). `InstanceStore` runs a one-time migration (`PrefsStore.isUsbPerInstanceMigrated`) enabling existing instances if legacy global USB was already ON.
-- **Verified companion tool extraction**: `UsbToolsExtractor.extractOrReuse(ctx, activeDirNames)` runs one `CompanionPackageVerifier.verifySameSignaturePackage` check, streams `assets/bin/arm64-v8a/oronix-usb-tools` (`<= 4 MiB`), and validates static arm64 ELF64 (`0 PT_INTERP`, `0 DT_NEEDED`) via `UsbToolsLogic`.
-- Staged `0555` binary + relative symlinks (`oronix-usb`, `oronix-usb-serial`, `oronix-usb-flash`) commit atomically to `<no_backup>/usb-tools/<verCode>-<lastUpdateTime>/`, mounted `:ro` at `/run/oronix/usb-tools:ro` (`PATH` via `/etc/profile.d/oronix-usb-tools.sh`).
-- **Virtual serial (`VttySupervisor` + `janux/include/jx_vtty_proto.h`)**: each USB+tools-enabled `InstanceSession` owns one persistent `final VttySupervisor` running `oronix-usb-serial --vtty-daemon /run/oronix/vtty` (`fakeRoot=true`) with serialized `lifecycleLock`, non-blocking `stateLock`, pause (`stop()`) vs. permanent `close()`, `restartIfAllowed()`, and `{250, 500, 1000, 2000}ms` crash backoff.
-- `janux/src/jx_vtty.c` activates when `/run/oronix/vtty` is bound, exposing `/dev/ttyACM<0..15>` (major 166) & `/dev/ttyUSB<0..15>` (major 188) over `oxtt:<a|u><idx><r|w>:<16-hex-cookie>` abstract `AF_UNIX` streams + `SOCK_SEQPACKET` ioctl/`flock` RPCs (`TTY1`).
-
-## 3. Hard Invariants
-
-### Audio Privacy, Cookie & Concurrency
-
-- **256-byte `0600` random cookie** (`PA_COOKIE_LEN = 256`, 5 s auth timeout) required before any PulseAudio command (`app/jni/audio/pabridge.c`, `app/jni/audio/pa_cmd.c`).
-- **Mic disabled by default**: requires opt-in + runtime `RECORD_AUDIO` + dynamic `MICROPHONE` FGS, exposing a foreground notification badge, one-tap `Disable Mic` kill-switch, and `AppLogStore` audit events.
-- **`MIC_CFG_LOCK` & Dekker barrier**: `MIC_CFG_LOCK` is a leaf lock protecting `setMicConfig` (never blocks UI on `nativeStop()`); `g_rec_hub` enforces a Dekker `SEQ_CST` RT callback barrier across concurrent recorders.
-
-### USB Security, Kill-Switch & Locking
-
-- **Zero USB permissions in main APK**: `app/AndroidManifest.xml` declares zero USB permissions — only `<queries><package android:name="today.honkai.oronix.usbbridge"/></queries>`.
-- **1-tap Disconnect USB & canonical global toggle**: `LinuxService.setUsbBridgeEnabled(ctx, on)` (and `disableUsbNow(ctx)` / `ACTION_DISABLE_USB`) is the sole global ON/OFF path, invoking `SessionManager.onUsbBridgeDisabled()` exactly once per OFF (serially pausing `VttySupervisor`s on `vttyExec` and wiping `<vttyDir>`), `UsbServer.disconnectAllSessions()`, and `UsbStorageManager.disconnectAllSessions()`.
-- **Startup kill-switch & tool safety**: `SessionManager.startInstance()` and `UsbServer.registerInstance()` recheck `PrefsStore.isUsbBridgeEnabled` at commit so in-flight daemons cannot survive a kill-switch; `UsbToolsExtractor` validates exclusive app UID, sole-signer SHA-256, `<= 4 MiB` cap, and static arm64 ELF64 (`0 PT_INTERP`, `0 DT_NEEDED`) and degrades to `null` on older companions.
-- **Leaf locking & caps**: `UsbStorageManager.LOCK` is never held across `StorageManager`, `registerReceiver`, filesystem I/O, or callbacks (0 threads/receivers when inactive); `UsbServer` caps uevent subscribers at 16/instance.
-- **Lazy `.so` loading & boundaries**: `PulseServer` and `GamepadServer` stay pinned in `today.honkai.oronix` and lazy-load 16 KB aligned `libpabridge.so` / `libgpbridge.so`; `usb/` never imports `store/`.
-
-## 4. Why & Footguns
-
-### Gamepad Classification & `gpbridge.c` Traps
-
-- **Never classify gamepads via raw `GamepadLogic.isGamepadSource(sources)` alone**: BLE HID keyboards with Consumer Control `ABS_VOLUME` report `SOURCE_JOYSTICK`, and OEM `/dev/uinput` daemons (e.g. `uinput-xiaomi`) advertise broad gamepad/touchscreen/keyboard sources.
-- Always use `GamepadServer.isGamepadInputDevice()` / `GamepadLogic.isGamepadDevice()` (unconditional `isOemUinputVirtualDevice()` for `uinput*`, exact `SOURCE_TOUCHSCREEN`, and internal zero-VID/PID alpha-keyboard guards).
-- Keep `HardwareKeyboardObserver` aligned via `GamepadLogic.isNonPhysicalVirtualInputDevice()`.
-- **Never filter `caps == 0` in `app/jni/gamepad/gpbridge.c`**: `caps` tracks `FF_RUMBLE` capability only, so non-rumble gamepads legitimately have `caps == 0`.
-
-### PulseAudio & USB Coexistence Traps
-
-- **PulseAudio `PA_SOURCE_DYNAMIC_LATENCY` flag bit**: source `DYNAMIC_LATENCY` is `0x0040U`, NOT sink's `0x0080U` (`app/jni/audio/pabridge_priv.h`).
-- **Shared `vinput` / `vusb` dir cleanup**: `UsbVfsManager` shares `/run/udev/data` and `/sys/dev/char` with gamepad `vinput`; only prune USB `c189:*` / `189:*` entries so active gamepad nodes stay intact.
-- **Companion sync drift**: changes to `UsbBridgeLogic`, `UsbBridgeProtocol`, `UsbBridgeVerifier`, `CompanionPackageVerifier`, `janux/include/jx_vusb_proto.h`, or `janux/include/jx_vtty_proto.h` must be synced to `Era-Nova/oronix-usbbridge` (`make check-sync` & `make verify-apk`).
-### Companion Tools & Virtual Daemon Pitfalls
-
-- **Companion-embedded static tools over Nix**: bundle companion-coupled CLIs as static `aarch64-linux-musl` ELFs in companion APK `assets/` (never run by companion Android process; 0 permissions / 0 `.so` / 0 `NATIVE` DEX), extracted offline after sole-signer + static ELF64 checks and mounted `:ro` only for opted-in instances.
-- **Single-owner `VttySupervisor` serialization**: never replace `InstanceSession.vtty` or spawn overlapping disable/reenable threads on `<vttyDir>` — route global ON/OFF via `LinuxService.setUsbBridgeEnabled` -> `SessionManager` `vttyExec` -> `VttySupervisor.lifecycleLock` (awaiting reap, reader exit & cleanup before restart).
-- **Kill-switch commit & dedup**: recheck `PrefsStore.isUsbBridgeEnabled` on `SESSIONS.put()` / `UsbServer.registerInstance()` commit, and never fire `onUsbBridgeDisabled()` twice via redundant hooks.
-- **Daemon power & directory lock invariants**: `vtty-daemon` must sleep in `poll()` until the earliest real deadline (no 50 ms idle clamps), hold non-blocking `flock` on `<vttyDir>/.lock`, and verify socket `(st_dev, st_ino)` before unlinking on exit.
-
-## 5. Verification
+## Verification
 
 ```bash
 # Native audio, gamepad & ptybridge host C tests
@@ -117,7 +57,4 @@ make -C janux test SUITE=vusb
 make -C janux test SUITE=vtty
 ```
 
-### Pure-JVM & Native Test Coverage
-
-- Pure-JVM tests: `app/test/today/honkai/oronix/platform/AudioFocusLogicTest.java`, `app/test/today/honkai/oronix/input/GamepadLogicTest.java`, `app/test/today/honkai/oronix/usb/UsbBridgeLogicTest.java`, `app/test/today/honkai/oronix/usb/UsbServerLogicTest.java`, `app/test/today/honkai/oronix/usb/UsbStorageLogicTest.java`, `app/test/today/honkai/oronix/usb/UsbToolsLogicTest.java`.
-- Native C tests: `app/test/pabridge_latency_test.c`, `app/test/gpbridge_test.c`, `janux/test/test_vinput/vinput_guest_test.c`, `janux/test/t_vusb.c`, `janux/test/t_vtty.c`.
+Run `make check-sync` and `make verify-apk` in `Era-Nova/oronix-usbbridge` for vendored Java, USB1 and TTY1 contracts.

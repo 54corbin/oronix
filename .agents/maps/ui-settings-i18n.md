@@ -3,67 +3,39 @@
 
 # UI, Settings Information Architecture & i18n
 
-## 1. Scope & Key Files
+## Settings ownership
 
-| Area | Path & Key Files |
-| :--- | :--- |
-| Root Anchors & i18n | `app/java/today/honkai/oronix/MainActivity.java`, `app/java/today/honkai/oronix/I18n.java`, `app/java/today/honkai/oronix/I18nAndroid.java` |
-| UI Primitives & Async | `app/java/today/honkai/oronix/ui/` — `OronixActivity.java`, `UiKit.java`, `FormBuilder.java`, `SelectionDialog.java`, `AsyncActionRunner.java`, `GuideBanners.java`, `WindowSizePickerView.java` |
-| Global Settings & Search | `app/java/today/honkai/oronix/ui/` — `SettingsSectionActivity.java`, `SettingsAppSection.java`, `SettingsDisplaySection.java`, `SettingsInputSection.java`, `SettingsNetworkSection.java`, `SettingsSystemSection.java`, `SettingsPrivacySection.java`, `SettingsUsbSection.java`, `SettingsApiSection.java`, `SettingsSearchLogic.java`, `KeyRecorderDialog.java`, `PrivacyLockActivity.java` |
-| Instance & Tool Screens | `app/java/today/honkai/oronix/ui/` — `InstanceDetailActivity.java`, `InstanceSettingsActivity.java`, `InstanceAppDialogs.java`, `CreateInstanceActivity.java`, `ComponentsActivity.java`, `MirrorsActivity.java`, `ConfigEditorActivity.java`, `LogActivity.java`, `RunningTasksDialog.java` |
-| Modular i18n Tables | `app/i18n/README.md`, `app/i18n/en/` (`_meta.json` + 10 domain JSONs incl. `privacy.json`), `app/i18n/zh-CN/` (`_meta.json` + 10 domain JSONs), `tools/I18nCompiler.java` |
-| Pure-JVM Tests | `app/test/today/honkai/oronix/I18nTest.java`, `app/test/today/honkai/oronix/ui/SettingsSearchLogicTest.java` |
+`app/java/today/honkai/oronix/MainActivity.java` owns navigation and search routing. `app/java/today/honkai/oronix/ui/` owns screen composition. Trace a setting from its row through persisted scope to the live consumer, including service restart and instance overrides.
 
-## 2. Runtime Flow & Contracts
+| Scope | Placement |
+| --- | --- |
+| Global | Appearance, Window & Display, Input & Keyboard, Components/Drivers/Extensions, Network/Mirrors/Sources, Instance Defaults & Data, Service/Permissions/About. |
+| `SECTION_PERMISSIONS` | All Files Access, notifications, battery optimization, shortcut permissions and phantom process limit belong only here. |
+| `SECTION_IME_MODE` and `SECTION_KEYBINDINGS` | Separate soft-keyboard layout from physical keyboard mode, shortcuts, remapping and KeyBridge. |
+| `SECTION_COMPAT` and `SECTION_ABOUT` | Put rendering, sandbox and clipboard toggles in compatibility. Put host, kernel and PID diagnostics in About. |
+| Instance | Tools, environment, graphics/display/compatibility overrides, managed base and default config updates, backup and destructive actions. Offer `${XDG_CONFIG_HOME:-$HOME/.config}/oronix/profile.sh` first for shell customization without a rebuild. |
 
-### Global Settings (7 Sections) & Live Search
-- `MainActivity` organizes Global Settings into 7 concise LSPosed-style sections: **1. Appearance**, **2. Window & Display**, **3. Input & Keyboard**, **4. Components, Drivers & Extensions**, **5. Network, Mirrors & Sources**, **6. Instance Defaults & Data**, and **7. Service, Permissions & About**.
-- A persistent top live search bar queries `SettingsSearchLogic.buildDefaultCatalog()` (primary targets incl. `TARGET_PRIVACY` plus deep sub-settings with bilingual EN/`zh-CN` new and legacy aliases) and routes taps via `MainActivity.openSettingsSearchTarget()`.
-- `MainActivity` coalesces listener redraws per frame while preserving scroll offset (skipping background rebuilds during active Settings search), switches bottom navigation to a left rail at `screenWidthDp >= 840` (`UiKit.WIDE_SCREEN_MIN_DP`) with content-pane centering, and dynamically registers `OnBackInvokedCallback` only on the Settings tab (clear search → return Home → unregister for native predictive back-to-home).
-- `SettingsSectionActivity` renders each `SECTION_*` subpage through `OronixActivity.renderPage()` via `SettingsAppSection`, `SettingsDisplaySection`, `SettingsInputSection`, `SettingsNetworkSection`, `SettingsSystemSection`, `SettingsPrivacySection`, `SettingsUsbSection`, and `SettingsApiSection` using `FormBuilder` and `UiKit`.
-- `OronixActivity` (`scheduleRenderPage`, `renderPageAfterSwitch`, `deferBackgroundRendersForSwitch`) and `UiKit.SettingsRowViews` (`setSubtitle`, `setVisible`, `setSwitchCheckedSilent`) preserve native `Switch` animations across Settings, `InstanceSettingsActivity`, and `ReliabilityUi`, while catalog/hub pages (`ComponentsActivity`, `TemplatesActivity`, `TurnipActivity`, `SourcesActivity`, `InstanceDetailActivity`, `LogActivity`) enable `allowWide = true`.
+## Interaction and Android constraints
 
-### Instance Screens, Flow Chips & Actionable Badges
-- Home cards and `InstanceDetailActivity`'s hero use `UiKit.flowRow()` (`UiKit.FlowLayout`) + `ChipLinearLayout` so multi-chip status bars wrap cleanly without ellipsizing pills; `InstanceDetailActivity` debounces app search (100ms, immediate on clear) and coalesces `refreshHero()`.
-- `UiKit` exposes lightweight platform micro-transitions (`beginSmoothTransition`, `fadeIn`, `rotateTo`) respecting `ValueAnimator.areAnimatorsEnabled()` for tab swaps and persistent visibility toggles (e.g. `CreateInstanceActivity` advanced options).
-- Clickable GPU and status chips (`UiKit.clickableGpuChip` / `UiKit.clickableMetaChip`) route directly to fix/management screens via pure-JVM `TurnipLogic.gpuBadgeClickTarget()` and `isGpuStateActionNeeded()`.
-- `InstanceSettingsActivity` provides a unified 5-section instant-save page: **Tools**, **General & Environment**, **Graphics/Display/Compat**, **Maintenance & Backup** (including **Update Base & Default Config** via `InstanceProvisioner.updateManagedBase()`), and **Danger Zone**.
-- `ConfigEditorActivity` places `${XDG_CONFIG_HOME:-$HOME/.config}/oronix/profile.sh` first for zero-rebuild per-instance shell customization.
+- Keep `MainActivity` in the root package. Use platform `UiKit` and `FormBuilder`. No AndroidX, `AlertDialog` or `Spinner`. Compile with `--release 11 -Xlint:deprecation`.
+- More than five actions need a full `OronixActivity` with categorized instant-save cards and preserved scroll. Group 2–6 related rows, omit decorative leading icons and avoid duplicate actions. Keep subtitles absent or one line when a right-hand value explains the row. Put warnings and technical detail on the subpage.
+- Wrap chip rows with `UiKit.flowRow()` and `ChipLinearLayout`. Keep watermarks subtle (alpha 0.16). Route actionable GPU badges to the appropriate fix or management screen via pure policy.
+- At 840 dp switch to a left rail with centered content. Allow wide catalog and detail views. Register `OnBackInvokedCallback` only on Settings. Back clears search, returns Home and then yields to native predictive back.
+- Preserve focus, scroll and switch animation on updates. Coalesce redraws per frame without replacing active Settings search. Instance app search debounces typing (100 ms) and clears immediately. Respect `ValueAnimator.areAnimatorsEnabled()`.
+- Run file, network, Nix, logcat, `/proc`, `ApplicationExitInfo` and GPU work off-thread. Post results to a live UI owner.
 
-### Off-Thread Work & Modular i18n Compilation
-- `AsyncActionRunner.runAsync()` and `runWithProgress()` execute blocking work (logcat, `/proc`, `ApplicationExitInfo`, EGL/Vulkan probes, file I/O, network/Nix calls) on a worker `ThreadPoolExecutor` and post results safely back to the UI thread.
-- `tools/I18nCompiler.java` reads `app/i18n/en/` and `app/i18n/zh-CN/` (`_meta.json` + 10 modules: `common`, `main`, `instance`, `settings`, `privacy`, `nix_store`, `templates`, `turnip`, `wayland`, `reliability`) and validates keys and `printf` specifiers against canonical `en/`.
-- Compilation emits `build/gen/today/honkai/oronix/S.java` (compile-time `int` IDs) plus `build/i18n-assets/i18n/index.tsv` and `<tag>.txt`, which `I18nAndroid` loads into pure-JVM `I18n`.
+## Search and localization
 
-## 3. Hard Invariants
+1. For every added, moved, renamed or removed setting, update `SettingsSearchLogic` and its test, bilingual titles and old/new aliases, deep targets including privacy, and `MainActivity.openSettingsSearchTarget()`. Check where each result lands.
+2. Edit domain JSON under `app/i18n/en/` and `app/i18n/zh-CN/`. Keep `_meta.json`, key sets and `printf` specifiers aligned with canonical English. Remove unused keys symmetrically. `tools/I18nCompiler.java` rejects monolithic `<lang>.json`.
+3. `make i18n` generates integer IDs and `i18n/index.tsv` plus per-tag text assets. Keep `S.*` compile-time constants because the build strips `S.class` before R8/D8. Android loads assets into pure-JVM `I18n`. Keep search logic Android-free too and register new pure classes in both build and architecture gates.
+4. Check stale names in `AGENTS.md`, `README.md`, `README_zh.md` and paired `docs/` and `docs/zh-CN/` pages. Sync relevant getting-started, architecture/build, keyboard/IME, casting, GPU and security guidance. Preserve historical releases and `docs/comparisons/`.
 
-- **Zero AndroidX & zero legacy widgets (Gate 6)**: `androidx.*`, `android.app.AlertDialog`, and `android.widget.Spinner` are forbidden across `app/java` (`tools/check-arch.sh`); always use `UiKit` (`styledDialog`, `styledConfirmDialog`, `SelectionDialog`, `FormBuilder`) and compile cleanly under `--release 11 -Xlint:deprecation`.
-- **Root anchor & pure-JVM boundaries (Gates 2 & 5)**: `MainActivity` stays pinned in `today.honkai.oronix`; `I18n` and `SettingsSearchLogic` must contain zero `android.*` references.
-- **Strict App vs. Instance scope**: Android app-wide permissions (All Files Access, Notifications, Battery Optimization, Shortcut Permissions, Phantom Process Limit) belong ONLY in Global Settings (`SettingsSectionActivity.SECTION_PERMISSIONS`), never per-instance.
-- `InstanceSettingsActivity` owns only per-instance tools, overrides, base maintenance/backup, and destructive actions.
-- **Zero duplicate entry points & instant-save screens**: never duplicate on-screen actions (e.g., Terminal in Hero, Package Store in Apps bar) inside top-bar menus.
-- **Categorized full-page rule**: any settings/management surface with >5 actions must be a full `OronixActivity` + `FormBuilder` categorized-card screen with instant-save rows and scroll-position preservation across `render()` — never sprawling multi-field dialogs or uncategorized `PopupMenu`s.
-- **Concise LSPosed-style layout**: omit decorative leading row icons on settings lists; keep each card focused (2–6 cohesive rows; never mix Appearance, Window, Input, and Portal).
-- **Lean row copy**: when a navigation row already shows a self-explanatory right-hand summary value, omit its subtitle (`null`) or keep it to one concise line; move technical explanations and security warnings into the dedicated subpage (`SECTION_COMPAT`, `SECTION_PERMISSIONS`).
-- **Clear settings domain boundaries**: `SECTION_IME_MODE` owns soft-keyboard layout only; `SECTION_KEYBINDINGS` groups local physical keyboard mode, shortcuts, key remapping, and KeyBridge; `SECTION_COMPAT` groups rendering/sandbox/clipboard toggles; `SECTION_ABOUT` holds host/kernel/PID diagnostics.
-- **Flow chips & subtle watermarks**: always use `UiKit.flowRow()` (`FlowLayout`) + `ChipLinearLayout` for multi-chip rows and keep card watermarks low-alpha (`0.16f`) for light/dark readability.
-- **Modular i18n parity**: never create single-file `<lang>.json` (rejected by `tools/I18nCompiler.java`); keep keys and `printf` format specifiers 100% synced between `app/i18n/en/` and `app/i18n/zh-CN/` (`requireComplete`) and prune zero-referenced keys symmetrically.
+## Known Debt (Do Not Imitate)
 
-## 4. Why & Footguns
+`OronixActivity` uses `removeAllViews()` and `deferBackgroundRendersForSwitch()` to work around destructive rebuilds interrupting switches. Update persistent rows from their state owner. Avoid new delay flags. `AutoTransition` tracks view identity or ID, so applying it to a rebuild flashes the page and disrupts scroll restoration. Use it for persistent visibility changes.
 
-- **Mandatory Search Index & Doc-Sync checklist** (run whenever adding, renaming, moving, or removing settings):
-  - Update `SettingsSearchLogic.buildDefaultCatalog()` (EN + `zh-CN` titles, deep sub-settings, bilingual aliases), `MainActivity.openSettingsSearchTarget()`, `SettingsSearchLogicTest`, and `app/i18n/en/` + `app/i18n/zh-CN/` JSONs (`main.json`, `settings.json`, `instance.json`).
-  - Register any new pure-JVM `*Logic` class in both `tools/check-arch.sh` (`PURE_JVM_FILES`) and `Makefile` (`test-java`).
-  - Sync paired EN + `docs/zh-CN/` docs by domain: architecture/counts → `AGENTS.md`, `docs/architecture.md`, `docs/zh-CN/architecture.md`, `docs/building.md`, `docs/zh-CN/building.md`.
-  - Sync permissions/quick start → `README.md`, `README_zh.md`, `docs/getting-started.md`, `docs/zh-CN/getting-started.md`.
-  - Sync input/display → `docs/keyboard-and-ime.md`, `docs/zh-CN/keyboard-and-ime.md`, `docs/desktop-and-casting.md`, `docs/zh-CN/desktop-and-casting.md`.
-  - Sync GPU/security → `docs/gpu-acceleration.md`, `docs/zh-CN/gpu-acceleration.md`, `docs/security-and-limitations.md`, `docs/zh-CN/security-and-limitations.md`.
-  - Leave historical archives untouched (`CHANGELOG.md` past `## v*` entries, `docs/comparisons/`) and grep `AGENTS.md`, `README.md`, `README_zh.md`, and `docs/` for stale EN/`zh-CN` setting names before committing.
-- **Never run blocking I/O on the UI thread**: `/proc` scans, logcat reads, `ApplicationExitInfo`, EGL/Vulkan probes, and Nix calls must always run inside `AsyncActionRunner`.
-- **Never apply `UiKit.beginSmoothTransition()` to `removeAllViews()` rebuilds**: `AutoTransition` tracks View identity/ID, so calling it before `renderPage()` (e.g. `TurnipActivity`) flashes the whole page and fights scroll restoration; use it only for persistent views toggled via `VISIBLE`/`GONE`.
-- **`S.class` is intentionally stripped before R8/D8**: all `S.*` fields are compile-time `static final int` constants inlined by `javac`, so `Makefile` removes `S.class` to save DEX space.
-
-## 5. Verification
+## Verification
 
 ```bash
 # Validate EN/zh-CN key & printf parity and regenerate S.java + i18n assets

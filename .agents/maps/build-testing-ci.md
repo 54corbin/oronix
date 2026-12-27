@@ -3,66 +3,36 @@
 
 # Build System, Native & Java Testing, and CI
 
-## 1. Scope & Key Files
+## Build boundaries
 
-| Area | Path & Key Files |
-| :--- | :--- |
-| Build Drivers & Rules | `Makefile`, `janux/janux.mk`, `app/AndroidManifest.xml`, `app/proguard-rules.pro` |
-| Gates & Packaging Tools | `tools/check-arch.sh`, `tools/check-agents.py`, `tools/test_check_agents.py`, `tools/run-wlcs.py`, `tools/test_run_wlcs.py`, `tools/test_ltp_diff.py`, `tools/verify-dex-contracts.py`, `tools/sign-apk.sh`, `tools/I18nCompiler.java`, `tools/gen-release-manifest.py`, `tools/test_gen_release_manifest.py` |
-| Pkg-Manager Benchmarks | `tools/bench-pkg-managers/` — `README.md`, `run-android-bench.sh`, `linkat_eacces_wrap.c`, `analyze.py`, `fixtures/package.json`, `fixtures/requirements-locked.txt`, `results/opd2413-20261225.json` |
-| Host C Test Harness | `app/test/wl_test_harness.c`, `app/test/wl_test_harness.h`, `app/test/wl_jni_exports.h`, `app/test/stubs/` |
-| Host C & Conformance Suites | `app/test/` — `wl_*_test.c`, `wlgpu_*_test.c`, `zinkkopper_test.c`, `vgbm_test.c`, `pabridge_latency_test.c`, `ptybridge_test.c`, `gpbridge_test.c`; Canonical WLCS plugin `app/test/wlcs/wlcs_oronix.c` & `app/test/wlcs/expectations.txt` |
-| `janux` & Pure-JVM Tests | `janux/test/run.sh`, curated LTP differential harness `janux/test/conformance/`; pure-JVM `*Test.java` classes under `app/test/today/honkai/oronix/` |
-| CI Workflows | `.github/workflows/ci.yml`, `.github/workflows/wayland-conformance.yml`, `.github/workflows/janux-conformance.yml`, `.github/actions/setup-android/action.yml` |
+`Makefile` drives the Gradle-free Android build, host test lists and ELF checks. `janux/janux.mk` shares runtime flags. `tools/` owns generators and gates. Host fixtures live in `app/test/` and `janux/test/`. See `tools/bench-pkg-managers/` for Android benchmarks.
 
-## 2. Runtime Flow & Contracts
+1. `make i18n` runs `tools/I18nCompiler.java` on JDK 11+ and writes generated sources and assets under `build/`.
+2. `make android-bins` targets `aarch64-linux-android29-clang`. Release strips all symbols from Janux and unneeded symbols elsewhere. Never bundle third-party GPU drivers.
+3. `make apk` compiles and links resources with `aapt2` and generated keep rules. Compile Java with `--release 11 -Xlint:deprecation` and remove inlined `S.class`. Release defaults to R8 with `build/mapping.txt`, debug to D8 (`USE_R8=0`).
+4. Run `tools/verify-dex-contracts.py` after either compiler. Preserve Manifest constructors, JNI anchors and native methods. Register new C `GetStaticMethodID` callbacks there and in `app/proguard-rules.pro`.
+5. Use deterministic ZIP times (1980), deflated release libraries and `zipalign -f -p -z 4`, stored debug libraries and `zipalign -f -p 4`. `tools/sign-apk.sh` accepts `KEYSTORE_PROPERTIES`, `KEYSTORE` or the debug keystore. Check the packaged Manifest for Accessibility declarations with `aapt2 dump`.
 
-### Zero-Gradle Build Pipeline (`Makefile`)
-- `make i18n` executes `tools/I18nCompiler.java` (JDK 11+ single-file launch) to validate `app/i18n/` and generate `build/gen/today/honkai/oronix/S.java` and `build/i18n-assets/`.
-- `make android-bins` cross-compiles all 8 `arm64-v8a` `.so` libraries with NDK `aarch64-linux-android29-clang` (`-Wl,-z,max-page-size=16384`), strips release binaries (`--strip-all` on `libjanux.so`, `--strip-unneeded` on the other 7), and runs `readelf` ELF64 checks.
-- `make apk` (`BUILD_TYPE=release|debug`, `USE_R8=1` default in release / `0` in debug) compiles resources (`aapt2 compile`/`link --proguard build/aapt-rules.pro`), compiles Java 11 (`javac --release 11 -Xlint:deprecation`), and deletes `S.class`.
-- DEX compilation runs `com.android.tools.r8.R8` from `d8.jar` with `app/proguard-rules.pro` emitting `build/mapping.txt` (or `d8` when `USE_R8=0`), followed immediately by `tools/verify-dex-contracts.py`.
-- Packaging writes deterministic 1980-timestamp ZIP entries (release: deflated `.so` + `zipalign -f -p -z 4` Zopfli; debug: stored `.so` + `zipalign -f -p 4`), signs via `tools/sign-apk.sh` (`KEYSTORE_PROPERTIES` / `KEYSTORE` / `~/.android/debug.keystore`), and asserts zero Accessibility declarations via `aapt2 dump`.
-- `make sync-assets` copies offline fallbacks from `ORONIX_PACKAGES_DIR` (`../oronix-packages`) into `app/assets/compat/app-recipes.json`, `app/assets/presets-index.json`, and `app/assets/store-featured.json` (normalizing legacy `github:qrzbing/oronix-packages` → `github:Era-Nova/oronix-packages`).
-- When `ORONIX_GPU_DIR` (`../oronix-gpu`) exists, `make sync-assets` also copies `catalog/v2/rules-seed.json` → `app/assets/gpu/rules-seed.json`.
+`make sync-assets` imports recipes, presets and featured packages from `ORONIX_PACKAGES_DIR` (default `../oronix-packages`), migrating the preset flake owner from qrzbing to Era-Nova. Optional `ORONIX_GPU_DIR` and `ORONIX_MIRRORS_DIR` supply offline catalog seeds.
 
-### Multi-Layer Test Pyramid & CI Jobs
-- `make test` runs `test-janux`, `test-jni`, and `test-java` in order.
-- `make test-janux` builds host `build/janux` and invokes `janux/test/run.sh` (`SUITE=fs|proc|sig|sysv|execmod|android|vinput|vusb|vtty|mount|robind|all`; `make bench-janux` passes `--bench`).
-- `make test-jni` builds cached `.o` files (`-MMD -MP` + `build/libwlcore_host.a` + `app/test/stubs/` + mock `.so`s) and executes all host C test binaries registered in `Makefile`.
-- `make test-java` runs `./tools/check-arch.sh`, regenerates i18n, compiles all `PURE_JVM_FILES` classes + plain-`main()` tests (zero JUnit) with `--release 11 -Xlint:deprecation`, and runs every test.
-- `.github/workflows/ci.yml` runs two jobs: `build` (`ubuntu-latest`: `setup-android`, `make test`, signed release+debug or debug APK + `apksigner verify`) and `test-janux-arm64` (`ubuntu-24.04-arm`: GCC/Clang `-Werror` + `JANUX_ENABLE_{VINPUT,BINFMT,SYSV,TEST_HOOKS}=0` matrix + `make CC=gcc SKIP_JAVA_TESTS=1 test`).
-- Upstream conformance runs in separate non-blocking workflows without slowing daily `make test`: `make test-wlcs` (`.github/workflows/wayland-conformance.yml`, `ubuntu-24.04`) and `make test-janux-ltp` (`.github/workflows/janux-conformance.yml`, x86_64 + ARM64 cached LTP differential).
+## ELF and host gates
 
-## 3. Hard Invariants
+- All `arm64-v8a` ELF64 libraries need `-Wl,-z,max-page-size=16384` and `PT_LOAD` alignment ≥ 0x4000. Janux allows no `R_AARCH64_*` relocations or `PT_INTERP`. `libwlbridge.so` must load EGL, GLES and Vulkan lazily.
+- Build Zink and vGBM shims with `-nostdlib`, no `DT_NEEDED` or Android/RELR relocations. vGBM needs `-Wl,-Bsymbolic-functions` and zero internal `JUMP_SLOT` or `GLOB_DAT`. Host JNI tests also check shim dependencies and relocations.
+- `libhardware.so` needs unversioned global `FUNC` exports `hw_get_module` and `call_once` without `VERDEF` or `VERDEFNUM`. Forward to `pthread_once` without `<threads.h>` to avoid the NDK 30 `__RENAME`.
+- `make test` runs Janux (host binary and `janux/test/run.sh`), JNI (cached C objects, host stubs and mocks), then Java. `make bench-janux` adds benchmarks. Register host tests in `Makefile`.
+- `make test-java` runs `tools/check-arch.sh` and guest script syntax and line-ending checks. Register every pure-JVM class in `PURE_JVM_FILES` and `Makefile`. Build i18n and run plain `main()` tests without Android or JUnit.
+- Gate 8 runs `tools/check-agents.py`. A–D cover budgets, prose density, live paths, index parity, headers and module ownership. E caps each map at 20 distinct backticked internal source paths. Document package boundaries and stable entry points. Avoid class catalogs even when using bare filenames.
 
-- **Zero Gradle & zero bundled GPU `.so`s**: never add Gradle files or commit third-party GPU driver `.so` binaries.
-- **8 `arm64-v8a` ELF64 `.so` invariants (`make android-bins`)**:
-  - All 8 `.so`s (`libjanux.so`, `libptybridge.so`, `libpabridge.so`, `libwlbridge.so`, `libgpbridge.so`, `libzinkkopper.so`, `libvgbm.so`, `libhardware.so`) MUST have 16 KB `PT_LOAD` alignment (`>= 0x4000`).
-  - `libjanux.so`: 0 `R_AARCH64_*` relocations and 0 `PT_INTERP`.
-  - `libzinkkopper.so` (`app/jni/gpu/zinkkopper.c`) & `libvgbm.so` (`app/jni/gpu/vgbm.c`): `-nostdlib`, 0 `DT_NEEDED`, 0 Android/RELR dynamic relocations; `libvgbm.so` also uses `-Wl,-Bsymbolic-functions` with 0 internal `JUMP_SLOT`/`GLOB_DAT`.
-  - `libwlbridge.so`: 0 static `DT_NEEDED` on `libEGL`, `libGLES*`, or `libvulkan` (lazy `dlopen` only).
-  - `libhardware.so` (`app/jni/gpu/hwstub.c`): 0 `VERDEF`/`VERDEFNUM`, unversioned global `FUNC` exports `hw_get_module` and C11 `call_once` (forwarding to `pthread_once` without `<threads.h>` so NDK 30 `__RENAME` never renames it).
-- **Static architecture Gates 1–8 (`tools/check-arch.sh`)**: enforce package/dir match & zero wildcard internal imports, 10 pinned root anchors, `core/` boundary, `store/` isolation, pure-JVM zero-Android boundary (`PURE_JVM_FILES`), zero AndroidX/`AlertDialog`/`Spinner`, Manifest Accessibility hygiene, and Gate 8 agent docs hygiene (`tools/check-agents.py`: budgets, anti-prose-wall limits, path & 1:1 `.agents/maps/` index liveness, and top-level `owns:` coverage).
-- **Pure-JVM dual registration**: every new pure-JVM `*Logic`/`*Codec` class MUST be registered in BOTH `tools/check-arch.sh` (`PURE_JVM_FILES`) AND `Makefile` (`test-java` `javac` + `java` run lists).
-- **Post-DEX contract gate**: `tools/verify-dex-contracts.py` runs on both R8 (`release`) and D8 (`debug`); any new C `GetStaticMethodID` lookup must be registered in `app/proguard-rules.pro` and `tools/verify-dex-contracts.py`.
+## CI and toolchain pitfalls
 
-## 4. Why & Footguns
+- Inspect both jobs in `.github/workflows/ci.yml`. `build` runs the host suite, Android packaging and `apksigner verify` on Ubuntu. `test-janux-arm64` uses Ubuntu ARM64 GCC/Clang with `-Werror`, the `JANUX_ENABLE_{VINPUT,BINFMT,SYSV,TEST_HOOKS}=0` matrix and `make CC=gcc SKIP_JAVA_TESTS=1 test`.
+- WLCS (`app/test/wlcs/`) and curated LTP differential tests (`janux/test/conformance/`) run in separate non-blocking workflows. Check non-login `PATH`, `/dev` enumeration, idle wakeups and toggle races when integrating cross-domain changes.
+- Ubuntu glibc `_FORTIFY_SOURCE=3` catches ignored results that default NixOS GCC may miss. Check `read`, `write`, `chdir`, `ftruncate`, `chown` and `getcwd` even if cast to `void`. ARM64 `__nonnull` rejects `utimensat(fd, NULL, ts, 0)`. Use `futimens` or a raw `SYS_utimensat` syscall.
+- Smoke compile with `cc -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -Wall -Wextra -Werror -Ijanux/test <file.c> -o /tmp/check && rm -f /tmp/check`.
+- Start multi-line Make shell conditionals with `set -eu`. ARM64 Ubuntu musl wrappers may be named `aarch64-linux-musl-gcc`. Detect `musl-gcc.specs` for `-static -no-pie`. Supply missing kernel UAPI headers by staging only `linux`, `asm-generic` and `asm` with `-idirafter`. Avoid `-I/usr/include`.
 
-- **Ubuntu CI `_FORTIFY_SOURCE=3` & ARM64 glibc strictness** (does NOT reproduce under default NixOS GCC; `janux/test/run.sh` builds with `-O2 -Wall -Wextra -Werror`):
-  - NEVER write `(void)read(...)`, `(void)write(...)`, `(void)chdir(...)`, `(void)ftruncate(...)`, `(void)chown(...)`, or `(void)getcwd(...)` — GCC ignores `(void)` for `warn_unused_result` under `_FORTIFY_SOURCE=3` and fails `-Werror=unused-result`; always check the return value (`if (read(...) < 0) ...` or `TEST_ASSERT(...)`).
-  - NEVER pass literal `NULL` to `__nonnull`-annotated glibc wrappers (e.g., `utimensat(fd, NULL, ts, 0)` fails `-Werror=nonnull` on Ubuntu ARM64 glibc); use `futimens(fd, ts)` and/or raw `syscall(SYS_utimensat, fd, (const char *)NULL, ts, 0)`.
-  - Smoke-compile edited `janux/test/` C files locally before pushing: `cc -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -Wall -Wextra -Werror -Ijanux/test <file.c> -o /tmp/check && rm -f /tmp/check`.
-  - When CI fails, inspect BOTH x86_64 (`build`/`release`) and ARM64 (`test-janux-arm64`) logs before fixing.
-- **Host shim ABI checks**: `Makefile` runs the same 0-`DT_NEEDED`, 0-RELR, and 0-internal-`JUMP_SLOT` `readelf` gates on `libzinkkopper_host.so` and `libvgbm_host.so` during `make test-jni`, catching ABI regressions without NDK.
-- **ARM64 CI runs with `SKIP_JAVA_TESTS=1`**: Java and APK builds run only on `ubuntu-latest`; `test-janux-arm64` focuses on native ARM64 `janux` + host C tests.
-
-### Multi-Agent Integration & Cross-Toolchain Pitfalls
-
-- **Cross-boundary audit before merge**: after merging parallel worktrees, always verify end-to-end boundary behavior (non-login `PATH`, `/dev` enumeration, idle wakeups, toggle races) and remove duplicated helpers or test-only compat overloads without sacrificing single-bind self-containment or low-cost security checks.
-- **Multi-line `Makefile` recipes & Ubuntu ARM64 `musl-tools`**: always start multi-line `@if ...; fi` blocks with `set -eu;`; on Ubuntu ARM64, `aarch64-linux-musl-gcc` wraps `musl-gcc.specs` (probe `musl-gcc.specs` for `-static -no-pie` instead of checking basename) and lacks kernel UAPI headers (stage only `/usr/include/{linux,asm-generic}` + `asm` via `-idirafter`, never `-I/usr/include`).
-
-## 5. Verification
+## Verification
 
 ```bash
 # Full local test pyramid (janux + host C JNI suites + check-arch.sh + i18n + pure-JVM Java tests)

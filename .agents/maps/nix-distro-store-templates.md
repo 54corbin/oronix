@@ -3,79 +3,52 @@
 
 # Nix, Distro, Package Store & Templates
 
-## 1. Scope & Key Files
+## Ownership and runtime layout
 
-| Area | Path & Key Files |
-| :--- | :--- |
-| Distro & Provisioning | `app/java/today/honkai/oronix/distro/` — `Instance.java`, `InstanceStore.java`, `InstanceProvisioner.java`, `GithubFlakeFetcher.java`, `SharedNixStore.java`, `FlakeAssetSync.java`, `GuestFsSync.java`, `AppCatalog.java`, `AppCompatStore.java`, `AppCompatLogic.java`, `DesktopEntryLogic.java` |
-| Package Store & Sources | `app/java/today/honkai/oronix/store/` — `StoreActivity.java`, `SourcesActivity.java`, `NixStoreRepo.java`, `NixStoreLogic.java`, `NixGcHelper.java`, `StorePrefs.java`, `StoreFeaturedStore.java`, `StoreFeaturedLogic.java`, `StoreBatchUpdateHelper.java`, `StorePackageDialog.java`, `StoreListAdapter.java` |
-| Templates & Backup | `app/java/today/honkai/oronix/template/` — `TemplatesActivity.java`, `TemplateStore.java`, `TemplateApplyHelper.java`, `TemplateLogic.java`, `TemplateSourceLogic.java`, `BuiltinTemplates.java`, `ConfigBundleLogic.java`, `ConfigSyncStore.java`, `ConfigTransferHelper.java` |
-| Core Nix & Archive Helpers | `app/java/today/honkai/oronix/core/` — `GuestCommandRunner.java`, `GuestConfigLogic.java`, `GuestPathResolver.java`, `EcdsaP256Logic.java`, `MirrorCatalogLogic.java`, `MirrorCatalogStore.java`, `MirrorLogic.java`, `GithubMirrorPolicy.java`, `NixCommonLogic.java`, `TarGzExtractor.java`, `TarGzLogic.java`, `PrefsStore.java`, `PosixFs.java`, `HttpClient.java` |
-| Bundled Assets & Backup XML | `app/assets/compat/app-recipes.json`, `app/assets/mirrors/mirrors-seed.json`, `app/assets/presets-index.json`, `app/assets/store-featured.json`, `app/res/xml/backup_rules.xml`, `app/res/xml/data_extraction_rules.xml` |
-| External Repo Contracts | `Era-Nova/oronix-mirrors` (ECDSA P-256 signed `catalog/v1/index.json` + `.sig`, `mirrors-seed.json`); `Era-Nova/oronix-packages` (`legacyPackages.<system>.bases.{desktop,cli}`, `compat/app-recipes.json`, `templates/index.json`, `#wm-niri`, `#preset-<slug>`, `gpu-tools`, `store/index.json`, `store/featured.json`, `catalog/updates-v1.json`); `qrzbing/nur-packages` (`NixStoreLogic.QRZ_NUR_SOURCE_ID` + Honkai Attic cache + `store/index.json`) |
+- `distro/` provisions instances and projects guest config. `store/` manages package profiles, sources, updates and GC. `template/` owns presets and reviewed imports. Keep common Nix, archive and HTTP policy independent of `store/` per Gate 4.
+- Before provisioning cross-check `Os.uname().machine`, `Build.SUPPORTED_64_BIT_ABIS` and packaged `libjanux.so` ELF64 `e_machine`. Reject translated or x86_64 emulators and missing libraries. Verify Stage-0 Alpine 3.21.3 SHA-256 even on cache hits. Cap downloads at 32 MiB.
+- Share `<filesDir>/nix` at `/nix`. Isolate `<filesDir>/instances/<id>`, `/nix/var/nix/profiles/oronix/<safeId>/profile` and `/nix/var/nix/gcroots/oronix/<safeId>/{runtime,opengl-driver,fonts-conf,config}`.
+- Evaluate `github:Era-Nova/oronix-packages#legacyPackages.<system>.bases.<profile>` outputs directly. Never generate per-instance `flake.nix` or `local.nix`. Desktop supplies WSI in `/run/current-system/sw/share/nix-ld/lib`, CLI supplies unzip and both supply patchelf. Record the 40-hex revision at `/etc/oronix/base-rev` and bound reads with `O_NOFOLLOW`.
+- Install guest GPU packs without Nix at `/run/oronix/gpu:ro`. Without active hardware, use `lvp_icd.aarch64.json` to avoid DRM-only Mesa ICDs. Software ICDs cannot activate Zink, its preload shim, Electron ANGLE-Vulkan or vGBM.
 
-## 2. Runtime Flow & Contracts
+## Guest configuration
 
-### Shared `/nix`, Managed Bases & Guest Config Sync
-- All Nix instances share `<filesDir>/nix` (`:/nix`, serialized by `SharedNixStore.NIX_LOCK`) and immutable `<filesDir>/gpu-guest` (`:/run/oronix/gpu:ro`).
-- Each instance owns an isolated `inst.rootfsDir()` (`<filesDir>/instances/<id>`), profile `/nix/var/nix/profiles/oronix/<safeId>/profile`, and GC roots `/nix/var/nix/gcroots/oronix/<safeId>/{runtime,opengl-driver,fonts-conf,config}`.
-- Oronix never generates per-instance `flake.nix` or `local.nix`; `InstanceProvisioner` evaluates `github:Era-Nova/oronix-packages#legacyPackages.<system>.bases.<profile>.{runtime,config[,fonts-conf,opengl-driver]}` (`desktop` includes Option A WSI libs in `/run/current-system/sw/share/nix-ld/lib` + `patchelf`; `cli` includes `unzip` + `patchelf`).
-- Managed base installs pin the shared `base-oronix-packages` GC root and write the 40-hex commit SHA to `<rootfs>/etc/oronix/base-rev` (read via `O_NOFOLLOW` + size cap by `InstanceProvisioner.readInstanceBaseRev()`).
-- `GuestFsSync` projects `$GC/config` to `/root/.local/state/oronix/config` and non-root `$HOME/.local/state/oronix/config` and writes instance `extraEnv` (`KEY=VALUE` / `!KEY` / `unset KEY`) to `/etc/oronix/instance-env.sh`.
-- `zz-oronix-nix.sh`/`config-*` auto-source `profile.d/*.sh` (`GSETTINGS_BACKEND=keyfile`, `GTK_A11Y=none`, idempotent `user-dirs.dirs` + `set -eu`-safe `GuestConfigLogic.buildFallbackUserDirsProfile()` for pre-v0.5.7 instances, `applications.menu`).
-- Shell init also sources `/etc/oronix/instance-env.sh` and zero-rebuild `${XDG_CONFIG_HOME:-$HOME/.config}/oronix/profile.sh` (`if [ -f ... ] && [ -r ... ]`).
-- `AppCompatStore` + `AppCompatLogic` load `app/assets/compat/app-recipes.json` (APK fallback + Tier-1 `ETag` refresh, defaulting `wordcraft` to `WORDCRAFT_WAYLAND=1`) into `DesktopEntryLogic.buildLaunchScript()`.
+Project the config GC root into `$HOME/.local/state/oronix/config` for root and normal users. Source `profile.d/*.sh`, `/etc/oronix/instance-env.sh` (`KEY=VALUE`, `!KEY`, `unset KEY`) and readable regular `${XDG_CONFIG_HOME:-$HOME/.config}/oronix/profile.sh` without a rebuild.
 
-### Official Signed Mirrors Catalog & Stage-0 Verification
-- `MirrorCatalogLogic` + `MirrorCatalogStore` load `app/assets/mirrors/mirrors-seed.json` and Tier-1 ETag-refreshed `Era-Nova/oronix-mirrors` `catalog/v1/index.json` + `.sig` via shared `EcdsaP256Logic` (pinned dedicated `mirrors-k1`/`k2` keys) with `catalogSeq` anti-rollback.
-- Catalog snapshots drive built-in mirrors, `backupId` fallback chains, healthy GitHub proxies (all-down falls back to all official prefixes), extra caches, Flake sources, locale defaults, and 1-tap Quick Profiles in `MirrorsActivity`.
-- `InstanceProvisioner.ensureBootstrapTar()` verifies Stage-0 Alpine 3.21.3 SHA-256 (`MirrorLogic.bootstrapExpectedSha256`) on cached reuse and downloads under a 32 MiB cap (`MAX_BOOTSTRAP_TAR_BYTES`).
+- Preserve `GSETTINGS_BACKEND=keyfile`, `GTK_A11Y=none`, `applications.menu` and idempotent `user-dirs.dirs` with a `set -eu`-safe fallback for pre-v0.5.7 instances.
+- Apply reviewed launch recipes from `app/assets/compat/app-recipes.json` or ETag refresh, including `WORDCRAFT_WAYLAND=1`. Reject dangerous env keys such as `LD_PRELOAD`, `PATH` and `ORONIX_*` in recipes and bundles.
 
-### Host-Side GitHub Flake Prefetch & Custom GitHub PAT
-- `GithubFlakeFetcher` prefetches `github:` archive tarballs via `PrefsStore.githubCandidateUrls` (default mirrors `hk.gh-proxy.org` and `gh-proxy.com`, retrying transient `502`/`503`/`504`) **outside** `SharedNixStore.NIX_LOCK`.
-- Prefetch enforces a 64 MiB cap, `MirrorLogic.validateHttpRedirect()` (blocking HTTPS→HTTP downgrades and non-loopback→loopback SSRF), Gzip validation, and bounded commit-SHA probing (`TarGzLogic.extractGithubArchiveRev()`).
-- `NIX_LOCK` is acquired only for `nix store prefetch-file --unpack --json`, canonical non-symlink verification (`<rootfs>/tmp` via `PosixFs.ensureSafeSubdir`, `unpackedDir`, `flake.nix`, `flake.lock`), and atomic GC-root pinning (`base-oronix-packages` for bases so Store's `nixpkgs-oronix-packages` is never clobbered).
-- `GithubFlakeFetcher` preserves `?narHash=` on `lockedFlakeUrl`, verifies explicit 40-hex SHAs and historical `narHash` pins, falls back via `NixCommonLogic.fallbackRevFromStorePath()`, preserves `exit 137` and `extra-substituters` in `prefetchFlakeInputsLocked()`, and relaxes direct-fallback timeouts to 15s connect / 30s stalled.
-- Custom GitHub PATs are stored in private `oronix_secrets` prefs excluded from `app/res/xml/backup_rules.xml` and `app/res/xml/data_extraction_rules.xml`.
-- `MirrorLogic.buildNixConf()` appends `!include /etc/nix/oronix-access-tokens.conf` **after** `!include /etc/nix/nix.local.conf`; `GuestFsSync.syncGuestGithubToken()` writes `extra-access-tokens = github.com=<token>` via `PosixFs.writePrivateTextIfChanged(..., 0600)` (`O_NOFOLLOW`, deleted when cleared).
+## Mirrors, credentials and archive import
 
-### Package Store Conflicts, Priorities & Config Bundles
-- `SourcesActivity` unifies Built-in Nix Sources, Custom Nix Flake Sources, Template & Preset Sources, and Download Acceleration links; `StoreActivity` / `NixStoreRepo` handle installs, batch updates, and GC.
-- `NixCommonLogic.parseProfileConflict()` parses `nix profile install`/`add` collisions (path, existing/new store paths & names, `remove` key, priority); `extractError()` retains bounded indented continuation lines after trailing `:`/`;`, and `GuestCommandRunner` logs the conflict summary to `AppLogStore`.
-- `NixStoreLogic.parseManifestJson()` reads per-element `priority` (default 5); `computeCoexistPriorities()` computes collision-free `[preferNew, preferExisting]` bounds across the live profile (excluding `replaceKey`).
-- `NixStoreRepo` throws `ProfileConflictException` for interactive resolution in `StorePackageDialog` (offline priority coexistence retries or conflict uninstall) and preserves non-default priorities across single/batch updates and rollbacks.
-- `ConfigBundleLogic` (`schemaVersion: 1`) exports `kind: "instance"` (Share Mode stripping `proxy`, `binds`, `vkIcd`, secrets) and `kind: "backup"` (Full Migration normalizing `guestGpuMode` `pinned` → `default`, keeping `mesa`, strictly excluding `github_token`, Turnip/SysVK circuit-breakers, `rootfsPath`, `/nix` blobs, and `$HOME` files).
-- Bundle import uses a categorized `UiKit` preview (SAF, HTTPS/GitHub Raw with mirror failover + SSRF checks, plus 1 Sync Target), never overwrites an existing rootfs, and calls `TemplateApplyHelper.applyPreReviewed()` (`official = false`, `allowVerifiedOronixGlue = true`).
+1. Verify mirror catalog v1 and its signature with dedicated pinned ECDSA P-256 keys and monotonic `catalogSeq`. Retain `app/assets/mirrors/mirrors-seed.json` offline. Use the snapshot for locale defaults, `backupId` chains, Quick Profiles, caches, flake sources and healthy GitHub proxies. If all are down try all official prefixes.
+2. Fetch GitHub archives **outside** `NIX_LOCK`. Retry transient 502/503/504. Direct fallback allows 15 s connect and 30 s stalled. Limit archives to 64 MiB, validate gzip and bound revision probing. Reject HTTPS downgrades and redirects from non-loopback to loopback.
+3. Keep extraction inside the canonical root including parents. Require `lstat` regular files for hardlink fallback. Drain PAX metadata over 1 MiB without losing tar framing.
+4. Serialize shared store writes. For prefetch, lock around `nix store prefetch-file --unpack --json`, canonical non-symlink checks on guest tmp, unpack directory, `flake.nix` and `flake.lock`, and atomic GC pinning. Separate `base-oronix-packages` from Store’s `nixpkgs-oronix-packages`.
+5. Preserve `?narHash=`, verify explicit 40-hex SHAs and historical hash pins, and retain store-path revision fallback, exit 137 and `extra-substituters`. Align Store’s default revision, NAR hash and path with upstream `oronix-packages/flake.lock`.
 
-## 3. Hard Invariants
+- Recheck PAT eligibility **on every hop**. Only direct HTTPS port 443 without userinfo to `api.github.com`, `github.com`, `codeload.github.com`, `raw.githubusercontent.com` or `gist.githubusercontent.com` may receive Bearer auth. Exclude mirrors and presigned CDNs. Disable redirects on rate-limit probes.
+- Keep PATs in private `oronix_secrets` outside backups. After the `nix.local.conf` include, emit `!include /etc/nix/oronix-access-tokens.conf`. Write `extra-access-tokens = github.com=<token>` only to that 0600 `O_NOFOLLOW` file and delete it when cleared. Keep secrets out of the config editor.
 
-- **`store/` isolation (Gate 4)**: `core`, `distro`, `gpu`, `display`, `input`, `x11`, `portal`, `platform`, `desktop`, and `usb` must NEVER import or reference `today.honkai.oronix.store.` (`tools/check-arch.sh`).
-- **Zero on-phone compilation**: default installs run `nix build --dry-run` first and substitute via `--max-jobs 0`; NEVER combine `--max-jobs 1` with `--option fallback true`.
-- **Closed Oronix glue allowlist**: `NixStoreLogic.isOnlyOronixGlueBuilds()` permits `--max-jobs 1 --offline` (after `--max-jobs 0` fetches deps) only for `oronix-preset-*`, `oronix-box64-*`, `oronix-wine*`, `oronix-gpu-{tools,info,smoke}`, `oronix-ai-tools`, `oronix-fonts.conf`, `builder.pl`, and `oronix-opengl-driver*`.
-- **Managed base allowlist & zero-Nix GPU**: `MirrorLogic.buildManagedBaseInstallCmd()` limits offline builds to `oronix-{runtime,runtime-desktop,runtime-cli,opengl-driver,fonts.conf,config,config-desktop,config-cli,nix-ld-libraries,alsa-pulse}.drv` + `builder.pl.drv`.
-- Guest GPU driver installation stays strictly zero-Nix (`/run/oronix/gpu:ro`).
-- **Nix `--priority` syntax & rollback**: `buildInstallCmd`/`buildRestoreFlakeCmd`/`buildInstallStorePathCmd` must emit space-separated `--priority <N>` (NEVER `--priority=<N>`) and guard replacement installs after `remove` with an `OLD_PROF`-verified `nix profile rollback`.
-- **Default flake pin alignment**: `NixStoreLogic.DEFAULT_REV`, `DEFAULT_NAR_HASH`, and `DEFAULT_STORE_PATH` must match `Era-Nova/oronix-packages/flake.lock` (checked by `NixStoreLogicTest`).
-- **Strict per-hop GitHub PAT gate**: `HttpClient` re-evaluates `GithubMirrorPolicy.shouldAttachGithubToken(cur)` on every redirect hop (`HttpClient.probeGithubRateLimit()` disables redirects).
-- `Authorization: Bearer` attaches ONLY on direct HTTPS port-443 first-party GitHub hosts (`api.github.com`, `github.com`, `codeload.github.com`, `raw.githubusercontent.com`, `gist.githubusercontent.com`, no userinfo) — NEVER mirrors, HTTP, or presigned CDNs (`objects.githubusercontent.com`, `release-assets.githubusercontent.com`).
-- **Third-party template source isolation**: `TemplateSourceLogic` caps custom catalogs at 16 (`<filesDir>/template-sources/<sourceId>.{json,etag}`), enforces `<sourceId>:<rawId>` anti-shadowing IDs, HTTPS-only + SSRF/userinfo rejection, and official-only quick-start/default.
-- Third-party presets force `allowLocalBuild = false`, zero green-light auto-install, and a mandatory Review dialog with default-unchecked `customApps` and `extraEnv`/`extraArgs`.
-- **Dangerous env & sensitive import review**: `AppCompatLogic` and `ConfigBundleLogic` hard-block dangerous env vars (`LD_PRELOAD`, `PATH`, `ORONIX_*`, etc.); bundle import leaves `customApps`, `extraEnv`/`extraArgs`, `networkAndSources`, and `hostBindsAndIcd` expanded verbatim and default-unchecked.
-- **Deferred preset customizations**: separate `TemplateLogic.hasBaseInstanceSettings()` from `hasAppCustomizations()` so failed/cancelled package preflights never leave broken `code=127` launchers.
-- Official preset loading (`InstanceStore.loadAndMigrate`, `TemplateLogic.readCustomApps()`) migrates legacy `vkcube-wayland` → `vkcube --wsi wayland` via `DesktopEntryLogic.migrateLegacyPresetCustomAppExec()` without modifying third-party catalogs.
-- **`TarGzExtractor` / `TarGzLogic` containment**: enforce canonical root containment (`ensureParentInside`, `isInsideOrEqual`), `lstat` `S_ISREG` on hardlink fallbacks, and drain oversized (>1 MiB `MAX_META_BYTES`) PAX entries without desynchronizing tar framing.
-- **Native `arm64-v8a` Runtime ABI**: `MirrorLogic.evaluateRuntimeAbi()` + `InstanceProvisioner.runtimeAbiStatus()` cross-check `Os.uname().machine`, `Build.SUPPORTED_64_BIT_ABIS`, and packaged `libjanux.so` ELF64 `e_machine`, blocking `x86_64`/translated emulators and missing `libjanux.so` before provisioning.
-- **Lock ordering**: NEVER nest `GuestGpuStore.GUEST_GPU_LOCK`, `TurnipStore.HOST_TURNIP_LOCK`, or `HOST_SYSVK_LOCK` inside `SharedNixStore.NIX_LOCK`, and NEVER bypass `NIX_LOCK` for shared `/nix` writes.
+## Substitution and profile transactions
 
-## 4. Why & Footguns
+- Run `nix build --dry-run` then substitute with `--max-jobs 0`. Never enable fallback with `--max-jobs 1`. Only use `--max-jobs 1 --offline` after fetching dependencies and validating the entire build set.
+- Store glue allowlist covers `oronix-preset-*`, `oronix-box64-*`, `oronix-wine*`, `oronix-gpu-{tools,info,smoke}`, `oronix-ai-tools`, `oronix-fonts.conf`, `builder.pl` and `oronix-opengl-driver*`.
+- Managed bases allow only `oronix-{runtime,runtime-desktop,runtime-cli,opengl-driver,fonts.conf,config,config-desktop,config-cli,nix-ld-libraries,alsa-pulse}.drv` and `builder.pl.drv`.
+- For `nix profile install` or `add` conflicts retain the path, both packages and store paths, removal key, priority and bounded indented error continuations. Log the summary. Offer removal or offline coexistence using collision-free priorities across the live profile excluding the replacement key.
+- Default priority is 5. Preserve custom values on single and batch updates and rollback. Emit two tokens `--priority <N>`. Nix rejects the equals form. Guard failed replacements after removal with `OLD_PROF`-verified `nix profile rollback`.
 
-- **Never download GitHub tarballs while holding `NIX_LOCK`**: network stalls would block every other instance's Nix operations; always prefetch archives first and enter `NIX_LOCK` only for store import and GC-root updates.
-- **Never emit `--priority=<N>`**: Nix rejects the equals form at CLI parse time; always emit two tokens `--priority <N>`.
-- **Keep `base-oronix-packages` distinct from `nixpkgs-oronix-packages`**: sharing one GC root allows Store index refreshes to clobber the managed base pin.
-- **Isolate software Lavapipe ICDs from hardware shims**: `Instance.resolveEffectiveVkIcd()` falls back to `GuestConfigLogic.LVP_VK_ICD` (`lvp_icd.aarch64.json`) when no hardware pack is active (bypassing DRM-only `powervr_mesa`), while `isSoftwareVkIcdSpec()` strictly blocks Zink, `libzinkkopper.so`, Electron ANGLE-Vulkan, and `vGBM`.
-- **Keep PATs out of `nix.conf`**: writing `extra-access-tokens` to `0600` `/etc/nix/oronix-access-tokens.conf` keeps secrets out of `ConfigEditorActivity` while preserving user overrides in `nix.local.conf`.
+## Presets and migration
 
-## 5. Verification
+- Cap custom catalogs at 16, cache per source under `<filesDir>/template-sources` and namespace IDs as `<sourceId>:<rawId>`. Require HTTPS, reject userinfo and SSRF. Reserve defaults and quick start for official sources.
+- Third-party presets disable local builds and automatic installation. Require review with custom apps, extra env and arguments unchecked. Defer app customization until package preflight succeeds to prevent broken launchers. Migrate `vkcube-wayland` to `vkcube --wsi wayland` only for official presets and existing instance data.
+- Schema v1 `instance` shares strip proxy, binds, Vulkan ICD and secrets. `backup` normalizes pinned GPU to default and retains Mesa. Exclude GitHub tokens, privacy settings, driver breakers, rootfs paths, Nix blobs and home files.
+- Allow SAF, HTTPS/GitHub Raw with mirror failover and SSRF checks, or one sync target. Preview sensitive fields expanded verbatim and unchecked, including apps, env, arguments, network/sources, host binds and ICD. Never overwrite a rootfs. Apply as unofficial, allowing only verified Oronix glue.
+
+## Known Debt (Do Not Imitate)
+
+The process-wide `SharedNixStore.NIX_LOCK` couples all instances. Keep HTTP prefetch and all three GPU locks outside it while it exists. Separate preparation from serialized mutation when changing ownership.
+
+## Verification
 
 ```bash
 # Static architecture gates (incl. Gate 4 store/ isolation) + all pure-JVM Java tests
