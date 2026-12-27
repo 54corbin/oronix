@@ -173,11 +173,12 @@ final class PortalNotification {
         try {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
-            String baseName = I18n.t(S.portal_notif_channel);
             nm.createNotificationChannel(new NotificationChannel(
-                CHANNEL_DESKTOP_NORMAL, baseName, NotificationManager.IMPORTANCE_DEFAULT));
+                CHANNEL_DESKTOP_NORMAL, I18n.t(S.portal_desktop_notif_channel),
+                NotificationManager.IMPORTANCE_DEFAULT));
             nm.createNotificationChannel(new NotificationChannel(
-                CHANNEL_DESKTOP_URGENT, baseName + " (!)", NotificationManager.IMPORTANCE_HIGH));
+                CHANNEL_DESKTOP_URGENT, I18n.t(S.portal_desktop_notif_urgent_channel),
+                NotificationManager.IMPORTANCE_HIGH));
         } catch (Throwable ignored) {}
     }
 
@@ -740,8 +741,8 @@ final class PortalNotification {
             String channelId = (snap.urgency == PortalNotificationLogic.URGENCY_CRITICAL)
                 ? CHANNEL_DESKTOP_URGENT
                 : CHANNEL_DESKTOP_NORMAL;
-            PendingIntent clickPi = buildPendingIntent(
-                PortalNotificationReceiver.ACTION_CLICK, snap.entryId, snap.generation, snap.slot, 0, -1);
+            PendingIntent clickPi = buildClickPendingIntent(
+                snap.entryId, snap.generation, snap.slot);
             PendingIntent dismissPi = buildPendingIntent(
                 PortalNotificationReceiver.ACTION_DISMISS, snap.entryId, snap.generation, snap.slot, 1, -1);
 
@@ -787,6 +788,21 @@ final class PortalNotification {
         } catch (Throwable t) {
             Log.w(TAG, "Desktop notification post failed: " + t.getMessage());
         }
+    }
+
+    private PendingIntent buildClickPendingIntent(long entryId, int generation, int slot) {
+        Intent intent = new Intent(dbus.ctx, PortalActivity.class);
+        intent.setAction(PortalNotificationReceiver.ACTION_CLICK);
+        intent.setData(Uri.fromParts("oronix-notif", dbus.instanceId + "/" + slot + "/0", null));
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        intent.putExtra(PortalNotificationReceiver.EXTRA_INSTANCE_ID, dbus.instanceId);
+        intent.putExtra(PortalNotificationReceiver.EXTRA_NONCE, callbackNonce);
+        intent.putExtra(PortalNotificationReceiver.EXTRA_ENTRY_KEY, entryId);
+        intent.putExtra(PortalNotificationReceiver.EXTRA_GENERATION, generation);
+        int reqCode = PENDING_REQ_BASE + slot * PENDING_REQ_STRIDE;
+        return PendingIntent.getActivity(
+            dbus.ctx, reqCode, intent,
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
     private PendingIntent buildPendingIntent(String action, long entryId, int generation,

@@ -271,6 +271,19 @@ public final class LinuxService extends Service {
             "USB Bridge disconnected via notification kill-switch");
     }
 
+    public static void syncApiNotifState() {
+    }
+
+    public static void setApiBridgeEnabled(Context ctx, boolean enabled) {
+        Context app = ctx != null ? ctx.getApplicationContext() : instance;
+        if (app == null) return;
+        PrefsStore.setApiBridgeEnabled(app, enabled);
+    }
+
+    public static void disableApiNow(Context ctx) {
+        setApiBridgeEnabled(ctx, false);
+    }
+
     private static void dispatchAction(Context ctx, String action, String instanceId, boolean foreground) {
         Intent i = new Intent(ctx, LinuxService.class).setAction(action);
         if (instanceId != null) i.putExtra(EXTRA_INSTANCE_ID, instanceId);

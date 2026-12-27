@@ -260,6 +260,7 @@ PURE_JVM_FILES=(
     "$JAVA_ROOT/portal/DbusCodec.java"
     "$JAVA_ROOT/portal/DocumentsLogic.java"
     "$JAVA_ROOT/portal/PortalFileChooserLogic.java"
+    "$JAVA_ROOT/portal/PortalNotificationLogic.java"
     "$JAVA_ROOT/x11/ClipboardLogic.java"
     "$JAVA_ROOT/x11/DndLogic.java"
     "$JAVA_ROOT/x11/X11WireCodec.java"
@@ -282,6 +283,8 @@ PURE_JVM_FILES=(
     "$JAVA_ROOT/usb/UsbStorageLogic.java"
     "$JAVA_ROOT/usb/UsbToolsLogic.java"
     "$JAVA_ROOT/api/ApiBridgeLogic.java"
+    "$JAVA_ROOT/api/ApiServerLogic.java"
+    "$JAVA_ROOT/api/ApiToolsLogic.java"
     "$JAVA_ROOT/ui/SettingsSearchLogic.java"
 )
 c5_err=0

@@ -302,6 +302,10 @@ public final class SessionManager {
         }
     }
 
+    public static boolean isInstanceApiActive(String instanceId) {
+        return false;
+    }
+
     static String vttyInstanceForPid(int pid) {
         if (pid <= 0) return "";
         synchronized (SESSIONS) {

@@ -136,6 +136,7 @@ public final class Instance {
     public String username = ""; /* empty = root; kept empty on legacy JSON load so /root stays intact */
     public boolean sharedSsh;
     public boolean usbBridgeEnabled = false;
+    public boolean apiBridgeEnabled = false;
     public String baseProfile = GuestConfigLogic.BASE_PROFILE_DESKTOP;
     public String guestGpuMode = ""; /* "" = legacy/unspecified; "default" | "pinned" | "mesa" */
     public String guestGpuPackId = ""; /* pinned /run/oronix/gpu/packs/<id> (empty when unset/legacy) */
@@ -384,6 +385,7 @@ public final class Instance {
         if (username != null && !username.isEmpty()) o.put("username", username);
         if (sharedSsh) o.put("sharedSsh", true);
         if (usbBridgeEnabled) o.put("usbBridgeEnabled", true);
+        if (apiBridgeEnabled) o.put("apiBridgeEnabled", true);
         o.put("baseProfile", effectiveBaseProfile());
         String normGpuMode = GuestConfigLogic.normalizeExplicitGuestGpuMode(guestGpuMode);
         if (!normGpuMode.isEmpty()) o.put("guestGpuMode", normGpuMode);
@@ -439,6 +441,7 @@ public final class Instance {
         }
         inst.sharedSsh = o.optBoolean("sharedSsh", false);
         inst.usbBridgeEnabled = o.optBoolean("usbBridgeEnabled", false);
+        inst.apiBridgeEnabled = o.optBoolean("apiBridgeEnabled", false);
         inst.baseProfile = GuestConfigLogic.normalizeBaseProfile(
             o.optString("baseProfile", GuestConfigLogic.BASE_PROFILE_DESKTOP));
         if (o.has("guestGpuMode") && !o.isNull("guestGpuMode")) {

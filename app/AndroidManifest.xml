@@ -225,5 +225,9 @@
             android:authorities="today.honkai.oronix.clipboard"
             android:exported="false"
             android:grantUriPermissions="true" />
+
+        <receiver
+            android:name=".portal.PortalNotificationReceiver"
+            android:exported="false" />
     </application>
 </manifest>
