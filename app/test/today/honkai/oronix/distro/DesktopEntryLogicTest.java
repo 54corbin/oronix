@@ -2,9 +2,11 @@ package today.honkai.oronix.distro;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Locale;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.GuestScriptAssets;
+import today.honkai.oronix.core.MirrorLogic;
 
 public final class DesktopEntryLogicTest {
     private static int passed = 0;
@@ -456,6 +458,149 @@ public final class DesktopEntryLogicTest {
                 tplName + " aligns with GuestConfigLogic vGBM constants");
         }
 
+        /* 12. Idempotent set -eu-safe PATH fallback in launch scripts (root & non-root) */
+        String pathSnippet = DesktopEntryLogic.buildPathFallbackSnippet();
+        check(pathSnippet.contains("${HOME:-/root}")
+                && pathSnippet.contains("/.nix-profile/bin")
+                && pathSnippet.contains("/.local/state/oronix/runtime/bin")
+                && pathSnippet.contains("/nix/var/nix/profiles/default/bin"),
+            "buildPathFallbackSnippet uses ${HOME:-/root} and includes all 3 critical Nix bin dirs");
+        String plainScript = DesktopEntryLogic.buildLaunchScript(
+            "demo", "demo", "Demo", "demo.desktop", "", false, true, true, "", "PATH=/custom/override\n");
+        check(plainScript.startsWith(pathSnippet),
+            "buildLaunchScript emits PATH fallback at the top of generated script");
+        check(plainScript.indexOf(pathSnippet) < plainScript.indexOf("export XDG_SESSION_TYPE="),
+            "PATH fallback runs before generic Wayland/X11 env exports");
+        check(plainScript.indexOf(pathSnippet) < plainScript.indexOf("export PATH='/custom/override'\n"),
+            "per-app extraEnv PATH override runs after PATH fallback");
+        check("demo".equals(DesktopEntryLogic.extractExecLine(plainScript, "fallback")),
+            "extractExecLine stays clean with PATH fallback prepended");
+        if (new File("/bin/sh").canExecute()) {
+            try {
+                testPathFallbackInShell();
+            } catch (Exception ex) {
+                throw new AssertionError("PATH fallback shell tests failed: " + ex.getMessage(), ex);
+            }
+        }
+
+        /* 13. Symlink repair decision, target sanitization, and guest env health formatting */
+        String expectedProf = MirrorLogic.nixInstanceProfilePath("demo");
+        check(DesktopEntryLogic.needsSymlinkRepair(false, false, null, expectedProf),
+            "needsSymlinkRepair triggers when missing");
+        check(DesktopEntryLogic.needsSymlinkRepair(true, false, null, expectedProf),
+            "needsSymlinkRepair triggers when not a symlink");
+        check(DesktopEntryLogic.needsSymlinkRepair(true, true, null, expectedProf),
+            "needsSymlinkRepair triggers when readlink returns null");
+        check(DesktopEntryLogic.needsSymlinkRepair(true, true, MirrorLogic.LEGACY_NIX_PROFILE, expectedProf),
+            "needsSymlinkRepair triggers for legacy profile target");
+        check(DesktopEntryLogic.needsSymlinkRepair(true, true, "/nix/var/nix/profiles/default", expectedProf),
+            "needsSymlinkRepair triggers for unexpected default profile target");
+        check(DesktopEntryLogic.needsSymlinkRepair(true, true, "/home/alice/.local/state/nix/profiles/profile", expectedProf),
+            "needsSymlinkRepair triggers for XDG nix profile hijack");
+        check(DesktopEntryLogic.needsSymlinkRepair(true, true, MirrorLogic.nixInstanceProfilePath("other"), expectedProf),
+            "needsSymlinkRepair triggers for another instance profile target");
+        check(!DesktopEntryLogic.needsSymlinkRepair(true, true, expectedProf, expectedProf),
+            "needsSymlinkRepair is false for exact expected target");
+        check(!DesktopEntryLogic.needsSymlinkRepair(false, false, null, ""),
+            "needsSymlinkRepair is false when expected target is empty");
+
+        check("/nix/var/nix/profiles/per-user/root/profile".equals(
+                DesktopEntryLogic.sanitizeGuestLinkTarget("/nix/var/nix/profiles/per-user/root/profile")),
+            "sanitizeGuestLinkTarget preserves safe legacy guest profile path");
+        check("/nix/var/nix/profiles/oronix/<id>/profile".equals(
+                DesktopEntryLogic.sanitizeGuestLinkTarget("/nix/var/nix/profiles/oronix/my-secret-box/profile")),
+            "sanitizeGuestLinkTarget redacts instance ID under profiles root");
+        check("/nix/var/nix/gcroots/oronix/<id>/runtime".equals(
+                DesktopEntryLogic.sanitizeGuestLinkTarget("/nix/var/nix/gcroots/oronix/my-secret-box/runtime")),
+            "sanitizeGuestLinkTarget redacts instance ID under gcroots root");
+        check("/home/<redacted>/.local/state/nix/profiles/profile".equals(
+                DesktopEntryLogic.sanitizeGuestLinkTarget("/home/alice/.local/state/nix/profiles/profile")),
+            "sanitizeGuestLinkTarget redacts guest username");
+        check("<host-path>".equals(
+                DesktopEntryLogic.sanitizeGuestLinkTarget("/data/user/0/today.honkai.oronix/files/nix/profile")),
+            "sanitizeGuestLinkTarget strips /data/user/0 host path");
+        check("<host-path>".equals(
+                DesktopEntryLogic.sanitizeGuestLinkTarget("/storage/emulated/0/Download/link")),
+            "sanitizeGuestLinkTarget strips /storage/emulated host path");
+        check("<host-path>".equals(
+                DesktopEntryLogic.sanitizeGuestLinkTarget("/sdcard/foo")),
+            "sanitizeGuestLinkTarget strips /sdcard host path");
+        check("<redacted>".equals(
+                DesktopEntryLogic.sanitizeGuestLinkTarget("/tmp/ghp_1234567890abcdef123456")),
+            "sanitizeGuestLinkTarget redacts literal GitHub token");
+        String delimSanitized = DesktopEntryLogic.sanitizeGuestLinkTarget("/tmp/a(b),c\nd");
+        check(!delimSanitized.contains("(") && !delimSanitized.contains(")")
+                && !delimSanitized.contains(",") && !delimSanitized.contains("\n"),
+            "sanitizeGuestLinkTarget removes parens, commas, and newlines: " + delimSanitized);
+        String longSanitized = DesktopEntryLogic.sanitizeGuestLinkTarget(
+            "/nix/store/" + "a".repeat(120) + "-demo");
+        check(longSanitized.length() == 80 && longSanitized.endsWith("..."),
+            "sanitizeGuestLinkTarget caps length at 80 chars: " + longSanitized);
+
+        check("ok".equals(DesktopEntryLogic.classifySymlinkState(true, true, expectedProf, expectedProf, true)),
+            "classifySymlinkState ok");
+        check("missing".equals(DesktopEntryLogic.classifySymlinkState(false, false, null, expectedProf, true)),
+            "classifySymlinkState missing");
+        check("not-symlink".equals(DesktopEntryLogic.classifySymlinkState(true, false, null, expectedProf, true)),
+            "classifySymlinkState not-symlink");
+        check("mismatch(<unreadable>)".equals(DesktopEntryLogic.classifySymlinkState(true, true, null, expectedProf, true)),
+            "classifySymlinkState unreadable symlink target");
+        check("mismatch(/nix/var/nix/profiles/per-user/root/profile)".equals(
+                DesktopEntryLogic.classifySymlinkState(true, true, MirrorLogic.LEGACY_NIX_PROFILE, expectedProf, true)),
+            "classifySymlinkState mismatch includes sanitized target");
+        check("mismatch(<host-path>)".equals(
+                DesktopEntryLogic.classifySymlinkState(true, true, "/data/user/0/today.honkai.oronix/x", expectedProf, true)),
+            "classifySymlinkState mismatch redacts host path");
+        check("mismatch".equals(DesktopEntryLogic.classifySymlinkState(true, true, "/nix/store/old", "/nix/var/nix/gcroots/oronix/a/runtime", false)),
+            "classifySymlinkState compact mismatch for runtime link");
+
+        check("ok(0644)".equals(DesktopEntryLogic.classifyProfileScriptState(true, true, false, 0644, 1024L, 0755)),
+            "classifyProfileScriptState ok(0644)");
+        check("missing".equals(DesktopEntryLogic.classifyProfileScriptState(false, false, false, 0, 0L, 0755)),
+            "classifyProfileScriptState missing");
+        check("unreadable(0600)".equals(DesktopEntryLogic.classifyProfileScriptState(true, true, false, 0600, 1024L, 0755)),
+            "classifyProfileScriptState unreadable(0600)");
+        check("unreadable(0000)".equals(DesktopEntryLogic.classifyProfileScriptState(true, true, false, 0000, 1024L, 0755)),
+            "classifyProfileScriptState unreadable(0000)");
+        check("unreadable(dir=0700)".equals(DesktopEntryLogic.classifyProfileScriptState(true, true, false, 0644, 1024L, 0700)),
+            "classifyProfileScriptState unreadable parent dir 0700");
+        check("unreadable(dir=0000)".equals(DesktopEntryLogic.classifyProfileScriptState(false, false, false, -1, 0L, 0000)),
+            "classifyProfileScriptState unreadable parent dir on EACCES");
+        check("empty(0644)".equals(DesktopEntryLogic.classifyProfileScriptState(true, true, false, 0644, 0L, 0755)),
+            "classifyProfileScriptState empty(0644)");
+        check("symlink".equals(DesktopEntryLogic.classifyProfileScriptState(true, false, true, 0777, 10L, 0755)),
+            "classifyProfileScriptState symlink");
+        check("not-file".equals(DesktopEntryLogic.classifyProfileScriptState(true, false, false, 0755, 4096L, 0755)),
+            "classifyProfileScriptState not-file");
+
+        check("nixProfile=ok, zzNix=ok(0644), runtime=ok".equals(
+                DesktopEntryLogic.formatGuestEnvHealth("ok", null, "ok(0644)", "ok", null)),
+            "formatGuestEnvHealth healthy fake-root");
+        check("nixProfile=ok, zzNix=ok(0644), runtime=ok".equals(
+                DesktopEntryLogic.formatGuestEnvHealth("ok", "ok", "ok(0644)", "ok", "ok")),
+            "formatGuestEnvHealth healthy non-root stays concise");
+        check("nixProfile=ok, homeNixProfile=missing, zzNix=ok(0644), runtime=ok, homeRuntime=mismatch".equals(
+                DesktopEntryLogic.formatGuestEnvHealth("ok", "missing", "ok(0644)", "ok", "mismatch")),
+            "formatGuestEnvHealth surfaces non-root home link problems without username");
+        check("nixProfile=mismatch(/nix/var/nix/profiles/per-user/root/profile), zzNix=unreadable(0600), runtime=missing".equals(
+                DesktopEntryLogic.formatGuestEnvHealth(
+                    "mismatch(/nix/var/nix/profiles/per-user/root/profile)", null, "unreadable(0600)", "missing", null)),
+            "formatGuestEnvHealth degraded summary");
+
+        /* 14. GuestFsSync split-sync, symlink repair, and health-probe source contract */
+        try {
+            File gfsFile = new File("app/java/today/honkai/oronix/distro/GuestFsSync.java");
+            String gfsSrc = new String(Files.readAllBytes(gfsFile.toPath()), StandardCharsets.UTF_8);
+            check(gfsSrc.contains("public static void syncLoginProfileScript(Context ctx, Instance inst)")
+                    && gfsSrc.contains("public static String summarizeGuestEnvHealth(Instance inst)")
+                    && gfsSrc.contains("DesktopEntryLogic.needsSymlinkRepair(")
+                    && gfsSrc.contains("AppLogStore.CAT_EVENT")
+                    && gfsSrc.contains("\"fs-sync\""),
+                "GuestFsSync exposes split login profile sync, symlink repair, fs-sync logging, and health summary");
+        } catch (Exception ex) {
+            throw new AssertionError("GuestFsSync source check failed: " + ex.getMessage(), ex);
+        }
+
         System.out.println("DesktopEntryLogicTest: " + passed + " checks passed");
     }
 
@@ -799,5 +944,97 @@ public final class DesktopEntryLogicTest {
         } catch (Exception e) {
             throw new AssertionError("sh eval failed: " + e.getMessage(), e);
         }
+    }
+
+    private static void testPathFallbackInShell() throws Exception {
+        String launchRoot = DesktopEntryLogic.buildLaunchScript(
+            "demo", "demo", "Demo", "demo.desktop", "", true, true, true, "", "");
+        String launchUser = DesktopEntryLogic.buildLaunchScript(
+            "demo", "demo", "Demo", "demo.desktop", "", false, true, true, "", "");
+        String probeRoot = launchRoot.replace("exec demo", "printf '%s' \"$PATH\"");
+        String probeUser = launchUser.replace("exec demo", "printf '%s' \"$PATH\"");
+
+        /* 1. Unset HOME & unset PATH under set -eu */
+        String rUnset = evalPathStrict(null, null, probeRoot);
+        check("/root/.nix-profile/bin:/root/.local/state/oronix/runtime/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin".equals(rUnset),
+            "unset HOME+PATH under set -eu populates root fallback with profile before runtime: " + rUnset);
+
+        /* 2. Empty HOME & empty PATH under set -eu */
+        String rEmpty = evalPathStrict("", "", probeRoot);
+        check("/root/.nix-profile/bin:/root/.local/state/oronix/runtime/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin".equals(rEmpty),
+            "empty HOME+PATH under set -eu populates root fallback: " + rEmpty);
+
+        /* 3. Root HOME with bare Alpine PATH (zz-oronix-nix.sh missing/skipped) */
+        String rRootBare = evalPathStrict("/root", "/usr/bin:/bin", probeRoot);
+        check("/root/.nix-profile/bin:/root/.local/state/oronix/runtime/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin".equals(rRootBare),
+            "root bare PATH gets profile before runtime before default: " + rRootBare);
+
+        /* 4. Non-root HOME with bare PATH uses $HOME (never hardcoded /root) */
+        String rUserBare = evalPathStrict("/home/alice", "/usr/bin:/bin", probeUser);
+        check("/home/alice/.nix-profile/bin:/home/alice/.local/state/oronix/runtime/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin".equals(rUserBare),
+            "non-root bare PATH uses $HOME without hardcoding /root: " + rUserBare);
+
+        /* 5. Already populated zz-oronix-nix.sh PATH stays verbatim with zero duplicates */
+        String zzPath = "/root/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/root/.local/state/oronix/runtime/bin:/usr/bin:/bin";
+        String rZz = evalPathStrict("/root", zzPath, probeRoot);
+        check(zzPath.equals(rZz),
+            "already-populated zz-oronix-nix.sh PATH is unchanged with no duplicates: " + rZz);
+
+        /* 6. Idempotent on second execution for both root and non-root */
+        String doubleSnippet = DesktopEntryLogic.buildPathFallbackSnippet()
+            + DesktopEntryLogic.buildPathFallbackSnippet()
+            + "printf '%s' \"$PATH\"";
+        check(rRootBare.equals(evalPathStrict("/root", "/usr/bin:/bin", doubleSnippet)),
+            "double execution for root is idempotent");
+        check(rUserBare.equals(evalPathStrict("/home/alice", "/usr/bin:/bin", doubleSnippet)),
+            "double execution for non-root is idempotent");
+
+        /* 7. Partial PATH: profile present, runtime & default missing -> keeps profile before runtime & no dupes */
+        String rProfOnly = evalPathStrict("/root", "/custom:/root/.nix-profile/bin:/usr/bin:/bin", probeRoot);
+        check("/custom:/root/.nix-profile/bin:/root/.local/state/oronix/runtime/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin".equals(rProfOnly),
+            "partial PATH with profile keeps /custom first and profile before runtime: " + rProfOnly);
+
+        /* 8. Partial PATH: profile alone with no trailing entries -> no trailing colon */
+        String rProfAlone = evalPathStrict("/home/bob", "/home/bob/.nix-profile/bin", probeUser);
+        check("/home/bob/.nix-profile/bin:/home/bob/.local/state/oronix/runtime/bin:/nix/var/nix/profiles/default/bin".equals(rProfAlone),
+            "partial PATH with sole profile adds runtime/default cleanly without trailing colon: " + rProfAlone);
+
+        /* 9. Partial PATH: runtime present, profile & default missing -> prepends profile before runtime */
+        String rRtOnly = evalPathStrict("/root", "/root/.local/state/oronix/runtime/bin:/usr/bin:/bin", probeRoot);
+        check("/root/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/root/.local/state/oronix/runtime/bin:/usr/bin:/bin".equals(rRtOnly),
+            "partial PATH with runtime prepends profile before runtime without duplicating runtime: " + rRtOnly);
+
+        /* 10. HOME with spaces stays quoted and set -eu safe */
+        String rSpace = evalPathStrict("/tmp/my home", "/usr/bin:/bin", probeUser);
+        check("/tmp/my home/.nix-profile/bin:/tmp/my home/.local/state/oronix/runtime/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin".equals(rSpace),
+            "HOME containing spaces works safely under set -eu: " + rSpace);
+
+        /* 11. Temporary shell variables are cleaned up */
+        String leakProbe = DesktopEntryLogic.buildPathFallbackSnippet()
+            + "printf '%s|%s|%s|%s|%s|%s|%s' "
+            + "\"${_oronix_home-U}\" \"${_oronix_prof-U}\" \"${_oronix_add-U}\" "
+            + "\"${_oronix_pd-U}\" \"${_oronix_p-U}\" \"${_oronix_pre-U}\" \"${_oronix_post-U}\"";
+        check("U|U|U|U|U|U|U".equals(evalPathStrict("/root", "/usr/bin:/bin", leakProbe)),
+            "PATH fallback unsets all temporary variables (missing-profile branch)");
+        check("U|U|U|U|U|U|U".equals(evalPathStrict("/root", "/root/.nix-profile/bin:/usr/bin:/bin", leakProbe)),
+            "PATH fallback unsets all temporary variables (present-profile branch)");
+    }
+
+    private static String evalPathStrict(String home, String initPath, String script) throws Exception {
+        StringBuilder full = new StringBuilder();
+        if (home == null) full.append("unset HOME\n");
+        if (initPath == null) full.append("unset PATH\n");
+        full.append(script);
+        ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-eu", "-c", full.toString());
+        if (home == null) pb.environment().remove("HOME");
+        else pb.environment().put("HOME", home);
+        if (initPath == null) pb.environment().remove("PATH");
+        else pb.environment().put("PATH", initPath);
+        Process p = pb.start();
+        byte[] out = p.getInputStream().readAllBytes();
+        byte[] err = p.getErrorStream().readAllBytes();
+        int rc = p.waitFor();
+        check(rc == 0, "strict /bin/sh -eu exit " + rc + " stderr=" + new String(err, StandardCharsets.UTF_8));
+        return new String(out, StandardCharsets.UTF_8);
     }
 }

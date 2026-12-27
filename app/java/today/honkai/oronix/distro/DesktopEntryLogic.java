@@ -4,9 +4,11 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.GuestScriptAssets;
+import today.honkai.oronix.core.MirrorLogic;
 
 /** Pure-JVM .desktop parsing, app compatibility recipe matching, and launch script generation. */
 public final class DesktopEntryLogic {
@@ -28,6 +30,11 @@ public final class DesktopEntryLogic {
 
     private static final Pattern ELECTRON_WRAPPER_HINT = Pattern.compile(
         "(?<![A-Za-z0-9_])NIXOS_OZONE_WL(?![A-Za-z0-9_])|/libexec/electron(?:/|[\\s\"';|&]|$)|/bin/electron(?:[\\s\"';|&]|$)");
+    private static final int MAX_SANITIZED_LINK_TARGET_LEN = 80;
+    private static final Pattern HOME_USER_SEGMENT = Pattern.compile("(/home/)([^/]+)");
+    private static final Pattern HOST_ANDROID_PATH = Pattern.compile(
+        "^(?:/data/(?:user/\\d+|data|media/\\d+|local|misc|app)(?:/|$)|/storage(?:/|$)|/(?:mnt/)?sdcard(?:/|$)|/mnt/user(?:/|$)|/(?:apex|vendor|system)(?:/|$))"
+        + "|(?:/data/(?:user/\\d+|data|media/\\d+)/|/storage/emulated/\\d+/|/storage/[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}/|(?:/mnt)?/sdcard/)");
     private static volatile AppCompatLogic.Rules activeRules = AppCompatLogic.defaultRules();
 
     private DesktopEntryLogic() {}
@@ -351,6 +358,156 @@ public final class DesktopEntryLogic {
             compatGlycin, compatSandbox, extraArgs, extraEnv, false);
     }
 
+    /**
+     * Compact, {@code set -eu}-safe, POSIX-compatible idempotent {@code PATH} fallback emitted at
+     * the top of launch scripts so Nix profile and runtime bins remain resolvable even if
+     * {@code /etc/profile.d/zz-oronix-nix.sh} did not populate {@code PATH}.
+     */
+    public static String buildPathFallbackSnippet() {
+        return "_oronix_home=\"${HOME:-/root}\"\n"
+            + "PATH=\"${PATH:-/usr/bin:/bin}\"\n"
+            + "_oronix_prof=\"$_oronix_home/.nix-profile/bin\"\n"
+            + "_oronix_add=\"\"\n"
+            + "for _oronix_pd in \"$_oronix_home/.local/state/oronix/runtime/bin\" /nix/var/nix/profiles/default/bin; do\n"
+            + "  case \":$PATH:\" in\n"
+            + "    *:\"$_oronix_pd\":*) ;;\n"
+            + "    *) _oronix_add=\"${_oronix_add:+$_oronix_add:}$_oronix_pd\" ;;\n"
+            + "  esac\n"
+            + "done\n"
+            + "case \":$PATH:\" in\n"
+            + "  *:\"$_oronix_prof\":*)\n"
+            + "    if [ -n \"$_oronix_add\" ]; then\n"
+            + "      _oronix_p=\":$PATH:\"\n"
+            + "      _oronix_pre=${_oronix_p%%:\"$_oronix_prof\":*}\n"
+            + "      _oronix_post=${_oronix_p#*:\"$_oronix_prof\":}\n"
+            + "      PATH=\"${_oronix_pre:+${_oronix_pre#:}:}$_oronix_prof:$_oronix_add${_oronix_post:+:${_oronix_post%:}}\"\n"
+            + "    fi\n"
+            + "    ;;\n"
+            + "  *) PATH=\"$_oronix_prof${_oronix_add:+:$_oronix_add}:$PATH\" ;;\n"
+            + "esac\n"
+            + "export PATH\n"
+            + "unset _oronix_home _oronix_prof _oronix_add _oronix_pd _oronix_p _oronix_pre _oronix_post\n";
+    }
+
+    /** Returns {@code true} when a managed guest symlink is missing, not a symlink, unreadable, or mismatched. */
+    public static boolean needsSymlinkRepair(boolean exists, boolean isSymlink,
+                                             String actualTarget, String expectedTarget) {
+        if (expectedTarget == null || expectedTarget.isEmpty()) return false;
+        return !exists || !isSymlink || actualTarget == null || !expectedTarget.equals(actualTarget);
+    }
+
+    /**
+     * Sanitizes a guest symlink target for diagnostics so raw host paths, usernames, instance IDs,
+     * tokens, control characters, and delimiter characters cannot leak into reports.
+     */
+    public static String sanitizeGuestLinkTarget(String rawTarget) {
+        if (rawTarget == null) return "<empty>";
+        String trimmed = rawTarget.trim();
+        if (trimmed.isEmpty()) return "<empty>";
+        StringBuilder cleaned = new StringBuilder(Math.min(trimmed.length(), 160));
+        for (int i = 0; i < trimmed.length() && cleaned.length() < 160; i++) {
+            char c = trimmed.charAt(i);
+            if (c <= 0x20 || c >= 0x7f || c == '(' || c == ')' || c == ',') {
+                cleaned.append('_');
+            } else {
+                cleaned.append(c);
+            }
+        }
+        String s = cleaned.toString();
+        if (HOST_ANDROID_PATH.matcher(s).find()) {
+            return "<host-path>";
+        }
+        String lower = s.toLowerCase(Locale.US);
+        if (lower.contains("ghp_") || lower.contains("gho_") || lower.contains("ghu_")
+                || lower.contains("ghs_") || lower.contains("ghr_") || lower.contains("github_pat_")
+                || lower.contains("token=") || lower.contains("password=") || lower.contains("secret=")) {
+            return "<redacted>";
+        }
+        Matcher hm = HOME_USER_SEGMENT.matcher(s);
+        if (hm.find()) {
+            s = hm.replaceAll("$1<redacted>");
+        }
+        s = redactInstanceScopedNixRoot(s, MirrorLogic.NIX_PROFILES_ROOT + "/");
+        s = redactInstanceScopedNixRoot(s, MirrorLogic.NIX_GCROOTS_ROOT + "/");
+        if (s.length() > MAX_SANITIZED_LINK_TARGET_LEN) {
+            return s.substring(0, MAX_SANITIZED_LINK_TARGET_LEN - 3) + "...";
+        }
+        return s;
+    }
+
+    private static String redactInstanceScopedNixRoot(String path, String rootPrefix) {
+        if (!path.startsWith(rootPrefix)) return path;
+        int start = rootPrefix.length();
+        int slash = path.indexOf('/', start);
+        if (slash < 0) {
+            return start < path.length() ? (rootPrefix + "<id>") : path;
+        }
+        return rootPrefix + "<id>" + path.substring(slash);
+    }
+
+    /** Classifies a managed guest symlink as {@code ok}, {@code missing}, {@code not-symlink}, or {@code mismatch[...]}. */
+    public static String classifySymlinkState(boolean exists, boolean isSymlink,
+                                              String actualTarget, String expectedTarget,
+                                              boolean includeMismatchTarget) {
+        if (!exists) return "missing";
+        if (!isSymlink) return "not-symlink";
+        if (actualTarget == null || actualTarget.isEmpty()) {
+            return includeMismatchTarget ? "mismatch(<unreadable>)" : "mismatch";
+        }
+        if (expectedTarget != null && !expectedTarget.isEmpty() && expectedTarget.equals(actualTarget)) {
+            return "ok";
+        }
+        return includeMismatchTarget
+            ? ("mismatch(" + sanitizeGuestLinkTarget(actualTarget) + ")")
+            : "mismatch";
+    }
+
+    /** Classifies {@code /etc/profile.d/zz-oronix-nix.sh} presence, type, and permissions. */
+    public static String classifyProfileScriptState(boolean exists, boolean isRegularFile, boolean isSymlink,
+                                                    int fileModeBits, long fileSizeBytes, int parentDirModeBits) {
+        if (!exists) {
+            if (fileModeBits < 0) {
+                if (parentDirModeBits >= 0 && (parentDirModeBits & 0555) != 0555) {
+                    return "unreadable(dir=" + String.format(Locale.US, "0%03o", parentDirModeBits & 0777) + ")";
+                }
+                return "unreadable";
+            }
+            return "missing";
+        }
+        if (!isRegularFile) return isSymlink ? "symlink" : "not-file";
+        int perm = fileModeBits & 0777;
+        String oct = String.format(Locale.US, "0%03o", perm);
+        if ((perm & 0444) != 0444) {
+            return "unreadable(" + oct + ")";
+        }
+        if (parentDirModeBits >= 0 && (parentDirModeBits & 0555) != 0555) {
+            return "unreadable(dir=" + String.format(Locale.US, "0%03o", parentDirModeBits & 0777) + ")";
+        }
+        if (fileSizeBytes <= 0L) {
+            return "empty(" + oct + ")";
+        }
+        return "ok(" + oct + ")";
+    }
+
+    /** Formats the redacted single-line guest environment health summary for diagnostics. */
+    public static String formatGuestEnvHealth(String rootNixProfileState, String homeNixProfileState,
+                                              String zzNixState, String rootRuntimeState,
+                                              String homeRuntimeState) {
+        StringBuilder sb = new StringBuilder(96);
+        sb.append("nixProfile=").append(rootNixProfileState != null && !rootNixProfileState.isEmpty()
+            ? rootNixProfileState : "unknown");
+        if (homeNixProfileState != null && !homeNixProfileState.isEmpty() && !"ok".equals(homeNixProfileState)) {
+            sb.append(", homeNixProfile=").append(homeNixProfileState);
+        }
+        sb.append(", zzNix=").append(zzNixState != null && !zzNixState.isEmpty() ? zzNixState : "unknown");
+        sb.append(", runtime=").append(rootRuntimeState != null && !rootRuntimeState.isEmpty()
+            ? rootRuntimeState : "unknown");
+        if (homeRuntimeState != null && !homeRuntimeState.isEmpty() && !"ok".equals(homeRuntimeState)) {
+            sb.append(", homeRuntime=").append(homeRuntimeState);
+        }
+        return sb.toString();
+    }
+
     public static String buildLaunchScript(String execClean, String execBase, String wmClass,
                                     String key, int recipe, String workDir, boolean fakeRoot,
                                     boolean compatGlycin, boolean compatSandbox,
@@ -358,6 +515,7 @@ public final class DesktopEntryLogic {
         AppCompatLogic.Rules rules = activeRules;
         Map<String, String> appDefaults = rules.resolveAppEnvDefaults(execBase, key);
         StringBuilder sb = new StringBuilder();
+        sb.append(buildPathFallbackSnippet());
         /* Safe per-app defaults from compat/app-recipes.json run BEFORE generic fallbacks and user extraEnv,
          * preserving instance-level env vars via ${KEY+x} while letting recipe X11 and per-app extraEnv win. */
         if (!appDefaults.isEmpty()) {
