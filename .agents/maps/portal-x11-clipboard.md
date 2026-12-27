@@ -1,4 +1,4 @@
-<!-- owns: app/java/today/honkai/oronix/portal/, app/java/today/honkai/oronix/x11/ -->
+<!-- owns: app/java/today/honkai/oronix/portal/, app/java/today/honkai/oronix/x11/, app/java/today/honkai/oronix/api/ -->
 <!-- tests: make test-java -->
 
 # Portal, X11 Bridges & Clipboard

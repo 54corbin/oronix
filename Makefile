@@ -436,6 +436,7 @@ test-java:
 			app/java/today/honkai/oronix/usb/UsbServerLogic.java \
 			app/java/today/honkai/oronix/usb/UsbStorageLogic.java \
 			app/java/today/honkai/oronix/usb/UsbToolsLogic.java \
+			app/java/today/honkai/oronix/api/ApiBridgeLogic.java \
 			app/java/today/honkai/oronix/ui/SettingsSearchLogic.java \
 			app/test/today/honkai/oronix/I18nTest.java \
 			app/test/today/honkai/oronix/core/ComponentHubLogicTest.java \
