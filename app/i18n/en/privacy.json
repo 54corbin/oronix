@@ -24,7 +24,6 @@
   "privacy.cast_warn_confirm": "Enable Anyway",
   "privacy.cast_warn_msg": "Aquicast bypasses screen protection while streaming and stops automatically when Oronix locks.",
   "privacy.cast_warn_title": "Streaming Bypasses Protection",
-  "privacy.entry_sub": "App lock, screen & notification privacy",
   "privacy.ext_locked": "Oronix is locked",
   "privacy.ext_non_hdcp_toast": "Screen protection active: non-HDCP wireless displays may be blank",
   "privacy.hide_notif_sub": "Hide instance, window & cast details",
