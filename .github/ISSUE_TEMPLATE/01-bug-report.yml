@@ -1,0 +1,99 @@
+name: "🐛 Bug Report / 缺陷反馈"
+description: "Report a crash, runtime/GUI bug, or broken Linux app / 反馈闪退、运行时/界面缺陷或 Linux 应用异常"
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Chinese welcome / 支持中文或英文填写。GPU 加速或新机型实测请改用 **GPU** 模板。
+        Known limits (`rc=137`, `x86_64` emulators, unsupported GPUs): [Docs](https://github.com/Era-Nova/oronix/blob/master/docs/security-and-limitations.md) · [已知限制](https://github.com/Era-Nova/oronix/blob/master/docs/zh-CN/security-and-limitations.md)
+
+  - type: checkboxes
+    id: precheck
+    attributes:
+      label: "Before Submitting / 提交前确认"
+      options:
+        - label: "Searched existing issues & checked Known Limitations / 已搜索现有 Issue 并查阅已知限制"
+          required: true
+        - label: "Occurs in the Oronix main app (not solely a driver pack or companion APK) / 问题属于 Oronix 主程序"
+          required: true
+
+  - type: dropdown
+    id: subsystem
+    attributes:
+      label: "Affected Subsystem / 涉及模块"
+      description: "Multi-select / 可多选"
+      multiple: true
+      options:
+        - "janux Runtime & Mounts / 运行时与挂载"
+        - "Wayland / X11 / Desktop WM / 窗口与桌面"
+        - "GPU / Turnip / PanVK / Zink / vGBM / GPU 加速"
+        - "Nix Store / Mirrors / Instances / Backup / 商店、实例与备份"
+        - "Input / Keyboard / IME / Stylus / 输入法、键盘与手写笔"
+        - "External Display / Tablet Mode / Aquicast / 投屏、数位板与串流"
+        - "Audio / Mic / Gamepad / 音频、麦克风与手柄"
+        - "USB / Virtual Serial / Storage / USB 透传、串口与存储"
+        - "Portal / Files (SAF) / Clipboard / DnD / 文件、剪贴板与拖放"
+        - "Background Survival / rc=137 / Diagnostics / 后台保活与诊断"
+        - "Privacy / Updates / UI / Settings / 隐私、更新与界面"
+        - "Other / 其他"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: "Oronix Version / Oronix 版本"
+      description: "Settings → About Oronix / 设置 → 关于 Oronix"
+      placeholder: "v0.5.11 (release) / v0.5.11-rc5 (debug)"
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: "Device, SoC & Android / 设备型号、SoC 与 Android 版本"
+      placeholder: "OnePlus Pad Pro / Snapdragon 8 Gen 3 / Android 15 (ColorOS 15)"
+    validations:
+      required: true
+
+  - type: input
+    id: diag_code
+    attributes:
+      label: "Diagnostics Code (Recommended) / 一键诊断编号（推荐）"
+      description: "Settings → View All Logs → Upload (设置 → 查看全部日志 → 一键上报). Auto-redacts secrets / 自动脱敏。"
+      placeholder: "OX-XXXXXX"
+    validations:
+      required: false
+
+  - type: textarea
+    id: description
+    attributes:
+      label: "Problem Description / 问题描述"
+      description: "Actual vs. expected; include Linux app/package & install method if applicable / 实际与预期现象，涉特定应用请注明包名与安装方式。"
+      placeholder: |
+        Actual / 实际:
+        Expected / 预期:
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to Reproduce / 复现步骤"
+      placeholder: |
+        1. Instance setup (Desktop/CLI, fake-root or non-root) / 实例配置
+        2. Action taken / 操作步骤
+        3. Observed error / 触发结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Diagnostics (.txt), Logs & Screenshots / 诊断文件、日志与截图"
+      description: "Drag & drop Export (.txt), logs, or screenshots (-debug.apk recommended for crashes) / 拖入导出的 .txt、日志或截图（原生闪退建议用 -debug.apk）。"
+    validations:
+      required: false

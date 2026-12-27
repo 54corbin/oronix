@@ -1,0 +1,101 @@
+name: "⚡ GPU & Device Compatibility / GPU 加速与机型实测"
+description: "Report Turnip/PanVK/SysVk/Zink/vGBM issues or new SoC tests / 反馈 GPU 加速问题或提交新机型实测"
+title: "[GPU]: "
+labels:
+  - gpu
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Chinese welcome / 支持中文或英文填写。Check [COMPATIBILITY.md](https://github.com/Era-Nova/oronix-gpu/blob/main/docs/COMPATIBILITY.md) · [兼容矩阵](https://github.com/Era-Nova/oronix-gpu/blob/main/docs/COMPATIBILITY_zh.md) first.
+        Driver builds & rules → [`oronix-gpu`](https://github.com/Era-Nova/oronix-gpu); compositor, Zink/`vGBM` & SoC tests → here. / 驱动打包与规则请赴 `oronix-gpu`，合成器与机型实测请提交至此。
+
+  - type: dropdown
+    id: report_type
+    attributes:
+      label: "Report Type / 反馈类型"
+      options:
+        - "Rendering Glitch / Crash / Black Screen (渲染异常、闪退或黑屏)"
+        - "New Device / SoC Test Report (新机型 / SoC 实测)"
+        - "Stuck on wl_shm (无法开启硬件加速 / 回退软渲染)"
+        - "Zink / vGBM / Performance (Zink、vGBM 或性能异常)"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: "Oronix Version / Oronix 版本"
+      placeholder: "v0.5.11 (release)"
+    validations:
+      required: true
+
+  - type: input
+    id: hardware
+    attributes:
+      label: "Device, SoC, GPU & Android / Kernel / 设备、SoC、GPU 与 Android / 内核版本"
+      placeholder: "Xiaomi Pad 7S Pro / XRing O1 (Immortalis-G925) / Android 15 / Linux 6.6"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: host_mode
+    attributes:
+      label: "Host GPU Mode / 宿主 GPU 模式"
+      description: "Settings → GPU Drivers / 设置 → GPU 驱动"
+      options:
+        - "Auto / 自动 (Default)"
+        - "System Vulkan / 系统 Vulkan (Mode 2A)"
+        - "Custom ICD / 自定义 ICD"
+        - "Off (wl_shm) / 关闭"
+        - "Unsure / 不确定"
+    validations:
+      required: true
+
+  - type: input
+    id: drivers
+    attributes:
+      label: "Host & Guest Drivers / 宿主与客体驱动"
+      description: "Guest mode (Global Default / Pinned / Stock Mesa) & channel / 请注明客体模式与驱动频道。"
+      placeholder: "Host: SysVk Mode 2A | Guest: panvk/universal (Follow Global Default)"
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: gpu_flags
+    attributes:
+      label: "Active Graphics Options / 已启用的图形选项"
+      options:
+        - label: "Zink enabled / 已启用 Zink"
+        - label: "Experimental vGBM enabled / 已启用实验性 vGBM"
+        - label: "Custom Vulkan ICD JSON set / 已配置自定义 Vulkan ICD"
+        - label: "HUD shows hardware acceleration (Turnip / PanVK / Vulkan) / 性能浮窗显示硬件加速"
+
+  - type: input
+    id: diag_code
+    attributes:
+      label: "Diagnostics Code (Recommended) / 一键诊断编号（推荐）"
+      description: "Settings → View All Logs → Upload (设置 → 查看全部日志 → 一键上报). Auto-includes GPU, Vulkan & /dev/* probes / 自动包含 GPU 与节点探针。"
+      placeholder: "OX-XXXXXX"
+    validations:
+      required: false
+
+  - type: textarea
+    id: findings
+    attributes:
+      label: "Test Results & Behavior / 测试结果与现象"
+      description: "Tested apps (vkcube, glmark2, Blender, Wine…) & whether disabling Zink helps / 测试应用结果及关闭 Zink 后表现。"
+      placeholder: |
+        - vkcube / vkmark:
+        - glmark2-wayland / OpenGL:
+        - Issue details / 异常现象:
+    validations:
+      required: true
+
+  - type: textarea
+    id: smoke_output
+    attributes:
+      label: "oronix-gpu-smoke, .txt & Screenshots / 冒烟测试、诊断文件与截图"
+      description: "Paste 'oronix-gpu-smoke --report' or drag & drop .txt / screenshots / 粘贴冒烟测试输出或拖入 .txt 与截图。"
+    validations:
+      required: false
