@@ -37,6 +37,7 @@ CANONICAL_COMPONENTS = {
     "oronix": ("today.honkai.oronix", "Oronix"),
     "keybridge": ("today.honkai.oronix.keybridge", "Oronix KeyBridge"),
     "usbbridge": ("today.honkai.oronix.usbbridge", "Oronix UsbBridge"),
+    "api": ("today.honkai.oronix.api", "Oronix API"),
 }
 
 ALLOWED_GITHUB_PREFIXES = (
@@ -486,7 +487,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--apk", help="Path to signed release APK file")
     p.add_argument("--tag", help="Release git tag (e.g. v0.5.10)")
     p.add_argument("--repo-url", help="Official GitHub repository URL (e.g. https://github.com/Era-Nova/oronix)")
-    p.add_argument("--id", dest="comp_id", help="Canonical component ID (oronix, keybridge, usbbridge)")
+    p.add_argument("--id", dest="comp_id", help="Canonical component ID (oronix, keybridge, usbbridge, api)")
     p.add_argument("--output", help="Output path for release-manifest.json")
     p.add_argument("--summary-en", default="", help="Optional English summary override")
     p.add_argument("--summary-zh", default="", help="Optional Simplified Chinese summary override")

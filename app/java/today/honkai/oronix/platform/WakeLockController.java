@@ -34,6 +34,7 @@ public final class WakeLockController {
     public static final String CHANNEL_ID = "oronix_session";
     static final int NOTIF_ID = 1001;
     private static final int REQ_DISABLE_USB = 5;
+    private static final int REQ_DISABLE_API = 6;
     private static final long TELEMETRY_TICK_MS = 4000L;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -215,7 +216,9 @@ public final class WakeLockController {
                                                             String stopAllAction, String disableMicAction,
                                                             boolean showMicActive, boolean micRecording,
                                                             String disableUsbAction, boolean showUsbActive,
-                                                            int usbAuthCount) {
+                                                            int usbAuthCount,
+                                                            String disableApiAction, boolean showApiActive,
+                                                            int apiActiveCalls) {
         boolean redact = PrivacyController.shouldRedactNotifications();
         String text;
         boolean hasSessions = runningLabels != null && !runningLabels.isEmpty();
@@ -245,6 +248,12 @@ public final class WakeLockController {
                     ? I18n.p(S.svc_notif_usb_devices_one, S.svc_notif_usb_devices_other, usbAuthCount)
                     : I18n.t(S.svc_notif_usb_active);
                 text = text + " · " + usbText;
+            }
+            if (showApiActive && hasSessions) {
+                String apiText = apiActiveCalls > 0
+                    ? I18n.p(S.svc_notif_api_calls_one, S.svc_notif_api_calls_other, apiActiveCalls)
+                    : I18n.t(S.svc_notif_api_active);
+                text = text + " · " + apiText;
             }
         }
 
@@ -286,6 +295,15 @@ public final class WakeLockController {
             nb.addAction(new Notification.Action.Builder(
                 null, I18n.t(S.svc_notif_usb_disable), usbOffPi).build());
         }
+        if (showApiActive && hasSessions && disableApiAction != null) {
+            Intent apiOffIntent = new Intent(svc, LinuxService.class);
+            apiOffIntent.setAction(disableApiAction);
+            PendingIntent apiOffPi = PendingIntent.getService(
+                svc, REQ_DISABLE_API, apiOffIntent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            nb.addAction(new Notification.Action.Builder(
+                null, I18n.t(S.svc_notif_api_disable), apiOffPi).build());
+        }
         return nb.build();
     }
 
@@ -317,13 +335,16 @@ public final class WakeLockController {
                                                        String stopAllAction, String disableMicAction,
                                                        boolean micEffective, boolean micRecording,
                                                        String disableUsbAction, boolean showUsbActive,
-                                                       int usbAuthCount, boolean forceStartForeground) {
+                                                       int usbAuthCount,
+                                                       String disableApiAction, boolean showApiActive,
+                                                       int apiActiveCalls, boolean forceStartForeground) {
         if (svc == null) return !micEffective;
         refreshChannel(svc);
         AudioFocusLogic.FgsMode desired = AudioFocusLogic.desiredFgsMode(Build.VERSION.SDK_INT, micEffective);
         Notification notif = buildForegroundNotification(
             svc, runningLabels, stopAllAction, disableMicAction, micEffective, micRecording,
-            disableUsbAction, showUsbActive, usbAuthCount);
+            disableUsbAction, showUsbActive, usbAuthCount,
+            disableApiAction, showApiActive, apiActiveCalls);
 
         if (!forceStartForeground
                 && AudioFocusLogic.shouldRefreshViaNotify(lastFgsMode != null, lastFgsMode, desired)) {
@@ -345,7 +366,8 @@ public final class WakeLockController {
             AudioFocusLogic.FgsMode fallback = AudioFocusLogic.fallbackFgsMode(Build.VERSION.SDK_INT);
             Notification fbNotif = buildForegroundNotification(
                 svc, runningLabels, stopAllAction, null, false, false,
-                disableUsbAction, showUsbActive, usbAuthCount);
+                disableUsbAction, showUsbActive, usbAuthCount,
+                disableApiAction, showApiActive, apiActiveCalls);
             startForegroundForMode(svc, fbNotif, fallback);
             lastFgsMode = fallback;
             return false;

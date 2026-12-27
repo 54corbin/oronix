@@ -15,6 +15,7 @@ import java.util.Date;
 import java.util.Locale;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
+import today.honkai.oronix.api.ApiBridgeClient;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.SystemSettingsIntents;
 import today.honkai.oronix.distro.FlakeAssetSync;
@@ -40,6 +41,7 @@ public final class SettingsSectionActivity extends OronixActivity {
     public static final String SECTION_KEYBINDINGS = "keybindings";
     public static final String SECTION_GAMEPAD = "gamepad";
     public static final String SECTION_USB = "usb";
+    public static final String SECTION_API = "api";
     public static final String SECTION_FILE_DIALOG = "file_dialog";
     public static final String SECTION_EXT_DISPLAY = "ext_display";
     public static final String SECTION_NETWORK = "network";
@@ -141,6 +143,29 @@ public final class SettingsSectionActivity extends OronixActivity {
                 }
                 return I18n.t(S.common_enabled);
             }
+            default:
+                return I18n.t(S.common_enabled);
+        }
+    }
+
+    /** Passive summary for the Global Settings Android API row (zero Binder wake). */
+    public static String apiBridgeSummary(Context ctx) {
+        if (ctx == null || !PrefsStore.isApiBridgeEnabled(ctx)) {
+            return I18n.t(S.common_disabled);
+        }
+        ApiBridgeClient.StatusSnapshot snap = ApiBridgeClient.getInstance().getStatusSnapshot(ctx);
+        switch (snap.state) {
+            case NOT_INSTALLED:
+                return I18n.t(S.setsec_api_state_not_installed);
+            case SIGNATURE_MISMATCH:
+                return I18n.t(S.setsec_api_state_mismatch);
+            case COMPANION_DISABLED:
+                return I18n.t(S.setsec_api_state_companion_off);
+            case CONNECTED:
+                if (snap.activeCalls > 0) {
+                    return I18n.p(S.setsec_api_calls_one, S.setsec_api_calls_other, snap.activeCalls);
+                }
+                return I18n.t(S.common_enabled);
             default:
                 return I18n.t(S.common_enabled);
         }
@@ -253,6 +278,8 @@ public final class SettingsSectionActivity extends OronixActivity {
                 return new SettingsInputSection(host);
             case SECTION_USB:
                 return new SettingsUsbSection(host);
+            case SECTION_API:
+                return new SettingsApiSection(host);
             case SECTION_PRIVACY:
                 return new SettingsPrivacySection(host);
             case SECTION_NETWORK:

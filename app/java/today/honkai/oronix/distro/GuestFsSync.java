@@ -626,6 +626,8 @@ public final class GuestFsSync {
             PosixFs.writeTextIfChanged(new File(profDir, "oronix-portal.sh"), GuestConfigLogic.buildPortalProfile());
             /* Only appends /run/oronix/usb-tools to PATH when companion USB tools are bind-mounted. */
             PosixFs.writeTextIfChanged(new File(profDir, "oronix-usb-tools.sh"), GuestConfigLogic.buildUsbToolsProfile());
+            /* Only appends /run/oronix/api-tools to PATH when companion API tools are bind-mounted. */
+            PosixFs.writeTextIfChanged(new File(profDir, "oronix-api-tools.sh"), GuestConfigLogic.buildApiToolsProfile());
         } catch (Throwable ignored) {}
     }
 

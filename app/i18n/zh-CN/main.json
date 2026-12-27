@@ -87,6 +87,7 @@
   "main.set_all_files_on": "已开启，可读写 /mnt/sdcard",
   "main.set_all_logs": "日志",
   "main.set_all_logs_short": "应用、Wayland 与事件日志",
+  "main.set_api": "Android API",
   "main.set_app_lang": "应用语言",
   "main.set_app_lang_sub": "仅调整界面语言，不影响容器",
   "main.set_audio": "音频",

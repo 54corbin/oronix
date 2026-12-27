@@ -21,6 +21,8 @@ public final class PtyBridge {
     public static native int[] createWakePipe();
     public static native int acceptUnixClient(int listenFd, int cancelReadFd);
     public static native int recvUnixPacket(int clientFd, byte[] buf, int off, int len, int timeoutMs);
+    public static native int recvUnixPacketWithFd(int clientFd, byte[] buf, int off, int len,
+                                                  int[] outFd, int timeoutMs);
     public static native int sendUnixPacketWithFd(int clientFd, byte[] buf, int off, int len,
                                                   int fdToSend, int timeoutMs);
     public static native int sendUnixPacketNoWait(int clientFd, byte[] buf, int off, int len);

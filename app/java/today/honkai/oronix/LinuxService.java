@@ -15,6 +15,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
+import today.honkai.oronix.api.ApiBridgeClient;
+import today.honkai.oronix.api.ApiServer;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.distro.Instance;
@@ -48,6 +50,7 @@ public final class LinuxService extends Service {
     private static final String ACTION_RESTORE_AUDIO = "today.honkai.oronix.RESTORE_AUDIO";
     private static final String ACTION_DISABLE_MIC = "today.honkai.oronix.DISABLE_MIC";
     private static final String ACTION_DISABLE_USB = "today.honkai.oronix.DISABLE_USB";
+    private static final String ACTION_DISABLE_API = "today.honkai.oronix.DISABLE_API";
     private static final String EXTRA_INSTANCE_ID = "instance_id";
     private static final String EXTRA_APP_KEY = "app_key";
     private static final String EXTRA_LAUNCH_TOKEN = "launch_token";
@@ -108,6 +111,7 @@ public final class LinuxService extends Service {
     private final PrivacyController.Listener privacyListener = this::onPrivacyStateChanged;
     private final PulseServer.ActiveStreamsListener recordStreamsListener = this::onRecordStreamsChanged;
     private final UsbServer.StatusListener usbStatusListener = this::onUsbStatusChanged;
+    private final ApiServer.StatusListener apiStatusListener = this::onApiStatusChanged;
     private ExecutorService worker;
     private volatile boolean destroyed;
     private int inFlightCommands;
@@ -271,6 +275,37 @@ public final class LinuxService extends Service {
             "USB Bridge disconnected via notification kill-switch");
     }
 
+    public static void syncApiNotifState() {
+        LinuxService svc = instance;
+        if (svc != null && !svc.destroyed) {
+            svc.onApiStatusChanged();
+        }
+    }
+
+    /**
+     * Canonical global API Bridge ON/OFF transition used by both Global/Instance Settings and the
+     * foreground notification kill-switch.
+     */
+    public static void setApiBridgeEnabled(Context ctx, boolean enabled) {
+        Context app = ctx != null ? ctx.getApplicationContext() : instance;
+        if (app == null) return;
+        PrefsStore.setApiBridgeEnabled(app, enabled);
+        ApiBridgeClient.getInstance().onConfigChanged(app);
+        ApiServer.onApiBridgeEnabledChanged(app, enabled);
+        if (enabled) {
+            ApiBridgeClient.getInstance().refreshStatus(app);
+        }
+        syncApiNotifState();
+    }
+
+    public static void disableApiNow(Context ctx) {
+        Context app = ctx != null ? ctx.getApplicationContext() : instance;
+        if (app == null) return;
+        setApiBridgeEnabled(app, false);
+        AppLogStore.append("", AppLogStore.CAT_EVENT, "ApiServer",
+            "API Bridge disconnected via notification kill-switch");
+    }
+
     private static void dispatchAction(Context ctx, String action, String instanceId, boolean foreground) {
         Intent i = new Intent(ctx, LinuxService.class).setAction(action);
         if (instanceId != null) i.putExtra(EXTRA_INSTANCE_ID, instanceId);
@@ -353,6 +388,7 @@ public final class LinuxService extends Service {
         audioFocus.attach(this, ACTION_RESTORE_AUDIO);
         PulseServer.addActiveRecordStreamsListener(recordStreamsListener);
         UsbServer.addStatusListener(usbStatusListener);
+        ApiServer.addStatusListener(apiStatusListener);
         syncMicPolicy(this);
         PrivacyController.addListener(privacyListener);
         worker = Executors.newSingleThreadExecutor(r -> {
@@ -423,10 +459,15 @@ public final class LinuxService extends Service {
             && SessionManager.runningCount() > 0
             && UsbServer.activeInstanceCount() > 0;
         int usbAuthCount = showUsb ? UsbServer.authorizedDeviceCount() : 0;
+        boolean showApi = PrefsStore.isApiBridgeEnabled(this)
+            && SessionManager.runningCount() > 0
+            && ApiServer.activeInstanceCount() > 0;
+        int apiCalls = showApi ? ApiServer.activeCallCount() : 0;
         boolean micOk = WakeLockController.updateForegroundNotification(
             this, SessionManager.snapshotRunningLabels(), ACTION_STOP_ALL,
             ACTION_DISABLE_MIC, wantMic, recording,
-            ACTION_DISABLE_USB, showUsb, usbAuthCount, forceStartForeground);
+            ACTION_DISABLE_USB, showUsb, usbAuthCount,
+            ACTION_DISABLE_API, showApi, apiCalls, forceStartForeground);
         if (wantMic && !micOk) {
             micFgsDeferred = true;
             PulseServer.setMicConfig(false, AudioFocusLogic.micPresetNativeCode(PrefsStore.getMicPreset(this)));
@@ -454,6 +495,18 @@ public final class LinuxService extends Service {
                 }
             } catch (Throwable t) {
                 Log.w(TAG, "onUsbStatusChanged notif update failed: " + t.getMessage());
+            }
+        });
+    }
+
+    private void onApiStatusChanged() {
+        MAIN.post(() -> {
+            try {
+                if (instance == this && !destroyed && SessionManager.runningCount() > 0) {
+                    updateForegroundNotif(false);
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "onApiStatusChanged notif update failed: " + t.getMessage());
             }
         });
     }
@@ -506,6 +559,12 @@ public final class LinuxService extends Service {
         if (ACTION_DISABLE_USB.equals(action)) {
             disableUsbNow(this);
             Toast.makeText(this, I18n.t(S.svc_notif_usb_disabled_toast), Toast.LENGTH_SHORT).show();
+            maybeStopOrRefreshNotif();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_DISABLE_API.equals(action)) {
+            disableApiNow(this);
+            Toast.makeText(this, I18n.t(S.svc_notif_api_disabled_toast), Toast.LENGTH_SHORT).show();
             maybeStopOrRefreshNotif();
             return START_NOT_STICKY;
         }
@@ -575,6 +634,7 @@ public final class LinuxService extends Service {
     public void onDestroy() {
         PulseServer.removeActiveRecordStreamsListener(recordStreamsListener);
         UsbServer.removeStatusListener(usbStatusListener);
+        ApiServer.removeStatusListener(apiStatusListener);
         PrivacyController.removeListener(privacyListener);
         micFgsDeferred = false;
         WakeLockController.resetForegroundState();

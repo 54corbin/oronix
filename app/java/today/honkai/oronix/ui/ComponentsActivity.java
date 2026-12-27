@@ -41,7 +41,7 @@ import today.honkai.oronix.usb.UsbBridgeLogic;
 
 /**
  * Unified Extensions & Core Components Hub backed by {@link UpdateHubStore}.
- * Presents available/skipped updates, official companion extensions (KeyBridge, UsbBridge),
+ * Presents available/skipped updates, official companion extensions (KeyBridge, UsbBridge, Oronix API),
  * core components (GPU drivers, Guest Base runtime, App Compatibility rules, Oronix host app),
  * and a quick link to update policy settings.
  */
@@ -49,6 +49,7 @@ public final class ComponentsActivity extends OronixActivity {
     private static final String FALLBACK_RELEASES_ORONIX = "https://github.com/Era-Nova/oronix/releases";
     private static final String FALLBACK_RELEASES_KEYBRIDGE = "https://github.com/Era-Nova/oronix-keyboard/releases";
     private static final String FALLBACK_RELEASES_USBBRIDGE = "https://github.com/Era-Nova/oronix-usbbridge/releases";
+    private static final String FALLBACK_RELEASES_API = "https://github.com/Era-Nova/oronix-api/releases";
 
     public static Intent intent(Context ctx) {
         return new Intent(ctx, ComponentsActivity.class);
@@ -61,6 +62,7 @@ public final class ComponentsActivity extends OronixActivity {
             case UpdateManifestLogic.ID_ORONIX:       return I18n.t(S.setsec_comp_oronix_title);
             case UpdateManifestLogic.ID_KEYBRIDGE:    return I18n.t(S.setsec_comp_kb_title);
             case UpdateManifestLogic.ID_USBBRIDGE:    return I18n.t(S.setsec_comp_usb_title);
+            case UpdateManifestLogic.ID_API:          return I18n.t(S.setsec_comp_api_title);
             case UpdateManifestLogic.ID_GPU_DRIVER:   return I18n.t(S.main_set_gpu_drivers);
             case UpdateManifestLogic.ID_MANAGED_BASE:    return I18n.t(S.setsec_comp_base_title);
             case UpdateManifestLogic.ID_APP_COMPAT:      return I18n.t(S.setsec_comp_compat_title);
@@ -318,6 +320,7 @@ public final class ComponentsActivity extends OronixActivity {
         /* Section 1: Official Extensions */
         ComponentHubLogic.ComponentStatus kbSt = snap != null ? snap.byId(UpdateManifestLogic.ID_KEYBRIDGE) : null;
         ComponentHubLogic.ComponentStatus usbSt = snap != null ? snap.byId(UpdateManifestLogic.ID_USBBRIDGE) : null;
+        ComponentHubLogic.ComponentStatus apiSt = snap != null ? snap.byId(UpdateManifestLogic.ID_API) : null;
 
         form.section(I18n.t(S.setsec_comp_sec_extensions), hasUpdatesSection ? 18 : 4, card -> {
             card.row(
@@ -330,6 +333,11 @@ public final class ComponentsActivity extends OronixActivity {
                 companionRowSubtitle(usbSt, S.setsec_comp_usb_sub),
                 pillWithChevron(usbSt),
                 () -> showApkComponentDialog(UpdateManifestLogic.ID_USBBRIDGE, usbSt));
+            card.row(
+                I18n.t(S.setsec_comp_api_title),
+                companionRowSubtitle(apiSt, S.setsec_comp_api_sub),
+                pillWithChevron(apiSt),
+                () -> showApkComponentDialog(UpdateManifestLogic.ID_API, apiSt));
         });
 
         /* Section 2: Core Components & Rules */
@@ -467,13 +475,16 @@ public final class ComponentsActivity extends OronixActivity {
         switch (c.id) {
             case UpdateManifestLogic.ID_KEYBRIDGE:
             case UpdateManifestLogic.ID_USBBRIDGE:
+            case UpdateManifestLogic.ID_API:
             case UpdateManifestLogic.ID_ORONIX:
                 if (c.hasDirectDownload()) {
                     String pkg = UpdateManifestLogic.ID_KEYBRIDGE.equals(c.id)
                         ? UpdateManifestLogic.KEYBRIDGE_PACKAGE
                         : (UpdateManifestLogic.ID_USBBRIDGE.equals(c.id)
                             ? UpdateManifestLogic.USBBRIDGE_PACKAGE
-                            : UpdateManifestLogic.HOST_PACKAGE);
+                            : (UpdateManifestLogic.ID_API.equals(c.id)
+                                ? UpdateManifestLogic.API_PACKAGE
+                                : UpdateManifestLogic.HOST_PACKAGE));
                     startVerifiedApkInstall(c, pkg, componentDisplayName(c.id));
                 } else {
                     showApkComponentDialog(c.id, c);
@@ -647,14 +658,16 @@ public final class ComponentsActivity extends OronixActivity {
 
     /* ======================== DETAIL / ACTION DIALOGS ======================== */
 
-    /** Shared detail & verified-install dialog for KeyBridge, UsbBridge, and Oronix host APK. */
+    /** Shared detail & verified-install dialog for KeyBridge, UsbBridge, Oronix API, and Oronix host APK. */
     private void showApkComponentDialog(String id, ComponentHubLogic.ComponentStatus st) {
         boolean isSelf = UpdateManifestLogic.ID_ORONIX.equals(id);
         boolean isKb = UpdateManifestLogic.ID_KEYBRIDGE.equals(id);
+        boolean isApi = UpdateManifestLogic.ID_API.equals(id);
         String title = componentDisplayName(id);
         String displayPkg = isSelf
             ? getPackageName()
-            : (isKb ? UpdateManifestLogic.KEYBRIDGE_PACKAGE : UpdateManifestLogic.USBBRIDGE_PACKAGE);
+            : (isKb ? UpdateManifestLogic.KEYBRIDGE_PACKAGE
+                    : (isApi ? UpdateManifestLogic.API_PACKAGE : UpdateManifestLogic.USBBRIDGE_PACKAGE));
         String expectedPkg = isSelf ? UpdateManifestLogic.HOST_PACKAGE : displayPkg;
 
         StringBuilder info = new StringBuilder();
@@ -673,10 +686,14 @@ public final class ComponentsActivity extends OronixActivity {
             info.append('\n').append(I18n.t(S.setsec_comp_dlg_avail, avail));
         }
         if (!isSelf) {
-            info.append('\n').append(I18n.t(
-                isKb ? S.setsec_comp_dlg_compat_kb : S.setsec_comp_dlg_compat_usb,
-                isKb ? UpdateManifestLogic.HOST_KEYBRIDGE_PROTOCOL_VERSION
-                     : UpdateManifestLogic.HOST_USBBRIDGE_PROTOCOL_VERSION));
+            int compatRes = isKb
+                ? S.setsec_comp_dlg_compat_kb
+                : (isApi ? S.setsec_comp_dlg_compat_api : S.setsec_comp_dlg_compat_usb);
+            int protoVer = isKb
+                ? UpdateManifestLogic.HOST_KEYBRIDGE_PROTOCOL_VERSION
+                : (isApi ? UpdateManifestLogic.HOST_API_PROTOCOL_VERSION
+                         : UpdateManifestLogic.HOST_USBBRIDGE_PROTOCOL_VERSION);
+            info.append('\n').append(I18n.t(compatRes, protoVer));
         }
         if (st != null && st.hasDirectDownload()) {
             info.append('\n').append(I18n.t(S.setsec_comp_dlg_size_sha,
@@ -710,7 +727,8 @@ public final class ComponentsActivity extends OronixActivity {
 
         String fallbackUrl = isSelf
             ? FALLBACK_RELEASES_ORONIX
-            : (isKb ? FALLBACK_RELEASES_KEYBRIDGE : FALLBACK_RELEASES_USBBRIDGE);
+            : (isKb ? FALLBACK_RELEASES_KEYBRIDGE
+                    : (isApi ? FALLBACK_RELEASES_API : FALLBACK_RELEASES_USBBRIDGE));
         String releaseUrl = (st != null && !st.releaseUrl.isEmpty()) ? st.releaseUrl : fallbackUrl;
         String copyUrl = (st != null && st.hasDirectDownload()) ? st.downloadUrl : releaseUrl;
 
@@ -724,6 +742,11 @@ public final class ComponentsActivity extends OronixActivity {
                     () -> SystemSettingsIntents.openAccessibilitySettings(this));
                 cb.nav(I18n.t(S.setsec_comp_action_kb_settings), I18n.t(S.setsec_comp_action_kb_settings_sub),
                     () -> startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_KEYBINDINGS)));
+            } else if (isApi) {
+                cb.nav(I18n.t(S.setsec_comp_action_open_api), I18n.t(S.setsec_comp_action_open_api_sub),
+                    () -> SettingsApiSection.openApiBridgeCompanion(this));
+                cb.nav(I18n.t(S.setsec_comp_action_api_settings), I18n.t(S.setsec_comp_action_api_settings_sub),
+                    () -> startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_API)));
             } else {
                 cb.nav(I18n.t(S.setsec_comp_action_open_usb), I18n.t(S.setsec_comp_action_open_usb_sub),
                     this::openUsbBridgeCompanion);

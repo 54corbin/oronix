@@ -19,7 +19,7 @@
 ### 3-Tier Update Policy (`ComponentHubLogic.UpdateTier` & `UpdateHubStore`)
 - **Tier 1 (`SILENT_DATA`)**: `Era-Nova/oronix-mirrors` `catalog/v1/index.json` + `.sig`, `compat/app-recipes.json`, signed `Era-Nova/oronix-gpu` `catalog/v2/index.json` + `.sig`, and `presets-index.json` refresh silently via `ETag` on passive checks.
 - Both signed catalogs share `EcdsaP256Logic` (canonical Base64/ASN.1 DER), monotonic `catalogSeq` anti-rollback, identity-encoded `.sig` fetch, and offline APK seeds (`app/assets/gpu/rules-seed.json`, `app/assets/mirrors/mirrors-seed.json`).
-- **Tier 2 (`NOTIFY_BINARY`)**: `oronix`, `keybridge`, `usbbridge`, `gpu_driver`, and `managed_base` check metadata passively and NEVER auto-download binaries.
+- **Tier 2 (`NOTIFY_BINARY`)**: `oronix`, `keybridge`, `usbbridge`, `api`, `gpu_driver`, and `managed_base` check metadata passively and NEVER auto-download binaries.
 - APK components read decentralized single-hop `raw.githubusercontent.com/Era-Nova/<repo>/release-meta/release-manifest.json` with `ETag` 304, `O_NOFOLLOW` `0600` private caches, strict `id`/`packageName`/32 KiB (`MAX_SINGLE_MANIFEST_BYTES`) validation, and installed-only passive companion checks.
 - `UpdateManifestLogic.selectPreferredPackageRelease()` falls back cleanly to legacy `updates-v1.json`; UI alerts (dismissible Home banner + Settings dot) appear ONLY for already-installed components with unskipped updates.
 - **Tier 3 (`MANUAL_STORE`)**: Nix Package Store stays strictly manual.
@@ -46,10 +46,10 @@
 
 ## 3. Hard Invariants
 
-- **Zero Accessibility & zero USB permissions (Gate 7)**: `app/AndroidManifest.xml` and built `build/oronix.apk` must declare ZERO `BIND_ACCESSIBILITY_SERVICE` / `AccessibilityService` and ZERO USB permissions — only `<queries>` for `today.honkai.oronix.keybridge` and `today.honkai.oronix.usbbridge`.
+- **Zero Accessibility & zero USB permissions (Gate 7)**: `app/AndroidManifest.xml` and built `build/oronix.apk` must declare ZERO `BIND_ACCESSIBILITY_SERVICE` / `AccessibilityService` and ZERO USB permissions — only `<queries>` for `today.honkai.oronix.keybridge`, `today.honkai.oronix.usbbridge`, and `today.honkai.oronix.api`.
 - **Cloud/device backup exclusions**: `app/res/xml/backup_rules.xml` and `app/res/xml/data_extraction_rules.xml` must exclude `oronix_secrets.xml`, `instances`, `shared_ssh`, and `ssh_keys`.
 - **R8 & DEX contract gates**: `app/proguard-rules.pro` and `tools/verify-dex-contracts.py` must preserve every Manifest component (`<init>()V`), all 4 JNI anchors + native methods, and every C→Java `GetStaticMethodID` callback (`wl_cb.c`, `pabridge.c`, `gpbridge.c`).
-- **Companion APK isolation**: `Era-Nova/oronix-keyboard` and `Era-Nova/oronix-usbbridge` enforce zero-network/permission/DEX gates, share Oronix's release signing certificate, and verify vendored contract sync via `make check-sync`.
+- **Companion APK isolation**: `Era-Nova/oronix-keyboard`, `Era-Nova/oronix-usbbridge`, and `Era-Nova/oronix-api` enforce zero-network/permission/DEX gates, share Oronix's release signing certificate, and verify vendored contract sync via `make check-sync`.
 - **Native Privacy Mode auth & lifecycle**: uses platform API 29+ `android.hardware.biometrics.BiometricPrompt` (zero AndroidX, `USE_BIOMETRIC`, `Api29` `@SuppressWarnings("deprecation")` + `KeyguardManager` fallback) and `ActivityLifecycleCallbacks` in `OronixApp` to cover all 19 activities.
 - **Privacy Mode containment invariants**: `PrivacyLockActivity` stays `singleTop` (never `singleTask`), never `recreate()` `DesktopHostActivity`, and strictly exclude all `privacy_*` keys from `ConfigBundleLogic`.
 - **2-level `CHANGELOG.md` discipline**: append ongoing changes under `## Unreleased` (`### 中文` / `### English`, `- 概括内容` / `  - 细节`) without rewriting past `## v*` entries or adding RC sections.

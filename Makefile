@@ -415,6 +415,7 @@ test-java:
 			app/java/today/honkai/oronix/portal/DbusCodec.java \
 			app/java/today/honkai/oronix/portal/DocumentsLogic.java \
 			app/java/today/honkai/oronix/portal/PortalFileChooserLogic.java \
+			app/java/today/honkai/oronix/portal/PortalNotificationLogic.java \
 			app/java/today/honkai/oronix/x11/ClipboardLogic.java \
 			app/java/today/honkai/oronix/x11/DndLogic.java \
 			app/java/today/honkai/oronix/x11/X11WireCodec.java \
@@ -436,6 +437,9 @@ test-java:
 			app/java/today/honkai/oronix/usb/UsbServerLogic.java \
 			app/java/today/honkai/oronix/usb/UsbStorageLogic.java \
 			app/java/today/honkai/oronix/usb/UsbToolsLogic.java \
+			app/java/today/honkai/oronix/api/ApiBridgeLogic.java \
+			app/java/today/honkai/oronix/api/ApiServerLogic.java \
+			app/java/today/honkai/oronix/api/ApiToolsLogic.java \
 			app/java/today/honkai/oronix/ui/SettingsSearchLogic.java \
 			app/test/today/honkai/oronix/I18nTest.java \
 			app/test/today/honkai/oronix/core/ComponentHubLogicTest.java \
@@ -464,6 +468,7 @@ test-java:
 			app/test/today/honkai/oronix/portal/DbusCodecTest.java \
 			app/test/today/honkai/oronix/portal/DocumentsLogicTest.java \
 			app/test/today/honkai/oronix/portal/PortalFileChooserLogicTest.java \
+			app/test/today/honkai/oronix/portal/PortalNotificationLogicTest.java \
 			app/test/today/honkai/oronix/x11/ClipboardLogicTest.java \
 			app/test/today/honkai/oronix/x11/DndLogicTest.java \
 			app/test/today/honkai/oronix/x11/X11WireCodecTest.java \
@@ -484,6 +489,9 @@ test-java:
 			app/test/today/honkai/oronix/usb/UsbServerLogicTest.java \
 			app/test/today/honkai/oronix/usb/UsbStorageLogicTest.java \
 			app/test/today/honkai/oronix/usb/UsbToolsLogicTest.java \
+			app/test/today/honkai/oronix/api/ApiBridgeLogicTest.java \
+			app/test/today/honkai/oronix/api/ApiServerLogicTest.java \
+			app/test/today/honkai/oronix/api/ApiToolsLogicTest.java \
 			app/test/today/honkai/oronix/ui/SettingsSearchLogicTest.java && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.I18nTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.ComponentHubLogicTest && \
@@ -512,6 +520,7 @@ test-java:
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.portal.DbusCodecTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.portal.DocumentsLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.portal.PortalFileChooserLogicTest && \
+		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.portal.PortalNotificationLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.x11.ClipboardLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.x11.DndLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.x11.X11WireCodecTest && \
@@ -532,6 +541,9 @@ test-java:
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.usb.UsbServerLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.usb.UsbStorageLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.usb.UsbToolsLogicTest && \
+		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.api.ApiBridgeLogicTest && \
+		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.api.ApiServerLogicTest && \
+		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.api.ApiToolsLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.ui.SettingsSearchLogicTest; \
 	fi
 

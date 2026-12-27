@@ -28,6 +28,7 @@
     <queries>
         <package android:name="today.honkai.oronix.keybridge" />
         <package android:name="today.honkai.oronix.usbbridge" />
+        <package android:name="today.honkai.oronix.api" />
     </queries>
 
     <application
@@ -224,5 +225,9 @@
             android:authorities="today.honkai.oronix.clipboard"
             android:exported="false"
             android:grantUriPermissions="true" />
+
+        <receiver
+            android:name=".portal.PortalNotificationReceiver"
+            android:exported="false" />
     </application>
 </manifest>

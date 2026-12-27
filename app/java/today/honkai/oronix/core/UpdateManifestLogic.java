@@ -26,6 +26,8 @@ public final class UpdateManifestLogic {
         "https://raw.githubusercontent.com/Era-Nova/oronix-keyboard/release-meta/release-manifest.json";
     public static final String USBBRIDGE_RELEASE_META_URL =
         "https://raw.githubusercontent.com/Era-Nova/oronix-usbbridge/release-meta/release-manifest.json";
+    public static final String API_RELEASE_META_URL =
+        "https://raw.githubusercontent.com/Era-Nova/oronix-api/release-meta/release-manifest.json";
     public static final int SCHEMA_VERSION = 1;
     public static final int MAX_MANIFEST_BYTES = 256 * 1024;
     public static final int MAX_SINGLE_MANIFEST_BYTES = 32 * 1024;
@@ -35,6 +37,7 @@ public final class UpdateManifestLogic {
     public static final String ID_ORONIX = "oronix";
     public static final String ID_KEYBRIDGE = "keybridge";
     public static final String ID_USBBRIDGE = "usbbridge";
+    public static final String ID_API = "api";
     public static final String ID_GPU_DRIVER = "gpu_driver";
     public static final String ID_MANAGED_BASE = "managed_base";
     public static final String ID_APP_COMPAT = "app_compat";
@@ -46,6 +49,8 @@ public final class UpdateManifestLogic {
     public static final int HOST_KEYBRIDGE_PROTOCOL_VERSION = 1;
     public static final String USBBRIDGE_PACKAGE = "today.honkai.oronix.usbbridge";
     public static final int HOST_USBBRIDGE_PROTOCOL_VERSION = 1;
+    public static final String API_PACKAGE = "today.honkai.oronix.api";
+    public static final int HOST_API_PROTOCOL_VERSION = 1;
 
     /* All prefixes MUST stay lowercase because validateOfficialUrl matches against lower = url.toLowerCase(Locale.ROOT). */
     private static final String PREFIX_GITHUB_ERA_NOVA = "https://github.com/era-nova/";
@@ -62,6 +67,7 @@ public final class UpdateManifestLogic {
         if (ID_ORONIX.equals(id)) return ORONIX_RELEASE_META_URL;
         if (ID_KEYBRIDGE.equals(id)) return KEYBRIDGE_RELEASE_META_URL;
         if (ID_USBBRIDGE.equals(id)) return USBBRIDGE_RELEASE_META_URL;
+        if (ID_API.equals(id)) return API_RELEASE_META_URL;
         return "";
     }
 
@@ -70,6 +76,7 @@ public final class UpdateManifestLogic {
         if (ID_ORONIX.equals(id)) return HOST_PACKAGE;
         if (ID_KEYBRIDGE.equals(id)) return KEYBRIDGE_PACKAGE;
         if (ID_USBBRIDGE.equals(id)) return USBBRIDGE_PACKAGE;
+        if (ID_API.equals(id)) return API_PACKAGE;
         return "";
     }
 

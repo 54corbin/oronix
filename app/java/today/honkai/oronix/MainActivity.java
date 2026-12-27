@@ -1181,6 +1181,9 @@ public final class MainActivity extends OronixActivity {
             case SettingsSearchLogic.TARGET_USB:
                 openSettingsSection(SettingsSectionActivity.SECTION_USB);
                 break;
+            case SettingsSearchLogic.TARGET_API:
+                openSettingsSection(SettingsSectionActivity.SECTION_API);
+                break;
             case SettingsSearchLogic.TARGET_UPDATES:
                 openSettingsSection(SettingsSectionActivity.SECTION_UPDATES);
                 break;
@@ -1344,6 +1347,9 @@ public final class MainActivity extends OronixActivity {
                 .nav(I18n.t(S.main_set_usb), null,
                     SettingsSectionActivity.usbBridgeSummary(this),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_USB))
+                .nav(I18n.t(S.main_set_api), null,
+                    SettingsSectionActivity.apiBridgeSummary(this),
+                    () -> openSettingsSection(SettingsSectionActivity.SECTION_API))
                 .nav(I18n.t(S.main_set_hud), null,
                     PrefsStore.isHudEnabled(this)
                         ? PrefsStore.hudPositionLabel(PrefsStore.getHudPosition(this))
@@ -1416,7 +1422,8 @@ public final class MainActivity extends OronixActivity {
         int cnt = 0;
         String[] extIds = {
             UpdateManifestLogic.ID_KEYBRIDGE,
-            UpdateManifestLogic.ID_USBBRIDGE
+            UpdateManifestLogic.ID_USBBRIDGE,
+            UpdateManifestLogic.ID_API
         };
         for (String id : extIds) {
             ComponentHubLogic.ComponentStatus st = snap.byId(id);

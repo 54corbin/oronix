@@ -5,8 +5,8 @@ set -euo pipefail
 # Enforces (8 gates):
 #   1. Package-directory consistency & no wildcard internal imports
 #   2. Root Manifest/JNI anchor pinning
-#   3. core/ package boundary (no ui/store/template/gpu/portal/x11/desktop/usb imports)
-#   4. store/ (NixStore) isolation from core/distro/gpu/display/input/x11/portal/platform/desktop/usb
+#   3. core/ package boundary (no ui/store/template/gpu/portal/x11/desktop/usb/api imports)
+#   4. store/ (NixStore) isolation from core/distro/gpu/display/input/x11/portal/platform/desktop/usb/api
 #   5. Pure-JVM zero-Android boundary across all pure-JVM classes
 #   6. Zero AndroidX & zero legacy AlertDialog/Spinner widgets
 #   7. Manifest & Accessibility hygiene (main APK zero BIND_ACCESSIBILITY_SERVICE / AccessibilityService)
@@ -188,11 +188,11 @@ if [ "$c2_err" -eq 0 ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 3. core/ boundary: no imports or FQN refs to ui|store|template|gpu|portal|x11|desktop|usb
+# 3. core/ boundary: no imports or FQN refs to ui|store|template|gpu|portal|x11|desktop|usb|api
 # ---------------------------------------------------------------------------
 c3_err=0
 mapfile -t CORE_FILES < <(find "$JAVA_ROOT/core" -name '*.java' | sort)
-matches="$(scan_java_files '(^|[^A-Za-z0-9_$.])today\.honkai\.oronix\.(ui|store|template|gpu|portal|x11|desktop|usb)\.' "${CORE_FILES[@]}")"
+matches="$(scan_java_files '(^|[^A-Za-z0-9_$.])today\.honkai\.oronix\.(ui|store|template|gpu|portal|x11|desktop|usb|api)\.' "${CORE_FILES[@]}")"
 if [ -n "$matches" ]; then
     while IFS= read -r m; do
         fail "core/ boundary violation in $m"
@@ -200,15 +200,15 @@ if [ -n "$matches" ]; then
     c3_err=1
 fi
 if [ "$c3_err" -eq 0 ]; then
-    pass "[3/8] core/ boundary (no dependency on ui/store/template/gpu/portal/x11/desktop/usb)"
+    pass "[3/8] core/ boundary (no dependency on ui/store/template/gpu/portal/x11/desktop/usb/api)"
 fi
 
 # ---------------------------------------------------------------------------
-# 4. store/ (NixStore) isolation from core|distro|gpu|display|input|x11|portal|platform|desktop|usb
+# 4. store/ (NixStore) isolation from core|distro|gpu|display|input|x11|portal|platform|desktop|usb|api
 # ---------------------------------------------------------------------------
 c4_err=0
 STORE_ISOLATED_FILES=()
-for sub in core distro gpu display input x11 portal platform desktop usb; do
+for sub in core distro gpu display input x11 portal platform desktop usb api; do
     [ -d "$JAVA_ROOT/$sub" ] || continue
     while IFS= read -r f; do
         STORE_ISOLATED_FILES+=("$f")
@@ -222,7 +222,7 @@ if [ -n "$matches" ]; then
     c4_err=1
 fi
 if [ "$c4_err" -eq 0 ]; then
-    pass "[4/8] store/ isolation (no imports from core/distro/gpu/display/input/x11/portal/platform/desktop/usb)"
+    pass "[4/8] store/ isolation (no imports from core/distro/gpu/display/input/x11/portal/platform/desktop/usb/api)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -260,6 +260,7 @@ PURE_JVM_FILES=(
     "$JAVA_ROOT/portal/DbusCodec.java"
     "$JAVA_ROOT/portal/DocumentsLogic.java"
     "$JAVA_ROOT/portal/PortalFileChooserLogic.java"
+    "$JAVA_ROOT/portal/PortalNotificationLogic.java"
     "$JAVA_ROOT/x11/ClipboardLogic.java"
     "$JAVA_ROOT/x11/DndLogic.java"
     "$JAVA_ROOT/x11/X11WireCodec.java"
@@ -281,6 +282,9 @@ PURE_JVM_FILES=(
     "$JAVA_ROOT/usb/UsbServerLogic.java"
     "$JAVA_ROOT/usb/UsbStorageLogic.java"
     "$JAVA_ROOT/usb/UsbToolsLogic.java"
+    "$JAVA_ROOT/api/ApiBridgeLogic.java"
+    "$JAVA_ROOT/api/ApiServerLogic.java"
+    "$JAVA_ROOT/api/ApiToolsLogic.java"
     "$JAVA_ROOT/ui/SettingsSearchLogic.java"
 )
 c5_err=0

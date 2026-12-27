@@ -139,6 +139,49 @@ class GenReleaseManifestTest(unittest.TestCase):
         self.assertEqual(data["protocolVersion"], 1)
         self.assertEqual(data["summary"]["en"], "Oronix UsbBridge v1.0.0")
 
+    def test_api_companion_metadata_extraction(self) -> None:
+        api_manifest = os.path.join(self.root, "ApiManifest.xml")
+        api_apk = os.path.join(self.root, "oronix-api-v1.0.0.apk")
+        with open(api_apk, "wb") as f:
+            f.write(b"PK\x03\x04oronix-api")
+        _write_manifest_xml(
+            api_manifest,
+            "today.honkai.oronix.api",
+            "1",
+            "1.0.0",
+            extra_meta=(
+                '        <meta-data android:name="today.honkai.oronix.api.PROTOCOL_VERSION" '
+                'android:value="1" />\n'
+            ),
+        )
+        out_path = os.path.join(self.root, "api-release.json")
+        res = self._run_cli(
+            "--manifest", api_manifest,
+            "--apk", api_apk,
+            "--tag", "v1.0.0",
+            "--repo-url", "https://github.com/Era-Nova/oronix-api",
+            "--id", "api",
+            "--min-host-version-code", "30",
+            "--protocol-meta-key", "today.honkai.oronix.api.PROTOCOL_VERSION",
+            "--output", out_path,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        with open(out_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        self.assertEqual(data["id"], "api")
+        self.assertEqual(data["packageName"], "today.honkai.oronix.api")
+        self.assertEqual(data["minHostVersionCode"], 30)
+        self.assertEqual(data["protocolVersion"], 1)
+        self.assertEqual(
+            data["apkUrl"],
+            "https://github.com/Era-Nova/oronix-api/releases/download/v1.0.0/oronix-api-v1.0.0.apk",
+        )
+        self.assertEqual(
+            data["releaseUrl"],
+            "https://github.com/Era-Nova/oronix-api/releases/tag/v1.0.0",
+        )
+        self.assertEqual(data["summary"], {"en": "Oronix API v1.0.0", "zh-CN": "Oronix API v1.0.0"})
+
     def test_changelog_bilingual_extraction_and_fallback(self) -> None:
         cl_path = os.path.join(self.root, "CHANGELOG.md")
         with open(cl_path, "w", encoding="utf-8") as f:

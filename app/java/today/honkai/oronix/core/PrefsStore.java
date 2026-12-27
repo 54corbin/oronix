@@ -114,6 +114,8 @@ public final class PrefsStore {
     static final String KEY_USB_PER_INSTANCE_MIGRATED = "usb_per_instance_migrated";
     static final String KEY_USB_STORAGE_MOUNT = "usb_storage_mount";
     static final String KEY_USB_SDL_HID_LIBUSB = "usb_sdl_hid_libusb";
+    static final String KEY_API_BRIDGE_ENABLED = "api_bridge_enabled";
+    static final String KEY_API_TERMUX_COMPAT = "api_termux_compat";
     private static final Object KEYBINDINGS_LOCK = new Object();
     private static volatile KeybindingLogic.Config cachedKeybindings;
     static final String KEY_GAMEPAD_ENABLED = "gamepad_enabled";
@@ -775,6 +777,26 @@ public final class PrefsStore {
     public static void setUsbSdlHidLibusbEnabled(Context ctx, boolean enabled) {
         if (ctx != null) {
             prefs(ctx).edit().putBoolean(KEY_USB_SDL_HID_LIBUSB, enabled).apply();
+        }
+    }
+
+    public static boolean isApiBridgeEnabled(Context ctx) {
+        return ctx != null && prefs(ctx).getBoolean(KEY_API_BRIDGE_ENABLED, false);
+    }
+
+    public static void setApiBridgeEnabled(Context ctx, boolean enabled) {
+        if (ctx != null) {
+            prefs(ctx).edit().putBoolean(KEY_API_BRIDGE_ENABLED, enabled).apply();
+        }
+    }
+
+    public static boolean isApiTermuxCompatEnabled(Context ctx) {
+        return ctx == null || prefs(ctx).getBoolean(KEY_API_TERMUX_COMPAT, true);
+    }
+
+    public static void setApiTermuxCompatEnabled(Context ctx, boolean enabled) {
+        if (ctx != null) {
+            prefs(ctx).edit().putBoolean(KEY_API_TERMUX_COMPAT, enabled).apply();
         }
     }
 

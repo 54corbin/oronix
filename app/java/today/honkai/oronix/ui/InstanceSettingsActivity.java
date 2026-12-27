@@ -359,6 +359,9 @@ public final class InstanceSettingsActivity extends OronixActivity {
             card.toggle(I18n.t(S.inst_set_usb_title),
                 formatInstanceUsbSubtitle(inst.usbBridgeEnabled),
                 inst.usbBridgeEnabled, this::onToggleInstanceUsb);
+            card.toggle(I18n.t(S.inst_set_api_title),
+                formatInstanceApiSubtitle(inst.apiBridgeEnabled),
+                inst.apiBridgeEnabled, this::onToggleInstanceApi);
         });
 
         /* 3. Graphics, Display & Compatibility */
@@ -470,6 +473,35 @@ public final class InstanceSettingsActivity extends OronixActivity {
             Toast.makeText(this, I18n.t(S.inst_set_usb_restart_toast), Toast.LENGTH_LONG).show();
         }
         row.setSubtitle(formatInstanceUsbSubtitle(on));
+    }
+
+    private String formatInstanceApiSubtitle(boolean instApiEnabled) {
+        return (instApiEnabled && !PrefsStore.isApiBridgeEnabled(this))
+            ? I18n.t(S.inst_set_api_sub_global_off)
+            : I18n.t(S.inst_set_api_sub);
+    }
+
+    private void onToggleInstanceApi(UiKit.SettingsRowViews row, boolean on) {
+        deferBackgroundRendersForSwitch();
+        SettingsApiSection.InstanceApiToggleResult res =
+            SettingsApiSection.toggleInstanceApi(this, instanceId, on);
+        if (res == SettingsApiSection.InstanceApiToggleResult.INSTANCE_NOT_FOUND) {
+            finish();
+            return;
+        }
+        if (res == SettingsApiSection.InstanceApiToggleResult.COMPANION_REQUIRED) {
+            row.setSwitchCheckedSilent(false);
+            UiKit.styledConfirmDialog(this, p,
+                I18n.t(S.inst_set_api_need_companion_title),
+                I18n.t(S.inst_set_api_need_companion_msg),
+                I18n.t(S.inst_set_api_open_settings), false,
+                () -> startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_API)));
+            return;
+        }
+        if (res == SettingsApiSection.InstanceApiToggleResult.APPLIED_RESTART_NEEDED) {
+            Toast.makeText(this, I18n.t(S.inst_set_api_restart_toast), Toast.LENGTH_LONG).show();
+        }
+        row.setSubtitle(formatInstanceApiSubtitle(on));
     }
 
     private void addTriStateRow(FormBuilder.CardBuilder card, int titleRes, int subRes,

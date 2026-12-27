@@ -10,6 +10,11 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 ### 中文
 
 #### 新增功能
+- 新增零网络 `Oronix API` 伴侣桥接与可选 `termux-*` 兼容命令层
+  - 接入独立零网络权限伴侣 `today.honkai.oronix.api`（`Era-Nova/oronix-api`）双向同签名 Binder 通信与按实例 `SOCK_SEQPACKET` + `SCM_RIGHTS` 代理（`/run/user/0/api.sock`），支持离线校验静态 arm64 `oronix-api-tools` 并只读挂载至 `/run/oronix/api-tools:ro`
+  - 采用「全局总闸 + 按实例独立开启」双层隔离（默认关闭、零线程与零伴侣唤醒），在 **设置 → Android API**、**实例设置** 与 **扩展与组件** 完整展示伴侣状态、5 大能力域策略（只读跳转伴侣管理）、按实例快捷开关与可选 24 个 `termux-*` 兼容命令开关
+- 原生支持 Linux 桌面通知桥接至 Android 通知栏
+  - 按实例 D-Bus 统一承载 `org.freedesktop.Notifications`（1.2）与 `org.freedesktop.portal.Notification`（v1），支持通知替换、有界超时、操作按钮、洪泛限流、隐私模式脱敏与每会话 128 位 nonce 鉴权回调
 - 接入官方签名镜像与源目录（`Era-Nova/oronix-mirrors`）及一键快速预设
   - 内置离线目录种子（`app/assets/mirrors/mirrors-seed.json`，同步支持 `make sync-assets`）并接入第一级静默 ETag 刷新，与 GPU 驱动目录复用统一的规范 ASN.1 DER / Base64 ECDSA P-256 验签与 `catalogSeq` 单调递增防回滚
   - 动态驱动内置主镜像与备用回退链、健康 GitHub 加速节点池（全节点标记异常时自动回退全部官方节点交由冷却机制探测）、内置额外二进制缓存及内置 Flake 源，支持按语言环境的首次安装默认配置，并在 **镜像源** 新增顶部目录与一键预设卡片（支持在中文/英文界面下自由套用国内或直连预设）
@@ -39,6 +44,11 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 ### English
 
 #### Added
+- Add zero-network `Oronix API` companion bridge and optional `termux-*` compatibility layer
+  - Integrates mutually verified same-signer Binder IPC with the standalone zero-network `today.honkai.oronix.api` companion (`Era-Nova/oronix-api`), per-instance `SOCK_SEQPACKET` + `SCM_RIGHTS` brokering (`/run/user/0/api.sock`), and offline-verified static arm64 `oronix-api-tools` bind-mounted read-only at `/run/oronix/api-tools:ro`
+  - Enforces global + per-instance opt-in isolation (off by default with zero threads and zero companion wake) across **Settings → Android API**, **Instance Settings**, and **Components**, showing companion status, read-only 5-domain capability policy ceilings, per-instance quick toggles, and an optional 24-command `termux-*` compatibility switch
+- Add native Linux desktop notifications bridged to Android
+  - Serves both `org.freedesktop.Notifications` (1.2) and `org.freedesktop.portal.Notification` (v1) over per-instance D-Bus with replacement, bounded expiry, action buttons, flood rate-limiting, Privacy Mode redaction, and 128-bit session-nonce verified callbacks
 - Integrate official signed `Era-Nova/oronix-mirrors` catalog and 1-tap Quick Profiles
   - Bundles the offline seed (`app/assets/mirrors/mirrors-seed.json`, synced via `make sync-assets`) and hooks Tier-1 silent ETag refresh using the shared canonical ASN.1 DER / Base64 ECDSA P-256 verifier and monotonic `catalogSeq` anti-rollback
   - Dynamically drives built-in mirrors and backup chains, healthy GitHub proxy pools (falling back to all official nodes if all are marked unhealthy), built-in extra caches, built-in Flake sources, locale-aware fresh-install defaults, and a compact top Catalog & Quick Profiles card in **Mirrors**
