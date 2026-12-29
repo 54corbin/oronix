@@ -26,7 +26,7 @@ import today.honkai.oronix.x11.X11ImeBridge;
 final class XwaylandSupervisor {
     private static final String TAG = "Oronix";
     private static final String XWL_READY_PREFIX = "Connected to Xwayland on ";
-    static final String XWL_DISPLAY_FILE = "xwayland-display";
+    static final String XWL_DISPLAY_FILE = GuestConfigLogic.XWL_DISPLAY_MARKER;
     private static final long CRASH_UPTIME_RESET_MS = 10_000L;
     private static final long[] RESTART_BACKOFF_MS = { 250L, 500L, 1000L, 2000L };
 

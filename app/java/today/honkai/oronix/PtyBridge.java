@@ -5,10 +5,8 @@ public final class PtyBridge {
         System.loadLibrary("ptybridge");
     }
 
-    static native void setPulsePort(int port);
-    public static native int[] spawn(String exePath, String[] argv, String rootfsPath,
-                                    String[] binds, int cols, int rows);
-    public static native int[] spawnPipe(String exePath, String[] argv, String rootfsPath, String[] binds);
+    public static native int[] spawn(String exePath, String[] argv, String[] envp, int cols, int rows);
+    public static native int[] spawnPipe(String exePath, String[] argv, String[] envp);
     public static native void setWinsize(int masterFd, int cols, int rows);
     public static native int readFd(int masterFd, byte[] buf);
     public static native int writeFd(int masterFd, byte[] buf, int len);

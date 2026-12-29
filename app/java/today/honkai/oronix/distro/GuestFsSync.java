@@ -1259,8 +1259,8 @@ public final class GuestFsSync {
         } catch (Throwable ignored) {}
 
         /* 2. Host-side spawn hint (<rootfs>/etc/oronix/vk-icd + optional vk-icd-custom marker)
-         * read by ptybridge before fork(). Managed ICDs are gated on <rtDir>/wl-dmabuf; custom
-         * user vkIcd overrides remain active even without wl-dmabuf. */
+         * read by GuestEnvProbe before launch. Managed hardware ICDs require <rtDir>/wl-dmabuf.
+         * Custom and software ICDs remain active even without wl-dmabuf. */
         try {
             File oronixDir = new File(rootfs, "etc/oronix");
             if (!PosixFs.isSymlink(oronixDir) && (!oronixDir.exists() || oronixDir.isDirectory())) {

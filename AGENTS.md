@@ -60,7 +60,7 @@ Before coding on any **Known Debt**, cross-domain lifecycle, or repeat bug, chec
 | Check | Requirement |
 | :--- | :--- |
 | 1–2. Packages & Anchors | Match package to directory; zero internal wildcard imports; keep 6 Manifest (`OronixApp`, `MainActivity`, `ShortcutLaunchActivity`, `OronixDocumentsProvider`, `OronixClipProvider`, `LinuxService`) and 4 JNI (`WaylandServer`, `PulseServer`, `PtyBridge`, `GamepadServer`) anchors in `today.honkai.oronix`. |
-| 3. Pure-JVM | Register pure-JVM production classes once in `tools/pure-jvm-classes.txt`; zero `android.*` refs in manifest classes or `app/test/`; tests auto-discover via `PureJvmTestRunner` on JDK 11+. |
+| 3. Pure-JVM | Register production classes once in `tools/pure-jvm-classes.txt`. Keep `android.*` out of listed classes and `app/test/today/`, where `PureJvmTestRunner` discovers tests on JDK 11+. Put native/JNI stubs in `app/test/stubs/` and host JNI integration tests in `app/test/jni/` (`make test-ptybridge-jni`). |
 | 4–5. UI & Manifest | Zero AndroidX, `AlertDialog`, or `Spinner` in `app/java/` (`--release 11 -Xlint:deprecation`); main Manifest/APK declare zero `BIND_ACCESSIBILITY_SERVICE`/`AccessibilityService` and zero USB permissions. |
 | 6. Agent docs | `tools/check-agents.py` enforces budgets, prose density, live paths, 1:1 map index, module ownership, and `<= 12` internal source file refs per map. |
 
@@ -78,7 +78,7 @@ make i18n                # Compile & validate modular i18n tables (JDK 11+)
 make test-java           # Arch gates + scripts + all tools/test_*.py + isolated JVM suites
 make test-jni            # Host C bridge tests (Wayland, GPU shims, audio, PTY, gamepad)
 make test-janux          # Host janux build + C regression suite (or make -C janux test SUITE=fs)
-make test                # Full host pyramid (janux + jni + java)
+make test                # Full host pyramid (Janux + C + Java + JNI integration)
 make android-bins && make apk   # Release arm64 .so + R8/DEX-checked APK (BUILD_TYPE=debug for D8)
 ```
 

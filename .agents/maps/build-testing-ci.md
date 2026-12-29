@@ -20,9 +20,10 @@
 - All `arm64-v8a` ELF64 libraries need `-Wl,-z,max-page-size=16384` and `PT_LOAD` alignment ≥ 0x4000. Janux allows no `R_AARCH64_*` relocations or `PT_INTERP`. `libwlbridge.so` must load EGL, GLES and Vulkan lazily.
 - Build Zink and vGBM shims with `-nostdlib`, no `DT_NEEDED` or Android/RELR relocations. vGBM needs `-Wl,-Bsymbolic-functions` and zero internal `JUMP_SLOT` or `GLOB_DAT`. Host JNI tests also check shim dependencies and relocations.
 - `libhardware.so` needs unversioned global `FUNC` exports `hw_get_module` and `call_once` without `VERDEF` or `VERDEFNUM`. Forward to `pthread_once` without `<threads.h>` to avoid the NDK 30 `__RENAME`.
-- `make test` runs Janux (host binary and `janux/test/run.sh`), JNI (cached C objects, host stubs and mocks), then Java. `make bench-janux` adds benchmarks. Register host tests in `Makefile`.
-- `make test-java` runs `tools/check-arch.sh`, guest script syntax/line-ending checks, and `python3 -m unittest discover -s tools -p 'test_*.py'` (even with `SKIP_JAVA_TESTS=1`). Register pure-JVM production classes once in `tools/pure-jvm-classes.txt`; `app/test/` `*Test` classes are auto-discovered and run in a single JVM with per-suite isolated `URLClassLoader` via `PureJvmTestRunner` (no Android or JUnit).
-- Check 7 runs `tools/check-agents.py` (A–D: budgets, prose density, live paths, index parity, headers, ownership; E: `<= 12` unique internal source file paths per map).
+- `make test` runs Janux (`janux/test/run.sh`), host C tests, `make test-java`, then `make test-ptybridge-jni`. `SKIP_JAVA_TESTS=1` skips the JVM suites and JNI integration. `make bench-janux` adds benchmarks. Register host tests in `Makefile`.
+- `make test-java` always runs `tools/check-arch.sh`, guest script syntax and line-ending checks, and Python tests. Register pure-JVM production classes once in `tools/pure-jvm-classes.txt`. `PureJvmTestRunner` discovers `*Test` classes under `app/test/today/` and isolates each suite with a separate `URLClassLoader` in one JVM.
+- `make test-ptybridge-jni` compiles `app/test/jni/` with native and Java stubs from `app/test/stubs/`. It checks the production bridge against JDK-generated headers and launches guests with the host `build/janux` binary under `-Xcheck:jni`.
+- Check 6 runs `tools/check-agents.py` to enforce budgets, prose density, live paths, index parity, headers, ownership and at most 12 internal source file paths per map.
 - `make apk` compiles in layers against `android.jar` and the layers below only: `core/` with `I18n` and `S`, then `widget/` with `R`, then the rest. An upward reference fails to compile.
 
 ## CI and toolchain pitfalls
@@ -36,13 +37,14 @@
 ## Verification
 
 ```bash
-# Full local test pyramid (janux + host C JNI suites + check-arch.sh + i18n + pure-JVM Java tests)
+# Full local test pyramid (Janux + host C JNI suites + check-arch.sh + i18n + pure-JVM tests + JNI integration)
 make test
 
 # Targeted gates & suites
 ./tools/check-arch.sh
 make i18n && make test-java
 make test-jni
+make test-ptybridge-jni
 make test-janux
 make -C janux test SUITE=robind
 python3 -m unittest discover -s tools -p 'test_*.py' -v

@@ -17,7 +17,7 @@ final class JanuxArgvBuilder {
 
     private JanuxArgvBuilder() {}
 
-    /** Take one snapshot for both argv and native envp, counting empty slots against the raw limit. */
+    /** Take one snapshot for both argv and envp, counting empty slots against the raw limit. */
     static String[] prepareBinds(String[] binds) {
         if (binds == null || binds.length == 0) return new String[0];
         int limit = Math.min(binds.length, MAX_BINDS);

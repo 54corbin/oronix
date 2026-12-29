@@ -166,6 +166,24 @@ public final class PosixFs {
         }
     }
 
+    public static boolean isSocketNoFollow(File f) {
+        if (f == null) return false;
+        try {
+            return OsConstants.S_ISSOCK(Os.lstat(f.getPath()).st_mode);
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    public static boolean isRegularFileNoFollow(File f) {
+        if (f == null) return false;
+        try {
+            return OsConstants.S_ISREG(Os.lstat(f.getPath()).st_mode);
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
     public static void replaceSymlink(File link, String target) {
         try {
             if (link.getParentFile() != null) link.getParentFile().mkdirs();
@@ -339,12 +357,16 @@ public final class PosixFs {
         return -1;
     }
 
-    /** Reads a private regular file via {@code O_RDONLY | O_NOFOLLOW} up to {@code maxBytes}, or {@code null}. */
+    /**
+     * Reads up to {@code maxBytes} from a private regular file, or returns {@code null}.
+     * Open without following symlinks or waiting on a FIFO before fstat, and close on exec.
+     */
     public static byte[] readPrivateBytesNoFollow(File f, int maxBytes) {
         if (f == null || maxBytes <= 0) return null;
         FileDescriptor fd = null;
         try {
-            fd = Os.open(f.getPath(), OsConstants.O_RDONLY | OsConstants.O_NOFOLLOW, 0);
+            fd = Os.open(f.getPath(), OsConstants.O_RDONLY | OsConstants.O_NOFOLLOW
+                | OsConstants.O_NONBLOCK | OsConstants.O_CLOEXEC, 0);
             StructStat st = Os.fstat(fd);
             if (!OsConstants.S_ISREG(st.st_mode) || st.st_size <= 0L || st.st_size > maxBytes) {
                 return null;
@@ -369,7 +391,7 @@ public final class PosixFs {
         }
     }
 
-    /** Reads a private UTF-8 regular file via {@code O_RDONLY | O_NOFOLLOW} up to {@code maxBytes}, or {@code null}. */
+    /** Decodes {@link #readPrivateBytesNoFollow} as UTF-8, or returns {@code null}. */
     public static String readPrivateTextNoFollow(File f, int maxBytes) {
         byte[] raw = readPrivateBytesNoFollow(f, maxBytes);
         return raw != null ? new String(raw, StandardCharsets.UTF_8) : null;
