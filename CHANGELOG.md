@@ -5,7 +5,7 @@ Each release entry is automatically extracted by `.github/workflows/release.yml`
 Starting from `v0.3.1`, entries are grouped under both Chinese and English into four categories (omitting empty sections): `新增功能 / Added`, `优化改进 / Improved`, `Bug 修复 / Fixed`, and `破坏性变更 / Breaking Changes`.
 For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`](docs/changelogs/v0.3-v0.5.md).
 
-## Unreleased
+## v0.7.0 (2026-12-29)
 
 ### 中文
 
@@ -46,6 +46,7 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - 更新底座前检查已装软件闭包中的 glibc，比新底座旧时保留当前底座，并列出需要先更新或卸载的软件
   - 安装后若软件的 glibc 比本实例图形驱动旧，提示其可能无法使用 GPU 加速；命令行程序不受影响
 - 清理 Nix 存储时为每个实例和频道 profile 保留当前与上一代，仍可回滚一次
+- 设置、实例页与商店的搜索框统一：点任意位置即可输入，按搜索键收起键盘
 
 #### Bug 修复
 - 修复 v0.7.0-rc1 新建的实例缺少 `/etc/profile`，终端 `PATH` 不含已安装的软件、字体配置未加载；Oronix 现在自己写入它并加载 `/etc/profile.d`
@@ -120,6 +121,7 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - Before a base update, the glibc in each installed package's closure is checked; when one is older than the new base's, the instance keeps its base and the packages to update or remove first are listed
   - After an install, a package on an older glibc than the instance's graphics driver gets a notice that it may lose GPU acceleration; command-line programs are unaffected
 - Cleaning the Nix store keeps the current and previous generation of every instance and channel profile, so each can still roll back once
+- Settings, the instance page and the Store share one search box: tap anywhere on it to type, and the search key hides the keyboard
 
 #### Fixed
 - Fix instances created on v0.7.0-rc1 lacking `/etc/profile`, which left installed packages off the terminal `PATH` and fontconfig unset; Oronix now writes it to load `/etc/profile.d`
