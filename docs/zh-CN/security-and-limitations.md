@@ -137,7 +137,8 @@ Oronix 完全运行在 Android 标准的非特权 `untrusted_app` 应用沙盒�
   - 家目录之外的路径、符号链接与 `.ssh` 均会被拒绝；暂不支持 `OpenDirectory`。
 - **`FileChooser` Portal**：
   - 默认使用 Linux 原生文件对话框（GTK / Qt / Electron 使用自带文件框，Zed 等纯 Portal 应用按序调用容器内 `zenity` / `kdialog` 原生 Wayland 对话框）。
-  - 当手动切换为 Android SAF 模式（或容器内未安装 `zenity` 与 `kdialog`）时，SAF 读取使用一次性只读快照（附只读副本提示），保存操作在关闭或移动文件时写回。
+  - 当手动切换为 Android SAF 模式（或容器内未安装 `zenity` 与 `kdialog`）时，用 Android 选择器打开文件。已挂载目录或实例家目录内的文件直接使用真实路径，其他文件生成只读临时副本。
+  - 保存与选目录始终使用 Linux 对话框，`zenity` 与 `kdialog` 均不可用时失败并提示。需要双向共享时，可保存到挂载目录，或在 Android 文件管理器中打开实例家目录。
 
 ### Nix、打包格式与实验性 Windows 应用栈
 

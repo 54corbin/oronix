@@ -148,6 +148,11 @@ public final class PortalFileChooserLogic {
             }
         }
 
+        /** Saving and folder selection need a real guest path, which Android SAF cannot provide. */
+        public boolean requiresLinuxDialog() {
+            return save || directory;
+        }
+
         static ChooserRequest fromDbusCall(boolean save, String title, Map<String, DbusCodec.Variant> opts) {
             String acceptLabel = optString(opts, "accept_label");
             boolean multiple = !save && optBool(opts, "multiple");
@@ -179,7 +184,7 @@ public final class PortalFileChooserLogic {
     }
 
     /**
-     * Returns true when a {@code FileChooser} portal request should try the in-container native
+     * Returns true when an open-file portal request should try the in-container native
      * Wayland backend ({@code zenity}/{@code kdialog}) first rather than Android SAF directly.
      */
     public static boolean shouldUseNativeChooser(String mode, boolean projecting) {

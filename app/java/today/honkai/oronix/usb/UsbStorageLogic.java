@@ -12,6 +12,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import today.honkai.oronix.core.GuestConfigLogic;
 
 /**
  * Pure-JVM policy, strict volume validator, deterministic symlink name planner, and
@@ -255,11 +256,8 @@ public final class UsbStorageLogic {
         String normTarget = normalizeGuestPath(targetGuestPath);
         if (normTarget.isEmpty()) return false;
         for (String spec : binds) {
-            if (spec == null || spec.isEmpty()) continue;
-            int sep = spec.indexOf(':');
-            if (sep <= 0 || sep >= spec.length() - 1) continue;
-            String guest = normalizeGuestPath(spec.substring(sep + 1));
-            if (normTarget.equals(guest)) {
+            GuestConfigLogic.BindEntry e = GuestConfigLogic.BindEntry.parse(spec);
+            if (e != null && normTarget.equals(normalizeGuestPath(e.guest))) {
                 return true;
             }
         }

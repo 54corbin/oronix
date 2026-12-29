@@ -1412,7 +1412,7 @@ public final class ConfigBundleLogic {
             String binds = gs.getString("binds");
             if (binds != null && !binds.isEmpty()) {
                 for (GuestConfigLogic.BindEntry b : GuestConfigLogic.parseBindEntries(binds)) {
-                    bindsAndIcd.add("[Global] bind: " + b.host + ":" + b.guest);
+                    bindsAndIcd.add("[Global] bind: " + b.spec());
                 }
             }
             String vkIcd = gs.getString("vkIcd");
@@ -1459,7 +1459,7 @@ public final class ConfigBundleLogic {
             }
             if (ib.binds != null && !ib.binds.isEmpty()) {
                 for (GuestConfigLogic.BindEntry b : GuestConfigLogic.parseBindEntries(ib.binds)) {
-                    bindsAndIcd.add(label + " bind: " + b.host + ":" + b.guest);
+                    bindsAndIcd.add(label + " bind: " + b.spec());
                 }
             }
             if (ib.vkIcd != null && !ib.vkIcd.isEmpty()) {
@@ -1719,23 +1719,15 @@ public final class ConfigBundleLogic {
         for (String line : raw.split("\\r?\\n")) {
             String s = line.trim();
             if (s.isEmpty() || s.startsWith("#")) continue;
-            int c = s.indexOf(':');
-            if (c <= 0 || c >= s.length() - 1) {
+            GuestConfigLogic.BindEntry e = GuestConfigLogic.BindEntry.parse(s);
+            if (e == null || GuestConfigLogic.validateBindPairDetailed(e.host, e.guest) != null) {
                 if (blockedOut != null && contextLabel != null) {
                     blockedOut.add(contextLabel + ": invalid bind \"" + TemplateLogic.sanitizeSingleLine(s, 80) + "\"");
                 }
                 continue;
             }
-            String host = s.substring(0, c).trim();
-            String guest = s.substring(c + 1).trim();
-            if (GuestConfigLogic.validateBindPairDetailed(host, guest) != null) {
-                if (blockedOut != null && contextLabel != null) {
-                    blockedOut.add(contextLabel + ": invalid bind \"" + TemplateLogic.sanitizeSingleLine(s, 80) + "\"");
-                }
-                continue;
-            }
-            if (!GuestConfigLogic.containsBind(clean, host, guest) && clean.size() < GuestConfigLogic.MAX_USER_BINDS) {
-                clean.add(new GuestConfigLogic.BindEntry(host, guest));
+            if (!GuestConfigLogic.containsBind(clean, e.host, e.guest) && clean.size() < GuestConfigLogic.MAX_USER_BINDS) {
+                clean.add(e);
             }
         }
         return GuestConfigLogic.formatBindEntries(clean);
