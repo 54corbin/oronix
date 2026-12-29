@@ -43,7 +43,7 @@ import today.honkai.oronix.widget.UiKit;
 
 /**
  * Unified Extensions & Core Components Hub backed by {@link UpdateHubStore}.
- * Presents available/skipped updates, official companion extensions (KeyBridge, UsbBridge, Oronix API),
+ * Presents available/skipped updates, companion extensions (KeyBridge, UsbBridge, Oronix API),
  * core components (GPU drivers, Guest Base runtime, App Compatibility rules, Oronix host app),
  * and a quick link to update policy settings.
  */
@@ -301,7 +301,7 @@ public final class ComponentsActivity extends OronixActivity {
             });
         }
 
-        /* Section 1: Official Extensions */
+        /* Section 1: Extensions */
         ComponentHubLogic.ComponentStatus kbSt = snap != null ? snap.byId(UpdateManifestLogic.ID_KEYBRIDGE) : null;
         ComponentHubLogic.ComponentStatus usbSt = snap != null ? snap.byId(UpdateManifestLogic.ID_USBBRIDGE) : null;
         ComponentHubLogic.ComponentStatus apiSt = snap != null ? snap.byId(UpdateManifestLogic.ID_API) : null;

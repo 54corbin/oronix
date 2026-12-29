@@ -29,8 +29,8 @@ import today.honkai.oronix.widget.SelectionDialog;
 import today.honkai.oronix.widget.UiKit;
 
 /**
- * Browser of the official templates and of the templates flake sources export, keeping third-party
- * templates apart from official ones. Flake sources are managed in {@link SourcesActivity}.
+ * Browser of the channel templates and of the templates flake sources export, keeping third-party
+ * templates apart. Flake sources are managed in {@link SourcesActivity}.
  */
 public final class TemplatesActivity extends OronixActivity {
     @Override
@@ -41,7 +41,7 @@ public final class TemplatesActivity extends OronixActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        initSubPage(I18n.t(S.tpl_title), I18n.t(S.tpl_subtitle_official), true);
+        initSubPage(I18n.t(S.tpl_title), null, true);
 
         ImageView sourcesBtn = UiKit.iconButton(this, p, R.drawable.ic_tune, p.textPrimary, I18n.t(S.tpl_src_manage_cd));
         sourcesBtn.setOnClickListener(v -> startActivity(new Intent(this, SourcesActivity.class)));
@@ -57,11 +57,11 @@ public final class TemplatesActivity extends OronixActivity {
 
     @Override
     protected void onRenderPage(FormBuilder fb) {
-        List<TemplateLogic.TemplateSpec> official = new ArrayList<>(TemplateStore.listOfficialPresets(this));
-        official.add(BuiltinTemplates.buildMinimal());
-        FormBuilder.CardBuilder offCard = fb.addSectionCard(I18n.t(S.tpl_sec_official_n, official.size()));
-        for (TemplateLogic.TemplateSpec spec : official) {
-            offCard.custom(buildPresetRow(spec));
+        List<TemplateLogic.TemplateSpec> presets = new ArrayList<>(TemplateStore.listChannelPresets(this));
+        presets.add(BuiltinTemplates.buildMinimal());
+        FormBuilder.CardBuilder channelCard = fb.addSectionCard(I18n.t(S.tpl_sec_presets_n, presets.size()));
+        for (TemplateLogic.TemplateSpec spec : presets) {
+            channelCard.custom(buildPresetRow(spec));
         }
 
         for (NixStoreLogic.SourceSpec src : NixStoreRepo.allSources(this)) {
@@ -100,12 +100,9 @@ public final class TemplatesActivity extends OronixActivity {
         titleLp.setMarginEnd(dp(8));
         titleRow.addView(titleTv, titleLp);
 
-        if (!spec.official) {
+        if (spec.thirdParty) {
             titleRow.addView(UiKit.pill(this, I18n.t(S.tpl_badge_third_party),
                 p.amberSoft, p.amberText, 0, 20, 10.5f, 999f));
-        } else {
-            titleRow.addView(UiKit.pill(this, I18n.t(S.tpl_badge_official),
-                p.accentSoft, p.accentText, 0, 20, 10.5f, 999f));
         }
         texts.addView(titleRow, UiKit.lpMatchWrap(this, 0, 0));
 
@@ -127,16 +124,14 @@ public final class TemplatesActivity extends OronixActivity {
         LinearLayout body = sd.body();
 
         LinearLayout metaRow = UiKit.buttonRow(this);
-        if (spec.official) {
-            metaRow.addView(UiKit.pill(this, I18n.t(S.tpl_badge_official), p.accentSoft, p.accentText, 0, 22, 11f, 999f));
-        } else {
+        if (spec.thirdParty) {
             String srcName = (spec.sourceName != null && !spec.sourceName.isEmpty()) ? spec.sourceName : spec.sourceId;
             metaRow.addView(UiKit.pill(this, I18n.t(S.tpl_badge_third_party_source, srcName),
                 p.amberSoft, p.amberText, 0, 22, 11f, 999f));
         }
         int pkgN = spec.packages.size();
         metaRow.addView(UiKit.pill(this, I18n.p(S.tpl_pkg_count_one, S.tpl_pkg_count_other, pkgN, pkgN),
-            p.surfaceMuted, p.textSecondary, 0, 22, 11f, 999f), UiKit.lpWrap(this, 6, 0, 0, 0));
+            p.surfaceMuted, p.textSecondary, 0, 22, 11f, 999f), UiKit.lpWrap(this, spec.thirdParty ? 6 : 0, 0, 0, 0));
         body.addView(metaRow);
 
         if (!spec.description.isEmpty()) {
@@ -145,7 +140,7 @@ public final class TemplatesActivity extends OronixActivity {
             body.addView(desc);
         }
 
-        if (!spec.official) {
+        if (spec.thirdParty) {
             TemplateRiskLogic.PresetRiskSummary risk = TemplateRiskLogic.inspectRisks(spec);
             String warnText = risk.hasSensitiveItems()
                 ? I18n.t(S.tpl_detail_tp_sensitive_warn, formatRiskFlags(risk))
@@ -170,7 +165,7 @@ public final class TemplatesActivity extends OronixActivity {
         }
 
         /* Explicit env vars & args preview for third-party presets */
-        if (!spec.official) {
+        if (spec.thirdParty) {
             TemplateRiskLogic.PresetRiskSummary risk = TemplateRiskLogic.inspectRisks(spec);
             if (risk.hasExtraEnvOrArgs()) {
                 StringBuilder ea = new StringBuilder();

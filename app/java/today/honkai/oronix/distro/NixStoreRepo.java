@@ -844,7 +844,7 @@ public final class NixStoreRepo {
     /**
      * The package the nixpkgs index lists for {@code attr} at the revision {@code src} is locked to, or
      * {@code null} when the install goes through the flake: the index is off, another source, a pinned
-     * flake ref, or a revision locked from the official channel.
+     * flake ref, or a revision locked from the NixOS channel.
      */
     private static ChannelLogic.Package indexedPackage(Context ctx, NixStoreLogic.SourceSpec spec,
                                                        NixStoreLogic.SourceState src, String overrideFlakeRef,

@@ -323,7 +323,7 @@ public final class SettingsSearchLogic {
         entries.add(new Entry(
             TARGET_MIRRORS, secNetSources, I18n.t(S.main_set_mirrors_caches),
             I18n.t(S.main_set_mirrors) + " \u00b7 " + I18n.t(S.mirror_subtitle),
-            "mirrors mirror primary binary cache caches tuna ustc bfsu nju cernet official substituter attic cachix user-agent 镜像源 主镜像源 镜像 二进制缓存 缓存 加速"));
+            "mirrors mirror primary binary cache caches tuna ustc bfsu nju cernet nixos substituter attic cachix user-agent 镜像源 主镜像源 镜像 二进制缓存 缓存 加速"));
         entries.add(new Entry(
             TARGET_SOURCES, secNetSources, I18n.t(S.main_set_pkg_tpl_sources),
             I18n.t(S.source_subtitle),
@@ -331,7 +331,7 @@ public final class SettingsSearchLogic {
         entries.add(new Entry(
             TARGET_TEMPLATES, secNetSources, I18n.t(S.main_set_presets_templates),
             I18n.t(S.inst_manage_apply_tpl_sub),
-            "template templates preset presets official quick start bundle catalog 预设与模板 官方预设 模板 预设 精选 软件组合"));
+            "template templates preset presets bundle catalog 预设与模板 模板 预设 精选 软件组合"));
 
         /* 6. Instance Defaults & Data */
         entries.add(new Entry(

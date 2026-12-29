@@ -13,6 +13,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import today.honkai.oronix.I18n;
+import today.honkai.oronix.core.ChannelLogic;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.display.ViewportLayoutLogic;
@@ -149,11 +150,11 @@ public final class TemplateLogicTest {
             "minimal preset localizes dynamically in zh-CN");
         I18n.setLanguage(I18n.TAG_EN, Locale.US);
 
-        /* 2. Channel templates.json: official templates in en and zh-CN */
+        /* 2. Channel templates.json: templates in en and zh-CN */
         List<TemplateLogic.TemplateSpec> presetsEn = parseChannel(CHANNEL_TEMPLATES, false);
         List<TemplateLogic.TemplateSpec> presetsZh = parseChannel(CHANNEL_TEMPLATES, true);
         List<String> expectedIds = Arrays.asList(
-            "box64-wine", "creative-suite", "dev-workspace", "gpu-benchmark", "kde-desktop", "starter-desktop");
+            "starter-desktop", "box64-wine", "creative-suite", "dev-workspace", "gpu-benchmark", "kde-desktop");
         check(presetsEn.size() == expectedIds.size() && presetsZh.size() == expectedIds.size(),
             "channel templates parse in both languages");
         Map<String, TemplateLogic.TemplateSpec> byIdEn = new HashMap<>();
@@ -161,11 +162,11 @@ public final class TemplateLogicTest {
             TemplateLogic.TemplateSpec en = presetsEn.get(i);
             TemplateLogic.TemplateSpec zh = presetsZh.get(i);
             check(expectedIds.get(i).equals(en.id) && en.id.equals(zh.id), "template order & id: " + expectedIds.get(i));
-            check(en.official && "Oronix".equals(en.author)
-                && TemplateLogic.OFFICIAL_SOURCE_ID.equals(en.sourceId)
+            check(!en.thirdParty && "Oronix".equals(en.author)
+                && ChannelLogic.PACKAGES.sourceId().equals(en.sourceId)
                 && en.packages.size() >= 2 && en.packages.stream().allMatch(TemplateLogic.TemplatePkg::isChannel)
                 && en.packages.size() == zh.packages.size() && en.hasAnythingToApply(),
-                "official template installs packages-channel attributes: " + en.id);
+                "channel template installs packages-channel attributes: " + en.id);
             check(!en.name.isEmpty() && !zh.name.isEmpty() && !en.name.equals(zh.name),
                 "bilingual name resolved: " + en.id);
             check(GuestConfigLogic.BASE_PROFILE_DESKTOP.equals(en.baseProfile), "base parsed: " + en.id);
@@ -174,7 +175,7 @@ public final class TemplateLogicTest {
             byIdEn.put(en.id, en);
         }
         check("Windows apps".equals(byIdEn.get("box64-wine").description)
-            && "Windows 应用".equals(presetsZh.get(0).description)
+            && "Windows 应用".equals(presetsZh.get(1).description)
             && byIdEn.get("gpu-benchmark").description.isEmpty(),
             "description is localized and optional");
 
@@ -264,7 +265,7 @@ public final class TemplateLogicTest {
         TemplateLogic.TemplateSpec wps = tpById.get("community-flake:wps");
         check(tpById.size() == 4 && starter != null && kde != null && dev != null && wps != null,
             "flake fixture templates parse");
-        check(!starter.official && FLAKE_ID.equals(starter.sourceId) && FLAKE_NAME.equals(starter.sourceName)
+        check(starter.thirdParty && FLAKE_ID.equals(starter.sourceId) && FLAKE_NAME.equals(starter.sourceName)
             && FLAKE_NAME.equals(starter.author) && "Starter".equals(starter.suggestedName)
             && starter.customApps.size() == 1 && "builtin:htop".equals(starter.customApps.get(0).key),
             "flake templates carry their source and turn launchers into custom apps");
@@ -336,33 +337,16 @@ public final class TemplateLogicTest {
         check(manySum.contains("5") && manySum.contains("pkg1") && manySum.contains("pkg3") && !manySum.contains("pkg4"),
             "formatPackageSummary truncates after 3 pkgs");
 
-        /* 8. Default preset & curated quick-start selection over official templates */
+        /* 8. Default preset selection over channel templates */
         check(TemplateLogic.PRESET_ID_STARTER.equals(TemplateLogic.selectDefaultPresetId(presetsEn)),
-            "selectDefaultPresetId prefers starter-desktop");
+            "the recommended starter-desktop is listed first and is the default");
         check("kde-desktop".equals(TemplateLogic.selectDefaultPresetId(
                 Arrays.asList(minEn, chKde, byIdEn.get("dev-workspace")))),
-            "selectDefaultPresetId falls back to the first official preset when starter absent");
+            "selectDefaultPresetId falls back to the first channel preset when starter absent");
         check(BuiltinTemplates.ID_MINIMAL.equals(TemplateLogic.selectDefaultPresetId(Collections.emptyList())),
-            "selectDefaultPresetId falls back to minimal without official presets");
-
-        List<TemplateLogic.TemplateSpec> qsArm = TemplateLogic.selectQuickStartPresets(presetsEn, 4);
-        check(qsArm.size() == 4
-            && "starter-desktop".equals(qsArm.get(0).id)
-            && "dev-workspace".equals(qsArm.get(1).id)
-            && "creative-suite".equals(qsArm.get(2).id)
-            && "gpu-benchmark".equals(qsArm.get(3).id),
-            "selectQuickStartPresets picks curated 4 scenarios in exact order");
-        List<TemplateLogic.TemplateSpec> qsFallback = TemplateLogic.selectQuickStartPresets(
-            Arrays.asList(minEn, chKde, chWine), 4);
-        check(qsFallback.size() == 2
-            && "kde-desktop".equals(qsFallback.get(0).id)
-            && "box64-wine".equals(qsFallback.get(1).id),
-            "selectQuickStartPresets falls back to remaining official presets and skips minimal");
-        check(TemplateLogic.selectQuickStartPresets(presetsEn, 0).isEmpty(),
-            "selectQuickStartPresets handles zero limit");
-        check(BuiltinTemplates.ID_MINIMAL.equals(TemplateLogic.selectDefaultPresetId(Arrays.asList(starter, kde)))
-            && TemplateLogic.selectQuickStartPresets(Arrays.asList(starter, kde), 4).isEmpty(),
-            "default and quick-start selection never pick third-party presets");
+            "selectDefaultPresetId falls back to minimal without channel presets");
+        check(BuiltinTemplates.ID_MINIMAL.equals(TemplateLogic.selectDefaultPresetId(Arrays.asList(starter, kde))),
+            "selectDefaultPresetId never picks third-party presets");
 
         /* 9. Split portable base settings vs package-dependent app customizations */
         TemplateLogic.TemplatePkg freeNixPkg = new TemplateLogic.TemplatePkg(NixStoreLogic.DEFAULT_SOURCE_ID, "hello", false);
@@ -532,7 +516,7 @@ public final class TemplateLogicTest {
         String spoofJson = "{\n"
             + "  \"starter-desktop\": {\n"
             + "    \"name\": {\"en\": \"Spoofed Starter\", \"zh-CN\": \"社区入门\"},\n"
-            + "    \"description\": \"Attempts to shadow official starter-desktop\",\n"
+            + "    \"description\": \"Attempts to shadow the channel's starter-desktop\",\n"
             + "    \"base\": \"desktop\",\n"
             + "    \"packages\": [\"foot\", \"zenity\", \"cool-app\"],\n"
             + "    \"instance\": {\"zink\": true, \"extraEnv\": \"SAFE_VAR=1\\nLD_PRELOAD=/evil.so\\nORONIX_BYPASS=1\"},\n"
@@ -549,7 +533,7 @@ public final class TemplateLogicTest {
         check(customEn.size() == 1, "flake template parsed");
         TemplateLogic.TemplateSpec tp = customEn.get(0);
         check("community-flake:starter-desktop".equals(tp.id), "flake template id scoped to prevent shadowing");
-        check(!tp.official && FLAKE_ID.equals(tp.sourceId) && FLAKE_NAME.equals(tp.sourceName),
+        check(tp.thirdParty && FLAKE_ID.equals(tp.sourceId) && FLAKE_NAME.equals(tp.sourceName),
             "flake template trust metadata set");
         check(tp.packages.size() == 3 && tp.packages.stream().allMatch(pkg -> FLAKE_ID.equals(pkg.sourceId)),
             "flake template packages come from the flake");
@@ -571,7 +555,7 @@ public final class TemplateLogicTest {
 
         /* 12. copySpecWithOptions filtering for third-party review opt-ins */
         TemplateLogic.TemplateSpec optNone = TemplateLogic.copySpecWithOptions(tp, false, false);
-        check(!optNone.official && FLAKE_ID.equals(optNone.sourceId) && optNone.packages.size() == 3
+        check(optNone.thirdParty && FLAKE_ID.equals(optNone.sourceId) && optNone.packages.size() == 3
             && Boolean.TRUE.equals(optNone.zink) && "desktop".equals(optNone.baseProfile)
             && optNone.extraEnv.isEmpty()
             && optNone.customApps.isEmpty()

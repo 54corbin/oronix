@@ -13,7 +13,6 @@ import today.honkai.oronix.S;
  */
 public final class BuiltinTemplates {
     static final String ID_MINIMAL = "builtin_minimal";
-    private static final String OFFICIAL_AUTHOR = "Oronix";
 
     private BuiltinTemplates() {}
 
@@ -26,10 +25,8 @@ public final class BuiltinTemplates {
         spec.id = ID_MINIMAL;
         spec.name = I18n.t(S.tpl_builtin_minimal_name);
         spec.description = I18n.t(S.tpl_builtin_minimal_desc);
-        spec.author = OFFICIAL_AUTHOR;
-        spec.official = true;
-        spec.sourceId = TemplateLogic.OFFICIAL_SOURCE_ID;
-        spec.sourceName = TemplateLogic.OFFICIAL_SOURCE_NAME;
+        spec.author = TemplateLogic.AUTHOR;
+        spec.sourceName = TemplateLogic.AUTHOR;
         return spec;
     }
 

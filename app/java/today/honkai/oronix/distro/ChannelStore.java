@@ -18,7 +18,7 @@ import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.StoreCatalogLogic;
 import today.honkai.oronix.core.VerifiedFetch;
 
-/** Host-side view of one official channel: its pointer, the root set in its Nix profile, and that root's contents. */
+/** Host-side view of one channel: its pointer, the root set in its Nix profile, and that root's contents. */
 public final class ChannelStore {
     public static final class Channel {
         public final String root;

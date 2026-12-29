@@ -61,7 +61,7 @@ def is_safe_repo_ident(seg: str) -> bool:
     return bool(REPO_IDENT_RE.match(seg))
 
 
-def validate_official_url(url: str, *, allow_raw_host: bool, min_sub_segments: int) -> bool:
+def validate_github_url(url: str, *, allow_raw_host: bool, min_sub_segments: int) -> bool:
     if not url or len(url) > MAX_URL_LEN:
         return False
     for ch in url:
@@ -117,12 +117,12 @@ def validate_official_url(url: str, *, allow_raw_host: bool, min_sub_segments: i
     return True
 
 
-def is_allowed_official_url(url: str) -> bool:
-    return validate_official_url(url, allow_raw_host=True, min_sub_segments=2)
+def is_allowed_download_url(url: str) -> bool:
+    return validate_github_url(url, allow_raw_host=True, min_sub_segments=2)
 
 
 def is_allowed_release_url(url: str) -> bool:
-    return validate_official_url(url, allow_raw_host=False, min_sub_segments=1)
+    return validate_github_url(url, allow_raw_host=False, min_sub_segments=1)
 
 
 def sanitize_single_line(raw: str, max_len: int) -> str:
@@ -383,10 +383,10 @@ def build_manifest(
     apk_name = os.path.basename(apk_path)
     apk_url = f"{clean_repo}/releases/download/{clean_tag}/{apk_name}"
     release_url = f"{clean_repo}/releases/tag/{clean_tag}"
-    if not is_allowed_official_url(apk_url):
-        raise ValueError(f"Constructed apkUrl failed official URL validation: {apk_url!r}")
+    if not is_allowed_download_url(apk_url):
+        raise ValueError(f"Constructed apkUrl failed URL validation: {apk_url!r}")
     if not is_allowed_release_url(release_url):
-        raise ValueError(f"Constructed releaseUrl failed official URL validation: {release_url!r}")
+        raise ValueError(f"Constructed releaseUrl failed URL validation: {release_url!r}")
 
     now_utc = datetime.now(timezone.utc)
     generated_at = generated_at_override.strip() if generated_at_override else now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -486,7 +486,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--manifest", help="Path to AndroidManifest.xml")
     p.add_argument("--apk", help="Path to signed release APK file")
     p.add_argument("--tag", help="Release git tag (e.g. v0.5.10)")
-    p.add_argument("--repo-url", help="Official GitHub repository URL (e.g. https://github.com/Era-Nova/oronix)")
+    p.add_argument("--repo-url", help="GitHub repository URL (e.g. https://github.com/Era-Nova/oronix)")
     p.add_argument("--id", dest="comp_id", help="Canonical component ID (oronix, keybridge, usbbridge, api)")
     p.add_argument("--output", help="Output path for release-manifest.json")
     p.add_argument("--summary-en", default="", help="Optional English summary override")

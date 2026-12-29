@@ -44,7 +44,7 @@ public final class UpdateManifestLogic {
     public static final String API_PACKAGE = "today.honkai.oronix.api";
     public static final int HOST_API_PROTOCOL_VERSION = 1;
 
-    /* All prefixes MUST stay lowercase because validateOfficialUrl matches against lower = url.toLowerCase(Locale.ROOT). */
+    /* All prefixes MUST stay lowercase because validateGithubUrl matches against lower = url.toLowerCase(Locale.ROOT). */
     private static final String PREFIX_GITHUB_ERA_NOVA = "https://github.com/era-nova/";
     private static final String PREFIX_RAW_ERA_NOVA = "https://raw.githubusercontent.com/era-nova/";
     private static final String PREFIX_GITHUB_LEGACY = "https://github.com/qrzbing/";
@@ -104,25 +104,25 @@ public final class UpdateManifestLogic {
     }
 
     /**
-     * Validates an official GitHub download URL: strictly HTTPS-only, zero userinfo/control/
+     * Validates a GitHub download URL: strictly HTTPS-only, zero userinfo/control/
      * fragment/traversal chars, non-loopback host, and strictly allowlisted to
      * {@code https://github.com/Era-Nova/} / {@code https://raw.githubusercontent.com/Era-Nova/}
      * (plus legacy {@code qrzbing/} during org migration) with a valid {@code <repo>/<path>} subpath.
      */
-    public static boolean isAllowedOfficialUrl(String url) {
-        return validateOfficialUrl(url, true, 2);
+    public static boolean isAllowedDownloadUrl(String url) {
+        return validateGithubUrl(url, true, 2);
     }
 
     /**
-     * Validates an official GitHub release page URL: strictly HTTPS-only, zero userinfo/control/
+     * Validates a GitHub release page URL: strictly HTTPS-only, zero userinfo/control/
      * fragment/traversal chars, and strictly allowlisted to {@code https://github.com/Era-Nova/}
      * (plus legacy {@code qrzbing/} during org migration).
      */
     public static boolean isAllowedReleaseUrl(String url) {
-        return validateOfficialUrl(url, false, 1);
+        return validateGithubUrl(url, false, 1);
     }
 
-    private static boolean validateOfficialUrl(String url, boolean allowRawHost, int minSubSegments) {
+    private static boolean validateGithubUrl(String url, boolean allowRawHost, int minSubSegments) {
         if (url == null || url.isEmpty() || url.length() > MAX_URL_LEN) return false;
         for (int i = 0; i < url.length(); i++) {
             char c = url.charAt(i);
@@ -228,7 +228,7 @@ public final class UpdateManifestLogic {
             this.sha256 = normalizeSha256(sha256);
             this.sizeBytes = sizeBytes > 0L ? sizeBytes : 0L;
             String cleanApk = apkUrl != null ? apkUrl.trim() : "";
-            this.apkUrl = isAllowedOfficialUrl(cleanApk) ? cleanApk : "";
+            this.apkUrl = isAllowedDownloadUrl(cleanApk) ? cleanApk : "";
             String cleanRel = releaseUrl != null ? releaseUrl.trim() : "";
             this.releaseUrl = isAllowedReleaseUrl(cleanRel) ? cleanRel : "";
             this.minHostVersionCode = Math.max(0, minHostVersionCode);

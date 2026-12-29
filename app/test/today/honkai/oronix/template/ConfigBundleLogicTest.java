@@ -599,11 +599,11 @@ public final class ConfigBundleLogicTest {
         String json = ConfigBundleLogic.serialize(b);
         ConfigBundleLogic.ConfigBundle parsed = ConfigBundleLogic.parseJson(json, false);
 
-        /* 2. toTemplateSpec keeps official=false and gates custom Nix sources */
+        /* 2. toTemplateSpec marks the spec third-party and gates custom Nix sources */
         ConfigBundleLogic.ImportOptions optsOff = new ConfigBundleLogic.ImportOptions();
         TemplateLogic.TemplateSpec specOff = ConfigBundleLogic.toTemplateSpec(
             parsed.instances.get(0), optsOff, Collections.singleton("my-flake"));
-        check(!specOff.official, "config-import spec sets official=false");
+        check(specOff.thirdParty, "config-import spec is third-party");
         check(specOff.packages.size() == 2 && "box64".equals(specOff.packages.get(0).attr)
             && specOff.packages.get(1).isChannel() && "preset-kde".equals(specOff.packages.get(1).attr),
             "without allowNetworkAndSources, nixpkgs and packages-channel pkgs kept");

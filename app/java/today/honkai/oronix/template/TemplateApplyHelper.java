@@ -46,11 +46,11 @@ import today.honkai.oronix.ui.AsyncActionRunner;
 import today.honkai.oronix.widget.UiKit;
 
 /**
- * Applies an official or third-party preset to a newly created or existing Nix instance:
- * 0. Mandatory Security Review dialog for non-official presets (opt-in default-unchecked customApps/extraEnv/extraArgs).
+ * Applies a channel or third-party preset to a newly created or existing Nix instance:
+ * 0. Mandatory Security Review dialog for third-party presets (opt-in default-unchecked customApps/extraEnv/extraArgs).
  * 1. One-tap re-enable prompt if a linked built-in binary cache (e.g. Honkai Cachix) is disabled.
  * 2. Portable instance settings / appOverrides / customApps merge (incremental, never uninstalling packages).
- * 3. Official channel templates install their one store path; other presets and imported configs run system
+ * 3. Channel templates install their one store path; other presets and imported configs run system
  *    filtering, dry-run preflight with unfree consent, cache-only installation with progress, and a summary
  *    dialog with one-tap retry & SIGKILL diagnostics.
  */
@@ -133,7 +133,7 @@ public final class TemplateApplyHelper {
             done.accept(false);
             return;
         }
-        if (!template.official) {
+        if (template.thirdParty) {
             showThirdPartySecurityReviewDialog(act, p, inst, template, isNewInstance, done);
             return;
         }
@@ -807,7 +807,7 @@ public final class TemplateApplyHelper {
 
         StringBuilder meta = new StringBuilder();
         meta.append(I18n.t(S.tapply_meta_line, template.name, inst.name));
-        if (!template.official) {
+        if (template.thirdParty) {
             String srcName = (template.sourceName != null && !template.sourceName.isEmpty())
                 ? template.sourceName : template.sourceId;
             meta.append('\n').append(I18n.t(S.tpl_badge_third_party_source, srcName));

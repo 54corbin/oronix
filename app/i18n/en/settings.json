@@ -229,7 +229,7 @@
   "setsec.comp_action_app_info": "App Info",
   "setsec.comp_action_app_info_sub": "Uninstall or re-enable companion",
   "setsec.comp_action_copy_link": "Copy Link",
-  "setsec.comp_action_copy_link_sub": "Copy official download URL",
+  "setsec.comp_action_copy_link_sub": "Copy download URL",
   "setsec.comp_action_dl_install": "Download & Install",
   "setsec.comp_action_kb_settings": "KeyBridge Settings",
   "setsec.comp_action_kb_settings_sub": "Scope, shortcuts & key remaps",

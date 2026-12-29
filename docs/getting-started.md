@@ -17,15 +17,15 @@ Oronix lets you run unmodified Linux CLI and GUI applications (Wayland and rootl
 
 ---
 
-## First-Run Quick Start & Official Presets
+## First Instance & Presets
 
-On first launch, Oronix presents the **Quick Start** screen with **4 scenario cards** so you can spin up a ready-to-use Linux workspace in one tap, or open **Official Presets** to pick a curated bundle or start from **Minimal Default**.
+Once Oronix is set up, tap **Create Instance** on Home (or **+** in the top bar) and pick a preset. The recommended **Starter Desktop** is listed first and preselected; choose **Minimal Default** to start blank.
 
 Once packages are installed, Oronix automatically scans `.desktop` entries into launchable app cards inside each instance, and you can pin any Linux app directly to your Android home screen as a shortcut (if your launcher blocks pinned shortcuts, manage the permission under **Settings → Permissions & Background → Shortcut Permissions**). Home instance cards and the Instance Detail hero also display clickable GPU status badges (such as `wl_shm · No Host` or `wl_shm · No Guest`) that jump straight to Host or Guest GPU driver setup, and the **Settings** tab features a persistent **Search settings** bar at the top for instant bilingual lookup across all 7 sections and deep sub-settings.
 
-### Official One-Click Presets
+### One-Click Presets
 
-Official presets come from the signed [`Era-Nova/oronix-channel-packages`](https://github.com/Era-Nova/oronix-channel-packages) channel and update together with it. Each preset is one prebuilt store path plus instance settings and launchers, installed straight from the binary cache. You can create a new instance from a preset or incrementally apply a preset to an existing instance without removing existing packages; package-dependent preset shortcuts and app overrides are applied only after package installation succeeds, so cancelling or hitting a network error never leaves broken launchers behind.
+Presets come from the signed [`Era-Nova/oronix-channel-packages`](https://github.com/Era-Nova/oronix-channel-packages) channel and update together with it. Each preset is one prebuilt store path plus instance settings and launchers, installed straight from the binary cache. You can create a new instance from a preset or incrementally apply a preset to an existing instance without removing existing packages; package-dependent preset shortcuts and app overrides are applied only after package installation succeeds, so cancelling or hitting a network error never leaves broken launchers behind.
 
 | Preset | What It Includes |
 | :--- | :--- |
@@ -41,7 +41,7 @@ Official presets come from the signed [`Era-Nova/oronix-channel-packages`](https
 | **Minimal Default** | Pure Nix runtime base (`Desktop` or `CLI`) with no extra apps installed — add only the packages you want from the Store or terminal. |
 
 > [!TIP]
-> **Templates from Flake Sources**: A custom Nix Flake source added under **Settings → Sources** (also reachable via the top-bar button in **Presets & Templates**) may export `oronixTemplates.<system>` in the same format as the official `templates.nix`, with `packages` naming its own packages. Oronix reads them whenever the source is refreshed. Third-party templates are strictly isolated from official ones: they never appear in Quick Start, never run local builds (`--max-jobs 0`), block dangerous environment variables, and always show a **Review Third-Party Preset** dialog (with custom launchers and env/args unchecked by default) before applying.
+> **Templates from Flake Sources**: A custom Nix Flake source added under **Settings → Sources** (also reachable via the top-bar button in **Presets & Templates**) may export `oronixTemplates.<system>` in the same format as the packages channel's `templates.nix`, with `packages` naming its own packages. Oronix reads them whenever the source is refreshed. Third-party templates are strictly isolated from the built-in ones: they are never preselected, never run local builds (`--max-jobs 0`), block dangerous environment variables, and always show a **Review Third-Party Preset** dialog (with custom launchers and env/args unchecked by default) before applying.
 
 ---
 
@@ -113,15 +113,15 @@ Oronix uses a single lightweight, human-readable JSON format (`schemaVersion: 2`
 - **Custom GitHub Access Token (avoiding API rate limits)**: If shared IPs, proxies, or frequent `nix flake` operations trigger GitHub's 60 req/hr unauthenticated rate limit (HTTP 403/429), open **Settings → Proxy & GitHub Acceleration → GitHub Access Token** (under **Network, Mirrors & Sources**) and enter a read-only Personal Access Token (a classic PAT with zero scopes or a fine-grained PAT with Public Repositories read-only access is sufficient) to raise the limit to **5,000 req/hr**. Oronix syncs the token to `/etc/nix/oronix-access-tokens.conf` (`0600`) for all Nix commands, attaches it only on direct first-party GitHub HTTPS requests (never to mirrors), and lets you verify remaining quota on demand via **Verify Token & Rate Limit**.
 - **Batch updates & rollback**: Tap **Update All (N)** on the **Installed** tab to apply forward upgrades across installed packages in one pass. Per-source and per-package version rollback let you revert cleanly if an update misbehaves.
 - **File conflict resolution & coexistence**: If a package provides a file already owned by another installed package (for example, `dart` and `flutter` both shipping `bin/dart`), Oronix shows the exact conflicting file and package and lets you install both side by side by choosing a priority (prefer new or keep existing, retried offline without re-downloading) or uninstall the conflicting package first. Assigned priorities are preserved automatically across future updates and rollbacks.
-- **Primary mirror & binary caches**: Open **Settings → Primary Mirror & Binary Caches** to choose from the mirrors the packages channel publishes (**NJU**, **CERNET**, **TUNA**, **BFSU**, **USTC**, **Official** `cache.nixos.org`) or a custom mirror (Nix cache URL and channels URL); fresh installs start on the default for the app language, with automatic **3-tier domestic cache fallback** (`primary → backup CN mirror → cache.nixos.org`), plus extra binary caches (**Attic** / **Cachix**).
+- **Primary mirror & binary caches**: Open **Settings → Primary Mirror & Binary Caches** to choose from the mirrors the packages channel publishes (**NJU**, **CERNET**, **TUNA**, **BFSU**, **USTC**, `cache.nixos.org`) or a custom mirror (Nix cache URL and channels URL); fresh installs start on the default for the app language, with automatic **3-tier domestic cache fallback** (`primary → backup CN mirror → cache.nixos.org`), plus extra binary caches (**Attic** / **Cachix**).
 - **Zero-compile default**: Package installs run `nix build --dry-run` to check cache availability and install with `--max-jobs 0` (binary cache only, avoiding accidental on-phone C/C++ builds). Unfree packages and local builds require explicit opt-in.
 
 ### Components, Extensions & Updates Hub
 
-Open **Settings → Components & Extensions** (under **Components, Drivers & Extensions**) to manage optional official extensions (**Oronix KeyBridge**, **Oronix UsbBridge**) alongside core components (**GPU Drivers**, multi-instance **Guest Base Runtime**, **App Compatibility Rules**, and **Oronix App** self-updates):
+Open **Settings → Components & Extensions** (under **Components, Drivers & Extensions**) to manage optional extensions (**Oronix KeyBridge**, **Oronix UsbBridge**) alongside core components (**GPU Drivers**, multi-instance **Guest Base Runtime**, **App Compatibility Rules**, and **Oronix App** self-updates):
 
 - **3-tier update policy** (**Settings → Update Settings**): The packages channel pointer (which carries the GPU drivers) refreshes silently via HTTP `ETag` on throttled 12-hour Wi-Fi checks; binary updates (host app, companions, GPU drivers, managed bases) only check metadata passively and surface a dismissible Home banner solely for **already-installed** components (with per-version **Skip**); Nix Store packages remain strictly manual.
-- **Verified in-app APK installer**: Installing or updating official companion APKs or Oronix itself verifies official `Era-Nova` (and legacy `qrzbing`) HTTPS URLs, streaming SHA-256 digests, exact package identity, monotonic `versionCode`, and sole-signer certificate match against the running Oronix app before launching Android's system installer.
+- **Verified in-app APK installer**: Installing or updating companion APKs or Oronix itself verifies `Era-Nova` (and legacy `qrzbing`) HTTPS URLs, streaming SHA-256 digests, exact package identity, monotonic `versionCode`, and sole-signer certificate match against the running Oronix app before launching Android's system installer.
 
 ### Storage, SSH, Terminal & Diagnostics
 
@@ -138,7 +138,7 @@ Oronix keeps the APK minimal (~1.4 MB) by sourcing optional presets, drivers, co
 
 | Repository | Purpose |
 | :--- | :--- |
-| [`Era-Nova/oronix-channel-packages`](https://github.com/Era-Nova/oronix-channel-packages) | Nix-signed packages channel: `core` and the managed `desktop`/`cli` base profiles (providing Option A WSI shared libraries in `nix-ld/lib` + `patchelf`) as prebuilt store paths, the curated Store catalog (`store.json`), the official presets (`templates.json`) and app compatibility rules (`compat.json`). |
+| [`Era-Nova/oronix-channel-packages`](https://github.com/Era-Nova/oronix-channel-packages) | Nix-signed packages channel: `core` and the managed `desktop`/`cli` base profiles (providing Option A WSI shared libraries in `nix-ld/lib` + `patchelf`) as prebuilt store paths, the curated Store catalog (`store.json`), the presets (`templates.json`) and app compatibility rules (`compat.json`). |
 | [`Era-Nova/oronix-keyboard`](https://github.com/Era-Nova/oronix-keyboard) | Standalone zero-network, zero-permission **Oronix KeyBridge** companion APK (`today.honkai.oronix.keybridge`, ~42 KB release) for reclaiming OEM-hijacked physical keyboard shortcuts over Binder IPC v1. |
 | [`Era-Nova/oronix-usbbridge`](https://github.com/Era-Nova/oronix-usbbridge) | Standalone zero-network, zero-permission **Oronix UsbBridge** companion APK (`today.honkai.oronix.usbbridge`) bundling a static arm64 C11 CLI suite (`oronix-usb`, `oronix-usb-serial`, `oronix-usb-flash`, auto-mounted read-only at `/run/oronix/usb-tools:ro`) for per-instance USB OTG passthrough (`/dev/bus/usb` + live `NETLINK_KOBJECT_UEVENT` hotplug) and automatic virtual USB serial (`/dev/ttyACM*` / `/dev/ttyUSB*` for `pyserial`, `esptool`, `arduino-cli`, `minicom`), paired with `/mnt/usb` hot-plug removable storage mapping. |
 | [`qrzbing/nur-packages`](https://github.com/qrzbing/nur-packages) | Third-party NUR Flake package source (including WPS Office 365) with prebuilt lightweight index and binary cache, offered as a suggestion under **Sources → Add**. |

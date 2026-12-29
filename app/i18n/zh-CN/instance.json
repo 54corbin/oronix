@@ -73,7 +73,7 @@
   "distro.cutout_avoid": "避让",
   "distro.cutout_ignore_all": "铺满",
   "distro.cutout_max_dp": "≤ %d dp 铺满",
-  "distro.err_abi_missing_janux": "缺少 libjanux.so (%s)，请重装官方 arm64-v8a APK。",
+  "distro.err_abi_missing_janux": "缺少 libjanux.so (%s)，请重装 arm64-v8a APK。",
   "distro.err_abi_translated_mismatch": "内核 %1$s 与安装包 %2$s 不匹配，需原生 arm64-v8a 设备。",
   "distro.err_base_glibc": "新底座需要 glibc %1$s，但这些软件包使用更旧的 glibc：%2$s。请先更新或卸载它们，再更新底座；在此之前实例继续使用当前底座。",
   "distro.err_cancelled": "已取消",

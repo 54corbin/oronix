@@ -27,7 +27,7 @@
 - **进程内运行时（`janux`）**：`seccomp-bpf` + `SIGSYS` 热路径直通内核，免 `proot` 与虚拟机，支持 `bwrap` 与 OverlayFS。
 - **原生 Wayland 与无根 X11**：每个 Linux 应用对应独立 Android 窗口，支持外接投屏、数位板模式、可插拔外部 Linux 桌面 WM（`oronix-wm-v1`）与 `scrcpy --new-display` 虚拟屏适配。
 - **可选 GPU 硬件加速（Adreno 与实验性 Mali）**：高通 Adreno 支持双侧 Turnip，联发科天玑 / 小米玄戒 O1（Mali v6–v14）提供实验性 `PanVK-kbase` / 系统 Vulkan Mode 2A 加速，均经零拷贝 `dmabuf` 提供 Vulkan 与 Zink OpenGL 加速——驱动来自 packages 通道并按设备 GPU 匹配，客体侧支持全局默认共享与按实例固定、浏览全部已列出版本、本地 `.so`/`.zip` 导入，不支持的 GPU 自动回退 CPU。
-- **多实例 Nix、托管底座、便携备份与零编译商店**：共享 `/nix`、独立 glibc 实例（`Desktop` 与轻量 `CLI` 双档托管底座）、热更新应用兼容规则、一键便携 JSON 备份/分享与 SAF/URL 同步、`--max-jobs 0`、国内镜像，以及官方与自定义第三方一键预设（入门、CLI、开发、创作、AI、Box64+Wine）。
+- **多实例 Nix、托管底座、便携备份与零编译商店**：共享 `/nix`、独立 glibc 实例（`Desktop` 与轻量 `CLI` 双档托管底座）、热更新应用兼容规则、一键便携 JSON 备份/分享与 SAF/URL 同步、`--max-jobs 0`、国内镜像，以及内置与自定义第三方一键预设（入门、CLI、开发、创作、AI、Box64+Wine）。
 - **完整桌面集成**：低延迟 PulseAudio ↔ AAudio（播放与可选麦克风）、软键盘虚拟修饰键与自定义快捷键/改键、可选零网络权限 KeyBridge 与 UsbBridge（`/dev/bus/usb` OTG 透传与实时 `NETLINK_KOBJECT_UEVENT` 热插拔推送，支持 `libusb`/`fastboot`/`dfu-util`/`openocd`、可选 DualSense/Switch Pro 的 SDL HID `libusb` 直通、通知栏一键「断开 USB」熔断开关，并支持免重启热插拔的 `/mnt/usb` 可移动 USB 存储自动映射）伴生插件、震动虚拟手柄、原生文件框与系统文件互通、离线 `xterm.js` 及 Android 12+ 防杀护栏。
 - **约 1.4 MB 免 Gradle APK**：纯 Java 11 与 C 构建，零 AndroidX，无内置第三方 GPU 驱动。
 
@@ -84,7 +84,7 @@
 系统要求：**Android 10+**（`arm64-v8a`）。
 
 1. 从 [GitHub Releases](https://github.com/Era-Nova/oronix/releases) 安装最新版 APK。
-2. 通过首次启动「快速开始」或一键预设创建实例（默认 `--max-jobs 0` 仅拉取二进制缓存）。
+2. 点**创建实例**并选择一套预设（默认 `--max-jobs 0` 仅拉取二进制缓存）。
 3. *（可选，Adreno 与实验性天玑/玄戒 O1）*打开 **设置 → GPU 驱动**（位于**组件、驱动与扩展**分组下，或直接点击主页实例卡片的 GPU 状态徽标）一键配置宿主与客体 Vulkan 驱动，见 [GPU 硬件加速](docs/zh-CN/gpu-acceleration.md)；可选伴生扩展（KeyBridge、UsbBridge）与组件更新统一在 **设置 → 扩展与组件** 中管理（USB OTG 透传开关与设备授权位于 **设置 → USB 设备（UsbBridge）**）。
 4. *（推荐，Android 12+）*在 **设置 → 权限与后台保活 → Android 12+ 子进程限制** 解除限制，或执行 ADB：
 
@@ -173,7 +173,7 @@ Oronix 采用 **GNU GPLv3（`GPL-3.0-only`）与商业双授权（Dual Licensing
 
 - **开源协议（`GPL-3.0-only`）**：你可以遵循 [GNU General Public License v3.0](LICENSE)（`GPL-3.0-only`）自由使用、修改和分发本项目；任何包含或基于 Oronix 的衍生作品在分发时均须同样以 `GPL-3.0-only` 协议公开完整对应源码。
 - **商业授权**：如果你希望在闭源/专有软件、商业应用、或 OEM 设备固件/预装方案中集成或分发 Oronix，且不希望承担 `GPL-3.0-only` 的开源义务，必须先获取商业授权。商务合作与商业授权请联系作者：[GitHub (@qrzbing)](https://github.com/qrzbing) 或通过 [Era-Nova/oronix](https://github.com/Era-Nova/oronix) 联系。
-- **商标保留**：**Oronix** 名称、图标及品牌标识不包含在 GPL-3.0 代码授权范围内；未经授权的修改版或第三方重打包发行版不得使用 Oronix 名称或图标冒充官方版本。
+- **商标保留**：**Oronix** 名称、图标及品牌标识不包含在 GPL-3.0 代码授权范围内；未经授权的修改版或第三方重打包发行版不得使用 Oronix 名称或图标冒充本项目发布的版本。
 - **第三方资源与历史版本**：仓库内附带的第三方前端资源（如 `xterm.js` / `xterm.css`）继续遵循其原有开源协议（MIT）；协议变更前已发布的旧版 commit 与 Release 在对应历史版本中仍适用原 MIT 协议。
 
 欢迎社区贡献代码与翻译，提交 Pull Request 前请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。

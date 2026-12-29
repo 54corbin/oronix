@@ -26,7 +26,7 @@ public final class UpdateManifestLogicTest {
     public static void main(String[] args) {
         testConstants();
         testSha256Validators();
-        testOfficialUrlAllowlistMatrix();
+        testDownloadUrlAllowlistMatrix();
         testLocalizedSummaryFormats();
         testSecurityValidationInModels();
         testReleaseMetaHelpers();
@@ -49,13 +49,13 @@ public final class UpdateManifestLogicTest {
             .equals(UpdateManifestLogic.USBBRIDGE_RELEASE_META_URL), "USBBRIDGE_RELEASE_META_URL");
         check("https://raw.githubusercontent.com/Era-Nova/oronix-api/release-meta/release-manifest.json"
             .equals(UpdateManifestLogic.API_RELEASE_META_URL), "API_RELEASE_META_URL");
-        check(UpdateManifestLogic.isAllowedOfficialUrl(UpdateManifestLogic.ORONIX_RELEASE_META_URL),
+        check(UpdateManifestLogic.isAllowedDownloadUrl(UpdateManifestLogic.ORONIX_RELEASE_META_URL),
             "ORONIX_RELEASE_META_URL allowed");
-        check(UpdateManifestLogic.isAllowedOfficialUrl(UpdateManifestLogic.KEYBRIDGE_RELEASE_META_URL),
+        check(UpdateManifestLogic.isAllowedDownloadUrl(UpdateManifestLogic.KEYBRIDGE_RELEASE_META_URL),
             "KEYBRIDGE_RELEASE_META_URL allowed");
-        check(UpdateManifestLogic.isAllowedOfficialUrl(UpdateManifestLogic.USBBRIDGE_RELEASE_META_URL),
+        check(UpdateManifestLogic.isAllowedDownloadUrl(UpdateManifestLogic.USBBRIDGE_RELEASE_META_URL),
             "USBBRIDGE_RELEASE_META_URL allowed");
-        check(UpdateManifestLogic.isAllowedOfficialUrl(UpdateManifestLogic.API_RELEASE_META_URL),
+        check(UpdateManifestLogic.isAllowedDownloadUrl(UpdateManifestLogic.API_RELEASE_META_URL),
             "API_RELEASE_META_URL allowed");
 
         check("oronix".equals(UpdateManifestLogic.ID_ORONIX), "ID_ORONIX");
@@ -93,25 +93,25 @@ public final class UpdateManifestLogicTest {
         }
     }
 
-    private static void testOfficialUrlAllowlistMatrix() {
-        /* { url, allowOfficial, allowRelease, label } */
+    private static void testDownloadUrlAllowlistMatrix() {
+        /* { url, allowDownload, allowRelease, label } */
         Object[][] urlCases = {
-            { VALID_APK, true, true, "official Era-Nova github release APK download" },
-            { VALID_REL, true, true, "official Era-Nova github release tag page" },
-            { "https://github.com/Era-Nova/oronix-keyboard/releases/download/v1.0.0/oronix-keybridge-v1.0.0.apk", true, true, "official Era-Nova/oronix-keyboard release APK" },
-            { "https://github.com/Era-Nova/oronix-keyboard/releases/tag/v1.0.0", true, true, "official Era-Nova/oronix-keyboard tag page" },
-            { "https://github.com/Era-Nova/oronix-usbbridge/releases/download/v0.1.0/oronix-usbbridge-v0.1.0.apk", true, true, "official Era-Nova/oronix-usbbridge release APK" },
-            { "https://github.com/Era-Nova/oronix-usbbridge/releases/tag/v0.1.0", true, true, "official Era-Nova/oronix-usbbridge tag page" },
-            { "https://github.com/Era-Nova/oronix-api/releases/download/v1.0.0/oronix-api-v1.0.0.apk", true, true, "official Era-Nova/oronix-api release APK" },
-            { "https://github.com/Era-Nova/oronix-api/releases/tag/v1.0.0", true, true, "official Era-Nova/oronix-api tag page" },
+            { VALID_APK, true, true, "Era-Nova github release APK download" },
+            { VALID_REL, true, true, "Era-Nova github release tag page" },
+            { "https://github.com/Era-Nova/oronix-keyboard/releases/download/v1.0.0/oronix-keybridge-v1.0.0.apk", true, true, "Era-Nova/oronix-keyboard release APK" },
+            { "https://github.com/Era-Nova/oronix-keyboard/releases/tag/v1.0.0", true, true, "Era-Nova/oronix-keyboard tag page" },
+            { "https://github.com/Era-Nova/oronix-usbbridge/releases/download/v0.1.0/oronix-usbbridge-v0.1.0.apk", true, true, "Era-Nova/oronix-usbbridge release APK" },
+            { "https://github.com/Era-Nova/oronix-usbbridge/releases/tag/v0.1.0", true, true, "Era-Nova/oronix-usbbridge tag page" },
+            { "https://github.com/Era-Nova/oronix-api/releases/download/v1.0.0/oronix-api-v1.0.0.apk", true, true, "Era-Nova/oronix-api release APK" },
+            { "https://github.com/Era-Nova/oronix-api/releases/tag/v1.0.0", true, true, "Era-Nova/oronix-api tag page" },
             { "https://github.com/ERA-NOVA/oronix", false, true, "case-insensitive Era-Nova repo root allowed for releaseUrl only" },
-            { "https://raw.githubusercontent.com/Era-Nova/oronix-packages/master/apk/kb.apk", true, false, "raw Era-Nova official download" },
+            { "https://raw.githubusercontent.com/Era-Nova/oronix-packages/master/apk/kb.apk", true, false, "raw Era-Nova download" },
             { "https://github.com/era-nova-evil/oronix/releases/download/v1/a.apk", false, false, "rejects Era-Nova owner suffix spoof" },
             { "https://github.com/qrzbing/oronix/releases/download/v0.5.9/oronix-v0.5.9.apk", true, true, "legacy qrzbing github release APK download" },
             { "https://github.com/qrzbing/oronix", false, true, "legacy qrzbing repo root allowed for releaseUrl only" },
             { "https://github.com/qrzbing/oronix/releases", true, true, "legacy qrzbing releases list page" },
-            { UpdateManifestLogic.ORONIX_RELEASE_META_URL, true, false, "raw.githubusercontent.com official release-meta" },
-            { "https://raw.githubusercontent.com/qrzbing/oronix-packages/master/apk/kb.apk", true, false, "legacy raw official download" },
+            { UpdateManifestLogic.ORONIX_RELEASE_META_URL, true, false, "raw.githubusercontent.com release-meta" },
+            { "https://raw.githubusercontent.com/qrzbing/oronix-packages/master/apk/kb.apk", true, false, "legacy raw download" },
             { "https://GITHUB.COM/Era-Nova/oronix/releases/download/v1/a.apk", true, true, "case-insensitive github host" },
             { "http://github.com/qrzbing/oronix/releases/download/v1/a.apk", false, false, "rejects cleartext http" },
             { "http://raw.githubusercontent.com/qrzbing/oronix-packages/master/a.apk", false, false, "rejects cleartext raw http" },
@@ -148,8 +148,8 @@ public final class UpdateManifestLogicTest {
         };
         for (Object[] tc : urlCases) {
             String url = (String) tc[0];
-            check(UpdateManifestLogic.isAllowedOfficialUrl(url) == (Boolean) tc[1],
-                "isAllowedOfficialUrl: " + tc[3]);
+            check(UpdateManifestLogic.isAllowedDownloadUrl(url) == (Boolean) tc[1],
+                "isAllowedDownloadUrl: " + tc[3]);
             check(UpdateManifestLogic.isAllowedReleaseUrl(url) == (Boolean) tc[2],
                 "isAllowedReleaseUrl: " + tc[3]);
         }
@@ -301,7 +301,7 @@ public final class UpdateManifestLogicTest {
             hostJson, UpdateManifestLogic.ID_ORONIX, UpdateManifestLogic.HOST_PACKAGE);
         check(host.versionCode == 29 && host.sizeBytes == 1500000L, "single oronix fallback size field");
         check(host.apkUrl.isEmpty() && !host.isValidDirectDownload(), "single manifest clears untrusted apkUrl");
-        check("https://github.com/Era-Nova/oronix/releases/tag/v0.5.10".equals(host.releaseUrl), "single manifest keeps official releaseUrl");
+        check("https://github.com/Era-Nova/oronix/releases/tag/v0.5.10".equals(host.releaseUrl), "single manifest keeps releaseUrl");
         check("Oronix v0.5.10".equals(host.summary(false)) && "Oronix v0.5.10 正式版".equals(host.summary(true)),
             "single manifest summary + summaryZh");
 

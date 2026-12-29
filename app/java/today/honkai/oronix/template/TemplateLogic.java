@@ -3,8 +3,8 @@ package today.honkai.oronix.template;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -30,16 +30,12 @@ import today.honkai.oronix.core.NixStoreLogic;
 public final class TemplateLogic {
     public static final String BUILTIN_ID_MINIMAL = BuiltinTemplates.ID_MINIMAL;
     public static final String PRESET_ID_STARTER = "starter-desktop";
-    private static final List<String> QUICK_START_IDS = Collections.unmodifiableList(Arrays.asList(
-        PRESET_ID_STARTER, "dev-workspace", "creative-suite", "gpu-benchmark"));
     static final int MAX_TEMPLATES_JSON_BYTES = 2 * 1024 * 1024;
     static final int MAX_PRESET_OVERRIDES = 64;
 
-    public static final String OFFICIAL_SOURCE_ID = "official";
-    public static final String OFFICIAL_SOURCE_NAME = "Oronix Official";
-    /** Separates a flake source id from its template id; official template ids never contain it. */
+    /** Separates a flake source id from its template id; channel template ids never contain it. */
     public static final char PRESET_ID_SEP = ':';
-    private static final String OFFICIAL_AUTHOR = "Oronix";
+    static final String AUTHOR = "Oronix";
     /** Key prefix of template launchers among an instance's custom apps; launch recipes match on it. */
     public static final String LAUNCHER_KEY_PREFIX = "builtin:";
 
@@ -153,11 +149,11 @@ public final class TemplateLogic {
         public String id = "";
         public String name = "";
         public String description = "";
-        String author = OFFICIAL_AUTHOR;
+        String author = AUTHOR;
         public String suggestedName = "";
-        public String sourceId = OFFICIAL_SOURCE_ID;
+        public String sourceId = ChannelLogic.PACKAGES.sourceId();
         public String sourceName = "";
-        public boolean official = true;
+        public boolean thirdParty;
         final List<TemplatePkg> packages = new ArrayList<>();
         final List<String> strippedDangerousEnvKeys = new ArrayList<>();
 
@@ -297,45 +293,12 @@ public final class TemplateLogic {
         return out.toString();
     }
 
-    /**
-     * Selects the default preset ID for CreateInstance: {@code starter-desktop} if present,
-     * else the first non-minimal official preset, else {@link BuiltinTemplates#ID_MINIMAL}.
-     */
+    /** The first channel preset, or {@link BuiltinTemplates#ID_MINIMAL} when there is none. */
     public static String selectDefaultPresetId(List<TemplateSpec> presets) {
-        String first = "";
-        if (presets != null) {
-            for (TemplateSpec spec : presets) {
-                if (spec == null || !spec.official || spec.id.isEmpty() || BuiltinTemplates.isMinimalId(spec.id)) continue;
-                if (PRESET_ID_STARTER.equals(spec.id)) return spec.id;
-                if (first.isEmpty()) first = spec.id;
-            }
-        }
-        return !first.isEmpty() ? first : BuiltinTemplates.ID_MINIMAL;
-    }
-
-    /**
-     * Picks up to {@code limit} curated quick-start official presets, preferring starter-desktop,
-     * dev-workspace, creative-suite, and gpu-benchmark, then the remaining official presets in order.
-     */
-    public static List<TemplateSpec> selectQuickStartPresets(List<TemplateSpec> presets, int limit) {
-        if (presets == null || presets.isEmpty() || limit <= 0) return Collections.emptyList();
-        Map<String, TemplateSpec> byId = new LinkedHashMap<>();
         for (TemplateSpec spec : presets) {
-            if (spec == null || !spec.official || spec.id.isEmpty() || BuiltinTemplates.isMinimalId(spec.id)) continue;
-            byId.putIfAbsent(spec.id, spec);
+            if (!spec.thirdParty && !BuiltinTemplates.isMinimalId(spec.id)) return spec.id;
         }
-        List<TemplateSpec> out = new ArrayList<>(Math.min(limit, byId.size()));
-        Set<String> picked = new HashSet<>();
-        for (String id : QUICK_START_IDS) {
-            if (out.size() >= limit) break;
-            TemplateSpec spec = byId.get(id);
-            if (spec != null && picked.add(spec.id)) out.add(spec);
-        }
-        for (TemplateSpec spec : byId.values()) {
-            if (out.size() >= limit) break;
-            if (picked.add(spec.id)) out.add(spec);
-        }
-        return out;
+        return BuiltinTemplates.ID_MINIMAL;
     }
 
     /**
@@ -501,7 +464,7 @@ public final class TemplateLogic {
         dst.suggestedName = src.suggestedName;
         dst.sourceId = src.sourceId;
         dst.sourceName = src.sourceName;
-        dst.official = src.official;
+        dst.thirdParty = src.thirdParty;
         for (TemplatePkg pkg : src.packages) {
             if (pkg != null && pkg.isValid()) dst.packages.add(pkg);
         }
@@ -523,7 +486,7 @@ public final class TemplateLogic {
             String appKey = e.getKey();
             TemplateAppOverride ov = e.getValue();
             if (appKey == null || appKey.isEmpty() || ov == null) continue;
-            TemplateAppOverride copy = ov.copyFiltered(includeExtraEnvAndArgs, !src.official);
+            TemplateAppOverride copy = ov.copyFiltered(includeExtraEnvAndArgs, src.thirdParty);
             if (!copy.isEmpty()) dst.appOverrides.put(appKey, copy);
         }
 
@@ -548,7 +511,7 @@ public final class TemplateLogic {
         return sourceId + PRESET_ID_SEP + safe;
     }
 
-    /** The flake source a scoped template id belongs to, or {@code ""} for an official template id. */
+    /** The flake source a scoped template id belongs to, or {@code ""} for a channel template id. */
     public static String presetSourceId(String presetId) {
         int sep = presetId != null ? presetId.indexOf(PRESET_ID_SEP) : -1;
         if (sep <= 0) return "";
@@ -561,22 +524,25 @@ public final class TemplateLogic {
     /**
      * Parses the packages channel's {@code templates.json}: template id → base, localized name and description,
      * instance name, the channel attributes to install, instance settings, app overrides and launchers.
+     * The recommended {@link #PRESET_ID_STARTER} comes first, the others keep the channel's order.
      */
     public static List<TemplateSpec> parseChannelTemplates(InputStream in, boolean preferChinese) throws IOException {
         TemplateSpec origin = new TemplateSpec();
-        origin.sourceName = OFFICIAL_SOURCE_NAME;
-        return parseTemplates(in, preferChinese, origin, ChannelLogic.PACKAGES.sourceId());
+        origin.sourceName = AUTHOR;
+        List<TemplateSpec> out = parseTemplates(in, preferChinese, origin, ChannelLogic.PACKAGES.sourceId());
+        out.sort(Comparator.comparing(spec -> !PRESET_ID_STARTER.equals(spec.id)));
+        return out;
     }
 
     /**
      * Parses a flake source's {@code oronixTemplates.<system>}, written in the channel's format with
      * {@code packages} naming that flake's own packages. Template ids are scoped to the source, they are
-     * not official, and dangerous environment variables are stripped and recorded for review.
+     * third-party, and dangerous environment variables are stripped and recorded for review.
      */
     public static List<TemplateSpec> parseFlakeTemplates(InputStream in, boolean preferChinese,
                                                          String sourceId, String sourceName) throws IOException {
         TemplateSpec origin = new TemplateSpec();
-        origin.official = false;
+        origin.thirdParty = true;
         origin.sourceId = sourceId;
         origin.sourceName = sourceName;
         origin.author = sourceName;
@@ -591,7 +557,7 @@ public final class TemplateLogic {
         while (!js.tryConsume('}')) {
             String rawId = js.readString();
             js.expect(':');
-            String id = origin.official ? rawId : scopePresetId(origin.sourceId, rawId);
+            String id = origin.thirdParty ? scopePresetId(origin.sourceId, rawId) : rawId;
             if (id.isEmpty()) {
                 js.skipValue(0);
             } else {
@@ -604,10 +570,10 @@ public final class TemplateLogic {
 
     private static TemplateSpec readTemplate(JsonStream js, String id, String rawId, boolean preferChinese,
                                              TemplateSpec origin, String pkgSourceId) throws IOException {
-        boolean official = origin.official;
+        boolean thirdParty = origin.thirdParty;
         TemplateSpec spec = new TemplateSpec();
         spec.id = id;
-        spec.official = official;
+        spec.thirdParty = thirdParty;
         spec.sourceId = origin.sourceId;
         spec.sourceName = origin.sourceName;
         spec.author = origin.author;
@@ -631,9 +597,9 @@ public final class TemplateLogic {
                     if (!js.tryConsume(',')) { js.expect(']'); break; }
                 }
             } else if ("instance".equals(k)) {
-                readInstanceFields(js, spec, official);
+                readInstanceFields(js, spec, thirdParty);
             } else if ("apps".equals(k)) {
-                readAppOverrides(js, spec.appOverrides, MAX_PRESET_OVERRIDES, official, 512,
+                readAppOverrides(js, spec.appOverrides, MAX_PRESET_OVERRIDES, thirdParty, 512,
                     spec.strippedDangerousEnvKeys, null, null);
             } else if ("launchers".equals(k)) {
                 readLaunchers(js, spec);
@@ -717,7 +683,7 @@ public final class TemplateLogic {
     }
 
     private static void readInstanceFields(JsonStream js, TemplateSpec spec,
-                                           boolean official) throws IOException {
+                                           boolean thirdParty) throws IOException {
         js.expect('{');
         while (!js.tryConsume('}')) {
             String k = js.readString();
@@ -729,7 +695,7 @@ public final class TemplateLogic {
                 if (!bp.isEmpty()) spec.baseProfile = bp;
             } else if ("extraEnv".equals(k) && js.peekNonWs() == '"') {
                 String rawEnv = js.readString();
-                if (!official) {
+                if (thirdParty) {
                     TemplateRiskLogic.collectDangerousEnvKeys(rawEnv, spec.strippedDangerousEnvKeys);
                 }
                 spec.extraEnv = GuestConfigLogic.filterSafeExtraEnv(rawEnv);
@@ -755,7 +721,7 @@ public final class TemplateLogic {
     }
 
     static void readAppOverrides(JsonStream js, Map<String, TemplateAppOverride> out,
-                                 int maxOverrides, boolean official, int maxArgsLen,
+                                 int maxOverrides, boolean thirdParty, int maxArgsLen,
                                  List<String> strippedEnvKeys,
                                  String blockedEnvPrefix, List<String> blockedWarnings) throws IOException {
         js.expect('{');
@@ -770,13 +736,13 @@ public final class TemplateLogic {
                     js.expect(':');
                     if ("extraArgs".equals(fk) && js.peekNonWs() == '"') {
                         String rawArgs = js.readString();
-                        ov.extraArgs = official ? rawArgs : sanitizeSingleLine(rawArgs, maxArgsLen);
+                        ov.extraArgs = thirdParty ? sanitizeSingleLine(rawArgs, maxArgsLen) : rawArgs;
                     } else if ("extraEnv".equals(fk) && js.peekNonWs() == '"') {
                         String rawEnv = js.readString();
                         if (blockedEnvPrefix != null) {
                             ov.extraEnv = ConfigBundleLogic.filterAndRecordEnv(
                                 rawEnv, blockedEnvPrefix + "[" + appKey + "]", blockedWarnings);
-                        } else if (!official) {
+                        } else if (thirdParty) {
                             TemplateRiskLogic.collectDangerousEnvKeys(rawEnv, strippedEnvKeys);
                             ov.extraEnv = GuestConfigLogic.filterSafeExtraEnv(rawEnv);
                         } else {

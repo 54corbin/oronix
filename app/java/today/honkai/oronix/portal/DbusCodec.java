@@ -1240,7 +1240,7 @@ public final class DbusCodec {
      * Builds the deterministic {@code namespace -> (key -> Variant)} table served consistently
      * by {@code Settings.ReadAll}, {@code Settings.Read}, and {@code Settings.ReadOne}.
      *
-     * <p>Answers official {@code org.freedesktop.appearance} keys ({@code color-scheme},
+     * <p>Answers {@code org.freedesktop.appearance} keys ({@code color-scheme},
      * {@code contrast}=0u, {@code reduced-motion}=0u/1u) plus a conservative host-backed/neutral
      * subset of {@code org.gnome.desktop.interface} and {@code org.gnome.desktop.a11y.interface}
      * ({@code color-scheme}, {@code clock-format} when known from host, {@code enable-animations},

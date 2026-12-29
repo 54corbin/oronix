@@ -63,13 +63,11 @@ public final class ChannelLogic {
         "oronix-channel-packages.cachix.org-1:Kh+eXrNUup8YnJEG3eH+rZvBWPdVfy2NkOmmUH67UWM=",
         1798427511L);
 
-    /** Not in {@link #OFFICIAL}: its cache serves only index roots, which {@link #buildFetchRootCmd} adds itself. */
+    /** Its cache serves only index roots, which {@link #buildFetchRootCmd} adds itself. */
     public static final Spec NIXPKGS_INDEX = new Spec("nixpkgs-index", "Era-Nova/oronix-channel-nixpkgs-index",
         "https://oronix-channel-nixpkgs-index.cachix.org",
         "oronix-channel-nixpkgs-index.cachix.org-1:RBZoWmFH4bEEuK/cUKSMI2imLAUHt/PUETgbBF4IhF8=",
         0L);
-
-    public static final List<Spec> OFFICIAL = Collections.singletonList(PACKAGES);
 
     private ChannelLogic() {}
 
@@ -326,18 +324,10 @@ public final class ChannelLogic {
         return m;
     }
 
-    /** {@code nix.conf} lines adding the official channel caches and keys. */
+    /** {@code nix.conf} lines adding the packages channel cache and key. */
     public static String nixConfLines() {
-        StringBuilder subs = new StringBuilder();
-        StringBuilder keys = new StringBuilder();
-        for (Spec s : OFFICIAL) {
-            if (subs.length() > 0) subs.append(' ');
-            subs.append(s.cacheUrl);
-            if (keys.length() > 0) keys.append(' ');
-            keys.append(s.publicKey);
-        }
-        return "extra-substituters = " + subs + "\n"
-            + "extra-trusted-public-keys = " + keys + "\n";
+        return "extra-substituters = " + PACKAGES.cacheUrl + "\n"
+            + "extra-trusted-public-keys = " + PACKAGES.publicKey + "\n";
     }
 
     /** Fetches the root trusting only the channel key, then prints its path info. */

@@ -19,13 +19,13 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - 取得频道前使用 APK 内置的同一份 `mirrors.json`（`make sync-assets` 从频道求值写入），之后随频道更新，按语言选择首次安装的默认镜像
   - 加固镜像 URL / SSRF 校验（拦截 CGNAT、基准测试/Fake-IP、NAT64/6to4/Teredo、非规范八进制与纯数字顶级域，镜像候选无代理时启用公网 DNS 校验）
 - 新增可选的 Oronix nixpkgs 索引，内置 nixpkgs 源搜索与安装无需在手机上求值
-  - 索引由 Nix 签名的 `oronix-channel-nixpkgs-index` 频道发布并跟随 nixos-unstable，只收录 cache.nixos.org 已有成品的包；在 **软件源** 中开关，关闭后回到官方频道在本机求值
+  - 索引由 Nix 签名的 `oronix-channel-nixpkgs-index` 频道发布并跟随 nixos-unstable，只收录 cache.nixos.org 已有成品的包；在 **软件源** 中开关，关闭后回到 NixOS 频道在本机求值
 - 第三方 flake 源可通过 `oronixTemplates` 输出提供模板
-  - 刷新源时读取 `oronixTemplates.<system>`（格式与官方模板相同），模板随源一起出现在模板列表中，删除源即一并移除
+  - 刷新源时读取 `oronixTemplates.<system>`（格式与频道模板相同），模板随源一起出现在模板列表中，删除源即一并移除
 
 #### 优化改进
 - 首次启动先一次性设置 Nix 运行环境，完成后再从频道的完整模板列表创建实例
-  - 首页只显示「设置 Oronix」，点一次即下载并校验引导包、取得 packages 频道、安装核心环境，引导包用完即删；完成后首页列出模板
+  - 首页只显示「设置 Oronix」，点一次即下载并校验引导包、取得 packages 频道、安装核心环境，引导包用完即删；完成后点「创建实例」从预设列表开始，推荐的预设排在最前
   - 设置在后台进行，首页显示当前步骤并可取消；未完成时显示原因，可直接重试或更换镜像
   - Oronix 自身的 Nix 操作（频道、GC 根、垃圾回收、本地导入）改在独立的运行环境中执行，不再借用某个实例
   - 更新检查会把 packages 频道移到最新版本，模板、商店、兼容规则和 GPU 驱动列表随之更新；有新的基础环境或驱动时首页提示更新
@@ -39,7 +39,7 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - 为 `MainActivity` 监听器引入合帧重绘与滚动位置保留（并在设置搜索结果态屏蔽无关后台事件重绘），为 `InstanceDetailActivity` 补齐 100ms 应用搜索防抖与顶部卡片合帧刷新
   - 在 `MainActivity` 仅于「设置」标签页动态注册原生预测性返回回调（有搜索词先清搜索、再回首页，回到首页即注销以保留 Android 14+ 原生缩回桌面动效），并基于平台 `TransitionManager` / `ViewPropertyAnimator` 在 `UiKit` 补齐轻量切页淡入与新建实例高级选项平滑展开动效
   - 在 `screenWidthDp >= 840` 平板宽屏下将 `MainActivity` 底部导航切换为左侧竖向导航栏（含选中胶囊指示、系统栏/挖孔/输入法边距适配与内容区独立居中），并为组件中心、模板预设、GPU 驱动与软件源放宽宽屏布局；同时统一设置页开关为原地更新、平滑显隐或动画后合帧重绘，避免点击开关打断原生滑动动效
-- 商店精选、官方模板与应用兼容规则改由 packages 频道提供
+- 商店精选、模板与应用兼容规则改由 packages 频道提供
   - 模板逐个列出频道中的软件包，不同模板共用的包按属性名跳过，不再互相冲突
   - 已安装的旧版整包预设（如 `preset-kde`）在更新列表中显示为可拆分，拆分为模板中的各个软件包，失败时回滚到拆分前
 - 底座与已装软件的 glibc 保持兼容
@@ -93,13 +93,13 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - Until the channel is fetched, the copy bundled in the APK is used (`make sync-assets` evaluates it from the channel); after that it follows the channel, and the first-install default mirror is chosen by language
   - Hardens mirror/SSRF checks (blocking CGNAT, benchmarking/Fake-IP, NAT64/6to4/Teredo, malformed octal/numeric-TLD hosts, and enforcing public DNS on unproxied mirrored fetches)
 - Add an optional Oronix nixpkgs index so the built-in nixpkgs source searches and installs without evaluating on the device
-  - The Nix-signed `oronix-channel-nixpkgs-index` channel publishes it, follows nixos-unstable and lists only packages already built on cache.nixos.org; toggle it under **Sources**, and turning it off evaluates the official channel on the device
+  - The Nix-signed `oronix-channel-nixpkgs-index` channel publishes it, follows nixos-unstable and lists only packages already built on cache.nixos.org; toggle it under **Sources**, and turning it off evaluates the NixOS channel on the device
 - Third-party flake sources can provide templates through an `oronixTemplates` output
-  - Refreshing a source reads `oronixTemplates.<system>` (the official template format); its templates appear with the source and go away when it is deleted
+  - Refreshing a source reads `oronixTemplates.<system>` (the packages channel's template format); its templates appear with the source and go away when it is deleted
 
 #### Improved
 - First launch sets up the Nix runtime once, and only then are instances created from the channel's full template list
-  - Home shows only **Set Up Oronix**; one tap downloads and verifies the seed, fetches the packages channel and installs the core environment and deletes the seed; Home then lists the templates
+  - Home shows only **Set Up Oronix**; one tap downloads and verifies the seed, fetches the packages channel and installs the core environment and deletes the seed; **Create Instance** then opens the preset list, recommended preset first
   - Setup runs in the background while Home shows the current step with Cancel; if it does not finish, Home shows why with Retry and the mirror choice
   - Oronix's own Nix operations (channel, GC roots, garbage collection, local imports) run in a separate runtime instead of borrowing an instance
   - Update checks move the packages channel to its latest root, refreshing templates, the Store, compat rules and the GPU driver list; Home prompts when a newer base or driver is available
@@ -113,7 +113,7 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - Coalesces `MainActivity` listener redraws per frame while preserving scroll offsets (skipping redundant rebuilds while viewing Settings search results), and adds 100ms app-search debouncing plus coalesced hero refreshes in `InstanceDetailActivity`
   - Dynamically registers native `OnBackInvokedCallback` in `MainActivity` only while on the Settings tab (clearing search first, then returning Home and unregistering to preserve Android 14+ predictive back-to-home animation), and adds lightweight platform `UiKit` micro-transitions for tab cross-fades and smooth advanced-options expansion in `CreateInstanceActivity`
   - Switches `MainActivity` to a left navigation rail on wide tablets (`screenWidthDp >= 840`) with active pill indicator, cutout/IME insets, and content-pane centering, enables wide layout on Components, Templates, GPU Drivers, and Sources hubs, and preserves native `Switch` animations across settings screens via in-place row updates, smooth visibility toggles, and post-animation coalesced redraws
-- The Store's curated list, official templates and app compatibility rules come from the packages channel
+- The Store's curated list, templates and app compatibility rules come from the packages channel
   - Templates list the channel's packages one by one, and a package shared by several templates is skipped by attribute instead of colliding
   - Installed bundled presets (such as `preset-kde`) show in the update list as splittable into their template's packages, rolling back if the split fails
 - Bases stay compatible with the glibc of installed packages

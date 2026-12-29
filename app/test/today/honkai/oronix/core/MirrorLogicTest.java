@@ -150,7 +150,7 @@ public final class MirrorLogicTest {
 
         MirrorLogic.MirrorSpec off = MirrorLogic.find(null, "official");
         check(MirrorLogic.nixSubstituters(off).equals("https://cache.nixos.org?priority=40"),
-            "official lists cache.nixos.org once");
+            "the cache.nixos.org mirror lists it once");
 
         check(MirrorLogic.find(null, "nonexistent").id.equals("official"), "unknown id falls back to the default for any language");
         check(MirrorLogic.find(null, null).id.equals("official"), "no id falls back to the default for any language");
@@ -170,7 +170,7 @@ public final class MirrorLogicTest {
         MirrorLogic.MirrorSpec offDup = new MirrorLogic.MirrorSpec(
             "custom-off", "Off", "https://cache.nixos.org", "https://channels.nixos.org");
         check(MirrorLogic.nixSubstituters(offDup).equals("https://cache.nixos.org?priority=40"),
-            "does not duplicate official cache");
+            "does not duplicate cache.nixos.org");
         MirrorLogic.MirrorSpec selfBackup = new MirrorLogic.MirrorSpec(
             "x", "X", "https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store", "https://c.example", "cn", "tuna");
         check(MirrorLogic.nixBackupSubstituter(selfBackup).isEmpty(), "does not repeat the mirror as its own backup");
@@ -187,8 +187,8 @@ public final class MirrorLogicTest {
         check(conf.contains("narinfo-cache-negative-ttl = 60\n"), "sets negative ttl");
         check(conf.contains("substituters = https://mirrors.nju.edu.cn/nix-channels/store?priority=10 https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=20 https://cache.nixos.org?priority=40\n"),
             "sets 3-tier prioritized substituters for nju");
-        check(conf.contains("trusted-public-keys = " + MirrorLogic.OFFICIAL_NIX_KEY + "\n"),
-            "sets official trusted-public-keys");
+        check(conf.contains("trusted-public-keys = " + MirrorLogic.NIXOS_CACHE_KEY + "\n"),
+            "sets the cache.nixos.org trusted-public-keys");
         String tunaConf = MirrorLogic.buildNixConf(tuna, null);
         check(tunaConf.contains("substituters = https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=10 https://mirrors.nju.edu.cn/nix-channels/store?priority=20 https://cache.nixos.org?priority=40\n"),
             "sets 3-tier prioritized substituters for tuna");
@@ -197,7 +197,7 @@ public final class MirrorLogicTest {
             "custom mirror does not insert domestic backup");
         String offConf = MirrorLogic.buildNixConf(off, null);
         check(offConf.contains("substituters = https://cache.nixos.org?priority=40\n"),
-            "official mirror keeps single cache.nixos.org substituter");
+            "the cache.nixos.org mirror keeps a single substituter");
         check(conf.contains("!include /etc/nix/nix.local.conf\n"), "includes nix.local.conf");
         check(conf.contains("!include /etc/nix/oronix-access-tokens.conf\n"), "includes oronix-access-tokens.conf");
         check(conf.indexOf("!include /etc/nix/nix.local.conf\n") < conf.indexOf("!include /etc/nix/oronix-access-tokens.conf\n"),
@@ -263,15 +263,15 @@ public final class MirrorLogicTest {
         check(MirrorLogic.nixChannelUrl(nju, "nixos-unstable")
             .equals("https://mirrors.nju.edu.cn/nix-channels/nixos-unstable"), "nju channel url");
         check(MirrorLogic.nixChannelUrl(off, "nixos-unstable")
-            .equals("https://channels.nixos.org/nixos-unstable"), "official channel url");
+            .equals("https://channels.nixos.org/nixos-unstable"), "NixOS channel url");
         check(MirrorLogic.nixChannelUrl(custom, "nixos-24.11")
             .equals("https://nix.local/channels/nixos-24.11"), "custom channel url");
         check(MirrorLogic.nixChannelUrl(custom, " ")
             .equals("https://nix.local/channels/" + MirrorLogic.DEFAULT_SOURCE_ID), "blank channel uses the default source");
         check(MirrorLogic.nixPrimarySubstituter(nju)
             .equals("https://mirrors.nju.edu.cn/nix-channels/store?priority=10"), "nju primary substituter");
-        check(MirrorLogic.nixPrimarySubstituter(off).isEmpty(), "official has no separate primary");
-        check(MirrorLogic.nixPrimarySubstituter(offDup).isEmpty(), "official custom has no separate primary");
+        check(MirrorLogic.nixPrimarySubstituter(off).isEmpty(), "cache.nixos.org has no separate primary");
+        check(MirrorLogic.nixPrimarySubstituter(offDup).isEmpty(), "a custom cache.nixos.org mirror has no separate primary");
         check("aarch64-linux".equals(MirrorLogic.nixSystemForAbi("arm64-v8a")), "arm64 abi");
         check(MirrorLogic.nixSystemForAbi("x86_64") == null, "x86_64 abi unsupported");
         check(MirrorLogic.nixSystemForAbi("armeabi-v7a") == null, "32-bit abi rejected");

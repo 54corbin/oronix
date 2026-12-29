@@ -11,7 +11,6 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -59,7 +58,6 @@ import today.honkai.oronix.store.NixGcHelper;
 import today.honkai.oronix.store.SourcesActivity;
 import today.honkai.oronix.core.StorePrefs;
 import today.honkai.oronix.template.ConfigSyncStore;
-import today.honkai.oronix.template.TemplateLogic;
 import today.honkai.oronix.template.TemplateStore;
 import today.honkai.oronix.template.TemplatesActivity;
 import today.honkai.oronix.ui.AsyncActionRunner;
@@ -707,7 +705,9 @@ public final class MainActivity extends OronixActivity {
             return col;
         }
         if (instances.isEmpty()) {
-            addFirstRunEmptyState(col);
+            col.addView(UiKit.emptyStateCard(this, p, R.drawable.ic_box, I18n.t(S.main_empty_title),
+                I18n.t(S.main_empty_sub), I18n.t(S.main_create_instance), R.drawable.ic_add,
+                this::openCreateInstance), UiKit.lpMatchWrap(this, 12, 0));
             return col;
         }
 
@@ -728,7 +728,7 @@ public final class MainActivity extends OronixActivity {
         if (setup != null && setup.running) {
             String stage = setup.stage.isEmpty() ? I18n.t(S.common_preparing) : setup.stage;
             col.addView(UiKit.emptyStateCard(this, p, R.drawable.ic_download, I18n.t(S.main_init_running), stage,
-                I18n.t(S.common_cancel), 0, setup.cancel::cancel), UiKit.lpMatchWrap(this, 0, 0));
+                I18n.t(S.common_cancel), 0, setup.cancel::cancel), UiKit.lpMatchWrap(this, 12, 0));
             mainHandler.removeCallbacks(setupRedraw);
             if (resumed) mainHandler.postDelayed(setupRedraw, 500L);
             return;
@@ -736,7 +736,7 @@ public final class MainActivity extends OronixActivity {
         if (setup != null && setup.failure != null) {
             String why = setup.failure.getMessage() != null ? setup.failure.getMessage() : setup.failure.toString();
             col.addView(UiKit.emptyStateCard(this, p, R.drawable.ic_download, I18n.t(S.main_init_failed), why,
-                I18n.t(S.main_init_retry), R.drawable.ic_refresh, this::startSetup), UiKit.lpMatchWrap(this, 0, 0));
+                I18n.t(S.main_init_retry), R.drawable.ic_refresh, this::startSetup), UiKit.lpMatchWrap(this, 12, 0));
             LinearLayout mirrorCard = UiKit.groupedCard(this, p);
             new FormBuilder.CardBuilder(this, p, mirrorCard).nav(I18n.t(S.mirror_title),
                 MirrorLogic.displayName(PrefsStore.activeMirror(this)),
@@ -745,7 +745,7 @@ public final class MainActivity extends OronixActivity {
             return;
         }
         col.addView(UiKit.emptyStateCard(this, p, R.drawable.ic_download, I18n.t(S.main_init_title),
-            I18n.t(S.main_init_sub), I18n.t(S.main_init_start), 0, this::startSetup), UiKit.lpMatchWrap(this, 0, 0));
+            I18n.t(S.main_init_sub), I18n.t(S.main_init_start), 0, this::startSetup), UiKit.lpMatchWrap(this, 12, 0));
     }
 
     private void startSetup() {
@@ -756,78 +756,6 @@ public final class MainActivity extends OronixActivity {
     private void maybeAddHomeUpdateBanner(LinearLayout col) {
         View banner = ComponentsActivity.buildHomeUpdateBanner(this, p, UpdateHubStore.getCachedSnapshot());
         if (banner != null) col.addView(banner, UiKit.lpMatchWrap(this, 10, 0));
-    }
-
-    private void addFirstRunEmptyState(LinearLayout col) {
-        List<TemplateLogic.TemplateSpec> quickPresets = TemplateStore.listQuickStartPresets(this, 4);
-        LinearLayout hero = new LinearLayout(this);
-        hero.setOrientation(LinearLayout.HORIZONTAL);
-        hero.setGravity(Gravity.CENTER_VERTICAL);
-        hero.setPadding(dp(4), dp(18), dp(4), dp(12));
-        hero.addView(UiKit.nixBadge(this, p, 42), new LinearLayout.LayoutParams(dp(42), dp(42)));
-
-        LinearLayout heroText = new LinearLayout(this);
-        heroText.setOrientation(LinearLayout.VERTICAL);
-        heroText.addView(UiKit.text(this, I18n.t(S.main_empty_hero_title), 18f, p.textPrimary, UiKit.SANS_BOLD));
-        TextView heroSub = UiKit.text(this, I18n.t(S.main_empty_hero_sub), 13f, p.textSecondary, UiKit.SANS);
-        heroSub.setLineSpacing(dp(2), 1f);
-        heroSub.setPadding(0, dp(2), 0, 0);
-        heroText.addView(heroSub);
-        LinearLayout.LayoutParams htlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        htlp.setMarginStart(dp(12));
-        hero.addView(heroText, htlp);
-        col.addView(hero, UiKit.lpMatchWrap(this, 0, 0));
-
-        List<View> cards = new ArrayList<>(quickPresets.size());
-        for (TemplateLogic.TemplateSpec spec : quickPresets) {
-            cards.add(buildQuickStartCard(spec));
-        }
-        UiKit.addToGrid(this, col, cards, UiKit.gridColumns(this), 10);
-
-        LinearLayout moreCard = UiKit.groupedCard(this, p);
-        new FormBuilder.CardBuilder(this, p, moreCard)
-            .nav(I18n.t(S.main_empty_more_title), I18n.t(S.main_empty_more_sub), this::openCreateInstance);
-        col.addView(moreCard, UiKit.lpMatchWrap(this, 12, 0));
-    }
-
-    private View buildQuickStartCard(TemplateLogic.TemplateSpec spec) {
-        boolean recommended = TemplateLogic.PRESET_ID_STARTER.equals(spec.id);
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(UiKit.rippleRound(this, p.surface, p.surfacePressed, 20f));
-        card.setClickable(true);
-        card.setFocusable(true);
-        card.setPadding(dp(16), dp(14), dp(14), dp(14));
-        card.setOnClickListener(v -> openCreateInstance(spec.id));
-
-        LinearLayout topRow = new LinearLayout(this);
-        topRow.setOrientation(LinearLayout.HORIZONTAL);
-        topRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView titleTv = UiKit.text(this, spec.name, 15.5f, p.textPrimary, UiKit.SANS_BOLD);
-        titleTv.setMaxLines(2);
-        titleTv.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.setMarginEnd(dp(8));
-        topRow.addView(titleTv, tlp);
-        topRow.addView(UiKit.chevron(this, p));
-        card.addView(topRow, UiKit.lpMatchWrap(this, 0, 0));
-
-        if (recommended) {
-            LinearLayout badges = UiKit.buttonRow(this);
-            badges.addView(UiKit.pill(this, I18n.t(S.main_quickstart_recommended),
-                p.accentSoft, p.accentText, 0, 22, 11f, 999f));
-            card.addView(badges, UiKit.lpMatchWrap(this, 6, 0));
-        }
-
-        if (!spec.description.isEmpty()) {
-            TextView descTv = UiKit.text(this, spec.description, 12.5f, p.textSecondary, UiKit.SANS);
-            descTv.setMaxLines(3);
-            descTv.setEllipsize(TextUtils.TruncateAt.END);
-            descTv.setLineSpacing(dp(2), 1f);
-            descTv.setPadding(0, dp(8), 0, 0);
-            card.addView(descTv);
-        }
-        return card;
     }
 
     private View buildInstanceCard(Instance inst) {
@@ -936,10 +864,6 @@ public final class MainActivity extends OronixActivity {
     }
 
     private void openCreateInstance() {
-        openCreateInstance(null);
-    }
-
-    private void openCreateInstance(String presetId) {
         MirrorLogic.RuntimeAbiStatus abi = InstanceProvisioner.runtimeAbiStatus(this);
         if (!abi.isSupported()) {
             InstanceProvisioner.logDistroEvent("", "Blocked createInstance UI on unsupported runtime ABI: "
@@ -952,11 +876,7 @@ public final class MainActivity extends OronixActivity {
             startSetup();
             return;
         }
-        if (presetId != null && !presetId.isEmpty()) {
-            startActivity(CreateInstanceActivity.intentWithPreset(this, presetId));
-        } else {
-            startActivity(new Intent(this, CreateInstanceActivity.class));
-        }
+        startActivity(new Intent(this, CreateInstanceActivity.class));
     }
 
     private void openSettingsSection(String section) {

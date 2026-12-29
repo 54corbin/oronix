@@ -174,7 +174,7 @@ public final class DiagnosticsLogicTest {
 
     private static void testReportBuildingAndHelpers() {
         checkEq("tuna", DiagnosticsLogic.sanitizeMirrorId("TUNA"), "builtin mirror kept");
-        checkEq("official", DiagnosticsLogic.sanitizeMirrorId("official"), "official kept");
+        checkEq("official", DiagnosticsLogic.sanitizeMirrorId("official"), "cache.nixos.org id kept");
         checkEq("manual", DiagnosticsLogic.sanitizeMirrorId("manual"), "manual kept");
         checkEq("custom", DiagnosticsLogic.sanitizeMirrorId("my-private-corp-mirror"), "custom mirror collapsed");
         checkEq("default", DiagnosticsLogic.sanitizeMirrorId(""), "blank mirror -> default");

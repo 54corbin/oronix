@@ -30,14 +30,14 @@ public final class MirrorsLogicTest {
         return "{\"defaults\":{" + defaults + "},\"github\":[" + github + "],\"nix\":{" + nix + "}}";
     }
 
-    private static final String OFFICIAL = "\"official\":{\"channels\":\"https://channels.nixos.org\","
-        + "\"name\":\"Official\",\"region\":\"global\",\"store\":\"https://cache.nixos.org\"}";
+    private static final String NIXOS = "\"official\":{\"channels\":\"https://channels.nixos.org\","
+        + "\"name\":\"cache.nixos.org\",\"region\":\"global\",\"store\":\"https://cache.nixos.org\"}";
     private static final String TUNA = "\"tuna\":{\"backup\":\"official\",\"channels\":\"https://t.example/nix-channels\","
         + "\"name\":\"TUNA\",\"region\":\"cn\",\"store\":\"https://t.example/nix-channels/store\"}";
 
     public static void main(String[] args) throws Exception {
         MirrorsLogic.Mirrors asset = MirrorsLogic.active();
-        check(asset.nix.containsKey("official") && asset.nix.containsKey("tuna"), "the APK asset lists official and tuna");
+        check(asset.nix.containsKey("official") && asset.nix.containsKey("tuna"), "the APK asset lists cache.nixos.org and tuna");
         check(asset.github.equals(Arrays.asList("https://hk.gh-proxy.org", "https://gh-proxy.com")),
             "the APK asset lists the GitHub accelerators in order");
         for (MirrorLogic.MirrorSpec m : asset.nix.values()) {
@@ -45,7 +45,7 @@ public final class MirrorsLogicTest {
                 "asset mirror " + m.id + " has https store and channels URLs");
         }
 
-        MirrorsLogic.Mirrors m = parse(mirrorsJson(OFFICIAL + "," + TUNA,
+        MirrorsLogic.Mirrors m = parse(mirrorsJson(NIXOS + "," + TUNA,
             "\"https://gh.example/\"", "\"*\":\"official\",\"zh\":\"tuna\""));
         MirrorLogic.MirrorSpec tuna = m.nix.get("tuna");
         check("tuna".equals(tuna.id) && "TUNA".equals(tuna.name) && "cn".equals(tuna.region)
@@ -59,16 +59,16 @@ public final class MirrorsLogicTest {
         check("official".equals(m.defaultMirrorId("en-US")) && "official".equals(m.defaultMirrorId(""))
             && "official".equals(m.defaultMirrorId(null)), "other languages use the default for any language");
 
-        check(parse(mirrorsJson(OFFICIAL, "", "\"*\":\"official\"")).github.isEmpty(), "accelerators may be absent");
-        check(rejection(mirrorsJson(OFFICIAL, "", "\"zh\":\"official\"")) != null,
+        check(parse(mirrorsJson(NIXOS, "", "\"*\":\"official\"")).github.isEmpty(), "accelerators may be absent");
+        check(rejection(mirrorsJson(NIXOS, "", "\"zh\":\"official\"")) != null,
             "rejects defaults without a default for any language");
-        check(rejection(mirrorsJson(OFFICIAL, "", "\"*\":\"nope\"")) != null, "rejects a default naming no mirror");
+        check(rejection(mirrorsJson(NIXOS, "", "\"*\":\"nope\"")) != null, "rejects a default naming no mirror");
         check(rejection(mirrorsJson(TUNA, "", "\"*\":\"tuna\"")) != null, "rejects a backup naming no mirror");
-        check(rejection(mirrorsJson(OFFICIAL.replace("https://cache", "http://cache"), "", "\"*\":\"official\"")) != null,
+        check(rejection(mirrorsJson(NIXOS.replace("https://cache", "http://cache"), "", "\"*\":\"official\"")) != null,
             "rejects a store that is not https");
         check(rejection(mirrorsJson("\"x\":{\"store\":\"https://s.example\"}", "", "\"*\":\"x\"")) != null,
             "rejects a mirror without channels");
-        check(rejection(mirrorsJson(OFFICIAL, "\"http://gh.example\"", "\"*\":\"official\"")) != null,
+        check(rejection(mirrorsJson(NIXOS, "\"http://gh.example\"", "\"*\":\"official\"")) != null,
             "rejects an accelerator that is not https");
 
         System.out.println("MirrorsLogicTest: " + passed + " checks passed");

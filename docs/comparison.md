@@ -53,7 +53,7 @@ For the full 5-question plain-English breakdown, expandable technical internals,
 
 ### Oronix vs. Android Linux Terminal (AVF)
 
-**Android's Linux Terminal** runs an official Debian virtual machine on top of the **Android Virtualization Framework (AVF)** using `pKVM` and `crosvm`. Because it boots a real, independent Linux kernel, it unlocks capabilities no userspace runtime on Android can match: full **`systemd`**, **Docker / Podman containers**, **real kernel FUSE**, strong VM isolation from the host, and **unmodified browser sandboxes**.
+**Android's Linux Terminal** runs a Debian virtual machine on top of the **Android Virtualization Framework (AVF)** using `pKVM` and `crosvm`. Because it boots a real, independent Linux kernel, it unlocks capabilities no userspace runtime on Android can match: full **`systemd`**, **Docker / Podman containers**, **real kernel FUSE**, strong VM isolation from the host, and **unmodified browser sandboxes**.
 
 The trade-offs are hardware availability and resource overhead:
 - **Device support**: AVF requires Android 15/16+ with an unlocked `pKVM` hypervisor, which is currently limited primarily to Pixel 8/9/10 and select MediaTek devices — **most Qualcomm Snapdragon phones and tablets do not expose unlocked pKVM**.

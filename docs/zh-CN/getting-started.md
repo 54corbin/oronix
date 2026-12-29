@@ -17,15 +17,15 @@ Oronix 让你无需 Termux、`proot` 或虚拟机，就能在未 Root 的 Androi
 
 ---
 
-## 首次启动快速引导与官方预设
+## 创建首个实例与预设
 
-首次打开 Oronix 时，主界面会呈现「**快速开始**」**4 张场景卡片**，一键即可拉起开箱即用的 Linux 工作环境；你也可以打开**官方预设**目录挑选精选组合，或从**极简默认**空白实例开始自由定制。
+完成 Oronix 设置后，点首页的**创建实例**（或顶栏的 **+**）并选择一套预设。推荐的入门桌面排在最前并默认选中；想从空白开始就选**极简默认**。
 
 安装软件包后，Oronix 会自动扫描 `.desktop` 桌面条目并在实例内生成可启动的应用卡片；你还可以将任意 Linux 应用固定到 Android 桌面作为快捷方式（若桌面拦截了快捷方式创建，可在 **设置 → 权限与后台保活 → 快捷方式权限设置** 中开启权限）。主页实例卡片与实例详情页顶部还提供可点击的 GPU 状态徽标（如 `wl_shm · 缺 Host`、`wl_shm · 缺 Guest`），点按即可直达宿主或客体 GPU 驱动配置；全局**设置**页顶部内置常驻「**搜索设置项**」栏，支持跨全部 7 个分组及深层子设置的中英文实时检索。
 
-### 官方一键预设
+### 一键预设
 
-官方预设来自经签名的 [`Era-Nova/oronix-channel-packages`](https://github.com/Era-Nova/oronix-channel-packages) 频道，随频道一同更新。每个预设由一个预编译 store 路径加上实例设置与启动入口组成，直接从二进制缓存安装。你可以基于预设新建实例，也可以将其增量应用到已有实例而绝不卸载现有软件；依赖软件包的应用快捷方式与覆盖项会在软件安装成功后才写入，即使预检失败或取消安装也不会残留无法启动的损坏入口。
+预设来自经签名的 [`Era-Nova/oronix-channel-packages`](https://github.com/Era-Nova/oronix-channel-packages) 频道，随频道一同更新。每个预设由一个预编译 store 路径加上实例设置与启动入口组成，直接从二进制缓存安装。你可以基于预设新建实例，也可以将其增量应用到已有实例而绝不卸载现有软件；依赖软件包的应用快捷方式与覆盖项会在软件安装成功后才写入，即使预检失败或取消安装也不会残留无法启动的损坏入口。
 
 | 预设 | 包含内容 |
 | :--- | :--- |
@@ -41,7 +41,7 @@ Oronix 让你无需 Termux、`proot` 或虚拟机，就能在未 Root 的 Androi
 | **极简默认** | 纯净的 Nix 运行底座（`Desktop` 或 `CLI`），不含额外软件——按需从软件包商店或终端自行安装。 |
 
 > [!TIP]
-> **Flake 源提供的模板**：在 **设置 → 软件源**（亦可直接从**预设与模板**顶栏按钮进入）添加的自定义 Nix Flake 源可以导出 `oronixTemplates.<system>`，格式与官方 `templates.nix` 相同，`packages` 列出该 Flake 自身的软件包；每次刷新该源时 Oronix 都会读取。第三方模板与官方预设严格隔离：不会进入首页快速开始、无条件禁用本机编译（`--max-jobs 0`）、自动拦截高危环境变量，且每次应用前都会弹出**审查第三方预设**对话框（自定义启动入口与环境变量/参数默认不勾选）。
+> **Flake 源提供的模板**：在 **设置 → 软件源**（亦可直接从**预设与模板**顶栏按钮进入）添加的自定义 Nix Flake 源可以导出 `oronixTemplates.<system>`，格式与软件包频道的 `templates.nix` 相同，`packages` 列出该 Flake 自身的软件包；每次刷新该源时 Oronix 都会读取。第三方模板与内置预设严格隔离：不会被默认选中、无条件禁用本机编译（`--max-jobs 0`）、自动拦截高危环境变量，且每次应用前都会弹出**审查第三方预设**对话框（自定义启动入口与环境变量/参数默认不勾选）。
 
 ---
 
@@ -110,18 +110,18 @@ Oronix 使用统一、轻量且可读的便携 JSON 格式（`schemaVersion: 2`�
 - **零等待精选目录**：打开商店即呈现 **6 分类精选目录**（*推荐*、*浏览与办公*、*开发*、*创作与媒体*、*终端与工具*、*Oronix 特色*），内容来自已安装的软件包频道。
 - **按属性直探直装**：无需等待下载 10 万+ 条完整 `nixpkgs` 索引，直接输入已知软件包属性名即可检测二进制缓存并安装。
 - **精选商店与 GitHub Flake 镜像预取**：商店精选软件来自经签名的软件包频道，以预编译 store 路径安装；非自由软件在你接受许可证后，按频道提供的 derivation 在本机构建。**[`qrzbing/nur-packages`](https://github.com/qrzbing/nur-packages)** 可在 **软件源 → 添加** 中一键加入，附带预生成轻量索引与二进制缓存；同时，`github:` Flake 软件源刷新与客体 GPU 驱动 Flake 安装会优先通过已配置 GitHub 镜像在宿主机预取 archive 并导入共享 `/nix/store` 后本地评估（失败时自动回退至放宽为 15 秒 / 30 秒超时的直连拉取）。
-- **自定义 GitHub 访问令牌（避免 API 速率限制）**：若在共享 IP、代理或频繁执行 `nix flake` 时触发 GitHub 匿名 60 次/小时限流（HTTP 403/429），可前往 **设置 → 代理与 GitHub 加速 → GitHub 访问令牌**（位于**网络、镜像与源**分组）填入无写权限的公开只读 Personal Access Token（经典 PAT 无需勾选任何 scope，细粒度 PAT 仅选 Public Repositories 即可），将限额提升至 **5,000 次/小时**。令牌会以 `0600` 权限同步写入各实例的 `/etc/nix/oronix-access-tokens.conf` 供 Nix 使用，宿主机仅在直连官方 GitHub HTTPS 域名时携带（绝不发往第三方镜像），并支持点击「**验证令牌与剩余配额**」实时查看额度。
+- **自定义 GitHub 访问令牌（避免 API 速率限制）**：若在共享 IP、代理或频繁执行 `nix flake` 时触发 GitHub 匿名 60 次/小时限流（HTTP 403/429），可前往 **设置 → 代理与 GitHub 加速 → GitHub 访问令牌**（位于**网络、镜像与源**分组）填入无写权限的公开只读 Personal Access Token（经典 PAT 无需勾选任何 scope，细粒度 PAT 仅选 Public Repositories 即可），将限额提升至 **5,000 次/小时**。令牌会以 `0600` 权限同步写入各实例的 `/etc/nix/oronix-access-tokens.conf` 供 Nix 使用，宿主机仅在直连 GitHub HTTPS 域名时携带（绝不发往第三方镜像），并支持点击「**验证令牌与剩余配额**」实时查看额度。
 - **批量更新与历史回滚**：在**已安装**页点击**全部更新 (N)**，即可一次性正向升级已装软件包。支持按软件源或按单个软件包回滚历史版本，遇到更新异常可快速还原。
 - **文件冲突裁决与优先级共存**：如果新安装的软件包与已有包提供了同名文件（例如 `dart` 与 `flutter` 均包含 `bin/dart`），商店会直接指出具体冲突文件与已有包，并支持一键按优先级让两者共存（优先新包或保留旧包，离线即时重试无需重下），或直接卸载冲突包；已设定的优先级会在后续单包/批量更新与回滚时自动保留。
-- **主镜像源与二进制缓存**：在 **设置 → 主镜像源与二进制缓存** 中选择软件包频道发布的镜像（**南京大学 NJU**、**校园网联合 CERNET**、**清华 TUNA**、**北外 BFSU**、**中科大 USTC**、**官方上游** `cache.nixos.org`）或自定义镜像（Nix 缓存地址与频道地址），新安装按应用语言使用默认镜像，默认提供**国内三级二进制缓存自动降级**（`主镜像 → 互备国内镜像 → cache.nixos.org`），并支持添加额外二进制缓存（**Attic** / **Cachix**）。
+- **主镜像源与二进制缓存**：在 **设置 → 主镜像源与二进制缓存** 中选择软件包频道发布的镜像（**南京大学 NJU**、**校园网联合 CERNET**、**清华 TUNA**、**北外 BFSU**、**中科大 USTC**、`cache.nixos.org`）或自定义镜像（Nix 缓存地址与频道地址），新安装按应用语言使用默认镜像，默认提供**国内三级二进制缓存自动降级**（`主镜像 → 互备国内镜像 → cache.nixos.org`），并支持添加额外二进制缓存（**Attic** / **Cachix**）。
 - **默认零编译安装**：安装软件包前会先通过 `nix build --dry-run` 探测缓存可用性，默认强制 `--max-jobs 0`（仅走二进制缓存，防止在手机上误触发耗时的本地 C/C++ 编译）。非自由软件（`unfree`）与本地构建均需显式确认放行。
 
 ### 扩展、核心组件与更新中心
 
-打开 **设置 → 扩展与组件**（位于**组件、驱动与扩展**分组），可在一处统一管理可选官方扩展（**Oronix KeyBridge**、**Oronix UsbBridge**）以及核心组件（**GPU 驱动**、多实例**客体基础环境**、**应用兼容规则**与 **Oronix 主程序**自更新）：
+打开 **设置 → 扩展与组件**（位于**组件、驱动与扩展**分组），可在一处统一管理可选扩展（**Oronix KeyBridge**、**Oronix UsbBridge**）以及核心组件（**GPU 驱动**、多实例**客体基础环境**、**应用兼容规则**与 **Oronix 主程序**自更新）：
 
 - **三级更新策略**（**设置 → 更新设置**）：软件包频道指针（含 GPU 驱动列表）按 12 小时冷却（默认仅 Wi-Fi）经 HTTP `ETag` 后台静默刷新；二进制组件（主程序、伴生插件、GPU 驱动、托管底座）仅被动检查元数据、绝不自动下载，仅对**已安装**组件显示可关闭首页弱提醒（并支持按版本**跳过**）；Nix 软件包商店始终保持手动更新。
-- **应用内强校验 APK 安装器**：安装或升级官方伴生 APK 与 Oronix 主程序时，会强制校验官方 `Era-Nova`（及迁移期旧 `qrzbing`）HTTPS 地址、流式 SHA-256、精确包名、单调递增 `versionCode` 以及与当前运行 Oronix 主包完全一致的单一签名证书，全部通过后才交由 Android 系统安装器确认。
+- **应用内强校验 APK 安装器**：安装或升级伴生 APK 与 Oronix 主程序时，会强制校验 `Era-Nova`（及迁移期旧 `qrzbing`）HTTPS 地址、流式 SHA-256、精确包名、单调递增 `versionCode` 以及与当前运行 Oronix 主包完全一致的单一签名证书，全部通过后才交由 Android 系统安装器确认。
 
 ### 存储管理、SSH、终端与诊断报告
 
@@ -138,7 +138,7 @@ Oronix 使用统一、轻量且可读的便携 JSON 格式（`schemaVersion: 2`�
 
 | 仓库 | 用途 |
 | :--- | :--- |
-| [`Era-Nova/oronix-channel-packages`](https://github.com/Era-Nova/oronix-channel-packages) | Nix 签名的软件包频道：以预编译 store 路径提供 `core` 与托管式 `desktop`/`cli` 运行底座（在 `nix-ld/lib` 中提供 Option A WSI 共享库并预置 `patchelf`），以及精选商店目录（`store.json`）、官方预设（`templates.json`）与应用兼容规则（`compat.json`）。 |
+| [`Era-Nova/oronix-channel-packages`](https://github.com/Era-Nova/oronix-channel-packages) | Nix 签名的软件包频道：以预编译 store 路径提供 `core` 与托管式 `desktop`/`cli` 运行底座（在 `nix-ld/lib` 中提供 Option A WSI 共享库并预置 `patchelf`），以及精选商店目录（`store.json`）、预设（`templates.json`）与应用兼容规则（`compat.json`）。 |
 | [`Era-Nova/oronix-keyboard`](https://github.com/Era-Nova/oronix-keyboard) | 独立零网络、零权限 **Oronix KeyBridge** 伴生插件 APK（`today.honkai.oronix.keybridge`，Release 约 42 KB），经 Binder IPC v1 抢回被 OEM 拦截的实体键盘快捷键。 |
 | [`Era-Nova/oronix-usbbridge`](https://github.com/Era-Nova/oronix-usbbridge) | 独立零网络、零权限 **Oronix UsbBridge** 伴生插件 APK（`today.honkai.oronix.usbbridge`），内置静态 arm64 C11 Linux CLI 套件（`oronix-usb`、`oronix-usb-serial`、`oronix-usb-flash`，自动以只读方式挂载至 `/run/oronix/usb-tools:ro`），提供按实例隔离的 USB OTG 原生透传（`/dev/bus/usb` + 实时 `NETLINK_KOBJECT_UEVENT` 热插拔）与自动虚拟串口（`/dev/ttyACM*` / `/dev/ttyUSB*`，原生兼容 `pyserial`、`esptool`、`arduino-cli`、`minicom`），并配合主包 `/mnt/usb` 免重启可移动存储映射。 |
 | [`qrzbing/nur-packages`](https://github.com/qrzbing/nur-packages) | 第三方 NUR Flake 软件源（含 WPS Office 365），附带预生成轻量索引与二进制缓存，可在 **软件源 → 添加** 中作为推荐项加入。 |

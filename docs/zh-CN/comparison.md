@@ -54,7 +54,7 @@
 
 ### Oronix 对比 Android Linux Terminal (AVF)
 
-**Android Linux Terminal** 基于 **Android 虚拟化框架（AVF）**，通过 `pKVM` 与 `crosvm` 运行官方 Debian 虚拟机。由于启动了真正独立的 Linux 内核，它解锁了任何 Android 用户态运行时都无法替代的能力：完整的 **`systemd`**、**Docker / Podman 容器**、**真实内核 FUSE**、强虚拟机宿主机隔离以及**未修改的浏览器沙盒**。
+**Android Linux Terminal** 基于 **Android 虚拟化框架（AVF）**，通过 `pKVM` 与 `crosvm` 运行 Debian 虚拟机。由于启动了真正独立的 Linux 内核，它解锁了任何 Android 用户态运行时都无法替代的能力：完整的 **`systemd`**、**Docker / Podman 容器**、**真实内核 FUSE**、强虚拟机宿主机隔离以及**未修改的浏览器沙盒**。
 
 与之相对的代价在于硬件门槛与资源开销：
 

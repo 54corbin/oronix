@@ -12,12 +12,12 @@ import java.util.Locale;
 public final class MirrorLogic {
     public static final String MIRROR_MANUAL = "manual";
 
-    static final String OFFICIAL_NIX = "https://cache.nixos.org";
-    static final String OFFICIAL_NIX_KEY = "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=";
+    static final String NIXOS_CACHE = "https://cache.nixos.org";
+    static final String NIXOS_CACHE_KEY = "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=";
     public static final String DEFAULT_SOURCE_ID = "nixos-unstable";
     static final int PRIO_MIRROR = 10;
     static final int PRIO_BACKUP_MIRROR = 20;
-    static final int PRIO_OFFICIAL = 40;
+    static final int PRIO_NIXOS_CACHE = 40;
 
     static final String NIX_CONF_PATH = "/etc/nix/nix.conf";
     public static final String NIX_LOCAL_CONF_PATH = "/etc/nix/nix.local.conf";
@@ -448,13 +448,13 @@ public final class MirrorLogic {
         return q >= 0 ? url.substring(0, q) : url;
     }
 
-    private static boolean isOfficialStore(String url) {
-        return OFFICIAL_NIX.equals(stripUrlQuery(url));
+    private static boolean isNixosCache(String url) {
+        return NIXOS_CACHE.equals(stripUrlQuery(url));
     }
 
     /** Returns the mirror's own priority-tagged substituter, or "" when the mirror is cache.nixos.org itself. */
     public static String nixPrimarySubstituter(MirrorSpec m) {
-        if (isOfficialStore(m.store)) return "";
+        if (isNixosCache(m.store)) return "";
         /* Mirrors report Priority: 40 like cache.nixos.org; ?priority=10 keeps Nix on the chosen mirror first. */
         return withPriority(m.store, PRIO_MIRROR);
     }
@@ -462,7 +462,7 @@ public final class MirrorLogic {
     /** Returns the mirror's backup substituter tagged at priority=20, or "" if it has none or it duplicates another. */
     static String nixBackupSubstituter(MirrorSpec m) {
         MirrorSpec backup = m.backup.isEmpty() ? null : MirrorsLogic.active().nix.get(m.backup);
-        if (backup == null || isOfficialStore(backup.store)
+        if (backup == null || isNixosCache(backup.store)
                 || stripUrlQuery(backup.store).equals(stripUrlQuery(m.store))) {
             return "";
         }
@@ -470,7 +470,7 @@ public final class MirrorLogic {
     }
 
     static String nixSubstituters(MirrorSpec m) {
-        String off = withPriority(OFFICIAL_NIX, PRIO_OFFICIAL);
+        String off = withPriority(NIXOS_CACHE, PRIO_NIXOS_CACHE);
         String primary = nixPrimarySubstituter(m);
         if (primary.isEmpty()) return off;
         String backup = nixBackupSubstituter(m);
@@ -585,7 +585,7 @@ public final class MirrorLogic {
             .append("download-attempts = 3\n")
             .append("narinfo-cache-negative-ttl = 60\n")
             .append("substituters = ").append(nixSubstituters(m)).append('\n')
-            .append("trusted-public-keys = ").append(OFFICIAL_NIX_KEY).append('\n')
+            .append("trusted-public-keys = ").append(NIXOS_CACHE_KEY).append('\n')
             .append(ChannelLogic.nixConfLines());
         if (extraCaches != null && !extraCaches.isEmpty()) {
             StringBuilder subs = new StringBuilder();

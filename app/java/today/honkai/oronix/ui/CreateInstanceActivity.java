@@ -145,7 +145,7 @@ public final class CreateInstanceActivity extends OronixActivity {
         turnipGuideHost.setOrientation(LinearLayout.VERTICAL);
         page.col.addView(turnipGuideHost, UiKit.lpMatchWrap(this, 0, 0));
 
-        /* Section 1 (Top): Official Presets */
+        /* Section 1 (Top): Presets */
         buildTemplateSection();
 
         /* Section 2: Instance Name */
@@ -498,7 +498,7 @@ public final class CreateInstanceActivity extends OronixActivity {
     }
 
     private View buildTemplateOptionRow(TemplateLogic.TemplateSpec spec, boolean selected) {
-        String sourceTag = !spec.official
+        String sourceTag = spec.thirdParty
             ? ((spec.sourceName != null && !spec.sourceName.isEmpty()) ? spec.sourceName : I18n.t(S.tpl_badge_third_party))
             : "";
         String meta = (!sourceTag.isEmpty() ? (sourceTag + " · ") : "")
@@ -536,16 +536,13 @@ public final class CreateInstanceActivity extends OronixActivity {
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         titleLp.setMarginEnd(dp(8));
         titleRow.addView(titleTv, titleLp);
-        if (!spec.official) {
+        if (spec.thirdParty) {
             int amberBg = p.dark ? 0xFF3B2A12 : 0xFFFEF3C7;
             int amberFg = p.dark ? 0xFFFBBF24 : 0xFFB45309;
             titleRow.addView(UiKit.pill(this, I18n.t(S.tpl_badge_third_party),
                 amberBg, amberFg, 0, 20, 10.5f, 999f));
         } else if (TemplateLogic.PRESET_ID_STARTER.equals(spec.id)) {
             titleRow.addView(UiKit.pill(this, I18n.t(S.tpl_badge_recommended),
-                selected ? p.accentPressed : p.accentSoft, p.accentText, 0, 20, 10.5f, 999f));
-        } else {
-            titleRow.addView(UiKit.pill(this, I18n.t(S.tpl_badge_official),
                 selected ? p.accentPressed : p.accentSoft, p.accentText, 0, 20, 10.5f, 999f));
         }
         texts.addView(titleRow, UiKit.lpMatchWrap(this, 0, 0));

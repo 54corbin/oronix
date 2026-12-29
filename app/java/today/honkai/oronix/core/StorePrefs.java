@@ -21,7 +21,7 @@ public final class StorePrefs {
 
     /**
      * Whether the built-in nixpkgs source follows the Oronix nixpkgs index (search and installs without
-     * evaluating nixpkgs) instead of the official channel evaluated on the device.
+     * evaluating nixpkgs) instead of the NixOS channel evaluated on the device.
      */
     public static boolean usesNixpkgsIndex(Context ctx) {
         return PrefsStore.prefs(ctx).getBoolean(KEY_NIXPKGS_INDEX, true);

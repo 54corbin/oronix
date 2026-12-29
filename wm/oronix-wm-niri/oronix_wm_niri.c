@@ -1,5 +1,5 @@
 /*
- * oronix-wm-niri — Official minimal Niri-inspired horizontal scrolling external WM
+ * oronix-wm-niri — Minimal Niri-inspired horizontal scrolling external WM
  * Speaks oronix-wm-v1 over AF_UNIX using plain read()/write()/poll() only (0 SIGSYS traps).
  */
 #define _POSIX_C_SOURCE 200809L

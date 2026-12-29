@@ -977,7 +977,7 @@ public final class ConfigBundleLogic {
             } else if ("instance".equals(k) && js.peekNonWs() == '{') {
                 readInstanceFields(js, topInstance, false, bundle.blockedWarnings);
             } else if ("appOverrides".equals(k) && js.peekNonWs() == '{') {
-                TemplateLogic.readAppOverrides(js, topInstance.appOverrides, MAX_OVERRIDES, false, 1024,
+                TemplateLogic.readAppOverrides(js, topInstance.appOverrides, MAX_OVERRIDES, true, 1024,
                     null, topInstance.effectiveDisplayName() + ".appOverrides", bundle.blockedWarnings);
             } else if ("customApps".equals(k) && js.peekNonWs() == '[') {
                 TemplateLogic.readCustomApps(js, topInstance.customApps, MAX_CUSTOM_APPS, 1024);
@@ -1267,7 +1267,7 @@ public final class ConfigBundleLogic {
             } else if ("instance".equals(k) && js.peekNonWs() == '{') {
                 readInstanceFields(js, ib, allowSensitiveInstFields, blocked);
             } else if ("appOverrides".equals(k) && js.peekNonWs() == '{') {
-                TemplateLogic.readAppOverrides(js, ib.appOverrides, MAX_OVERRIDES, false, 1024,
+                TemplateLogic.readAppOverrides(js, ib.appOverrides, MAX_OVERRIDES, true, 1024,
                     null, ib.effectiveDisplayName() + ".appOverrides", blocked);
             } else if ("customApps".equals(k) && js.peekNonWs() == '[') {
                 TemplateLogic.readCustomApps(js, ib.customApps, MAX_CUSTOM_APPS, 1024);
@@ -1486,7 +1486,7 @@ public final class ConfigBundleLogic {
     public static TemplateLogic.TemplateSpec toTemplateSpec(InstanceBundle ib, ImportOptions opts,
                                                             Set<String> knownCustomSourceIds) {
         TemplateLogic.TemplateSpec spec = new TemplateLogic.TemplateSpec();
-        spec.official = false;
+        spec.thirdParty = true;
         if (ib == null) return spec;
 
         boolean allowCustomApps = opts != null && opts.allowCustomApps;

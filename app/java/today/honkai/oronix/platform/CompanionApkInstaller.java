@@ -40,11 +40,11 @@ import today.honkai.oronix.core.VerifiedFetch;
 
 /**
  * SHA-256 and same-single-signer verified APK downloader and Android {@link PackageInstaller}
- * session committer for Oronix self-updates and official companion APKs (KeyBridge).
+ * session committer for Oronix self-updates and companion APKs (KeyBridge).
  *
  * <p>Strictly verifies:
  * <ol>
- *   <li>Official GitHub URL allowlist ({@link UpdateManifestLogic#isAllowedOfficialUrl}).</li>
+ *   <li>GitHub URL allowlist ({@link UpdateManifestLogic#isAllowedDownloadUrl}).</li>
  *   <li>Streaming SHA-256 digest equality (constant-time {@link MessageDigest#isEqual}) and size cap.</li>
  *   <li>Pre-install archive identity: exact {@code packageName}, minimum {@code versionCode},
  *       and sole-signer SHA-256 match against the running Oronix host APK.</li>
@@ -108,7 +108,7 @@ public final class CompanionApkInstaller {
     }
 
     /**
-     * Downloads an official APK with proxy/mirror/PAT support, verifies its SHA-256 digest and
+     * Downloads an APK with proxy/mirror/PAT support, verifies its SHA-256 digest and
      * same-single-signer certificate BEFORE calling {@link PackageInstaller}, streams it into
      * a {@link PackageInstaller.Session}, and launches the system install confirmation UI.
      *
@@ -131,7 +131,7 @@ public final class CompanionApkInstaller {
             throw new IOException("Invalid target package name");
         }
         String cleanUrl = apkUrl != null ? apkUrl.trim() : "";
-        if (!UpdateManifestLogic.isAllowedOfficialUrl(cleanUrl)) {
+        if (!UpdateManifestLogic.isAllowedDownloadUrl(cleanUrl)) {
             throw new IOException("Disallowed APK download URL");
         }
         String normSha = UpdateManifestLogic.normalizeSha256(expectedSha256);

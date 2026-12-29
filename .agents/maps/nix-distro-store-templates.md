@@ -43,20 +43,20 @@ Project the config GC root into `$HOME/.local/state/oronix/config` for root and 
 - Run `nix build --dry-run` then substitute with `--max-jobs 0`. Never enable fallback with `--max-jobs 1`. Flake packages build locally only when whitelisted and confirmed.
 - The Store home lists the packages channel's `store.json` (`StoreCatalogLogic`). Channel packages install by store path under `channel:packages` (`install-store-path`): realise with `--max-jobs 0`, or for unfree items build the listed `.drv` with `--max-jobs 1` and substituted inputs.
 - A channel package updates when the current root names another path for its attr.
-- With `StorePrefs.usesNixpkgsIndex` (default on), the built-in `nixos-unstable` source locks to the `latest` revision of the nixpkgs index channel `Era-Nova/oronix-channel-nixpkgs-index` (`NixpkgsIndexStore`); off, it follows the official channel and evaluates on the device. Pointer `aarch64-linux/<rev>` names a root signed by the index key alone whose `nixpkgs.json` names that rev; GC root `nixpkgs-index-<sourceId>` keeps it.
+- With `StorePrefs.usesNixpkgsIndex` (default on), the built-in `nixos-unstable` source locks to the `latest` revision of the nixpkgs index channel `Era-Nova/oronix-channel-nixpkgs-index` (`NixpkgsIndexStore`); off, it follows the NixOS channel and evaluates on the device. Pointer `aarch64-linux/<rev>` names a root signed by the index key alone whose `nixpkgs.json` names that rev; GC root `nixpkgs-index-<sourceId>` keeps it.
 - With the index, search reads its `index.tsv.gz`, and probe and install use the listed store path. They evaluate the flake only for a local build when no cache serves the path; an indexed revision has no local source, so Nix fetches `github:NixOS/nixpkgs/<rev>?narHash=` then.
 - For `nix profile install` or `add` conflicts retain the path, both packages and store paths, removal key, priority and bounded indented error continuations. Log the summary. Offer removal or offline coexistence using collision-free priorities across the live profile excluding the replacement key.
 - Default priority is 5. Preserve custom values on single and batch updates and rollback. Emit two tokens `--priority <N>`. Nix rejects the equals form. Guard failed replacements after removal with `OLD_PROF`-verified `nix profile rollback`.
 
 ## Presets and migration
 
-- A custom flake source may export `oronixTemplates.<system>` in the `templates.nix` format, its `packages` naming the flake's own packages. Refreshing or switching the source evaluates it (`nix-query.sh flake-templates`) into `<filesDir>/store/templates-<sourceId>.json`. IDs are namespaced `<sourceId>:<templateId>`. Reserve defaults and quick start for official templates.
-- Official presets come from the packages channel's `templates.json`: a list of channel package attributes, each installed by store path as its own profile element under `channel:packages`, plus settings and `builtin:` launchers.
+- A custom flake source may export `oronixTemplates.<system>` in the `templates.nix` format, its `packages` naming the flake's own packages. Refreshing or switching the source evaluates it (`nix-query.sh flake-templates`) into `<filesDir>/store/templates-<sourceId>.json`. IDs are namespaced `<sourceId>:<templateId>`. Only channel templates can be the default.
+- Channel presets come from the packages channel's `templates.json`: a list of channel package attributes, each installed by store path as its own profile element under `channel:packages`, plus settings and `builtin:` launchers.
 - An installed `oronix-preset-*` bundle shows as a Store update that splits it into its template's packages in one profile generation (`ChannelLogic.bundledPresetTemplate`, `NixStoreRepo.replaceInstall`).
 - An install from `ChannelLogic.RETIRED_FLAKE_SOURCE_ID` shows as a Store update that moves it to the channel package with the same attribute.
 - Third-party presets never build locally and require review with custom apps, extra env and arguments unchecked. Defer app customization until the install succeeds to prevent broken launchers. Migrate `vkcube-wayland` to `vkcube --wsi wayland` only in existing instance data.
 - Schema v2 `instance` shares strip proxy, binds, Vulkan ICD and secrets. `backup` normalizes pinned GPU to default and retains Mesa. Exclude GitHub tokens, driver crash-on-load records, rootfs paths, Nix blobs and home files.
-- Allow SAF, HTTPS/GitHub Raw with mirror failover and SSRF checks, or one sync target. Preview sensitive fields expanded verbatim and unchecked, including apps, env, arguments, network/sources, host binds and ICD. Never overwrite a rootfs. Apply as unofficial.
+- Allow SAF, HTTPS/GitHub Raw with mirror failover and SSRF checks, or one sync target. Preview sensitive fields expanded verbatim and unchecked, including apps, env, arguments, network/sources, host binds and ICD. Never overwrite a rootfs. Apply as third-party.
 
 ## Known Debt (Do Not Imitate)
 
