@@ -106,6 +106,14 @@ public final class CoreEnvLogic {
             + "nobody:x:65534:\n";
     }
 
+    /** Login shells read only /etc/profile; it loads the environment Oronix writes to /etc/profile.d. */
+    public static String defaultProfileContent() {
+        return "for f in /etc/profile.d/*.sh; do\n"
+            + "  [ -r \"$f\" ] && . \"$f\"\n"
+            + "done\n"
+            + "unset f\n";
+    }
+
     public static String defaultNsswitchContent() {
         return "passwd: files\n"
             + "group: files\n"

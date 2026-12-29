@@ -690,6 +690,7 @@ public final class GuestFsSync {
                 PosixFs.writeTextIfChanged(mid, UUID.randomUUID().toString().replace("-", "") + "\n");
                 try { Os.chmod(mid.getPath(), 0644); } catch (Throwable ignored) {}
             }
+            PosixFs.writePrivateTextIfChanged(new File(etc, "profile"), CoreEnvLogic.defaultProfileContent(), 0644);
             File fontsDir = new File(etc, "fonts");
             if (!PosixFs.isSymlink(fontsDir)) {
                 fontsDir.mkdirs();

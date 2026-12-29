@@ -43,6 +43,7 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 - 清理 Nix 存储时为每个实例和频道 profile 保留当前与上一代，仍可回滚一次
 
 #### Bug 修复
+- 修复 v0.7.0-rc1 新建的实例缺少 `/etc/profile`，终端 `PATH` 不含已安装的软件、字体配置未加载；Oronix 现在自己写入它并加载 `/etc/profile.d`
 - 修复可靠性诊断将 `remove task` 误判为省电查杀的问题，并补齐异常退出尾日志与信号采集
   - 在退出归因中将 `SIGNALED (9/137)` / `USER_REQUESTED` 的 `remove task` 识别为正常划掉任务，新增 vivo `single-cleaner` 归类，改为依据 `ApplicationExitInfo.getImportance()` 判断前后台状态，并对无明确原因的 `SIGNALED` 下调置信度、明确标注重启后内存快照（`OX-7E58DD`、`OX-918C55`）
   - 在应用与专用终端退出日志中区分真实 POSIX 信号、退出码、PID、运行时长与主动停止状态，并在诊断报告中新增独立脱敏的最近 5 次异常退出尾日志区块（避免被后续日志刷屏冲掉）（`OX-FD40ED`、`OX-D7DD92`）
@@ -111,6 +112,7 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 - Cleaning the Nix store keeps the current and previous generation of every instance and channel profile, so each can still roll back once
 
 #### Fixed
+- Fix instances created on v0.7.0-rc1 lacking `/etc/profile`, which left installed packages off the terminal `PATH` and fontconfig unset; Oronix now writes it to load `/etc/profile.d`
 - Fix `remove task` misdiagnosis in reliability alerts and capture isolated abnormal app exit tails
   - Recognizes `remove task` under `SIGNALED (9/137)` / `USER_REQUESTED` as benign task removal, classifies vivo `single-cleaner` kills, derives foreground/background attribution from `ApplicationExitInfo.getImportance()`, lowers confidence for unconfirmed generic `SIGNALED` exits, and distinguishes post-restart memory snapshots in telemetry (`OX-7E58DD`, `OX-918C55`)
   - Logs PID, POSIX signal vs exit code, monotonic uptime, and `userStopped` on GUI app and dedicated CLI exits, exporting a dedicated redacted `[Recent Abnormal App Exits]` ring (up to 5 launches × 20 tail lines) in diagnostic reports (`OX-FD40ED`, `OX-D7DD92`)
