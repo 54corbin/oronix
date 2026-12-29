@@ -223,7 +223,7 @@ public final class AppProcessRunner {
         if (icon == null) icon = AppCatalog.makeMonogram(app.name, 128);
         WaylandServer.registerPendingLaunch(inst.id, app.key, app.wmClass, app.execBase, app.name, icon);
 
-        String janux = ctx.getApplicationInfo().nativeLibraryDir + "/libjanux.so";
+        String janux = JanuxBinary.path(ctx);
         String tag = !app.execBase.isEmpty() ? app.execBase : app.name;
         String launchCmd = DesktopEntryLogic.extractExecLine(script, app.execClean);
         AppLogStore.append(inst.id, AppLogStore.CAT_EVENT, tag,

@@ -28,6 +28,7 @@ import today.honkai.oronix.core.StorePrefs;
 import today.honkai.oronix.platform.DiagnosticsLogic;
 import today.honkai.oronix.gpu.GpuDriverStore;
 import today.honkai.oronix.platform.GuestCommandRunner;
+import today.honkai.oronix.platform.JanuxBinary;
 
 /**
  * Instance lifecycle provisioning: ABI checks, seed and core environment, shared {@code ~/.ssh}
@@ -69,10 +70,8 @@ public final class InstanceProvisioner {
     private static int readPackagedJanuxElfMachine(Context ctx) {
         if (ctx == null) return MirrorLogic.ELF_MACHINE_UNCHECKED;
         try {
-            String libDir = ctx.getApplicationContext().getApplicationInfo().nativeLibraryDir;
-            if (libDir == null || libDir.isEmpty()) return MirrorLogic.ELF_MACHINE_INVALID;
-            File f = new File(libDir, "libjanux.so");
-            if (!f.isFile()) return MirrorLogic.ELF_MACHINE_INVALID;
+            File f = JanuxBinary.file(ctx);
+            if (f == null || !f.isFile()) return MirrorLogic.ELF_MACHINE_INVALID;
             byte[] head = new byte[24];
             int got = 0;
             try (FileInputStream in = new FileInputStream(f)) {

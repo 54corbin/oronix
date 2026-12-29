@@ -65,7 +65,7 @@ public final class GuestCommandRunner {
 
     private static int[] spawnGuestPipe(Context ctx, File rootfs, String proxy, String cmd,
                                         String[] extraBinds) throws IOException {
-        String janux = ctx.getApplicationInfo().nativeLibraryDir + "/libjanux.so";
+        String janux = JanuxBinary.path(ctx);
         String full = (proxy != null && !proxy.isEmpty())
             ? ("export http_proxy=" + GuestConfigLogic.shQuote(proxy.contains("://") ? proxy : ("http://" + proxy))
                 + " https_proxy=\"$http_proxy\" HTTP_PROXY=\"$http_proxy\" HTTPS_PROXY=\"$http_proxy\"; " + cmd)

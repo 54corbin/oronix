@@ -284,7 +284,7 @@ public final class TerminalSessionManager {
                 Context appCtx = ctx.getApplicationContext();
                 sess.ensureRuntimeHealthy(appCtx, 1500);
                 GuestFsSync.syncGuestTimezone(appCtx, new File(sess.rootfs));
-                String janux = appCtx.getApplicationInfo().nativeLibraryDir + "/libjanux.so";
+                String janux = JanuxBinary.path(appCtx);
                 int[] res = PtyBridge.spawn(
                     janux, sess.rootfs, sess.shell, null, sess.binds, sess.fakeRoot, sess.username, 80, 24);
                 if (res == null || res.length < 2 || res[0] < 0) return null;
@@ -536,7 +536,7 @@ public final class TerminalSessionManager {
                         if (sshBind != null) sysBinds.add(sshBind);
                         binds = GuestConfigLogic.mergeBinds(sysBinds, inst.effectiveBinds(appCtx));
                     }
-                    String janux = appCtx.getApplicationInfo().nativeLibraryDir + "/libjanux.so";
+                    String janux = JanuxBinary.path(appCtx);
                     int[] res = PtyBridge.spawn(
                         janux, inst.rootfsPath, inst.shell, script, binds, inst.fakeRoot, inst.effectiveUsername(), 80, 24);
                     if (res == null || res.length < 2 || res[0] < 0) {

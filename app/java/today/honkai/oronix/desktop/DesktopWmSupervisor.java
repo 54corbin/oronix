@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
+import today.honkai.oronix.platform.JanuxBinary;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.SessionManager;
 
@@ -151,7 +152,7 @@ final class DesktopWmSupervisor {
                 notifyStatus(gen, State.FAILED, "invalid_command");
                 return;
             }
-            String janux = appCtx.getApplicationInfo().nativeLibraryDir + "/libjanux.so";
+            String janux = JanuxBinary.path(appCtx);
             int[] pair = PtyBridge.spawnPipe(
                 janux, lp.rootfs, lp.shell, cmd, lp.binds, lp.fakeRoot, lp.username);
             if (pair == null || pair.length < 2 || pair[0] < 0 || pair[1] <= 0) {

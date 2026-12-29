@@ -273,7 +273,7 @@ final class SessionSubsystems {
         }
 
         private void openDaemons(Context ctx, Instance inst) {
-            String janux = ctx.getApplicationInfo().nativeLibraryDir + "/libjanux.so";
+            String janux = JanuxBinary.path(ctx);
             portal = PortalBridge.start(ctx, inst, janux, rtDir(), binds);
             if (portal != null) stack.pushCleanup(portal::close);
             if (wayland != null) {
