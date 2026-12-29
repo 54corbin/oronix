@@ -337,7 +337,11 @@ $(HOST_VGBM_SO): app/jni/gpu/vgbm.c
 
 test-janux: build/janux build/janux-pure build/janux-nobinfmt
 	CC="$(CC)" JANUX_BIN=./build/janux ./janux/test/run.sh
-	CC="$(CC)" ./app/test/run_exec_policy_test.sh
+	CC="$(CC)" \
+		JANUX_BIN=./build/janux \
+		JANUX_PURE_BIN=./build/janux-pure \
+		JANUX_NOBINFMT_BIN=./build/janux-nobinfmt \
+		./app/test/run_exec_policy_test.sh
 
 bench-janux: janux
 	CC="$(CC)" JANUX_BIN=./build/janux ./janux/test/run.sh --bench

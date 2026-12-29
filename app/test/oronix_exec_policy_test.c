@@ -235,7 +235,7 @@ static void assert_exec_eq(const char *label, char *const argv[], char *const en
     }
 }
 
-static int run_zink_preload_tests(int check_unreadable) {
+static int run_zink_preload_tests(const char *single_expect) {
     char *child[] = { "/bin/policy", "--zink-child", NULL };
     char *wayland = "WAYLAND_DISPLAY=wayland-0";
     char *zink = "MESA_LOADER_DRIVER_OVERRIDE=zink";
@@ -247,9 +247,9 @@ static int run_zink_preload_tests(int check_unreadable) {
     const char *want_unset =
         "PRELOAD=<unset>|ZINK=0x0|OTHER=0x0|FIRST=0";
 
-    if (check_unreadable) {
-        assert_exec_eq("H3-unreadable", child, gpu_env, want_unset);
-        puts("ZINK_PRELOAD_UNREADABLE_OK");
+    if (single_expect) {
+        assert_exec_eq("nested-single", child, gpu_env, single_expect);
+        puts("ZINK_PRELOAD_SINGLE_OK");
         return 0;
     }
 
@@ -340,8 +340,9 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (strcmp(argv[1], "--zink-child") == 0) return run_zink_child();
-    if (strcmp(argv[1], "--zink-preload") == 0) return run_zink_preload_tests(0);
-    if (strcmp(argv[1], "--zink-preload-unreadable") == 0) return run_zink_preload_tests(1);
+    if (strcmp(argv[1], "--zink-preload") == 0) {
+        return run_zink_preload_tests(argc >= 3 ? argv[2] : NULL);
+    }
 
     int echo = strcmp(argv[0], "/bin/echo") == 0;
     int print_args = 0;

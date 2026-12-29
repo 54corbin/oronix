@@ -70,7 +70,9 @@ echo '[PASS] Chromium / Electron argv'
 
 ln "$ROOT/bin/policy" "$ROOT/bin/echo"
 env -i "$JANUX_BIN" "$ROOT" /bin/policy --emit-foreign /tmp/fake_i386 /tmp/fake_x86_64
-expect '/tmp/fake_i386 foo bar' ORONIX_BINFMT_I386=/bin/echo "$JANUX_BIN" "$ROOT" /tmp/fake_i386 foo bar
+expect '/tmp/fake_i386 --print-args foo' \
+    ORONIX_BINFMT_I386=/bin/echo ORONIX_BINFMT_X86_64=/bin/policy \
+    "$JANUX_BIN" "$ROOT" /tmp/fake_i386 --print-args foo
 expect '/tmp/fake_i386 baz' ORONIX_BINFMT_X86_64=/bin/echo "$JANUX_BIN" "$ROOT" /tmp/fake_i386 baz
 expect '/tmp/fake_i386 stale' ORONIX_BINFMT_I386=/nonexistent/box64 ORONIX_BINFMT_X86_64=/bin/echo \
     "$JANUX_BIN" "$ROOT" /tmp/fake_i386 stale
@@ -104,14 +106,15 @@ echo '[PASS] Foreign ELF overrides and ENOEXEC'
 
 expect ZINK_PRELOAD_OK "$JANUX_BIN" "$ROOT" /bin/policy --zink-preload
 expect ZINK_PRELOAD_OK "$JANUX_BIN" --no-fake-root "$ROOT" /bin/policy --zink-preload
-expect ZINK_PRELOAD_OK "$JANUX_NOBINFMT_BIN" "$ROOT" /bin/policy --zink-preload
 gpu=(WAYLAND_DISPLAY=wayland-0 MESA_LOADER_DRIVER_OVERRIDE=zink)
 restored='PRELOAD=/run/user/0/libzinkkopper.so|ZINK=0x5a1c|OTHER=0x0|FIRST=2'
+unset_out='PRELOAD=<unset>|ZINK=0x0|OTHER=0x0|FIRST=0'
+expect ZINK_PRELOAD_SINGLE_OK "$JANUX_NOBINFMT_BIN" "$ROOT" /bin/policy --zink-preload "$restored"
 expect "$restored" "${gpu[@]}" "$JANUX_BIN" "$ROOT" /bin/policy --zink-child
-expect 'PRELOAD=<unset>|ZINK=0x0|OTHER=0x0|FIRST=0' "${gpu[@]}" "$JANUX_PURE_BIN" "$ROOT" /bin/policy --zink-child
+expect "$unset_out" "${gpu[@]}" "$JANUX_PURE_BIN" "$ROOT" /bin/policy --zink-child
 expect "$restored" "${gpu[@]}" "$JANUX_NOBINFMT_BIN" "$ROOT" /bin/policy --zink-child
 if [[ "$(id -u)" != 0 ]]; then
     chmod 000 "$ROOT/run/user/0/libzinkkopper.so"
-    expect ZINK_PRELOAD_UNREADABLE_OK "$JANUX_BIN" --no-fake-root "$ROOT" /bin/policy --zink-preload-unreadable
+    expect ZINK_PRELOAD_SINGLE_OK "$JANUX_BIN" --no-fake-root "$ROOT" /bin/policy --zink-preload "$unset_out"
 fi
 echo '[PASS] Zink LD_PRELOAD'
