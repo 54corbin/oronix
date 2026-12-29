@@ -383,6 +383,13 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+    if (argc >= 2 && strcmp(argv[1], "--path-env") == 0) {
+        const char *path = getenv("PATH");
+        TEST_ASSERT(path != NULL);
+        puts(path);
+        return 0;
+    }
+
     if (argc >= 2 && strcmp(argv[1], "--user-env") == 0) {
         char cwd[256] = "";
         TEST_ASSERT(getcwd(cwd, sizeof(cwd)) != NULL);

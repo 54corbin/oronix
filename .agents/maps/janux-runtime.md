@@ -20,7 +20,7 @@ Follow a syscall from selective seccomp-BPF through SIGSYS dispatch to path tran
 - Compile the freestanding runtime through `janux/janux.c` as a single translation unit. Every raw host syscall must lie in `[__executable_start, _etext)`. Host and Android static PIE require zero libc, `PT_INTERP` and `R_X86_64_*` or `R_AARCH64_*` relocations. Align both Android libraries to 16 KB.
 - Require native arm64 before provisioning. Cross-check uname, Android 64-bit ABIs and packaged Janux ELF machine. Reject translated emulators.
 - Allow 128 binds including 23 reserved system slots (105 user). Pass each `-b` verbatim. For non-root launches emit `--ro-root` and at most 128 total `-w` paths (5 base plus up to 123 custom). Strip explicit `:rw` only when deriving `-w`. Skip `:ro`, empty and unknown options for `-w`.
-- With a session bus, `GuestEnvBuilder` defaults `GTK_A11Y` to `none`. Janux discards host `PATH`. Add guest USB/API tool directories only for exact binds and mirror them in login profiles. Test non-login launches.
+- With a session bus, `GuestEnvBuilder` defaults `GTK_A11Y` to `none`. Janux discards host `PATH` and appends only explicit `--append-path` entries. `JanuxArgvBuilder` emits `--append-path` for exact tool binds in USB→API order. Mirror these in login profiles and test non-login launches.
 - The bridge also supplies wait status, child counting, NDK system properties and Unix `SOCK_SEQPACKET` IPC with nonblocking sends and `SCM_RIGHTS`. Receive with `MSG_CMSG_CLOEXEC`, cap at 16 FDs and close overflow.
 
 ## Filesystem and execution semantics

@@ -278,6 +278,28 @@ public final class PtyBridgeLaunchTest {
         System.out.println("PASS 3D: PTY -l/-lc, pipe exit 37, :ro/:rw and -w controls");
     }
 
+    private static void testToolPath() throws IOException {
+        String base = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+        GuestLaunchSpec unbound = new GuestLaunchSpec(root, shell, null, false, null, false, null);
+        String text = output(GuestProcessLauncher.spawnPipe(ctx, unbound,
+            "exec /bin/bash -c '! shopt -q login_shell && echo \"$PATH\"'"), null, 0);
+        check(text.equals(base + "\n"), "unexpected unbound PATH\n" + text);
+
+        for (String name : List.of("api", "usb")) {
+            Path dir = Files.createDirectory(tmp.resolve(name + "-tools"));
+            Path tool = Files.writeString(dir.resolve(name + "-probe"), "#!/bin/bash\necho " + name + "-ok\n");
+            check(tool.toFile().setExecutable(true), "chmod failed for " + tool);
+        }
+        String[] mounts = {tmp.resolve("api-tools") + ":/run/oronix/api-tools/:ro",
+                           tmp.resolve("usb-tools") + ":/run/oronix/usb-tools:ro"};
+        GuestLaunchSpec bound = new GuestLaunchSpec(root, shell, mounts, false, null, false, null);
+        text = output(GuestProcessLauncher.spawnPipe(ctx, bound,
+            "exec /bin/bash -c '! shopt -q login_shell && echo \"$PATH\" && usb-probe && api-probe'"), null, 0);
+        check(text.equals(base + ":/run/oronix/usb-tools:/run/oronix/api-tools\nusb-ok\napi-ok\n"),
+            "unexpected tool PATH or probe output\n" + text);
+        System.out.println("PASS 3F: non-login PATH and USB/API tool execution");
+    }
+
     private static Map<String, String> launchFds() throws IOException {
         Map<String, String> fds = new TreeMap<>();
         try (DirectoryStream<Path> entries = Files.newDirectoryStream(Path.of("/proc/self/fd"))) {
@@ -348,5 +370,6 @@ public final class PtyBridgeLaunchTest {
         testSessions();
         testShellAndMounts();
         testJni();
+        testToolPath();
     }
 }
