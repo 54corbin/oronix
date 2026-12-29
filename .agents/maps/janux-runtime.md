@@ -1,4 +1,4 @@
-<!-- owns: janux/, app/jni/pty/ -->
+<!-- owns: janux/, app/jni/pty/, app/jni/janux/ -->
 <!-- tests: make test-janux && make test-jni && make test-ptybridge-jni -->
 
 # Janux Runtime & PTY Bridge
