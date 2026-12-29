@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicReference;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.PulseServer;
 import today.honkai.oronix.platform.GuestProcessLauncher.SpawnedProcess;
@@ -28,7 +29,6 @@ public final class PtyBridgeLaunchTest {
     private static final Path bus = rt.resolve("bus");
     private static final Path usb = rt.resolve("usb-sdl-hid");
     private static final Path dma = rt.resolve("wl-dmabuf");
-    private static final Path display = rt.resolve("xwayland-display");
     private static final Path icd = Path.of(root, "etc/oronix/vk-icd");
     private static final Path custom = icd.resolveSibling("vk-icd-custom");
     private static final String hw = "/gpu/freedreno_icd.json";
@@ -53,7 +53,12 @@ public final class PtyBridgeLaunchTest {
     }
 
     private static Map<String, String> probe() {
-        return env(GuestEnvProbe.buildLaunchEnv(root, binds, false));
+        return probe(root, binds);
+    }
+
+    private static Map<String, String> probe(String rootfs, String[] mounts) {
+        GuestLaunchSpec spec = new GuestLaunchSpec(rootfs, shell, mounts, true, null, false, null);
+        return env(GuestEnvProbe.buildLaunchEnv(spec));
     }
 
     // Make each symlink point at a valid input so following it would change the result.
@@ -73,16 +78,14 @@ public final class PtyBridgeLaunchTest {
     }
 
     private static void testFiles() throws Exception {
-        // Both text hints are writerless FIFOs. Enable hardware ICDs so the gate cannot mask a bad read.
+        // Enable hardware ICDs so the gate cannot mask a read of the writerless vk-icd FIFO.
         Files.createFile(dma);
         long start = System.nanoTime();
         Map<String, String> result = probe();
         long elapsed = (System.nanoTime() - start) / 1_000_000;
         check(elapsed < 1000, "writerless FIFO probe took " + elapsed + " ms");
-        expect(result, "DISPLAY", null);
         expect(result, "VK_DRIVER_FILES", null);
         expect(result, "VK_ICD_FILENAMES", null);
-        Files.delete(display);
         Files.delete(icd);
 
         int socket = listen();
@@ -97,34 +100,25 @@ public final class PtyBridgeLaunchTest {
             PtyBridge.closeFd(socket);
         }
 
-        Path xTarget = Files.writeString(tmp.resolve("x"), ":7\n");
         Path vkTarget = Files.writeString(tmp.resolve("vk"), hw + "\n");
-        rejectLinkAndDir(display, xTarget, "DISPLAY", null);
         rejectLinkAndDir(icd, vkTarget, "VK_DRIVER_FILES", null);
 
-        // Oversized files would parse successfully if a reader silently truncated them.
-        Files.writeString(display, ":7" + "\n".repeat(14));
+        // The oversized file would parse successfully if the reader silently truncated it.
         Files.writeString(icd, hw + "\n".repeat(1025 - hw.length()));
-        result = probe();
-        expect(result, "DISPLAY", null);
-        expect(result, "VK_DRIVER_FILES", null);
-        Files.writeString(display, ":7" + "\n".repeat(13));
+        expect(probe(), "VK_DRIVER_FILES", null);
         Files.writeString(icd, hw + "\n".repeat(1024 - hw.length()));
-        result = probe();
-        expect(result, "DISPLAY", ":7");
-        expect(result, "VK_DRIVER_FILES", hw);
+        expect(probe(), "VK_DRIVER_FILES", hw);
         Files.delete(dma);
-        Files.delete(display);
         rejectLinkAndDir(dma, vkTarget, "VK_DRIVER_FILES", null);
         rejectLinkAndDir(custom, vkTarget, "VK_DRIVER_FILES", null);
         Files.createFile(custom);
-        expect(env(GuestEnvProbe.buildLaunchEnv(root, new String[0], false)), "VK_DRIVER_FILES", hw);
+        expect(probe(root, new String[0]), "VK_DRIVER_FILES", hw);
         for (String invalid : new String[] {null, "root"}) {
-            expect(env(GuestEnvProbe.buildLaunchEnv(invalid, binds, false)), "VK_DRIVER_FILES", null);
+            expect(probe(invalid, binds), "VK_DRIVER_FILES", null);
         }
         Files.delete(custom);
         Files.delete(icd);
-        System.out.println("PASS Layer 2: AF_UNIX, marker types, size limits, writerless FIFOs (" + elapsed + " ms)");
+        System.out.println("PASS Layer 2: AF_UNIX, marker types, vk-icd size limit and writerless FIFO (" + elapsed + " ms)");
     }
 
     private static String output(SpawnedProcess proc, String input, int exit) {
@@ -148,10 +142,14 @@ public final class PtyBridgeLaunchTest {
         return text;
     }
 
-    private static Map<String, String> launchEnv(String[] mounts, boolean usbSdlHid) {
-        GuestLaunchSpec spec = new GuestLaunchSpec(root, shell, mounts, true, null, usbSdlHid);
+    private static Map<String, String> pipeEnv(GuestLaunchSpec spec) {
         SpawnedProcess proc = GuestProcessLauncher.spawnPipe(ctx, spec, "exec /bin/env");
         return env(output(proc, null, 0).split("\n"));
+    }
+
+    private static void checkDisplay(Map<String, String> values, String display) {
+        expect(values, "DISPLAY", display);
+        expect(values, "_JAVA_AWT_WM_NONREPARENTING", display == null ? null : "1");
     }
 
     private static void checkSession(Map<String, String> values, boolean full) {
@@ -167,8 +165,7 @@ public final class PtyBridgeLaunchTest {
         expect(values, "DBUS_SESSION_BUS_ADDRESS", full ? address : null);
         expect(values, "NO_AT_BRIDGE", full ? "1" : null);
         expect(values, "GTK_A11Y", full ? "none" : null);
-        expect(values, "DISPLAY", full ? ":7" : null);
-        expect(values, "_JAVA_AWT_WM_NONREPARENTING", full ? "1" : null);
+        checkDisplay(values, full ? ":7" : null);
         expect(values, "VK_DRIVER_FILES", full ? hw : null);
         expect(values, "VK_ICD_FILENAMES", full ? hw : null);
     }
@@ -177,43 +174,63 @@ public final class PtyBridgeLaunchTest {
         Field port = PulseServer.class.getDeclaredField("listenPort");
         port.setAccessible(true);
         port.setInt(null, 0);
-        checkSession(launchEnv(null, false), false);
+        GuestLaunchSpec maintenance = new GuestLaunchSpec(root, shell, null, true, null, false, null);
+        checkSession(pipeEnv(maintenance), false);
         System.out.println("PASS 3A: maintenance pipe");
 
+        GuestLaunchSpec noHid = new GuestLaunchSpec(root, shell, binds, true, null, false, null);
+        Path legacy = Files.writeString(rt.resolve("xwayland-display"), ":98\n");
         int socket = listen();
         try {
             port.setInt(null, 4713);
-            Files.writeString(display, ":7\r\n");
             Files.writeString(icd, hw + "\n");
             Files.createFile(dma);
             Files.createFile(usb);
             try {
-                expect(launchEnv(binds, false), "SDL_HINT_HIDAPI_LIBUSB", "0");
+                Map<String, String> values = pipeEnv(noHid);
+                expect(values, "SDL_HINT_HIDAPI_LIBUSB", "0");
+                checkDisplay(values, null);
             } finally {
                 Files.delete(usb);
             }
-            checkSession(launchEnv(binds, true), true);
+            AtomicReference<String> display = new AtomicReference<>(":7");
+            GuestLaunchSpec live = new GuestLaunchSpec(root, shell, binds, true, null, true, display::get);
+            checkSession(pipeEnv(live), true);
+            display.set(":8");
+            checkDisplay(pipeEnv(live), ":8");
+            for (String invalid : new String[] {null, "", ":12345", "bad"}) {
+                display.set(invalid);
+                checkDisplay(pipeEnv(live), null);
+            }
+            System.out.println("PASS 3B.1: dynamic displaySource to envp on one spec, legacy file ignored");
+
             for (int slot : new int[] {128, 129}) {
                 String[] mounts = new String[slot];
                 for (int i = 0; i < slot - 1; i++) mounts[i] = tmp.resolve("bind") + ":/tmp/d" + i;
                 mounts[slot - 1] = binds[0];
-                checkSession(launchEnv(mounts, true), slot == 128);
+                GuestLaunchSpec spec = new GuestLaunchSpec(root, shell, mounts, true, null, true, () -> ":7");
+                checkSession(pipeEnv(spec), slot == 128);
+                SpawnedProcess pty = GuestProcessLauncher.spawnPty(ctx, spec,
+                    "printf '%s %s\\n' \"${DISPLAY-<unset>}\" \"${_JAVA_AWT_WM_NONREPARENTING-<unset>}\"", 80, 24);
+                String expected = slot == 128 ? ":7 1\n" : "<unset> <unset>\n";
+                String actual = output(pty, null, 0);
+                check(expected.equals(actual), "PTY display at slot " + slot + " expected " + expected + "got " + actual);
             }
-            expect(launchEnv(binds, false), "SDL_HINT_HIDAPI_LIBUSB", "0");
-            System.out.println("PASS 3B: stale USB marker ignored, SDL HID toggled, runtime bind in slots 128/129");
+            expect(pipeEnv(noHid), "SDL_HINT_HIDAPI_LIBUSB", "0");
+            System.out.println("PASS 3B.2: stale USB marker ignored, SDL HID toggled, PTY and pipe runtime bind slots 128/129");
         } finally {
             PtyBridge.closeFd(socket);
             port.setInt(null, 0);
         }
-        for (Path path : List.of(bus, display, dma)) Files.delete(path);
+        for (Path path : List.of(bus, legacy, dma)) Files.delete(path);
         // Keep the managed hardware ICD to exercise the live dmabuf gate.
-        checkSession(launchEnv(binds, false), false);
+        checkSession(pipeEnv(noHid), false);
         Files.delete(icd);
         System.out.println("PASS 3C: same instance after marker removal and port reset");
     }
 
     private static void testShellAndMounts() throws Exception {
-        GuestLaunchSpec spec = new GuestLaunchSpec(root, shell, binds, true, null, true);
+        GuestLaunchSpec spec = new GuestLaunchSpec(root, shell, binds, true, null, true, null);
         SpawnedProcess login = GuestProcessLauncher.spawnPty(ctx, spec, null, 80, 24);
         String text = output(login, "shopt login_shell\nexit\n", 0);
         check(text.matches("(?s).*login_shell\\s+on\\b.*"), "PTY -l failed\n" + text);
@@ -230,16 +247,16 @@ public final class PtyBridgeLaunchTest {
         Path marker = Files.writeString(host.resolve("source-marker"), "expected-bind-source\n");
         String read = "read -r marker < %s/source-marker && echo \"$marker\" && ";
         String write = "echo payload > /mnt/check/written";
-        GuestLaunchSpec ro = new GuestLaunchSpec(root, shell, new String[] {host + ":/mnt/check:ro"}, true, null, false);
+        GuestLaunchSpec ro = new GuestLaunchSpec(root, shell, new String[] {host + ":/mnt/check:ro"}, true, null, false, null);
         text = output(GuestProcessLauncher.spawnPipe(ctx, ro, String.format(read, "/mnt/check") + write), null, 1);
         check(text.startsWith("expected-bind-source\n"), "wrong :ro bind source\n" + text);
         check(Files.notExists(file), ":ro bind allowed a write");
-        GuestLaunchSpec rw = new GuestLaunchSpec(root, shell, new String[] {host + ":/mnt/check:rw"}, true, null, false);
+        GuestLaunchSpec rw = new GuestLaunchSpec(root, shell, new String[] {host + ":/mnt/check:rw"}, true, null, false, null);
         output(GuestProcessLauncher.spawnPipe(ctx, rw, write), null, 0);
         check(Files.readString(file).equals("payload\n"), "writable bind failed");
         Files.delete(file);
 
-        GuestLaunchSpec work = new GuestLaunchSpec(root, shell, new String[] {host + ":/work:rw"}, false, null, false);
+        GuestLaunchSpec work = new GuestLaunchSpec(root, shell, new String[] {host + ":/work:rw"}, false, null, false, null);
         write = "echo payload > /work/written";
         text = output(GuestProcessLauncher.spawnPipe(ctx, work, String.format(read, "/work") + write), null, 0);
         check(text.startsWith("expected-bind-source\n"), "wrong /work bind source\n" + text);
@@ -254,8 +271,7 @@ public final class PtyBridgeLaunchTest {
         int index = argv.indexOf("/work");
         check(index > 0 && argv.get(index - 1).equals("-w"), "missing generated -w /work");
         argv.subList(index - 1, index + 1).clear();
-        int[] pair = PtyBridge.spawnPipe(exe, argv.toArray(new String[0]),
-            GuestEnvProbe.buildLaunchEnv(root, work.preparedBinds, work.usbSdlHid));
+        int[] pair = PtyBridge.spawnPipe(exe, argv.toArray(new String[0]), GuestEnvProbe.buildLaunchEnv(work));
         check(pair != null, "negative control launch failed");
         output(new SpawnedProcess(pair[0], pair[1]), null, 1);
         check(Files.notExists(file), "write succeeded without -w /work");
@@ -302,7 +318,7 @@ public final class PtyBridgeLaunchTest {
         Arrays.fill(manyArgs, "arg");
         Arrays.fill(manyVars, "K=V");
         Map<String, String> before = launchFds();
-        GuestLaunchSpec nulBind = new GuestLaunchSpec(root, shell, new String[] {"/bad\0bind"}, true, null, false);
+        GuestLaunchSpec nulBind = new GuestLaunchSpec(root, shell, new String[] {"/bad\0bind"}, true, null, false, null);
         for (GuestLaunchSpec spec : new GuestLaunchSpec[] {null, nulBind}) {
             check(GuestProcessLauncher.spawnPty(ctx, spec, null, 80, 24) == null, "PTY accepted invalid spec");
             checkLaunchFds(before, "PTY launch fds changed for invalid spec");

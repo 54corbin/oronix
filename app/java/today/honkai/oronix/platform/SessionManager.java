@@ -86,7 +86,9 @@ public final class SessionManager {
             if (closed || SessionManager.getRunningSession(id) != this) return null;
             boolean usbSdlHid = resources.wantUsbSdlHid(ctx);
             if (closed || SessionManager.getRunningSession(id) != this) return null;
-            return new GuestLaunchSpec(rootfs, shell, binds, fakeRoot, username, usbSdlHid);
+            XwaylandSupervisor xwayland = resources.xwayland();
+            return new GuestLaunchSpec(rootfs, shell, binds, fakeRoot, username, usbSdlHid,
+                () -> closed || xwayland == null ? null : xwayland.display());
         }
 
         void ensureXwaylandReady(long timeoutMs) {

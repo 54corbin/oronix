@@ -3,10 +3,8 @@ package today.honkai.oronix.platform;
 import android.content.Context;
 import android.os.SystemClock;
 import android.system.Os;
-import android.system.OsConstants;
 import android.util.Log;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -16,6 +14,7 @@ import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.GuestPathResolver;
+import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.x11.X11ImeBridge;
 
@@ -26,7 +25,6 @@ import today.honkai.oronix.x11.X11ImeBridge;
 final class XwaylandSupervisor {
     private static final String TAG = "Oronix";
     private static final String XWL_READY_PREFIX = "Connected to Xwayland on ";
-    static final String XWL_DISPLAY_FILE = GuestConfigLogic.XWL_DISPLAY_MARKER;
     private static final long CRASH_UPTIME_RESET_MS = 10_000L;
     private static final long[] RESTART_BACKOFF_MS = { 250L, 500L, 1000L, 2000L };
 
@@ -40,7 +38,6 @@ final class XwaylandSupervisor {
         final String instanceId;
         final File rootfs;
         final File rtDir;
-        final File displayFile;
         final int pid;
         final long waylandGen;
         final long startElapsedMs;
@@ -52,13 +49,12 @@ final class XwaylandSupervisor {
         volatile boolean userStopped;
         volatile boolean needsRespawn;
 
-        ProcessState(Context appCtx, String instanceId, File rootfs, File rtDir, File displayFile,
+        ProcessState(Context appCtx, String instanceId, File rootfs, File rtDir,
                      int pid, long waylandGen) {
             this.appCtx = appCtx;
             this.instanceId = instanceId;
             this.rootfs = rootfs;
             this.rtDir = rtDir;
-            this.displayFile = displayFile;
             this.pid = pid;
             this.waylandGen = waylandGen;
             this.startElapsedMs = SystemClock.elapsedRealtime();
@@ -89,24 +85,9 @@ final class XwaylandSupervisor {
             return new File(rootfs, "tmp/.X11-unix/X" + disp.substring(1)).getAbsolutePath();
         }
 
-        void writeDisplayFile(String disp) {
-            if (rtDir != null && !rtDir.isDirectory()) {
-                rtDir.mkdirs();
-                try { Os.chmod(rtDir.getPath(), 0700); } catch (Throwable ignored) {}
-            }
-            File tmp = new File(rtDir, XWL_DISPLAY_FILE + ".tmp");
-            try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                fos.write((disp + "\n").getBytes(StandardCharsets.UTF_8));
-            } catch (Throwable t) {
-                tmp.delete();
-                return;
-            }
-            if (!tmp.renameTo(displayFile)) tmp.delete();
-        }
-
         void cleanupFiles() {
-            displayFile.delete();
             String disp = display;
+            display = null;
             if (disp != null && disp.startsWith(":")) {
                 String num = disp.substring(1);
                 File sock = new File(rootfs, "tmp/.X11-unix/X" + num);
@@ -174,12 +155,6 @@ final class XwaylandSupervisor {
         }
     }
 
-    static void cleanRuntimeFiles(File rtDir) {
-        if (rtDir == null) return;
-        new File(rtDir, XWL_DISPLAY_FILE).delete();
-        cleanStaleSockets(rtDir);
-    }
-
     private static String parseDisplay(String line) {
         int idx = line.indexOf(XWL_READY_PREFIX);
         if (idx < 0) return null;
@@ -188,15 +163,6 @@ final class XwaylandSupervisor {
         int end = p + 1;
         while (end < line.length() && Character.isDigit(line.charAt(end)) && end - p <= 5) end++;
         return end > p + 1 ? line.substring(p, end) : null;
-    }
-
-    private static boolean isUnixSocketPresent(String path) {
-        if (path == null || path.isEmpty()) return false;
-        try {
-            return OsConstants.S_ISSOCK(Os.lstat(path).st_mode);
-        } catch (Throwable ignored) {
-            return false;
-        }
     }
 
     boolean hadSpawnAttempt() {
@@ -223,7 +189,7 @@ final class XwaylandSupervisor {
                 String disp = cur.display;
                 if (disp == null || disp.isEmpty()) return false;
                 String sockPath = cur.socketPath();
-                if (!isUnixSocketPresent(sockPath)) {
+                if (sockPath == null || !PosixFs.isSocketNoFollow(new File(sockPath))) {
                     Log.w(TAG, "Xwayland socket missing on host (" + disp + ", " + sockPath
                         + ") for " + instanceId + "; respawning xwayland-satellite");
                     AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "xwayland",
@@ -239,12 +205,6 @@ final class XwaylandSupervisor {
                     }
                     skipBackoff = true;
                 } else {
-                    if (!cur.displayFile.isFile() || cur.displayFile.length() < 2L) {
-                        cur.writeDisplayFile(disp);
-                        Log.w(TAG, "Restored missing xwayland-display (" + disp + ") for " + instanceId);
-                        AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "xwayland",
-                            "Restored missing xwayland-display (" + disp + ")");
-                    }
                     return true;
                 }
             } else {
@@ -303,8 +263,6 @@ final class XwaylandSupervisor {
             rtDir.mkdirs();
             try { Os.chmod(rtDir.getPath(), 0700); } catch (Throwable ignored) {}
         }
-        File displayFile = new File(rtDir, XWL_DISPLAY_FILE);
-        displayFile.delete();
         cleanStaleSockets(rtDir);
         File x11Dir = new File(rootfs, "tmp/.X11-unix");
         x11Dir.mkdirs();
@@ -318,14 +276,14 @@ final class XwaylandSupervisor {
             + pathPrefix + "export RUST_LOG=\"${RUST_LOG:-info}\"; "
             + "exec " + GuestConfigLogic.shQuote(sat) + " -glamor none -nolisten tcp";
         long waylandGen = WaylandServer.startGeneration();
-        GuestLaunchSpec spec = new GuestLaunchSpec(rootfs.getAbsolutePath(), shell, binds, fakeRoot, username, false);
+        GuestLaunchSpec spec = new GuestLaunchSpec(rootfs.getAbsolutePath(), shell, binds, fakeRoot, username, false, null);
         GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(appCtx, spec, cmd);
         if (proc == null) {
             Log.w(TAG, "Failed to spawn xwayland-satellite for " + instanceId);
             return null;
         }
         spawnedAny = true;
-        ProcessState ps = new ProcessState(appCtx, instanceId, rootfs, rtDir, displayFile, proc.pid, waylandGen);
+        ProcessState ps = new ProcessState(appCtx, instanceId, rootfs, rtDir, proc.pid, waylandGen);
         int pipeFd = proc.fd;
         Thread reader = new Thread(() -> readLoop(ps, pipeFd), "Xwl-" + instanceId);
         reader.setDaemon(true);
@@ -349,7 +307,6 @@ final class XwaylandSupervisor {
                     if (ps.display == null) {
                         String parsed = parseDisplay(line);
                         if (parsed != null && !ps.closed.get()) {
-                            ps.writeDisplayFile(parsed);
                             ps.display = parsed;
                             ps.readyLatch.countDown();
                         }
@@ -445,13 +402,22 @@ final class XwaylandSupervisor {
         return (cur != null && !cur.isDead() && cur.pid > 0) ? cur.pid : -1;
     }
 
-    String display() {
+    private ProcessState activeProcess() {
         ProcessState cur = current;
-        return (cur != null && !cur.isDead()) ? cur.display : null;
+        if (closed || cur == null || cur.isDead() || cur.userStopped
+                || needsRespawnFor(cur, WaylandServer.startGeneration())) {
+            return null;
+        }
+        return cur;
+    }
+
+    String display() {
+        ProcessState cur = activeProcess();
+        return cur != null ? cur.display : null;
     }
 
     String socketPath() {
-        ProcessState cur = current;
+        ProcessState cur = activeProcess();
         return cur != null ? cur.socketPath() : null;
     }
 

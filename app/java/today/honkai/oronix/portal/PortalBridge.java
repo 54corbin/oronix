@@ -11,6 +11,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PrefsStore;
@@ -119,7 +120,8 @@ public final class PortalBridge {
         for (Session s : SESSIONS.values()) s.dbus.syncGtkPortalMarker(exportGtkPortal);
     }
 
-    public static Session start(Context ctx, Instance inst, File rtDir, String[] binds) {
+    public static Session start(Context ctx, Instance inst, File rtDir, String[] binds,
+                                Supplier<String> displaySource) {
         String dbusBin = PortalDbusSession.findDbusDaemon(inst.rootfsDir());
         if (dbusBin == null) return null;
 
@@ -148,7 +150,7 @@ public final class PortalBridge {
         PortalDbusSession dbus = new PortalDbusSession(
             ctx.getApplicationContext(), inst, nixProfileDir, rtDir, busFile, xdgOpenFile,
             binds.clone(), proc.pid, PortalDbusSession.readMachineId(inst.rootfsDir()));
-        Session sess = new Session(dbus, portalDir);
+        Session sess = new Session(dbus, portalDir, displaySource);
         Session raced = SESSIONS.put(inst.id, sess);
         if (raced != null) raced.close();
 
@@ -174,10 +176,10 @@ public final class PortalBridge {
         final PortalFileChooser fileChooser;
         final PortalNotification notifications;
 
-        Session(PortalDbusSession dbus, File portalDir) {
+        Session(PortalDbusSession dbus, File portalDir, Supplier<String> displaySource) {
             this.dbus = dbus;
             this.portalDir = portalDir;
-            this.fileChooser = new PortalFileChooser(dbus, portalDir);
+            this.fileChooser = new PortalFileChooser(dbus, portalDir, displaySource);
             this.notifications = new PortalNotification(dbus);
         }
 

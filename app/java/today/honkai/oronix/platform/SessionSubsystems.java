@@ -5,7 +5,6 @@ import static today.honkai.oronix.platform.SessionResourceStack.hasRuntimeBind;
 
 import android.content.Context;
 import android.system.Os;
-import android.system.OsConstants;
 import android.util.Log;
 import java.io.File;
 import java.util.ArrayList;
@@ -102,15 +101,6 @@ final class SessionSubsystems {
         } catch (Throwable ignored) {}
     }
 
-    private static boolean isUnixSocketPresent(File f) {
-        if (f == null) return false;
-        try {
-            return OsConstants.S_ISSOCK(Os.lstat(f.getPath()).st_mode);
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
     private static void ensurePrivateRuntimeDir(File dir) {
         if (dir == null || PosixFs.ensurePrivateDirNoFollow(dir, 0700)) return;
         if (PosixFs.existsLstat(dir)) {
@@ -127,7 +117,7 @@ final class SessionSubsystems {
 
     static boolean isWaylandSocketPresent(Context ctx) {
         String path = WaylandServer.socketPath();
-        return isUnixSocketPresent(path == null || path.isEmpty()
+        return PosixFs.isSocketNoFollow(path == null || path.isEmpty()
             ? new RuntimePaths(ctx).waylandSocketFile() : new File(path));
     }
 
@@ -268,13 +258,13 @@ final class SessionSubsystems {
         }
 
         private void openDaemons(Context ctx, Instance inst) {
-            portal = PortalBridge.start(ctx, inst, rtDir(), binds);
-            if (portal != null) stack.pushCleanup(portal::close);
             if (wayland != null) {
                 xwayland = new XwaylandSupervisor(ctx, id, root, inst.shell, inst.fakeRoot,
                     inst.effectiveUsername(), rtDir(), binds);
-                stack.pushCleanup(xwayland::close);
             }
+            portal = PortalBridge.start(ctx, inst, rtDir(), binds, xwayland != null ? xwayland::display : null);
+            if (portal != null) stack.pushCleanup(portal::close);
+            if (xwayland != null) stack.pushCleanup(xwayland::close);
             if (usb != null && usb.hasVtty() && hasBindGuest(binds, UsbToolsLogic.GUEST_TOOLS_DIR)
                     && hasBindGuest(binds, UsbToolsLogic.GUEST_VTTY_DIR)) {
                 vtty = new VttySupervisor(ctx, id, root, inst.shell, usb.vttyDir, binds);
@@ -317,7 +307,7 @@ final class SessionSubsystems {
             void prepare() {
                 ensurePrivateRuntimeDir(dir.getParentFile());
                 ensurePrivateRuntimeDir(dir);
-                XwaylandSupervisor.cleanRuntimeFiles(dir);
+                XwaylandSupervisor.cleanStaleSockets(dir);
                 new File(dir, "oronix-wm.sock").delete();
                 PosixFs.deleteRecursive(new File(dir, ".sysv"));
                 PosixFs.deleteRecursive(new File(dir, "dnd"));
@@ -532,10 +522,10 @@ final class SessionSubsystems {
                 return new DiagnosticsLogic.RuntimeProbe(false, false, false, false, false, false, false, false);
             }
             boolean exists = dir.isDirectory() && !PosixFs.isSymlink(dir);
+            String xwlSocket = xwayland != null ? xwayland.socketPath() : null;
             return new DiagnosticsLogic.RuntimeProbe(true, exists,
-                xwayland != null && xwayland.display() != null,
-                exists && new File(dir, XwaylandSupervisor.XWL_DISPLAY_FILE).isFile(),
-                portal != null && portal.isReady(), exists && isUnixSocketPresent(new File(dir, "bus")),
+                xwlSocket != null, xwlSocket != null && PosixFs.isSocketNoFollow(new File(xwlSocket)),
+                portal != null && portal.isReady(), exists && PosixFs.isSocketNoFollow(new File(dir, "bus")),
                 wayland != null && WaylandServer.isGpuAvailable(),
                 exists && new File(dir, GuestConfigLogic.WL_DMABUF_MARKER).isFile());
         }
