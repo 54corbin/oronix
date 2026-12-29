@@ -33,12 +33,12 @@ public final class JanuxArgvBuilderTest {
         String[] empty = {};
         check(JanuxArgvBuilder.prepareBinds(null).length == 0, "null binds");
         check(JanuxArgvBuilder.prepareBinds(empty) != empty, "fresh empty snapshot");
-        String[] raw = { "/a:/work:rw" };
+        String[] raw = { "/a:/run/oronix/usb-tools:ro" };
         String[] launchBinds = JanuxArgvBuilder.prepareBinds(raw);
         raw[0] = "/b:/other";
-        check(Arrays.equals(launchBinds, new String[] { "/a:/work:rw" }), "snapshot isolation");
+        check(Arrays.equals(launchBinds, new String[] { "/a:/run/oronix/usb-tools:ro" }), "snapshot isolation");
         checkArgv(JanuxArgvBuilder.build(JANUX, ROOTFS, SHELL, "id", launchBinds, true, null),
-            launchBinds, JANUX, "--", ROOTFS, SHELL, "-lc", "id");
+            launchBinds, JANUX, "--append-path", "/run/oronix/usb-tools", "--", ROOTFS, SHELL, "-lc", "id");
 
         raw = new String[130];
         raw[0] = "/first";
