@@ -102,8 +102,11 @@ make -C janux test
 make -C janux bench
 make -C janux bench BENCH_ARGS="--markdown"
 
-# 或在编译 janux 后直接调用测试脚本
-./janux/test/run.sh --bench
+# 或在编译独立 janux 后直接调用脚本（未指定 JANUX_BIN 时会优先使用 build/janux）
+JANUX_BIN=./janux/janux ./janux/test/run.sh --bench
+
+# 或从仓库根目录对 Oronix 版运行基准测试
+make bench-janux
 ```
 
 编译期特性开关与基准选项详见 [`janux/README.md`](../../janux/README.md)，完整测试命令请参阅 [从源码构建与测试](./building.md)。

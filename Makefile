@@ -4,6 +4,7 @@ HOST_ARCH := $(shell uname -m)
 HOST_ZINK_ARCH_FLAGS := $(if $(filter aarch64 arm64,$(HOST_ARCH)),-mno-outline-atomics,)
 
 include janux/janux.mk
+ORONIX_EXEC_FLAGS := -Iapp/jni/janux -DJANUX_EXEC_POLICY_INC="\"oronix_exec_policy.c\""
 
 ANDROID_SDK_ROOT ?= $(if $(ANDROID_HOME),$(ANDROID_HOME),$(shell ls -d /nix/store/*-androidsdk/libexec/android-sdk 2>/dev/null | head -n 1))
 JAVA_HOME ?= $(shell ls -d /nix/store/*-openjdk-21*/bin/javac 2>/dev/null | grep -v 'minimal\|headless' | head -n 1 | sed 's|/bin/javac$$||')
@@ -136,7 +137,11 @@ i18n: $(I18N_INPUTS)
 	@mkdir -p build/gen build/i18n-assets
 	"$(if $(JAVA_HOME),$(JAVA_HOME)/bin/java,java)" tools/I18nCompiler.java app/i18n build/gen build/i18n-assets
 
-build/janux: $(JANUX_SRCS)
+build/janux build/janux-nobinfmt android-bins: app/jni/janux/oronix_exec_policy.c
+build/janux build/janux-nobinfmt: private JANUX_CFLAGS += $(ORONIX_EXEC_FLAGS)
+build/janux-nobinfmt: private JANUX_CFLAGS += -DJANUX_ENABLE_BINFMT=0
+
+build/janux build/janux-pure build/janux-nobinfmt: $(JANUX_SRCS)
 	@mkdir -p build
 	$(CC) $(JANUX_CFLAGS) $(JANUX_LDFLAGS) -o $@ $(JANUX_ENTRY)
 	@if readelf -r $@ | grep -qE 'R_(X86_64|AARCH64)_'; then echo "ERROR: relocations in $@"; exit 1; fi
@@ -330,8 +335,13 @@ $(HOST_VGBM_SO): app/jni/gpu/vgbm.c
 
 -include $(HOST_DEPS) $(WLCS_DEPS)
 
-test-janux: janux
+test-janux: build/janux build/janux-pure build/janux-nobinfmt
 	CC="$(CC)" JANUX_BIN=./build/janux ./janux/test/run.sh
+	CC="$(CC)" \
+		JANUX_BIN=./build/janux \
+		JANUX_PURE_BIN=./build/janux-pure \
+		JANUX_NOBINFMT_BIN=./build/janux-nobinfmt \
+		./app/test/run_exec_policy_test.sh
 
 bench-janux: janux
 	CC="$(CC)" JANUX_BIN=./build/janux ./janux/test/run.sh --bench
@@ -472,7 +482,7 @@ android-bins: $(JANUX_SRCS) app/jni/pty/ptybridge.c $(PABRIDGE_SRCS) $(PABRIDGE_
 	@rm -rf build/jni/x86_64
 	@mkdir -p build/jni/arm64-v8a
 	@rm -f build/jni/arm64-v8a/*.so
-	"$(NDK_BIN)/aarch64-linux-android29-clang" $(JANUX_ANDROID_FLAGS) \
+	"$(NDK_BIN)/aarch64-linux-android29-clang" $(JANUX_ANDROID_FLAGS) $(ORONIX_EXEC_FLAGS) \
 		$(JANUX_ENTRY) -o build/jni/arm64-v8a/libjanux.so
 	"$(NDK_BIN)/aarch64-linux-android29-clang" $(JNI_FLAGS) app/jni/pty/ptybridge.c -o build/jni/arm64-v8a/libptybridge.so
 	"$(NDK_BIN)/aarch64-linux-android29-clang" $(JNI_FLAGS) $(PA_INC) $(PABRIDGE_SRCS) -laaudio -llog -ldl -o build/jni/arm64-v8a/libpabridge.so
@@ -495,7 +505,7 @@ ifeq ($(BUILD_TYPE),release)
 endif
 	@if readelf -r build/jni/arm64-v8a/libjanux.so | grep -q 'R_AARCH64_'; then echo "ERROR: arm64 relocs"; exit 1; fi
 	@if readelf -l build/jni/arm64-v8a/libjanux.so | grep -q 'INTERP'; then echo "ERROR: arm64 INTERP"; exit 1; fi
-	@for so in build/jni/arm64-v8a/libzinkkopper.so build/jni/arm64-v8a/libvgbm.so; do \
+	@set -eu; for so in build/jni/arm64-v8a/libjanux.so build/jni/arm64-v8a/libzinkkopper.so build/jni/arm64-v8a/libvgbm.so; do \
 		if readelf -d "$$so" | grep -q '(NEEDED)'; then echo "ERROR: DT_NEEDED in $$so"; readelf -d "$$so"; exit 1; fi; \
 		if readelf -d "$$so" | grep -qiE 'ANDROID_REL|\(RELR(SZ|ENT)?\)|0x0*6fffe00[0-3]|0x0*600000(0f|10|11|12)\b' || \
 		   readelf -S "$$so" | grep -qE '\b(ANDROID_REL|ANDROID_RELR|RELR)\b|\.relr\.'; then \

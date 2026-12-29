@@ -50,6 +50,7 @@ janux/
 │   ├── jx_uapi.h          # Kernel UAPI constants, ABI structs, _Static_assert checks
 │   ├── jx_state.h         # Core constants, structs, linker symbols, global runtime state
 │   ├── jx_internal.h      # Minimal cross-module forward prototypes
+│   ├── jx_exec_policy.h   # Optional compile-time exec policy and default no-op hooks
 │   ├── jx_vinput_proto.h  # Canonical virtual evdev/hidraw wire protocol contract
 │   └── jx_vusb_proto.h    # Canonical virtual USB (vusb) SOCK_SEQPACKET wire contract
 ├── src/
@@ -70,7 +71,6 @@ janux/
 │   ├── jx_robust.c        # Passive Android Zygote set_robust_list/get_robust_list fallback
 │   ├── jx_seccomp.c       # Host BPF compiler, nested guest cBPF VM, SIGSYS forwarding
 │   ├── jx_execmod.c       # Android SELinux mprotect(PROT_EXEC) atomic mremap fallback
-│   ├── jx_binfmt.c        # Foreign ELF binfmt (e.g. box64) & Chromium --no-sandbox hook
 │   ├── jx_elf.c           # In-process ELF64 & #! loader, dethread, auxv, comm/cmdline stealth
 │   ├── jx_dispatch_fs.c   # Path, filesystem, metadata, socket, and ioctl dispatch handlers
 │   ├── jx_dispatch.c      # Top-level SIGSYS handler & exec/signal/cred/compat dispatch
@@ -80,12 +80,16 @@ janux/
 
 ## Compile-Time Feature Flags
 
+Standalone `make -C janux` uses the no-op hooks in [`include/jx_exec_policy.h`](include/jx_exec_policy.h). Without a policy, foreign ELF execution returns `ENOEXEC`.
+
+An embedding build can define `JANUX_EXEC_POLICY_INC` as a quoted include path to supply its own hooks. They can select an interpreter, request an extra argument at `argv[1]` or return a single library path to restore in `LD_PRELOAD`. The ELF loader applies the changes within its staging limits.
+
 Pass overrides via `EXTRA_CFLAGS="-D..."`:
 
 | Flag | Default | Description |
 | :--- | :---: | :--- |
 | `JANUX_ENABLE_SYSV` | `1` | Userspace SysV `shm*`/`sem*` IPC emulation (`0` compiles stubs returning `-ENOSYS` and omits SysV BPF traps) |
-| `JANUX_ENABLE_BINFMT` | `1` | Foreign-arch ELF binfmt (`ORONIX_BINFMT_*` / `box64`) and `ORONIX_NO_SANDBOX=1` Chromium hook |
+| `JANUX_ENABLE_BINFMT` | `1` | Gates only the foreign ELF trampoline. Dispatch requires a policy-selected interpreter. Argument and preload hooks remain active at `0`. |
 | `JANUX_ENABLE_VINPUT` | `1` | Virtual `/dev/input/event*`, `/dev/hidraw*`, and `NETLINK_KOBJECT_UEVENT` subsystem (its `ioctl` BPF rule allows `(cmd & 0xFFFF) == 0x4800` / `DMA_HEAP_IOCTL_ALLOC` directly via `SECCOMP_RET_ALLOW` so `/dev/dma_heap/*` GPU allocations incur zero `SIGSYS` traps while all Linux `hidraw` ioctls `nr=0x01..0x0d` remain intercepted) |
 | `JANUX_ENABLE_DIR_CACHE` | `1` | Cross-process coherent rootfs directory non-symlink cache (`MAP_SHARED` epoch `<ipc_dir>/dirgen`) |
 | `JANUX_ENABLE_DYN_MOUNT` | `1` | In-process dynamic mount table & virtual namespaces (`mount`/`umount2`/`pivot_root`/`unshare`/`mount_setattr`) |
@@ -102,7 +106,7 @@ make -C janux
 # Build with feature flags / strict warnings
 make -C janux clean && make -C janux EXTRA_CFLAGS="-DJANUX_ENABLE_VINPUT=0 -Werror"
 
-# Run full regression suite (or a single suite: fs, proc, sig, sysv, execmod, android, vinput, vusb, mount, robind)
+# Run full regression suite (or a single suite: fs, proc, sig, sysv, execmod, android, vinput, vusb, vtty, mount, robind)
 make -C janux test
 make -C janux test SUITE=fs
 

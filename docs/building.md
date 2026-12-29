@@ -17,7 +17,7 @@ Toolchain requirements depend on which targets you want to build or test:
 | **Android APK** (`make android-bins`, `make apk`) | **JDK 21** (or JDK 11+, compiled with `--release 11`), **Android SDK** (`build-tools`: `aapt2`, `d8`/`R8` via `d8.jar`, `dexdump`, `zipalign`, `apksigner`; `platforms/android-*/android.jar`), **Android NDK Clang** (`aarch64-linux-android29-clang` + `llvm-strip`), and `python3` |
 
 > [!NOTE]
-> In [`Makefile`](../Makefile), `make test` unconditionally runs `test-janux`, `test-jni`, and `test-java`, so **JDK 11+ is required for `make test`**. To run only the C suites without a JDK, invoke `make test-janux` (or `make -C janux test`) and `make test-jni` directly.
+> The default `make test` requires **JDK 11+**. For C tests without a JDK, run `make test-janux` and `make test-jni` from the repository root. Use `make -C janux test` for standalone Janux.
 
 ---
 
@@ -88,12 +88,17 @@ Example with bind mounts:
 
 ## Running Tests & Architecture Checks
 
+The standalone targets use `janux/janux` with no-op hooks. The root targets compile Oronix’s exec policy into `build/janux`. Both builds check for zero relocations and no `PT_INTERP`.
+
+When invoked directly, `./janux/test/run.sh` prefers an executable `build/janux` unless `JANUX_BIN` is set. This applies to both `--suite <name>` and `--bench` (with optional `--markdown` or `--json`). The script runs the generic suites or benchmark. The root `make test-janux` target also runs the policy tests.
+
 | Command | Toolchain | What It Verifies |
 | :--- | :--- | :--- |
-| `make test` | C toolchain + JDK 11+ | Full suite: runs `test-janux`, `test-jni`, and `test-java` |
-| `make test-janux` / `make -C janux test` | `gcc`, `readelf`, `make` | Builds `janux` (0 relocations, 0 `PT_INTERP`) and runs all C regression suites in `janux/test/` (`fs`, `proc`, `sig`, `sysv`, `execmod`, `android`, `vinput`, `vusb`, `mount`, `robind`) |
-| `make -C janux test SUITE=<name>` | `gcc`, `readelf`, `make` | Runs a single `janux` suite (equivalent to `./janux/test/run.sh --suite <name>`) |
-| `make bench-janux` / `make -C janux bench` | `gcc`, `readelf`, `make` | Runs the `janux` microbenchmark (`./janux/test/run.sh --bench`, supports `--markdown` / `--json`; see [Benchmarks](./benchmarks.md)) |
+| `make test` | C toolchain + JDK 11+ | Runs `test-janux`, `test-jni`, `test-java` and `test-ptybridge-jni` in order |
+| `make -C janux test` | `gcc`, `readelf`, `make` | Runs all generic regression suites on standalone Janux. Add `SUITE=<name>` to select `fs`, `proc`, `sig`, `sysv`, `execmod`, `android`, `vinput`, `vusb`, `vtty`, `mount` or `robind` |
+| `make test-janux` | `gcc`, `readelf`, `make` | Runs the generic suites on `build/janux`, then [`app/test/run_exec_policy_test.sh`](../app/test/run_exec_policy_test.sh) checks pure Janux and the Oronix builds with and without foreign ELF dispatch (`JANUX_ENABLE_BINFMT=0`) |
+| `make -C janux bench` | `gcc`, `readelf`, `make` | Benchmarks standalone Janux. Pass `BENCH_ARGS=--markdown` or `BENCH_ARGS=--json` to select the output format |
+| `make bench-janux` | `gcc`, `readelf`, `make` | Runs the same [microbenchmark](./benchmarks.md) on the Oronix build |
 | `make test-jni` | `gcc`, `readelf`, `make` | Builds and runs all host-side C bridge test suites registered in [`Makefile`](../Makefile) (Wayland compositor suites incl. `wl_protocol_conformance_test`, `wl_log_test`, `wl_opaque_region_test`, `wl_desktop_proto_test`, `wl_desktop_sink_test` & `wl_wm_ipc_test`, plus `wlgpu_sc`, `wlgpu_vk_mode`, `zinkkopper`, `vgbm`, `pabridge_latency`, `ptybridge`, `gpbridge`) and verifies host `libzinkkopper_host.so` & `libvgbm_host.so` have 0 `DT_NEEDED` and 0 Android/RELR relocations |
 | `make test-java` | JDK 11+ | Runs the architecture gates, script checks and Python tests, compiles i18n tables, and compiles Java tests with `--release 11 -Xlint:deprecation`. Register pure-JVM production classes once in [`tools/pure-jvm-classes.txt`](../tools/pure-jvm-classes.txt). [`PureJvmTestRunner`](../app/test/today/honkai/oronix/PureJvmTestRunner.java) auto-discovers `*Test` suites and runs each in an isolated class loader within one JVM |
 | `./tools/check-arch.sh` | `bash`, `awk`, `python3` | Runs 6 checks covering package layout, root anchors, pure-JVM boundaries, AndroidX and legacy widget bans, Manifest and accessibility declarations, and agent docs ([`tools/check-agents.py`](../tools/check-agents.py)). |
