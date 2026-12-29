@@ -34,7 +34,7 @@
 
 ## Known Debt (Do Not Imitate)
 
-- Janux can silently restore Zink. Until launch policy is unified, Xwayland needs `ORONIX_DISABLE_ZINK_SHIM=1` and must unset `LD_PRELOAD`, `MESA_LOADER_DRIVER_OVERRIDE`, `GALLIUM_DRIVER` and `DISPLAY`. Avoid more counteracting flags.
+- Oronix’s compile-time exec policy in `app/jni/janux/oronix_exec_policy.c` restores `libzinkkopper.so` when a parent strips `LD_PRELOAD`. `XwaylandSupervisor` explicitly opts out with `ORONIX_DISABLE_ZINK_SHIM=1` and unsets `LD_PRELOAD`, `MESA_LOADER_DRIVER_OVERRIDE`, `GALLIUM_DRIVER` and `DISPLAY`. Avoid more counteracting flags.
 - Trace marker readers before replacing `/run/user/0/portal-use-android-filechooser`. Only the chooser opt-in marker with no external projection permits `GTK_USE_PORTAL=1` and `GDK_DEBUG=portals`.
 - Keep XDND serialized under `X11_DND_LOCK` while it exists. Consolidate duplicated companion Binder client mechanics (`ApiBridgeClient`/`UsbBridgeClient`/`KeyBridgeClient`) without sharing permission decisions.
 
