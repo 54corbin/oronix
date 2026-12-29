@@ -223,21 +223,20 @@ public final class AppProcessRunner {
         if (icon == null) icon = AppCatalog.makeMonogram(app.name, 128);
         WaylandServer.registerPendingLaunch(inst.id, app.key, app.wmClass, app.execBase, app.name, icon);
 
-        String janux = JanuxBinary.path(ctx);
         String tag = !app.execBase.isEmpty() ? app.execBase : app.name;
         String launchCmd = DesktopEntryLogic.extractExecLine(script, app.execClean);
         AppLogStore.append(inst.id, AppLogStore.CAT_EVENT, tag,
             "Launching app: " + app.name + " (" + app.execClean + ")");
         AppLogStore.append(inst.id, AppLogStore.CAT_APP, tag, "$ " + launchCmd);
 
-        int[] pair = PtyBridge.spawnPipe(
-            janux, sess.rootfs, sess.shell, script, sess.binds, sess.fakeRoot, sess.username);
-        if (pair == null || pair.length < 2 || pair[0] < 0) {
+        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(
+            ctx, sess.rootfs, sess.shell, script, sess.binds, sess.fakeRoot, sess.username);
+        if (proc == null) {
             notifyLaunchError(token, I18n.t(S.svc_err_spawn_guest));
             return;
         }
 
-        RunningApp ra = new RunningApp(token, pair[1], pair[0], inst.id, inst.name,
+        RunningApp ra = new RunningApp(token, proc.pid, proc.fd, inst.id, inst.name,
             app.key, app.name, app.wmClass, app.execBase, launchCmd,
             System.currentTimeMillis(), SystemClock.elapsedRealtime());
         synchronized (RUNNING_APPS) { RUNNING_APPS.add(ra); }

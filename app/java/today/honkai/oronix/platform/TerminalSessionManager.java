@@ -284,12 +284,11 @@ public final class TerminalSessionManager {
                 Context appCtx = ctx.getApplicationContext();
                 sess.ensureRuntimeHealthy(appCtx, 1500);
                 GuestFsSync.syncGuestTimezone(appCtx, new File(sess.rootfs));
-                String janux = JanuxBinary.path(appCtx);
-                int[] res = PtyBridge.spawn(
-                    janux, sess.rootfs, sess.shell, null, sess.binds, sess.fakeRoot, sess.username, 80, 24);
-                if (res == null || res.length < 2 || res[0] < 0) return null;
-                s.ptyFd = res[0];
-                s.ptyPid = res[1];
+                GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPty(
+                    appCtx, sess.rootfs, sess.shell, null, sess.binds, sess.fakeRoot, sess.username, 80, 24);
+                if (proc == null) return null;
+                s.ptyFd = proc.fd;
+                s.ptyPid = proc.pid;
                 final AtomicBoolean termStop = new AtomicBoolean(false);
                 final TermServer ts = new TermServer(appCtx.getAssets(), s.ptyFd);
                 ts.setOnExit(() -> {
@@ -536,10 +535,9 @@ public final class TerminalSessionManager {
                         if (sshBind != null) sysBinds.add(sshBind);
                         binds = GuestConfigLogic.mergeBinds(sysBinds, inst.effectiveBinds(appCtx));
                     }
-                    String janux = JanuxBinary.path(appCtx);
-                    int[] res = PtyBridge.spawn(
-                        janux, inst.rootfsPath, inst.shell, script, binds, inst.fakeRoot, inst.effectiveUsername(), 80, 24);
-                    if (res == null || res.length < 2 || res[0] < 0) {
+                    GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPty(
+                        appCtx, inst.rootfsPath, inst.shell, script, binds, inst.fakeRoot, inst.effectiveUsername(), 80, 24);
+                    if (proc == null) {
                         String status = I18n.t(S.term_start_failed);
                         synchronized (sess.lock) {
                             sess.exited = true;
@@ -553,8 +551,8 @@ public final class TerminalSessionManager {
                         return;
                     }
 
-                    int fd = res[0];
-                    int pid = res[1];
+                    int fd = proc.fd;
+                    int pid = proc.pid;
                     final long startElapsedMs = SystemClock.elapsedRealtime();
                     final TermServer ts;
                     synchronized (sess.lock) {

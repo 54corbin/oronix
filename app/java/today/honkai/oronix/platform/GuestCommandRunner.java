@@ -63,23 +63,25 @@ public final class GuestCommandRunner {
         }
     }
 
-    private static int[] spawnGuestPipe(Context ctx, File rootfs, String proxy, String cmd,
-                                        String[] extraBinds) throws IOException {
-        String janux = JanuxBinary.path(ctx);
+    private static GuestProcessLauncher.SpawnedProcess spawnGuestPipe(
+            Context ctx, File rootfs, String proxy, String cmd, String[] extraBinds) throws IOException {
         String full = (proxy != null && !proxy.isEmpty())
             ? ("export http_proxy=" + GuestConfigLogic.shQuote(proxy.contains("://") ? proxy : ("http://" + proxy))
                 + " https_proxy=\"$http_proxy\" HTTP_PROXY=\"$http_proxy\" HTTPS_PROXY=\"$http_proxy\"; " + cmd)
             : cmd;
         String[] binds = SharedNixStore.withSharedNixBind(ctx, rootfs, extraBinds != null ? extraBinds : new String[0]);
         GuestScriptSync.ensureGuestScriptsSynced(ctx, rootfs);
-        int[] pair = PtyBridge.spawnPipe(janux, rootfs.getAbsolutePath(), "/bin/sh", full, binds, true, null);
-        if (pair == null || pair.length < 2 || pair[0] < 0) {
-            String msg = "PtyBridge.spawnPipe failed (januxExists=" + new File(janux).isFile() + ")";
+        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(
+            ctx, rootfs.getAbsolutePath(), "/bin/sh", full, binds, true, null);
+        if (proc == null) {
+            File jf = JanuxBinary.file(ctx);
+            String msg = "GuestProcessLauncher.spawnPipe failed (januxExists="
+                + (jf != null && jf.isFile()) + ")";
             android.util.Log.w("Oronix.Distro", msg);
             AppLogStore.append(rootfs != null ? rootfs.getName() : "", AppLogStore.CAT_EVENT, "distro", msg);
             throw new IOException(I18n.t(S.distro_err_spawn_guest));
         }
-        return pair;
+        return proc;
     }
 
     public static CmdResult runGuestCmdFull(Context ctx, File rootfs, String proxy, String cmd, int maxBytes,
@@ -134,8 +136,8 @@ public final class GuestCommandRunner {
                                           HttpClient.CancelToken cancel,
                                           HttpClient.StreamConsumer consumer) throws IOException {
         if (cancel != null) cancel.check();
-        int[] pair = spawnGuestPipe(ctx, rootfs, proxy, cmd, extraBinds);
-        int fd = pair[0], pid = pair[1];
+        GuestProcessLauncher.SpawnedProcess proc = spawnGuestPipe(ctx, rootfs, proxy, cmd, extraBinds);
+        int fd = proc.fd, pid = proc.pid;
         // A consumer failure can race a queued cancellation, even after waitPid returns.
         AtomicBoolean killable = new AtomicBoolean(true);
         Runnable stopChild = () -> {

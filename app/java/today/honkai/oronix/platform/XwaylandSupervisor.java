@@ -133,7 +133,6 @@ final class XwaylandSupervisor {
     private final String shell;
     private final boolean fakeRoot;
     private final String username;
-    private final String janux;
     private final File rtDir;
     private final String[] binds;
     private final Object lock = new Object();
@@ -145,14 +144,13 @@ final class XwaylandSupervisor {
     private long nextRestartAllowedElapsedMs;
 
     XwaylandSupervisor(Context ctx, String instanceId, File rootfs, String shell, boolean fakeRoot,
-                       String username, String janux, File rtDir, String[] binds) {
+                       String username, File rtDir, String[] binds) {
         this.appCtx = ctx != null ? ctx.getApplicationContext() : null;
         this.instanceId = instanceId;
         this.rootfs = rootfs;
         this.shell = shell;
         this.fakeRoot = fakeRoot;
         this.username = username;
-        this.janux = janux;
         this.rtDir = rtDir;
         this.binds = binds;
     }
@@ -320,14 +318,15 @@ final class XwaylandSupervisor {
             + pathPrefix + "export RUST_LOG=\"${RUST_LOG:-info}\"; "
             + "exec " + GuestConfigLogic.shQuote(sat) + " -glamor none -nolisten tcp";
         long waylandGen = WaylandServer.startGeneration();
-        int[] pair = PtyBridge.spawnPipe(janux, rootfs.getAbsolutePath(), shell, cmd, binds, fakeRoot, username);
-        if (pair == null || pair.length < 2 || pair[0] < 0) {
+        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(
+            appCtx, rootfs.getAbsolutePath(), shell, cmd, binds, fakeRoot, username);
+        if (proc == null) {
             Log.w(TAG, "Failed to spawn xwayland-satellite for " + instanceId);
             return null;
         }
         spawnedAny = true;
-        ProcessState ps = new ProcessState(appCtx, instanceId, rootfs, rtDir, displayFile, pair[1], waylandGen);
-        int pipeFd = pair[0];
+        ProcessState ps = new ProcessState(appCtx, instanceId, rootfs, rtDir, displayFile, proc.pid, waylandGen);
+        int pipeFd = proc.fd;
         Thread reader = new Thread(() -> readLoop(ps, pipeFd), "Xwl-" + instanceId);
         reader.setDaemon(true);
         reader.start();

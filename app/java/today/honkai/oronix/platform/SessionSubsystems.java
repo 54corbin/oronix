@@ -273,17 +273,16 @@ final class SessionSubsystems {
         }
 
         private void openDaemons(Context ctx, Instance inst) {
-            String janux = JanuxBinary.path(ctx);
-            portal = PortalBridge.start(ctx, inst, janux, rtDir(), binds);
+            portal = PortalBridge.start(ctx, inst, rtDir(), binds);
             if (portal != null) stack.pushCleanup(portal::close);
             if (wayland != null) {
                 xwayland = new XwaylandSupervisor(ctx, id, root, inst.shell, inst.fakeRoot,
-                    inst.effectiveUsername(), janux, rtDir(), binds);
+                    inst.effectiveUsername(), rtDir(), binds);
                 stack.pushCleanup(xwayland::close);
             }
             if (usb != null && usb.hasVtty() && hasBindGuest(binds, UsbToolsLogic.GUEST_TOOLS_DIR)
                     && hasBindGuest(binds, UsbToolsLogic.GUEST_VTTY_DIR)) {
-                vtty = new VttySupervisor(ctx, id, root, inst.shell, janux, usb.vttyDir, binds);
+                vtty = new VttySupervisor(ctx, id, root, inst.shell, usb.vttyDir, binds);
                 stack.pushCleanup(vtty::close);
             }
         }

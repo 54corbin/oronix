@@ -9,13 +9,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
-import today.honkai.oronix.platform.JanuxBinary;
+import today.honkai.oronix.platform.GuestProcessLauncher;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.SessionManager;
 
 /**
  * Per-instance external desktop WM process supervisor: spawns the configured Linux WM binary
- * inside {@code instanceId} via {@link PtyBridge#spawnPipe}, pipes logs to {@link AppLogStore},
+ * inside {@code instanceId} via {@link GuestProcessLauncher#spawnPipe}, pipes logs to {@link AppLogStore},
  * applies bounded crash-restart backoff (max 3 rapid crashes), and supports {@code manual}
  * socket attach mode without spawning a child process.
  */
@@ -152,18 +152,17 @@ final class DesktopWmSupervisor {
                 notifyStatus(gen, State.FAILED, "invalid_command");
                 return;
             }
-            String janux = JanuxBinary.path(appCtx);
-            int[] pair = PtyBridge.spawnPipe(
-                janux, lp.rootfs, lp.shell, cmd, lp.binds, lp.fakeRoot, lp.username);
-            if (pair == null || pair.length < 2 || pair[0] < 0 || pair[1] <= 0) {
+            GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(
+                appCtx, lp.rootfs, lp.shell, cmd, lp.binds, lp.fakeRoot, lp.username);
+            if (proc == null) {
                 Log.w(TAG, "Failed to spawn WM '" + desktopWm + "' for instance " + instanceId);
                 AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "wm",
                     "Failed to spawn WM: " + desktopWm);
                 notifyStatus(gen, State.FAILED, "spawn_failed");
                 return;
             }
-            int pipeFd = pair[0];
-            ProcessState ps = new ProcessState(pair[1], SystemClock.elapsedRealtime());
+            int pipeFd = proc.fd;
+            ProcessState ps = new ProcessState(proc.pid, SystemClock.elapsedRealtime());
             synchronized (lock) {
                 if (stopped || gen != generation) {
                     PtyBridge.closeFd(pipeFd);

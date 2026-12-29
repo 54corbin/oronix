@@ -37,6 +37,7 @@ import today.honkai.oronix.core.GuestPathResolver;
 import today.honkai.oronix.core.GuestScriptAssets;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
+import today.honkai.oronix.platform.GuestProcessLauncher;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 
 /**
@@ -73,7 +74,6 @@ final class PortalDbusSession {
 
     final Context ctx;
     final String instanceId;
-    final String januxPath;
     final String rootfsPath;
     final String username;
     final String homeDir;
@@ -103,12 +103,11 @@ final class PortalDbusSession {
     private volatile OutputStream out;
     volatile int lastColorScheme;
 
-    PortalDbusSession(Context ctx, Instance inst, String januxPath, String nixProfileDir,
+    PortalDbusSession(Context ctx, Instance inst, String nixProfileDir,
                       File rtDir, File busFile, File xdgOpenFile,
                       String[] binds, int dbusPid, String machineId) {
         this.ctx = ctx;
         this.instanceId = inst.id;
-        this.januxPath = januxPath != null ? januxPath : "";
         this.rootfsPath = inst.rootfsPath;
         this.username = inst.effectiveUsername();
         this.homeDir = inst.effectiveHome();
@@ -145,11 +144,12 @@ final class PortalDbusSession {
         return "00000000000000000000000000000000";
     }
 
-    static int[] spawnDaemon(Instance inst, String dbusBin, String janux, String[] binds) {
+    static GuestProcessLauncher.SpawnedProcess spawnDaemon(
+            Context ctx, Instance inst, String dbusBin, String[] binds) {
         String cmd = "unset LD_PRELOAD; exec " + GuestConfigLogic.shQuote(dbusBin)
             + " --session --address=unix:path=/run/user/0/bus --nofork --nopidfile --print-address=1";
-        return PtyBridge.spawnPipe(
-            janux, inst.rootfsPath, inst.shell, cmd, binds, inst.fakeRoot, inst.effectiveUsername());
+        return GuestProcessLauncher.spawnPipe(
+            ctx, inst.rootfsPath, inst.shell, cmd, binds, inst.fakeRoot, inst.effectiveUsername());
     }
 
     static void refreshNotificationChannel(Context ctx) {
