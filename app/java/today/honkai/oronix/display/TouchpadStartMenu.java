@@ -280,7 +280,7 @@ final class TouchpadStartMenu {
         searchEt.setOnKeyListener((v, keyCode, event) -> handleEnterLaunchKeyEvent(event));
         searchBox.addView(searchEt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        clearSearchBtn = buildHeaderIconBtn(R.drawable.ic_close, I18n.t(S.inst_cd_clear_search));
+        clearSearchBtn = buildHeaderIconBtn(R.drawable.ic_close, I18n.t(S.common_clear_search));
         clearSearchBtn.setPadding(dp(6), dp(6), dp(6), dp(6));
         clearSearchBtn.setVisibility(View.GONE);
         clearSearchBtn.setOnClickListener(v -> searchEt.setText(""));

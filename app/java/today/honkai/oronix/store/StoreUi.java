@@ -6,7 +6,6 @@ import android.graphics.Typeface;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.CheckBox;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -57,17 +56,6 @@ final class StoreUi {
         cb.setTextSize(sp);
         cb.setChecked(checked);
         return cb;
-    }
-
-    static ImageView compactIconButton(Context ctx, UiKit.Palette p, int iconRes, int tint,
-                                       String desc, int padDp, View.OnClickListener onClick) {
-        ImageView iv = UiKit.iconButton(ctx, p, iconRes, tint, desc);
-        int sz = UiKit.dp(ctx, 34);
-        int pad = UiKit.dp(ctx, padDp);
-        iv.setLayoutParams(new LinearLayout.LayoutParams(sz, sz));
-        iv.setPadding(pad, pad, pad, pad);
-        if (onClick != null) iv.setOnClickListener(onClick);
-        return iv;
     }
 
     static LinearLayout actionRow(Context ctx, UiKit.Palette p, String title, String subtitle,

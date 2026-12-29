@@ -12,8 +12,6 @@ import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.inputmethod.EditorInfo;
-import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -100,14 +98,11 @@ public final class StoreActivity extends OronixActivity {
     private List<String> whitelistList = Collections.emptyList();
 
     private LinearLayout topBar;
-    private LinearLayout topInner;
     private LinearLayout header;
     private TextView sourceChip;
     private TextView metaLine;
     private final TextView[] tabViews = new TextView[3];
-    private LinearLayout searchBar;
-    private EditText searchEt;
-    private ImageView clearBtn;
+    private UiKit.SearchField searchField;
     private LinearLayout curatedBanner;
     private HorizontalScrollView categoryScroll;
     private LinearLayout categoryRow;
@@ -213,29 +208,11 @@ public final class StoreActivity extends OronixActivity {
     }
 
     private LinearLayout buildTopBar() {
-        topBar = UiKit.buttonRow(this);
-        topInner = UiKit.buttonRow(this);
-
-        ImageView backBtn = UiKit.iconButton(this, p, R.drawable.ic_back, p.textPrimary, I18n.t(S.common_back));
-        backBtn.setOnClickListener(v -> finish());
-        topInner.addView(backBtn);
-
-        LinearLayout titleBox = StoreUi.vBox(this);
-        TextView title = UiKit.text(this, I18n.t(S.store_title), 19f, p.textPrimary, UiKit.SANS_BOLD);
-        TextView sub = UiKit.text(this, instance.name, 12f, p.textSecondary, UiKit.SANS);
-        UiKit.ellipsizeSingle(title);
-        UiKit.ellipsizeSingle(sub);
-        titleBox.addView(title);
-        titleBox.addView(sub);
-        topInner.addView(titleBox, StoreUi.lpWeight1(this, 6, 0));
-
         ImageView refreshBtn = UiKit.iconButton(this, p, R.drawable.ic_refresh, p.textPrimary, I18n.t(S.store_refresh_source_cd));
         refreshBtn.setOnClickListener(v -> startRefreshSource());
         ImageView moreBtn = UiKit.iconButton(this, p, R.drawable.ic_more, p.textPrimary, I18n.t(S.cfg_more));
         moreBtn.setOnClickListener(this::showMoreMenu);
-        topInner.addView(refreshBtn);
-        topInner.addView(moreBtn, UiKit.lpWrap(this, 2, 0, 0, 0));
-        topBar.addView(topInner, UiKit.lpMatchWrap(this, 0, 0));
+        topBar = UiKit.titleBar(this, p, I18n.t(S.store_title), instance.name, this::finish, refreshBtn, moreBtn);
         return topBar;
     }
 
@@ -277,7 +254,11 @@ public final class StoreActivity extends OronixActivity {
         }
         header.addView(tabs, UiKit.lpMatchWrap(this, 10, 0));
 
-        header.addView(buildSearchBar(), UiKit.lpMatchWrap(this, 10, 0));
+        searchField = new UiKit.SearchField(this, p, I18n.t(S.store_search_hint), "", s -> {
+            searchQuery = s.trim();
+            scheduleQuery();
+        });
+        header.addView(searchField.root, UiKit.lpMatchWrap(this, 10, 0));
         header.addView(buildCuratedBanner(), UiKit.lpMatchWrap(this, 8, 0));
 
         categoryScroll = new HorizontalScrollView(this);
@@ -318,40 +299,6 @@ public final class StoreActivity extends OronixActivity {
         return header;
     }
 
-    private LinearLayout buildSearchBar() {
-        searchBar = UiKit.buttonRow(this);
-        searchBar.setBackground(UiKit.roundRect(this, p.surface, 14f));
-        searchBar.setMinimumHeight(dp(44));
-        searchBar.setPadding(dp(12), dp(2), dp(6), dp(2));
-        ImageView sIcon = new ImageView(this);
-        sIcon.setImageResource(R.drawable.ic_search);
-        sIcon.setImageTintList(ColorStateList.valueOf(p.textTertiary));
-        searchBar.addView(sIcon, new LinearLayout.LayoutParams(dp(18), dp(18)));
-
-        searchEt = new EditText(this);
-        searchEt.setBackground(null);
-        searchEt.setSingleLine(true);
-        searchEt.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        searchEt.setHint(I18n.t(S.store_search_hint));
-        searchEt.setHintTextColor(p.textTertiary);
-        searchEt.setTextColor(p.textPrimary);
-        searchEt.setTextSize(14f);
-        searchEt.setTypeface(UiKit.SANS);
-        searchEt.setPadding(dp(10), dp(6), dp(6), dp(6));
-        UiKit.watchText(searchEt, s -> {
-            searchQuery = s.trim();
-            clearBtn.setVisibility(searchQuery.isEmpty() ? View.GONE : View.VISIBLE);
-            scheduleQuery();
-        });
-        searchBar.addView(searchEt, StoreUi.lpWeight1(this, 0, 0));
-
-        clearBtn = StoreUi.compactIconButton(this, p, R.drawable.ic_close, p.textTertiary,
-            I18n.t(S.store_clear_search_cd), 8, v -> searchEt.setText(""));
-        clearBtn.setVisibility(View.GONE);
-        searchBar.addView(clearBtn);
-        return searchBar;
-    }
-
     private LinearLayout buildCuratedBanner() {
         curatedBanner = UiKit.buttonRow(this);
         curatedBanner.setBackground(UiKit.rippleRound(this, p.accentSoft, p.accentPressed, 12f));
@@ -375,8 +322,8 @@ public final class StoreActivity extends OronixActivity {
 
     private void applyLayoutPadding() {
         int side = sidePad();
-        topBar.setPadding(insetLeft, insetTop, insetRight, 0);
-        topInner.setPadding(Math.max(dp(4), side - dp(8)), dp(6), Math.max(dp(4), side - dp(8)), dp(6));
+        int barSide = Math.max(dp(4), side - dp(8));
+        topBar.setPadding(insetLeft + barSide, insetTop + dp(4), insetRight + barSide, dp(4));
         header.setPadding(insetLeft + side, dp(2), insetRight + side, dp(6));
         emptyBox.setPadding(insetLeft + side + dp(8), dp(28), insetRight + side + dp(8), dp(20));
         listView.setPadding(insetLeft + side, dp(2), insetRight + side, insetBottom + dp(20));
@@ -582,9 +529,9 @@ public final class StoreActivity extends OronixActivity {
     private void selectTab(int tab) {
         activeTab = tab;
         updateTabs();
-        searchBar.setVisibility(tab == TAB_WHITELIST ? View.GONE : View.VISIBLE);
+        searchField.root.setVisibility(tab == TAB_WHITELIST ? View.GONE : View.VISIBLE);
         whitelistBar.setVisibility(tab == TAB_WHITELIST ? View.VISIBLE : View.GONE);
-        searchEt.setHint(I18n.t(tab == TAB_INSTALLED ? S.store_search_installed_hint : S.store_search_hint));
+        searchField.edit.setHint(I18n.t(tab == TAB_INSTALLED ? S.store_search_installed_hint : S.store_search_hint));
         syncBrowseChrome();
         refreshBatchUpdateBar();
         applyFilterNow();

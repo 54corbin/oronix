@@ -252,7 +252,6 @@
   "store.channel_source": "Oronix 软件包频道",
   "store.channel_unfree_note": "%s 使用非自由许可证，安装即表示你接受该许可证。它会在本机构建，依赖则从二进制缓存直接获取。",
   "store.check_switch_cur": "切至当前源 (%s)",
-  "store.clear_search_cd": "清空搜索",
   "store.conflict_detail_existing": "已有包：%s",
   "store.conflict_detail_file": "冲突文件：%s",
   "store.conflict_detail_new": "新包：%s",

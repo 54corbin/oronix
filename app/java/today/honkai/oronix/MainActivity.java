@@ -13,11 +13,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.view.Gravity;
-import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
-import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
@@ -99,7 +97,6 @@ public final class MainActivity extends OronixActivity {
     private String settingsSearchQuery = "";
     private LinearLayout settingsTabRoot;
     private EditText settingsSearchEt;
-    private ImageView settingsSearchClearBtn;
     private LinearLayout settingsListHost;
     private List<SettingsSearchLogic.Entry> settingsSearchCatalog;
     private int settingsCatalogI18nVer = -1;
@@ -619,7 +616,6 @@ public final class MainActivity extends OronixActivity {
     private void detachSettingsTabViews() {
         settingsTabRoot = null;
         settingsSearchEt = null;
-        settingsSearchClearBtn = null;
         settingsListHost = null;
     }
 
@@ -984,73 +980,17 @@ public final class MainActivity extends OronixActivity {
         LinearLayout col = UiKit.centeredColumn(this, false);
         UiKit.applyCenteredPadding(this, col, availableContentWidthPx(), false);
 
-        /* Top Search Pill */
-        LinearLayout searchBar = new LinearLayout(this);
-        searchBar.setOrientation(LinearLayout.HORIZONTAL);
-        searchBar.setGravity(Gravity.CENTER_VERTICAL);
-        searchBar.setBackground(UiKit.roundRect(this, p.surfaceMuted, 16f));
-        searchBar.setMinimumHeight(dp(46));
-        searchBar.setPadding(dp(14), dp(4), dp(8), dp(4));
-        searchBar.setClickable(true);
-        searchBar.setOnClickListener(v -> {
-            if (settingsSearchEt == null) return;
-            settingsSearchEt.requestFocus();
-            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (imm != null) imm.showSoftInput(settingsSearchEt, 0);
-        });
-
-        ImageView sIcon = new ImageView(this);
-        sIcon.setImageResource(R.drawable.ic_search);
-        sIcon.setImageTintList(ColorStateList.valueOf(p.textTertiary));
-        searchBar.addView(sIcon, new LinearLayout.LayoutParams(dp(18), dp(18)));
-
-        settingsSearchEt = new EditText(this);
-        settingsSearchEt.setBackground(null);
-        settingsSearchEt.setSingleLine(true);
-        settingsSearchEt.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        settingsSearchEt.setHint(I18n.t(S.main_set_search_hint));
-        settingsSearchEt.setHintTextColor(p.textTertiary);
-        settingsSearchEt.setTextColor(p.textPrimary);
-        settingsSearchEt.setTextSize(14.5f);
-        settingsSearchEt.setTypeface(UiKit.SANS);
-        settingsSearchEt.setPadding(dp(10), dp(6), dp(6), dp(6));
-        if (!settingsSearchQuery.isEmpty()) {
-            settingsSearchEt.setText(settingsSearchQuery);
-            settingsSearchEt.setSelection(settingsSearchQuery.length());
-        }
-        settingsSearchEt.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEARCH
-                    || actionId == EditorInfo.IME_ACTION_DONE
-                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
-                        && event.getAction() == KeyEvent.ACTION_DOWN)) {
-                hideKeyboard();
-                return true;
-            }
-            return false;
-        });
-        UiKit.watchText(settingsSearchEt, s -> {
+        UiKit.SearchField searchField = new UiKit.SearchField(
+                this, p, I18n.t(S.main_set_search_hint), settingsSearchQuery, s -> {
             settingsSearchQuery = s;
-            if (settingsSearchClearBtn != null) {
-                settingsSearchClearBtn.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE);
-            }
             pendingScrollY = -1;
             if (scrollView != null && scrollView.getScrollY() != 0) {
                 scrollView.scrollTo(0, 0);
             }
             renderSettingsList();
         });
-        searchBar.addView(settingsSearchEt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        settingsSearchClearBtn = UiKit.iconButton(
-            this, p, R.drawable.ic_close, p.textTertiary, I18n.t(S.inst_cd_clear_search));
-        settingsSearchClearBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(34), dp(34)));
-        settingsSearchClearBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
-        settingsSearchClearBtn.setVisibility(settingsSearchQuery.isEmpty() ? View.GONE : View.VISIBLE);
-        settingsSearchClearBtn.setOnClickListener(v -> {
-            if (settingsSearchEt != null) settingsSearchEt.setText("");
-        });
-        searchBar.addView(settingsSearchClearBtn);
-        col.addView(searchBar, UiKit.lpMatchWrap(this, 4, 10));
+        settingsSearchEt = searchField.edit;
+        col.addView(searchField.root, UiKit.lpMatchWrap(this, 4, 10));
 
         settingsListHost = new LinearLayout(this);
         settingsListHost.setOrientation(LinearLayout.VERTICAL);

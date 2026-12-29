@@ -115,11 +115,8 @@ public final class MirrorsActivity extends OronixActivity {
     }
 
     private ImageView makeDotsButton(View.OnClickListener onClick) {
-        ImageView dots = UiKit.iconButton(this, p, R.drawable.ic_dots, p.textTertiary, I18n.t(S.mirror_actions));
-        dots.setLayoutParams(new LinearLayout.LayoutParams(dp(34), dp(34)));
-        dots.setPadding(dp(7), dp(7), dp(7), dp(7));
-        dots.setOnClickListener(onClick);
-        return dots;
+        return UiKit.compactIconButton(this, p, R.drawable.ic_dots, p.textTertiary,
+            I18n.t(S.mirror_actions), 7, onClick);
     }
 
     private void selectMirror(MirrorLogic.MirrorSpec m) {

@@ -165,7 +165,6 @@
   "inst.busy": "The instance is busy or did not stop in time. The operation was cancelled.",
   "inst.cd_actions": "Actions",
   "inst.cd_add_app": "Add App",
-  "inst.cd_clear_search": "Clear",
   "inst.cd_filter": "Filter",
   "inst.cd_refresh_apps": "Refresh",
   "inst.cd_store": "Store",

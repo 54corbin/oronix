@@ -25,6 +25,7 @@ import android.transition.AutoTransition;
 import android.transition.TransitionManager;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
@@ -33,6 +34,8 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.animation.PathInterpolator;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -471,6 +474,17 @@ public final class UiKit {
         int pad = dp(ctx, 9);
         iv.setPadding(pad, pad, pad, pad);
         iv.setLayoutParams(new LinearLayout.LayoutParams(dp(ctx, 40), dp(ctx, 40)));
+        return iv;
+    }
+
+    public static ImageView compactIconButton(Context ctx, Palette p, int iconRes, int tint,
+                                              String desc, int padDp, View.OnClickListener onClick) {
+        ImageView iv = iconButton(ctx, p, iconRes, tint, desc);
+        int sz = dp(ctx, 34);
+        int pad = dp(ctx, padDp);
+        iv.setLayoutParams(new LinearLayout.LayoutParams(sz, sz));
+        iv.setPadding(pad, pad, pad, pad);
+        if (onClick != null) iv.setOnClickListener(onClick);
         return iv;
     }
 
@@ -1300,6 +1314,91 @@ public final class UiKit {
             float widthDp = (hasError || edit.hasFocus()) ? 1.5f : 1f;
             edit.setBackground(roundRectStroke(ctx, p.bg, color, widthDp, 12f));
         }
+    }
+
+    /** Rounded search box with a clear button. The search key hides the keyboard. */
+    public static final class SearchField {
+        public final LinearLayout root;
+        public final EditText edit;
+
+        /** {@code onText} receives the raw text on every edit, but not for {@code initialText}. */
+        public SearchField(Context ctx, Palette p, String hint, String initialText, Consumer<String> onText) {
+            root = buttonRow(ctx);
+            root.setBackground(roundRect(ctx, p.surfaceMuted, 16f));
+            root.setMinimumHeight(dp(ctx, 46));
+            root.setPadding(dp(ctx, 14), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4));
+
+            ImageView icon = new ImageView(ctx);
+            icon.setImageResource(R.drawable.ic_search);
+            icon.setImageTintList(ColorStateList.valueOf(p.textTertiary));
+            root.addView(icon, new LinearLayout.LayoutParams(dp(ctx, 18), dp(ctx, 18)));
+
+            edit = new EditText(ctx);
+            edit.setBackground(null);
+            edit.setSingleLine(true);
+            edit.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+            edit.setHint(hint);
+            edit.setHintTextColor(p.textTertiary);
+            edit.setTextColor(p.textPrimary);
+            edit.setTextSize(14.5f);
+            edit.setTypeface(SANS);
+            edit.setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 6), dp(ctx, 6));
+            edit.setText(initialText);
+            edit.setSelection(edit.length());
+            root.addView(edit, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            ImageView clear = compactIconButton(ctx, p, R.drawable.ic_close, p.textTertiary,
+                I18n.t(S.common_clear_search), 8, v -> edit.setText(""));
+            clear.setVisibility(initialText.isEmpty() ? View.GONE : View.VISIBLE);
+            root.addView(clear);
+
+            InputMethodManager imm = ctx.getSystemService(InputMethodManager.class);
+            root.setOnClickListener(v -> {
+                edit.requestFocus();
+                imm.showSoftInput(edit, 0);
+            });
+            edit.setOnEditorActionListener((v, actionId, event) -> {
+                boolean enter = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                    && event.getAction() == KeyEvent.ACTION_DOWN;
+                if (actionId != EditorInfo.IME_ACTION_SEARCH && actionId != EditorInfo.IME_ACTION_DONE && !enter) {
+                    return false;
+                }
+                edit.clearFocus();
+                imm.hideSoftInputFromWindow(edit.getWindowToken(), 0);
+                return true;
+            });
+            watchText(edit, s -> {
+                clear.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE);
+                onText.accept(s);
+            });
+        }
+    }
+
+    /** Fixed top bar with a back button, title over subtitle, and trailing actions. */
+    public static LinearLayout titleBar(Context ctx, Palette p, String title, String subtitle,
+                                        Runnable onBack, View... actions) {
+        LinearLayout bar = buttonRow(ctx);
+        bar.setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4));
+
+        ImageView back = iconButton(ctx, p, R.drawable.ic_back, p.textPrimary, I18n.t(S.common_back));
+        back.setOnClickListener(v -> onBack.run());
+        bar.addView(back);
+
+        LinearLayout titles = new LinearLayout(ctx);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        TextView titleView = text(ctx, title, 17f, p.textPrimary, SANS_BOLD);
+        TextView subtitleView = text(ctx, subtitle, 12f, p.textSecondary, SANS);
+        ellipsizeSingle(titleView);
+        ellipsizeSingle(subtitleView);
+        titles.addView(titleView);
+        titles.addView(subtitleView);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.setMarginStart(dp(ctx, 6));
+        tlp.setMarginEnd(dp(ctx, 4));
+        bar.addView(titles, tlp);
+
+        for (View action : actions) bar.addView(action, lpWrap(ctx, 2, 0, 0, 0));
+        return bar;
     }
 
     public static InputField inputField(Context ctx, Palette p, String label, String hint, String value, boolean multiline) {

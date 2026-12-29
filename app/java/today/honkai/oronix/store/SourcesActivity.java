@@ -219,14 +219,14 @@ public final class SourcesActivity extends OronixActivity {
     }
 
     private ImageView makeRefreshButton(Runnable onClick) {
-        return StoreUi.compactIconButton(this, p, R.drawable.ic_refresh, p.accentText,
+        return UiKit.compactIconButton(this, p, R.drawable.ic_refresh, p.accentText,
             I18n.t(S.store_refresh_source_cd), 7, v -> onClick.run());
     }
 
     private LinearLayout makeTrailingActions(Runnable onRefresh, View.OnClickListener onDots) {
         LinearLayout trailing = UiKit.buttonRow(this);
         trailing.addView(makeRefreshButton(onRefresh));
-        ImageView dots = StoreUi.compactIconButton(this, p, R.drawable.ic_dots, p.textTertiary,
+        ImageView dots = UiKit.compactIconButton(this, p, R.drawable.ic_dots, p.textTertiary,
             I18n.t(S.mirror_actions), 7, onDots);
         trailing.addView(dots, UiKit.lpWrap(this, 2, 0, 0, 0));
         return trailing;

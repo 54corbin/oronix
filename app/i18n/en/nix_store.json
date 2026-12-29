@@ -252,7 +252,6 @@
   "store.channel_source": "Oronix packages channel",
   "store.channel_unfree_note": "%s has a non-free license; installing it means you accept that license. It is built on this device, and its dependencies come prebuilt from the binary cache.",
   "store.check_switch_cur": "Switch to %s",
-  "store.clear_search_cd": "Clear search",
   "store.conflict_detail_existing": "Existing package: %s",
   "store.conflict_detail_file": "Conflicting file: %s",
   "store.conflict_detail_new": "New package: %s",

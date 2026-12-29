@@ -106,30 +106,10 @@ public final class ConfigEditorActivity extends OronixActivity {
             root.setFitsSystemWindows(true);
         }
 
-        LinearLayout topBar = new LinearLayout(this);
-        topBar.setOrientation(LinearLayout.HORIZONTAL);
-        topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(10), dp(6), dp(10), dp(4));
-        ImageView back = UiKit.iconButton(this, p, R.drawable.ic_back, p.textPrimary, I18n.t(S.common_back));
-        back.setOnClickListener(v -> confirmDiscard(this::finish));
-        topBar.addView(back);
-
-        LinearLayout titleBox = new LinearLayout(this);
-        titleBox.setOrientation(LinearLayout.VERTICAL);
-        TextView title = UiKit.text(this, I18n.t(S.cfg_title), 17f, p.textPrimary, UiKit.SANS_BOLD);
-        UiKit.ellipsizeSingle(title);
-        TextView sub = UiKit.text(this, inst.name, 12f, p.textSecondary, UiKit.SANS);
-        UiKit.ellipsizeSingle(sub);
-        titleBox.addView(title);
-        titleBox.addView(sub);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.setMarginStart(dp(6));
-        tlp.setMarginEnd(dp(4));
-        topBar.addView(titleBox, tlp);
-
         ImageView more = UiKit.iconButton(this, p, R.drawable.ic_more, p.textPrimary, I18n.t(S.cfg_more));
         more.setOnClickListener(this::showMenu);
-        topBar.addView(more);
+        LinearLayout topBar = UiKit.titleBar(this, p, I18n.t(S.cfg_title), inst.name,
+            () -> confirmDiscard(this::finish), more);
         root.addView(topBar, UiKit.lpMatchWrap(this, 0, 0));
 
         HorizontalScrollView chipScroll = new HorizontalScrollView(this);

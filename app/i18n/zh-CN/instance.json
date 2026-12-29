@@ -165,7 +165,6 @@
   "inst.busy": "实例正忙或未能及时停止，操作已取消。",
   "inst.cd_actions": "操作",
   "inst.cd_add_app": "添加应用",
-  "inst.cd_clear_search": "清空",
   "inst.cd_filter": "筛选",
   "inst.cd_refresh_apps": "刷新",
   "inst.cd_store": "商店",

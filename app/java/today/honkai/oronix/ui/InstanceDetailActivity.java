@@ -2,7 +2,6 @@ package today.honkai.oronix.ui;
 
 import android.content.Context;
 import android.content.Intent;
-import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.net.Uri;
@@ -13,7 +12,6 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -73,7 +71,6 @@ public final class InstanceDetailActivity extends OronixActivity {
     private LinearLayout heroHost;
     private TextView appsHeader;
     private LinearLayout appsContainer;
-    private ImageView clearSearchBtn;
 
     private List<AppCatalog.LinuxApp> allApps = new ArrayList<>();
     private final Map<String, Bitmap> iconMap = new HashMap<>();
@@ -155,34 +152,10 @@ public final class InstanceDetailActivity extends OronixActivity {
         appHdr.addView(addAppBtn, UiKit.lpWrap(this, 2, 0, 0, 0));
         page.col.addView(appHdr, UiKit.lpMatchWrap(this, 20, 10));
 
-        /* Search Pill */
-        LinearLayout searchBar = new LinearLayout(this);
-        searchBar.setOrientation(LinearLayout.HORIZONTAL);
-        searchBar.setGravity(Gravity.CENTER_VERTICAL);
-        searchBar.setBackground(UiKit.roundRect(this, p.surfaceMuted, 16f));
-        searchBar.setMinimumHeight(dp(46));
-        searchBar.setPadding(dp(14), dp(4), dp(8), dp(4));
-
-        ImageView sIcon = new ImageView(this);
-        sIcon.setImageResource(R.drawable.ic_search);
-        sIcon.setImageTintList(ColorStateList.valueOf(p.textTertiary));
-        searchBar.addView(sIcon, new LinearLayout.LayoutParams(dp(18), dp(18)));
-
-        EditText searchEt = new EditText(this);
-        searchEt.setBackground(null);
-        searchEt.setSingleLine(true);
-        searchEt.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        searchEt.setHint(I18n.t(S.inst_search_hint));
-        searchEt.setHintTextColor(p.textTertiary);
-        searchEt.setTextColor(p.textPrimary);
-        searchEt.setTextSize(14.5f);
-        searchEt.setTypeface(UiKit.SANS);
-        searchEt.setPadding(dp(10), dp(6), dp(6), dp(6));
-        UiKit.watchText(searchEt, s -> {
+        UiKit.SearchField searchField = new UiKit.SearchField(this, p, I18n.t(S.inst_search_hint), "", s -> {
             String next = s.trim().toLowerCase(I18n.currentLocale());
             boolean changed = !next.equals(searchQuery);
             searchQuery = next;
-            clearSearchBtn.setVisibility(searchQuery.isEmpty() ? View.GONE : View.VISIBLE);
             if (!changed) return;
             mainHandler.removeCallbacks(pendingSearchRender);
             if (searchQuery.isEmpty()) {
@@ -191,15 +164,7 @@ public final class InstanceDetailActivity extends OronixActivity {
                 mainHandler.postDelayed(pendingSearchRender, SEARCH_DEBOUNCE_MS);
             }
         });
-        searchBar.addView(searchEt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        clearSearchBtn = UiKit.iconButton(this, p, R.drawable.ic_close, p.textTertiary, I18n.t(S.inst_cd_clear_search));
-        clearSearchBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(34), dp(34)));
-        clearSearchBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
-        clearSearchBtn.setVisibility(View.GONE);
-        clearSearchBtn.setOnClickListener(v -> searchEt.setText(""));
-        searchBar.addView(clearSearchBtn);
-        page.col.addView(searchBar, UiKit.lpMatchWrap(this, 0, 12));
+        page.col.addView(searchField.root, UiKit.lpMatchWrap(this, 0, 12));
 
         appsContainer = new LinearLayout(this);
         appsContainer.setOrientation(LinearLayout.VERTICAL);
@@ -503,10 +468,8 @@ public final class InstanceDetailActivity extends OronixActivity {
         }
         card.addView(UiKit.pill(this, tag, tagBg, tagFg, 0, 24, 11f, 999f));
 
-        ImageView dots = UiKit.iconButton(this, p, R.drawable.ic_dots, p.textTertiary, I18n.t(S.inst_cd_actions));
-        dots.setLayoutParams(new LinearLayout.LayoutParams(dp(34), dp(34)));
-        dots.setPadding(dp(7), dp(7), dp(7), dp(7));
-        dots.setOnClickListener(v -> showAppMenu(v, inst, app));
+        ImageView dots = UiKit.compactIconButton(this, p, R.drawable.ic_dots, p.textTertiary,
+            I18n.t(S.inst_cd_actions), 7, v -> showAppMenu(v, inst, app));
         card.addView(dots, UiKit.lpWrap(this, 2, 0, 0, 0));
         return card;
     }
