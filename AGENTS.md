@@ -18,7 +18,7 @@ For a local edit, read the 1–2 affected maps below. **For lifecycle, state own
 
 | Domain Map | Owned Areas | Read Before Editing |
 | :--- | :--- | :--- |
-| `.agents/maps/janux-runtime.md` | `janux/`, `app/jni/pty/` | seccomp/SIGSYS, procfs/mount/`:ro` binds, ELF preload, PTY spawn, Linux 4.9/5.x |
+| `.agents/maps/janux-runtime.md` | `janux/`, `app/jni/pty/`, `app/jni/janux/` | seccomp/SIGSYS, procfs/mount/`:ro` binds, ELF preload, PTY spawn, Linux 4.9/5.x |
 | `.agents/maps/wayland-compositor.md` | `app/jni/wayland/`, `WaylandServer` | `libwlbridge.so`, `g_lock`, Mailbox/vsync/`wp_presentation`, XKB/cursor, `wl_wm_ipc` |
 | `.agents/maps/gpu-drivers.md` | `app/jni/gpu/`, `gpu/` | Host Vulkan (Turnip/PanVK/SysVk), `zinkkopper`/`vgbm`/`hwstub`, `gpu.json` driver matching |
 | `.agents/maps/display-desktop-cast.md` | `display/`, `desktop/`, `wm/` | `WaylandActivity`, external displays, `scrcpy` virtual displays, HUD, `oronix-wm-niri` |

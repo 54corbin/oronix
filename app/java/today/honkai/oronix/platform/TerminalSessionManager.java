@@ -504,7 +504,7 @@ public final class TerminalSessionManager {
         if (sshBind != null) sysBinds.add(sshBind);
         String[] fallbackBinds = GuestConfigLogic.mergeBinds(sysBinds, inst.effectiveBinds(appCtx));
         return new GuestLaunchSpec(inst.rootfsPath, inst.shell, fallbackBinds,
-            inst.fakeRoot, inst.effectiveUsername(), false);
+            inst.fakeRoot, inst.effectiveUsername(), false, null);
     }
 
     private static void startDedicatedScript(Context appCtx, DedicatedSession sess, Instance inst,

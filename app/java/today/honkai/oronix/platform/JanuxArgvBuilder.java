@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.regex.Pattern;
+import today.honkai.oronix.core.GuestConfigLogic;
 
 final class JanuxArgvBuilder {
     static final int MAX_BINDS = 128;
@@ -42,40 +43,49 @@ final class JanuxArgvBuilder {
         int nbinds = preparedBinds == null ? 0 : Math.min(preparedBinds.length, MAX_BINDS);
         ArrayList<String> argv = new ArrayList<>();
         argv.add(januxPath);
+        LinkedHashSet<String> wSeen = new LinkedHashSet<>();
+        String homePath = "/root";
         if (!fakeRoot) {
             argv.add("--no-fake-root");
             if (username != null && !username.isEmpty()) {
                 argv.add("--user");
                 argv.add(username);
             }
-            String homePath = isValidHomeUserForW(username) ? "/home/" + username : "/root";
+            if (isValidHomeUserForW(username)) homePath = "/home/" + username;
             argv.add("--ro-root");
-            LinkedHashSet<String> wSeen = new LinkedHashSet<>();
             Collections.addAll(wSeen, "/tmp", "/var/tmp", "/run/user/0", homePath, "/mnt");
-            for (int i = 0; i < nbinds && wSeen.size() < MAX_RO_WRITABLES; i++) {
-                String bind = preparedBinds[i];
-                if (bind == null || bind.isEmpty()) continue;
-                int start = bind.indexOf(':') + 1;
-                int option = bind.indexOf(':', start);
-                if (option >= 0 && !bind.substring(option + 1).equals("rw")) continue;
-                int end = option < 0 ? bind.length() : option;
-                while (end - start > 1 && bind.charAt(end - 1) == '/') end--;
-                String guest = bind.substring(start, end);
-                if (shouldAutoWritableBind(guest, homePath)) wSeen.add(guest);
-            }
-            for (String path : wSeen) {
-                argv.add("-w");
-                argv.add(path);
-            }
         }
 
+        boolean usbTools = false, apiTools = false;
+        ArrayList<String> bindArgs = new ArrayList<>(2 * nbinds);
         for (int i = 0; i < nbinds; i++) {
             String bind = preparedBinds[i];
             if (bind == null || bind.isEmpty()) continue;
             if (hasNul(bind)) return null;
-            argv.add("-b");
-            argv.add(bind);
+            bindArgs.add("-b");
+            bindArgs.add(bind);
+
+            int colon = bind.indexOf(':');
+            if (colon == 0) continue;
+            int start = colon + 1;
+            int option = bind.indexOf(':', start);
+            String mode = option < 0 ? "rw" : bind.substring(option + 1);
+            if (!mode.equals("ro") && !mode.equals("rw")) continue;
+            int end = option < 0 ? bind.length() : option;
+            while (end - start > 1 && bind.charAt(end - 1) == '/') end--;
+            String guest = bind.substring(start, end);
+            if (guest.equals(GuestConfigLogic.USB_TOOLS_GUEST_DIR)) usbTools = true;
+            if (guest.equals(GuestConfigLogic.API_TOOLS_GUEST_DIR)) apiTools = true;
+            if (!fakeRoot && wSeen.size() < MAX_RO_WRITABLES && mode.equals("rw")
+                    && shouldAutoWritableBind(guest, homePath)) wSeen.add(guest);
         }
+        for (String path : wSeen) {
+            argv.add("-w");
+            argv.add(path);
+        }
+        if (usbTools) Collections.addAll(argv, "--append-path", GuestConfigLogic.USB_TOOLS_GUEST_DIR);
+        if (apiTools) Collections.addAll(argv, "--append-path", GuestConfigLogic.API_TOOLS_GUEST_DIR);
+        argv.addAll(bindArgs);
         argv.add("--");
         argv.add(rootfsPath);
         argv.add(shellPath);

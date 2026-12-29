@@ -1,22 +1,30 @@
-<!-- owns: janux/, app/jni/pty/ -->
+<!-- owns: janux/, app/jni/pty/, app/jni/janux/ -->
 <!-- tests: make test-janux && make test-jni && make test-ptybridge-jni -->
 
 # Janux Runtime & PTY Bridge
 
 ## Execution boundary
 
-`GuestProcessLauncher` takes a `GuestLaunchSpec` for each PTY or pipe launch. A running session captures its rootfs, shell, binds, user, fake-root mode and SDL HID policy together. Standalone commands, daemons and portal helpers pass `false` for SDL HID.
+`GuestProcessLauncher` takes a `GuestLaunchSpec` for each PTY or pipe launch. Its fixed inputs are the rootfs, shell, prepared binds, fake-root mode, username and SDL HID policy. `JanuxArgvBuilder` and `GuestEnvProbe` share the bind snapshot. Truncate to 128 slots before skipping empty entries.
 
-`JanuxArgvBuilder` and `GuestEnvProbe` share the spec’s prepared binds. The probe requires a runtime bind for SDL HID and checks the bus socket, runtime markers, Vulkan ICD files and `PulseServer.port()` on every launch. The pure-JVM `GuestEnvBuilder` finds the runtime directory, validates marker values and builds `envp` from `System.getenv()`.
+`GuestEnvProbe` checks `PulseServer.port()` and Vulkan ICD files at launch. With a `/run/user/0` bind it also checks the `bus` socket and `wl-dmabuf` marker. SDL HID requires that bind and an explicit request. Standalone commands, daemons and Portal helpers pass `false` for SDL HID.
+
+Session launches and native Portal file choosers get a live `DISPLAY` supplier from the owning session’s `XwaylandSupervisor` when available. With a runtime bind, `GuestEnvProbe` calls the supplier once per launch. It no longer reads legacy `<rtDir>/xwayland-display` files, even in custom runtime binds.
+
+The pure-JVM `GuestEnvBuilder` finds the runtime directory, validates display and ICD values and builds `envp` from `System.getenv()`. It omits `DISPLAY` without a runtime bind or a valid display, including when Xwayland is closed, stopping or pending respawn.
 
 The pinned JNI entry `app/java/today/honkai/oronix/PtyBridge.java` passes both vectors to `app/jni/pty/ptybridge.c`, which copies them before opening the PTY or pipe and calling `fork`. The child uses async-signal-safe operations to `execve` into `libjanux.so` or report errno on stderr and `_exit(127)` on failure.
 
 Follow a syscall from selective seccomp-BPF through SIGSYS dispatch to path translation, device emulation or ELF loading in `janux/src/`.
 
+`janux/include/jx_exec_policy.h` selects the exec policy at compile time. Standalone `make -C janux` builds pure Janux with no-op hooks. The root Makefile sets `JANUX_EXEC_POLICY_INC` for `build/janux` and `libjanux.so`. `app/jni/janux/oronix_exec_policy.c` centralizes the rules for Chromium/Electron `--no-sandbox`, Zink preload restoration and foreign ELF interpreter lookup.
+
+The Unity Build includes the policy before `janux/src/jx_elf.c` defines `struct exec_stage`, so the structure is invisible to the hooks. They read staged strings and return decisions. The loader alone edits argv and envp and enforces capacity limits. Include order provides no opaque ABI boundary. `JANUX_ENABLE_BINFMT=0` disables only the foreign ELF trampoline.
+
 - Compile the freestanding runtime through `janux/janux.c` as a single translation unit. Every raw host syscall must lie in `[__executable_start, _etext)`. Host and Android static PIE require zero libc, `PT_INTERP` and `R_X86_64_*` or `R_AARCH64_*` relocations. Align both Android libraries to 16 KB.
 - Require native arm64 before provisioning. Cross-check uname, Android 64-bit ABIs and packaged Janux ELF machine. Reject translated emulators.
 - Allow 128 binds including 23 reserved system slots (105 user). Pass each `-b` verbatim. For non-root launches emit `--ro-root` and at most 128 total `-w` paths (5 base plus up to 123 custom). Strip explicit `:rw` only when deriving `-w`. Skip `:ro`, empty and unknown options for `-w`.
-- With a session bus, `GuestEnvBuilder` defaults `GTK_A11Y` to `none`. Janux discards host `PATH`. Add guest USB/API tool directories only for exact binds and mirror them in login profiles. Test non-login launches.
+- With a session bus, `GuestEnvBuilder` defaults `GTK_A11Y` to `none`. Janux discards host `PATH` and appends only explicit `--append-path` entries. `JanuxArgvBuilder` emits `--append-path` for exact tool binds in USB→API order. Mirror these in login profiles and test non-login launches.
 - The bridge also supplies wait status, child counting, NDK system properties and Unix `SOCK_SEQPACKET` IPC with nonblocking sends and `SCM_RIGHTS`. Receive with `MSG_CMSG_CLOEXEC`, cap at 16 FDs and close overflow.
 
 ## Filesystem and execution semantics
@@ -44,17 +52,19 @@ Follow a syscall from selective seccomp-BPF through SIGSYS dispatch to path tran
 
 ## Known Debt (Do Not Imitate)
 
-- Implicit preload restoration compensates for parents stripping `LD_PRELOAD`. Trace PTY, ELF and Xwayland launch policy together before changing it. Keep the existing zero-syscall fast path when present. Restore only `/run/user/0/libzinkkopper.so` for dynamic glibc `ld-linux*` with `WAYLAND_DISPLAY` and Zink or hardware ICD. Exclude `lvp_*`, `lvp.*` and `swrast*`. Honor Xwayland’s `ORONIX_DISABLE_ZINK_SHIM=1`. Never restore vGBM.
+- Oronix launch policy still spans `GuestConfigLogic`, `DesktopEntryLogic`, `AppCatalog`, `XwaylandSupervisor` and `UsbToolsLogic`. Trace their profiles, arguments and opt-outs alongside the PTY and ELF paths before changing implicit `LD_PRELOAD` restoration.
+- `app/jni/janux/oronix_exec_policy.c` requests restoration of only `/run/user/0/libzinkkopper.so` for dynamic glibc `ld-linux*` with a nonempty `WAYLAND_DISPLAY` and either Zink or a hardware ICD. Exclude `lvp_*`, `lvp.*` and `swrast*` from hardware detection. Honor `ORONIX_DISABLE_ZINK_SHIM=1`. Keep the zero-syscall fast path when every preload entry contains the shim. Never restore vGBM.
 - `/run/user/0/wl-dmabuf` gates GPU settings at launch and in the guest. Trace both consumers before changing it.
 
 ## Verification
 
 ```bash
-# Full host janux build (asserts 0 relocs & 0 PT_INTERP) + all suites
+# Generic suites on build/janux, then product, pure and BINFMT=0 policy checks
 make test-janux
 
-# Single suite: fs | proc | sig | sysv | execmod | android | vinput | vusb | vtty | mount | robind
+# Pure standalone suite (fs | proc | sig | sysv | execmod | android | vinput | vusb | vtty | mount | robind)
 make -C janux test SUITE=vtty
+# Benchmark the Oronix build
 make bench-janux
 
 # Host ptybridge tests (included in make test-jni)

@@ -119,20 +119,20 @@ public final class DiagnosticsLogic {
         public final boolean hasManagedRtDir;
         public final boolean rtDirExists;
         public final boolean xwaylandExpected;
-        public final boolean xwaylandDisplayExists;
+        public final boolean xwaylandSocketExists;
         public final boolean portalExpected;
         public final boolean dbusSocketExists;
         public final boolean dmabufExpected;
         public final boolean dmabufMarkerExists;
 
         public RuntimeProbe(boolean hasManagedRtDir, boolean rtDirExists,
-                            boolean xwaylandExpected, boolean xwaylandDisplayExists,
+                            boolean xwaylandExpected, boolean xwaylandSocketExists,
                             boolean portalExpected, boolean dbusSocketExists,
                             boolean dmabufExpected, boolean dmabufMarkerExists) {
             this.hasManagedRtDir = hasManagedRtDir;
             this.rtDirExists = rtDirExists;
             this.xwaylandExpected = xwaylandExpected;
-            this.xwaylandDisplayExists = xwaylandDisplayExists;
+            this.xwaylandSocketExists = xwaylandSocketExists;
             this.portalExpected = portalExpected;
             this.dbusSocketExists = dbusSocketExists;
             this.dmabufExpected = dmabufExpected;
@@ -741,14 +741,14 @@ public final class DiagnosticsLogic {
         if (!p.hasManagedRtDir) return "custom-rt";
         if (!p.rtDirExists) return "MISSING(rtDir)";
         List<String> missing = new ArrayList<>(3);
-        if (p.xwaylandExpected && !p.xwaylandDisplayExists) missing.add("xwayland-display");
+        if (p.xwaylandExpected && !p.xwaylandSocketExists) missing.add("xwayland-socket");
         if (p.portalExpected && !p.dbusSocketExists) missing.add("bus");
         if (p.dmabufExpected && !p.dmabufMarkerExists) missing.add("wl-dmabuf");
         if (!missing.isEmpty()) {
             return "MISSING(" + String.join(",", missing) + ")";
         }
         List<String> present = new ArrayList<>(3);
-        if (p.xwaylandDisplayExists) present.add("xwl");
+        if (p.xwaylandSocketExists) present.add("xwl");
         if (p.dbusSocketExists) present.add("bus");
         if (p.dmabufMarkerExists) present.add("dmabuf");
         return present.isEmpty() ? "ok" : ("ok(" + String.join(",", present) + ")");

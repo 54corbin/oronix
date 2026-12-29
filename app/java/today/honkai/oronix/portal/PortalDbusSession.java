@@ -150,7 +150,7 @@ final class PortalDbusSession {
         String cmd = "unset LD_PRELOAD; exec " + GuestConfigLogic.shQuote(dbusBin)
             + " --session --address=unix:path=/run/user/0/bus --nofork --nopidfile --print-address=1";
         GuestLaunchSpec spec = new GuestLaunchSpec(inst.rootfsPath, inst.shell, binds,
-            inst.fakeRoot, inst.effectiveUsername(), false);
+            inst.fakeRoot, inst.effectiveUsername(), false, null);
         return GuestProcessLauncher.spawnPipe(ctx, spec, cmd);
     }
 

@@ -28,7 +28,7 @@ public final class GuestProcessLauncher {
         String[] argv = JanuxArgvBuilder.build(janux, spec.rootfsPath, spec.shellPath, cmd,
             spec.preparedBinds, spec.fakeRoot, spec.username);
         if (argv == null) return null;
-        String[] envp = GuestEnvProbe.buildLaunchEnv(spec.rootfsPath, spec.preparedBinds, spec.usbSdlHid);
+        String[] envp = GuestEnvProbe.buildLaunchEnv(spec);
         if (envp == null) return null;
         return normalize(PtyBridge.spawn(janux, argv, envp, cols, rows));
     }
@@ -40,7 +40,7 @@ public final class GuestProcessLauncher {
         String[] argv = JanuxArgvBuilder.build(janux, spec.rootfsPath, spec.shellPath, cmd,
             spec.preparedBinds, spec.fakeRoot, spec.username);
         if (argv == null) return null;
-        String[] envp = GuestEnvProbe.buildLaunchEnv(spec.rootfsPath, spec.preparedBinds, spec.usbSdlHid);
+        String[] envp = GuestEnvProbe.buildLaunchEnv(spec);
         if (envp == null) return null;
         return normalize(PtyBridge.spawnPipe(janux, argv, envp));
     }

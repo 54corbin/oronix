@@ -17,7 +17,7 @@ Oronix 通过单个 [`Makefile`](../../Makefile) 实现**免 Gradle** 构建，�
 | **Android APK**（`make android-bins`、`make apk`） | **JDK 21**（或 JDK 11+，以 `--release 11` 目标编译）、**Android SDK**（`build-tools`：`aapt2`、`d8`/`R8`（内置于 `d8.jar`）、`dexdump`、`zipalign`、`apksigner`；`platforms/android-*/android.jar`）、**Android NDK Clang**（`aarch64-linux-android29-clang` + `llvm-strip`）以及 `python3` |
 
 > [!NOTE]
-> 在 [`Makefile`](../../Makefile) 中，`make test` 会无条件依次执行 `test-janux`、`test-jni` 与 `test-java`，因此**运行 `make test` 需要 JDK 11+**。如需在没有 JDK 的环境中仅运行 C 测试套件，请直接执行 `make test-janux`（或 `make -C janux test`）与 `make test-jni`。
+> 默认运行 `make test` 需要 **JDK 11+**。没有 JDK 时，可在仓库根目录运行 `make test-janux` 和 `make test-jni` 进行 C 测试。测试独立版 Janux 请运行 `make -C janux test`。
 
 ---
 
@@ -88,12 +88,17 @@ make -C janux && make -C janux test
 
 ## 运行测试与架构边界检查
 
+独立版 `janux/janux` 使用空钩子。在仓库根目录构建时，Makefile 将 Oronix 执行策略编译进 `build/janux`。两种构建都会校验重定位项为零且没有 `PT_INTERP`。
+
+直接运行 `./janux/test/run.sh` 时，若未指定 `JANUX_BIN`，脚本会优先使用已有且可执行的 `build/janux`。`--suite <name>` 和 `--bench`（可加 `--markdown` 或 `--json`）都遵循这个顺序。脚本只运行通用套件或微基准测试，根目录的 `make test-janux` 还会运行执行策略测试。
+
 | 命令 | 所需工具链 | 验证内容 |
 | :--- | :--- | :--- |
-| `make test` | C 工具链 + JDK 11+ | 完整测试套件：依次运行 `test-janux`、`test-jni` 与 `test-java` |
-| `make test-janux` / `make -C janux test` | `gcc`、`readelf`、`make` | 编译 `janux`（校验 0 重定位、0 `PT_INTERP`）并运行 `janux/test/` 下全部 C 回归测试套件（`fs`、`proc`、`sig`、`sysv`、`execmod`、`android`、`vinput`、`vusb`、`mount`、`robind`） |
-| `make -C janux test SUITE=<name>` | `gcc`、`readelf`、`make` | 仅运行单个 `janux` 测试套件（等价于 `./janux/test/run.sh --suite <name>`） |
-| `make bench-janux` / `make -C janux bench` | `gcc`、`readelf`、`make` | 运行 `janux` 微基准测试（`./janux/test/run.sh --bench`，支持 `--markdown` / `--json`；详见 [性能基准测试](./benchmarks.md)） |
+| `make test` | C 工具链 + JDK 11+ | 依次运行 `test-janux`、`test-jni`、`test-java` 和 `test-ptybridge-jni` |
+| `make -C janux test` | `gcc`、`readelf`、`make` | 在独立版 Janux 上运行全部通用回归测试。加上 `SUITE=<name>` 可单独运行 `fs`、`proc`、`sig`、`sysv`、`execmod`、`android`、`vinput`、`vusb`、`vtty`、`mount` 或 `robind` |
+| `make test-janux` | `gcc`、`readelf`、`make` | 先在 `build/janux` 上运行通用套件，再由 [`app/test/run_exec_policy_test.sh`](../../app/test/run_exec_policy_test.sh) 验证 Oronix 版、纯 Janux 版及关闭异构 ELF 跳转的 Oronix 版（`JANUX_ENABLE_BINFMT=0`） |
+| `make -C janux bench` | `gcc`、`readelf`、`make` | 对独立版 Janux 运行微基准测试，可用 `BENCH_ARGS=--markdown` 或 `BENCH_ARGS=--json` 选择输出格式 |
+| `make bench-janux` | `gcc`、`readelf`、`make` | 对 Oronix 版运行相同的[微基准测试](./benchmarks.md) |
 | `make test-jni` | `gcc`、`readelf`、`make` | 编译并运行 [`Makefile`](../../Makefile) 中登记的全部宿主机 C 桥接测试（Wayland 合成器套件含 `wl_protocol_conformance_test`、`wl_log_test`、`wl_opaque_region_test`、`wl_desktop_proto_test`、`wl_desktop_sink_test` 与 `wl_wm_ipc_test`，以及 `wlgpu_sc`、`wlgpu_vk_mode`、`zinkkopper`、`vgbm`、`pabridge_latency`、`ptybridge`、`gpbridge`），并校验宿主机 `libzinkkopper_host.so` 与 `libvgbm_host.so` 具有 0 `DT_NEEDED` 与 0 Android / RELR 重定位 |
 | `make test-java` | JDK 11+ | 运行架构检查、脚本检查及 Python 测试，编译多语言资源表，并以 `--release 11 -Xlint:deprecation` 编译 Java 测试。纯 JVM 生产类仅在 [`tools/pure-jvm-classes.txt`](../../tools/pure-jvm-classes.txt) 中登记。[`PureJvmTestRunner`](../../app/test/today/honkai/oronix/PureJvmTestRunner.java) 自动发现 `*Test` 套件，在同一 JVM 中为每个套件创建独立的类加载器 |
 | `./tools/check-arch.sh` | `bash`、`awk`、`python3` | 校验 6 项约束，涵盖包目录、根包锚点、纯 JVM 边界、AndroidX 与旧版控件禁用规则、Manifest 与无障碍声明、Agent 文档（[`tools/check-agents.py`](../../tools/check-agents.py)） |
