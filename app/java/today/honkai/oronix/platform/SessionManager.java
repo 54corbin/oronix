@@ -51,23 +51,12 @@ public final class SessionManager {
     }
 
     public static final class LaunchParams {
-        public final String instanceId;
-        public final String rootfs;
         public final File rtDir;
-        public final String[] binds;
-        public final String shell;
-        public final boolean fakeRoot;
-        public final String username;
+        public final GuestLaunchSpec launch;
 
-        LaunchParams(String instanceId, String rootfs, File rtDir, String[] binds,
-                     String shell, boolean fakeRoot, String username) {
-            this.instanceId = instanceId;
-            this.rootfs = rootfs;
+        LaunchParams(File rtDir, GuestLaunchSpec launch) {
             this.rtDir = rtDir;
-            this.binds = binds;
-            this.shell = shell;
-            this.fakeRoot = fakeRoot;
-            this.username = username;
+            this.launch = launch;
         }
     }
 
@@ -91,6 +80,13 @@ public final class SessionManager {
             this.username = inst.effectiveUsername();
             this.binds = resources.binds();
             this.resources = resources;
+        }
+
+        GuestLaunchSpec captureLaunchSpec(Context ctx) {
+            if (closed || SessionManager.getRunningSession(id) != this) return null;
+            boolean usbSdlHid = resources.wantUsbSdlHid(ctx);
+            if (closed || SessionManager.getRunningSession(id) != this) return null;
+            return new GuestLaunchSpec(rootfs, shell, binds, fakeRoot, username, usbSdlHid);
         }
 
         void ensureXwaylandReady(long timeoutMs) {
@@ -143,10 +139,11 @@ public final class SessionManager {
         return running.size() == 1 ? running.get(0).id : "";
     }
 
-    public static LaunchParams getLaunchParams(String instanceId) {
+    public static LaunchParams getLaunchParams(Context ctx, String instanceId) {
         InstanceSession s = getRunningSession(instanceId);
-        return s == null ? null : new LaunchParams(
-            s.id, s.rootfs, s.resources.rtDir(), s.binds.clone(), s.shell, s.fakeRoot, s.username);
+        if (s == null) return null;
+        GuestLaunchSpec launch = s.captureLaunchSpec(ctx);
+        return launch == null ? null : new LaunchParams(s.resources.rtDir(), launch);
     }
 
     public static String[] sessionBinds(String instanceId) {
@@ -467,18 +464,6 @@ public final class SessionManager {
     static DiagnosticsLogic.RuntimeProbe probeInstanceRuntime(String instId) {
         InstanceSession sess = getRunningSession(instId);
         return sess == null ? null : sess.resources.probeRuntime();
-    }
-
-    /**
-     * Synchronizes {@code <rtDir>/usb-sdl-hid} across all currently running instances so toggling
-     * SDL HID via libusb (or triggering the USB kill-switch) takes effect immediately for newly
-     * launched games and emulators without disturbing existing processes.
-     */
-    public static void syncUsbSdlHidMarkerAll(Context ctx) {
-        boolean want = SessionSubsystems.wantUsbSdlHid(ctx);
-        for (InstanceSession sess : SESSIONS.snapshotRunning()) {
-            if (!sess.closed) sess.resources.syncUsbSdlHidMarker(want);
-        }
     }
 
     /* ---------------- Instance Session Lifecycle ---------------- */

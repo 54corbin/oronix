@@ -318,8 +318,8 @@ final class XwaylandSupervisor {
             + pathPrefix + "export RUST_LOG=\"${RUST_LOG:-info}\"; "
             + "exec " + GuestConfigLogic.shQuote(sat) + " -glamor none -nolisten tcp";
         long waylandGen = WaylandServer.startGeneration();
-        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(
-            appCtx, rootfs.getAbsolutePath(), shell, cmd, binds, fakeRoot, username);
+        GuestLaunchSpec spec = new GuestLaunchSpec(rootfs.getAbsolutePath(), shell, binds, fakeRoot, username, false);
+        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(appCtx, spec, cmd);
         if (proc == null) {
             Log.w(TAG, "Failed to spawn xwayland-satellite for " + instanceId);
             return null;

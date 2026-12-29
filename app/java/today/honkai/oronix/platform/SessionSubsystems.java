@@ -131,11 +131,6 @@ final class SessionSubsystems {
             ? new RuntimePaths(ctx).waylandSocketFile() : new File(path));
     }
 
-    static boolean wantUsbSdlHid(Context ctx) {
-        return ctx != null && PrefsStore.isUsbBridgeEnabled(ctx)
-            && PrefsStore.isUsbSdlHidLibusbEnabled(ctx) && UsbServer.isRunning();
-    }
-
     static final class WaylandRestartSnapshot {
         final long generation;
         final boolean gpu;
@@ -258,7 +253,7 @@ final class SessionSubsystems {
                 api = stack.openOptional(() -> new ApiSubsystem().open(ctx, paths));
                 if (api != null) api.prepareTools(ctx, activeApiToolsDirs);
             }
-            if (runtime != null) runtime.syncMarkers(ctx);
+            if (runtime != null) runtime.syncMarkers();
             if (usbToolsDirName() == null) removeEmptyRunOronixSubdir(root, "usb-tools");
             if (usb == null || !usb.hasVtty()) removeEmptyRunOronixSubdir(root, "vtty");
             if (apiToolsDirName() == null) removeEmptyRunOronixSubdir(root, "api-tools");
@@ -328,11 +323,10 @@ final class SessionSubsystems {
                 PosixFs.deleteRecursive(new File(dir, "dnd"));
             }
 
-            void syncMarkers(Context ctx) {
+            void syncMarkers() {
                 if (wayland != null) wayland.syncGpuMarkers(dir);
                 else syncDmabufMarker(dir, false, false, false);
                 syncVgbmWrapper(dir, wayland != null);
-                syncUsbSdlHidMarker(usb != null && wantUsbSdlHid(ctx));
             }
 
             @Override public void contributeBinds(List<String> out) {
@@ -509,10 +503,10 @@ final class SessionSubsystems {
             @Override public void close() { ApiServer.unregisterInstance(id); }
         }
 
-        void syncUsbSdlHidMarker(boolean enabled) {
-            if (runtime != null && rtDir().isDirectory()) {
-                syncRuntimeFlagFile(rtDir(), GuestConfigLogic.USB_SDL_HID_MARKER, enabled && usb != null);
-            }
+        boolean wantUsbSdlHid(Context ctx) {
+            if (ctx == null || runtime == null || usb == null) return false;
+            return UsbToolsLogic.shouldEnableSdlHidLibusb(UsbServer.isInstanceEndpointActive(id),
+                PrefsStore.isUsbBridgeEnabled(ctx), PrefsStore.isUsbSdlHidLibusbEnabled(ctx));
         }
 
         void ensureRuntimeHealthy(Context ctx, long xwlTimeoutMs) {
@@ -523,11 +517,9 @@ final class SessionSubsystems {
                     AppLogStore.append(id, AppLogStore.CAT_EVENT, "instance",
                         "Runtime dir missing on host; recreating");
                     ensurePrivateRuntimeDir(dir);
-                    runtime.syncMarkers(ctx);
+                    runtime.syncMarkers();
                 } else {
                     try { Os.chmod(dir.getPath(), 0700); } catch (Throwable ignored) {}
-                    boolean want = usb != null && wantUsbSdlHid(ctx);
-                    if (want != new File(dir, GuestConfigLogic.USB_SDL_HID_MARKER).isFile()) syncUsbSdlHidMarker(want);
                 }
             }
             if (wayland != null) wayland.ensureHealthy(ctx, id, dir);
@@ -585,7 +577,6 @@ final class SessionSubsystems {
                         vtty.stopIfGeneration(vttyStopGen);
                         vttyOk = false;
                     }
-                    syncUsbSdlHidMarker(false);
                 }
                 if (apiDisabledDuringStart && !PrefsStore.isApiBridgeEnabled(ctx)) {
                     ApiServer.disconnectAllSessions();

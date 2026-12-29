@@ -168,6 +168,10 @@ public final class UsbServer {
         return REGISTRY.activeCount();
     }
 
+    public static boolean isInstanceEndpointActive(String instId) {
+        return instId != null && !instId.isEmpty() && REGISTRY.isEndpointActive(instId);
+    }
+
     public static int authorizedDeviceCount() {
         synchronized (REGISTRY) {
             return REGISTRY.activeCount() > 0 ? cachedAuthorizedCount : 0;

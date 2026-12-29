@@ -21,29 +21,26 @@ public final class GuestProcessLauncher {
         return JanuxBinary.file(ctx) != null;
     }
 
-    public static SpawnedProcess spawnPty(Context ctx, String rootfsPath, String shellPath, String cmd,
-                                         String[] binds, boolean fakeRoot, String username, int cols, int rows) {
+    public static SpawnedProcess spawnPty(Context ctx, GuestLaunchSpec spec, String cmd, int cols, int rows) {
+        if (spec == null || spec.preparedBinds == null) return null;
         String janux = JanuxBinary.path(ctx);
         if (janux.isEmpty()) return null;
-        String[] launchBinds = JanuxArgvBuilder.prepareBinds(binds);
-        if (launchBinds == null) return null;
-        String[] argv = JanuxArgvBuilder.build(janux, rootfsPath, shellPath, cmd, launchBinds, fakeRoot, username);
+        String[] argv = JanuxArgvBuilder.build(janux, spec.rootfsPath, spec.shellPath, cmd,
+            spec.preparedBinds, spec.fakeRoot, spec.username);
         if (argv == null) return null;
-        String[] envp = GuestEnvProbe.buildLaunchEnv(rootfsPath, launchBinds);
+        String[] envp = GuestEnvProbe.buildLaunchEnv(spec.rootfsPath, spec.preparedBinds, spec.usbSdlHid);
         if (envp == null) return null;
         return normalize(PtyBridge.spawn(janux, argv, envp, cols, rows));
     }
 
-    public static SpawnedProcess spawnPipe(Context ctx, String rootfsPath, String shellPath, String cmd,
-                                          String[] binds, boolean fakeRoot, String username) {
-        if (cmd == null) return null;
+    public static SpawnedProcess spawnPipe(Context ctx, GuestLaunchSpec spec, String cmd) {
+        if (spec == null || spec.preparedBinds == null || cmd == null) return null;
         String janux = JanuxBinary.path(ctx);
         if (janux.isEmpty()) return null;
-        String[] launchBinds = JanuxArgvBuilder.prepareBinds(binds);
-        if (launchBinds == null) return null;
-        String[] argv = JanuxArgvBuilder.build(janux, rootfsPath, shellPath, cmd, launchBinds, fakeRoot, username);
+        String[] argv = JanuxArgvBuilder.build(janux, spec.rootfsPath, spec.shellPath, cmd,
+            spec.preparedBinds, spec.fakeRoot, spec.username);
         if (argv == null) return null;
-        String[] envp = GuestEnvProbe.buildLaunchEnv(rootfsPath, launchBinds);
+        String[] envp = GuestEnvProbe.buildLaunchEnv(spec.rootfsPath, spec.preparedBinds, spec.usbSdlHid);
         if (envp == null) return null;
         return normalize(PtyBridge.spawnPipe(janux, argv, envp));
     }

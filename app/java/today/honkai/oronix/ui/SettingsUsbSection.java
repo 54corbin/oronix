@@ -257,10 +257,7 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
             }
             if (enabled) {
                 card.toggle(I18n.t(S.setsec_usb_sdl_hid_title), I18n.t(S.setsec_usb_sdl_hid_sub),
-                    sdlHidEnabled, on -> {
-                        PrefsStore.setUsbSdlHidLibusbEnabled(act, on);
-                        SessionManager.syncUsbSdlHidMarkerAll(act);
-                    });
+                    sdlHidEnabled, on -> PrefsStore.setUsbSdlHidLibusbEnabled(act, on));
             }
         });
 

@@ -138,7 +138,7 @@ final class DesktopWmSupervisor {
     private void spawnAsync(int gen) {
         DesktopHostActivity.DESKTOP_EXEC.execute(() -> {
             if (stopped || gen != generation) return;
-            SessionManager.LaunchParams lp = SessionManager.getLaunchParams(instanceId);
+            SessionManager.LaunchParams lp = SessionManager.getLaunchParams(appCtx, instanceId);
             if (lp == null || lp.rtDir == null || !lp.rtDir.isDirectory()) {
                 AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "wm",
                     "Cannot start WM '" + desktopWm + "': instance session not running");
@@ -152,8 +152,7 @@ final class DesktopWmSupervisor {
                 notifyStatus(gen, State.FAILED, "invalid_command");
                 return;
             }
-            GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(
-                appCtx, lp.rootfs, lp.shell, cmd, lp.binds, lp.fakeRoot, lp.username);
+            GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(appCtx, lp.launch, cmd);
             if (proc == null) {
                 Log.w(TAG, "Failed to spawn WM '" + desktopWm + "' for instance " + instanceId);
                 AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "wm",

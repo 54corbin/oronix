@@ -5,7 +5,9 @@
 
 ## Execution boundary
 
-`GuestProcessLauncher` takes one bind snapshot per PTY or pipe launch. `JanuxArgvBuilder` builds `argv`. `GuestEnvProbe` checks the runtime socket, markers and `PulseServer.port()` on every launch. The pure-JVM `GuestEnvBuilder` finds the runtime directory, validates marker values and builds `envp` from `System.getenv()`.
+`GuestProcessLauncher` takes a `GuestLaunchSpec` for each PTY or pipe launch. A running session captures its rootfs, shell, binds, user, fake-root mode and SDL HID policy together. Standalone commands, daemons and portal helpers pass `false` for SDL HID.
+
+`JanuxArgvBuilder` and `GuestEnvProbe` share the spec’s prepared binds. The probe requires a runtime bind for SDL HID and checks the bus socket, runtime markers, Vulkan ICD files and `PulseServer.port()` on every launch. The pure-JVM `GuestEnvBuilder` finds the runtime directory, validates marker values and builds `envp` from `System.getenv()`.
 
 The pinned JNI entry `app/java/today/honkai/oronix/PtyBridge.java` passes both vectors to `app/jni/pty/ptybridge.c`, which copies them before opening the PTY or pipe and calling `fork`. The child uses async-signal-safe operations to `execve` into `libjanux.so` or report errno on stderr and `_exit(127)` on failure.
 
@@ -43,7 +45,7 @@ Follow a syscall from selective seccomp-BPF through SIGSYS dispatch to path tran
 ## Known Debt (Do Not Imitate)
 
 - Implicit preload restoration compensates for parents stripping `LD_PRELOAD`. Trace PTY, ELF and Xwayland launch policy together before changing it. Keep the existing zero-syscall fast path when present. Restore only `/run/user/0/libzinkkopper.so` for dynamic glibc `ld-linux*` with `WAYLAND_DISPLAY` and Zink or hardware ICD. Exclude `lvp_*`, `lvp.*` and `swrast*`. Honor Xwayland’s `ORONIX_DISABLE_ZINK_SHIM=1`. Never restore vGBM.
-- Runtime markers couple launch to other domains. Today `usb-sdl-hid` enables `SDL_HINT_HIDAPI_LIBUSB=1` and `/run/user/0/wl-dmabuf` gates GPU settings. Consolidate policy before adding another override.
+- `/run/user/0/wl-dmabuf` gates GPU settings at launch and in the guest. Trace both consumers before changing it.
 
 ## Verification
 

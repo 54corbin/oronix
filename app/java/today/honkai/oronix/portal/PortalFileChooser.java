@@ -48,6 +48,7 @@ import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.GuestScriptSync;
 import today.honkai.oronix.core.PosixFs;
+import today.honkai.oronix.platform.GuestLaunchSpec;
 import today.honkai.oronix.platform.GuestProcessLauncher;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 
@@ -492,8 +493,9 @@ final class PortalFileChooser {
         GuestScriptSync.ensureGuestScriptsSynced(dbus.ctx, new File(dbus.rootfsPath));
 
         /* Always invoke POSIX /bin/sh (never user's login shell like zsh/fish). */
-        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(
-            dbus.ctx, dbus.rootfsPath, "/bin/sh", script, dbus.binds, dbus.fakeRoot, dbus.username);
+        GuestLaunchSpec spec = new GuestLaunchSpec(dbus.rootfsPath, "/bin/sh", dbus.binds,
+            dbus.fakeRoot, dbus.username, false);
+        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(dbus.ctx, spec, script);
         if (proc == null) {
             PosixFs.removeIfFileOrSymlink(outFile);
             return new PortalFileChooserLogic.NativeResult(

@@ -71,8 +71,8 @@ public final class GuestCommandRunner {
             : cmd;
         String[] binds = SharedNixStore.withSharedNixBind(ctx, rootfs, extraBinds != null ? extraBinds : new String[0]);
         GuestScriptSync.ensureGuestScriptsSynced(ctx, rootfs);
-        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(
-            ctx, rootfs.getAbsolutePath(), "/bin/sh", full, binds, true, null);
+        GuestLaunchSpec spec = new GuestLaunchSpec(rootfs.getAbsolutePath(), "/bin/sh", binds, true, null, false);
+        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(ctx, spec, full);
         if (proc == null) {
             File jf = JanuxBinary.file(ctx);
             String msg = "GuestProcessLauncher.spawnPipe failed (januxExists="

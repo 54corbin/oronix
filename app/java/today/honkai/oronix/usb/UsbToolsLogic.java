@@ -38,6 +38,11 @@ public final class UsbToolsLogic {
         return effectiveUsb && hasUsbTools && hasRuntimeDir;
     }
 
+    public static boolean shouldEnableSdlHidLibusb(boolean endpointActive, boolean globalUsbEnabled,
+                                                   boolean sdlHidPrefEnabled) {
+        return endpointActive && globalUsbEnabled && sdlHidPrefEnabled;
+    }
+
     /**
      * Returns {@code true} iff toggling per-instance USB passthrough requires restarting the
      * instance for bind-mount changes to take effect (the instance is running and its current

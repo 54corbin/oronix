@@ -9,18 +9,17 @@ import today.honkai.oronix.core.PosixFs;
 final class GuestEnvProbe {
     private GuestEnvProbe() {}
 
-    static String[] buildLaunchEnv(String rootfsPath, String[] preparedBinds) {
+    static String[] buildLaunchEnv(String rootfsPath, String[] preparedBinds, boolean usbSdlHid) {
         String rtDir = GuestEnvBuilder.findRuntimeDir(preparedBinds);
         boolean hasRt = rtDir != null;
         String pulseServer = GuestEnvBuilder.formatPulseServer(PulseServer.port(), hasRt);
         boolean hasBus = false;
         boolean hasWlDmabuf = false;
-        boolean hasUsbSdlHid = false;
+        boolean hasUsbSdlHid = hasRt && usbSdlHid;
         String xdisplay = "";
         if (hasRt) {
             hasBus = PosixFs.isSocketNoFollow(new File(rtDir, "bus"));
             hasWlDmabuf = PosixFs.isRegularFileNoFollow(new File(rtDir, GuestConfigLogic.WL_DMABUF_MARKER));
-            hasUsbSdlHid = PosixFs.isRegularFileNoFollow(new File(rtDir, GuestConfigLogic.USB_SDL_HID_MARKER));
             xdisplay = GuestEnvBuilder.parseXwaylandDisplay(
                 PosixFs.readPrivateTextNoFollow(new File(rtDir, GuestConfigLogic.XWL_DISPLAY_MARKER), 15));
         }

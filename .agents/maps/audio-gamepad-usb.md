@@ -42,8 +42,6 @@ All five shared bridges use `SharedServiceLease` with one holder per instance ID
 
 Companion Binder clients (`UsbBridgeClient`, `ApiBridgeClient`, `KeyBridgeClient`) still duplicate connection, rebind and idle-unbind mechanics. Verification, tool extraction and endpoint leasing now live in `core/`. Extract shared Binder client mechanics before adding another companion while keeping permission ceilings separate.
 
-The `usb-sdl-hid` marker tells `GuestEnvProbe`/`GuestEnvBuilder` to default `SDL_HINT_HIDAPI_LIBUSB=1`. Trace both ends before consolidating launch policy.
-
 ## Verification
 
 ```bash

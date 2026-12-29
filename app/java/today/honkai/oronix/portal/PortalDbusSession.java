@@ -37,6 +37,7 @@ import today.honkai.oronix.core.GuestPathResolver;
 import today.honkai.oronix.core.GuestScriptAssets;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
+import today.honkai.oronix.platform.GuestLaunchSpec;
 import today.honkai.oronix.platform.GuestProcessLauncher;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 
@@ -148,8 +149,9 @@ final class PortalDbusSession {
             Context ctx, Instance inst, String dbusBin, String[] binds) {
         String cmd = "unset LD_PRELOAD; exec " + GuestConfigLogic.shQuote(dbusBin)
             + " --session --address=unix:path=/run/user/0/bus --nofork --nopidfile --print-address=1";
-        return GuestProcessLauncher.spawnPipe(
-            ctx, inst.rootfsPath, inst.shell, cmd, binds, inst.fakeRoot, inst.effectiveUsername());
+        GuestLaunchSpec spec = new GuestLaunchSpec(inst.rootfsPath, inst.shell, binds,
+            inst.fakeRoot, inst.effectiveUsername(), false);
+        return GuestProcessLauncher.spawnPipe(ctx, spec, cmd);
     }
 
     static void refreshNotificationChannel(Context ctx) {

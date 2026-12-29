@@ -31,7 +31,6 @@ public final class GuestConfigLogic {
     public static final String WL_DMABUF_NOSYNC_MARKER = "wl-dmabuf-nosync";
     public static final String WL_DMABUF_HEAP_MARKER = "wl-dmabuf-heap";
     public static final String XWL_DISPLAY_MARKER = "xwayland-display";
-    public static final String USB_SDL_HID_MARKER = "usb-sdl-hid";
     public static final String USB_TOOLS_GUEST_DIR = "/run/oronix/usb-tools";
     public static final String API_TOOLS_GUEST_DIR = "/run/oronix/api-tools";
     public static final String HOST_GPU_MODE_AUTO = "auto";

@@ -259,8 +259,8 @@ final class VttySupervisor {
         String cmd = UsbToolsLogic.buildVttyDaemonCommand();
         /* Run vtty-daemon with fakeRoot=true so it can manage /run/oronix/vtty even in
          * non-root (--ro-root) instances while keeping /run/oronix/vtty unwritable to user apps. */
-        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(
-            appCtx, rootfs.getAbsolutePath(), execShell, cmd, binds, true, "");
+        GuestLaunchSpec spec = new GuestLaunchSpec(rootfs.getAbsolutePath(), execShell, binds, true, "", false);
+        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(appCtx, spec, cmd);
         if (proc == null) {
             Log.w(TAG, "Failed to spawn vtty-daemon for " + instanceId);
             AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, LOG_SOURCE,

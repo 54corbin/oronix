@@ -154,7 +154,7 @@ public final class GuestEnvBuilderTest {
             expect(inherited.get(key), overrides.get(key));
         }
 
-        // E. The USB marker supplies a default only.
+        // E. The USB SDL HID setting supplies a default only.
         String usb = "SDL_HINT_HIDAPI_LIBUSB";
         for (boolean enabled : new boolean[] { false, true }) {
             expect(enabled ? "1" : "0", entries(GuestEnvBuilder.build(null, "", false, "", "", enabled)).get(usb));

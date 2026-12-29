@@ -407,7 +407,7 @@ HOST_JNI_CFLAGS = -D_GNU_SOURCE -O2 -Wall -Wextra -Werror -U_FORTIFY_SOURCE -D_F
 PTY_JAVA_SRCS := $(addprefix app/java/today/honkai/oronix/, \
 	I18n.java PulseServer.java PtyBridge.java \
 	core/PosixFs.java core/AppLogStore.java core/SharedServiceLease.java core/GuestConfigLogic.java \
-	platform/GuestProcessLauncher.java platform/JanuxBinary.java platform/JanuxArgvBuilder.java \
+	platform/GuestLaunchSpec.java platform/GuestProcessLauncher.java platform/JanuxBinary.java platform/JanuxArgvBuilder.java \
 	platform/GuestEnvProbe.java platform/GuestEnvBuilder.java)
 
 build/gen/today/honkai/oronix/S.java: $(I18N_INPUTS)

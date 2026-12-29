@@ -216,7 +216,12 @@ public final class AppProcessRunner {
     public static void launchApp(Context ctx, SessionManager.InstanceSession sess,
                           Instance inst, AppCatalog.LinuxApp app, int token) {
         sess.ensureRuntimeHealthy(ctx, 1500);
-        GuestFsSync.syncGuestTimezone(ctx, new File(sess.rootfs));
+        GuestLaunchSpec spec = sess.captureLaunchSpec(ctx);
+        if (spec == null) {
+            notifyLaunchError(token, I18n.t(S.svc_err_spawn_guest));
+            return;
+        }
+        GuestFsSync.syncGuestTimezone(ctx, new File(spec.rootfsPath));
 
         String script = AppCatalog.buildLaunchScript(ctx, inst, app);
         Bitmap icon = AppCatalog.getCachedIcon(ctx, inst, app);
@@ -229,8 +234,7 @@ public final class AppProcessRunner {
             "Launching app: " + app.name + " (" + app.execClean + ")");
         AppLogStore.append(inst.id, AppLogStore.CAT_APP, tag, "$ " + launchCmd);
 
-        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(
-            ctx, sess.rootfs, sess.shell, script, sess.binds, sess.fakeRoot, sess.username);
+        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(ctx, spec, script);
         if (proc == null) {
             notifyLaunchError(token, I18n.t(S.svc_err_spawn_guest));
             return;
