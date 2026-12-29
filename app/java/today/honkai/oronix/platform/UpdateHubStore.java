@@ -41,6 +41,7 @@ import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.distro.SharedNixStore;
+import today.honkai.oronix.distro.SystemRuntime;
 import today.honkai.oronix.gpu.GpuCatalogLogic;
 import today.honkai.oronix.gpu.GpuDeviceProbe;
 import today.honkai.oronix.gpu.GpuDriverStore;
@@ -758,10 +759,12 @@ public final class UpdateHubStore {
                     return;
                 }
 
-                /* Tier 1 silent data refreshes (official ETag-validated only). */
-                try {
-                    SharedNixStore.channel(app, ChannelLogic.PACKAGES).refreshPointer(null);
-                } catch (Throwable ignored) {}
+                /* Tier 1 silent data refresh: the packages channel root (templates, Store, GPU drivers, mirrors). */
+                if (SystemRuntime.isReady(app)) {
+                    try {
+                        SharedNixStore.refreshPackages(app, null, null);
+                    } catch (Throwable ignored) {}
+                }
 
                 /* Tier 2 update metadata refreshes (zero binary downloads). */
                 fetchDirectPackageOnline(app, UpdateManifestLogic.ID_ORONIX, null);
@@ -837,16 +840,15 @@ public final class UpdateHubStore {
             }
         }
 
-        /* 2. Packages channel pointer (base updates) */
-        if (!cancelled) {
+        /* 2. Packages channel pointer (base updates); the one-time setup fetches the first root. */
+        if (!cancelled && SystemRuntime.isReady(app)) {
             if (isCancelled(cancel)) {
                 cancelled = true;
             } else {
                 notifyStage(onStage, STAGE_CHANNEL);
-                ChannelStore packages = SharedNixStore.channel(app, ChannelLogic.PACKAGES);
-                String before = packages.cachedPointer();
+                String before = SharedNixStore.channel(app, ChannelLogic.PACKAGES).cachedPointer();
                 try {
-                    String root = packages.refreshPointer(cancel);
+                    String root = SharedNixStore.refreshPackages(app, cancel, null).root;
                     if (!root.equals(before)) anyUpdated = true;
                 } catch (HttpClient.CancelledException ce) {
                     cancelled = true;
