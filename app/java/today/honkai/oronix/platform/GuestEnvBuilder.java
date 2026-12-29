@@ -1,6 +1,5 @@
 package today.honkai.oronix.platform;
 
-import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import today.honkai.oronix.core.GuestConfigLogic;
@@ -8,18 +7,6 @@ import today.honkai.oronix.core.GuestConfigLogic;
 /** Guest launch environment policy shared by PTY and pipe sessions. */
 final class GuestEnvBuilder {
     private GuestEnvBuilder() {}
-
-    static String findRuntimeDir(String[] preparedBinds) {
-        if (preparedBinds == null) return null;
-        String suffix = ":/run/user/0";
-        for (String bind : preparedBinds) {
-            if (bind == null || bind.length() <= suffix.length() || !bind.endsWith(suffix)) continue;
-            String host = bind.substring(0, bind.length() - suffix.length());
-            // Reserve space for marker names on the first matching bind.
-            return host.getBytes(StandardCharsets.UTF_8).length + 32 <= 4096 ? host : null;
-        }
-        return null;
-    }
 
     static String formatPulseServer(int pulsePort, boolean hasRuntimeDir) {
         return pulsePort > 0 && pulsePort <= 65535 && hasRuntimeDir ? "tcp:127.0.0.1:" + pulsePort : "";

@@ -19,24 +19,6 @@ public final class GuestEnvBuilderTest {
         passed++;
     }
 
-    private static void testRuntimeDir() {
-        String suffix = ":/run/user/0";
-        expect(null, GuestEnvBuilder.findRuntimeDir(null));
-        expect(null, GuestEnvBuilder.findRuntimeDir(new String[0]));
-        expect(null, GuestEnvBuilder.findRuntimeDir(new String[] {
-            null, "", suffix, "/run/user/0", "/a:/run/user/00", "/b:/run/user/0/",
-            "/c:/run/user/0:ro", "/d:/run/user/0:rw"
-        }));
-        expect("/first", GuestEnvBuilder.findRuntimeDir(new String[] {
-            null, suffix, "/tools:/run/oronix/api-tools:ro", "/first" + suffix, "/second" + suffix
-        }));
-        expect("relative:host", GuestEnvBuilder.findRuntimeDir(new String[] { "relative:host" + suffix }));
-        for (String host : new String[] { "a".repeat(4064), "文本".repeat(676) + "🍉🍉" }) {
-            expect(host, GuestEnvBuilder.findRuntimeDir(new String[] { host + suffix }));
-            expect(null, GuestEnvBuilder.findRuntimeDir(new String[] { host + "a" + suffix, "/next" + suffix }));
-        }
-    }
-
     private static void testPulseServer() {
         for (int port : new int[] { -1, 0, 65536, 70000 }) {
             expect("", GuestEnvBuilder.formatPulseServer(port, true));
@@ -185,7 +167,6 @@ public final class GuestEnvBuilderTest {
     }
 
     public static void main(String[] args) {
-        testRuntimeDir();
         testPulseServer();
         testDisplay();
         testVkIcd();

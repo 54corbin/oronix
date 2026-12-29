@@ -10,7 +10,8 @@ final class GuestEnvProbe {
     private GuestEnvProbe() {}
 
     static String[] buildLaunchEnv(GuestLaunchSpec spec) {
-        String rtDir = GuestEnvBuilder.findRuntimeDir(spec.preparedBinds);
+        if (spec == null || !spec.valid) return null;
+        String rtDir = spec.runtimeHostDir;
         boolean hasRt = rtDir != null;
         String pulseServer = GuestEnvBuilder.formatPulseServer(PulseServer.port(), hasRt);
         boolean hasBus = false;
@@ -27,7 +28,7 @@ final class GuestEnvProbe {
 
         String rootfsPath = spec.rootfsPath;
         String vkIcd = "";
-        if (rootfsPath != null && rootfsPath.startsWith("/")) {
+        if (rootfsPath.startsWith("/")) {
             String rawIcd = PosixFs.readPrivateTextNoFollow(new File(rootfsPath, "etc/oronix/vk-icd"), 1024);
             if (rawIcd != null && !rawIcd.isEmpty()) {
                 boolean hasCustom = PosixFs.isRegularFileNoFollow(new File(rootfsPath, "etc/oronix/vk-icd-custom"));

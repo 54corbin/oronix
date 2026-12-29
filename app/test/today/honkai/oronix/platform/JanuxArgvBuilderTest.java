@@ -29,48 +29,31 @@ public final class JanuxArgvBuilderTest {
             "Expected " + expected + ", got " + Arrays.toString(actual));
     }
 
-    private static void testPrepareBinds() {
-        String[] empty = {};
-        check(JanuxArgvBuilder.prepareBinds(null).length == 0, "null binds");
-        check(JanuxArgvBuilder.prepareBinds(empty) != empty, "fresh empty snapshot");
-        String[] raw = { "/a:/run/oronix/usb-tools:ro" };
-        String[] launchBinds = JanuxArgvBuilder.prepareBinds(raw);
-        raw[0] = "/b:/other";
-        check(Arrays.equals(launchBinds, new String[] { "/a:/run/oronix/usb-tools:ro" }), "snapshot isolation");
-        checkArgv(JanuxArgvBuilder.build(JANUX, ROOTFS, SHELL, "id", launchBinds, true, null),
-            launchBinds, JANUX, "--append-path", "/run/oronix/usb-tools", "--", ROOTFS, SHELL, "-lc", "id");
-
-        raw = new String[130];
-        raw[0] = "/first";
-        raw[1] = "";
-        raw[127] = "/last";
-        raw[128] = "/too-late";
-        raw[129] = "/ignored\0";
-        check(Arrays.equals(JanuxArgvBuilder.prepareBinds(raw), new String[] { "/first", "/last" }),
-            "truncate before filtering null and empty entries");
-        raw[127] = "/bad\0bind";
-        check(JanuxArgvBuilder.prepareBinds(raw) == null, "reject embedded NUL in retained bind");
+    private static GuestLaunchSpec spec(String[] binds, boolean fakeRoot, String username) {
+        return new GuestLaunchSpec(ROOTFS, SHELL, binds, fakeRoot, username, false, null);
     }
 
     private static void testInvalidInputs() {
-        String[] binds = JanuxArgvBuilder.prepareBinds(new String[] { "/work" });
+        GuestLaunchSpec valid = spec(null, true, null);
+        check(JanuxArgvBuilder.build(JANUX, null, "id") == null, "null spec");
         for (String bad : new String[] { null, "", "/bad\0path" }) {
-            check(JanuxArgvBuilder.build(bad, ROOTFS, SHELL, "id", binds, true, null) == null, "janux path");
-            check(JanuxArgvBuilder.build(JANUX, bad, SHELL, "id", binds, true, null) == null, "rootfs path");
-            check(JanuxArgvBuilder.build(JANUX, ROOTFS, bad, "id", binds, true, null) == null, "shell path");
+            check(JanuxArgvBuilder.build(bad, valid, "id") == null, "janux path");
+            GuestLaunchSpec rootfs = new GuestLaunchSpec(bad, SHELL, null, true, null, false, null);
+            GuestLaunchSpec shell = new GuestLaunchSpec(ROOTFS, bad, null, true, null, false, null);
+            check(JanuxArgvBuilder.build(JANUX, rootfs, "id") == null, "rootfs path");
+            check(JanuxArgvBuilder.build(JANUX, shell, "id") == null, "shell path");
         }
-        check(JanuxArgvBuilder.build(JANUX, ROOTFS, SHELL, "i\0d", binds, true, null) == null, "NUL in cmd");
-        check(JanuxArgvBuilder.build(JANUX, ROOTFS, SHELL, "id", binds, true, "a\0b") == null, "NUL in user");
-        binds[0] = "/a:/b\0c";
-        check(JanuxArgvBuilder.build(JANUX, ROOTFS, SHELL, "id", binds, false, null) == null, "NUL in bind");
+        check(JanuxArgvBuilder.build(JANUX, valid, "i\0d") == null, "NUL in cmd");
+        check(JanuxArgvBuilder.build(JANUX, spec(null, true, "a\0b"), "id") == null, "NUL in user");
+        GuestLaunchSpec nulBind = spec(new String[] { "/a:/b\0c" }, false, null);
+        check(JanuxArgvBuilder.build(JANUX, nulBind, "id") == null, "NUL in bind");
 
         String[] ignored = {
             "/a:/run/oronix", "/b:/run/oronix/usb-tools-extra:ro", "/c:/run/oronix/api-tools/sub",
             ":/run/oronix/usb-tools:ro", ":/run/oronix/api-tools", ":/work:rw",
             "/d:/run/oronix/api-tools:RO", "/e:/run/oronix/usb-tools:rw:extra", "/f:/run/oronix/api-tools:"
         };
-        checkArgv(JanuxArgvBuilder.build(JANUX, ROOTFS, SHELL, "id",
-            JanuxArgvBuilder.prepareBinds(ignored), false, null), ignored,
+        checkArgv(JanuxArgvBuilder.build(JANUX, spec(ignored, false, null), "id"), ignored,
             JANUX, "--no-fake-root", "--ro-root",
             "-w", "/tmp", "-w", "/var/tmp", "-w", "/run/user/0", "-w", "/root", "-w", "/mnt",
             "--", ROOTFS, SHELL, "-lc", "id");
@@ -89,12 +72,11 @@ public final class JanuxArgvBuilderTest {
             "/proc", "/bin", "/sbin", "/lib", "/lib64", "/var/tmp/sub", "/work/./sub", "/work/..",
             "/data/api:/run/oronix/api-tools///:ro", "/data/usb:/run/oronix/usb-tools/:rw"
         };
-        checkArgv(JanuxArgvBuilder.build(JANUX, ROOTFS, SHELL, "echo ok",
-            JanuxArgvBuilder.prepareBinds(raw), true, "office"), raw,
+        checkArgv(JanuxArgvBuilder.build(JANUX, spec(raw, true, "office"), "echo ok"), raw,
             JANUX, "--append-path", "/run/oronix/usb-tools", "--append-path", "/run/oronix/api-tools",
             "--", ROOTFS, SHELL, "-lc", "echo ok");
-        checkArgv(JanuxArgvBuilder.build(JANUX, ROOTFS, "/bin/bash", "wps",
-            JanuxArgvBuilder.prepareBinds(raw), false, "office"), raw,
+        GuestLaunchSpec bash = new GuestLaunchSpec(ROOTFS, "/bin/bash", raw, false, "office", false, null);
+        checkArgv(JanuxArgvBuilder.build(JANUX, bash, "wps"), raw,
             JANUX, "--no-fake-root", "--user", "office", "--ro-root",
             "-w", "/tmp", "-w", "/var/tmp", "-w", "/run/user/0", "-w", "/home/office", "-w", "/mnt",
             "-w", "/work", "-w", "/sdcard", "-w", "/opt/myproj", "-w", "/home/shared",
@@ -104,18 +86,14 @@ public final class JanuxArgvBuilderTest {
 
     private static void testLoginAndHome() {
         for (String cmd : new String[] { null, "" }) {
-            String[] binds = JanuxArgvBuilder.prepareBinds(null);
-            checkArgv(JanuxArgvBuilder.build(JANUX, ROOTFS, SHELL, cmd, binds, false, null), binds,
+            checkArgv(JanuxArgvBuilder.build(JANUX, spec(null, false, null), cmd), new String[0],
                 JANUX, "--no-fake-root", "--ro-root",
                 "-w", "/tmp", "-w", "/var/tmp", "-w", "/run/user/0", "-w", "/root", "-w", "/mnt",
                 "--", ROOTFS, SHELL, "-l");
         }
-        for (String username : new String[] { "root", "Bad/user", "1name", "a".repeat(33) }) {
-            String[] binds = JanuxArgvBuilder.prepareBinds(null);
-            checkArgv(JanuxArgvBuilder.build(JANUX, ROOTFS, SHELL, null, binds, false, username), binds,
-                JANUX, "--no-fake-root", "--user", username, "--ro-root",
-                "-w", "/tmp", "-w", "/var/tmp", "-w", "/run/user/0", "-w", "/root", "-w", "/mnt",
-                "--", ROOTFS, SHELL, "-l");
+        for (String username : new String[] { "root", "guest", " alice", "Bad/user", "1name", "a".repeat(33) }) {
+            check(JanuxArgvBuilder.build(JANUX, spec(null, false, username), null) == null,
+                "invalid --user " + username);
         }
     }
 
@@ -124,8 +102,7 @@ public final class JanuxArgvBuilderTest {
         for (int i = 1; i <= 126; i++) raw[i - 1] = "/host/d" + i + ":/custom/d" + i;
         raw[126] = "/run/oronix/api-tools";
         raw[127] = "/host/usb:/run/oronix/usb-tools:ro";
-        String[] argv = JanuxArgvBuilder.build(JANUX, ROOTFS, SHELL, "true",
-            JanuxArgvBuilder.prepareBinds(raw), false, "alice");
+        String[] argv = JanuxArgvBuilder.build(JANUX, spec(raw, false, "alice"), "true");
         List<String> expected = new ArrayList<>(Arrays.asList(
             JANUX, "--no-fake-root", "--user", "alice", "--ro-root",
             "-w", "/tmp", "-w", "/var/tmp", "-w", "/run/user/0", "-w", "/home/alice", "-w", "/mnt"));
@@ -144,8 +121,7 @@ public final class JanuxArgvBuilderTest {
             "/a:/upper:RO", "/b:/extra:rw:extra", "/bare///", "/c:/bare//:rw",
             "/nix2", "/etc2", "/tmp2", "/home/office2"
         };
-        checkArgv(JanuxArgvBuilder.build(JANUX, ROOTFS, SHELL, "vulkaninfo",
-            JanuxArgvBuilder.prepareBinds(raw), false, "office"), raw,
+        checkArgv(JanuxArgvBuilder.build(JANUX, spec(raw, false, "office"), "vulkaninfo"), raw,
             JANUX, "--no-fake-root", "--user", "office", "--ro-root",
             "-w", "/tmp", "-w", "/var/tmp", "-w", "/run/user/0", "-w", "/home/office", "-w", "/mnt",
             "-w", "/opt/rw_dir", "-w", "/bare", "-w", "/nix2", "-w", "/etc2", "-w", "/tmp2", "-w", "/home/office2",
@@ -154,7 +130,6 @@ public final class JanuxArgvBuilderTest {
     }
 
     public static void main(String[] args) {
-        testPrepareBinds();
         testInvalidInputs();
         testFakeRootAndNonRoot();
         testLoginAndHome();

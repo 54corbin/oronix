@@ -22,11 +22,8 @@ public final class GuestProcessLauncher {
     }
 
     public static SpawnedProcess spawnPty(Context ctx, GuestLaunchSpec spec, String cmd, int cols, int rows) {
-        if (spec == null || spec.preparedBinds == null) return null;
         String janux = JanuxBinary.path(ctx);
-        if (janux.isEmpty()) return null;
-        String[] argv = JanuxArgvBuilder.build(janux, spec.rootfsPath, spec.shellPath, cmd,
-            spec.preparedBinds, spec.fakeRoot, spec.username);
+        String[] argv = JanuxArgvBuilder.build(janux, spec, cmd);
         if (argv == null) return null;
         String[] envp = GuestEnvProbe.buildLaunchEnv(spec);
         if (envp == null) return null;
@@ -34,11 +31,9 @@ public final class GuestProcessLauncher {
     }
 
     public static SpawnedProcess spawnPipe(Context ctx, GuestLaunchSpec spec, String cmd) {
-        if (spec == null || spec.preparedBinds == null || cmd == null) return null;
+        if (cmd == null) return null;
         String janux = JanuxBinary.path(ctx);
-        if (janux.isEmpty()) return null;
-        String[] argv = JanuxArgvBuilder.build(janux, spec.rootfsPath, spec.shellPath, cmd,
-            spec.preparedBinds, spec.fakeRoot, spec.username);
+        String[] argv = JanuxArgvBuilder.build(janux, spec, cmd);
         if (argv == null) return null;
         String[] envp = GuestEnvProbe.buildLaunchEnv(spec);
         if (envp == null) return null;

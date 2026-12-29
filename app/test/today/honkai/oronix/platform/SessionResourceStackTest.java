@@ -74,11 +74,19 @@ public final class SessionResourceStackTest {
     }
 
     private static void bindTargets() {
-        for (String mode : List.of("", ":ro", ":rw")) {
+        for (String mode : List.of("", ":ro", ":rw", "/", "//:ro", "///:rw")) {
             check(SessionResourceStack.hasRuntimeBind(new String[]{null, "/user:/run/user/0" + mode}),
                 "user runtime override " + mode);
         }
-        String[] binds = {"/sock:/run/user/0/wayland-0", "/tools:/run/oronix/usb-tools:ro"};
+        check(SessionResourceStack.hasRuntimeBind(new String[]{"/run/user/0/"}), "bare runtime bind");
+        for (String invalid : List.of(":/run/user/0", "relative:host:/run/user/0", "/a:/run/user/0:",
+                "/a:/run/user/0:RO", "/b:/run/user/0:rw:ro", "/c:/run/user/0:other", "/d\0:/run/user/0")) {
+            check(!SessionResourceStack.hasRuntimeBind(new String[]{invalid}), "invalid runtime bind " + invalid);
+        }
+        check(!SessionResourceStack.hasBindGuest(new String[]{"/a:relative", "relative"}, "relative"),
+            "relative guest");
+        check(!SessionResourceStack.hasBindGuest(new String[]{"/a:/:rw", "///"}, "/"), "root guest");
+        String[] binds = {"/sock:/run/user/0/wayland-0", "/tools:/run/oronix/usb-tools///:ro"};
         check(!SessionResourceStack.hasRuntimeBind(binds), "nested socket does not override runtime");
         check(SessionResourceStack.hasBindGuest(binds, "/run/oronix/usb-tools"), "read-only tools bind");
         check(!SessionResourceStack.hasBindGuest(binds, "/run/oronix/vtty"), "tools alone do not enable vtty");

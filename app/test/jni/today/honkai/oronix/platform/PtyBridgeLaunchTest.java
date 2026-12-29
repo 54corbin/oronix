@@ -113,9 +113,9 @@ public final class PtyBridgeLaunchTest {
         rejectLinkAndDir(custom, vkTarget, "VK_DRIVER_FILES", null);
         Files.createFile(custom);
         expect(probe(root, new String[0]), "VK_DRIVER_FILES", hw);
-        for (String invalid : new String[] {null, "root"}) {
-            expect(probe(invalid, binds), "VK_DRIVER_FILES", null);
-        }
+        expect(probe("root", binds), "VK_DRIVER_FILES", null);
+        GuestLaunchSpec missingRoot = new GuestLaunchSpec(null, shell, binds, true, null, false, null);
+        check(GuestEnvProbe.buildLaunchEnv(missingRoot) == null, "probed an invalid spec");
         Files.delete(custom);
         Files.delete(icd);
         System.out.println("PASS Layer 2: AF_UNIX, marker types, vk-icd size limit and writerless FIFO (" + elapsed + " ms)");
@@ -194,7 +194,11 @@ public final class PtyBridgeLaunchTest {
                 Files.delete(usb);
             }
             AtomicReference<String> display = new AtomicReference<>(":7");
-            GuestLaunchSpec live = new GuestLaunchSpec(root, shell, binds, true, null, true, display::get);
+            String rwRuntime = rt + ":/run/user/0:rw";
+            String[] roFirst = {tmp.resolve("bind") + ":/run/user/0:ro", rwRuntime};
+            checkSession(pipeEnv(new GuestLaunchSpec(root, shell, roFirst, true, null, true, display::get)), false);
+            GuestLaunchSpec live = new GuestLaunchSpec(root, shell, new String[] {rwRuntime},
+                true, null, true, display::get);
             checkSession(pipeEnv(live), true);
             display.set(":8");
             checkDisplay(pipeEnv(live), ":8");
@@ -202,7 +206,7 @@ public final class PtyBridgeLaunchTest {
                 display.set(invalid);
                 checkDisplay(pipeEnv(live), null);
             }
-            System.out.println("PASS 3B.1: dynamic displaySource to envp on one spec, legacy file ignored");
+            System.out.println("PASS 3B.1: :rw runtime, :ro precedence, dynamic displaySource, legacy file ignored");
 
             for (int slot : new int[] {128, 129}) {
                 String[] mounts = new String[slot];
@@ -266,8 +270,7 @@ public final class PtyBridgeLaunchTest {
 
         // Change only the generated -w /work pair for the negative control.
         String exe = JanuxBinary.path(ctx);
-        List<String> argv = new ArrayList<>(Arrays.asList(
-            JanuxArgvBuilder.build(exe, root, shell, write, work.preparedBinds, work.fakeRoot, work.username)));
+        List<String> argv = new ArrayList<>(Arrays.asList(JanuxArgvBuilder.build(exe, work, write)));
         int index = argv.indexOf("/work");
         check(index > 0 && argv.get(index - 1).equals("-w"), "missing generated -w /work");
         argv.subList(index - 1, index + 1).clear();
@@ -341,7 +344,9 @@ public final class PtyBridgeLaunchTest {
         Arrays.fill(manyVars, "K=V");
         Map<String, String> before = launchFds();
         GuestLaunchSpec nulBind = new GuestLaunchSpec(root, shell, new String[] {"/bad\0bind"}, true, null, false, null);
-        for (GuestLaunchSpec spec : new GuestLaunchSpec[] {null, nulBind}) {
+        GuestLaunchSpec reserved = new GuestLaunchSpec(root, shell, binds, false, "guest", false,
+            () -> { throw new AssertionError("display read for invalid user"); });
+        for (GuestLaunchSpec spec : new GuestLaunchSpec[] {null, nulBind, reserved}) {
             check(GuestProcessLauncher.spawnPty(ctx, spec, null, 80, 24) == null, "PTY accepted invalid spec");
             checkLaunchFds(before, "PTY launch fds changed for invalid spec");
             check(GuestProcessLauncher.spawnPipe(ctx, spec, "true") == null, "pipe accepted invalid spec");
@@ -361,7 +366,7 @@ public final class PtyBridgeLaunchTest {
         reject("missing equals", exe, argv, new String[] {"A=1", "bad"});
         reject("empty key", exe, argv, new String[] {"=val"});
         checkLaunchFds(before, "launch fds changed across negative JNI calls");
-        System.out.println("PASS 3E: 4 invalid launches and 26 invalid JNI calls returned null, 0 launch fd leaks");
+        System.out.println("PASS 3E: 6 invalid launches and 26 invalid JNI calls returned null, 0 launch fd leaks");
     }
 
     public static void main(String[] args) throws Exception {

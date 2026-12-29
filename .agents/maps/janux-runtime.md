@@ -5,13 +5,15 @@
 
 ## Execution boundary
 
-`GuestProcessLauncher` takes a `GuestLaunchSpec` for each PTY or pipe launch. Its fixed inputs are the rootfs, shell, prepared binds, fake-root mode, username and SDL HID policy. `JanuxArgvBuilder` and `GuestEnvProbe` share the bind snapshot. Truncate to 128 slots before skipping empty entries.
+`GuestProcessLauncher` takes a `GuestLaunchSpec` for each PTY or pipe launch. The spec validates the rootfs, shell and username, derives the home path and parses the first 128 bind slots once. Null and empty slots count toward the limit. `JanuxArgvBuilder` and `GuestEnvProbe` consume these results.
 
-`GuestEnvProbe` checks `PulseServer.port()` and Vulkan ICD files at launch. With a `/run/user/0` bind it also checks the `bus` socket and `wl-dmabuf` marker. SDL HID requires that bind and an explicit request. Standalone commands, daemons and Portal helpers pass `false` for SDL HID.
+`SessionResourceStack` uses the same parser to respect user binds, including read-only overrides. The first valid `/run/user/0` bind wins after trimming guest trailing slashes. A bare path, a read-only bind or a host path over 4064 UTF-8 bytes disables Android runtime probes even if a later bind is writable.
 
-Session launches and native Portal file choosers get a live `DISPLAY` supplier from the owning session’s `XwaylandSupervisor` when available. With a runtime bind, `GuestEnvProbe` calls the supplier once per launch. It no longer reads legacy `<rtDir>/xwayland-display` files, even in custom runtime binds.
+`GuestEnvProbe` checks `PulseServer.port()` and Vulkan ICD files at launch. With a usable runtime directory it also checks the `bus` socket and `wl-dmabuf` marker. SDL HID requires that directory and an explicit request. Standalone commands, daemons and Portal helpers pass `false` for SDL HID.
 
-The pure-JVM `GuestEnvBuilder` finds the runtime directory, validates display and ICD values and builds `envp` from `System.getenv()`. It omits `DISPLAY` without a runtime bind or a valid display, including when Xwayland is closed, stopping or pending respawn.
+Session launches and native Portal file choosers get a live `DISPLAY` supplier from the owning session’s `XwaylandSupervisor` when available. With a usable runtime directory, `GuestEnvProbe` calls the supplier once per launch. It no longer reads legacy `<rtDir>/xwayland-display` files, even in custom runtime binds.
+
+The pure-JVM `GuestEnvBuilder` validates display and ICD values and builds `envp` from `System.getenv()`. It omits `DISPLAY` without a usable runtime directory or a valid display, including when Xwayland is closed, stopping or pending respawn.
 
 The pinned JNI entry `app/java/today/honkai/oronix/PtyBridge.java` passes both vectors to `app/jni/pty/ptybridge.c`, which copies them before opening the PTY or pipe and calling `fork`. The child uses async-signal-safe operations to `execve` into `libjanux.so` or report errno on stderr and `_exit(127)` on failure.
 
@@ -23,7 +25,7 @@ The Unity Build includes the policy before `janux/src/jx_elf.c` defines `struct 
 
 - Compile the freestanding runtime through `janux/janux.c` as a single translation unit. Every raw host syscall must lie in `[__executable_start, _etext)`. Host and Android static PIE require zero libc, `PT_INTERP` and `R_X86_64_*` or `R_AARCH64_*` relocations. Align both Android libraries to 16 KB.
 - Require native arm64 before provisioning. Cross-check uname, Android 64-bit ABIs and packaged Janux ELF machine. Reject translated emulators.
-- Allow 128 binds including 23 reserved system slots (105 user). Pass each `-b` verbatim. For non-root launches emit `--ro-root` and at most 128 total `-w` paths (5 base plus up to 123 custom). Strip explicit `:rw` only when deriving `-w`. Skip `:ro`, empty and unknown options for `-w`.
+- Allow 128 binds including 23 reserved system slots (105 user). Pass each `-b` verbatim. For non-root launches emit `--ro-root` and at most 128 total `-w` paths (5 base plus up to 123 custom). Use normalized guest paths for `-w`. Skip `:ro`, empty and unknown options.
 - With a session bus, `GuestEnvBuilder` defaults `GTK_A11Y` to `none`. Janux discards host `PATH` and appends only explicit `--append-path` entries. `JanuxArgvBuilder` emits `--append-path` for exact tool binds in USB→API order. Mirror these in login profiles and test non-login launches.
 - The bridge also supplies wait status, child counting, NDK system properties and Unix `SOCK_SEQPACKET` IPC with nonblocking sends and `SCM_RIGHTS`. Receive with `MSG_CMSG_CLOEXEC`, cap at 16 FDs and close overflow.
 
