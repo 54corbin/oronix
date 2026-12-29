@@ -1224,7 +1224,7 @@ static int run_proc_net_post_exec(void) {
 }
 
 static int run_proc_net_tcp_fallback(void) {
-    /* Exercised under wrap_android_eacces --deny-proc-net-tcp in both fake-root & --no-fake-root modes. */
+    /* Exercised under wrap_android_eacces --deny-proc-net-tcp with both virtual and real credentials. */
     unsigned uid = (unsigned)getuid();
     char buf[65536];
 

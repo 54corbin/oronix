@@ -75,13 +75,16 @@ make clean
 
 ```bash
 make -C janux && make -C janux test
-./janux/janux [--no-fake-root] [--try-cwd <guest_dir>] [--ro-root] [-w <guest_path>]... [-b host[:guest[:ro|:rw]]]... <rootfs_dir> <guest_cmd> [args...]
+./janux/janux [--fake-root] [--try-cwd <guest_dir>] [--state-dir <host_dir>] [--ro-root] [-w <guest_path>]... [-b host[:guest[:ro|:rw]]]... [--] <rootfs_dir> <guest_cmd> [args...]
 ```
 
-带绑定挂载的使用示例：
+Janux 默认使用调用者的真实 UID 和 GID，传入 `--fake-root` 可模拟 Root。`--try-cwd` 接收客体绝对路径，`--state-dir` 接收除 `/` 以外的宿主绝对路径。省略 `--state-dir` 时，共享状态保存在 `<rootfs>/dev/shm/.sysv`，缺少 `dev/shm` 目录时回退到 `<rootfs>/tmp/.janux-sysv`。遇到未知选项时，Janux 以状态码 2 退出。
+
+以下示例启动模拟 Root 的 Shell，挂载两个目录并显式指定状态目录。
 
 ```bash
-./janux/janux -b "$HOME/nix:/nix" -b "$HOME/work:/mnt/work" ./work/nix-rootfs /bin/bash -l
+./janux/janux --fake-root --state-dir "$HOME/.janux-state" \
+  -b "$HOME/nix:/nix" -b "$HOME/work:/mnt/work" -- ./work/nix-rootfs /bin/bash -l
 ```
 
 ---

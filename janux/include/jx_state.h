@@ -111,7 +111,7 @@ static uint64_t *g_shared_dir_gen;
 static size_t g_shared_dir_gen_sz;
 #endif
 
-static int g_fake_root = 1;
+static int g_fake_root = 0;
 static int g_allow_ptrace_attach;
 static int g_tcgets2_denied;
 static int g_nl_bind_denied;

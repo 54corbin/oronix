@@ -655,7 +655,7 @@ static int exec_vpath_is_noexec(const char *vpath, int is_unlinked_fd) {
     return dmnt_is_noexec(vpath, c_strlen(vpath));
 }
 
-/* Enforce POSIX regular-file & execute permission checks (fake-root root/non-root and --no-fake-root). */
+/* Enforce POSIX regular-file & execute permission checks for virtual and real credentials. */
 static int exec_check_perm(const struct stat *st, const char *host_path,
                            int is_preopened, int is_unlinked_fd) {
     if (!S_ISREG(st->st_mode)) return -EACCES;

@@ -50,7 +50,7 @@ public final class JanuxArgvBuilderTest {
 
         String[] ignored = { ":/work:rw", "/host:/work:RO", "/host:/work:rw:extra", "/host:/work:" };
         checkArgv(JanuxArgvBuilder.build(JANUX, spec(ignored, false, null), "id"), ignored,
-            JANUX, "--no-fake-root", "--try-cwd", "/", "--ro-root",
+            JANUX, "--try-cwd", "/", "--ro-root",
             "-w", "/tmp", "-w", "/var/tmp", "-w", "/run/user/0", "-w", "/root", "-w", "/mnt",
             "--", ROOTFS, SHELL, "-lc", "id");
     }
@@ -69,19 +69,28 @@ public final class JanuxArgvBuilderTest {
             "/data/api:/run/oronix/api-tools///:ro", "/data/usb:/run/oronix/usb-tools/:rw"
         };
         checkArgv(JanuxArgvBuilder.build(JANUX, spec(raw, true, "office"), "echo ok"), raw,
-            JANUX, "--try-cwd", "/", "--", ROOTFS, SHELL, "-lc", "echo ok");
+            JANUX, "--fake-root", "--try-cwd", "/", "--state-dir", "/data/rt/.sysv",
+            "--", ROOTFS, SHELL, "-lc", "echo ok");
         GuestLaunchSpec bash = new GuestLaunchSpec(ROOTFS, "/bin/bash", raw, false, "office", false, null);
         checkArgv(JanuxArgvBuilder.build(JANUX, bash, "wps"), raw,
-            JANUX, "--no-fake-root", "--try-cwd", "/home/office", "--ro-root",
+            JANUX, "--try-cwd", "/home/office", "--state-dir", "/data/rt/.sysv", "--ro-root",
             "-w", "/tmp", "-w", "/var/tmp", "-w", "/run/user/0", "-w", "/home/office", "-w", "/mnt",
             "-w", "/work", "-w", "/sdcard", "-w", "/opt/myproj", "-w", "/home/shared",
             "--", ROOTFS, "/bin/bash", "-lc", "wps");
     }
 
+    private static void testRuntimePrecedence() {
+        for (String first : List.of("/first:/run/user/0:ro", "/run/user/0", "/" + "a".repeat(4064) + ":/run/user/0")) {
+            String[] binds = {first, "/second:/run/user/0:rw"};
+            checkArgv(JanuxArgvBuilder.build(JANUX, spec(binds, true, null), null), binds,
+                JANUX, "--fake-root", "--try-cwd", "/", "--", ROOTFS, SHELL, "-l");
+        }
+    }
+
     private static void testLoginAndHome() {
         for (String cmd : new String[] { null, "" }) {
             checkArgv(JanuxArgvBuilder.build(JANUX, spec(null, false, null), cmd), new String[0],
-                JANUX, "--no-fake-root", "--try-cwd", "/", "--ro-root",
+                JANUX, "--try-cwd", "/", "--ro-root",
                 "-w", "/tmp", "-w", "/var/tmp", "-w", "/run/user/0", "-w", "/root", "-w", "/mnt",
                 "--", ROOTFS, SHELL, "-l");
         }
@@ -93,16 +102,18 @@ public final class JanuxArgvBuilderTest {
 
     private static void testWritableLimit() {
         String[] raw = new String[128];
-        for (int i = 1; i <= 126; i++) raw[i - 1] = "/host/d" + i + ":/custom/d" + i;
+        for (int i = 1; i <= 125; i++) raw[i - 1] = "/host/d" + i + ":/custom/d" + i;
+        raw[125] = "/host/rt:/run/user/0:rw";
         raw[126] = "/run/oronix/api-tools";
         raw[127] = "/host/usb:/run/oronix/usb-tools:ro";
         String[] argv = JanuxArgvBuilder.build(JANUX, spec(raw, false, "alice"), "true");
         List<String> expected = new ArrayList<>(Arrays.asList(
-            JANUX, "--no-fake-root", "--try-cwd", "/home/alice", "--ro-root",
+            JANUX, "--try-cwd", "/home/alice", "--state-dir", "/host/rt/.sysv", "--ro-root",
             "-w", "/tmp", "-w", "/var/tmp", "-w", "/run/user/0", "-w", "/home/alice", "-w", "/mnt"));
         for (int i = 1; i <= 123; i++) Collections.addAll(expected, "-w", "/custom/d" + i);
         Collections.addAll(expected, "--", ROOTFS, SHELL, "-lc", "true");
         checkArgv(argv, raw, expected.toArray(new String[0]));
+        check(argv.length == 523, "maximum JNI argument count");
     }
 
     private static void testOptionsAndPrefixBoundaries() {
@@ -115,7 +126,7 @@ public final class JanuxArgvBuilderTest {
             "/nix2", "/etc2", "/tmp2", "/home/office2"
         };
         checkArgv(JanuxArgvBuilder.build(JANUX, spec(raw, false, "office"), "vulkaninfo"), raw,
-            JANUX, "--no-fake-root", "--try-cwd", "/home/office", "--ro-root",
+            JANUX, "--try-cwd", "/home/office", "--ro-root",
             "-w", "/tmp", "-w", "/var/tmp", "-w", "/run/user/0", "-w", "/home/office", "-w", "/mnt",
             "-w", "/opt/rw_dir", "-w", "/bare", "-w", "/nix2", "-w", "/etc2", "-w", "/tmp2", "-w", "/home/office2",
             "--", ROOTFS, SHELL, "-lc", "vulkaninfo");
@@ -124,6 +135,7 @@ public final class JanuxArgvBuilderTest {
     public static void main(String[] args) {
         testInvalidInputs();
         testFakeRootAndNonRoot();
+        testRuntimePrecedence();
         testLoginAndHome();
         testWritableLimit();
         testOptionsAndPrefixBoundaries();

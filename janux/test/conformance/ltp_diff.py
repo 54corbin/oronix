@@ -1000,12 +1000,10 @@ def execute_case(
         snap_target: Path | None = None
         snap_before: list[tuple[str, str, int, int, int, str]] | None = None
 
-        if entry.mode == "nofakeroot":
-            jx_cmd.append("--no-fake-root")
-        elif entry.mode == "fakeroot":
-            pass  # janux defaults to fakeroot
-        elif entry.mode == "overlay":
-            jx_cmd.append("--no-fake-root")
+        if entry.mode in ("fakeroot", "robind", "ro-root"):
+            jx_cmd.append("--fake-root")
+
+        if entry.mode == "overlay":
             ovl_lower = rootfs / "tmp" / "ovl_lower"
             ovl_upper = rootfs / "tmp" / "ovl_upper"
             ovl_work = rootfs / "tmp" / "ovl_work"
@@ -1022,14 +1020,14 @@ def execute_case(
             seed_ro_fixture(ro_host)
             snap_target = ro_host
             snap_before = snapshot_tree(ro_host)
-            # Keep default fakeroot so we prove :ro enforces EROFS even for virtual uid=0
+            # Prove :ro enforces EROFS even for virtual uid=0.
             bind_args.extend(["-b", f"{ro_host}:/tmp:ro"])
         elif entry.mode == "ro-root":
             seed_ro_fixture(rootfs / "tmp")
             snap_target = rootfs / "tmp"
             snap_before = snapshot_tree(rootfs / "tmp")
             jx_cmd.append("--ro-root")
-        else:
+        elif entry.mode not in ("nofakeroot", "fakeroot"):
             raise ValueError(f"Unsupported mode: {entry.mode}")
 
         jx_cmd.extend(bind_args)

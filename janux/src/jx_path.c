@@ -1309,18 +1309,45 @@ static void add_bind_mount(const char *spec) {
     g_nbinds++;
 }
 
-static void init_ipc_dir(void) {
+/* Absolute path length without trailing slashes, or zero for root or invalid input. */
+static size_t non_root_path_len(const char *s) {
+    if (!s || s[0] != '/') return 0;
+    size_t len = c_strlen(s);
+    if (len >= PATH_MAX_LEN) return 0;
+    while (len && s[len - 1] == '/') len--;
+    return len;
+}
+
+static void init_ipc_dir(const char *state_dir) {
     g_ipc_dir[0] = '\0';
     g_ipc_dir_len = 0;
-    int bi = find_bind_by_guest("/run/user/0");
-    if (bi >= 0 && c_strcmp(g_binds[bi].guest, "/run/user/0") == 0) {
-        size_t hl = g_binds[bi].host_len;
-        if (hl + 7 < sizeof(g_ipc_dir)) {
-            memcpy(g_ipc_dir, g_binds[bi].host, hl);
-            memcpy(g_ipc_dir + hl, "/.sysv", 7);
-            g_ipc_dir_len = hl + 6;
+    if (state_dir) {
+        long r = canonicalize_path(state_dir, O_PATH, g_ipc_dir, sizeof(g_ipc_dir));
+        if (r > 0) {
+            g_ipc_dir_len = (size_t)r;
             return;
         }
+        /* The state directory may be created on first use. Resolve its parent now. */
+        size_t len = non_root_path_len(state_dir);
+        if (!len || len >= sizeof(g_ipc_dir)) return;
+        size_t slash = len - 1;
+        while (slash && state_dir[slash] != '/') slash--;
+        size_t prefix = 0;
+        if (slash) {
+            char parent[PATH_MAX_LEN];
+            memcpy(parent, state_dir, slash);
+            parent[slash] = '\0';
+            r = canonicalize_path(parent, O_PATH, g_ipc_dir, sizeof(g_ipc_dir));
+            if (r > 0 && (size_t)r + (len - slash) < sizeof(g_ipc_dir)) {
+                prefix = r == 1 ? 0 : (size_t)r;
+                state_dir += slash;
+                len -= slash;
+            }
+        }
+        memcpy(g_ipc_dir + prefix, state_dir, len);
+        g_ipc_dir_len = prefix + len;
+        g_ipc_dir[g_ipc_dir_len] = '\0';
+        return;
     }
     const char *base = (g_rootfs_len == 1 && g_rootfs[0] == '/') ? "" : g_rootfs;
     size_t bl = c_strlen(base);

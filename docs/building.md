@@ -75,13 +75,16 @@ If signing variables are omitted, `tools/sign-apk.sh` reads `./keystore.properti
 
 ```bash
 make -C janux && make -C janux test
-./janux/janux [--no-fake-root] [--try-cwd <guest_dir>] [--ro-root] [-w <guest_path>]... [-b host[:guest[:ro|:rw]]]... <rootfs_dir> <guest_cmd> [args...]
+./janux/janux [--fake-root] [--try-cwd <guest_dir>] [--state-dir <host_dir>] [--ro-root] [-w <guest_path>]... [-b host[:guest[:ro|:rw]]]... [--] <rootfs_dir> <guest_cmd> [args...]
 ```
 
-Example with bind mounts:
+Janux uses the caller’s real UID and GID by default. Pass `--fake-root` for virtual root. `--try-cwd` takes an absolute guest path and `--state-dir` takes an absolute host path other than `/`. Without `--state-dir`, Janux stores shared state in `<rootfs>/dev/shm/.sysv` or, when `dev/shm` is absent, `<rootfs>/tmp/.janux-sysv`. Unknown options exit with status 2.
+
+This example starts a virtual root shell with two binds and an explicit state directory.
 
 ```bash
-./janux/janux -b "$HOME/nix:/nix" -b "$HOME/work:/mnt/work" ./work/nix-rootfs /bin/bash -l
+./janux/janux --fake-root --state-dir "$HOME/.janux-state" \
+  -b "$HOME/nix:/nix" -b "$HOME/work:/mnt/work" -- ./work/nix-rootfs /bin/bash -l
 ```
 
 ---

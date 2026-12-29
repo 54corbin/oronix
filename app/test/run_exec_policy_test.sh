@@ -104,8 +104,8 @@ if [[ "$ARCH" == aarch64 || "$ARCH" == arm64 ]]; then
 fi
 echo '[PASS] Foreign ELF overrides and ENOEXEC'
 
+expect ZINK_PRELOAD_OK "$JANUX_BIN" --fake-root "$ROOT" /bin/policy --zink-preload
 expect ZINK_PRELOAD_OK "$JANUX_BIN" "$ROOT" /bin/policy --zink-preload
-expect ZINK_PRELOAD_OK "$JANUX_BIN" --no-fake-root "$ROOT" /bin/policy --zink-preload
 gpu=(WAYLAND_DISPLAY=wayland-0 MESA_LOADER_DRIVER_OVERRIDE=zink)
 restored='PRELOAD=/run/user/0/libzinkkopper.so|ZINK=0x5a1c|OTHER=0x0|FIRST=2'
 unset_out='PRELOAD=<unset>|ZINK=0x0|OTHER=0x0|FIRST=0'
@@ -115,6 +115,6 @@ expect "$unset_out" "${gpu[@]}" "$JANUX_PURE_BIN" "$ROOT" /bin/policy --zink-chi
 expect "$restored" "${gpu[@]}" "$JANUX_NOBINFMT_BIN" "$ROOT" /bin/policy --zink-child
 if [[ "$(id -u)" != 0 ]]; then
     chmod 000 "$ROOT/run/user/0/libzinkkopper.so"
-    expect ZINK_PRELOAD_SINGLE_OK "$JANUX_BIN" --no-fake-root "$ROOT" /bin/policy --zink-preload "$unset_out"
+    expect ZINK_PRELOAD_SINGLE_OK "$JANUX_BIN" "$ROOT" /bin/policy --zink-preload "$unset_out"
 fi
 echo '[PASS] Zink LD_PRELOAD'

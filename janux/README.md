@@ -33,7 +33,7 @@
 - **In-Process Dynamic Mount Table, Virtual Namespaces & Userspace OverlayFS (`src/jx_mount.c`, `src/jx_overlay.c`, `JANUX_ENABLE_DYN_MOUNT=1`)**:
   - Zero overhead in static mode; lazily promotes `/`, `-b` binds, and implicit `/proc`/`/sys`/`/dev`/`/dev/shm` into a 512-entry `.bss` mount table (256 KiB string arena, seqlock readers, fork-safe spinlock writer, compaction GC) on the first `clone(CLONE_NEW*)`/`unshare`/`mount`/`pivot_root`/`mount_setattr`, or at startup when `--ro-root` is passed.
   - **Read-only CLI binds (`-b host:guest:ro` / `:rw`) & rootfs write protection (`--ro-root` + repeatable `-w <guest_path>`)**:
-    - CLI `-b host:guest:ro` binds (such as `/host/tools:/opt/tools:ro`) enforce `-EROFS` in both static and dynamic mount modes with an immutable `DMNT_LOCK_RDONLY` lock that neither `--ro-root`/`-w` nor guest `MS_REMOUNT`/`mount_setattr` can clear (`-EPERM`), trap `fchmod`/`fchown`/`fsetxattr`/`fremovexattr` (including under `--no-fake-root`) and `fstatfs` (`ST_RDONLY`), and enforce RO containment across `/proc/(self|thread-self|<pid>)[/task/<tid>]/(fd|cwd|root|map_files|exe)` magic symlinks.
+    - CLI `-b host:guest:ro` binds (such as `/host/tools:/opt/tools:ro`) enforce `-EROFS` in both static and dynamic mount modes with an immutable `DMNT_LOCK_RDONLY` lock that neither `--ro-root`/`-w` nor guest `MS_REMOUNT`/`mount_setattr` can clear (`-EPERM`), trap `fchmod`/`fchown`/`fsetxattr`/`fremovexattr` with both real and virtual credentials and `fstatfs` (`ST_RDONLY`), and enforce RO containment across `/proc/(self|thread-self|<pid>)[/task/<tid>]/(fd|cwd|root|map_files|exe)` magic symlinks.
     - `--ro-root` initializes `/` and all CLI `-b` mounts with `DMNT_RDONLY` (preserving `DMNT_LOCK_RDONLY` on `:ro` binds and keeping `/proc`, `/sys`, `/dev`, and `/dev/shm` writable), resolves symlinks on each `-w` target (up to 128 entries) without overriding `DMNT_LOCK_RDONLY` mounts, exposes `ST_RDONLY` via `statfs`/`fstatfs`, blocks `AF_UNIX` `bind()` and mountpoint `unlink`/`rmdir`/`rename` on RO parents (`-EROFS`/`-EBUSY`), keeps virtual char-device placeholders (`/dev/input/event*`, `/dev/hidraw*`, `/dev/bus/usb/BBB/DDD`) usable for `O_RDWR`/`access(W_OK)`, and leaves `g_dyn_mnt_topo_dirty == 0` so Layer 1–3 read fast paths incur zero overhead.
   - Supports real `bwrap` (including `--overlay`, `--tmp-overlay`, `--ro-overlay`, `--unshare-net`, `--unshare-all`, and `--seccomp <fd>`) and Nix `buildFHSEnv` without host mount/userns syscalls or `close()`/`write()`/`recvfrom()`/`lseek()` traps (`MS_BIND`/`MS_REC`, single-file binds, `tmpfs` under `<ipc_dir>/mnt/<pid>-<seq>`, `proc`/`devpts`/`sysfs`, multi-lower RW/RO `overlay` with atomic workdir copy-up, collision-free `<workdir>/.jx_wh/` whiteouts/opaques, and merged `getdents64`, `MS_REMOUNT`, `MS_MOVE`, `mount_setattr`, `umount2(MNT_DETACH)`, classic and stacked `.`/`.` two-stage `pivot_root`, `DMNT_RDONLY` `-EROFS` enforcement, live-verified `fd -> vpath` cache, `memfd`-backed `uid_map`/`gid_map`/`setgroups`, synthetic `/proc/self/mountinfo`, virtual `CLONE_NEWNET` Netlink loopback ACK swap + Android `SIOCGIFINDEX` `AF_INET` fallback, and Android SELinux `/proc/sys/kernel/overflow{u,g}id` fallbacks).
   - **Scope & limits**: `unshare(CLONE_NEWTIME)` and unsupported kernel filesystems (`ext4`/`fuse`/`squashfs`) honestly return `-EPERM`; virtual OverlayFS supports up to 32 active mounts and 16 lowers per mount, enforces Linux `redirect_dir=off` (`-EXDEV` on lower/merged dir rename), keeps `upperdir` free of `.wh*`/`.jx_*` metadata, and treats sub-directory bind-mounts of an overlay as binding the resolved layer; `CLONE_NEWPID` and `CLONE_NEWNET` are emulated in-process for `bwrap` compatibility without kernel PID or network isolation (and without mutating host network interfaces).
@@ -121,18 +121,21 @@ make -C janux clean
 ## CLI Usage
 
 ```bash
-./janux/janux [--no-fake-root] [--try-cwd <guest_dir>] [--ro-root] [-w <guest_path>]... [-b host[:guest[:ro|:rw]]]... <rootfs_dir> <guest_cmd> [args...]
+./janux/janux [--fake-root] [--try-cwd <guest_dir>] [--state-dir <host_dir>] [--ro-root] [-w <guest_path>]... [-b host[:guest[:ro|:rw]]]... [--] <rootfs_dir> <guest_cmd> [args...]
 ```
 
-Janux passes the caller's environment unchanged to the ELF loader. The caller supplies any guest values for `PATH`, `HOME`, `TMPDIR`, `TERM`, `USER` and `LOGNAME`. An empty environment stays empty.
+Janux uses the caller's real UID and GID by default. Pass `--fake-root` to start with virtual UID and GID 0. In either mode Janux passes the caller's environment unchanged to the ELF loader. The caller supplies any guest values for `PATH`, `HOME`, `TMPDIR`, `TERM`, `USER` and `LOGNAME`. An empty environment stays empty.
 
-The initial working directory defaults to `/`. After mount setup, Janux tries the last `--try-cwd` directory, following guest symlinks and binds. If resolution or `chdir` fails, the guest starts in `/` without a warning. Each argument must be an absolute guest path shorter than 4096 bytes. A missing or invalid argument exits with status 2.
+- `--try-cwd` selects the initial **guest** directory. Janux follows guest symlinks and binds after mount setup. If the option is absent or the directory is inaccessible, the guest starts in `/` without a warning.
+- `--state-dir` selects the **host** directory (`<ipc_dir>` above) for shared state, including `dirgen`, SysV IPC, TCP and mount data. Janux can create the final directory under an existing parent. Without this option it uses `<rootfs>/dev/shm/.sysv` if `<rootfs>/dev/shm` is a directory, otherwise `<rootfs>/tmp/.janux-sysv`. A bind at `/run/user/0` has no effect on this choice.
+
+Both options require absolute paths shorter than 4096 bytes. The state directory cannot be `/`, including repeated slashes. Each option takes its last value. Unknown options, missing option arguments and invalid directory arguments produce a diagnostic on stderr and exit with status 2. Use `--` before a rootfs path beginning with `-`.
 
 ```bash
 env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/tools \
   HOME=/home/alice USER=alice LOGNAME=alice TMPDIR=/tmp TERM=xterm-256color \
-  ./janux/janux --no-fake-root --try-cwd /home/alice --ro-root \
+  ./janux/janux --try-cwd /home/alice --state-dir "$HOME/.janux-state" --ro-root \
   -w /tmp -w /var/tmp -w /home/alice -w /mnt \
   -b "$HOME/nix:/nix" -b "$HOME/tools:/opt/tools:ro" -b "$HOME/work:/mnt/work" \
-  ./work/rootfs /bin/sh -l
+  -- ./work/rootfs /bin/sh -l
 ```

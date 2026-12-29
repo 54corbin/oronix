@@ -192,6 +192,7 @@ public final class PtyBridgeLaunchTest {
         Map<String, String> initial = pipeEnv(maintenance);
         checkSession(initial, false);
         checkIdentity(initial, "0", "root", "/root", "/");
+        check(Files.isRegularFile(Path.of(root, "tmp/.janux-sysv/dirgen")), "missing state fallback without /dev/shm");
         System.out.println("PASS 3A: maintenance pipe, fake root identity and host environment filtering");
 
         GuestLaunchSpec noHid = new GuestLaunchSpec(root, shell, binds, true, null, false, null);
@@ -201,6 +202,18 @@ public final class PtyBridgeLaunchTest {
             port.setInt(null, 4713);
             Files.writeString(icd, hw + "\n");
             Files.createFile(dma);
+            AtomicReference<String> display = new AtomicReference<>(":7");
+            String rwRuntime = rt + ":/run/user/0:rw";
+            Path first = tmp.resolve("bind");
+            String[] roFirst = {first + ":/run/user/0:ro", rwRuntime};
+            checkSession(pipeEnv(new GuestLaunchSpec(root, shell, roFirst, true, null, true, display::get)), false);
+            check(Files.notExists(first.resolve(".sysv")), "state written into read-only runtime");
+            check(Files.notExists(rt.resolve(".sysv")), "state written into shadowed runtime");
+
+            GuestLaunchSpec live = new GuestLaunchSpec(root, shell, new String[] {rwRuntime},
+                true, null, true, display::get);
+            checkSession(pipeEnv(live), true);
+            check(Files.isRegularFile(rt.resolve(".sysv/dirgen")), "missing state in writable runtime");
             Files.createFile(usb);
             try {
                 Map<String, String> values = pipeEnv(noHid);
@@ -209,20 +222,13 @@ public final class PtyBridgeLaunchTest {
             } finally {
                 Files.delete(usb);
             }
-            AtomicReference<String> display = new AtomicReference<>(":7");
-            String rwRuntime = rt + ":/run/user/0:rw";
-            String[] roFirst = {tmp.resolve("bind") + ":/run/user/0:ro", rwRuntime};
-            checkSession(pipeEnv(new GuestLaunchSpec(root, shell, roFirst, true, null, true, display::get)), false);
-            GuestLaunchSpec live = new GuestLaunchSpec(root, shell, new String[] {rwRuntime},
-                true, null, true, display::get);
-            checkSession(pipeEnv(live), true);
             display.set(":8");
             checkDisplay(pipeEnv(live), ":8");
             for (String invalid : new String[] {null, "", ":12345", "bad"}) {
                 display.set(invalid);
                 checkDisplay(pipeEnv(live), null);
             }
-            System.out.println("PASS 3B.1: :rw runtime, :ro precedence, dynamic displaySource, legacy file ignored");
+            System.out.println("PASS 3B.1: :rw runtime state, :ro precedence, dynamic displaySource, legacy file ignored");
 
             for (int slot : new int[] {128, 129}) {
                 String[] mounts = new String[slot];

@@ -282,7 +282,7 @@ int main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "--nix-bind") == 0) {
         return run_nix_bind_checks();
     }
-    if (argc >= 2 && strcmp(argv[1], "--no-fake-root-fstat") == 0) {
+    if (argc >= 2 && strcmp(argv[1], "--real-fstat") == 0) {
         return run_nofakeroot_fstat_check();
     }
 

@@ -7,7 +7,9 @@
 
 `GuestProcessLauncher` takes a `GuestLaunchSpec` for each PTY or pipe launch. The spec validates the rootfs, shell and username, derives the home path and parses the first 128 bind slots once. Null and empty slots count toward the limit. `JanuxArgvBuilder` and `GuestEnvProbe` consume these results.
 
-`SessionResourceStack` uses the same parser to respect user binds, including read-only overrides. The first valid `/run/user/0` bind wins after trimming guest trailing slashes. A bare path, a read-only bind or a host path over 4064 UTF-8 bytes disables Android runtime probes even if a later bind is writable.
+`SessionResourceStack` uses the same parser to respect user binds, including read-only overrides. The first valid `/run/user/0` bind wins after trimming guest trailing slashes. A bare path, a read-only bind or a host path over 4064 UTF-8 bytes disables Android runtime probes and leaves `runtimeHostDir` unset even if a later bind is writable.
+
+`JanuxArgvBuilder` emits `--state-dir <runtimeHostDir>/.sysv` only when the spec supplies that host directory. Janux never infers state from binds. Without the option it uses `<rootfs>/dev/shm/.sysv` or, if `dev/shm` is absent, `<rootfs>/tmp/.janux-sysv`. This directory holds `dirgen`, SysV IPC, TCP and mount state.
 
 `GuestEnvProbe` checks `PulseServer.port()` and Vulkan ICD files at launch. With a usable runtime directory it also checks the `bus` socket and `wl-dmabuf` marker. SDL HID requires that directory and an explicit request. Standalone commands, daemons and Portal helpers pass `false` for SDL HID.
 
@@ -17,7 +19,9 @@ The pure-JVM `GuestEnvBuilder` filters host paths, Android and Zygote variables 
 
 It validates display and ICD values and omits `DISPLAY` without a usable runtime directory or a valid display, including when Xwayland is closed, stopping or pending respawn. With a session bus it defaults `GTK_A11Y` to `none`.
 
-`JanuxArgvBuilder` passes `--try-cwd` with the home path for named non-root launches and `/` otherwise. Janux resolves the directory after mount setup. Failure leaves the cwd at `/` and preserves `HOME`. Janux passes the caller’s `envp` unchanged to the ELF loader.
+Janux uses the caller’s real UID and GID by default. `JanuxArgvBuilder` passes `--fake-root` only for fake root and `--try-cwd` with the home path for named non-root launches or `/` otherwise. Janux resolves the directory after mount setup. Failure leaves the cwd at `/` and preserves `HOME`. Janux passes the caller’s `envp` unchanged to the ELF loader.
+
+Use absolute paths shorter than 4096 bytes for `--try-cwd` (guest) and `--state-dir` (host, excluding `/`). The last value of each wins. End options with `--` before the rootfs. Unknown options and missing arguments exit with status 2.
 
 The pinned JNI entry `app/java/today/honkai/oronix/PtyBridge.java` passes both vectors to `app/jni/pty/ptybridge.c`, which copies them before opening the PTY or pipe and calling `fork`. The child uses async-signal-safe operations to `execve` into `libjanux.so` or report errno on stderr and `_exit(127)` on failure.
 
@@ -36,7 +40,7 @@ The Unity Build includes the policy before `janux/src/jx_elf.c` defines `struct 
 ## Filesystem and execution semantics
 
 - `-b host:guest:ro` sets `DMNT_LOCK_RDONLY`. Root overrides cannot unlock it. Reject attempts to clear `RDONLY` via remount or `mount_setattr` with `-EPERM`. Report `ST_RDONLY` on `statfs` and `fstatfs`.
-- Return `-EROFS` on `fchmod`, `fchown`, `fsetxattr` and `fremovexattr` even with `--no-fake-root`. Preserve containment through `/proc/(self|thread-self|<pid>)[/task/<tid>]/(fd|cwd|root|map_files|exe)` magic links.
+- Return `-EROFS` on `fchmod`, `fchown`, `fsetxattr` and `fremovexattr` with both real and virtual credentials. Preserve containment through `/proc/(self|thread-self|<pid>)[/task/<tid>]/(fd|cwd|root|map_files|exe)` magic links.
 - Ignore dirfd for absolute paths. For relative `*at` calls distinguish invalid `-EBADF` from non-directory `-ENOTDIR`. Preserve trailing slash errors even on cold paths. Validate flags and errno precedence for `faccessat2`, `linkat` and `unlinkat`. Evict stale overlay state on FD reuse.
 - Trap `setfsuid` and `setfsgid`. Across `execve`, `execveat`, shebang and binfmt require a regular executable, enforce `DMNT_NOEXEC` and `X_OK`, and normalize empty argv to one empty string (CVE-2021-4034).
 

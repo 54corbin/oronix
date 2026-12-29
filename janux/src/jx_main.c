@@ -3,11 +3,8 @@
  */
 
 static int is_valid_ro_writable(const char *s) {
-    if (!s || s[0] != '/') return 0;
-    size_t len = c_strlen(s);
-    if (len >= PATH_MAX_LEN) return 0;
-    while (len > 1 && s[len - 1] == '/') len--;
-    if (len < 2) return 0; /* reject "/" */
+    size_t len = non_root_path_len(s);
+    if (!len) return 0;
     size_t i = 0;
     while (i < len) {
         while (i < len && s[i] == '/') i++;
@@ -153,13 +150,14 @@ void c_main(unsigned long *init_sp) {
     }
 
     const char *try_cwd = NULL;
+    const char *state_dir = NULL;
     int ro_root = 0;
     const char *ro_writables[MAX_RO_WRITABLES];
     int n_ro_writables = 0;
     int argi = 1;
     while (argi < argc && argv[argi][0] == '-') {
-        if (c_strcmp(argv[argi], "--no-fake-root") == 0) {
-            g_fake_root = 0;
+        if (c_strcmp(argv[argi], "--fake-root") == 0) {
+            g_fake_root = 1;
             argi++;
         } else if (c_strcmp(argv[argi], "--try-cwd") == 0) {
             if (argi + 1 >= argc || argv[argi + 1][0] != '/' || c_strlen(argv[argi + 1]) >= PATH_MAX_LEN) {
@@ -167,6 +165,13 @@ void c_main(unsigned long *init_sp) {
                 sc1(__NR_exit_group, 2);
             }
             try_cwd = argv[argi + 1];
+            argi += 2;
+        } else if (c_strcmp(argv[argi], "--state-dir") == 0) {
+            if (argi + 1 >= argc || !non_root_path_len(argv[argi + 1])) {
+                write_str(2, "janux: invalid --state-dir host directory\n");
+                sc1(__NR_exit_group, 2);
+            }
+            state_dir = argv[argi + 1];
             argi += 2;
         } else if (c_strcmp(argv[argi], "--ro-root") == 0) {
             ro_root = 1;
@@ -181,14 +186,19 @@ void c_main(unsigned long *init_sp) {
             }
             ro_writables[n_ro_writables++] = argv[argi + 1];
             argi += 2;
-        } else if (c_strcmp(argv[argi], "-b") == 0 && argi + 1 < argc) {
+        } else if (c_strcmp(argv[argi], "-b") == 0) {
+            if (argi + 1 >= argc) {
+                write_str(2, "janux: missing -b bind argument\n");
+                sc1(__NR_exit_group, 2);
+            }
             add_bind_mount(argv[argi + 1]);
             argi += 2;
         } else if (c_strcmp(argv[argi], "--") == 0) {
             argi++;
             break;
         } else {
-            break;
+            write_str(2, "janux: unknown option\n");
+            sc1(__NR_exit_group, 2);
         }
     }
 #if !JANUX_ENABLE_DYN_MOUNT
@@ -198,7 +208,7 @@ void c_main(unsigned long *init_sp) {
     }
 #endif
     if (argc - argi < 2) {
-        write_str(2, "usage: janux [--no-fake-root] [--try-cwd <guest_dir>] [--ro-root] [-w <guest_path>]... [-b host[:guest[:ro|:rw]]]... <rootfs_dir> <guest_cmd> [args...]\n");
+        write_str(2, "usage: janux [--fake-root] [--try-cwd <guest_dir>] [--state-dir <host_dir>] [--ro-root] [-w <guest_path>]... [-b host[:guest[:ro|:rw]]]... [--] <rootfs_dir> <guest_cmd> [args...]\n");
         sc1(__NR_exit_group, 2);
     }
 
@@ -258,7 +268,7 @@ void c_main(unsigned long *init_sp) {
     g_rootfs_canon = 1;
     long cr = sc1(__NR_chdir, (long)g_rootfs);
     if (cr < 0) die("chdir(rootfs) failed", cr);
-    init_ipc_dir();
+    init_ipc_dir(state_dir);
     dir_cache_init();
     vinput_init();
     vusb_init();
