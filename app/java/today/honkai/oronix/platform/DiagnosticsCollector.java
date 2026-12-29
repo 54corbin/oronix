@@ -54,7 +54,6 @@ import today.honkai.oronix.core.SystemSettingsIntents;
 import today.honkai.oronix.distro.CoreEnvLogic;
 import today.honkai.oronix.distro.GuestFsSync;
 import today.honkai.oronix.distro.Instance;
-import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.distro.SharedNixStore;
 import today.honkai.oronix.gpu.GpuCatalogLogic;
@@ -263,7 +262,7 @@ public final class DiagnosticsCollector {
                 kMach = uts.machine != null ? uts.machine : "";
             }
         } catch (Throwable ignored) {}
-        MirrorLogic.RuntimeAbiStatus runtimeAbi = InstanceProvisioner.runtimeAbiStatus(app);
+        MirrorLogic.RuntimeAbiStatus runtimeAbi = RuntimeAbiProbe.runtimeAbiStatus(app);
         String supported64 = Build.SUPPORTED_64_BIT_ABIS != null && Build.SUPPORTED_64_BIT_ABIS.length > 0
             ? String.join(", ", Build.SUPPORTED_64_BIT_ABIS) : "none";
         String januxAbiLabel = !runtimeAbi.packagedJanuxAbi.isEmpty()

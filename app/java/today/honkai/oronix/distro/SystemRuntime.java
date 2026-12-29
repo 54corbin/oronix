@@ -16,6 +16,7 @@ import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.TarGzExtractor;
 import today.honkai.oronix.core.VerifiedFetch;
 import today.honkai.oronix.platform.GuestCommandRunner;
+import today.honkai.oronix.platform.RuntimeAbiProbe;
 
 /**
  * The device's Nix runtime: shared {@code /nix}, the core environment and the packages channel. It is set
@@ -102,7 +103,7 @@ public final class SystemRuntime {
 
     private static void installCore(Context ctx, HttpClient.CancelToken cancel,
                                     InstanceProvisioner.InstallListener listener) throws IOException {
-        String abi = InstanceProvisioner.runtimeAbiStatus(ctx).effectiveAbi;
+        String abi = RuntimeAbiProbe.runtimeAbiStatus(ctx).effectiveAbi;
         File tar = new File(ctx.getApplicationContext().getCacheDir(), "oronix-seed.tar.gz");
         File seed = SharedNixStore.seedDir(ctx);
         try {
@@ -152,7 +153,7 @@ public final class SystemRuntime {
                                      InstanceProvisioner.InstallListener listener) throws IOException {
         String sha = MirrorLogic.seedSha256(abi);
         String url = MirrorLogic.seedUrl(abi);
-        if (sha.isEmpty() || url.isEmpty()) throw new IOException(InstanceProvisioner.unsupportedAbiMessage(ctx));
+        if (sha.isEmpty() || url.isEmpty()) throw new IOException(RuntimeAbiProbe.unsupportedAbiMessage(ctx));
         VerifiedFetch.downloadVerifiedFileWithMirrors(ctx, url, dest,
             new VerifiedFetch.MirrorOptions()
                 .requireHttpsCandidate(true)

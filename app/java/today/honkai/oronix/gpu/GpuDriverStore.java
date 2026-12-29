@@ -33,12 +33,12 @@ import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.distro.GuestFsSync;
 import today.honkai.oronix.distro.Instance;
-import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.distro.PackagesRootStore;
 import today.honkai.oronix.distro.SharedNixStore;
 import today.honkai.oronix.distro.SystemRuntime;
 import today.honkai.oronix.platform.GuestCommandRunner;
+import today.honkai.oronix.platform.RuntimeAbiProbe;
 
 /**
  * GPU drivers in shared {@code /nix}. A driver is a store path; the GC root that points at it is the only
@@ -439,8 +439,8 @@ public final class GpuDriverStore {
     }
 
     private static void requireArm64() throws IOException {
-        if (!"arm64-v8a".equals(InstanceProvisioner.deviceAbi())) {
-            throw new IOException(I18n.t(S.distro_err_host_turnip_abi, InstanceProvisioner.deviceAbi()));
+        if (!"arm64-v8a".equals(RuntimeAbiProbe.deviceAbi())) {
+            throw new IOException(I18n.t(S.distro_err_host_turnip_abi, RuntimeAbiProbe.deviceAbi()));
         }
     }
 }

@@ -27,6 +27,7 @@ import today.honkai.oronix.gpu.GpuDeviceProbe;
 import today.honkai.oronix.gpu.GpuDriverStore;
 import today.honkai.oronix.gpu.TurnipLogic;
 import today.honkai.oronix.gpu.TurnipStore;
+import today.honkai.oronix.platform.RuntimeAbiProbe;
 import today.honkai.oronix.template.BuiltinTemplates;
 import today.honkai.oronix.template.TemplateApplyHelper;
 import today.honkai.oronix.template.TemplateLogic;
@@ -100,10 +101,10 @@ public final class CreateInstanceActivity extends OronixActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if (!InstanceProvisioner.isSupportedAbi(this)) {
+        if (!RuntimeAbiProbe.isSupportedAbi(this)) {
             InstanceProvisioner.logDistroEvent("", "Closed CreateInstanceActivity on unsupported runtime ABI: "
-                + InstanceProvisioner.runtimeAbiStatus(this).diagnosticWarning());
-            Toast.makeText(this, InstanceProvisioner.unsupportedAbiMessage(this), Toast.LENGTH_LONG).show();
+                + RuntimeAbiProbe.runtimeAbiStatus(this).diagnosticWarning());
+            Toast.makeText(this, RuntimeAbiProbe.unsupportedAbiMessage(this), Toast.LENGTH_LONG).show();
             finish();
             return;
         }
@@ -394,7 +395,7 @@ public final class CreateInstanceActivity extends OronixActivity {
     }
 
     private boolean isArm64() {
-        return "arm64-v8a".equals(InstanceProvisioner.deviceAbi());
+        return "arm64-v8a".equals(RuntimeAbiProbe.deviceAbi());
     }
 
     private void syncRecommendedTurnip(boolean allowAsyncProbe) {

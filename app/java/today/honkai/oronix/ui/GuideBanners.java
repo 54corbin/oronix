@@ -23,12 +23,12 @@ import today.honkai.oronix.display.ExternalDisplayLogic;
 import today.honkai.oronix.display.TouchpadControllerActivity;
 import today.honkai.oronix.distro.DistroPrefs;
 import today.honkai.oronix.distro.Instance;
-import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.gpu.GpuCatalogLogic;
 import today.honkai.oronix.gpu.GpuDriverStore;
 import today.honkai.oronix.gpu.TurnipActivity;
 import today.honkai.oronix.gpu.TurnipLogic;
 import today.honkai.oronix.gpu.TurnipStore;
+import today.honkai.oronix.platform.RuntimeAbiProbe;
 import today.honkai.oronix.widget.UiKit;
 
 /**
@@ -108,7 +108,7 @@ public final class GuideBanners {
     }
 
     public static boolean maybeAddUnsupportedAbiBanner(Activity act, UiKit.Palette p, LinearLayout parent) {
-        MirrorLogic.RuntimeAbiStatus abi = InstanceProvisioner.runtimeAbiStatus(act);
+        MirrorLogic.RuntimeAbiStatus abi = RuntimeAbiProbe.runtimeAbiStatus(act);
         if (abi.isSupported()) return false;
         String badge = abi.isTranslatedMismatch()
             ? (abi.effectiveAbi + " ≠ " + abi.packagedJanuxAbi)
@@ -117,7 +117,7 @@ public final class GuideBanners {
             R.drawable.ic_shield, p.danger,
             I18n.t(S.main_abi_unsupported_title),
             badge, p.dangerSoft, p.danger,
-            InstanceProvisioner.unsupportedAbiMessage(act),
+            RuntimeAbiProbe.unsupportedAbiMessage(act),
             I18n.t(S.launch_view_logs), 0,
             () -> act.startActivity(new Intent(act, LogActivity.class)),
             null, null);
@@ -172,7 +172,7 @@ public final class GuideBanners {
         GpuCatalogLogic.GpuCatalog catalog = GpuDriverStore.catalog();
         List<GpuCatalogLogic.Driver> matching = catalog != null && gpuId != null
             ? catalog.matching(gpuId) : Collections.<GpuCatalogLogic.Driver>emptyList();
-        if (!"arm64-v8a".equals(InstanceProvisioner.deviceAbi())
+        if (!"arm64-v8a".equals(RuntimeAbiProbe.deviceAbi())
                 || matching.isEmpty()
                 || PrefsStore.isTurnipHintDismissed(act)) {
             return false;

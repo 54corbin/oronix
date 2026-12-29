@@ -35,6 +35,7 @@ import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.NixCommonLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.platform.RuntimeAbiProbe;
 
 /**
  * Stateless guest rootfs projection and {@code /etc} configuration synchronization.
@@ -480,7 +481,7 @@ public final class GuestFsSync {
 
     /** Points the FHS glibc loader at runtime's nix-ld (plus /run/current-system fallback), or glibc ld.so before flake rebuild. */
     static void syncGlibcLoaderLink(File rootfs) {
-        if (!"arm64-v8a".equals(InstanceProvisioner.deviceAbi())) return;
+        if (!"arm64-v8a".equals(RuntimeAbiProbe.deviceAbi())) return;
         String linkGuest = "/lib/ld-linux-aarch64.so.1";
         File link = new File(rootfs, linkGuest.substring(1));
         File nixLdBin = GuestPathResolver.resolveGuestPath(rootfs, InstanceProvisioner.NIX_LD_BIN);

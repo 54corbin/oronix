@@ -12,7 +12,7 @@ import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.distro.Instance;
-import today.honkai.oronix.distro.InstanceProvisioner;
+import today.honkai.oronix.platform.RuntimeAbiProbe;
 
 /**
  * Host GPU loading: a host driver or System Vulkan build that crashed the app while loading is not loaded again
@@ -304,7 +304,7 @@ public final class TurnipStore {
 
     /** Cold-start safe check (no libwlbridge.so load) for Android system Vulkan availability. */
     public static boolean hasSystemVulkanFeature(Context ctx) {
-        if (!"arm64-v8a".equals(InstanceProvisioner.deviceAbi())) return false;
+        if (!"arm64-v8a".equals(RuntimeAbiProbe.deviceAbi())) return false;
         if (ctx != null) {
             try {
                 PackageManager pm = ctx.getApplicationContext().getPackageManager();
