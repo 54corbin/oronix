@@ -16,7 +16,6 @@ final class GuestEnvProbe {
         String pulseServer = GuestEnvBuilder.formatPulseServer(PulseServer.port(), hasRt);
         boolean hasBus = false;
         boolean hasWlDmabuf = false;
-        boolean hasUsbSdlHid = hasRt && spec.usbSdlHid;
         String xdisplay = "";
         if (hasRt) {
             hasBus = PosixFs.isSocketNoFollow(new File(rtDir, "bus"));
@@ -35,6 +34,6 @@ final class GuestEnvProbe {
                 vkIcd = GuestEnvBuilder.resolveSpawnVkIcd(rawIcd, hasCustom, hasWlDmabuf);
             }
         }
-        return GuestEnvBuilder.build(System.getenv(), pulseServer, hasBus, xdisplay, vkIcd, hasUsbSdlHid);
+        return GuestEnvBuilder.build(spec, System.getenv(), pulseServer, hasBus, xdisplay, vkIcd);
     }
 }

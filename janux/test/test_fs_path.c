@@ -286,12 +286,15 @@ int main(int argc, char **argv) {
         return run_nofakeroot_fstat_check();
     }
 
-    /* 1. Virtual cwd + TMPDIR */
-    TEST_ASSERT(geteuid() == 0 && getegid() == 0);
-    const char *tmpdir = getenv("TMPDIR");
-    TEST_ASSERT(tmpdir != NULL && strcmp(tmpdir, "/tmp") == 0);
+    /* 1. Virtual cwd */
     char cwd[256];
-    TEST_ASSERT(getcwd(cwd, sizeof(cwd)) != NULL && strcmp(cwd, "/") == 0);
+    TEST_ASSERT(getcwd(cwd, sizeof(cwd)) != NULL);
+    if (argc >= 2 && strcmp(argv[1], "--cwd") == 0) {
+        puts(cwd);
+        return 0;
+    }
+    TEST_ASSERT(geteuid() == 0 && getegid() == 0);
+    TEST_ASSERT(strcmp(cwd, "/") == 0);
     TEST_ASSERT(chdir("/etc") == 0);
     TEST_ASSERT(getcwd(cwd, sizeof(cwd)) != NULL && strcmp(cwd, "/etc") == 0);
     TEST_ASSERT(chdir("/") == 0);

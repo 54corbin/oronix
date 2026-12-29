@@ -209,6 +209,40 @@ suite_fs() {
     cp "$BUILD_DIR/test_fs_path" "$ROOT/usr/bin/test_fs_path"
 
     assert_eq "FS_PATH_OK" "$("$JANUX_BIN" "$ROOT" /bin/test_fs_path)" "fs/path core checks"
+
+    local cwd=("$ROOT" /bin/test_fs_path --cwd)
+    assert_eq "/home/alice" "$("$JANUX_BIN" --no-fake-root --try-cwd /home/alice "${cwd[@]}")" "initial cwd"
+    assert_eq "/usr/bin" "$("$JANUX_BIN" --try-cwd /bin "${cwd[@]}")" "cwd follows guest symlink"
+    assert_eq "/mnt/bound" "$("$JANUX_BIN" --try-cwd /mnt/bound -b "$BIND_HOST:/mnt/bound:ro" "${cwd[@]}")" \
+        "cwd follows guest bind"
+    assert_eq "/" "$("$JANUX_BIN" --try-cwd /etc --try-cwd / "${cwd[@]}")" "last --try-cwd wins"
+    ln -s /missing "$ROOT/tmp/broken-cwd"
+    local dir
+    for dir in /missing /etc/os-release /tmp/broken-cwd; do
+        assert_eq "/" "$("$JANUX_BIN" --try-cwd "$dir" "${cwd[@]}" 2>&1)" "silent cwd fallback for $dir"
+    done
+    if [ "$(id -u)" != 0 ]; then
+        local denied mode_before status=0
+        mode_before="$(stat -c '%a' "$ROOT/home/alice")"
+        chmod 0600 "$ROOT/home/alice"
+        denied="$("$JANUX_BIN" --no-fake-root --try-cwd /home/alice "${cwd[@]}" 2>&1)" || status=$?
+        chmod "$mode_before" "$ROOT/home/alice"
+        assert_eq "0" "$status" "launch without cwd search permission"
+        assert_eq "/" "$denied" "silent cwd fallback without search permission"
+    fi
+
+    local bad rc err longest
+    printf -v longest '/%04094d' 0
+    assert_eq "/" "$("$JANUX_BIN" --try-cwd "$longest" "${cwd[@]}" 2>&1)" "4095-byte cwd is valid syntax"
+    for bad in relative "" "${longest}x"; do
+        rc=0
+        err="$("$JANUX_BIN" --try-cwd "$bad" "${cwd[@]}" 2>&1 >/dev/null)" || rc=$?
+        [ "$rc" -eq 2 ] && [ -n "$err" ] || { echo "FAIL: invalid --try-cwd (exit $rc)" >&2; exit 1; }
+    done
+    rc=0
+    err="$("$JANUX_BIN" --try-cwd 2>&1 >/dev/null)" || rc=$?
+    [ "$rc" -eq 2 ] && [ -n "$err" ] || { echo "FAIL: missing --try-cwd argument (exit $rc)" >&2; exit 1; }
+
     assert_eq "NIX_BIND_OK" "$("$JANUX_BIN" -b "$BIND_SUB:/nix/store/ro-pkg/share/bound" "$ROOT" /bin/test_fs_path --nix-bind)" "per-entry nix_cache child-bind safety"
     assert_eq "NOFAKEROOT_FSTAT_OK" "$("$JANUX_BIN" --no-fake-root "$ROOT" /bin/test_fs_path --no-fake-root-fstat)" "--no-fake-root untrapped fstat"
     assert_eq "BIND_OK" "$("$JANUX_BIN" -b "$BIND_LINK:/mnt/shared" -b "$BIND_SUB:/mnt/shared/sub" "$ROOT" /bin/test_fs_path --bind)" "bind mounts"
@@ -227,39 +261,13 @@ suite_proc() {
 
     assert_eq "PROC_CRED_OK" "$("$JANUX_BIN" "$ROOT" /bin/test_proc_cred)" "proc/cred core checks"
     assert_eq "UID=$(id -u)" "$("$JANUX_BIN" --no-fake-root "$ROOT" /bin/test_proc_cred --uid --check)" "--no-fake-root UID"
-    assert_eq "HOME=/home/alice USER=alice LOGNAME=alice CWD=/home/alice UID=$(id -u)" \
-        "$(USER=host LOGNAME=host HOME=/host "$JANUX_BIN" --no-fake-root --user alice "$ROOT" /bin/test_proc_cred --user-env)" \
-        "--no-fake-root --user alice"
-    local bad rc
-    for bad in ../bad root 1bad "a:b" Alice; do
-        rc=0
-        "$JANUX_BIN" --no-fake-root --user "$bad" "$ROOT" /bin/test_proc_cred --user-env >/dev/null 2>&1 || rc=$?
-        [ "$rc" -eq 2 ] || { echo "FAIL: expected exit 2 for --user '$bad', got $rc" >&2; exit 1; }
-    done
 
-    local base=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-    local probe=("$ROOT" /bin/test_proc_cred --path-env)
-    assert_eq "$base" "$(PATH=/host "$JANUX_BIN" "${probe[@]}")" "discard host PATH"
-    assert_eq "$base" "$("$JANUX_BIN" -b "$BIND_HOST:/opt/tools:ro" "${probe[@]}")" "bind alone leaves PATH clean"
-    assert_eq "$base:/opt/tools:/opt/tool" \
-        "$("$JANUX_BIN" --append-path /opt/tools/// --append-path /usr/bin/ --append-path /opt/tool \
-            --append-path /opt/tools "${probe[@]}")" "ordered, normalized and deduplicated PATH segments"
-    assert_eq "$base:/opt/tools" \
-        "$("$JANUX_BIN" --no-fake-root --ro-root -w /tmp --append-path /opt/tools "${probe[@]}")" \
-        "--append-path with read-only root"
-
-    local prefix="PATH=$base:/" fill err
-    printf -v fill '%0*d' "$((4096 - ${#prefix} - 1))" 0
-    assert_eq "$base:/$fill" "$("$JANUX_BIN" --append-path "/$fill" --append-path "/$fill/" "${probe[@]}")" \
-        "duplicate fits even at PATH_MAX_LEN"
-    for bad in relative / /opt/../bin /opt/./bin /a:/b $'/a\tb' $'/a\x7f' "/${fill}x"; do
-        rc=0
-        err="$("$JANUX_BIN" --append-path "$bad" "${probe[@]}" 2>&1 >/dev/null)" || rc=$?
-        [ "$rc" -eq 2 ] && [ -n "$err" ] || { echo "FAIL: invalid --append-path '$bad' (exit $rc)" >&2; exit 1; }
-    done
-    rc=0
-    err="$("$JANUX_BIN" --append-path 2>&1 >/dev/null)" || rc=$?
-    [ "$rc" -eq 2 ] && [ -n "$err" ] || { echo "FAIL: missing --append-path argument (exit $rc)" >&2; exit 1; }
+    local probe=("$ROOT" /bin/test_proc_cred --check-env)
+    local vars=(PATH=/custom/bin:/bin TMPDIR=/scratch HOME=/custom/home LD_FOO=bar NIX_PATH=/custom/nix
+                ANDROID_ROOT=/custom/android BOOTCLASSPATH=classes USER=caller LOGNAME=login TERM=dumb EMPTY=)
+    assert_eq "ENV_OK" "$(env -i "${vars[@]}" "$JANUX_BIN" --no-fake-root --try-cwd /home/alice \
+        "${probe[@]}" "${vars[@]}")" "verbatim initial environment independent of cwd"
+    assert_eq "ENV_OK" "$(env -i "$JANUX_BIN" "${probe[@]}")" "empty initial environment under fake root"
 
     local host_auxv
     host_auxv="$("$LD_HOST" --library-path "$ROOT/usr/lib" "$ROOT/usr/bin/test_proc_cred" --auxv)"
@@ -869,7 +877,7 @@ suite_mount() {
     assert_eq "VNETNS_ANDROID_UNIT_OK" "$vout" "vnetns unit tests under Android Zygote+SELinux simulation"
     assert_eq "" "$(cat "$verr")" "Android vnetns unit stderr must be empty"
 
-    # 2c. --ro-root + -w <guest_path> write protection (fake-root, non-root --user alice, vinput placeholder, CLI validation, DYN_MOUNT=0)
+    # 2c. --ro-root + -w <guest_path> write protection (fake-root, non-root --try-cwd /home/alice, vinput placeholder, CLI validation, DYN_MOUNT=0)
     local ro_host="$BUILD_DIR/ro_root_binds"
     rm -rf "$ro_host" "$ROOT/home/alice" "$ROOT/work" "$ROOT/ro_nix_bind" "$ROOT/mnt/shared" \
            "$ROOT/tmp/wlink_target" "$ROOT/var/wlink" "$ROOT/var/root_link" \
@@ -901,8 +909,8 @@ suite_mount() {
     rm -f "$ro_host/ssh/id_test" "$ro_host/mnt/doc.txt" "$ro_host/work/out/sub_ok.txt"
 
     assert_eq "RO_ROOT_OK" \
-        "$("$JANUX_BIN" --no-fake-root --user alice "${ro_common_args[@]}" "$ROOT" /bin/test_mount --ro-root-check)" \
-        "--ro-root write protection (--no-fake-root --user alice)"
+        "$("$JANUX_BIN" --no-fake-root --try-cwd /home/alice "${ro_common_args[@]}" "$ROOT" /bin/test_mount --ro-root-check)" \
+        "--ro-root write protection (--no-fake-root --try-cwd /home/alice)"
     assert_eq "ssh-ok" "$(cat "$ro_host/ssh/id_test")" "--ro-root non-root child bind /home/alice/.ssh"
     assert_eq "sub-ok" "$(cat "$ro_host/work/out/sub_ok.txt")" "--ro-root non-root subpath -w /work/out"
 
@@ -920,7 +928,7 @@ suite_mount() {
         done
         [ -f "$VINPUT_DIR/ready" ] || { echo "FAIL: vinput mock server not ready (ro-root)" >&2; exit 1; }
         local rvi_out
-        rvi_out="$("$JANUX_BIN" --no-fake-root --user alice "${ro_common_args[@]}" \
+        rvi_out="$("$JANUX_BIN" --no-fake-root --try-cwd /home/alice "${ro_common_args[@]}" \
             -b "$VINPUT_DIR/dev:/dev/input" -b "$VINPUT_DIR/sys-dev-char:/sys/dev/char" \
             "$ROOT" /bin/test_mount --ro-root-check --with-vinput)"
         kill "$VINPUT_SRV_PID" 2>/dev/null || true
@@ -1027,7 +1035,7 @@ suite_mount() {
         "$("$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" "${bw_basic_args[@]}")" \
         "real bwrap basic (no-fake-root)"
     assert_eq "BWRAP_BASIC_OK" \
-        "$("$JANUX_BIN" --no-fake-root --user alice --ro-root -w /tmp -w /home/alice "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" "${bw_basic_args[@]}")" \
+        "$("$JANUX_BIN" --no-fake-root --try-cwd /home/alice --ro-root -w /tmp -w /home/alice "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" "${bw_basic_args[@]}")" \
         "real bwrap nested inside --ro-root"
 
     # Test 3b: Real nixpkgs buildFHSEnv-equivalent invocation (tmpfs inside /nix/store/ro-pkg/etc + symlink + file ro-bind + remount-ro)
@@ -1333,13 +1341,13 @@ suite_robind() {
                 "$ROOT" /bin/t_ro_bind --ro-root-combo)" \
             "combined --ro-root + -w + :ro bind (fake-root)"
         assert_eq "RO_ROOT_COMBO_OK" \
-            "$(TEST_RO_HOST_PATH="$RO_BIND_HOST" "$JANUX_BIN" --no-fake-root --user alice \
+            "$(TEST_RO_HOST_PATH="$RO_BIND_HOST" "$JANUX_BIN" --no-fake-root --try-cwd /home/alice \
                 --ro-root -w /tmp -w /home/alice -w /run -w /run/test-ro -w /run/test-ro/subdir -w /run/test-ro/rw \
                 -b "$RO_BIND_HOST:/run/test-ro:ro" \
                 -b "$RO_BIND_RW_SUB:/run/test-ro/rw:rw" \
                 -b "$RO_BIND_HOST:/ro1:ro" \
                 "$ROOT" /bin/t_ro_bind --ro-root-combo)" \
-            "combined --ro-root + -w + :ro bind (no-fake-root --user alice)"
+            "combined --ro-root + -w + :ro bind (no-fake-root --try-cwd /home/alice)"
     fi
 
     # 5. Compile-time JANUX_ENABLE_DYN_MOUNT=0 build still enforces static :ro binds cleanly

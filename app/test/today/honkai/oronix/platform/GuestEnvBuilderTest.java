@@ -7,10 +7,17 @@ import java.util.Objects;
 public final class GuestEnvBuilderTest {
     private static final String PULSE = "tcp:127.0.0.1:4713";
     private static final String HW = "/run/opengl-driver/share/vulkan/icd.d/freedreno_icd.aarch64.json";
+    private static final String PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+    private static final GuestLaunchSpec UNNAMED = spec(false, "", false);
     private static final Map<String, String> DEFAULTS = Map.of(
+        "PATH", PATH, "HOME", "/root", "TMPDIR", "/tmp",
         "TERM", "xterm-256color", "XDG_RUNTIME_DIR", "/run/user/0", "WAYLAND_DISPLAY", "wayland-0",
         "SDL_JOYSTICK_DISABLE_UDEV", "1", "SDL_HINT_HIDAPI_LIBUSB", "0", "APPIMAGE_EXTRACT_AND_RUN", "1");
     private static int passed;
+
+    private static GuestLaunchSpec spec(boolean fakeRoot, String username, boolean sdlHid, String... binds) {
+        return new GuestLaunchSpec("/rootfs", "/bin/sh", binds, fakeRoot, username, sdlHid, null);
+    }
 
     private static void expect(Object expected, Object actual) {
         if (!Objects.equals(expected, actual)) {
@@ -79,6 +86,47 @@ public final class GuestEnvBuilderTest {
         return out;
     }
 
+    private static void testInitialEnv() {
+        Map<String, String> host = new LinkedHashMap<>();
+        for (String key : new String[] { "PATH", "HOME", "TMPDIR", "TMP", "TEMP", "TERM", "USER", "LOGNAME",
+                "BOOTCLASSPATH", "DEX2OATBOOTCLASSPATH", "SYSTEMSERVERCLASSPATH", "STANDALONE_SYSTEMSERVER_JARS",
+                "LD_LIBRARY_PATH", "LD_FOO", "NIX_PATH", "NIX_CONFIG", "ANDROID_ROOT", "ANDROID_DATA" }) {
+            host.put(key, "host");
+        }
+        Map<String, String> keep = Map.of("PATH_EXTRA", "keep", "TMPFILES", "keep", "ANDROID", "keep",
+            "USER_FLAGS", "keep", "ORONIX_ALLOW_PTRACE_ATTACH", "1");
+        host.putAll(keep);
+        Map<String, String> expected = new LinkedHashMap<>(DEFAULTS);
+        expected.putAll(keep);
+        expect(expected, entries(GuestEnvBuilder.build(UNNAMED, host, "", false, "", "")));
+
+        GuestLaunchSpec root = spec(true, "alice", false);
+        expected.put("USER", "root");
+        expected.put("LOGNAME", "root");
+        expect(expected, entries(GuestEnvBuilder.build(root, host, "", false, "", "")));
+
+        GuestLaunchSpec alice = spec(false, "alice", false);
+        expected.put("HOME", "/home/alice");
+        expected.put("USER", "alice");
+        expected.put("LOGNAME", "alice");
+        expect(expected, entries(GuestEnvBuilder.build(alice, host, "", false, "", "")));
+    }
+
+    private static void testToolPath() {
+        String api = "/run/oronix/api-tools";
+        String usb = "/run/oronix/usb-tools";
+        GuestLaunchSpec neither = spec(false, null, false, "/host:" + api + "/sub", "/host:" + usb + "-extra:ro",
+            "/host:" + api + ":RO", "/host:" + usb + ":rw:extra");
+        expect(PATH, entries(GuestEnvBuilder.build(neither, null, "", false, "", "")).get("PATH"));
+        for (String tool : new String[] { api, usb }) {
+            GuestLaunchSpec single = spec(true, null, false, tool, "/other:" + tool + "/:ro");
+            expect(PATH + ":" + tool, entries(GuestEnvBuilder.build(single, null, "", false, "", "")).get("PATH"));
+        }
+        GuestLaunchSpec both = spec(false, "alice", false, "/api:" + api + "///:ro", "/usb:" + usb + ":rw");
+        expect(PATH + ":" + usb + ":" + api,
+            entries(GuestEnvBuilder.build(both, Map.of("PATH", "/host"), "", false, "", "")).get("PATH"));
+    }
+
     private static void testBuild() {
         Map<String, String> base = Map.of(
             "PATH", "/usr/bin:/bin", "TERM", "dumb", "XDG_RUNTIME_DIR", "/stale", "WAYLAND_DISPLAY", "old",
@@ -86,8 +134,8 @@ public final class GuestEnvBuilderTest {
             "VK_ICD_FILENAMES", "/old.json", "SDL_JOYSTICK_DISABLE_UDEV", "custom0", "DISPLAY_EXTRA", "keep");
 
         // A. All optional bridges enabled, overwriting stale endpoints.
-        Map<String, String> full = entries(GuestEnvBuilder.build(base, PULSE, true, ":3", HW, false));
-        expect("/usr/bin:/bin", full.get("PATH"));
+        Map<String, String> full = entries(GuestEnvBuilder.build(UNNAMED, base, PULSE, true, ":3", HW));
+        expect(PATH, full.get("PATH"));
         expect("xterm-256color", full.get("TERM"));
         expect("/run/user/0", full.get("XDG_RUNTIME_DIR"));
         expect("wayland-0", full.get("WAYLAND_DISPLAY"));
@@ -106,8 +154,8 @@ public final class GuestEnvBuilderTest {
         expect(HW, full.get("VK_ICD_FILENAMES"));
 
         // B. Disabled bridges clear stale endpoints, preserving inherited PulseAudio settings.
-        Map<String, String> minimal = entries(GuestEnvBuilder.build(base, "", false, "", "", false));
-        expect(8, minimal.size());
+        Map<String, String> minimal = entries(GuestEnvBuilder.build(UNNAMED, base, "", false, "", ""));
+        expect(DEFAULTS.size() + 1, minimal.size());
         expect("keep", minimal.get("DISPLAY_EXTRA"));
         expect("xterm-256color", minimal.get("TERM"));
         expect("1", minimal.get("APPIMAGE_EXTRACT_AND_RUN"));
@@ -120,15 +168,15 @@ public final class GuestEnvBuilderTest {
             "ALSOFT_DRIVERS", "alsa", "NO_AT_BRIDGE", "0", "GTK_A11Y", "atspi",
             "_JAVA_AWT_WM_NONREPARENTING", "0", "APPIMAGE_EXTRACT_AND_RUN", "0", "SDL_JOYSTICK_DISABLE_UDEV", "");
         for (String disabled : new String[] { null, "" }) {
-            Map<String, String> env = entries(GuestEnvBuilder.build(inherited, disabled, false, null, null, false));
+            Map<String, String> env = entries(GuestEnvBuilder.build(UNNAMED, inherited, disabled, false, null, null));
             inherited.forEach((key, value) -> expect(value, env.get(key)));
         }
 
         // C. Null base and nullable arguments.
-        expect(DEFAULTS, entries(GuestEnvBuilder.build(null, null, false, null, null, false)));
+        expect(DEFAULTS, entries(GuestEnvBuilder.build(UNNAMED, null, null, false, null, null)));
 
         // D. Explicit defaults survive even when the corresponding bridges are active.
-        Map<String, String> overrides = entries(GuestEnvBuilder.build(inherited, PULSE, true, ":7", "", false));
+        Map<String, String> overrides = entries(GuestEnvBuilder.build(UNNAMED, inherited, PULSE, true, ":7", ""));
         expect(PULSE, overrides.get("PULSE_SERVER"));
         expect("/run/user/0/pulse-cookie", overrides.get("PULSE_COOKIE"));
         for (String key : new String[] { "ALSOFT_DRIVERS", "NO_AT_BRIDGE", "GTK_A11Y",
@@ -139,15 +187,15 @@ public final class GuestEnvBuilderTest {
         // E. The USB SDL HID setting supplies a default only.
         String usb = "SDL_HINT_HIDAPI_LIBUSB";
         for (boolean enabled : new boolean[] { false, true }) {
-            expect(enabled ? "1" : "0", entries(GuestEnvBuilder.build(null, "", false, "", "", enabled)).get(usb));
+            GuestLaunchSpec hid = spec(true, null, enabled, "/rt:/run/user/0");
+            expect(enabled ? "1" : "0", entries(GuestEnvBuilder.build(hid, null, "", false, "", "")).get(usb));
             String preset = enabled ? "0" : "1";
-            expect(preset, entries(GuestEnvBuilder.build(Map.of(usb, preset), "", false, "", "", enabled)).get(usb));
+            expect(preset, entries(GuestEnvBuilder.build(hid, Map.of(usb, preset), "", false, "", "")).get(usb));
         }
     }
 
     private static void testValidation() {
-        Map<String, String> valid = Map.of("文本", "🍉=文本", "EMPTY", "", "LANG", "C.UTF-8",
-            "PATH", "/usr/bin:/bin", "USER", "guest");
+        Map<String, String> valid = Map.of("文本", "🍉=文本", "EMPTY", "", "LANG", "C.UTF-8");
         Map<String, String> base = new LinkedHashMap<>(valid);
         base.put(null, "ignored");
         base.put("", "ignored");
@@ -158,18 +206,22 @@ public final class GuestEnvBuilderTest {
         Map<String, String> original = new LinkedHashMap<>(base);
         Map<String, String> expected = new LinkedHashMap<>(DEFAULTS);
         expected.putAll(valid);
-        String[] envp = GuestEnvBuilder.build(base, "", false, "", "", false);
+        String[] envp = GuestEnvBuilder.build(UNNAMED, base, "", false, "", "");
         expect(expected, entries(envp));
         expect(original, base);
-        expect(null, GuestEnvBuilder.build(base, PULSE + "\0", false, "", "", false));
-        expect(null, GuestEnvBuilder.build(base, "", false, ":\0", "", false));
-        expect(null, GuestEnvBuilder.build(base, "", false, "", "/bad\0path", false));
+        expect(null, GuestEnvBuilder.build(null, base, "", false, "", ""));
+        expect(null, GuestEnvBuilder.build(spec(false, "guest", false), base, "", false, "", ""));
+        expect(null, GuestEnvBuilder.build(UNNAMED, base, PULSE + "\0", false, "", ""));
+        expect(null, GuestEnvBuilder.build(UNNAMED, base, "", false, ":\0", ""));
+        expect(null, GuestEnvBuilder.build(UNNAMED, base, "", false, "", "/bad\0path"));
     }
 
     public static void main(String[] args) {
         testPulseServer();
         testDisplay();
         testVkIcd();
+        testInitialEnv();
+        testToolPath();
         testBuild();
         testValidation();
         System.out.println("GuestEnvBuilderTest: all " + passed + " checks passed");

@@ -356,21 +356,12 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    if (argc >= 2 && strcmp(argv[1], "--path-env") == 0) {
-        const char *path = getenv("PATH");
-        TEST_ASSERT(path != NULL);
-        puts(path);
-        return 0;
-    }
-
-    if (argc >= 2 && strcmp(argv[1], "--user-env") == 0) {
-        char cwd[256] = "";
-        TEST_ASSERT(getcwd(cwd, sizeof(cwd)) != NULL);
-        const char *h = getenv("HOME");
-        const char *u = getenv("USER");
-        const char *l = getenv("LOGNAME");
-        printf("HOME=%s USER=%s LOGNAME=%s CWD=%s UID=%u\n",
-               h ? h : "", u ? u : "", l ? l : "", cwd, (unsigned)geteuid());
+    if (argc >= 2 && strcmp(argv[1], "--check-env") == 0) {
+        for (int i = 0; i < argc - 2; i++) {
+            TEST_ASSERT(environ[i] && strcmp(environ[i], argv[i + 2]) == 0);
+        }
+        TEST_ASSERT(environ[argc - 2] == NULL);
+        puts("ENV_OK");
         return 0;
     }
 

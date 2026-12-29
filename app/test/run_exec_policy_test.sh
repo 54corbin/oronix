@@ -97,7 +97,7 @@ if [[ "$ARCH" == aarch64 || "$ARCH" == arm64 ]]; then
     printf '#!/bin/echo NIX\n' > "$ROOT/run/current-system/sw/bin/box64"
     chmod 755 "$ROOT/opt/compat/box64" "$ROOT/run/current-system/sw/bin/box64"
     expect 'PATH /opt/compat/box64 /tmp/fake_x86_64 arg' \
-        "$JANUX_BIN" --append-path /opt/compat "$ROOT" /tmp/fake_x86_64 arg
+        PATH=/opt/compat:/usr/bin:/bin "$JANUX_BIN" "$ROOT" /tmp/fake_x86_64 arg
     expect 'NIX /run/current-system/sw/bin/box64 /tmp/fake_x86_64 arg' \
         "$JANUX_BIN" "$ROOT" /tmp/fake_x86_64 arg
     echo '[PASS] ARM64 box64 PATH priority and NixOS fallback'

@@ -74,7 +74,7 @@ janux/
 │   ├── jx_elf.c           # In-process ELF64 & #! loader, dethread, auxv, comm/cmdline stealth
 │   ├── jx_dispatch_fs.c   # Path, filesystem, metadata, socket, and ioctl dispatch handlers
 │   ├── jx_dispatch.c      # Top-level SIGSYS handler & exec/signal/cred/compat dispatch
-│   └── jx_main.c          # Host segment/VA discovery, CLI parsing, env hygiene, c_main
+│   └── jx_main.c          # Host segment/VA discovery, CLI parsing, initial cwd, c_main
 └── test/                  # Modular C regression suite & microbenchmark (run.sh)
 ```
 
@@ -121,11 +121,18 @@ make -C janux clean
 ## CLI Usage
 
 ```bash
-./janux/janux [--no-fake-root] [--user <name>] [--ro-root] [-w <guest_path>]... [--append-path <guest_dir>]... [-b host[:guest[:ro|:rw]]]... <rootfs_dir> <guest_cmd> [args...]
+./janux/janux [--no-fake-root] [--try-cwd <guest_dir>] [--ro-root] [-w <guest_path>]... [-b host[:guest[:ro|:rw]]]... <rootfs_dir> <guest_cmd> [args...]
 ```
 
-Janux discards the host `PATH`. Each `--append-path` adds an absolute guest directory in order, stripping trailing slashes and skipping duplicates. Bind mounts alone leave `PATH` unchanged.
+Janux passes the caller's environment unchanged to the ELF loader. The caller supplies any guest values for `PATH`, `HOME`, `TMPDIR`, `TERM`, `USER` and `LOGNAME`. An empty environment stays empty.
+
+The initial working directory defaults to `/`. After mount setup, Janux tries the last `--try-cwd` directory, following guest symlinks and binds. If resolution or `chdir` fails, the guest starts in `/` without a warning. Each argument must be an absolute guest path shorter than 4096 bytes. A missing or invalid argument exits with status 2.
 
 ```bash
-./janux/janux --no-fake-root --user alice --ro-root -w /tmp -w /var/tmp -w /home/alice -w /mnt --append-path /opt/tools -b "$HOME/nix:/nix" -b "$HOME/tools:/opt/tools:ro" -b "$HOME/work:/mnt/work" ./work/rootfs /bin/sh -l
+env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/tools \
+  HOME=/home/alice USER=alice LOGNAME=alice TMPDIR=/tmp TERM=xterm-256color \
+  ./janux/janux --no-fake-root --try-cwd /home/alice --ro-root \
+  -w /tmp -w /var/tmp -w /home/alice -w /mnt \
+  -b "$HOME/nix:/nix" -b "$HOME/tools:/opt/tools:ro" -b "$HOME/work:/mnt/work" \
+  ./work/rootfs /bin/sh -l
 ```

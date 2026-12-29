@@ -878,14 +878,14 @@ def prepare_rootfs(
         if not link_path.exists() and not link_path.is_symlink():
             os.symlink(ltarget, link_path)
 
-    # Mount LTP binaries at /usr/local/bin:ro (already on janux default PATH) and link $LTPROOT/testcases/bin
+    # Mount LTP binaries on the guest PATH and link $LTPROOT/testcases/bin.
     bind_args.extend(["-b", f"{bin_dir}:/usr/local/bin:ro"])
     tc_bin = rootfs / "opt/ltp/testcases/bin"
     if not tc_bin.exists() and not tc_bin.is_symlink():
         os.symlink("/usr/local/bin", tc_bin)
 
     # On NixOS, coreutils (cp, zcat) live in /nix/store rather than /usr/bin or /bin.
-    # Expose them via /usr/local/sbin:ro (on janux's default PATH) so LTP tst_resource_copy works.
+    # Expose them via /usr/local/sbin:ro so LTP tst_resource_copy works.
     bound_prefixes = tuple(
         gpath.rstrip("/") + "/" for _, gpath in host_binds if gpath != "/"
     )
@@ -1036,8 +1036,13 @@ def execute_case(
         jx_cmd.append(str(rootfs))
         jx_cmd.extend(guest_cmd)
 
-        jx_env = os.environ.copy()
-        jx_env["LTPROOT"] = "/opt/ltp"
+        jx_env = {k: v for k, v in os.environ.items() if not k.startswith(("LD_", "NIX_"))}
+        jx_env.update(
+            PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            TMPDIR="/tmp",
+            HOME="/root",
+            LTPROOT="/opt/ltp",
+        )
 
         janux_res = run_process(jx_cmd, env=jx_env, cwd=None, timeout=timeout)
 

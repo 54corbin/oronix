@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -143,8 +144,21 @@ public final class PtyBridgeLaunchTest {
     }
 
     private static Map<String, String> pipeEnv(GuestLaunchSpec spec) {
-        SpawnedProcess proc = GuestProcessLauncher.spawnPipe(ctx, spec, "exec /bin/env");
+        SpawnedProcess proc = GuestProcessLauncher.spawnPipe(ctx, spec,
+            "printf 'UID=%s\\nCWD=' \"$UID\" && pwd -P && exec /bin/env");
         return env(output(proc, null, 0).split("\n"));
+    }
+
+    private static void checkIdentity(Map<String, String> values, String uid, String user, String home, String cwd) {
+        expect(values, "UID", uid);
+        expect(values, "USER", user);
+        expect(values, "LOGNAME", user);
+        expect(values, "HOME", home);
+        expect(values, "CWD", cwd);
+        expect(values, "TMPDIR", "/tmp");
+        for (String key : List.of("ANDROID_ROOT", "LD_LIBRARY_PATH", "NIX_PATH", "BOOTCLASSPATH")) {
+            expect(values, key, null);
+        }
     }
 
     private static void checkDisplay(Map<String, String> values, String display) {
@@ -175,8 +189,10 @@ public final class PtyBridgeLaunchTest {
         port.setAccessible(true);
         port.setInt(null, 0);
         GuestLaunchSpec maintenance = new GuestLaunchSpec(root, shell, null, true, null, false, null);
-        checkSession(pipeEnv(maintenance), false);
-        System.out.println("PASS 3A: maintenance pipe");
+        Map<String, String> initial = pipeEnv(maintenance);
+        checkSession(initial, false);
+        checkIdentity(initial, "0", "root", "/root", "/");
+        System.out.println("PASS 3A: maintenance pipe, fake root identity and host environment filtering");
 
         GuestLaunchSpec noHid = new GuestLaunchSpec(root, shell, binds, true, null, false, null);
         Path legacy = Files.writeString(rt.resolve("xwayland-display"), ":98\n");
@@ -231,6 +247,28 @@ public final class PtyBridgeLaunchTest {
         checkSession(pipeEnv(noHid), false);
         Files.delete(icd);
         System.out.println("PASS 3C: same instance after marker removal and port reset");
+    }
+
+    private static void testNonRootHome() throws IOException {
+        String uid = Files.getAttribute(tmp, "unix:uid").toString();
+        GuestLaunchSpec unnamed = new GuestLaunchSpec(root, shell, null, false, "", false, null);
+        checkIdentity(pipeEnv(unnamed), uid, null, "/root", "/");
+
+        GuestLaunchSpec alice = new GuestLaunchSpec(root, shell, null, false, "alice", false, null);
+        String home = "/home/alice";
+        checkIdentity(pipeEnv(alice), uid, "alice", home, "/");
+        Path dir = Files.createDirectories(Path.of(root, home));
+        checkIdentity(pipeEnv(alice), uid, "alice", home, home);
+        if (!uid.equals("0")) {
+            var original = Files.getPosixFilePermissions(dir);
+            try {
+                Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rw-------"));
+                checkIdentity(pipeEnv(alice), uid, "alice", home, "/");
+            } finally {
+                Files.setPosixFilePermissions(dir, original);
+            }
+        }
+        System.out.println("PASS 3G: non-root identity, home directory and cwd fallback");
     }
 
     private static void testShellAndMounts() throws Exception {
@@ -376,5 +414,6 @@ public final class PtyBridgeLaunchTest {
         testShellAndMounts();
         testJni();
         testToolPath();
+        testNonRootHome();
     }
 }

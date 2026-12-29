@@ -2,7 +2,6 @@ package today.honkai.oronix.platform;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import today.honkai.oronix.core.GuestConfigLogic;
 
 final class JanuxArgvBuilder {
     private JanuxArgvBuilder() {}
@@ -13,17 +12,15 @@ final class JanuxArgvBuilder {
 
         ArrayList<String> argv = new ArrayList<>();
         argv.add(januxPath);
+        if (!spec.fakeRoot) argv.add("--no-fake-root");
+        Collections.addAll(argv, "--try-cwd", spec.effectiveUsername.isEmpty() ? "/" : spec.homePath);
         if (!spec.fakeRoot) {
-            argv.add("--no-fake-root");
-            if (!spec.effectiveUsername.isEmpty()) Collections.addAll(argv, "--user", spec.effectiveUsername);
             argv.add("--ro-root");
             for (String path : spec.writablePaths) {
                 argv.add("-w");
                 argv.add(path);
             }
         }
-        if (spec.hasUsbTools) Collections.addAll(argv, "--append-path", GuestConfigLogic.USB_TOOLS_GUEST_DIR);
-        if (spec.hasApiTools) Collections.addAll(argv, "--append-path", GuestConfigLogic.API_TOOLS_GUEST_DIR);
         for (String bind : spec.preparedBinds) {
             argv.add("-b");
             argv.add(bind);

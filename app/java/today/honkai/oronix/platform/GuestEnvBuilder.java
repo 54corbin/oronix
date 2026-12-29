@@ -50,24 +50,45 @@ final class GuestEnvBuilder {
         return s != null && s.indexOf('\0') >= 0;
     }
 
-    static String[] build(Map<String, String> baseEnv, String pulseServer, boolean hasSessionBus,
-                          String xdisplay, String vkIcd, boolean hasUsbSdlHid) {
-        if (hasNul(pulseServer) || hasNul(xdisplay) || hasNul(vkIcd)) return null;
+    private static boolean isHostVariable(String key) {
+        return key.startsWith("LD_") || key.startsWith("NIX_") || key.startsWith("ANDROID_")
+            || key.equals("PATH") || key.equals("HOME") || key.equals("TMPDIR") || key.equals("TMP")
+            || key.equals("TEMP") || key.equals("USER") || key.equals("LOGNAME")
+            || key.equals("BOOTCLASSPATH") || key.equals("DEX2OATBOOTCLASSPATH")
+            || key.equals("SYSTEMSERVERCLASSPATH") || key.equals("STANDALONE_SYSTEMSERVER_JARS");
+    }
+
+    static String[] build(GuestLaunchSpec spec, Map<String, String> baseEnv, String pulseServer,
+                          boolean hasSessionBus, String xdisplay, String vkIcd) {
+        if (spec == null || !spec.valid || hasNul(pulseServer) || hasNul(xdisplay) || hasNul(vkIcd)) return null;
         LinkedHashMap<String, String> env = new LinkedHashMap<>();
         if (baseEnv != null) {
             for (Map.Entry<String, String> entry : baseEnv.entrySet()) {
                 String key = entry.getKey();
                 String value = entry.getValue();
                 if (key == null || key.isEmpty() || key.indexOf('=') >= 0 || hasNul(key)
-                        || value == null || hasNul(value)) continue;
+                        || isHostVariable(key) || value == null || hasNul(value)) continue;
                 env.put(key, value);
             }
         }
 
+        String path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+        if (spec.hasUsbTools) path += ":" + GuestConfigLogic.USB_TOOLS_GUEST_DIR;
+        if (spec.hasApiTools) path += ":" + GuestConfigLogic.API_TOOLS_GUEST_DIR;
+        env.put("PATH", path);
+        env.put("HOME", spec.homePath);
+        env.put("TMPDIR", "/tmp");
         env.put("TERM", "xterm-256color");
+        String user = spec.fakeRoot ? "root" : spec.effectiveUsername;
+        if (!user.isEmpty()) {
+            env.put("USER", user);
+            env.put("LOGNAME", user);
+        }
+
         env.put("XDG_RUNTIME_DIR", "/run/user/0");
         env.put("WAYLAND_DISPLAY", "wayland-0");
         env.putIfAbsent("SDL_JOYSTICK_DISABLE_UDEV", "1");
+        boolean hasUsbSdlHid = spec.runtimeHostDir != null && spec.usbSdlHid;
         env.putIfAbsent("SDL_HINT_HIDAPI_LIBUSB", hasUsbSdlHid ? "1" : "0");
         env.putIfAbsent("APPIMAGE_EXTRACT_AND_RUN", "1");
         if (pulseServer != null && !pulseServer.isEmpty()) {
