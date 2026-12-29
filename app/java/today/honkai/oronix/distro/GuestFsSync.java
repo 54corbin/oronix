@@ -318,7 +318,7 @@ public final class GuestFsSync {
         syncInstanceEnv(inst.extraEnv, rootfs);
         GuestScriptSync.ensureGuestScriptsSynced(ctx, rootfs);
         for (String spec : inst.effectiveBinds(ctx)) {
-            String guest = spec.substring(spec.indexOf(':') + 1);
+            String guest = GuestConfigLogic.BindEntry.parse(spec).guest;
             if (guest.equals("/proc") || guest.startsWith("/proc/")
                 || guest.equals("/sys") || guest.startsWith("/sys/")
                 || guest.equals("/dev") || guest.startsWith("/dev/")) continue;

@@ -2,10 +2,8 @@ package today.honkai.oronix.portal;
 
 import android.app.Activity;
 import android.content.ClipData;
-import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
-import android.os.FileObserver;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -16,12 +14,10 @@ import android.system.StructStat;
 import android.util.Log;
 import android.webkit.MimeTypeMap;
 import android.widget.Toast;
-import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileDescriptor;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -29,15 +25,9 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -47,28 +37,31 @@ import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
+import today.honkai.oronix.core.GuestPathResolver;
 import today.honkai.oronix.core.GuestScriptSync;
+import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PosixFs;
+import today.honkai.oronix.distro.Instance;
+import today.honkai.oronix.distro.InstanceProvisioner;
+import today.honkai.oronix.distro.SharedNixStore;
 import today.honkai.oronix.platform.GuestLaunchSpec;
 import today.honkai.oronix.platform.GuestProcessLauncher;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 
 /**
- * XDG {@code org.freedesktop.portal.FileChooser} v3 handler and {@link SaveWatcher} writeback bridge.
- * Shares SAF / direct-file path mapping and staging helpers via {@link SafPathResolver}.
+ * XDG {@code org.freedesktop.portal.FileChooser} v3 handler. Saving and folder selection always use a
+ * Linux dialog. Opening may use Android SAF, which returns the guest path of a file that is already
+ * mounted and a read-only temporary copy of any other file.
  */
 final class PortalFileChooser {
     private static final String TAG = "Oronix";
     private static final String GUEST_PORTAL_DIR = "/run/user/0/portal";
-    private static final int MAX_SAVE_WATCHERS = 16;
-    private static final long SAVE_FLUSH_TIMEOUT_MS = 1500;
     private static final int MAX_NATIVE_STDERR_BYTES = 8 * 1024;
     private static final int MAX_NATIVE_OUTPUT_BYTES = 4 * 1024 * 1024;
     private static final long MISSING_CHOOSER_TOAST_COOLDOWN_MS = 15_000L;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ConcurrentHashMap<Integer, ActiveRequest> PICKERS = new ConcurrentHashMap<>();
-    private static final Set<String> DRAINING_PORTAL_DIRS = ConcurrentHashMap.newKeySet();
     private static final AtomicInteger PICKER_SEQ = new AtomicInteger(1);
     private static final AtomicLong LAST_MISSING_CHOOSER_TOAST_MS = new AtomicLong(Long.MIN_VALUE);
 
@@ -86,9 +79,6 @@ final class PortalFileChooser {
         final int pickerId;
         final String handle;
         final String sender;
-        final boolean save;
-        final boolean directory;
-        final String currentName;
         final int notifId;
         final String notifTitle;
         final Intent safIntent;
@@ -100,15 +90,11 @@ final class PortalFileChooser {
         volatile PortalActivity activity;
 
         ActiveRequest(PortalFileChooser owner, int pickerId, String handle, String sender,
-                      boolean save, boolean directory, String currentName,
                       int notifId, String notifTitle, Intent safIntent) {
             this.owner = owner;
             this.pickerId = pickerId;
             this.handle = handle;
             this.sender = sender;
-            this.save = save;
-            this.directory = directory;
-            this.currentName = currentName;
             this.notifId = notifId;
             this.notifTitle = notifTitle;
             this.safIntent = safIntent;
@@ -175,86 +161,10 @@ final class PortalFileChooser {
         }
     }
 
-    private static final class SaveWatcher extends FileObserver {
-        private final Context ctx;
-        final File dir;
-        private final File target;
-        private final String fileName;
-        private final Uri safUri;
-        private final boolean persisted;
-        private final Object flushLock = new Object();
-        private final Runnable flushTask;
-        private volatile boolean dirty;
-        private volatile boolean stopped;
-
-        SaveWatcher(Context ctx, File dir, File target, String fileName, Uri safUri, boolean persisted) {
-            super(dir, FileObserver.CLOSE_WRITE | FileObserver.MOVED_TO);
-            this.ctx = ctx;
-            this.dir = dir;
-            this.target = target;
-            this.fileName = fileName;
-            this.safUri = safUri;
-            this.persisted = persisted;
-            this.flushTask = () -> {
-                if (stopped) return;
-                Thread t = new Thread(this::flushIfDirty, "PortalSave");
-                t.setDaemon(true);
-                t.start();
-            };
-        }
-
-        @Override
-        public void onEvent(int event, String path) {
-            if (stopped || path == null || !path.equals(fileName)) return;
-            dirty = true;
-            MAIN.removeCallbacks(flushTask);
-            MAIN.postDelayed(flushTask, 250);
-        }
-
-        void flushIfDirty() {
-            synchronized (flushLock) {
-                if (!dirty) return;
-                dirty = false;
-                try {
-                    int mode = Os.lstat(target.getPath()).st_mode;
-                    if (!OsConstants.S_ISREG(mode) || OsConstants.S_ISLNK(mode)) return;
-                    try (InputStream in = new BufferedInputStream(new FileInputStream(target), 65536);
-                         OutputStream out = ctx.getContentResolver().openOutputStream(safUri, "wt")) {
-                        if (out == null) return;
-                        byte[] buf = new byte[65536];
-                        int n;
-                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                        out.flush();
-                    }
-                } catch (Throwable t) {
-                    Log.w(TAG, "Portal SaveFile sync failed for " + fileName + ": " + t.getMessage());
-                }
-            }
-        }
-
-        void stopWatchingOnly() {
-            stopped = true;
-            stopWatching();
-            MAIN.removeCallbacks(flushTask);
-        }
-
-        void close(boolean finalFlush) {
-            stopWatchingOnly();
-            if (finalFlush) flushIfDirty();
-            if (persisted) {
-                try {
-                    ctx.getContentResolver().releasePersistableUriPermission(
-                        safUri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                } catch (Throwable ignored) {}
-            }
-        }
-    }
-
     private final PortalDbusSession dbus;
     private final File portalDir;
     private final Supplier<String> displaySource;
     private final ConcurrentHashMap<String, ActiveRequest> activeByHandle = new ConcurrentHashMap<>();
-    private final LinkedHashMap<Integer, SaveWatcher> saveWatchers = new LinkedHashMap<>();
 
     PortalFileChooser(PortalDbusSession dbus, File portalDir, Supplier<String> displaySource) {
         this.dbus = dbus;
@@ -262,20 +172,25 @@ final class PortalFileChooser {
         this.displaySource = displaySource;
     }
 
-    static boolean hasActivePicker() {
-        return !PICKERS.isEmpty();
-    }
-
-    static void cleanPortalDir(File portalDir) {
-        File[] children = portalDir.listFiles();
-        if (children != null) {
-            for (File child : children) {
-                if (!DRAINING_PORTAL_DIRS.contains(child.getAbsolutePath())) {
-                    PosixFs.deleteRecursive(child);
-                }
+    /** Probes the directories that portal-filechooser.sh puts on PATH. Reads the disk. */
+    static boolean hasLinuxDialog(Instance inst) {
+        String[] dirs = {
+            MirrorLogic.nixInstanceProfilePath(SharedNixStore.safeNixId(inst.id)) + "/bin",
+            inst.effectiveHome() + "/.nix-profile/bin", inst.effectiveHome() + "/.local/bin",
+            "/root/.nix-profile/bin", InstanceProvisioner.RUNTIME_STATE + "/bin",
+            "/nix/var/nix/profiles/default/bin", "/usr/local/bin", "/usr/bin", "/bin"
+        };
+        for (PortalFileChooserLogic.Backend backend : PortalFileChooserLogic.BACKEND_ORDER) {
+            for (String dir : dirs) {
+                File f = GuestPathResolver.resolveGuestPath(inst.rootfsDir(), dir + "/" + backend.cmdName);
+                if (f != null && f.isFile()) return true;
             }
         }
-        portalDir.delete();
+        return false;
+    }
+
+    static boolean hasActivePicker() {
+        return !PICKERS.isEmpty();
     }
 
     static boolean attachPickerActivity(int reqId, PortalActivity act) {
@@ -347,22 +262,14 @@ final class PortalFileChooser {
         /* Never return a D-Bus error here: portal clients deadlock/cancel if OpenFile/SaveFile fails. */
         PortalFileChooserLogic.ChooserRequest chooserReq =
             PortalFileChooserLogic.ChooserRequest.fromDbusCall(save, title, opts);
-        boolean directory = chooserReq.directory;
-        String currentName = DbusCodec.sanitizeFileName(
-            PortalDbusSession.optString(opts, "current_name"), "untitled");
-        Intent saf = buildSafIntent(save, directory, currentName, opts);
-
         int pickerId = PICKER_SEQ.getAndIncrement();
-        int notifId = PortalDbusSession.nextNotifId();
-        String notifTitle = (title != null && !title.isEmpty()) ? title
-            : (save ? I18n.t(S.portal_save_file)
-                : (directory ? I18n.t(S.portal_select_dir) : I18n.t(S.portal_select_file)));
+        String notifTitle = (title != null && !title.isEmpty()) ? title : I18n.t(S.portal_select_file);
         ActiveRequest req = new ActiveRequest(this, pickerId, handle, m.sender,
-            save, directory, currentName, notifId, notifTitle, saf);
+            PortalDbusSession.nextNotifId(), notifTitle, buildSafIntent(chooserReq, opts));
         activeByHandle.put(handle, req);
         dbus.sendReplyObjectPath(m, handle);
 
-        if (PortalBridge.shouldUseNativeFileChooser(dbus.ctx)) {
+        if (chooserReq.requiresLinuxDialog() || PortalBridge.shouldUseNativeFileChooser(dbus.ctx)) {
             Thread nativeWorker = new Thread(() -> runNativeChooser(req, chooserReq), "PortalNative-" + pickerId);
             nativeWorker.setDaemon(true);
             nativeWorker.start();
@@ -371,26 +278,14 @@ final class PortalFileChooser {
         }
     }
 
-    private static Intent buildSafIntent(boolean save, boolean directory, String currentName,
+    private static Intent buildSafIntent(PortalFileChooserLogic.ChooserRequest chooserReq,
                                          Map<String, DbusCodec.Variant> opts) {
-        Intent saf;
-        if (save) {
-            saf = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-            saf.addCategory(Intent.CATEGORY_OPENABLE);
-            saf.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-            saf.setType(pickSaveMime(opts, currentName));
-            saf.putExtra(Intent.EXTRA_TITLE, currentName);
-        } else if (directory) {
-            saf = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-        } else {
-            saf = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            saf.addCategory(Intent.CATEGORY_OPENABLE);
-            saf.setType("*/*");
-            if (PortalDbusSession.optBool(opts, "multiple")) saf.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-            String[] mimes = DbusCodec.extractMimeFilters(opts, PortalFileChooser::mimeFromExt);
-            if (mimes != null) saf.putExtra(Intent.EXTRA_MIME_TYPES, mimes);
-        }
+        Intent saf = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        saf.addCategory(Intent.CATEGORY_OPENABLE);
+        saf.setType("*/*");
+        if (chooserReq.multiple) saf.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        String[] mimes = DbusCodec.extractMimeFilters(opts, PortalFileChooser::mimeFromExt);
+        if (mimes != null) saf.putExtra(Intent.EXTRA_MIME_TYPES, mimes);
         return saf;
     }
 
@@ -425,11 +320,6 @@ final class PortalFileChooser {
 
     private void runNativeChooser(ActiveRequest req, PortalFileChooserLogic.ChooserRequest chooserReq) {
         if (req.finished.get() || req.cancelled || dbus.isClosed()) return;
-        if (!GuestProcessLauncher.isAvailable(dbus.ctx) || dbus.rootfsPath == null || dbus.rootfsPath.isEmpty()) {
-            launchAndroidSaf(req);
-            return;
-        }
-
         boolean anyBackendInstalled = false;
         int lastErrorCode = PortalFileChooserLogic.EXIT_NOT_FOUND;
 
@@ -462,14 +352,19 @@ final class PortalFileChooser {
         }
 
         if (req.finished.get() || req.cancelled || dbus.isClosed()) return;
-        if (!anyBackendInstalled) {
-            AppLogStore.append(dbus.instanceId, AppLogStore.CAT_EVENT, "portal",
-                "Neither zenity nor kdialog is installed; falling back to Android SAF");
-            maybeShowMissingChooserToast();
-        } else {
-            AppLogStore.append(dbus.instanceId, AppLogStore.CAT_EVENT, "portal",
-                "All native FileChooser backends failed (last code=" + lastErrorCode + "); falling back to Android SAF");
+        String reason = anyBackendInstalled
+            ? "All native FileChooser backends failed (last code=" + lastErrorCode + ")"
+            : "Neither zenity nor kdialog is installed";
+        if (chooserReq.requiresLinuxDialog()) {
+            AppLogStore.append(dbus.instanceId, AppLogStore.CAT_EVENT, "portal", reason);
+            String msg = I18n.t(anyBackendInstalled ? S.portal_linux_dialog_failed : S.portal_linux_dialog_missing);
+            MAIN.post(() -> Toast.makeText(dbus.ctx, msg, Toast.LENGTH_LONG).show());
+            req.complete(2, null, null);
+            return;
         }
+        AppLogStore.append(dbus.instanceId, AppLogStore.CAT_EVENT, "portal",
+            reason + "; falling back to Android SAF");
+        if (!anyBackendInstalled) maybeShowMissingChooserToast();
         launchAndroidSaf(req);
     }
 
@@ -602,69 +497,8 @@ final class PortalFileChooser {
         activeByHandle.clear();
     }
 
-    boolean closeSaveWatchers(boolean finalFlush) {
-        List<SaveWatcher> copy;
-        synchronized (saveWatchers) {
-            copy = new ArrayList<>(saveWatchers.values());
-            saveWatchers.clear();
-        }
-        if (copy.isEmpty()) return true;
-        CountDownLatch latch = new CountDownLatch(copy.size());
-        for (SaveWatcher sw : copy) closeWatcherAsync(sw, finalFlush, true, latch);
-        try {
-            return latch.await(SAVE_FLUSH_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
-        }
-    }
-
     private void handlePickerResult(ActiveRequest req, Intent data, PortalActivity act) {
         try {
-            if (req.save) {
-                Uri uri = data.getData();
-                if (uri == null) { req.complete(1, null, act); return; }
-                String direct = SafPathResolver.resolveDirectGuestPath(
-                    dbus.ctx, dbus.instanceId, uri, dbus.binds, false, true);
-                if (direct != null) {
-                    req.complete(0, Collections.singletonList(DbusCodec.fileUri(direct)), act);
-                    return;
-                }
-                boolean persisted = false;
-                try {
-                    dbus.ctx.getContentResolver().takePersistableUriPermission(
-                        uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                    persisted = true;
-                } catch (Throwable ignored) {}
-                String name = SafPathResolver.querySanitizedDisplayName(
-                    dbus.ctx.getContentResolver(), uri, req.currentName);
-                File dir = new File(portalDir, Integer.toString(req.pickerId));
-                dir.mkdirs();
-                File target = new File(dir, name);
-                if (!target.exists()) target.createNewFile();
-                SaveWatcher sw = new SaveWatcher(dbus.ctx, dir, target, name, uri, persisted);
-                sw.startWatching();
-                registerSaveWatcher(req.pickerId, sw);
-                req.complete(0, Collections.singletonList(
-                    DbusCodec.fileUri(GUEST_PORTAL_DIR + "/" + req.pickerId + "/" + name)), act);
-                return;
-            }
-
-            if (req.directory) {
-                Uri uri = data.getData();
-                if (uri == null) { req.complete(1, null, act); return; }
-                String direct = SafPathResolver.resolveDirectGuestPath(
-                    dbus.ctx, dbus.instanceId, uri, dbus.binds, true, false);
-                if (direct != null) {
-                    req.complete(0, Collections.singletonList(DbusCodec.fileUri(direct)), act);
-                } else {
-                    MAIN.post(() -> Toast.makeText(dbus.ctx,
-                        I18n.t(S.portal_need_all_files), Toast.LENGTH_LONG).show());
-                    req.complete(2, null, act);
-                }
-                return;
-            }
-
             List<Uri> picked = new ArrayList<>();
             ClipData clip = data.getClipData();
             if (clip != null && clip.getItemCount() > 0) {
@@ -687,7 +521,7 @@ final class PortalFileChooser {
                     return;
                 }
                 String direct = SafPathResolver.resolveDirectGuestPath(
-                    dbus.ctx, dbus.instanceId, u, dbus.binds, false, false);
+                    dbus.ctx, dbus.instanceId, u, dbus.binds);
                 if (direct != null) {
                     fileUris.add(DbusCodec.fileUri(direct));
                     continue;
@@ -701,12 +535,14 @@ final class PortalFileChooser {
                     req.complete(req.cancelled ? 1 : 2, null, act);
                     return;
                 }
+                Os.chmod(dest.getPath(), 0444);
                 fileUris.add(DbusCodec.fileUri(GUEST_PORTAL_DIR + "/" + req.pickerId + "/" + dest.getName()));
             }
             if (stagedCount > 0) {
+                Os.chmod(stageDir.getPath(), 0555);
                 AppLogStore.append(dbus.instanceId, AppLogStore.CAT_EVENT, "portal",
                     "FileChooser staged " + stagedCount + " read-only SAF cop"
-                        + (stagedCount == 1 ? "y" : "ies") + " (no automatic save-back)");
+                        + (stagedCount == 1 ? "y" : "ies"));
                 MAIN.post(() -> Toast.makeText(dbus.ctx,
                     I18n.t(S.portal_readonly_copy_hint), Toast.LENGTH_LONG).show());
             }
@@ -715,49 +551,6 @@ final class PortalFileChooser {
             Log.w(TAG, "FileChooser handling failed: " + t.getMessage());
             req.complete(2, null, act);
         }
-    }
-
-    private void registerSaveWatcher(int id, SaveWatcher sw) {
-        SaveWatcher evicted = null;
-        boolean dropNew = false;
-        synchronized (saveWatchers) {
-            if (dbus.isClosed()) {
-                dropNew = true;
-            } else {
-                saveWatchers.put(id, sw);
-                if (saveWatchers.size() > MAX_SAVE_WATCHERS) {
-                    Iterator<Map.Entry<Integer, SaveWatcher>> it = saveWatchers.entrySet().iterator();
-                    evicted = it.next().getValue();
-                    it.remove();
-                }
-            }
-        }
-        if (dropNew) {
-            closeWatcherAsync(sw, false, true, null);
-        } else if (evicted != null) {
-            closeWatcherAsync(evicted, true, false, null);
-        }
-    }
-
-    private void closeWatcherAsync(SaveWatcher sw, boolean finalFlush, boolean removeDir,
-                                   CountDownLatch latch) {
-        sw.stopWatchingOnly();
-        String dirKey = sw.dir.getAbsolutePath();
-        DRAINING_PORTAL_DIRS.add(dirKey);
-        Thread t = new Thread(() -> {
-            try {
-                sw.close(finalFlush);
-            } finally {
-                DRAINING_PORTAL_DIRS.remove(dirKey);
-                if (removeDir || dbus.isClosed()) {
-                    PosixFs.deleteRecursive(sw.dir);
-                    portalDir.delete();
-                }
-                if (latch != null) latch.countDown();
-            }
-        }, "PortalSaveClose");
-        t.setDaemon(true);
-        t.start();
     }
 
     private boolean copyFromUri(Uri uri, File dest, ActiveRequest req) {
@@ -775,21 +568,6 @@ final class PortalFileChooser {
             Log.w(TAG, "SAF copy failed: " + t.getMessage());
             return false;
         }
-    }
-
-    private static String pickSaveMime(Map<String, DbusCodec.Variant> opts, String currentName) {
-        String[] mimes = DbusCodec.extractMimeFilters(opts, PortalFileChooser::mimeFromExt);
-        if (mimes != null) {
-            for (String mime : mimes) {
-                if (mime.indexOf('*') < 0) return mime;
-            }
-        }
-        int dot = currentName.lastIndexOf('.');
-        if (dot > 0 && dot < currentName.length() - 1) {
-            String mime = mimeFromExt(currentName.substring(dot + 1).toLowerCase(Locale.US));
-            if (mime != null && !mime.isEmpty()) return mime;
-        }
-        return "application/octet-stream";
     }
 
     private static String mimeFromExt(String ext) {

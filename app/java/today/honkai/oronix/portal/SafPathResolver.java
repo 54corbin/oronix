@@ -4,13 +4,13 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Environment;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.system.Os;
 import android.system.OsConstants;
 import java.io.File;
+import java.io.IOException;
 import today.honkai.oronix.OronixDocumentsProvider;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
@@ -34,6 +34,15 @@ public final class SafPathResolver {
 
     private SafPathResolver() {}
 
+    /** Resolves a bind host root as Janux does, which keeps the raw path when it is inaccessible. */
+    private static String canonicalPath(String path) {
+        try {
+            return new File(path).getCanonicalPath();
+        } catch (IOException e) {
+            return path;
+        }
+    }
+
     /**
      * Resolves a readable regular host file from a {@code file://} URI or a SAF
      * {@code com.android.externalstorage.documents} URI into an active bind-mounted guest path.
@@ -54,82 +63,65 @@ public final class SafPathResolver {
                 if (!OsConstants.S_ISREG(Os.lstat(f.getPath()).st_mode)) return null;
                 File canon = f.getCanonicalFile();
                 if (!canon.isFile() || !canon.canRead()) return null;
-                String guest = DbusCodec.mapHostToGuest(canon.getAbsolutePath(), binds);
-                if (guest == null) guest = DbusCodec.mapHostToGuest(f.getAbsolutePath(), binds);
+                String guest = DbusCodec.mapHostToGuest(canon.getPath(), binds, SafPathResolver::canonicalPath);
                 return guest != null ? new DirectMatch(canon, guest) : null;
             }
             if ("content".equals(scheme) && EXT_STORAGE_AUTHORITY.equals(uri.getAuthority())) {
-                return resolveExternalStorage(uri, binds, false, false);
+                return resolveExternalStorage(uri, binds);
             }
         } catch (Throwable ignored) {}
         return null;
     }
 
     /**
-     * Resolves a SAF document/tree URI (either {@link OronixDocumentsProvider} or Android primary
+     * Resolves a SAF document URI (either {@link OronixDocumentsProvider} or Android primary
      * external storage) directly to a guest path when accessible without copying.
      */
-    static String resolveDirectGuestPath(Context ctx, String instanceId, Uri uri, String[] binds,
-                                         boolean directory, boolean needWrite) {
+    static String resolveDirectGuestPath(Context ctx, String instanceId, Uri uri, String[] binds) {
         if (uri == null) return null;
         String auth = uri.getAuthority();
         if (OronixDocumentsProvider.AUTHORITY.equals(auth)) {
             if (ctx == null || instanceId == null || instanceId.isEmpty()) return null;
             try {
-                String docId = directory ? DocumentsContract.getTreeDocumentId(uri)
-                    : DocumentsContract.getDocumentId(uri);
+                String docId = DocumentsContract.getDocumentId(uri);
                 DocumentsLogic.ParsedDocId parsed = DocumentsLogic.parseDocId(docId);
                 if (parsed == null || !instanceId.equals(parsed.instanceId)) return null;
                 Instance inst = InstanceStore.find(ctx, instanceId);
                 if (inst == null) return null;
-                File verified = OronixDocumentsProvider.resolveVerifiedHostFile(
-                    inst, parsed, directory, needWrite);
+                File verified = OronixDocumentsProvider.resolveVerifiedHostFile(inst, parsed);
                 if (verified == null) return null;
                 String home = inst.effectiveHome();
-                return parsed.relPath.isEmpty() ? home : (home + "/" + parsed.relPath);
+                return home + "/" + parsed.relPath;
             } catch (Throwable ignored) {
                 return null;
             }
         }
         if (EXT_STORAGE_AUTHORITY.equals(auth)) {
-            DirectMatch match = resolveExternalStorage(uri, binds, directory, needWrite);
+            DirectMatch match = resolveExternalStorage(uri, binds);
             return match != null ? match.guestPath : null;
         }
         return null;
     }
 
-    static DirectMatch resolveExternalStorage(Uri uri, String[] binds, boolean directory, boolean needWrite) {
+    static DirectMatch resolveExternalStorage(Uri uri, String[] binds) {
         if (uri == null || binds == null || binds.length == 0) return null;
         if (!EXT_STORAGE_AUTHORITY.equals(uri.getAuthority())) return null;
         try {
-            String docId = directory ? DocumentsContract.getTreeDocumentId(uri)
-                : DocumentsContract.getDocumentId(uri);
+            String docId = DocumentsContract.getDocumentId(uri);
             if (docId == null || !docId.startsWith("primary:")) return null;
             String rel = docId.substring(8);
-            if ((!directory && rel.isEmpty()) || rel.indexOf('\0') >= 0) return null;
+            if (rel.isEmpty() || rel.indexOf('\0') >= 0) return null;
             for (String seg : rel.split("/")) {
                 if ("..".equals(seg)) return null;
             }
             File extRoot = Environment.getExternalStorageDirectory();
-            File hostFile = rel.isEmpty() ? extRoot : new File(extRoot, rel);
+            File hostFile = new File(extRoot, rel);
             String rootCanon = extRoot.getCanonicalPath();
             File hostCanonFile = hostFile.getCanonicalFile();
             String hostCanon = hostCanonFile.getPath();
-            if (!hostCanon.equals(rootCanon) && !hostCanon.startsWith(rootCanon + "/")) return null;
-            /* On API 30+, scoped-storage FUSE reports canRead()=true for directories whose entries are hidden. */
-            boolean hasAllFiles = Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager();
-            if (directory) {
-                if (!hasAllFiles || !hostCanonFile.isDirectory() || !hostCanonFile.canRead()) return null;
-            } else if (needWrite) {
-                boolean ok = (hostCanonFile.isFile() && hostCanonFile.canWrite())
-                    || (hasAllFiles && !hostCanonFile.exists() && hostCanonFile.getParentFile() != null
-                        && hostCanonFile.getParentFile().canWrite());
-                if (!ok) return null;
-            } else {
-                if (!hostCanonFile.isFile() || !hostCanonFile.canRead()) return null;
-            }
-            String guest = DbusCodec.mapHostToGuest(hostFile.getAbsolutePath(), binds);
-            if (guest == null) guest = DbusCodec.mapHostToGuest(hostCanon, binds);
+            if (!hostCanon.startsWith(rootCanon + "/")) return null;
+            if (!hostCanonFile.isFile() || !hostCanonFile.canRead()) return null;
+            String guest = DbusCodec.mapHostToGuest(hostCanon, binds, SafPathResolver::canonicalPath);
             return guest != null ? new DirectMatch(hostCanonFile, guest) : null;
         } catch (Throwable ignored) {
             return null;

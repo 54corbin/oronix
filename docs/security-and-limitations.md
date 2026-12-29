@@ -137,7 +137,8 @@ Under **Settings → Rendering & Compatibility** (in the **Compatibility & Secur
   - Paths outside home, symlinks, and `.ssh` are rejected; `OpenDirectory` is not supported.
 - **`FileChooser` portal**:
   - Defaults to Linux-native dialogs (built-in toolkit choosers for GTK/Qt/Electron, plus in-container `zenity`/`kdialog` Wayland dialogs for pure-portal apps like Zed).
-  - When Android SAF mode is opted in (or neither `zenity` nor `kdialog` is installed), SAF reads use one-way snapshots (with a read-only copy notice) and saves write back on close/move.
+  - When Android SAF mode is opted in (or neither `zenity` nor `kdialog` is installed), files are opened with the Android picker. A file inside a mounted folder or the instance home keeps its real path; any other file becomes a read-only temporary copy.
+  - Saving and folder selection always use a Linux dialog and fail with a notice when neither `zenity` nor `kdialog` is available. To share files both ways, save into a mounted folder, or open the instance home from Android's file manager.
 
 ### Nix, Packaging & Experimental Windows Stack
 

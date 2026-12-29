@@ -9,16 +9,18 @@ import android.text.format.DateFormat;
 import android.util.Log;
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
-import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.MirrorLogic;
+import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.display.DisplayPrefs;
 import today.honkai.oronix.display.ExternalDisplayController;
 import today.honkai.oronix.display.ExternalDisplayLogic;
 import today.honkai.oronix.distro.Instance;
+import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.distro.SharedNixStore;
 import today.honkai.oronix.platform.GuestProcessLauncher;
 import today.honkai.oronix.widget.UiKit;
@@ -27,15 +29,12 @@ import today.honkai.oronix.widget.UiKit;
  * Thin coordinator for the per-instance {@code xdg-desktop-portal} bridge.
  *
  * Delegates D-Bus supervision to {@link PortalDbusSession}, {@code OpenURI} to {@link PortalOpenUri},
- * {@code FileChooser} / {@code SaveWatcher} to {@link PortalFileChooser}, and desktop notifications
+ * {@code FileChooser} to {@link PortalFileChooser}, and desktop notifications
  * ({@code org.freedesktop.Notifications} + {@code org.freedesktop.portal.Notification}) to
  * {@link PortalNotification}.
  *
  * shortcut: OpenURI supports URI schemes and OpenFile Unix FDs inside instance home via
  * OronixDocumentsProvider (OpenDirectory remains unsupported); add OpenDirectory if needed.
- * shortcut: SAF-staged OpenFile copies are one-way read snapshots, SaveFile syncs on
- * CLOSE_WRITE/MOVED_TO (not live FUSE), and directory=true requires a readable host bind
- * (e.g. MANAGE_EXTERNAL_STORAGE + /mnt/sdcard); replace with a FUSE document portal if needed.
  */
 public final class PortalBridge {
     private static final String TAG = "Oronix";
@@ -107,6 +106,15 @@ public final class PortalBridge {
             mode, ExternalDisplayController.isProjecting());
     }
 
+    /** Returns instances whose apps cannot save or pick folders while GTK is routed through the portal. */
+    public static List<String> instancesWithoutLinuxDialog(Context ctx) {
+        List<String> names = new ArrayList<>();
+        for (Instance inst : InstanceStore.list(ctx)) {
+            if (!PortalFileChooser.hasLinuxDialog(inst)) names.add(inst.name);
+        }
+        return names;
+    }
+
     public static boolean hasActivePicker() {
         return PortalFileChooser.hasActivePicker();
     }
@@ -125,7 +133,6 @@ public final class PortalBridge {
         String dbusBin = PortalDbusSession.findDbusDaemon(inst.rootfsDir());
         if (dbusBin == null) return null;
 
-        /* Close any previous session first so SaveWatchers flush before portalDir is cleaned. */
         Session prev = SESSIONS.remove(inst.id);
         if (prev != null) prev.close();
 
@@ -138,7 +145,7 @@ public final class PortalBridge {
         xdgOpenFile.delete();
         useAndroidMarker.delete();
         legacyNoFileChooserMarker.delete();
-        PortalFileChooser.cleanPortalDir(portalDir);
+        PosixFs.deleteRecursive(portalDir);
 
         GuestProcessLauncher.SpawnedProcess proc = PortalDbusSession.spawnDaemon(ctx, inst, dbusBin, binds);
         if (proc == null) {
@@ -201,14 +208,8 @@ public final class PortalBridge {
             fileChooser.cancelAllPending();
             notifications.closeAll();
             dbus.closeTransportAndDaemon();
-            boolean flushed = fileChooser.closeSaveWatchers(true);
             dbus.cleanRuntimeFiles();
-            PortalFileChooser.cleanPortalDir(portalDir);
-            if (!flushed) {
-                Log.w(TAG, "Portal SaveFile flush timed out on close for " + dbus.instanceId + "; continuing in background");
-                AppLogStore.append(dbus.instanceId, AppLogStore.CAT_EVENT, "portal",
-                    "Some SaveFile writebacks are slow; continuing in background");
-            }
+            PosixFs.deleteRecursive(portalDir);
         }
 
         @Override

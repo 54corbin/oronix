@@ -286,6 +286,7 @@ public final class UsbStorageLogicTest {
         check(UsbStorageLogic.hasGuestBind(new String[]{ "/data/custom://mnt//usb//" }, "/mnt/usb"),
             "detects /mnt/usb override with duplicate slashes");
         check(UsbStorageLogic.hasGuestBind(binds, "/mnt/sdcard"), "detects /mnt/sdcard");
+        check(UsbStorageLogic.hasGuestBind(new String[]{ "/data/custom:/mnt/usb:ro" }, "/mnt/usb"), "detects read-only bind");
         check(!UsbStorageLogic.hasGuestBind(binds, "/mnt/.android-storage"), "absent /mnt/.android-storage");
         check(!UsbStorageLogic.hasGuestBind(null, "/mnt/usb"), "null binds returns false");
         check(!UsbStorageLogic.canAutoBindUsbStorage(binds), "canAutoBindUsbStorage false when /mnt/usb overridden");

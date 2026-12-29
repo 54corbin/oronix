@@ -169,12 +169,9 @@ public final class PrefsStore {
         if (raw == null || raw.isEmpty()) return new String[0];
         List<String> out = new ArrayList<>();
         for (String line : raw.split("\\r?\\n")) {
-            String s = line.trim();
-            if (s.isEmpty() || s.startsWith("#")) continue;
-            int c = s.indexOf(':');
-            if (c <= 0 || c >= s.length() - 1) continue;
-            if (!s.substring(c + 1).startsWith("/")) continue;
-            out.add(s);
+            if (line.trim().startsWith("#")) continue;
+            GuestConfigLogic.BindEntry e = GuestConfigLogic.BindEntry.parse(line);
+            if (e != null) out.add(e.spec());
         }
         return out.toArray(new String[0]);
     }

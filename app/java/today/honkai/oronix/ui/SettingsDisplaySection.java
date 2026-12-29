@@ -1,6 +1,7 @@
 package today.honkai.oronix.ui;
 
 import android.app.Activity;
+import android.content.Context;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.ViewGroup;
@@ -8,6 +9,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
@@ -32,6 +34,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
 
     private TextView cutoutDetectTv;
     private String cutoutDraft = "";
+    private List<String> instancesWithoutLinuxDialog = Collections.emptyList();
 
     private final ExternalDisplayController.ExternalDisplayListener extDisplayListener = this::onExternalDisplayChanged;
 
@@ -63,6 +66,13 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
             host.render();
         } else if (SettingsSectionActivity.SECTION_CUTOUT.equals(section)) {
             host.page().root.post(this::refreshCutoutHint);
+        } else if (SettingsSectionActivity.SECTION_FILE_DIALOG.equals(section)) {
+            Activity act = host.activity();
+            Context app = act.getApplicationContext();
+            AsyncActionRunner.runAsync(act, () -> PortalBridge.instancesWithoutLinuxDialog(app), names -> {
+                instancesWithoutLinuxDialog = names;
+                host.render();
+            }, null);
         }
     }
 
@@ -384,6 +394,10 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
             PortalBridge.syncFileChooserPolicy(act);
             host.render();
         });
+        if (ExternalDisplayLogic.FILE_DIALOG_ANDROID_SAF.equals(DisplayPrefs.getFileDialogMode(act))
+                && !instancesWithoutLinuxDialog.isEmpty()) {
+            form.footer(I18n.t(S.setsec_file_dialog_need_linux, String.join(", ", instancesWithoutLinuxDialog)));
+        }
     }
 
     /* ======================== PERFORMANCE HUD ======================== */
