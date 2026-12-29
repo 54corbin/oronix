@@ -1,0 +1,29 @@
+package today.honkai.oronix.platform;
+
+import java.util.Arrays;
+
+public final class GuestLaunchSpecTest {
+    private static void check(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+
+    private static GuestLaunchSpec spec(String[] binds) {
+        return new GuestLaunchSpec("/rootfs", "/bin/sh", binds, false, "guest", true);
+    }
+
+    public static void main(String[] args) {
+        String[] binds = { "/a:/work" };
+        GuestLaunchSpec launch = spec(binds);
+        binds[0] = "/b:/work";
+        check("/a:/work".equals(launch.preparedBinds[0]), "caller changed the snapshot");
+
+        String[] slots = new String[129];
+        slots[0] = "";
+        slots[127] = "/last";
+        slots[128] = "/too-late";
+        check(Arrays.equals(spec(slots).preparedBinds, new String[] { "/last" }), "empty slots count toward 128");
+        check(spec(new String[] { "/bad\0bind" }).preparedBinds == null, "embedded NUL");
+        check(spec(null).preparedBinds.length == 0 && spec(new String[0]).preparedBinds.length == 0, "no binds");
+        System.out.println("GuestLaunchSpecTest passed");
+    }
+}

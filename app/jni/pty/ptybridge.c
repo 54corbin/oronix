@@ -38,10 +38,11 @@
 #endif
 #endif
 
-extern char **environ;
-
-#define MAX_BINDS 128
-#define MAX_RO_WRITABLES 128
+/* Local JNI heap allocation cap only. JanuxArgvBuilder emits at most 522 arguments.
+ * Janux has its own MAX_EXEC_ARGS (16384). */
+#define MAX_JNI_ARGV 1024
+/* Local JNI heap allocation guard, independent of Janux MAX_EXEC_ENVS (16384). */
+#define MAX_JNI_ENVP 4096
 #define RECV_MAX_FDS 16
 
 static ssize_t recv_unix_fds(int sock_fd, uint8_t *buf, size_t len,
@@ -419,352 +420,6 @@ static int send_unix_packet_nowait(int client_fd, const uint8_t *buf, size_t len
     return (int)n;
 }
 
-#ifndef PTYBRIDGE_HOST_TEST
-static int copy_binds(JNIEnv *env, jobjectArray jBinds, char *binds[MAX_BINDS]) {
-    int nbinds = 0;
-    if (!jBinds) return 0;
-    jsize n = (*env)->GetArrayLength(env, jBinds);
-    if (n > MAX_BINDS) n = MAX_BINDS;
-    for (jsize i = 0; i < n; i++) {
-        jstring jb = (jstring)(*env)->GetObjectArrayElement(env, jBinds, i);
-        if (!jb) continue;
-        const char *s = (*env)->GetStringUTFChars(env, jb, NULL);
-        if (s) {
-            if (s[0] != '\0') {
-                char *dup = strdup(s);
-                if (dup) binds[nbinds++] = dup;
-            }
-            (*env)->ReleaseStringUTFChars(env, jb, s);
-        }
-        (*env)->DeleteLocalRef(env, jb);
-    }
-    return nbinds;
-}
-
-static void free_binds(char *binds[MAX_BINDS], int nbinds) {
-    for (int i = 0; i < nbinds; i++) free(binds[i]);
-}
-#endif /* !PTYBRIDGE_HOST_TEST */
-
-static int g_pulse_port = 0;
-
-static int find_runtime_dir(char *binds[MAX_BINDS], int nbinds, char out[4096], size_t *out_len) {
-    const char *suf = ":/run/user/0";
-    size_t slen = strlen(suf);
-    for (int i = 0; i < nbinds; i++) {
-        size_t blen = strlen(binds[i]);
-        if (blen > slen && strcmp(binds[i] + blen - slen, suf) == 0) {
-            size_t hlen = blen - slen;
-            if (hlen + 32 > 4096) return 0;
-            memcpy(out, binds[i], hlen);
-            out[hlen] = '\0';
-            if (out_len) *out_len = hlen;
-            return 1;
-        }
-    }
-    return 0;
-}
-
-static void format_pulse_server(char out[32], char *binds[MAX_BINDS], int nbinds) {
-    out[0] = '\0';
-    int port = __atomic_load_n(&g_pulse_port, __ATOMIC_ACQUIRE);
-    if (port <= 0 || port > 65535) return;
-    /* Only expose PULSE_SERVER when /run/user/0 (holding pulse-cookie) is bind-mounted. */
-    char rt[4096];
-    if (find_runtime_dir(binds, nbinds, rt, NULL)) {
-        snprintf(out, 32, "tcp:127.0.0.1:%d", port);
-    }
-}
-
-static int has_session_bus(char *binds[MAX_BINDS], int nbinds) {
-    char path[4096];
-    size_t hlen = 0;
-    if (!find_runtime_dir(binds, nbinds, path, &hlen)) return 0;
-    memcpy(path + hlen, "/bus", 5);
-    struct stat st;
-    return lstat(path, &st) == 0 && S_ISSOCK(st.st_mode);
-}
-
-static int has_wl_dmabuf(char *binds[MAX_BINDS], int nbinds) {
-    char path[4096];
-    size_t hlen = 0;
-    if (!find_runtime_dir(binds, nbinds, path, &hlen)) return 0;
-    memcpy(path + hlen, "/wl-dmabuf", 11);
-    struct stat st;
-    return lstat(path, &st) == 0 && S_ISREG(st.st_mode);
-}
-
-static int has_usb_sdl_hid(char *binds[MAX_BINDS], int nbinds) {
-    char path[4096];
-    size_t hlen = 0;
-    if (!find_runtime_dir(binds, nbinds, path, &hlen)) return 0;
-    memcpy(path + hlen, "/usb-sdl-hid", 13);
-    struct stat st;
-    return lstat(path, &st) == 0 && S_ISREG(st.st_mode);
-}
-
-static void read_xwayland_display(char out[16], char *binds[MAX_BINDS], int nbinds) {
-    out[0] = '\0';
-    char path[4096];
-    size_t hlen = 0;
-    if (!find_runtime_dir(binds, nbinds, path, &hlen)) return;
-    memcpy(path + hlen, "/xwayland-display", 18);
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0) return;
-    char buf[16];
-    ssize_t n = read(fd, buf, sizeof(buf) - 1);
-    close(fd);
-    if (n <= 1) return;
-    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r')) n--;
-    if (n < 2 || n > 5 || buf[0] != ':') return;
-    for (ssize_t i = 1; i < n; i++) {
-        if (buf[i] < '0' || buf[i] > '9') return;
-    }
-    memcpy(out, buf, (size_t)n);
-    out[n] = '\0';
-}
-
-static void read_vk_icd(char out[1024], const char *rootfs) {
-    out[0] = '\0';
-    if (!rootfs || rootfs[0] != '/') return;
-    char path[PATH_MAX];
-    int plen = snprintf(path, sizeof(path), "%s/etc/oronix/vk-icd", rootfs);
-    if (plen <= 0 || (size_t)plen >= sizeof(path)) return;
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0) return;
-    struct stat st;
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
-        close(fd);
-        return;
-    }
-    char buf[1025];
-    ssize_t n;
-    do {
-        n = read(fd, buf, sizeof(buf));
-    } while (n < 0 && errno == EINTR);
-    close(fd);
-    if (n <= 0 || n >= (ssize_t)sizeof(buf)) return;
-    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r')) n--;
-    if (n <= 0 || n >= 1024 || buf[0] != '/') return;
-    for (ssize_t i = 0; i < n; i++) {
-        unsigned char c = (unsigned char)buf[i];
-        if (c <= 0x20 || c >= 0x7f) return;
-    }
-    memcpy(out, buf, (size_t)n);
-    out[n] = '\0';
-}
-
-static int has_custom_vk_icd_marker(const char *rootfs) {
-    if (!rootfs || rootfs[0] != '/') return 0;
-    char path[PATH_MAX];
-    int plen = snprintf(path, sizeof(path), "%s/etc/oronix/vk-icd-custom", rootfs);
-    if (plen <= 0 || (size_t)plen >= sizeof(path)) return 0;
-    struct stat st;
-    return lstat(path, &st) == 0 && S_ISREG(st.st_mode);
-}
-
-static int ascii_ci_starts_with(const char *s, size_t len, const char *pfx) {
-    size_t i = 0;
-    while (pfx[i] != '\0') {
-        if (i >= len) return 0;
-        unsigned char a = (unsigned char)s[i];
-        unsigned char b = (unsigned char)pfx[i];
-        if (a >= 'A' && a <= 'Z') a = (unsigned char)(a - 'A' + 'a');
-        if (b >= 'A' && b <= 'Z') b = (unsigned char)(b - 'A' + 'a');
-        if (a != b) return 0;
-        i++;
-    }
-    return 1;
-}
-
-static int is_software_vk_icd(const char *spec) {
-    if (!spec || spec[0] == '\0') return 0;
-    const char *p = spec;
-    int saw_any = 0;
-    while (*p) {
-        const char *seg = p;
-        while (*p && *p != ':') p++;
-        size_t slen = (size_t)(p - seg);
-        if (slen > 0) {
-            saw_any = 1;
-            const char *base = seg;
-            for (size_t i = 0; i < slen; i++) {
-                if (seg[i] == '/') base = seg + i + 1;
-            }
-            size_t blen = (size_t)((seg + slen) - base);
-            if (!ascii_ci_starts_with(base, blen, "lvp_") &&
-                !ascii_ci_starts_with(base, blen, "lvp.") &&
-                !ascii_ci_starts_with(base, blen, "swrast")) {
-                return 0;
-            }
-        }
-        if (*p == ':') p++;
-    }
-    return saw_any;
-}
-
-static void resolve_spawn_vk_icd(char out[1024], const char *rootfs,
-                                 char *binds[MAX_BINDS], int nbinds) {
-    out[0] = '\0';
-    read_vk_icd(out, rootfs);
-    if (out[0] == '\0') return;
-    if (!has_custom_vk_icd_marker(rootfs) && !has_wl_dmabuf(binds, nbinds) && !is_software_vk_icd(out)) {
-        out[0] = '\0';
-    }
-}
-
-struct child_env {
-    char **items;
-    size_t len;
-    size_t cap;
-};
-
-static void child_env_free(struct child_env *e) {
-    if (!e || !e->items) return;
-    for (size_t i = 0; i < e->len; i++) free(e->items[i]);
-    free(e->items);
-    e->items = NULL;
-    e->len = 0;
-    e->cap = 0;
-}
-
-static void free_child_envp(char **envp) {
-    if (!envp) return;
-    for (size_t i = 0; envp[i]; i++) free(envp[i]);
-    free(envp);
-}
-
-static int child_env_ensure(struct child_env *e, size_t need) {
-    if (need <= e->cap) return 0;
-    size_t nc = e->cap ? e->cap : 32;
-    while (nc < need) {
-        if (nc > SIZE_MAX / 2 / sizeof(char *)) return -1;
-        nc *= 2;
-    }
-    char **ni = realloc(e->items, nc * sizeof(char *));
-    if (!ni) return -1;
-    e->items = ni;
-    e->cap = nc;
-    return 0;
-}
-
-static int env_entry_matches(const char *entry, const char *key, size_t klen) {
-    return entry && strncmp(entry, key, klen) == 0 && entry[klen] == '=';
-}
-
-static void child_env_unset(struct child_env *e, const char *key) {
-    size_t klen = strlen(key);
-    size_t dst = 0;
-    for (size_t src = 0; src < e->len; src++) {
-        if (env_entry_matches(e->items[src], key, klen)) {
-            free(e->items[src]);
-        } else {
-            e->items[dst++] = e->items[src];
-        }
-    }
-    e->len = dst;
-    if (e->items) e->items[e->len] = NULL;
-}
-
-static int child_env_set(struct child_env *e, const char *key, const char *val, int overwrite) {
-    if (!key || !val || key[0] == '\0') return -1;
-    size_t klen = strlen(key);
-    size_t vlen = strlen(val);
-    size_t first = (size_t)-1;
-    for (size_t i = 0; i < e->len; i++) {
-        if (env_entry_matches(e->items[i], key, klen)) {
-            if (!overwrite) return 0;
-            if (first == (size_t)-1) first = i;
-        }
-    }
-    char *kv = malloc(klen + 1 + vlen + 1);
-    if (!kv) return -1;
-    memcpy(kv, key, klen);
-    kv[klen] = '=';
-    memcpy(kv + klen + 1, val, vlen + 1);
-    if (first != (size_t)-1) {
-        free(e->items[first]);
-        e->items[first] = kv;
-        size_t dst = first + 1;
-        for (size_t src = first + 1; src < e->len; src++) {
-            if (env_entry_matches(e->items[src], key, klen)) {
-                free(e->items[src]);
-            } else {
-                e->items[dst++] = e->items[src];
-            }
-        }
-        e->len = dst;
-        e->items[e->len] = NULL;
-        return 0;
-    }
-    if (child_env_ensure(e, e->len + 2) != 0) {
-        free(kv);
-        return -1;
-    }
-    e->items[e->len++] = kv;
-    e->items[e->len] = NULL;
-    return 0;
-}
-
-/* Build child envp in parent BEFORE fork() so post-fork child never touches heap locks (setenv/malloc UB). */
-static char **build_child_envp(const char *pulse_server, int has_bus,
-                               const char *xdisplay, const char *vk_icd,
-                               int has_sdl_hid_libusb) {
-    struct child_env e = { NULL, 0, 0 };
-    if (child_env_ensure(&e, 32) != 0) return NULL;
-    e.items[0] = NULL;
-
-    if (environ) {
-        for (char **ep = environ; *ep; ep++) {
-            if (child_env_ensure(&e, e.len + 2) != 0) goto oom;
-            char *dup = strdup(*ep);
-            if (!dup) goto oom;
-            e.items[e.len++] = dup;
-            e.items[e.len] = NULL;
-        }
-    }
-
-    if (child_env_set(&e, "TERM", "xterm-256color", 1) != 0) goto oom;
-    if (child_env_set(&e, "XDG_RUNTIME_DIR", "/run/user/0", 1) != 0) goto oom;
-    if (child_env_set(&e, "WAYLAND_DISPLAY", "wayland-0", 1) != 0) goto oom;
-    if (child_env_set(&e, "SDL_JOYSTICK_DISABLE_UDEV", "1", 0) != 0) goto oom;
-    if (child_env_set(&e, "SDL_HINT_HIDAPI_LIBUSB", has_sdl_hid_libusb ? "1" : "0", 0) != 0) goto oom;
-    if (child_env_set(&e, "APPIMAGE_EXTRACT_AND_RUN", "1", 0) != 0) goto oom;
-    if (pulse_server && pulse_server[0] != '\0') {
-        if (child_env_set(&e, "PULSE_SERVER", pulse_server, 1) != 0) goto oom;
-        if (child_env_set(&e, "PULSE_COOKIE", "/run/user/0/pulse-cookie", 1) != 0) goto oom;
-        /* Oronix only bridges PulseAudio; skip PipeWire probing in OpenAL Soft. */
-        if (child_env_set(&e, "ALSOFT_DRIVERS", "pulse,null", 0) != 0) goto oom;
-    }
-    if (has_bus) {
-        if (child_env_set(&e, "DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/0/bus", 1) != 0) goto oom;
-        /* PortalBridge does not run org.a11y.Bus / at-spi-bus-launcher. */
-        if (child_env_set(&e, "NO_AT_BRIDGE", "1", 0) != 0) goto oom;
-        if (child_env_set(&e, "GTK_A11Y", "none", 0) != 0) goto oom;
-    } else {
-        child_env_unset(&e, "DBUS_SESSION_BUS_ADDRESS");
-    }
-    if (xdisplay && xdisplay[0] != '\0') {
-        if (child_env_set(&e, "DISPLAY", xdisplay, 1) != 0) goto oom;
-        /* xwayland-satellite is non-reparenting; without this OpenJDK AWT ignores WM resizes. */
-        if (child_env_set(&e, "_JAVA_AWT_WM_NONREPARENTING", "1", 0) != 0) goto oom;
-    } else {
-        child_env_unset(&e, "DISPLAY");
-    }
-    if (vk_icd && vk_icd[0] != '\0') {
-        if (child_env_set(&e, "VK_DRIVER_FILES", vk_icd, 1) != 0) goto oom;
-        if (child_env_set(&e, "VK_ICD_FILENAMES", vk_icd, 1) != 0) goto oom;
-    } else {
-        child_env_unset(&e, "VK_DRIVER_FILES");
-        child_env_unset(&e, "VK_ICD_FILENAMES");
-    }
-    return e.items;
-
-oom:
-    child_env_free(&e);
-    return NULL;
-}
-
 static const char *exec_errno_label(int err) {
     switch (err) {
         case ENOEXEC: return "ENOEXEC";
@@ -823,202 +478,73 @@ static size_t format_exec_error(char *buf, size_t cap, int err) {
     return pos;
 }
 
-static int is_path_prefix(const char *path, size_t plen, const char *pfx) {
-    size_t flen = strlen(pfx);
-    if (plen < flen) return 0;
-    if (memcmp(path, pfx, flen) != 0) return 0;
-    return plen == flen || path[flen] == '/';
+#ifndef PTYBRIDGE_HOST_TEST
+static void free_child_strv(char **items) {
+    if (!items) return;
+    for (size_t i = 0; items[i]; i++) free(items[i]);
+    free(items);
 }
 
-static int path_has_dot_component(const char *path, size_t plen) {
-    size_t i = 0;
-    while (i < plen) {
-        while (i < plen && path[i] == '/') i++;
-        size_t start = i;
-        while (i < plen && path[i] != '/') i++;
-        size_t clen = i - start;
-        if (clen == 1 && path[start] == '.') return 1;
-        if (clen == 2 && path[start] == '.' && path[start + 1] == '.') return 1;
-    }
-    return 0;
-}
+static char **copy_jni_argv(JNIEnv *env, const char *exe, jobjectArray jArgv) {
+    if (!exe || exe[0] == '\0' || !jArgv) return NULL;
+    jsize n = (*env)->GetArrayLength(env, jArgv);
+    if (n <= 0 || n > MAX_JNI_ARGV || (*env)->ExceptionCheck(env)) return NULL;
 
-static int is_valid_home_user_for_w(const char *user) {
-    if (!user || user[0] == '\0' || strcmp(user, "root") == 0) return 0;
-    size_t len = strlen(user);
-    if (len > 32) return 0;
-    for (size_t i = 0; i < len; i++) {
-        char c = user[i];
-        int ok = (c >= 'a' && c <= 'z') || c == '_' ||
-                 (i > 0 && ((c >= '0' && c <= '9') || c == '-'));
-        if (!ok) return 0;
-    }
-    return 1;
-}
-
-/* Whitelist custom user bind mounts (e.g. /sdcard, /work) under non-root --ro-root mode
- * while keeping system, /nix, device, and already-covered base writable paths protected/deduped. */
-static int should_auto_writable_bind(const char *guest, size_t glen, const char *home_path) {
-    if (!guest || glen < 2 || guest[0] != '/') return 0;
-    if (path_has_dot_component(guest, glen)) return 0;
-
-    static const char *const protected_prefixes[] = {
-        "/nix", "/dev", "/sys", "/proc", "/run",
-        "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/root"
-    };
-    for (size_t i = 0; i < sizeof(protected_prefixes) / sizeof(protected_prefixes[0]); i++) {
-        if (is_path_prefix(guest, glen, protected_prefixes[i])) return 0;
-    }
-
-    if (is_path_prefix(guest, glen, "/tmp") ||
-        is_path_prefix(guest, glen, "/var/tmp") ||
-        is_path_prefix(guest, glen, "/mnt") ||
-        (home_path && home_path[0] == '/' && is_path_prefix(guest, glen, home_path))) {
-        return 0;
-    }
-    return 1;
-}
-
-static void free_child_argv(char **argv) {
-    if (!argv) return;
-    for (size_t i = 0; argv[i]; i++) free(argv[i]);
-    free(argv);
-}
-
-static int argv_push(char ***arr, size_t *len, size_t *cap, const char *s, size_t slen) {
-    if (*len + 2 > *cap) {
-        size_t nc = *cap ? (*cap * 2) : 32;
-        while (nc < *len + 2) {
-            if (nc > SIZE_MAX / 2 / sizeof(char *)) return -1;
-            nc *= 2;
+    char **out = calloc((size_t)n + 1, sizeof(char *));
+    if (!out) return NULL;
+    for (jsize i = 0; i < n; i++) {
+        jstring js = (jstring)(*env)->GetObjectArrayElement(env, jArgv, i);
+        if ((*env)->ExceptionCheck(env) || !js) {
+            if (js) (*env)->DeleteLocalRef(env, js);
+            goto fail;
         }
-        char **na = realloc(*arr, nc * sizeof(char *));
-        if (!na) return -1;
-        *arr = na;
-        *cap = nc;
+        const char *s = (*env)->GetStringUTFChars(env, js, NULL);
+        if (!s) {
+            (*env)->DeleteLocalRef(env, js);
+            goto fail;
+        }
+        if (i != 0 || s[0] != '\0') out[i] = strdup(s);
+        (*env)->ReleaseStringUTFChars(env, js, s);
+        (*env)->DeleteLocalRef(env, js);
+        if (!out[i]) goto fail;
     }
-    char *copy = malloc(slen + 1);
-    if (!copy) return -1;
-    memcpy(copy, s, slen);
-    copy[slen] = '\0';
-    (*arr)[(*len)++] = copy;
-    (*arr)[*len] = NULL;
-    return 0;
-}
+    return out;
 
-static int argv_push_cstr(char ***arr, size_t *len, size_t *cap, const char *s) {
-    return argv_push(arr, len, cap, s, strlen(s));
-}
-
-/* Build janux argv in parent BEFORE fork() so post-fork child stays purely async-signal-safe. */
-static char **build_janux_argv(const char *janux, const char *rootfs, const char *shell,
-                               const char *cmd, char *const *binds, int nbinds,
-                               int fake_root, const char *user) {
-    if (!janux || !rootfs || !shell) return NULL;
-    if (nbinds < 0) nbinds = 0;
-    if (nbinds > MAX_BINDS) nbinds = MAX_BINDS;
-
-    char **argv = NULL;
-    size_t len = 0, cap = 0;
-    if (argv_push_cstr(&argv, &len, &cap, janux) != 0) goto oom;
-
-    if (!fake_root) {
-        if (argv_push_cstr(&argv, &len, &cap, "--no-fake-root") != 0) goto oom;
-        if (user && user[0] != '\0') {
-            if (argv_push_cstr(&argv, &len, &cap, "--user") != 0) goto oom;
-            if (argv_push_cstr(&argv, &len, &cap, user) != 0) goto oom;
-        }
-
-        char home_path[64];
-        if (is_valid_home_user_for_w(user)) {
-            snprintf(home_path, sizeof(home_path), "/home/%s", user);
-        } else {
-            memcpy(home_path, "/root", 6);
-        }
-
-        if (argv_push_cstr(&argv, &len, &cap, "--ro-root") != 0) goto oom;
-
-        const char *w_seen[MAX_RO_WRITABLES];
-        size_t w_seen_len[MAX_RO_WRITABLES];
-        int nw = 0;
-        const char *base_w[] = { "/tmp", "/var/tmp", "/run/user/0", home_path, "/mnt" };
-        for (size_t i = 0; i < sizeof(base_w) / sizeof(base_w[0]); i++) {
-            size_t bl = strlen(base_w[i]);
-            if (argv_push_cstr(&argv, &len, &cap, "-w") != 0) goto oom;
-            if (argv_push(&argv, &len, &cap, base_w[i], bl) != 0) goto oom;
-            if (nw < MAX_RO_WRITABLES) {
-                w_seen[nw] = argv[len - 1];
-                w_seen_len[nw] = bl;
-                nw++;
-            }
-        }
-
-        if (binds) {
-            for (int i = 0; i < nbinds && nw < MAX_RO_WRITABLES; i++) {
-                if (!binds[i] || binds[i][0] == '\0') continue;
-                const char *colon = strchr(binds[i], ':');
-                const char *guest;
-                size_t glen;
-                if (colon) {
-                    guest = colon + 1;
-                    const char *colon2 = strchr(guest, ':');
-                    if (colon2) {
-                        /* Only explicit :rw may be auto-whitelisted; :ro (or unknown options) MUST stay RO. */
-                        if (strcmp(colon2 + 1, "rw") != 0) continue;
-                        glen = (size_t)(colon2 - guest);
-                    } else {
-                        glen = strlen(guest);
-                    }
-                } else {
-                    guest = binds[i];
-                    glen = strlen(guest);
-                }
-                while (glen > 1 && guest[glen - 1] == '/') glen--;
-                if (!should_auto_writable_bind(guest, glen, home_path)) continue;
-
-                int dup = 0;
-                for (int j = 0; j < nw; j++) {
-                    if (w_seen_len[j] == glen && memcmp(w_seen[j], guest, glen) == 0) {
-                        dup = 1;
-                        break;
-                    }
-                }
-                if (dup) continue;
-
-                if (argv_push_cstr(&argv, &len, &cap, "-w") != 0) goto oom;
-                if (argv_push(&argv, &len, &cap, guest, glen) != 0) goto oom;
-                w_seen[nw] = argv[len - 1];
-                w_seen_len[nw] = glen;
-                nw++;
-            }
-        }
-    }
-
-    if (binds) {
-        for (int i = 0; i < nbinds; i++) {
-            if (!binds[i] || binds[i][0] == '\0') continue;
-            if (argv_push_cstr(&argv, &len, &cap, "-b") != 0) goto oom;
-            if (argv_push_cstr(&argv, &len, &cap, binds[i]) != 0) goto oom;
-        }
-    }
-
-    if (argv_push_cstr(&argv, &len, &cap, "--") != 0) goto oom;
-    if (argv_push_cstr(&argv, &len, &cap, rootfs) != 0) goto oom;
-    if (argv_push_cstr(&argv, &len, &cap, shell) != 0) goto oom;
-    if (cmd && cmd[0] != '\0') {
-        if (argv_push_cstr(&argv, &len, &cap, "-lc") != 0) goto oom;
-        if (argv_push_cstr(&argv, &len, &cap, cmd) != 0) goto oom;
-    } else {
-        if (argv_push_cstr(&argv, &len, &cap, "-l") != 0) goto oom;
-    }
-    return argv;
-
-oom:
-    free_child_argv(argv);
+fail:
+    free_child_strv(out);
     return NULL;
 }
 
-#ifndef PTYBRIDGE_HOST_TEST
+static char **copy_jni_envp(JNIEnv *env, jobjectArray jEnvp) {
+    if (!jEnvp) return NULL;
+    jsize n = (*env)->GetArrayLength(env, jEnvp);
+    if ((*env)->ExceptionCheck(env) || n < 0 || n > MAX_JNI_ENVP) return NULL;
+
+    char **out = calloc((size_t)n + 1, sizeof(char *));
+    if (!out) return NULL;
+    for (jsize i = 0; i < n; i++) {
+        jstring js = (jstring)(*env)->GetObjectArrayElement(env, jEnvp, i);
+        if ((*env)->ExceptionCheck(env) || !js) {
+            if (js) (*env)->DeleteLocalRef(env, js);
+            goto fail;
+        }
+        const char *s = (*env)->GetStringUTFChars(env, js, NULL);
+        if (s) {
+            if (!(*env)->ExceptionCheck(env) && s[0] != '\0' && s[0] != '=' && strchr(s, '=')) {
+                out[i] = strdup(s);
+            }
+            (*env)->ReleaseStringUTFChars(env, js, s);
+        }
+        (*env)->DeleteLocalRef(env, js);
+        if (!out[i]) goto fail;
+    }
+    return out;
+
+fail:
+    free_child_strv(out);
+    return NULL;
+}
+
 static int can_use_close_range(void) {
 #ifdef __ANDROID__
     /* Android Zygote seccomp allowlisted close_range(2) in API 34 (Android 14);
@@ -1067,36 +593,36 @@ static jintArray make_pair(JNIEnv *env, int fd, pid_t pid) {
     return out;
 }
 
-JNIEXPORT void JNICALL
-Java_today_honkai_oronix_PtyBridge_setPulsePort(JNIEnv *env, jclass cls, jint port) {
-    (void)env; (void)cls;
-    __atomic_store_n(&g_pulse_port, (port > 0 && port <= 65535) ? (int)port : 0, __ATOMIC_RELEASE);
+static jintArray finish_spawn(JNIEnv *env, int fd, pid_t pid) {
+    if (pid > 0) {
+        jintArray pair = make_pair(env, fd, pid);
+        if (pair && !(*env)->ExceptionCheck(env)) return pair;
+        /* Java cannot take ownership if allocating the result failed. */
+        kill(pid, SIGKILL);
+        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+    }
+    if (fd >= 0) close(fd);
+    return NULL;
 }
 
 JNIEXPORT jintArray JNICALL
 Java_today_honkai_oronix_PtyBridge_spawn(JNIEnv *env, jclass cls,
-                                      jstring jJanux, jstring jRootfs, jstring jShell,
-                                      jstring jCmd, jobjectArray jBinds, jboolean fakeRoot,
-                                      jstring jUser, jint cols, jint rows) {
+                                         jstring jExe, jobjectArray jArgv, jobjectArray jEnvp,
+                                         jint cols, jint rows) {
     (void)cls;
-    const char *janux  = (*env)->GetStringUTFChars(env, jJanux, NULL);
-    const char *rootfs = (*env)->GetStringUTFChars(env, jRootfs, NULL);
-    const char *shell  = (*env)->GetStringUTFChars(env, jShell, NULL);
-    const char *cmd    = jCmd ? (*env)->GetStringUTFChars(env, jCmd, NULL) : NULL;
-    const char *user   = jUser ? (*env)->GetStringUTFChars(env, jUser, NULL) : NULL;
-    if (!janux || !rootfs || !shell) goto fail_str;
+    if (!jExe || !jArgv || !jEnvp) return NULL;
+    const char *exe = (*env)->GetStringUTFChars(env, jExe, NULL);
+    if (!exe) return NULL;
+    char **child_argv = copy_jni_argv(env, exe, jArgv);
+    char **child_envp = child_argv ? copy_jni_envp(env, jEnvp) : NULL;
+    pid_t pid = -1;
+    int master = -1;
+    if (!child_envp) goto cleanup;
 
-    char *binds[MAX_BINDS];
-    int nbinds = copy_binds(env, jBinds, binds);
-
-    int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+    master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
     char slave_name[128];
     if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0 ||
-        ptsname_r(master, slave_name, sizeof(slave_name)) != 0) {
-        if (master >= 0) close(master);
-        free_binds(binds, nbinds);
-        goto fail_str;
-    }
+        ptsname_r(master, slave_name, sizeof(slave_name)) != 0) goto cleanup;
 
     struct winsize ws;
     memset(&ws, 0, sizeof(ws));
@@ -1104,29 +630,10 @@ Java_today_honkai_oronix_PtyBridge_spawn(JNIEnv *env, jclass cls,
     ws.ws_row = (unsigned short)(rows > 0 ? rows : 24);
     ioctl(master, TIOCSWINSZ, &ws);
 
-    char pulse_srv[32];
-    format_pulse_server(pulse_srv, binds, nbinds);
-    int has_bus = has_session_bus(binds, nbinds);
-    char xdisplay[16];
-    read_xwayland_display(xdisplay, binds, nbinds);
-    char vk_icd[1024];
-    resolve_spawn_vk_icd(vk_icd, rootfs, binds, nbinds);
-    int has_sdl_hid = has_usb_sdl_hid(binds, nbinds);
-    char **child_envp = build_child_envp(pulse_srv, has_bus, xdisplay, vk_icd, has_sdl_hid);
-    char **child_argv = child_envp
-        ? build_janux_argv(janux, rootfs, shell, cmd, binds, nbinds, fakeRoot == JNI_TRUE, user)
-        : NULL;
-    if (!child_envp || !child_argv) {
-        free_child_argv(child_argv);
-        free_child_envp(child_envp);
-        close(master);
-        free_binds(binds, nbinds);
-        goto fail_str;
-    }
     int maxfd = get_close_maxfd();
     int use_close_range = can_use_close_range();
 
-    pid_t pid = fork();
+    pid = fork();
     if (pid == 0) {
         close(master);
         setsid();
@@ -1137,79 +644,34 @@ Java_today_honkai_oronix_PtyBridge_spawn(JNIEnv *env, jclass cls,
         dup2(slave, 1);
         dup2(slave, 2);
         if (slave > 2) close(slave);
-        child_exec(janux, child_argv, child_envp, maxfd, use_close_range);
+        child_exec(exe, child_argv, child_envp, maxfd, use_close_range);
     }
 
-    free_child_argv(child_argv);
-    free_child_envp(child_envp);
-    free_binds(binds, nbinds);
-    (*env)->ReleaseStringUTFChars(env, jJanux, janux);
-    (*env)->ReleaseStringUTFChars(env, jRootfs, rootfs);
-    (*env)->ReleaseStringUTFChars(env, jShell, shell);
-    if (jCmd && cmd) (*env)->ReleaseStringUTFChars(env, jCmd, cmd);
-    if (jUser && user) (*env)->ReleaseStringUTFChars(env, jUser, user);
-
-    if (pid < 0) {
-        close(master);
-        return NULL;
-    }
-    return make_pair(env, master, pid);
-
-fail_str:
-    if (janux)  (*env)->ReleaseStringUTFChars(env, jJanux, janux);
-    if (rootfs)  (*env)->ReleaseStringUTFChars(env, jRootfs, rootfs);
-    if (shell)   (*env)->ReleaseStringUTFChars(env, jShell, shell);
-    if (jCmd && cmd) (*env)->ReleaseStringUTFChars(env, jCmd, cmd);
-    if (jUser && user) (*env)->ReleaseStringUTFChars(env, jUser, user);
-    return NULL;
+cleanup:
+    free_child_strv(child_envp);
+    free_child_strv(child_argv);
+    (*env)->ReleaseStringUTFChars(env, jExe, exe);
+    return finish_spawn(env, master, pid);
 }
 
 JNIEXPORT jintArray JNICALL
 Java_today_honkai_oronix_PtyBridge_spawnPipe(JNIEnv *env, jclass cls,
-                                          jstring jJanux, jstring jRootfs, jstring jShell,
-                                          jstring jCmd, jobjectArray jBinds, jboolean fakeRoot,
-                                          jstring jUser) {
+                                             jstring jExe, jobjectArray jArgv, jobjectArray jEnvp) {
     (void)cls;
-    const char *janux  = (*env)->GetStringUTFChars(env, jJanux, NULL);
-    const char *rootfs = (*env)->GetStringUTFChars(env, jRootfs, NULL);
-    const char *shell  = (*env)->GetStringUTFChars(env, jShell, NULL);
-    const char *cmd    = (*env)->GetStringUTFChars(env, jCmd, NULL);
-    const char *user   = jUser ? (*env)->GetStringUTFChars(env, jUser, NULL) : NULL;
-    if (!janux || !rootfs || !shell || !cmd) goto fail_str;
+    if (!jExe || !jArgv || !jEnvp) return NULL;
+    const char *exe = (*env)->GetStringUTFChars(env, jExe, NULL);
+    if (!exe) return NULL;
+    char **child_argv = copy_jni_argv(env, exe, jArgv);
+    char **child_envp = child_argv ? copy_jni_envp(env, jEnvp) : NULL;
+    pid_t pid = -1;
+    int pfd[2] = { -1, -1 };
+    if (!child_envp) goto cleanup;
+    if (pipe2(pfd, O_CLOEXEC) != 0) goto cleanup;
 
-    char *binds[MAX_BINDS];
-    int nbinds = copy_binds(env, jBinds, binds);
-
-    int pfd[2];
-    if (pipe2(pfd, O_CLOEXEC) != 0) {
-        free_binds(binds, nbinds);
-        goto fail_str;
-    }
-
-    char pulse_srv[32];
-    format_pulse_server(pulse_srv, binds, nbinds);
-    int has_bus = has_session_bus(binds, nbinds);
-    char xdisplay[16];
-    read_xwayland_display(xdisplay, binds, nbinds);
-    char vk_icd[1024];
-    resolve_spawn_vk_icd(vk_icd, rootfs, binds, nbinds);
-    int has_sdl_hid = has_usb_sdl_hid(binds, nbinds);
-    char **child_envp = build_child_envp(pulse_srv, has_bus, xdisplay, vk_icd, has_sdl_hid);
-    char **child_argv = child_envp
-        ? build_janux_argv(janux, rootfs, shell, cmd, binds, nbinds, fakeRoot == JNI_TRUE, user)
-        : NULL;
-    if (!child_envp || !child_argv) {
-        free_child_argv(child_argv);
-        free_child_envp(child_envp);
-        close(pfd[0]);
-        close(pfd[1]);
-        free_binds(binds, nbinds);
-        goto fail_str;
-    }
     int maxfd = get_close_maxfd();
     int use_close_range = can_use_close_range();
 
-    pid_t pid = fork();
+    pid = fork();
     if (pid == 0) {
         close(pfd[0]);
         setsid();
@@ -1221,32 +683,15 @@ Java_today_honkai_oronix_PtyBridge_spawnPipe(JNIEnv *env, jclass cls,
         dup2(pfd[1], 1);
         dup2(pfd[1], 2);
         if (pfd[1] > 2) close(pfd[1]);
-        child_exec(janux, child_argv, child_envp, maxfd, use_close_range);
+        child_exec(exe, child_argv, child_envp, maxfd, use_close_range);
     }
 
-    close(pfd[1]);
-    free_child_argv(child_argv);
-    free_child_envp(child_envp);
-    free_binds(binds, nbinds);
-    (*env)->ReleaseStringUTFChars(env, jJanux, janux);
-    (*env)->ReleaseStringUTFChars(env, jRootfs, rootfs);
-    (*env)->ReleaseStringUTFChars(env, jShell, shell);
-    (*env)->ReleaseStringUTFChars(env, jCmd, cmd);
-    if (jUser && user) (*env)->ReleaseStringUTFChars(env, jUser, user);
-
-    if (pid < 0) {
-        close(pfd[0]);
-        return NULL;
-    }
-    return make_pair(env, pfd[0], pid);
-
-fail_str:
-    if (janux)  (*env)->ReleaseStringUTFChars(env, jJanux, janux);
-    if (rootfs)  (*env)->ReleaseStringUTFChars(env, jRootfs, rootfs);
-    if (shell)   (*env)->ReleaseStringUTFChars(env, jShell, shell);
-    if (cmd)     (*env)->ReleaseStringUTFChars(env, jCmd, cmd);
-    if (jUser && user) (*env)->ReleaseStringUTFChars(env, jUser, user);
-    return NULL;
+cleanup:
+    if (pfd[1] >= 0) close(pfd[1]);
+    free_child_strv(child_envp);
+    free_child_strv(child_argv);
+    (*env)->ReleaseStringUTFChars(env, jExe, exe);
+    return finish_spawn(env, pfd[0], pid);
 }
 
 JNIEXPORT void JNICALL
@@ -1820,97 +1265,6 @@ Java_today_honkai_oronix_PtyBridge_killInstanceProcesses(JNIEnv *env, jclass cls
 }
 #else /* PTYBRIDGE_HOST_TEST */
 
-void pty_test_set_pulse_port(int port) {
-    __atomic_store_n(&g_pulse_port, (port > 0 && port <= 65535) ? port : 0, __ATOMIC_RELEASE);
-}
-
-void pty_test_format_pulse_server(char out[32], char **binds, int nbinds) {
-    format_pulse_server(out, binds, nbinds);
-}
-
-int pty_test_has_session_bus(char **binds, int nbinds) {
-    return has_session_bus(binds, nbinds);
-}
-
-int pty_test_has_wl_dmabuf(char **binds, int nbinds) {
-    return has_wl_dmabuf(binds, nbinds);
-}
-
-int pty_test_has_usb_sdl_hid(char **binds, int nbinds) {
-    return has_usb_sdl_hid(binds, nbinds);
-}
-
-void pty_test_read_xwayland_display(char out[16], char **binds, int nbinds) {
-    read_xwayland_display(out, binds, nbinds);
-}
-
-void pty_test_read_vk_icd(char out[1024], const char *rootfs) {
-    read_vk_icd(out, rootfs);
-}
-
-int pty_test_has_custom_vk_icd_marker(const char *rootfs) {
-    return has_custom_vk_icd_marker(rootfs);
-}
-
-void pty_test_resolve_spawn_vk_icd(char out[1024], const char *rootfs, char **binds, int nbinds) {
-    resolve_spawn_vk_icd(out, rootfs, binds, nbinds);
-}
-
-struct child_env *pty_test_env_new(void) {
-    struct child_env *e = calloc(1, sizeof(*e));
-    if (!e) return NULL;
-    if (child_env_ensure(e, 4) != 0) {
-        free(e);
-        return NULL;
-    }
-    e->items[0] = NULL;
-    return e;
-}
-
-int pty_test_env_set(struct child_env *e, const char *key, const char *val, int overwrite) {
-    return child_env_set(e, key, val, overwrite);
-}
-
-void pty_test_env_unset(struct child_env *e, const char *key) {
-    child_env_unset(e, key);
-}
-
-int pty_test_env_push_raw(struct child_env *e, const char *raw) {
-    if (!e || !raw) return -1;
-    if (child_env_ensure(e, e->len + 2) != 0) return -1;
-    char *dup = strdup(raw);
-    if (!dup) return -1;
-    e->items[e->len++] = dup;
-    e->items[e->len] = NULL;
-    return 0;
-}
-
-char *const *pty_test_env_items(const struct child_env *e, size_t *out_len) {
-    if (out_len) *out_len = e ? e->len : 0;
-    return e ? e->items : NULL;
-}
-
-void pty_test_env_free(struct child_env *e) {
-    if (!e) return;
-    child_env_free(e);
-    free(e);
-}
-
-char **pty_test_build_child_envp(const char *pulse_server, int has_bus,
-                                 const char *xdisplay, const char *vk_icd) {
-    return build_child_envp(pulse_server, has_bus, xdisplay, vk_icd, 0);
-}
-
-char **pty_test_build_child_envp_usb(const char *pulse_server, int has_bus,
-                                     const char *xdisplay, const char *vk_icd,
-                                     int has_sdl_hid_libusb) {
-    return build_child_envp(pulse_server, has_bus, xdisplay, vk_icd, has_sdl_hid_libusb);
-}
-
-void pty_test_free_child_envp(char **envp) {
-    free_child_envp(envp);
-}
-
 int pty_test_path_matches_one(const char *path, const char *prefix, int allow_colon, int cmdline) {
     struct path_prefix pf[2];
     int npf = 0;
@@ -1967,15 +1321,5 @@ int pty_test_send_unix_packet_with_fd(int client_fd, const uint8_t *buf, size_t 
 
 int pty_test_send_unix_packet_nowait(int client_fd, const uint8_t *buf, size_t len) {
     return send_unix_packet_nowait(client_fd, buf, len);
-}
-
-char **pty_test_build_janux_argv(const char *janux, const char *rootfs, const char *shell,
-                                 const char *cmd, char *const *binds, int nbinds,
-                                 int fake_root, const char *user) {
-    return build_janux_argv(janux, rootfs, shell, cmd, binds, nbinds, fake_root, user);
-}
-
-void pty_test_free_child_argv(char **argv) {
-    free_child_argv(argv);
 }
 #endif /* !PTYBRIDGE_HOST_TEST */

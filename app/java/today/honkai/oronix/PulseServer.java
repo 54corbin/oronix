@@ -52,7 +52,6 @@ public final class PulseServer {
                 nativeSetMicPreset(micPreset);
                 nativeSetMicEnabled(micEnabled);
             }
-            PtyBridge.setPulsePort(port);
             AppLogStore.append("", AppLogStore.CAT_EVENT, "audio",
                 "PulseAudio bridge started (tcp:127.0.0.1:" + port + ", AAudio)");
             return true;
@@ -68,11 +67,7 @@ public final class PulseServer {
 
     private static void stopInternal() {
         listenPort = 0;
-        try {
-            PtyBridge.setPulsePort(0);
-        } finally {
-            nativeStop();
-        }
+        nativeStop();
         activeStreams = false;
         boolean wasRec = activeRecordStreams;
         activeRecordStreams = false;
@@ -145,7 +140,7 @@ public final class PulseServer {
         }
     }
 
-    static int port() { return listenPort; }
+    public static int port() { return listenPort; }
     public static boolean isRunning() { return LEASE.isRunning(); }
 
     private static native int nativeStart(String cookiePath);

@@ -95,7 +95,6 @@ final class VttySupervisor {
     private final String instanceId;
     private final File rootfs;
     private final String shell;
-    private final String janux;
     private final File vttyDir;
     private final String[] binds;
     private final Object lifecycleLock = new Object();
@@ -110,12 +109,11 @@ final class VttySupervisor {
     private int consecutiveCrashes;
 
     VttySupervisor(Context ctx, String instanceId, File rootfs, String shell,
-                   String janux, File vttyDir, String[] binds) {
+                   File vttyDir, String[] binds) {
         this.appCtx = ctx != null ? ctx.getApplicationContext() : null;
         this.instanceId = instanceId;
         this.rootfs = rootfs;
         this.shell = shell;
-        this.janux = janux;
         this.vttyDir = vttyDir;
         this.binds = binds != null ? binds.clone() : new String[0];
     }
@@ -261,17 +259,17 @@ final class VttySupervisor {
         String cmd = UsbToolsLogic.buildVttyDaemonCommand();
         /* Run vtty-daemon with fakeRoot=true so it can manage /run/oronix/vtty even in
          * non-root (--ro-root) instances while keeping /run/oronix/vtty unwritable to user apps. */
-        int[] pair = PtyBridge.spawnPipe(
-            janux, rootfs.getAbsolutePath(), execShell, cmd, binds, true, "");
-        if (pair == null || pair.length < 2 || pair[0] < 0) {
+        GuestLaunchSpec spec = new GuestLaunchSpec(rootfs.getAbsolutePath(), execShell, binds, true, "", false);
+        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(appCtx, spec, cmd);
+        if (proc == null) {
             Log.w(TAG, "Failed to spawn vtty-daemon for " + instanceId);
             AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, LOG_SOURCE,
                 "Failed to spawn vtty-daemon");
             return null;
         }
         spawnedAny = true;
-        ProcessState ps = new ProcessState(appCtx, instanceId, pair[1]);
-        int pipeFd = pair[0];
+        ProcessState ps = new ProcessState(appCtx, instanceId, proc.pid);
+        int pipeFd = proc.fd;
         boolean aborted;
         synchronized (stateLock) {
             aborted = closed || stopped || generation != expectedGen;

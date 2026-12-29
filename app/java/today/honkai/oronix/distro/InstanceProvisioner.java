@@ -1,11 +1,8 @@
 package today.honkai.oronix.distro;
 
 import android.content.Context;
-import android.os.Build;
 import android.system.Os;
-import android.system.StructUtsname;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -28,6 +25,7 @@ import today.honkai.oronix.core.StorePrefs;
 import today.honkai.oronix.platform.DiagnosticsLogic;
 import today.honkai.oronix.gpu.GpuDriverStore;
 import today.honkai.oronix.platform.GuestCommandRunner;
+import today.honkai.oronix.platform.RuntimeAbiProbe;
 
 /**
  * Instance lifecycle provisioning: ABI checks, seed and core environment, shared {@code ~/.ssh}
@@ -53,84 +51,7 @@ public final class InstanceProvisioner {
         void onStage(String text, int percent);
     }
 
-    private static volatile MirrorLogic.RuntimeAbiStatus cachedRuntimeAbi;
-
     private InstanceProvisioner() {}
-
-    private static String hostKernelMachine() {
-        try {
-            StructUtsname uts = Os.uname();
-            return (uts != null && uts.machine != null) ? uts.machine : "";
-        } catch (Throwable ignored) {
-            return "";
-        }
-    }
-
-    private static int readPackagedJanuxElfMachine(Context ctx) {
-        if (ctx == null) return MirrorLogic.ELF_MACHINE_UNCHECKED;
-        try {
-            String libDir = ctx.getApplicationContext().getApplicationInfo().nativeLibraryDir;
-            if (libDir == null || libDir.isEmpty()) return MirrorLogic.ELF_MACHINE_INVALID;
-            File f = new File(libDir, "libjanux.so");
-            if (!f.isFile()) return MirrorLogic.ELF_MACHINE_INVALID;
-            byte[] head = new byte[24];
-            int got = 0;
-            try (FileInputStream in = new FileInputStream(f)) {
-                while (got < head.length) {
-                    int r = in.read(head, got, head.length - got);
-                    if (r <= 0) break;
-                    got += r;
-                }
-            }
-            return MirrorLogic.readElf64Machine(head, got);
-        } catch (Throwable ignored) {
-            return MirrorLogic.ELF_MACHINE_INVALID;
-        }
-    }
-
-    /**
-     * Evaluates host kernel architecture, 64-bit userland support, and packaged libjanux.so ELF
-     * architecture. Pass a non-null {@code ctx} whenever available to detect ARM-translated x86_64
-     * emulators and missing libjanux.so installs.
-     */
-    public static MirrorLogic.RuntimeAbiStatus runtimeAbiStatus(Context ctx) {
-        MirrorLogic.RuntimeAbiStatus cached = cachedRuntimeAbi;
-        if (cached != null) return cached;
-        String kMach = hostKernelMachine();
-        if (ctx == null) {
-            return MirrorLogic.evaluateRuntimeAbi(kMach, MirrorLogic.ELF_MACHINE_UNCHECKED,
-                Build.SUPPORTED_64_BIT_ABIS, Build.SUPPORTED_ABIS);
-        }
-        int elfMachine = readPackagedJanuxElfMachine(ctx);
-        MirrorLogic.RuntimeAbiStatus st = MirrorLogic.evaluateRuntimeAbi(kMach, elfMachine,
-            Build.SUPPORTED_64_BIT_ABIS, Build.SUPPORTED_ABIS);
-        cachedRuntimeAbi = st;
-        return st;
-    }
-
-    public static String deviceAbi() {
-        return runtimeAbiStatus(null).effectiveAbi;
-    }
-
-    public static boolean isSupportedAbi() {
-        return runtimeAbiStatus(null).isSupported();
-    }
-
-    public static boolean isSupportedAbi(Context ctx) {
-        return runtimeAbiStatus(ctx).isSupported();
-    }
-
-    public static String unsupportedAbiMessage(Context ctx) {
-        MirrorLogic.RuntimeAbiStatus st = runtimeAbiStatus(ctx);
-        if (st.status == MirrorLogic.ABI_TRANSLATED_MISMATCH) {
-            String host = !st.kernelAbi.isEmpty() ? st.kernelAbi : st.effectiveAbi;
-            return I18n.t(S.distro_err_abi_translated_mismatch, host, st.packagedJanuxAbi);
-        }
-        if (st.status == MirrorLogic.ABI_MISSING_JANUX) {
-            return I18n.t(S.distro_err_abi_missing_janux, st.effectiveAbi);
-        }
-        return I18n.t(S.distro_err_unsupported_abi, st.effectiveAbi);
-    }
 
     public static void logDistroEvent(String instId, String msg) {
         if (msg == null || msg.trim().isEmpty()) return;
@@ -141,10 +62,10 @@ public final class InstanceProvisioner {
     }
 
     static void ensureSupportedRuntimeAbi(Context ctx) throws IOException {
-        MirrorLogic.RuntimeAbiStatus st = runtimeAbiStatus(ctx);
+        MirrorLogic.RuntimeAbiStatus st = RuntimeAbiProbe.runtimeAbiStatus(ctx);
         if (!st.isSupported()) {
             logDistroEvent("", "Blocked operation on unsupported runtime ABI: " + st.diagnosticWarning());
-            throw new IOException(unsupportedAbiMessage(ctx));
+            throw new IOException(RuntimeAbiProbe.unsupportedAbiMessage(ctx));
         }
     }
 
@@ -359,7 +280,7 @@ public final class InstanceProvisioner {
             throw new IOException(I18n.t(S.distro_err_runtime_after_create, e.getMessage()), e);
         }
         AppLogStore.append(inst.id, AppLogStore.CAT_EVENT, "distro",
-            "Instance created (abi=" + runtimeAbiStatus(ctx).effectiveAbi
+            "Instance created (abi=" + RuntimeAbiProbe.runtimeAbiStatus(ctx).effectiveAbi
                 + ", base=" + inst.effectiveBaseProfile() + ")");
         listener.onStage(I18n.t(S.distro_stage_create_done), 100);
         return inst;

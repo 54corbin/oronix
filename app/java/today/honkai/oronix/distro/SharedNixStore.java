@@ -23,6 +23,7 @@ import today.honkai.oronix.core.NixCommonLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.platform.GuestCommandRunner;
 import today.honkai.oronix.platform.ReliabilityLogic;
+import today.honkai.oronix.platform.RuntimeAbiProbe;
 
 /**
  * Shared {@code /nix} store directory setup, global lock/busy tracking, GC root pinning/unpinning,
@@ -376,7 +377,7 @@ public final class SharedNixStore {
 
     /** The host-side view of {@code spec} in shared {@code /nix}. */
     public static ChannelStore channel(Context ctx, ChannelLogic.Spec spec) {
-        return new ChannelStore(ctx, spec, sharedNixDir(ctx), MirrorLogic.nixSystemForAbi(InstanceProvisioner.deviceAbi()));
+        return new ChannelStore(ctx, spec, sharedNixDir(ctx), MirrorLogic.nixSystemForAbi(RuntimeAbiProbe.deviceAbi()));
     }
 
     /**

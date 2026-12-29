@@ -40,6 +40,7 @@ import today.honkai.oronix.core.StorePrefs;
 import today.honkai.oronix.core.VerifiedFetch;
 import today.honkai.oronix.gpu.GpuDriverStore;
 import today.honkai.oronix.platform.GuestCommandRunner;
+import today.honkai.oronix.platform.RuntimeAbiProbe;
 
 /** Android-side Nix store operations wired over SharedNixStore, GuestCommandRunner, GuestPathResolver, and NixStoreLogic. */
 public final class NixStoreRepo {
@@ -75,7 +76,7 @@ public final class NixStoreRepo {
     }
 
     public static String currentSystem() {
-        return MirrorLogic.nixSystemForAbi(InstanceProvisioner.deviceAbi());
+        return MirrorLogic.nixSystemForAbi(RuntimeAbiProbe.deviceAbi());
     }
 
     public static List<NixStoreLogic.SourceSpec> allSources(Context ctx) {
@@ -239,7 +240,7 @@ public final class NixStoreRepo {
         NixStoreLogic.SourceSpec spec = findSource(ctx, sourceId);
         String sid = spec.id;
         String system = currentSystem();
-        if (system == null) throw new IOException(I18n.t(S.distro_err_unsupported_abi, InstanceProvisioner.deviceAbi()));
+        if (system == null) throw new IOException(I18n.t(S.distro_err_unsupported_abi, RuntimeAbiProbe.deviceAbi()));
         SharedNixStore.ensureSharedNix(ctx);
         FlakeAssetSync.syncRuntimeConfig(ctx, inst);
 
@@ -413,7 +414,7 @@ public final class NixStoreRepo {
                                            HttpClient.CancelToken cancel, Consumer<String> onStatus) throws IOException {
         NixStoreLogic.SourceSpec spec = findSource(ctx, sourceId);
         String system = currentSystem();
-        if (system == null) throw new IOException(I18n.t(S.distro_err_unsupported_abi, InstanceProvisioner.deviceAbi()));
+        if (system == null) throw new IOException(I18n.t(S.distro_err_unsupported_abi, RuntimeAbiProbe.deviceAbi()));
         SharedNixStore.ensureSharedNix(ctx);
         FlakeAssetSync.syncRuntimeConfig(ctx, inst);
         NixStoreLogic.SourceState cur = loadSource(ctx, spec.id);

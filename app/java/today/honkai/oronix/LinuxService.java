@@ -168,7 +168,6 @@ public final class LinuxService extends Service {
             UsbServer.disconnectAllSessions();
             UsbStorageManager.disconnectAllSessions();
         }
-        SessionManager.syncUsbSdlHidMarkerAll(app);
         syncUsbNotifState();
     }
 

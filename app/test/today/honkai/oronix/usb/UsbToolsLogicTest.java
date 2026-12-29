@@ -53,6 +53,11 @@ public final class UsbToolsLogicTest {
         check(!UsbToolsLogic.shouldStartVtty(true, false, true), "shouldStartVtty false when tools missing");
         check(!UsbToolsLogic.shouldStartVtty(true, true, false), "shouldStartVtty false when rt missing");
 
+        check(UsbToolsLogic.shouldEnableSdlHidLibusb(true, true, true), "SDL HID enabled");
+        check(!UsbToolsLogic.shouldEnableSdlHidLibusb(false, true, true), "inactive endpoint");
+        check(!UsbToolsLogic.shouldEnableSdlHidLibusb(true, false, true), "global USB off");
+        check(!UsbToolsLogic.shouldEnableSdlHidLibusb(true, true, false), "SDL HID preference off");
+
         /* 4. Per-instance USB toggle restart-needed truth table */
         check(!UsbToolsLogic.needsRestartAfterToggle(false, false, false), "stopped -> no restart (F,F,F)");
         check(!UsbToolsLogic.needsRestartAfterToggle(false, false, true), "stopped -> no restart (F,F,T)");

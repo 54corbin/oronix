@@ -283,13 +283,13 @@ public final class TerminalSessionManager {
 
                 Context appCtx = ctx.getApplicationContext();
                 sess.ensureRuntimeHealthy(appCtx, 1500);
-                GuestFsSync.syncGuestTimezone(appCtx, new File(sess.rootfs));
-                String janux = appCtx.getApplicationInfo().nativeLibraryDir + "/libjanux.so";
-                int[] res = PtyBridge.spawn(
-                    janux, sess.rootfs, sess.shell, null, sess.binds, sess.fakeRoot, sess.username, 80, 24);
-                if (res == null || res.length < 2 || res[0] < 0) return null;
-                s.ptyFd = res[0];
-                s.ptyPid = res[1];
+                GuestLaunchSpec spec = sess.captureLaunchSpec(appCtx);
+                if (spec == null) return null;
+                GuestFsSync.syncGuestTimezone(appCtx, new File(spec.rootfsPath));
+                GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPty(appCtx, spec, null, 80, 24);
+                if (proc == null) return null;
+                s.ptyFd = proc.fd;
+                s.ptyPid = proc.pid;
                 final AtomicBoolean termStop = new AtomicBoolean(false);
                 final TermServer ts = new TermServer(appCtx.getAssets(), s.ptyFd);
                 ts.setOnExit(() -> {
@@ -496,6 +496,17 @@ public final class TerminalSessionManager {
         startDedicatedScript(ctx.getApplicationContext(), created, inst, script, launchCmd);
     }
 
+    private static GuestLaunchSpec buildStandaloneSpec(Context appCtx, Instance inst) {
+        List<String> sysBinds = new ArrayList<>(2);
+        String nixBind = SharedNixStore.sharedNixBindSpec(appCtx, inst.rootfsDir());
+        if (nixBind != null) sysBinds.add(nixBind);
+        String sshBind = InstanceProvisioner.sharedSshBindSpec(appCtx, inst);
+        if (sshBind != null) sysBinds.add(sshBind);
+        String[] fallbackBinds = GuestConfigLogic.mergeBinds(sysBinds, inst.effectiveBinds(appCtx));
+        return new GuestLaunchSpec(inst.rootfsPath, inst.shell, fallbackBinds,
+            inst.fakeRoot, inst.effectiveUsername(), false);
+    }
+
     private static void startDedicatedScript(Context appCtx, DedicatedSession sess, Instance inst,
                                              String script, String launchCmd) {
         final String srcLabel = (sess.title != null && !sess.title.isEmpty())
@@ -526,20 +537,11 @@ public final class TerminalSessionManager {
                         runningSess.ensureRuntimeHealthy(appCtx, 1500);
                     }
                     if (sess.cleaned.get()) return;
-                    GuestFsSync.syncGuestTimezone(appCtx, new File(inst.rootfsPath));
-                    String[] binds = SessionManager.sessionBinds(inst.id);
-                    if (binds == null) {
-                        List<String> sysBinds = new ArrayList<>(2);
-                        String nixBind = SharedNixStore.sharedNixBindSpec(appCtx, inst.rootfsDir());
-                        if (nixBind != null) sysBinds.add(nixBind);
-                        String sshBind = InstanceProvisioner.sharedSshBindSpec(appCtx, inst);
-                        if (sshBind != null) sysBinds.add(sshBind);
-                        binds = GuestConfigLogic.mergeBinds(sysBinds, inst.effectiveBinds(appCtx));
-                    }
-                    String janux = appCtx.getApplicationInfo().nativeLibraryDir + "/libjanux.so";
-                    int[] res = PtyBridge.spawn(
-                        janux, inst.rootfsPath, inst.shell, script, binds, inst.fakeRoot, inst.effectiveUsername(), 80, 24);
-                    if (res == null || res.length < 2 || res[0] < 0) {
+                    GuestLaunchSpec spec = runningSess != null ? runningSess.captureLaunchSpec(appCtx) : null;
+                    if (spec == null) spec = buildStandaloneSpec(appCtx, inst);
+                    GuestFsSync.syncGuestTimezone(appCtx, new File(spec.rootfsPath));
+                    GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPty(appCtx, spec, script, 80, 24);
+                    if (proc == null) {
                         String status = I18n.t(S.term_start_failed);
                         synchronized (sess.lock) {
                             sess.exited = true;
@@ -553,8 +555,8 @@ public final class TerminalSessionManager {
                         return;
                     }
 
-                    int fd = res[0];
-                    int pid = res[1];
+                    int fd = proc.fd;
+                    int pid = proc.pid;
                     final long startElapsedMs = SystemClock.elapsedRealtime();
                     final TermServer ts;
                     synchronized (sess.lock) {

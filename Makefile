@@ -126,11 +126,13 @@ HOST_MOCK_DTNEEDED_SO := build/host/libmock_dtneeded_ctor.so
 HOST_DEPS := $(WL_CORE_OBJS:.o=.d) $(WL_HARNESS_OBJ:.o=.d) $(WL_TEST_OBJS:.o=.d) $(WLGPU_SC_HOST_OBJS:.o=.d) $(WLGPU_VK_HOST_OBJS:.o=.d) $(ZINK_TEST_OBJ:.o=.d) $(VGBM_TEST_OBJ:.o=.d) $(PA_HOST_OBJS:.o=.d) $(PTY_HOST_OBJS:.o=.d) $(GP_HOST_OBJS:.o=.d)
 
 .SECONDARY: $(WL_CORE_OBJS) $(WL_HARNESS_OBJ) $(WL_CORE_PIC_OBJS) $(WL_HARNESS_PIC_OBJ) $(WLCS_PLUGIN_OBJ) $(WL_TEST_OBJS) $(WLGPU_SC_HOST_OBJS) $(WLGPU_VK_HOST_OBJS) $(ZINK_TEST_OBJ) $(VGBM_TEST_OBJ) $(PA_HOST_OBJS) $(PTY_HOST_OBJS) $(GP_HOST_OBJS)
-.PHONY: all i18n janux test test-janux test-janux-ltp test-jni test-wlcs test-java bench-janux sync-assets android-bins apk clean
+.PHONY: all i18n janux test test-janux test-janux-ltp test-jni test-wlcs test-java test-ptybridge-jni bench-janux sync-assets android-bins apk clean
 
 all: janux
 
-i18n: tools/I18nCompiler.java $(wildcard app/i18n/*/*.json)
+I18N_INPUTS := tools/I18nCompiler.java $(wildcard app/i18n/*/*.json)
+
+i18n: $(I18N_INPUTS)
 	@mkdir -p build/gen build/i18n-assets
 	"$(if $(JAVA_HOME),$(JAVA_HOME)/bin/java,java)" tools/I18nCompiler.java app/i18n build/gen build/i18n-assets
 
@@ -384,7 +386,7 @@ test-java:
 		"$$JAVA_BIN" tools/I18nCompiler.java app/i18n build/gen build/i18n-assets; \
 		rm -rf build/test-classes; \
 		mkdir -p build/test-classes; \
-		find app/test -name '*.java' > build/test-sources.txt; \
+		find app/test/today -name '*.java' > build/test-sources.txt; \
 		LC_ALL=C sort -o build/test-sources.txt build/test-sources.txt; \
 		"$$JAVAC_BIN" --release 11 -Xlint:deprecation -d build/test-classes \
 			build/gen/today/honkai/oronix/S.java \
@@ -392,10 +394,72 @@ test-java:
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.PureJvmTestRunner; \
 	fi
 
+# Host JNI integration uses the real launcher and JDK headers, separate from the pure-JVM suites.
+JDK_DIR = $(or $(shell jdk="$(JAVA_HOME)"; \
+	if [ -n "$$jdk" ] && [ -x "$$jdk/bin/java" ] && [ -x "$$jdk/bin/javac" ] && [ -f "$$jdk/include/jni.h" ]; then \
+		echo "$$jdk"; \
+	elif javac=$$(command -v javac); then \
+		javac=$$(readlink -f "$$javac"); jdk="$${javac%/bin/javac}"; \
+		[ -x "$$jdk/bin/java" ] && [ -f "$$jdk/include/jni.h" ] && echo "$$jdk"; \
+	fi),$(error JDK 11+ with JNI headers required (set JAVA_HOME)))
+HOST_JNI_CFLAGS = -D_GNU_SOURCE -O2 -Wall -Wextra -Werror -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 \
+	-shared -fPIC -I"$(JDK_DIR)/include" -I"$(JDK_DIR)/include/linux" -Ibuild/jni-headers
+PTY_JAVA_SRCS := $(addprefix app/java/today/honkai/oronix/, \
+	I18n.java PulseServer.java PtyBridge.java \
+	core/PosixFs.java core/AppLogStore.java core/SharedServiceLease.java core/GuestConfigLogic.java \
+	platform/GuestLaunchSpec.java platform/GuestProcessLauncher.java platform/JanuxBinary.java platform/JanuxArgvBuilder.java \
+	platform/GuestEnvProbe.java platform/GuestEnvBuilder.java)
+
+build/gen/today/honkai/oronix/S.java: $(I18N_INPUTS)
+	$(MAKE) i18n JAVA_HOME="$(JDK_DIR)"
+
+build/host/libjanux.so: build/janux
+	@mkdir -p $(dir $@)
+	cp $< $@
+
+ifeq ($(SKIP_JAVA_TESTS),1)
+test-ptybridge-jni:
+	@echo "Skipping host JNI integration test (SKIP_JAVA_TESTS=1)"
+else
+test-ptybridge-jni: build/host/libjanux.so build/gen/today/honkai/oronix/S.java
+	@rm -rf build/jni-headers build/jni-test-classes
+	@mkdir -p build/jni-headers build/jni-test-classes
+	"$(JDK_DIR)/bin/javac" --release 11 -h build/jni-headers -d build/jni-test-classes -sourcepath app/java \
+		$$(find app/test/stubs/java -name '*.java') build/gen/today/honkai/oronix/S.java $(PTY_JAVA_SRCS) \
+		app/test/jni/today/honkai/oronix/platform/PtyBridgeLaunchTest.java
+	$(CC) $(HOST_JNI_CFLAGS) -Wno-error=unused-function -include build/jni-headers/today_honkai_oronix_PtyBridge.h \
+		app/jni/pty/ptybridge.c -o build/host/libptybridge.so
+	$(CC) $(HOST_JNI_CFLAGS) app/test/stubs/host_posix_jni.c -o build/host/libhostposix.so
+	@# Keep AF_UNIX paths short and isolate the guest login profiles.
+	@set -eu; \
+	tmp=$$(mktemp -d /tmp/ox-ptyjni-XXXXXX); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	root="$$tmp/root"; \
+	mkdir -p "$$root/bin" "$$root/root" "$$root/etc/oronix" "$$root/run/user/0" "$$root/tmp" \
+		"$$root/var/tmp" "$$root/mnt/check" "$$root/work" "$$tmp/rt" "$$tmp/bind"; \
+	for tool in bash env; do \
+		cp -L "$$(command -v "$$tool")" "$$root/bin/$$tool"; \
+		ldd "$$root/bin/$$tool" > "$$tmp/deps"; \
+		awk '{for (i=1; i<=NF; ++i) if ($$i ~ /^\//) print $$i}' "$$tmp/deps" | \
+		while IFS= read -r lib; do \
+			[ -f "$$lib" ] && [ ! -e "$$root$$lib" ] || continue; \
+			mkdir -p "$$root$$(dirname "$$lib")"; \
+			cp -L "$$lib" "$$root$$lib"; \
+		done; \
+	done; \
+	mkfifo "$$tmp/rt/xwayland-display" "$$root/etc/oronix/vk-icd"; \
+	env -i PATH="$$PATH" TERM=dumb DISPLAY=:99 DBUS_SESSION_BUS_ADDRESS=unix:path=/stale \
+		VK_ICD_FILENAMES=/stale.json VK_DRIVER_FILES=/stale.json APPIMAGE_EXTRACT_AND_RUN=0 \
+		timeout -k 2s 30s "$(JDK_DIR)/bin/java" -Xcheck:jni -Djava.library.path="$$PWD/build/host" \
+		-Doronix.test.dir="$$tmp" -Doronix.test.libdir="$$PWD/build/host" \
+		-cp build/jni-test-classes today.honkai.oronix.platform.PtyBridgeLaunchTest
+endif
+
 test:
 	$(MAKE) test-janux
 	$(MAKE) test-jni
 	$(MAKE) test-java
+	$(MAKE) test-ptybridge-jni
 
 sync-assets:
 	@set -e; \

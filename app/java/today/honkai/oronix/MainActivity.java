@@ -51,6 +51,7 @@ import today.honkai.oronix.input.InputPrefs;
 import today.honkai.oronix.platform.PlatformPrefs;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.ReliabilityUi;
+import today.honkai.oronix.platform.RuntimeAbiProbe;
 import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.UpdateHubStore;
 import today.honkai.oronix.portal.PortalBridge;
@@ -369,7 +370,7 @@ public final class MainActivity extends OronixActivity {
     }
 
     private boolean isArm64() {
-        return "arm64-v8a".equals(InstanceProvisioner.deviceAbi());
+        return "arm64-v8a".equals(RuntimeAbiProbe.deviceAbi());
     }
 
     private void syncRecommendedTurnip(boolean allowAsyncProbe) {
@@ -822,7 +823,7 @@ public final class MainActivity extends OronixActivity {
             chips.addView(UiKit.metaChip(this, p,
                 I18n.p(S.main_app_count_one, S.main_app_count_other, inst.cachedAppCount), R.drawable.ic_apps, false));
         } else {
-            chips.addView(UiKit.metaChip(this, p, InstanceProvisioner.deviceAbi(), R.drawable.ic_chip, false));
+            chips.addView(UiKit.metaChip(this, p, RuntimeAbiProbe.deviceAbi(), R.drawable.ic_chip, false));
         }
         bottom.addView(chips, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -864,12 +865,12 @@ public final class MainActivity extends OronixActivity {
     }
 
     private void openCreateInstance() {
-        MirrorLogic.RuntimeAbiStatus abi = InstanceProvisioner.runtimeAbiStatus(this);
+        MirrorLogic.RuntimeAbiStatus abi = RuntimeAbiProbe.runtimeAbiStatus(this);
         if (!abi.isSupported()) {
             InstanceProvisioner.logDistroEvent("", "Blocked createInstance UI on unsupported runtime ABI: "
                 + abi.diagnosticWarning());
             UiKit.styledConfirmDialog(this, p, I18n.t(S.main_abi_unsupported_title),
-                InstanceProvisioner.unsupportedAbiMessage(this), I18n.t(S.common_ok), false, null);
+                RuntimeAbiProbe.unsupportedAbiMessage(this), I18n.t(S.common_ok), false, null);
             return;
         }
         if (!SystemRuntime.isReady(this)) {

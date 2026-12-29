@@ -48,6 +48,7 @@ import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.distro.PackagesRootStore;
 import today.honkai.oronix.distro.SharedNixStore;
 import today.honkai.oronix.platform.AppProcessRunner;
+import today.honkai.oronix.platform.RuntimeAbiProbe;
 import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.UpdateHubStore;
 import today.honkai.oronix.ui.AsyncActionRunner;
@@ -169,7 +170,7 @@ public final class TurnipActivity extends OronixActivity {
             finish();
             return;
         }
-        isArm64 = "arm64-v8a".equals(InstanceProvisioner.deviceAbi());
+        isArm64 = "arm64-v8a".equals(RuntimeAbiProbe.deviceAbi());
         if (isArm64) {
             gpuRenderer = GpuDeviceProbe.cachedGpuRenderer();
             catalog = GpuDriverStore.catalog();
@@ -347,7 +348,7 @@ public final class TurnipActivity extends OronixActivity {
 
         if (!isArm64) {
             form.addCard(4).info(I18n.t(S.turnip_unsupported_arch),
-                I18n.t(S.turnip_unsupported_arch_sub, InstanceProvisioner.deviceAbi()));
+                I18n.t(S.turnip_unsupported_arch_sub, RuntimeAbiProbe.deviceAbi()));
             return;
         }
 

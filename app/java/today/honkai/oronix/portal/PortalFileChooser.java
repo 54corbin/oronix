@@ -48,6 +48,8 @@ import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.GuestScriptSync;
 import today.honkai.oronix.core.PosixFs;
+import today.honkai.oronix.platform.GuestLaunchSpec;
+import today.honkai.oronix.platform.GuestProcessLauncher;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 
 /**
@@ -420,7 +422,7 @@ final class PortalFileChooser {
 
     private void runNativeChooser(ActiveRequest req, PortalFileChooserLogic.ChooserRequest chooserReq) {
         if (req.finished.get() || req.cancelled || dbus.isClosed()) return;
-        if (dbus.januxPath.isEmpty() || dbus.rootfsPath == null || dbus.rootfsPath.isEmpty()) {
+        if (!GuestProcessLauncher.isAvailable(dbus.ctx) || dbus.rootfsPath == null || dbus.rootfsPath.isEmpty()) {
             launchAndroidSaf(req);
             return;
         }
@@ -491,19 +493,20 @@ final class PortalFileChooser {
         GuestScriptSync.ensureGuestScriptsSynced(dbus.ctx, new File(dbus.rootfsPath));
 
         /* Always invoke POSIX /bin/sh (never user's login shell like zsh/fish). */
-        int[] pair = PtyBridge.spawnPipe(
-            dbus.januxPath, dbus.rootfsPath, "/bin/sh", script, dbus.binds, dbus.fakeRoot, dbus.username);
-        if (pair == null || pair.length < 2 || pair[0] < 0 || pair[1] <= 0) {
+        GuestLaunchSpec spec = new GuestLaunchSpec(dbus.rootfsPath, "/bin/sh", dbus.binds,
+            dbus.fakeRoot, dbus.username, false);
+        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(dbus.ctx, spec, script);
+        if (proc == null) {
             PosixFs.removeIfFileOrSymlink(outFile);
             return new PortalFileChooserLogic.NativeResult(
                 PortalFileChooserLogic.ResultKind.ERROR, Collections.emptyList(), Collections.emptyList(),
                 -1, "spawnPipe failed");
         }
 
-        int pipeFd = pair[0];
-        int pid = pair[1];
-        NativeProc proc = new NativeProc(pid);
-        if (!req.attachNativeProc(proc)) {
+        int pipeFd = proc.fd;
+        int pid = proc.pid;
+        NativeProc nativeProc = new NativeProc(pid);
+        if (!req.attachNativeProc(nativeProc)) {
             ReliabilityMonitor.markUserKilledPid(pid);
             PtyBridge.killGroup(pid, true);
             PtyBridge.closeFd(pipeFd);
@@ -523,9 +526,9 @@ final class PortalFileChooser {
             }
         } finally {
             PtyBridge.closeFd(pipeFd);
-            req.clearNativeProc(proc);
+            req.clearNativeProc(nativeProc);
             /* Hold zombie unreaped until any in-flight killGroup(pid, false) finishes to avoid PID-reuse SIGKILL. */
-            proc.gate.awaitKillAndMarkReaping();
+            nativeProc.gate.awaitKillAndMarkReaping();
             long detailed = PtyBridge.waitPidDetailed(pid);
             exitCode = PtyBridge.exitCodeOf(detailed);
             if (exitCode == 0 && !req.cancelled && !dbus.isClosed()) {

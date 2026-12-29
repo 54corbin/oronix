@@ -19,6 +19,7 @@ import today.honkai.oronix.display.ExternalDisplayController;
 import today.honkai.oronix.display.ExternalDisplayLogic;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.SharedNixStore;
+import today.honkai.oronix.platform.GuestProcessLauncher;
 import today.honkai.oronix.widget.UiKit;
 
 /**
@@ -118,7 +119,7 @@ public final class PortalBridge {
         for (Session s : SESSIONS.values()) s.dbus.syncGtkPortalMarker(exportGtkPortal);
     }
 
-    public static Session start(Context ctx, Instance inst, String janux, File rtDir, String[] binds) {
+    public static Session start(Context ctx, Instance inst, File rtDir, String[] binds) {
         String dbusBin = PortalDbusSession.findDbusDaemon(inst.rootfsDir());
         if (dbusBin == null) return null;
 
@@ -137,21 +138,21 @@ public final class PortalBridge {
         legacyNoFileChooserMarker.delete();
         PortalFileChooser.cleanPortalDir(portalDir);
 
-        int[] pair = PortalDbusSession.spawnDaemon(inst, dbusBin, janux, binds);
-        if (pair == null || pair.length < 2 || pair[0] < 0) {
+        GuestProcessLauncher.SpawnedProcess proc = PortalDbusSession.spawnDaemon(ctx, inst, dbusBin, binds);
+        if (proc == null) {
             Log.w(TAG, "Failed to spawn dbus-daemon for " + inst.id);
             return null;
         }
 
         String nixProfileDir = MirrorLogic.nixInstanceProfilePath(SharedNixStore.safeNixId(inst.id));
         PortalDbusSession dbus = new PortalDbusSession(
-            ctx.getApplicationContext(), inst, janux, nixProfileDir, rtDir, busFile, xdgOpenFile,
-            binds.clone(), pair[1], PortalDbusSession.readMachineId(inst.rootfsDir()));
+            ctx.getApplicationContext(), inst, nixProfileDir, rtDir, busFile, xdgOpenFile,
+            binds.clone(), proc.pid, PortalDbusSession.readMachineId(inst.rootfsDir()));
         Session sess = new Session(dbus, portalDir);
         Session raced = SESSIONS.put(inst.id, sess);
         if (raced != null) raced.close();
 
-        sess.start(pair[0]);
+        sess.start(proc.fd);
         return sess;
     }
 

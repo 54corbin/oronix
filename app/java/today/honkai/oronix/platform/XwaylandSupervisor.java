@@ -26,7 +26,7 @@ import today.honkai.oronix.x11.X11ImeBridge;
 final class XwaylandSupervisor {
     private static final String TAG = "Oronix";
     private static final String XWL_READY_PREFIX = "Connected to Xwayland on ";
-    static final String XWL_DISPLAY_FILE = "xwayland-display";
+    static final String XWL_DISPLAY_FILE = GuestConfigLogic.XWL_DISPLAY_MARKER;
     private static final long CRASH_UPTIME_RESET_MS = 10_000L;
     private static final long[] RESTART_BACKOFF_MS = { 250L, 500L, 1000L, 2000L };
 
@@ -133,7 +133,6 @@ final class XwaylandSupervisor {
     private final String shell;
     private final boolean fakeRoot;
     private final String username;
-    private final String janux;
     private final File rtDir;
     private final String[] binds;
     private final Object lock = new Object();
@@ -145,14 +144,13 @@ final class XwaylandSupervisor {
     private long nextRestartAllowedElapsedMs;
 
     XwaylandSupervisor(Context ctx, String instanceId, File rootfs, String shell, boolean fakeRoot,
-                       String username, String janux, File rtDir, String[] binds) {
+                       String username, File rtDir, String[] binds) {
         this.appCtx = ctx != null ? ctx.getApplicationContext() : null;
         this.instanceId = instanceId;
         this.rootfs = rootfs;
         this.shell = shell;
         this.fakeRoot = fakeRoot;
         this.username = username;
-        this.janux = janux;
         this.rtDir = rtDir;
         this.binds = binds;
     }
@@ -320,14 +318,15 @@ final class XwaylandSupervisor {
             + pathPrefix + "export RUST_LOG=\"${RUST_LOG:-info}\"; "
             + "exec " + GuestConfigLogic.shQuote(sat) + " -glamor none -nolisten tcp";
         long waylandGen = WaylandServer.startGeneration();
-        int[] pair = PtyBridge.spawnPipe(janux, rootfs.getAbsolutePath(), shell, cmd, binds, fakeRoot, username);
-        if (pair == null || pair.length < 2 || pair[0] < 0) {
+        GuestLaunchSpec spec = new GuestLaunchSpec(rootfs.getAbsolutePath(), shell, binds, fakeRoot, username, false);
+        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(appCtx, spec, cmd);
+        if (proc == null) {
             Log.w(TAG, "Failed to spawn xwayland-satellite for " + instanceId);
             return null;
         }
         spawnedAny = true;
-        ProcessState ps = new ProcessState(appCtx, instanceId, rootfs, rtDir, displayFile, pair[1], waylandGen);
-        int pipeFd = pair[0];
+        ProcessState ps = new ProcessState(appCtx, instanceId, rootfs, rtDir, displayFile, proc.pid, waylandGen);
+        int pipeFd = proc.fd;
         Thread reader = new Thread(() -> readLoop(ps, pipeFd), "Xwl-" + instanceId);
         reader.setDaemon(true);
         reader.start();

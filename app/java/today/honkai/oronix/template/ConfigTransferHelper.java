@@ -51,6 +51,7 @@ import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.gpu.GpuDriverStore;
 import today.honkai.oronix.input.InputPrefs;
 import today.honkai.oronix.input.KeybindingLogic;
+import today.honkai.oronix.platform.RuntimeAbiProbe;
 import today.honkai.oronix.portal.PortalBridge;
 import today.honkai.oronix.core.NixStoreLogic;
 import today.honkai.oronix.distro.NixStoreRepo;
@@ -761,8 +762,8 @@ public final class ConfigTransferHelper {
             return;
         }
 
-        if (!InstanceProvisioner.isSupportedAbi(app)) {
-            Toast.makeText(act, InstanceProvisioner.unsupportedAbiMessage(app), Toast.LENGTH_LONG).show();
+        if (!RuntimeAbiProbe.isSupportedAbi(app)) {
+            Toast.makeText(act, RuntimeAbiProbe.unsupportedAbiMessage(app), Toast.LENGTH_LONG).show();
             if (onDone != null) onDone.run();
             return;
         }
@@ -823,8 +824,8 @@ public final class ConfigTransferHelper {
             return;
         }
 
-        if (!InstanceProvisioner.isSupportedAbi(app)) {
-            Toast.makeText(act, InstanceProvisioner.unsupportedAbiMessage(app), Toast.LENGTH_LONG).show();
+        if (!RuntimeAbiProbe.isSupportedAbi(app)) {
+            Toast.makeText(act, RuntimeAbiProbe.unsupportedAbiMessage(app), Toast.LENGTH_LONG).show();
             return;
         }
         createAndApplyInstance(act, p, ib, opts, 1, 1, success -> {
