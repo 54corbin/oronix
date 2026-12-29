@@ -41,7 +41,9 @@
 extern char **environ;
 
 #define MAX_BINDS 128
-#define MAX_RO_WRITABLES 128
+/* Local JNI heap allocation cap only. JanuxArgvBuilder emits at most 522 arguments.
+ * Janux has its own MAX_EXEC_ARGS (16384). */
+#define MAX_JNI_ARGV 1024
 #define RECV_MAX_FDS 16
 
 static ssize_t recv_unix_fds(int sock_fd, uint8_t *buf, size_t len,
@@ -420,29 +422,41 @@ static int send_unix_packet_nowait(int client_fd, const uint8_t *buf, size_t len
 }
 
 #ifndef PTYBRIDGE_HOST_TEST
+static void free_binds(char *binds[MAX_BINDS], int nbinds) {
+    for (int i = 0; i < nbinds; i++) free(binds[i]);
+}
+
 static int copy_binds(JNIEnv *env, jobjectArray jBinds, char *binds[MAX_BINDS]) {
     int nbinds = 0;
     if (!jBinds) return 0;
     jsize n = (*env)->GetArrayLength(env, jBinds);
+    if (n < 0 || (*env)->ExceptionCheck(env)) goto fail;
     if (n > MAX_BINDS) n = MAX_BINDS;
     for (jsize i = 0; i < n; i++) {
         jstring jb = (jstring)(*env)->GetObjectArrayElement(env, jBinds, i);
+        if ((*env)->ExceptionCheck(env)) {
+            if (jb) (*env)->DeleteLocalRef(env, jb);
+            goto fail;
+        }
         if (!jb) continue;
         const char *s = (*env)->GetStringUTFChars(env, jb, NULL);
-        if (s) {
-            if (s[0] != '\0') {
-                char *dup = strdup(s);
-                if (dup) binds[nbinds++] = dup;
-            }
-            (*env)->ReleaseStringUTFChars(env, jb, s);
+        if (!s) {
+            (*env)->DeleteLocalRef(env, jb);
+            goto fail;
         }
+        int empty = s[0] == '\0';
+        char *dup = empty ? NULL : strdup(s);
+        (*env)->ReleaseStringUTFChars(env, jb, s);
         (*env)->DeleteLocalRef(env, jb);
+        if (empty) continue;
+        if (!dup) goto fail;
+        binds[nbinds++] = dup;
     }
     return nbinds;
-}
 
-static void free_binds(char *binds[MAX_BINDS], int nbinds) {
-    for (int i = 0; i < nbinds; i++) free(binds[i]);
+fail:
+    free_binds(binds, nbinds);
+    return -1;
 }
 #endif /* !PTYBRIDGE_HOST_TEST */
 
@@ -823,202 +837,43 @@ static size_t format_exec_error(char *buf, size_t cap, int err) {
     return pos;
 }
 
-static int is_path_prefix(const char *path, size_t plen, const char *pfx) {
-    size_t flen = strlen(pfx);
-    if (plen < flen) return 0;
-    if (memcmp(path, pfx, flen) != 0) return 0;
-    return plen == flen || path[flen] == '/';
-}
-
-static int path_has_dot_component(const char *path, size_t plen) {
-    size_t i = 0;
-    while (i < plen) {
-        while (i < plen && path[i] == '/') i++;
-        size_t start = i;
-        while (i < plen && path[i] != '/') i++;
-        size_t clen = i - start;
-        if (clen == 1 && path[start] == '.') return 1;
-        if (clen == 2 && path[start] == '.' && path[start + 1] == '.') return 1;
-    }
-    return 0;
-}
-
-static int is_valid_home_user_for_w(const char *user) {
-    if (!user || user[0] == '\0' || strcmp(user, "root") == 0) return 0;
-    size_t len = strlen(user);
-    if (len > 32) return 0;
-    for (size_t i = 0; i < len; i++) {
-        char c = user[i];
-        int ok = (c >= 'a' && c <= 'z') || c == '_' ||
-                 (i > 0 && ((c >= '0' && c <= '9') || c == '-'));
-        if (!ok) return 0;
-    }
-    return 1;
-}
-
-/* Whitelist custom user bind mounts (e.g. /sdcard, /work) under non-root --ro-root mode
- * while keeping system, /nix, device, and already-covered base writable paths protected/deduped. */
-static int should_auto_writable_bind(const char *guest, size_t glen, const char *home_path) {
-    if (!guest || glen < 2 || guest[0] != '/') return 0;
-    if (path_has_dot_component(guest, glen)) return 0;
-
-    static const char *const protected_prefixes[] = {
-        "/nix", "/dev", "/sys", "/proc", "/run",
-        "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/root"
-    };
-    for (size_t i = 0; i < sizeof(protected_prefixes) / sizeof(protected_prefixes[0]); i++) {
-        if (is_path_prefix(guest, glen, protected_prefixes[i])) return 0;
-    }
-
-    if (is_path_prefix(guest, glen, "/tmp") ||
-        is_path_prefix(guest, glen, "/var/tmp") ||
-        is_path_prefix(guest, glen, "/mnt") ||
-        (home_path && home_path[0] == '/' && is_path_prefix(guest, glen, home_path))) {
-        return 0;
-    }
-    return 1;
-}
-
+#ifndef PTYBRIDGE_HOST_TEST
 static void free_child_argv(char **argv) {
     if (!argv) return;
     for (size_t i = 0; argv[i]; i++) free(argv[i]);
     free(argv);
 }
 
-static int argv_push(char ***arr, size_t *len, size_t *cap, const char *s, size_t slen) {
-    if (*len + 2 > *cap) {
-        size_t nc = *cap ? (*cap * 2) : 32;
-        while (nc < *len + 2) {
-            if (nc > SIZE_MAX / 2 / sizeof(char *)) return -1;
-            nc *= 2;
+static char **copy_jni_argv(JNIEnv *env, const char *exe, jobjectArray jArgv) {
+    if (!exe || exe[0] == '\0' || !jArgv) return NULL;
+    jsize n = (*env)->GetArrayLength(env, jArgv);
+    if (n <= 0 || n > MAX_JNI_ARGV || (*env)->ExceptionCheck(env)) return NULL;
+
+    char **out = calloc((size_t)n + 1, sizeof(char *));
+    if (!out) return NULL;
+    for (jsize i = 0; i < n; i++) {
+        jstring js = (jstring)(*env)->GetObjectArrayElement(env, jArgv, i);
+        if ((*env)->ExceptionCheck(env) || !js) {
+            if (js) (*env)->DeleteLocalRef(env, js);
+            goto fail;
         }
-        char **na = realloc(*arr, nc * sizeof(char *));
-        if (!na) return -1;
-        *arr = na;
-        *cap = nc;
+        const char *s = (*env)->GetStringUTFChars(env, js, NULL);
+        if (!s) {
+            (*env)->DeleteLocalRef(env, js);
+            goto fail;
+        }
+        if (i != 0 || s[0] != '\0') out[i] = strdup(s);
+        (*env)->ReleaseStringUTFChars(env, js, s);
+        (*env)->DeleteLocalRef(env, js);
+        if (!out[i]) goto fail;
     }
-    char *copy = malloc(slen + 1);
-    if (!copy) return -1;
-    memcpy(copy, s, slen);
-    copy[slen] = '\0';
-    (*arr)[(*len)++] = copy;
-    (*arr)[*len] = NULL;
-    return 0;
-}
+    return out;
 
-static int argv_push_cstr(char ***arr, size_t *len, size_t *cap, const char *s) {
-    return argv_push(arr, len, cap, s, strlen(s));
-}
-
-/* Build janux argv in parent BEFORE fork() so post-fork child stays purely async-signal-safe. */
-static char **build_janux_argv(const char *janux, const char *rootfs, const char *shell,
-                               const char *cmd, char *const *binds, int nbinds,
-                               int fake_root, const char *user) {
-    if (!janux || !rootfs || !shell) return NULL;
-    if (nbinds < 0) nbinds = 0;
-    if (nbinds > MAX_BINDS) nbinds = MAX_BINDS;
-
-    char **argv = NULL;
-    size_t len = 0, cap = 0;
-    if (argv_push_cstr(&argv, &len, &cap, janux) != 0) goto oom;
-
-    if (!fake_root) {
-        if (argv_push_cstr(&argv, &len, &cap, "--no-fake-root") != 0) goto oom;
-        if (user && user[0] != '\0') {
-            if (argv_push_cstr(&argv, &len, &cap, "--user") != 0) goto oom;
-            if (argv_push_cstr(&argv, &len, &cap, user) != 0) goto oom;
-        }
-
-        char home_path[64];
-        if (is_valid_home_user_for_w(user)) {
-            snprintf(home_path, sizeof(home_path), "/home/%s", user);
-        } else {
-            memcpy(home_path, "/root", 6);
-        }
-
-        if (argv_push_cstr(&argv, &len, &cap, "--ro-root") != 0) goto oom;
-
-        const char *w_seen[MAX_RO_WRITABLES];
-        size_t w_seen_len[MAX_RO_WRITABLES];
-        int nw = 0;
-        const char *base_w[] = { "/tmp", "/var/tmp", "/run/user/0", home_path, "/mnt" };
-        for (size_t i = 0; i < sizeof(base_w) / sizeof(base_w[0]); i++) {
-            size_t bl = strlen(base_w[i]);
-            if (argv_push_cstr(&argv, &len, &cap, "-w") != 0) goto oom;
-            if (argv_push(&argv, &len, &cap, base_w[i], bl) != 0) goto oom;
-            if (nw < MAX_RO_WRITABLES) {
-                w_seen[nw] = argv[len - 1];
-                w_seen_len[nw] = bl;
-                nw++;
-            }
-        }
-
-        if (binds) {
-            for (int i = 0; i < nbinds && nw < MAX_RO_WRITABLES; i++) {
-                if (!binds[i] || binds[i][0] == '\0') continue;
-                const char *colon = strchr(binds[i], ':');
-                const char *guest;
-                size_t glen;
-                if (colon) {
-                    guest = colon + 1;
-                    const char *colon2 = strchr(guest, ':');
-                    if (colon2) {
-                        /* Only explicit :rw may be auto-whitelisted; :ro (or unknown options) MUST stay RO. */
-                        if (strcmp(colon2 + 1, "rw") != 0) continue;
-                        glen = (size_t)(colon2 - guest);
-                    } else {
-                        glen = strlen(guest);
-                    }
-                } else {
-                    guest = binds[i];
-                    glen = strlen(guest);
-                }
-                while (glen > 1 && guest[glen - 1] == '/') glen--;
-                if (!should_auto_writable_bind(guest, glen, home_path)) continue;
-
-                int dup = 0;
-                for (int j = 0; j < nw; j++) {
-                    if (w_seen_len[j] == glen && memcmp(w_seen[j], guest, glen) == 0) {
-                        dup = 1;
-                        break;
-                    }
-                }
-                if (dup) continue;
-
-                if (argv_push_cstr(&argv, &len, &cap, "-w") != 0) goto oom;
-                if (argv_push(&argv, &len, &cap, guest, glen) != 0) goto oom;
-                w_seen[nw] = argv[len - 1];
-                w_seen_len[nw] = glen;
-                nw++;
-            }
-        }
-    }
-
-    if (binds) {
-        for (int i = 0; i < nbinds; i++) {
-            if (!binds[i] || binds[i][0] == '\0') continue;
-            if (argv_push_cstr(&argv, &len, &cap, "-b") != 0) goto oom;
-            if (argv_push_cstr(&argv, &len, &cap, binds[i]) != 0) goto oom;
-        }
-    }
-
-    if (argv_push_cstr(&argv, &len, &cap, "--") != 0) goto oom;
-    if (argv_push_cstr(&argv, &len, &cap, rootfs) != 0) goto oom;
-    if (argv_push_cstr(&argv, &len, &cap, shell) != 0) goto oom;
-    if (cmd && cmd[0] != '\0') {
-        if (argv_push_cstr(&argv, &len, &cap, "-lc") != 0) goto oom;
-        if (argv_push_cstr(&argv, &len, &cap, cmd) != 0) goto oom;
-    } else {
-        if (argv_push_cstr(&argv, &len, &cap, "-l") != 0) goto oom;
-    }
-    return argv;
-
-oom:
-    free_child_argv(argv);
+fail:
+    free_child_argv(out);
     return NULL;
 }
 
-#ifndef PTYBRIDGE_HOST_TEST
 static int can_use_close_range(void) {
 #ifdef __ANDROID__
     /* Android Zygote seccomp allowlisted close_range(2) in API 34 (Android 14);
@@ -1075,28 +930,24 @@ Java_today_honkai_oronix_PtyBridge_setPulsePort(JNIEnv *env, jclass cls, jint po
 
 JNIEXPORT jintArray JNICALL
 Java_today_honkai_oronix_PtyBridge_spawn(JNIEnv *env, jclass cls,
-                                      jstring jJanux, jstring jRootfs, jstring jShell,
-                                      jstring jCmd, jobjectArray jBinds, jboolean fakeRoot,
-                                      jstring jUser, jint cols, jint rows) {
+                                         jstring jExe, jobjectArray jArgv, jstring jRootfs, jobjectArray jBinds,
+                                         jint cols, jint rows) {
     (void)cls;
-    const char *janux  = (*env)->GetStringUTFChars(env, jJanux, NULL);
+    if (!jExe || !jArgv || !jRootfs) return NULL;
+    const char *exe = (*env)->GetStringUTFChars(env, jExe, NULL);
+    if (!exe) return NULL;
     const char *rootfs = (*env)->GetStringUTFChars(env, jRootfs, NULL);
-    const char *shell  = (*env)->GetStringUTFChars(env, jShell, NULL);
-    const char *cmd    = jCmd ? (*env)->GetStringUTFChars(env, jCmd, NULL) : NULL;
-    const char *user   = jUser ? (*env)->GetStringUTFChars(env, jUser, NULL) : NULL;
-    if (!janux || !rootfs || !shell) goto fail_str;
-
+    char **child_argv = rootfs ? copy_jni_argv(env, exe, jArgv) : NULL;
     char *binds[MAX_BINDS];
-    int nbinds = copy_binds(env, jBinds, binds);
+    int nbinds = child_argv ? copy_binds(env, jBinds, binds) : -1;
+    pid_t pid = -1;
+    int master = -1;
+    if (nbinds < 0) goto cleanup;
 
-    int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+    master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
     char slave_name[128];
     if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0 ||
-        ptsname_r(master, slave_name, sizeof(slave_name)) != 0) {
-        if (master >= 0) close(master);
-        free_binds(binds, nbinds);
-        goto fail_str;
-    }
+        ptsname_r(master, slave_name, sizeof(slave_name)) != 0) goto cleanup;
 
     struct winsize ws;
     memset(&ws, 0, sizeof(ws));
@@ -1113,20 +964,11 @@ Java_today_honkai_oronix_PtyBridge_spawn(JNIEnv *env, jclass cls,
     resolve_spawn_vk_icd(vk_icd, rootfs, binds, nbinds);
     int has_sdl_hid = has_usb_sdl_hid(binds, nbinds);
     char **child_envp = build_child_envp(pulse_srv, has_bus, xdisplay, vk_icd, has_sdl_hid);
-    char **child_argv = child_envp
-        ? build_janux_argv(janux, rootfs, shell, cmd, binds, nbinds, fakeRoot == JNI_TRUE, user)
-        : NULL;
-    if (!child_envp || !child_argv) {
-        free_child_argv(child_argv);
-        free_child_envp(child_envp);
-        close(master);
-        free_binds(binds, nbinds);
-        goto fail_str;
-    }
+    if (!child_envp) goto cleanup;
     int maxfd = get_close_maxfd();
     int use_close_range = can_use_close_range();
 
-    pid_t pid = fork();
+    pid = fork();
     if (pid == 0) {
         close(master);
         setsid();
@@ -1137,54 +979,38 @@ Java_today_honkai_oronix_PtyBridge_spawn(JNIEnv *env, jclass cls,
         dup2(slave, 1);
         dup2(slave, 2);
         if (slave > 2) close(slave);
-        child_exec(janux, child_argv, child_envp, maxfd, use_close_range);
+        child_exec(exe, child_argv, child_envp, maxfd, use_close_range);
     }
 
-    free_child_argv(child_argv);
     free_child_envp(child_envp);
-    free_binds(binds, nbinds);
-    (*env)->ReleaseStringUTFChars(env, jJanux, janux);
-    (*env)->ReleaseStringUTFChars(env, jRootfs, rootfs);
-    (*env)->ReleaseStringUTFChars(env, jShell, shell);
-    if (jCmd && cmd) (*env)->ReleaseStringUTFChars(env, jCmd, cmd);
-    if (jUser && user) (*env)->ReleaseStringUTFChars(env, jUser, user);
+cleanup:
+    if (nbinds > 0) free_binds(binds, nbinds);
+    free_child_argv(child_argv);
+    (*env)->ReleaseStringUTFChars(env, jExe, exe);
+    if (rootfs) (*env)->ReleaseStringUTFChars(env, jRootfs, rootfs);
 
     if (pid < 0) {
-        close(master);
+        if (master >= 0) close(master);
         return NULL;
     }
     return make_pair(env, master, pid);
-
-fail_str:
-    if (janux)  (*env)->ReleaseStringUTFChars(env, jJanux, janux);
-    if (rootfs)  (*env)->ReleaseStringUTFChars(env, jRootfs, rootfs);
-    if (shell)   (*env)->ReleaseStringUTFChars(env, jShell, shell);
-    if (jCmd && cmd) (*env)->ReleaseStringUTFChars(env, jCmd, cmd);
-    if (jUser && user) (*env)->ReleaseStringUTFChars(env, jUser, user);
-    return NULL;
 }
 
 JNIEXPORT jintArray JNICALL
 Java_today_honkai_oronix_PtyBridge_spawnPipe(JNIEnv *env, jclass cls,
-                                          jstring jJanux, jstring jRootfs, jstring jShell,
-                                          jstring jCmd, jobjectArray jBinds, jboolean fakeRoot,
-                                          jstring jUser) {
+                                             jstring jExe, jobjectArray jArgv, jstring jRootfs, jobjectArray jBinds) {
     (void)cls;
-    const char *janux  = (*env)->GetStringUTFChars(env, jJanux, NULL);
+    if (!jExe || !jArgv || !jRootfs) return NULL;
+    const char *exe = (*env)->GetStringUTFChars(env, jExe, NULL);
+    if (!exe) return NULL;
     const char *rootfs = (*env)->GetStringUTFChars(env, jRootfs, NULL);
-    const char *shell  = (*env)->GetStringUTFChars(env, jShell, NULL);
-    const char *cmd    = (*env)->GetStringUTFChars(env, jCmd, NULL);
-    const char *user   = jUser ? (*env)->GetStringUTFChars(env, jUser, NULL) : NULL;
-    if (!janux || !rootfs || !shell || !cmd) goto fail_str;
-
+    char **child_argv = rootfs ? copy_jni_argv(env, exe, jArgv) : NULL;
     char *binds[MAX_BINDS];
-    int nbinds = copy_binds(env, jBinds, binds);
-
-    int pfd[2];
-    if (pipe2(pfd, O_CLOEXEC) != 0) {
-        free_binds(binds, nbinds);
-        goto fail_str;
-    }
+    int nbinds = child_argv ? copy_binds(env, jBinds, binds) : -1;
+    pid_t pid = -1;
+    int pfd[2] = { -1, -1 };
+    if (nbinds < 0) goto cleanup;
+    if (pipe2(pfd, O_CLOEXEC) != 0) goto cleanup;
 
     char pulse_srv[32];
     format_pulse_server(pulse_srv, binds, nbinds);
@@ -1195,21 +1021,11 @@ Java_today_honkai_oronix_PtyBridge_spawnPipe(JNIEnv *env, jclass cls,
     resolve_spawn_vk_icd(vk_icd, rootfs, binds, nbinds);
     int has_sdl_hid = has_usb_sdl_hid(binds, nbinds);
     char **child_envp = build_child_envp(pulse_srv, has_bus, xdisplay, vk_icd, has_sdl_hid);
-    char **child_argv = child_envp
-        ? build_janux_argv(janux, rootfs, shell, cmd, binds, nbinds, fakeRoot == JNI_TRUE, user)
-        : NULL;
-    if (!child_envp || !child_argv) {
-        free_child_argv(child_argv);
-        free_child_envp(child_envp);
-        close(pfd[0]);
-        close(pfd[1]);
-        free_binds(binds, nbinds);
-        goto fail_str;
-    }
+    if (!child_envp) goto cleanup;
     int maxfd = get_close_maxfd();
     int use_close_range = can_use_close_range();
 
-    pid_t pid = fork();
+    pid = fork();
     if (pid == 0) {
         close(pfd[0]);
         setsid();
@@ -1221,32 +1037,22 @@ Java_today_honkai_oronix_PtyBridge_spawnPipe(JNIEnv *env, jclass cls,
         dup2(pfd[1], 1);
         dup2(pfd[1], 2);
         if (pfd[1] > 2) close(pfd[1]);
-        child_exec(janux, child_argv, child_envp, maxfd, use_close_range);
+        child_exec(exe, child_argv, child_envp, maxfd, use_close_range);
     }
 
-    close(pfd[1]);
-    free_child_argv(child_argv);
     free_child_envp(child_envp);
-    free_binds(binds, nbinds);
-    (*env)->ReleaseStringUTFChars(env, jJanux, janux);
-    (*env)->ReleaseStringUTFChars(env, jRootfs, rootfs);
-    (*env)->ReleaseStringUTFChars(env, jShell, shell);
-    (*env)->ReleaseStringUTFChars(env, jCmd, cmd);
-    if (jUser && user) (*env)->ReleaseStringUTFChars(env, jUser, user);
+cleanup:
+    if (pfd[1] >= 0) close(pfd[1]);
+    if (nbinds > 0) free_binds(binds, nbinds);
+    free_child_argv(child_argv);
+    (*env)->ReleaseStringUTFChars(env, jExe, exe);
+    if (rootfs) (*env)->ReleaseStringUTFChars(env, jRootfs, rootfs);
 
     if (pid < 0) {
-        close(pfd[0]);
+        if (pfd[0] >= 0) close(pfd[0]);
         return NULL;
     }
     return make_pair(env, pfd[0], pid);
-
-fail_str:
-    if (janux)  (*env)->ReleaseStringUTFChars(env, jJanux, janux);
-    if (rootfs)  (*env)->ReleaseStringUTFChars(env, jRootfs, rootfs);
-    if (shell)   (*env)->ReleaseStringUTFChars(env, jShell, shell);
-    if (cmd)     (*env)->ReleaseStringUTFChars(env, jCmd, cmd);
-    if (jUser && user) (*env)->ReleaseStringUTFChars(env, jUser, user);
-    return NULL;
 }
 
 JNIEXPORT void JNICALL
@@ -1967,15 +1773,5 @@ int pty_test_send_unix_packet_with_fd(int client_fd, const uint8_t *buf, size_t 
 
 int pty_test_send_unix_packet_nowait(int client_fd, const uint8_t *buf, size_t len) {
     return send_unix_packet_nowait(client_fd, buf, len);
-}
-
-char **pty_test_build_janux_argv(const char *janux, const char *rootfs, const char *shell,
-                                 const char *cmd, char *const *binds, int nbinds,
-                                 int fake_root, const char *user) {
-    return build_janux_argv(janux, rootfs, shell, cmd, binds, nbinds, fake_root, user);
-}
-
-void pty_test_free_child_argv(char **argv) {
-    free_child_argv(argv);
 }
 #endif /* !PTYBRIDGE_HOST_TEST */

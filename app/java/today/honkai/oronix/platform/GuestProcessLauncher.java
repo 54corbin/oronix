@@ -25,16 +25,23 @@ public final class GuestProcessLauncher {
                                          String[] binds, boolean fakeRoot, String username, int cols, int rows) {
         String janux = JanuxBinary.path(ctx);
         if (janux.isEmpty()) return null;
-        return normalize(PtyBridge.spawn(
-            janux, rootfsPath, shellPath, cmd, binds, fakeRoot, username, cols, rows));
+        String[] launchBinds = JanuxArgvBuilder.prepareBinds(binds);
+        if (launchBinds == null) return null;
+        String[] argv = JanuxArgvBuilder.build(janux, rootfsPath, shellPath, cmd, launchBinds, fakeRoot, username);
+        if (argv == null) return null;
+        return normalize(PtyBridge.spawn(janux, argv, rootfsPath, launchBinds, cols, rows));
     }
 
     public static SpawnedProcess spawnPipe(Context ctx, String rootfsPath, String shellPath, String cmd,
                                           String[] binds, boolean fakeRoot, String username) {
+        if (cmd == null) return null;
         String janux = JanuxBinary.path(ctx);
         if (janux.isEmpty()) return null;
-        return normalize(PtyBridge.spawnPipe(
-            janux, rootfsPath, shellPath, cmd, binds, fakeRoot, username));
+        String[] launchBinds = JanuxArgvBuilder.prepareBinds(binds);
+        if (launchBinds == null) return null;
+        String[] argv = JanuxArgvBuilder.build(janux, rootfsPath, shellPath, cmd, launchBinds, fakeRoot, username);
+        if (argv == null) return null;
+        return normalize(PtyBridge.spawnPipe(janux, argv, rootfsPath, launchBinds));
     }
 
     private static SpawnedProcess normalize(int[] pair) {

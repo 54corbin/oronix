@@ -6,11 +6,9 @@ public final class PtyBridge {
     }
 
     static native void setPulsePort(int port);
-    public static native int[] spawn(String januxPath, String rootfsPath, String shellPath,
-                              String cmd, String[] binds, boolean fakeRoot, String username,
-                              int cols, int rows);
-    public static native int[] spawnPipe(String januxPath, String rootfsPath, String shellPath,
-                                  String cmd, String[] binds, boolean fakeRoot, String username);
+    public static native int[] spawn(String exePath, String[] argv, String rootfsPath,
+                                    String[] binds, int cols, int rows);
+    public static native int[] spawnPipe(String exePath, String[] argv, String rootfsPath, String[] binds);
     public static native void setWinsize(int masterFd, int cols, int rows);
     public static native int readFd(int masterFd, byte[] buf);
     public static native int writeFd(int masterFd, byte[] buf, int len);

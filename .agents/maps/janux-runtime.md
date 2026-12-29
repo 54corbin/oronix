@@ -5,11 +5,13 @@
 
 ## Execution boundary
 
-`app/java/today/honkai/oronix/PtyBridge.java` is the pinned JNI entry to `app/jni/pty/ptybridge.c`. It launches `libjanux.so` for PTY and pipe sessions. Follow a syscall from selective seccomp-BPF through SIGSYS dispatch to path translation, device emulation or ELF loading in `janux/src/`.
+`GuestProcessLauncher` takes one bind snapshot per PTY or pipe launch. The pure-JVM `JanuxArgvBuilder` builds `janux` CLI `argv`. The pinned JNI entry `app/java/today/honkai/oronix/PtyBridge.java` passes both to `app/jni/pty/ptybridge.c`, which copies `argv` and builds `envp` before fork. The child uses async-signal-safe operations to `execve` into `libjanux.so` or report errno on stderr and `_exit(127)` on failure.
+
+Follow a syscall from selective seccomp-BPF through SIGSYS dispatch to path translation, device emulation or ELF loading in `janux/src/`.
 
 - Compile the freestanding runtime through `janux/janux.c` as a single translation unit. Every raw host syscall must lie in `[__executable_start, _etext)`. Host and Android static PIE require zero libc, `PT_INTERP` and `R_X86_64_*` or `R_AARCH64_*` relocations. Align both Android libraries to 16 KB.
 - Require native arm64 before provisioning. Cross-check uname, Android 64-bit ABIs and packaged Janux ELF machine. Reject translated emulators.
-- Prepare argv/envp before fork. Allow 128 binds including 24 reserved system slots (104 user), and 128 writable overrides. Without fake root emit `--ro-root` and `-w` as needed. Strip `:rw` and never emit `-w` for `:ro`. On exec failure report errno to stderr using async-signal-safe operations before `_exit(127)`.
+- Allow 128 binds including 23 reserved system slots (105 user). Pass each `-b` verbatim. For non-root launches emit `--ro-root` and at most 128 total `-w` paths (5 base plus up to 123 custom). Strip explicit `:rw` only when deriving `-w`. Skip `:ro`, empty and unknown options for `-w`.
 - PTY defaults `GTK_A11Y=none` without overwriting. Janux discards host `PATH`. Add guest USB/API tool directories only for exact binds and mirror them in login profiles. Test non-login launches.
 - The bridge also supplies wait status, child counting, NDK system properties and Unix `SOCK_SEQPACKET` IPC with nonblocking sends and `SCM_RIGHTS`. Receive with `MSG_CMSG_CLOEXEC`, cap at 16 FDs and close overflow.
 
