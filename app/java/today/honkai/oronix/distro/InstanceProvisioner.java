@@ -25,9 +25,8 @@ import today.honkai.oronix.core.NixCommonLogic;
 import today.honkai.oronix.core.NixStoreLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.StorePrefs;
-import today.honkai.oronix.core.TarGzExtractor;
-import today.honkai.oronix.core.VerifiedFetch;
 import today.honkai.oronix.platform.DiagnosticsLogic;
+import today.honkai.oronix.gpu.GpuDriverStore;
 import today.honkai.oronix.platform.GuestCommandRunner;
 
 /**
@@ -141,7 +140,7 @@ public final class InstanceProvisioner {
         AppLogStore.append(instId != null ? instId : "", AppLogStore.CAT_EVENT, "distro", safe);
     }
 
-    private static void ensureSupportedRuntimeAbi(Context ctx) throws IOException {
+    static void ensureSupportedRuntimeAbi(Context ctx) throws IOException {
         MirrorLogic.RuntimeAbiStatus st = runtimeAbiStatus(ctx);
         if (!st.isSupported()) {
             logDistroEvent("", "Blocked operation on unsupported runtime ABI: " + st.diagnosticWarning());
@@ -153,9 +152,6 @@ public final class InstanceProvisioner {
         return new File(ctx.getApplicationContext().getFilesDir(), "images");
     }
 
-    private static File seedTar(Context ctx) {
-        return new File(imagesDir(ctx), "oronix-seed.tar.gz");
-    }
 
     static File sharedSshDir(Context ctx) {
         return new File(ctx.getApplicationContext().getFilesDir(), "shared_ssh");
@@ -226,23 +222,13 @@ public final class InstanceProvisioner {
         }
     }
 
-    /** Installs the instance base from the current packages channel, fetching the channel if absent. */
+    /** Installs the instance base from the current packages channel. */
     public static void installRuntimeBase(Context ctx, Instance inst, HttpClient.CancelToken cancel,
                                           InstallListener listener) throws IOException {
-        installRuntimeBase(ctx, inst, cancel, listener, false);
-    }
-
-    private static void installRuntimeBase(Context ctx, Instance inst, HttpClient.CancelToken cancel,
-                                           InstallListener listener, boolean refreshChannel) throws IOException {
         if (inst == null) throw new IOException(I18n.t(S.common_instance_not_found));
         if (cancel != null) cancel.check();
-        SharedNixStore.ensureSharedNix(ctx);
-        ensureCoreEnv(ctx, inst, cancel, listener);
         FlakeAssetSync.syncRuntimeConfig(ctx, inst);
-        ChannelStore.Channel channel = refreshChannel
-            ? SharedNixStore.refreshChannel(ctx, inst, ChannelLogic.PACKAGES, cancel, listener)
-            : SharedNixStore.ensureChannel(ctx, inst, ChannelLogic.PACKAGES, cancel, listener);
-        PackagesRootStore.ensureLoaded(ctx);
+        ChannelStore.Channel channel = SharedNixStore.currentPackages(ctx);
         Map<String, String> links = baseLinks(inst, channel);
         List<String> removed = new ArrayList<>();
         String safeId = SharedNixStore.safeNixId(inst.id);
@@ -282,101 +268,21 @@ public final class InstanceProvisioner {
         }
     }
 
-    /** Moves the packages channel to its latest root and installs the instance base from it. */
+    /**
+     * Moves the packages channel to its latest root, moves the installed GPU drivers to the paths it lists
+     * for their versions, and installs the instance base from it.
+     */
     public static void updateManagedBase(Context ctx, Instance inst, HttpClient.CancelToken cancel,
                                          InstallListener listener) throws IOException {
-        installRuntimeBase(ctx, inst, cancel, listener, true);
+        SharedNixStore.refreshPackages(ctx, cancel, listener);
+        GpuDriverStore.followChannel(ctx, cancel);
+        installRuntimeBase(ctx, inst, cancel, listener);
         AppLogStore.append(inst.id, AppLogStore.CAT_EVENT, "distro",
             "Managed base updated (profile=" + inst.effectiveBaseProfile() + ")");
     }
 
-    /** Returns the verified seed tarball, downloading it through the GitHub mirrors when needed. */
-    private static File ensureSeedTar(Context ctx, String abi, HttpClient.CancelToken cancel,
-                                      InstallListener listener) throws IOException {
-        String sha = MirrorLogic.seedSha256(abi);
-        String url = MirrorLogic.seedUrl(abi);
-        if (sha.isEmpty() || url.isEmpty()) throw new IOException(unsupportedAbiMessage(ctx));
-        File dest = seedTar(ctx);
-        if (PosixFs.isValidRegularFile(dest, MirrorLogic.MAX_SEED_TAR_BYTES)
-                && PosixFs.constantTimeEqualsAscii(sha, PosixFs.fileSha256(dest))) {
-            return dest;
-        }
-        PosixFs.removeIfFileOrSymlink(dest);
-        if (!PosixFs.ensurePrivateDirNoFollow(imagesDir(ctx), 0700)) {
-            throw new IOException(I18n.t(S.distro_err_save_cache));
-        }
-        listener.onStage(I18n.t(S.distro_stage_dl_seed), 0);
-        VerifiedFetch.downloadVerifiedFileWithMirrors(ctx, url, dest,
-            new VerifiedFetch.MirrorOptions()
-                .requireHttpsCandidate(true)
-                .allFailedMessage(I18n.t(S.distro_err_seed_download)),
-            new VerifiedFetch.DownloadOptions(MirrorLogic.MAX_SEED_TAR_BYTES)
-                .expectedSha256(sha)
-                .progress((done, total) -> listener.onStage(total > 0
-                    ? I18n.t(S.distro_stage_dl_progress, done / 1048576.0, total / 1048576.0)
-                    : I18n.t(S.distro_stage_dl_progress_unknown, done / 1048576.0),
-                    total > 0 ? (int) Math.min(30L, (done * 30L) / total) : 15)),
-            cancel);
-        return dest;
-    }
-
-    /**
-     * Installs the shared core environment when it is absent: unpacks the seed into shared
-     * {@code /nix}, lets the seed's Nix build the registry's {@code core}, then deletes the seed.
-     */
-    public static void ensureCoreEnv(Context ctx, Instance inst, HttpClient.CancelToken cancel,
-                                     InstallListener listener) throws IOException {
-        if (SharedNixStore.isCoreInstalled(ctx)) return;
-        ensureSupportedRuntimeAbi(ctx);
-        String abi = runtimeAbiStatus(ctx).effectiveAbi;
-        File tar = ensureSeedTar(ctx, abi, cancel, listener);
-        File seed = SharedNixStore.seedDir(ctx);
-        try {
-            synchronized (SharedNixStore.NIX_LOCK) {
-                SharedNixStore.enterNixLock();
-                try {
-                    SharedNixStore.ensureSharedNix(ctx);
-                    PosixFs.deleteRecursive(seed);
-                    if (!seed.mkdirs()) throw new IOException(I18n.t(S.distro_err_save_cache));
-                    listener.onStage(I18n.t(S.distro_stage_extracting_name, "seed"), 30);
-                    TarGzExtractor.extract(tar, seed, (done, total, files) ->
-                        listener.onStage(I18n.t(S.distro_stage_extracting_files, files), 35));
-                    File manifest = new File(seed, CoreEnvLogic.SEED_MANIFEST_NAME);
-                    if (!PosixFs.isValidRegularFile(manifest, CoreEnvLogic.MAX_SEED_MANIFEST_BYTES)) {
-                        throw new IOException("Seed lacks " + CoreEnvLogic.SEED_MANIFEST_NAME);
-                    }
-                    CoreEnvLogic.validateSeedManifest(PosixFs.readTrimmed(manifest), MirrorLogic.nixSystemForAbi(abi));
-                } finally {
-                    SharedNixStore.exitNixLock();
-                }
-            }
-            FlakeAssetSync.syncRuntimeConfig(ctx, inst);
-            ChannelStore.Channel channel = SharedNixStore.refreshChannel(ctx, inst, ChannelLogic.PACKAGES, cancel, listener);
-            synchronized (SharedNixStore.NIX_LOCK) {
-                SharedNixStore.enterNixLock();
-                try {
-                    listener.onStage(I18n.t(S.distro_stage_install_core), 60);
-                    runStageCmd(ctx, inst.rootfsDir(), inst.effectiveProxy(ctx),
-                        ChannelLogic.buildLinkCmd(
-                            Collections.singletonMap(CoreEnvLogic.CORE_GUEST_PATH, channel.output(CoreEnvLogic.CORE_ATTR)),
-                            null, NixCommonLogic.FLAKE_FETCH_CONNECT_TIMEOUT_SEC,
-                            NixCommonLogic.FLAKE_FETCH_STALLED_TIMEOUT_SEC),
-                        cancel, listener, 60);
-                    if (!SharedNixStore.isCoreInstalled(ctx)) throw new IOException("Core environment missing after install");
-                } finally {
-                    SharedNixStore.exitNixLock();
-                }
-            }
-            PosixFs.removeIfFileOrSymlink(tar);
-        } finally {
-            PosixFs.deleteRecursive(seed);
-            FlakeAssetSync.syncRuntimeConfig(ctx, inst);
-        }
-        AppLogStore.append(inst.id, AppLogStore.CAT_EVENT, "distro", "Core environment installed");
-    }
-
     /** Creates the directories and account files every rootfs needs before core is linked in. */
-    private static void provisionRootfs(File rootfs) throws IOException {
+    static void provisionRootfs(File rootfs) throws IOException {
         try { Os.chmod(rootfs.getPath(), 0755); } catch (Throwable ignored) {}
         new File(rootfs, "dev/shm").mkdirs();
         new File(rootfs, "tmp").mkdirs();

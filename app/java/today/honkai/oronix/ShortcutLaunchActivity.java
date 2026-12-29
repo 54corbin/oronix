@@ -30,6 +30,7 @@ import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.DesktopEntryLogic;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
+import today.honkai.oronix.distro.SystemRuntime;
 import today.honkai.oronix.platform.AppProcessRunner;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.ReliabilityUi;
@@ -137,6 +138,11 @@ public final class ShortcutLaunchActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         p = UiKit.applyThemeAndBars(this);
+        if (!SystemRuntime.isReady(this)) {
+            startActivity(new Intent(this, MainActivity.class));
+            finish();
+            return;
+        }
 
         Intent intent = getIntent();
         String instId = intent != null ? intent.getStringExtra(EXTRA_INSTANCE_ID) : null;

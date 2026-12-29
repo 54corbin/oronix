@@ -297,8 +297,12 @@ public final class TurnipActivity extends OronixActivity {
             String gpu = GpuDeviceProbe.probeGpuRenderer();
             String err = "";
             try {
-                if (refresh) SharedNixStore.refreshPackages(app, cancel);
-                else PackagesRootStore.ensureLoaded(app);
+                if (refresh) {
+                    SharedNixStore.refreshPackages(app, cancel, null);
+                    GpuDriverStore.followChannel(app, cancel);
+                } else {
+                    PackagesRootStore.ensureLoaded(app);
+                }
             } catch (Throwable e) {
                 if (e instanceof HttpClient.CancelledException || cancel.isCancelled()) return;
                 err = safeErr(e);

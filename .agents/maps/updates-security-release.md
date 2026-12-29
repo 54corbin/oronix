@@ -9,7 +9,7 @@ Trace `platform/` refresh and installation through verification in `core/` to th
 
 | Tier | Allowed passive behavior |
 | --- | --- |
-| Silent data | Refresh the packages channel pointer, which carries the GPU drivers and mirrors. |
+| Silent data | Move the packages channel to its latest root: templates, Store catalog, compat rules, mirrors and the GPU driver list. Installed bases and drivers are not touched. |
 | `NOTIFY_BINARY` | Check metadata for Oronix, KeyBridge, UsbBridge, API, GPU drivers and managed bases. Never auto-download binaries. Check companions passively only when installed. Show Home and Settings alerts only for installed, unskipped updates. |
 | `MANUAL_STORE` | Nix Package Store requires manual action. |
 

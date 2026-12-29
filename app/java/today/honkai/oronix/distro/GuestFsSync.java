@@ -464,6 +464,20 @@ public final class GuestFsSync {
         }
     }
 
+    /**
+     * Brings the runner rootfs up to date: core's commands (or the seed's while core is absent), DNS, and a
+     * nix.conf from the global mirror and binary caches.
+     */
+    static void syncRunner(Context ctx, File rootfs) throws IOException {
+        syncResolvConf(ctx, rootfs);
+        syncCoreLinks(ctx, rootfs);
+        syncGlibcToolsLinks(rootfs);
+        File nixDir = new File(rootfs, "etc/nix");
+        nixDir.mkdirs();
+        PosixFs.writePrivateTextIfChanged(new File(nixDir, "nix.conf"),
+            MirrorLogic.buildNixConf(PrefsStore.activeMirror(ctx), PrefsStore.getExtraCaches(ctx)), 0644);
+    }
+
     /** Points the FHS glibc loader at runtime's nix-ld (plus /run/current-system fallback), or glibc ld.so before flake rebuild. */
     static void syncGlibcLoaderLink(File rootfs) {
         if (!"arm64-v8a".equals(InstanceProvisioner.deviceAbi())) return;

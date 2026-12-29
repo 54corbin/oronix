@@ -37,6 +37,7 @@ import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.distro.PackagesRootStore;
 import today.honkai.oronix.distro.SharedNixStore;
+import today.honkai.oronix.distro.SystemRuntime;
 import today.honkai.oronix.platform.GuestCommandRunner;
 
 /**
@@ -340,8 +341,7 @@ public final class GpuDriverStore {
     /** Runs {@code patchelf-driver.sh} on {@code work/<so>} in the Nix runner. */
     private static void patchelf(Context ctx, File work, String so, boolean replaceSpirvTools,
                                  HttpClient.CancelToken cancel) throws IOException {
-        Instance runner = SharedNixStore.nixRunner(ctx);
-        File rootfs = runner.rootfsDir();
+        File rootfs = SystemRuntime.runner(ctx);
         String rootPrefix = rootfs.getCanonicalPath() + File.separator;
         String mount = "/tmp/.oronix-patchelf-" + Os.getpid() + "-" + PosixFs.TMP_SEQ.incrementAndGet();
         File mountPoint = new File(rootfs, mount.substring(1));

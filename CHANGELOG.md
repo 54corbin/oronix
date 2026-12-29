@@ -24,6 +24,11 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - 刷新源时读取 `oronixTemplates.<system>`（格式与官方模板相同），模板随源一起出现在模板列表中，删除源即一并移除
 
 #### 优化改进
+- 首次启动先一次性设置 Nix 运行环境，完成后再从频道的完整模板列表创建实例
+  - 首页只显示「设置 Oronix」，点一次即下载并校验引导包、取得 packages 频道、安装核心环境，引导包用完即删；完成后首页列出模板
+  - 设置在后台进行，首页显示当前步骤并可取消；未完成时显示原因，可直接重试或更换镜像
+  - Oronix 自身的 Nix 操作（频道、GC 根、垃圾回收、本地导入）改在独立的运行环境中执行，不再借用某个实例
+  - 更新检查会把 packages 频道移到最新版本，模板、商店、兼容规则和 GPU 驱动列表随之更新；有新的基础环境或驱动时首页提示更新
 - 专项优化 `scrcpy --new-display` 虚拟屏串流体验，支持在虚拟屏内直接拉起桌面与终端
   - 通过调用方显示器绑定（`setLaunchDisplayId`）让从 `scrcpy` 虚拟屏中打开的 `DesktopHostActivity`、无根 Linux 窗口与内置终端停留在当前虚拟屏，不再跳回手机主屏
   - 外接显示器自动投屏守卫自动忽略 `"scrcpy"` 虚拟显示器，避免自动投屏或 OLED 触控板伴侣抢占 `scrcpy` 会话，并在文档中提供单窗桌面 WM 与多窗 `scrcpy` 工作流指南
@@ -93,6 +98,11 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - Refreshing a source reads `oronixTemplates.<system>` (the official template format); its templates appear with the source and go away when it is deleted
 
 #### Improved
+- First launch sets up the Nix runtime once, and only then are instances created from the channel's full template list
+  - Home shows only **Set Up Oronix**; one tap downloads and verifies the seed, fetches the packages channel and installs the core environment and deletes the seed; Home then lists the templates
+  - Setup runs in the background while Home shows the current step with Cancel; if it does not finish, Home shows why with Retry and the mirror choice
+  - Oronix's own Nix operations (channel, GC roots, garbage collection, local imports) run in a separate runtime instead of borrowing an instance
+  - Update checks move the packages channel to its latest root, refreshing templates, the Store, compat rules and the GPU driver list; Home prompts when a newer base or driver is available
 - Polish `scrcpy --new-display` virtual-display workflows for desktop and terminal launches
   - Pins `DesktopHostActivity`, rootless Linux windows, and built-in terminals to the caller's display (`setLaunchDisplayId`) so apps opened inside a `scrcpy` virtual display stay on that display instead of jumping back to the phone screen
   - Automatically ignores `"scrcpy"` virtual displays in the External Display auto-projection guard so `WaylandPresentation` and the OLED touchpad companion never hijack `scrcpy` sessions, paired with updated single-window Desktop WM and multi-window `scrcpy` guides

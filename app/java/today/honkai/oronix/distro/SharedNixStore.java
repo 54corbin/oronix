@@ -21,7 +21,6 @@ import today.honkai.oronix.core.HttpClient;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.NixCommonLogic;
 import today.honkai.oronix.core.PosixFs;
-import today.honkai.oronix.gpu.GpuDriverStore;
 import today.honkai.oronix.platform.GuestCommandRunner;
 import today.honkai.oronix.platform.ReliabilityLogic;
 
@@ -227,19 +226,11 @@ public final class SharedNixStore {
             try {
                 if (cancel != null) cancel.check();
                 ensureSharedNix(ctx);
-                Instance runner = null;
-                for (Instance i : all) {
-                    syncInstanceNixLinks(ctx, i);
-                    File rf = i.rootfsDir();
-                    if (runner == null && usesSharedNix(rf) && hasNix(ctx, rf)) {
-                        runner = i;
-                    }
-                }
-                if (runner == null) throw new IOException(I18n.t(S.distro_err_gc_no_instance));
+                for (Instance i : all) syncInstanceNixLinks(ctx, i);
                 if (listener != null) listener.onStage(I18n.t(S.distro_stage_gc_running), 50);
                 Consumer<String> onLine = listener != null ? (line -> listener.onStage(line, 50)) : null;
                 GuestCommandRunner.CmdResult r = GuestCommandRunner.runGuestCmdChecked(
-                    ctx, runner.rootfsDir(), "", ReliabilityLogic.NIX_GC_CMD, cancel, onLine);
+                    ctx, SystemRuntime.runner(ctx), "", ReliabilityLogic.NIX_GC_CMD, cancel, onLine);
                 clearCachedSharedNixSize();
                 if (listener != null) listener.onStage(I18n.t(S.distro_stage_gc_done), 100);
                 ReliabilityLogic.NixGcSummary sum = ReliabilityLogic.parseNixGcSummary(r.output);
@@ -284,28 +275,29 @@ public final class SharedNixStore {
         }
     }
 
-    /** The first instance on shared {@code /nix} that has Nix; the app runs its own Nix commands in it. */
-    public static Instance nixRunner(Context ctx) throws IOException {
-        for (Instance i : InstanceStore.list(ctx)) {
-            File rf = i.rootfsDir();
-            if (usesSharedNix(rf) && hasNix(ctx, rf)) return i;
-        }
-        throw new IOException(I18n.t(S.distro_err_no_nix_instance));
+    /** Moves the packages channel to its latest root and loads the root's files. */
+    public static ChannelStore.Channel refreshPackages(Context ctx, HttpClient.CancelToken cancel,
+                                                       InstanceProvisioner.InstallListener listener) throws IOException {
+        ChannelStore.Channel channel = moveChannel(ctx, ChannelLogic.PACKAGES, cancel, listener);
+        PackagesRootStore.ensureLoaded(ctx);
+        return channel;
     }
 
-    /** Moves the packages channel to its latest root and loads the root's files. */
-    public static void refreshPackages(Context ctx, HttpClient.CancelToken cancel) throws IOException {
-        refreshChannel(ctx, nixRunner(ctx), ChannelLogic.PACKAGES, cancel, null);
+    /** The packages channel's current root; {@link SystemRuntime#initialize} gives the device one. */
+    public static ChannelStore.Channel currentPackages(Context ctx) throws IOException {
+        ChannelStore.Channel channel = channel(ctx, ChannelLogic.PACKAGES).current();
+        if (channel == null) throw new IOException("The packages channel has no root");
+        return channel;
     }
 
     /** Substitutes the store paths of {@code links} (GC root guest path → store path) and points each root at its path. */
     public static void linkGcRoots(Context ctx, Map<String, String> links, HttpClient.CancelToken cancel)
             throws IOException {
-        Instance runner = nixRunner(ctx);
+        File rootfs = SystemRuntime.runner(ctx);
         synchronized (NIX_LOCK) {
             enterNixLock();
             try {
-                GuestCommandRunner.runGuestCmdChecked(ctx, runner.rootfsDir(), runner.effectiveProxy(ctx),
+                GuestCommandRunner.runGuestCmdChecked(ctx, rootfs, SystemRuntime.proxy(ctx),
                     ChannelLogic.buildLinkCmd(links, null, NixCommonLogic.FLAKE_FETCH_CONNECT_TIMEOUT_SEC,
                         NixCommonLogic.FLAKE_FETCH_STALLED_TIMEOUT_SEC),
                     cancel, null);
@@ -322,9 +314,8 @@ public final class SharedNixStore {
      */
     public static String addToStore(Context ctx, File dir, String rootGuestPath, HttpClient.CancelToken cancel)
             throws IOException {
-        Instance runner = nixRunner(ctx);
         String mount = "/tmp/.oronix-add-" + Os.getpid() + "-" + PosixFs.TMP_SEQ.incrementAndGet();
-        File rootfs = runner.rootfsDir();
+        File rootfs = SystemRuntime.runner(ctx);
         String rootPrefix = rootfs.getCanonicalPath() + File.separator;
         File mountPoint = new File(rootfs, mount.substring(1));
         if (!PosixFs.ensureSafeSubdir(new File(rootfs, "tmp"), rootPrefix, 01777)
@@ -390,21 +381,9 @@ public final class SharedNixStore {
 
     /**
      * Moves the channel profile to the root the pointer announces. The root must carry the channel
-     * signature, be input-addressed, and not be older than the current one. For the packages channel, the
-     * installed GPU drivers then follow the root to the store paths it lists for their versions.
+     * signature, be input-addressed, and not be older than the current one.
      */
-    static ChannelStore.Channel refreshChannel(Context ctx, Instance inst, ChannelLogic.Spec spec,
-                                               HttpClient.CancelToken cancel,
-                                               InstanceProvisioner.InstallListener listener) throws IOException {
-        ChannelStore.Channel channel = moveChannel(ctx, inst, spec, cancel, listener);
-        if (spec == ChannelLogic.PACKAGES) {
-            PackagesRootStore.ensureLoaded(ctx);
-            GpuDriverStore.followChannel(ctx, cancel);
-        }
-        return channel;
-    }
-
-    private static ChannelStore.Channel moveChannel(Context ctx, Instance inst, ChannelLogic.Spec spec,
+    private static ChannelStore.Channel moveChannel(Context ctx, ChannelLogic.Spec spec,
                                                     HttpClient.CancelToken cancel,
                                                     InstanceProvisioner.InstallListener listener) throws IOException {
         ChannelStore store = channel(ctx, spec);
@@ -412,12 +391,13 @@ public final class SharedNixStore {
         String root = store.refreshPointer(cancel);
         ChannelStore.Channel cur = store.current();
         if (cur != null && cur.root.equals(root)) return cur;
+        File rootfs = SystemRuntime.runner(ctx);
         synchronized (NIX_LOCK) {
             enterNixLock();
             try {
                 if (listener != null) listener.onStage(I18n.t(S.channel_stage_fetch, spec.name), 55);
-                GuestCommandRunner.CmdResult r = GuestCommandRunner.runGuestCmdChecked(ctx, inst.rootfsDir(),
-                    inst.effectiveProxy(ctx), ChannelLogic.buildFetchRootCmd(spec, root,
+                GuestCommandRunner.CmdResult r = GuestCommandRunner.runGuestCmdChecked(ctx, rootfs,
+                    SystemRuntime.proxy(ctx), ChannelLogic.buildFetchRootCmd(spec, root,
                         NixCommonLogic.FLAKE_FETCH_CONNECT_TIMEOUT_SEC, NixCommonLogic.FLAKE_FETCH_STALLED_TIMEOUT_SEC),
                     cancel, null);
                 if (!ChannelLogic.isInputAddressed(ChannelLogic.lastLine(r.output))) {
@@ -427,21 +407,13 @@ public final class SharedNixStore {
                 if (!ChannelLogic.acceptsSeq(spec, next.seq, cur != null ? cur.seq : 0L)) {
                     throw new IOException(I18n.t(S.channel_err_rollback, spec.name));
                 }
-                GuestCommandRunner.runGuestCmdChecked(ctx, inst.rootfsDir(), "",
+                GuestCommandRunner.runGuestCmdChecked(ctx, rootfs, "",
                     ChannelLogic.buildSetProfileCmd(spec, root), cancel, null);
                 return next;
             } finally {
                 exitNixLock();
             }
         }
-    }
-
-    /** The current channel, fetching it first if this device has none yet. */
-    static ChannelStore.Channel ensureChannel(Context ctx, Instance inst, ChannelLogic.Spec spec,
-                                              HttpClient.CancelToken cancel,
-                                              InstanceProvisioner.InstallListener listener) throws IOException {
-        ChannelStore.Channel cur = channel(ctx, spec).current();
-        return cur != null ? cur : refreshChannel(ctx, inst, spec, cancel, listener);
     }
 
     public static File seedDir(Context ctx) {

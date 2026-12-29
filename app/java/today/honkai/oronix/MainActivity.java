@@ -44,6 +44,7 @@ import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.distro.SharedNixStore;
+import today.honkai.oronix.distro.SystemRuntime;
 import today.honkai.oronix.gpu.GpuCatalogLogic;
 import today.honkai.oronix.gpu.GpuDeviceProbe;
 import today.honkai.oronix.gpu.TurnipActivity;
@@ -108,6 +109,7 @@ public final class MainActivity extends OronixActivity {
     private final TextView[] navLabels = new TextView[2];
     private View settingsNavBadge;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable setupRedraw = () -> renderCurrentTab(true);
     private boolean renderPending;
     private final Runnable pendingRenderTask = this::runPendingRender;
     private int pendingScrollY = -1;
@@ -452,6 +454,7 @@ public final class MainActivity extends OronixActivity {
         resumed = false;
         renderPending = false;
         mainHandler.removeCallbacks(pendingRenderTask);
+        mainHandler.removeCallbacks(setupRedraw);
         SessionManager.removeStateListener(stateListener);
         WaylandServer.removeWindowListener(winListener);
         ReliabilityMonitor.removeIncidentListener(incidentListener);
@@ -703,6 +706,10 @@ public final class MainActivity extends OronixActivity {
             this, p, col, gpuId, instances, rerenderPreservingScroll);
         ReliabilityUi.maybeAddBatteryGuide(this, p, col, instances.size(), running,
             hasStorageGuide, hasTurnipGuide, this::openBatterySettings, rerenderPreservingScroll);
+        if (!SystemRuntime.isReady(this)) {
+            addSetupCard(col);
+            return col;
+        }
         if (instances.isEmpty()) {
             addFirstRunEmptyState(col);
             return col;
@@ -716,6 +723,40 @@ public final class MainActivity extends OronixActivity {
         return col;
     }
 
+    /**
+     * The device's one-time setup: a start button, the running stage, or the failure with retry and the
+     * mirror setting. While it runs the tab redraws itself to follow the stage.
+     */
+    private void addSetupCard(LinearLayout col) {
+        SystemRuntime.Setup setup = SystemRuntime.setup();
+        if (setup != null && setup.running) {
+            String stage = setup.stage.isEmpty() ? I18n.t(S.common_preparing) : setup.stage;
+            col.addView(UiKit.emptyStateCard(this, p, R.drawable.ic_download, I18n.t(S.main_init_running), stage,
+                I18n.t(S.common_cancel), 0, setup.cancel::cancel), UiKit.lpMatchWrap(this, 0, 0));
+            mainHandler.removeCallbacks(setupRedraw);
+            if (resumed) mainHandler.postDelayed(setupRedraw, 500L);
+            return;
+        }
+        if (setup != null && setup.failure != null) {
+            String why = setup.failure.getMessage() != null ? setup.failure.getMessage() : setup.failure.toString();
+            col.addView(UiKit.emptyStateCard(this, p, R.drawable.ic_download, I18n.t(S.main_init_failed), why,
+                I18n.t(S.main_init_retry), R.drawable.ic_refresh, this::startSetup), UiKit.lpMatchWrap(this, 0, 0));
+            LinearLayout mirrorCard = UiKit.groupedCard(this, p);
+            new FormBuilder.CardBuilder(this, p, mirrorCard).nav(I18n.t(S.mirror_title),
+                MirrorLogic.displayName(PrefsStore.activeMirror(this)),
+                () -> startActivity(new Intent(this, MirrorsActivity.class)));
+            col.addView(mirrorCard, UiKit.lpMatchWrap(this, 12, 0));
+            return;
+        }
+        col.addView(UiKit.emptyStateCard(this, p, R.drawable.ic_download, I18n.t(S.main_init_title),
+            I18n.t(S.main_init_sub), I18n.t(S.main_init_start), 0, this::startSetup), UiKit.lpMatchWrap(this, 0, 0));
+    }
+
+    private void startSetup() {
+        SystemRuntime.startSetup(this);
+        renderCurrentTab(true);
+    }
+
     private void maybeAddHomeUpdateBanner(LinearLayout col) {
         View banner = ComponentsActivity.buildHomeUpdateBanner(this, p, UpdateHubStore.getCachedSnapshot());
         if (banner != null) col.addView(banner, UiKit.lpMatchWrap(this, 10, 0));
@@ -723,15 +764,6 @@ public final class MainActivity extends OronixActivity {
 
     private void addFirstRunEmptyState(LinearLayout col) {
         List<TemplateLogic.TemplateSpec> quickPresets = TemplateStore.listQuickStartPresets(this, 4);
-        if (quickPresets.isEmpty()) {
-            col.addView(UiKit.sectionHeader(this, p, I18n.t(S.main_instances_header)));
-            col.addView(UiKit.emptyStateCard(this, p, R.drawable.ic_box,
-                I18n.t(S.main_empty_title), I18n.t(S.main_empty_sub),
-                I18n.t(S.main_create_instance), R.drawable.ic_add, this::openCreateInstance),
-                UiKit.lpMatchWrap(this, 0, 0));
-            return;
-        }
-
         LinearLayout hero = new LinearLayout(this);
         hero.setOrientation(LinearLayout.HORIZONTAL);
         hero.setGravity(Gravity.CENTER_VERTICAL);
@@ -918,6 +950,10 @@ public final class MainActivity extends OronixActivity {
                 + abi.diagnosticWarning());
             UiKit.styledConfirmDialog(this, p, I18n.t(S.main_abi_unsupported_title),
                 InstanceProvisioner.unsupportedAbiMessage(this), I18n.t(S.common_ok), false, null);
+            return;
+        }
+        if (!SystemRuntime.isReady(this)) {
+            startSetup();
             return;
         }
         if (presetId != null && !presetId.isEmpty()) {
