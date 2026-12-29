@@ -198,8 +198,8 @@ public final class PtyBridgeLaunchTest {
             checkSession(pipeEnv(live), true);
             display.set(":8");
             checkDisplay(pipeEnv(live), ":8");
-            for (String absent : new String[] {null, ""}) {
-                display.set(absent);
+            for (String invalid : new String[] {null, "", ":12345", "bad"}) {
+                display.set(invalid);
                 checkDisplay(pipeEnv(live), null);
             }
             System.out.println("PASS 3B.1: dynamic displaySource to envp on one spec, legacy file ignored");

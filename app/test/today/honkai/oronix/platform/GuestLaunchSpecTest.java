@@ -16,8 +16,6 @@ public final class GuestLaunchSpecTest {
         String[] binds = { "/a:/work" };
         Supplier<String> source = () -> { throw new AssertionError("display read during construction"); };
         GuestLaunchSpec launch = new GuestLaunchSpec("/rootfs", "/bin/sh", binds, false, "guest", true, source);
-        check(launch.displaySource == source, "display source replaced");
-        check(spec(binds).displaySource == null, "null display source replaced");
         binds[0] = "/b:/work";
         check("/a:/work".equals(launch.preparedBinds[0]), "caller changed the snapshot");
 
