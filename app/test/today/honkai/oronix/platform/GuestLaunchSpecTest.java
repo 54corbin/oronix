@@ -1,6 +1,7 @@
 package today.honkai.oronix.platform;
 
 import java.util.Arrays;
+import java.util.function.Supplier;
 
 public final class GuestLaunchSpecTest {
     private static void check(boolean ok, String message) {
@@ -8,12 +9,15 @@ public final class GuestLaunchSpecTest {
     }
 
     private static GuestLaunchSpec spec(String[] binds) {
-        return new GuestLaunchSpec("/rootfs", "/bin/sh", binds, false, "guest", true);
+        return new GuestLaunchSpec("/rootfs", "/bin/sh", binds, false, "guest", true, null);
     }
 
     public static void main(String[] args) {
         String[] binds = { "/a:/work" };
-        GuestLaunchSpec launch = spec(binds);
+        Supplier<String> source = () -> { throw new AssertionError("display read during construction"); };
+        GuestLaunchSpec launch = new GuestLaunchSpec("/rootfs", "/bin/sh", binds, false, "guest", true, source);
+        check(launch.displaySource == source, "display source replaced");
+        check(spec(binds).displaySource == null, "null display source replaced");
         binds[0] = "/b:/work";
         check("/a:/work".equals(launch.preparedBinds[0]), "caller changed the snapshot");
 

@@ -41,6 +41,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.S;
@@ -251,12 +252,14 @@ final class PortalFileChooser {
 
     private final PortalDbusSession dbus;
     private final File portalDir;
+    private final Supplier<String> displaySource;
     private final ConcurrentHashMap<String, ActiveRequest> activeByHandle = new ConcurrentHashMap<>();
     private final LinkedHashMap<Integer, SaveWatcher> saveWatchers = new LinkedHashMap<>();
 
-    PortalFileChooser(PortalDbusSession dbus, File portalDir) {
+    PortalFileChooser(PortalDbusSession dbus, File portalDir, Supplier<String> displaySource) {
         this.dbus = dbus;
         this.portalDir = portalDir;
+        this.displaySource = displaySource;
     }
 
     static boolean hasActivePicker() {
@@ -494,7 +497,7 @@ final class PortalFileChooser {
 
         /* Always invoke POSIX /bin/sh (never user's login shell like zsh/fish). */
         GuestLaunchSpec spec = new GuestLaunchSpec(dbus.rootfsPath, "/bin/sh", dbus.binds,
-            dbus.fakeRoot, dbus.username, false);
+            dbus.fakeRoot, dbus.username, false, displaySource);
         GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(dbus.ctx, spec, script);
         if (proc == null) {
             PosixFs.removeIfFileOrSymlink(outFile);

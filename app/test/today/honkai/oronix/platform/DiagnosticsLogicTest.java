@@ -607,15 +607,15 @@ public final class DiagnosticsLogicTest {
             DiagnosticsLogic.formatInstanceRuntimeProbe(
                 new DiagnosticsLogic.RuntimeProbe(true, true, false, false, false, false, false, false)),
             "healthy minimal CLI instance");
-        checkEq("MISSING(xwayland-display)",
+        checkEq("MISSING(xwayland-socket)",
             DiagnosticsLogic.formatInstanceRuntimeProbe(
                 new DiagnosticsLogic.RuntimeProbe(true, true, true, false, true, true, true, true)),
-            "missing xwayland-display surfaced");
+            "missing xwayland-socket surfaced");
         checkEq("MISSING(bus,wl-dmabuf)",
             DiagnosticsLogic.formatInstanceRuntimeProbe(
                 new DiagnosticsLogic.RuntimeProbe(true, true, true, true, true, false, true, false)),
             "missing bus and wl-dmabuf surfaced");
-        checkEq("MISSING(xwayland-display,bus,wl-dmabuf)",
+        checkEq("MISSING(xwayland-socket,bus,wl-dmabuf)",
             DiagnosticsLogic.formatInstanceRuntimeProbe(
                 new DiagnosticsLogic.RuntimeProbe(true, true, true, false, true, false, true, false)),
             "all three missing markers surfaced");
@@ -657,8 +657,8 @@ public final class DiagnosticsLogicTest {
             "broken report flags SOCKET MISSING!");
         check(brokenReport.contains("#1 [Nix · janux] running=yes · rt=MISSING(rtDir) · user=non-root"),
             "broken #1 flags MISSING(rtDir)");
-        check(brokenReport.contains("#2 [Nix · janux] running=yes · rt=MISSING(xwayland-display,wl-dmabuf) · user=fake-root"),
-            "broken #2 flags MISSING(xwayland-display,wl-dmabuf)");
+        check(brokenReport.contains("#2 [Nix · janux] running=yes · rt=MISSING(xwayland-socket,wl-dmabuf) · user=fake-root"),
+            "broken #2 flags MISSING(xwayland-socket,wl-dmabuf)");
         check(brokenReport.contains("#3 [Nix · janux] running=no · user=fake-root"),
             "stopped #3 omits rt probe field cleanly");
     }

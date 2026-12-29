@@ -447,7 +447,7 @@ test-ptybridge-jni: build/host/libjanux.so build/gen/today/honkai/oronix/S.java
 			cp -L "$$lib" "$$root$$lib"; \
 		done; \
 	done; \
-	mkfifo "$$tmp/rt/xwayland-display" "$$root/etc/oronix/vk-icd"; \
+	mkfifo "$$root/etc/oronix/vk-icd"; \
 	env -i PATH="$$PATH" TERM=dumb DISPLAY=:99 DBUS_SESSION_BUS_ADDRESS=unix:path=/stale \
 		VK_ICD_FILENAMES=/stale.json VK_DRIVER_FILES=/stale.json APPIMAGE_EXTRACT_AND_RUN=0 \
 		timeout -k 2s 30s "$(JDK_DIR)/bin/java" -Xcheck:jni -Djava.library.path="$$PWD/build/host" \
