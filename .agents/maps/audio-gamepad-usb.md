@@ -26,7 +26,7 @@ All five shared bridges use `SharedServiceLease` with one holder per instance ID
 
 ## USB authority and teardown
 
-- Main APK declares no USB permissions. Query only `today.honkai.oronix.usbbridge` for USB. The same-cert, zero-network companion owns the Binder v1 policy ceiling (`off`, `ask`, `allow_attach`).
+- Main APK declares no USB permissions. Query only `<host app ID>.usbbridge` for USB. Local builds use `today.honkai.oronix.local` as host, keeping component class names and Binder descriptors unchanged. The same-cert, zero-network companion owns the Binder v1 policy ceiling (`off`, `ask`, `allow_attach`).
 - Require both global and instance switches. New instances default off. Migrate existing instances once if the legacy global setting was on. Allocate no broker threads, sockets or Binder connections until enabled and registered. Inactive storage needs no threads or receivers.
 - Route global toggles and `ACTION_DISABLE_USB` through one transition. For each OFF, pause serial daemons and wipe their directories exactly once, disconnect all device and storage sessions, and recheck global state at session, broker and storage registration commit to defeat in-flight startup.
 - `janux/include/jx_vusb_proto.h` defines USB1 at `/run/user/0/usb.sock` (per-instance seqpacket with SCM_RIGHTS). Preserve OPEN, LIST, REQ_PERM, STATUS and SUBSCRIBE_UEVENT. Deliver NETLINK_KOBJECT_UEVENT without blocking to at most 16 subscribers per instance.

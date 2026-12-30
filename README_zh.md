@@ -157,7 +157,7 @@ make android-bins  # 编译 arm64-v8a 原生库
 make apk           # 打包并签名 build/oronix.apk
 ```
 
-[完整构建与独立 janux 指南 →](docs/zh-CN/building.md)（可选伴生插件请前往 [`Era-Nova/oronix-keyboard`](https://github.com/Era-Nova/oronix-keyboard) 与 [`Era-Nova/oronix-usbbridge`](https://github.com/Era-Nova/oronix-usbbridge) 独立构建）
+[完整构建与独立 janux 指南 →](docs/zh-CN/building.md) · [构建内置同签名 UsbBridge 的 Oronix Local（`make apk-local`）](docs/zh-CN/building.md#自签名版本配套构建-usbbridge)
 
 ---
 

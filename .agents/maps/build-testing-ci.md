@@ -13,6 +13,8 @@
 4. Run `tools/verify-dex-contracts.py` after either compiler. Preserve Manifest constructors, JNI anchors and native methods. Register C `GetStaticMethodID` callbacks and reflective `EnumMap` keys there and in `app/proguard-rules.pro`. The phone gamepad needs `Profile.values()` and `Control.values()` even in the shrunk DEX.
 5. Use deterministic ZIP times (1980), deflated release libraries and `zipalign -f -p -z 4`, stored debug libraries and `zipalign -f -p 4`. `tools/sign-apk.sh` accepts `KEYSTORE_PROPERTIES`, `KEYSTORE` or the debug keystore. Check the packaged Manifest for Accessibility declarations with `aapt2 dump`.
 
+`make apk-local` (side by side) and `make apk-with-usb` (original IDs) stage both checkouts via `tools/build_paired_apk.py`. Check contracts before and after ID changes. Require the same signer and test the embedded APK against the compiled installer policy before publishing either file.
+
 `make sync-assets` writes `app/assets/mirrors/mirrors.json` from the packages channel flake at `CHANNEL_PACKAGES_FLAKE`.
 
 ## ELF and host gates

@@ -14,7 +14,8 @@ Trace `platform/` refresh and installation through verification in `core/` to th
 | `MANUAL_STORE` | Nix Package Store requires manual action. |
 
 - Respect the auto-check toggle, Wi-Fi/unmetered default, 12-hour cooldown and single active refresh. Handle 404, network and parse errors silently. Coalesce snapshots off-thread and publish in order. Keep PackageManager and hash I/O off the UI thread.
-- Fetch each APK manifest directly from `raw.githubusercontent.com/Era-Nova/<repo>/release-meta/release-manifest.json`. Support ETag 304, private `O_NOFOLLOW` 0600 caches, 32 KiB limit and exact `id` and `packageName` checks.
+- Fetch public APK manifests directly from `raw.githubusercontent.com/Era-Nova/<repo>/release-meta/release-manifest.json`. Support ETag 304, private `O_NOFOLLOW` 0600 caches, 32 KiB limit and exact `id` and `packageName` checks.
+- Paired builds use only the bundled UsbBridge APK and build-pinned size, version and digest. Never accept a file URL or a cached or online replacement. Apply the same staging and signer checks. Local hosts also skip the public self-update feed.
 
 ## Installer trust boundary
 

@@ -157,7 +157,7 @@ make android-bins  # Build arm64-v8a native libraries
 make apk           # Package & sign build/oronix.apk
 ```
 
-[Full build & standalone janux guide →](docs/building.md) (for optional companion APKs, see [`Era-Nova/oronix-keyboard`](https://github.com/Era-Nova/oronix-keyboard) and [`Era-Nova/oronix-usbbridge`](https://github.com/Era-Nova/oronix-usbbridge))
+[Full build & standalone janux guide →](docs/building.md) · [Build Oronix Local with a matching offline UsbBridge APK (`make apk-local`)](docs/building.md#self-signed-builds-with-usbbridge)
 
 ---
 

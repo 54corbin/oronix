@@ -51,6 +51,21 @@ make clean
 > [!TIP]
 > **Building optional companion APKs**: `Oronix KeyBridge` (`today.honkai.oronix.keybridge`, [`Era-Nova/oronix-keyboard`](https://github.com/Era-Nova/oronix-keyboard)) and `Oronix UsbBridge` (`today.honkai.oronix.usbbridge`, [`Era-Nova/oronix-usbbridge`](https://github.com/Era-Nova/oronix-usbbridge)) are maintained in their own Gradle-free / NDK-free repositories. Sign each with the **same keystore** as Oronix (`KEYSTORE_PROPERTIES=/path/to/keystore.properties make apk`), verify wire-contract parity against this repo with `make check-sync WMDROID_DIR=/path/to/oronix`, and verify same-signer parity with `make verify-apk ORONIX_MAIN_APK=/path/to/oronix/build/oronix.apk`.
 
+### Self-signed builds with UsbBridge
+
+An official UsbBridge APK cannot pair with a self-signed host. To install alongside the official apps, build both APKs with the same key:
+
+```bash
+git clone --branch v1.1.0 https://github.com/Era-Nova/oronix-usbbridge.git ../oronix-usbbridge
+make apk-local
+```
+
+Use `USBBRIDGE_DIR` for an existing checkout. The companion needs `diff` and an arm64 musl compiler or Zig. Alternatively, set `PREBUILT_USB_TOOLS_ASSET` to a trusted, version-matched static `oronix-usb-tools` binary. Reuse the same keystore when updating. Both builds use temporary copies and verify the shared contracts, APKs and signing certificates.
+
+Install `build/oronix-local.apk` (`today.honkai.oronix.local`). Open **Settings → Components → Oronix UsbBridge → Install bundled APK**, or install `build/oronix-usbbridge-local.apk` separately. The bundled APK works offline and is updated by rebuilding the pair, not from the public release feed.
+
+If you already maintain self-signed builds under the original package IDs, use `make apk-with-usb` for `build/oronix-with-usb.apk` and `build/oronix-usbbridge.apk`. They cannot replace differently signed apps. Regular `make apk` still builds the host alone.
+
 ### Optional Build & Signing Overrides
 
 | Variable | Default / Behavior |

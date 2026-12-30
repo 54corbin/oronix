@@ -51,6 +51,21 @@ make clean
 > [!TIP]
 > **构建可选伴生插件**：`Oronix KeyBridge`（`today.honkai.oronix.keybridge`，[`Era-Nova/oronix-keyboard`](https://github.com/Era-Nova/oronix-keyboard)）与 `Oronix UsbBridge`（`today.honkai.oronix.usbbridge`，[`Era-Nova/oronix-usbbridge`](https://github.com/Era-Nova/oronix-usbbridge)）均维护在独立的免 Gradle / 免 NDK 仓库中。自行构建时请使用与 Oronix **同一套签名密钥**（`KEYSTORE_PROPERTIES=/path/to/keystore.properties make apk`），并运行 `make check-sync WMDROID_DIR=/path/to/oronix` 与 `make verify-apk ORONIX_MAIN_APK=/path/to/oronix/build/oronix.apk` 校验共享契约逐字节一致与同签名匹配。
 
+### 自签名版本配套构建 UsbBridge
+
+官方 UsbBridge 无法与自签名主程序互信。要与官方版并存，请用同一把密钥构建本地主程序和插件：
+
+```bash
+git clone --branch v1.1.0 https://github.com/Era-Nova/oronix-usbbridge.git ../oronix-usbbridge
+make apk-local
+```
+
+已有插件仓库可用 `USBBRIDGE_DIR` 指定路径。插件需要 `diff` 和 arm64 musl 编译器或 Zig，也可将 `PREBUILT_USB_TOOLS_ASSET` 指向可信且版本匹配的静态 `oronix-usb-tools` 文件。覆盖安装时请沿用原密钥。构建在临时副本中进行，并校验共享契约、APK 及双方签名。
+
+安装 `build/oronix-local.apk`（`today.honkai.oronix.local`），进入 **设置 → 组件与扩展 → Oronix UsbBridge → 安装内置版**，或单独安装 `build/oronix-usbbridge-local.apk`。插件可离线安装，后续通过重新配套构建更新，不使用官方插件更新源。
+
+若已使用原包名的自签名版本，运行 `make apk-with-usb` 生成 `build/oronix-with-usb.apk` 和 `build/oronix-usbbridge.apk`。它们不能覆盖签名不同的应用。普通 `make apk` 仍只构建主程序。
+
 ### 可选构建与签名覆写变量
 
 | 变量 | 默认值 / 行为 |
