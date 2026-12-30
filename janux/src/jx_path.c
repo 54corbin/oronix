@@ -1345,7 +1345,8 @@ static void init_ipc_dir(const char *state_dir) {
         memcpy(buf, state_dir, len);
         buf[len] = '\0';
         struct stat st;
-        if (sc4(__NR_newfstatat, AT_FDCWD, (long)buf, (long)&st, AT_SYMLINK_NOFOLLOW) == 0) {
+        long sr = sc4(__NR_newfstatat, AT_FDCWD, (long)buf, (long)&st, AT_SYMLINK_NOFOLLOW);
+        if (sr != -ENOENT && (sr != 0 || !S_ISDIR(st.st_mode))) {
             write_str(2, "janux: --state-dir is not a directory\n");
             sc1(__NR_exit_group, 2);
         }

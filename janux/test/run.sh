@@ -228,6 +228,69 @@ suite_fs() {
         "new state directory under symlink"
     [ ! -e "$BIND_HOST/unused" ] && [ -f "$BIND_HOST/fresh/dirgen" ] || { echo "FAIL: last --state-dir wins" >&2; exit 1; }
 
+    local race_bin="$BUILD_DIR/state_dir_race"
+    if needs_build "$race_bin" "$SCRIPT_DIR/run.sh"; then
+        "$CC" "${CFLAGS_COMMON[@]}" -x c - -o "$race_bin" <<'EOF'
+#include <fcntl.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+    if (argc < 6) return 2;
+    const char *janux = argv[1], *root = argv[2], *base = argv[3];
+    int nprocs = atoi(argv[4]), rounds = atoi(argv[5]);
+    if (nprocs < 1 || nprocs > 32 || rounds < 1) return 2;
+    int fails = 0;
+    for (int r = 0; r < rounds; r++) {
+        char sd[PATH_MAX], dg[PATH_MAX + 16];
+        int sn = snprintf(sd, sizeof(sd), "%s/race-%d", base, r);
+        if (sn < 0 || (size_t)sn >= sizeof(sd)) return 2;
+        int rdy[2], go[2];
+        if (pipe(rdy) != 0 || pipe(go) != 0) return 2;
+        pid_t pids[32];
+        for (int i = 0; i < nprocs; i++) {
+            pid_t p = fork();
+            if (p < 0) return 2;
+            if (p == 0) {
+                char c = 1;
+                close(rdy[0]);
+                close(go[1]);
+                int dn = open("/dev/null", O_WRONLY);
+                if (dn >= 0) { dup2(dn, 1); close(dn); }
+                if (write(rdy[1], &c, 1) != 1) _exit(126);
+                close(rdy[1]);
+                if (read(go[0], &c, 1) < 0) _exit(126);
+                close(go[0]);
+                char *av[] = {(char *)janux, "--state-dir", sd, (char *)root, "/bin/test_fs_path", "--cwd", NULL};
+                execv(janux, av);
+                _exit(127);
+            }
+            pids[i] = p;
+        }
+        close(rdy[1]);
+        close(go[0]);
+        for (int i = 0; i < nprocs; i++) {
+            char c;
+            if (read(rdy[0], &c, 1) != 1) return 2;
+        }
+        close(rdy[0]);
+        close(go[1]);
+        for (int i = 0; i < nprocs; i++) {
+            int st = 0;
+            if (waitpid(pids[i], &st, 0) < 0 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) fails++;
+        }
+        int dn = snprintf(dg, sizeof(dg), "%s/dirgen", sd);
+        if (dn < 0 || (size_t)dn >= sizeof(dg) || unlink(dg) != 0 || rmdir(sd) != 0) fails++;
+    }
+    return fails ? 1 : 0;
+}
+EOF
+    fi
+    "$race_bin" "$JANUX_BIN" "$ROOT" "$BIND_HOST" 12 60 || { echo "FAIL: concurrent --state-dir init" >&2; exit 1; }
+
     [ ! -e "$ROOT/dev/shm/.sysv" ] || { echo "FAIL: explicit state also used rootfs" >&2; exit 1; }
     assert_eq "/" "$("$JANUX_BIN" -b "$BIND_HOST:/run/user/0" "${cwd[@]}")" "runtime bind without --state-dir"
     [ ! -e "$BIND_HOST/.sysv" ] && [ -f "$ROOT/dev/shm/.sysv/dirgen" ] || { echo "FAIL: expected rootfs state" >&2; exit 1; }
