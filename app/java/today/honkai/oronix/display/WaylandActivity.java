@@ -55,7 +55,7 @@ import today.honkai.oronix.x11.DndBridge;
  * Finger input emits native wl_touch, mouse/trackpad emits wl_pointer, and stylus input
  * emits native zwp_tablet_v2 (falling back to wl_pointer when the client does not bind it).
  */
-public final class WaylandActivity extends Activity
+public final class WaylandActivity extends SystemBarsActivity
     implements SurfaceHolder.Callback, WaylandWindowHost, WaylandImeHost, WaylandInputController.Host {
     static final String EXTRA_WIN_ID = "win_id";
     private static final long DOUBLE_BACK_EXIT_MS = 2000L;
@@ -182,7 +182,7 @@ public final class WaylandActivity extends Activity
             }
             return false;
         });
-        viewport.applyWindowChrome(getResources().getConfiguration(), false);
+        viewport.configureLayout();
         viewport.installWindowInsets(root);
 
         sv = new WaylandView(this);
@@ -257,7 +257,7 @@ public final class WaylandActivity extends Activity
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        viewport.onConfigurationChanged(newConfig);
+        viewport.onConfigurationChanged();
         if (root != null) root.requestApplyInsets();
         ime.onConfigurationChanged(newConfig);
     }
@@ -268,7 +268,7 @@ public final class WaylandActivity extends Activity
         if (isInMultiWindowMode) {
             WaylandServer.applyOrientation(this, "", true);
         }
-        viewport.applyWindowChrome(newConfig, true);
+        viewport.configureLayout();
         if (root != null) root.requestApplyInsets();
         input.onMultiWindowModeChanged();
     }

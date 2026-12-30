@@ -12,7 +12,7 @@ public final class DisplayPrefs {
 
     public static String getStatusBarMode(Context ctx) {
         return ViewportLayoutLogic.normalizeStatusBarMode(
-            PrefsStore.prefs(ctx).getString(PrefsStore.KEY_STATUS_BAR_MODE, ViewportLayoutLogic.STATUS_BAR_LANDSCAPE));
+            PrefsStore.prefs(ctx).getString(PrefsStore.KEY_STATUS_BAR_MODE, null));
     }
 
     public static void setStatusBarMode(Context ctx, String v) {

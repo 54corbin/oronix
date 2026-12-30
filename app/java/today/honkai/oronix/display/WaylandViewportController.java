@@ -1,7 +1,6 @@
 package today.honkai.oronix.display;
 
 import android.content.Context;
-import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
@@ -17,7 +16,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
-import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import java.util.ArrayList;
@@ -226,7 +224,7 @@ final class WaylandViewportController {
 
     void applyDisplaySettings(boolean reattachIfUnchanged) {
         if (act.isFinishing() || act.isDestroyed()) return;
-        applyWindowChrome(act.getResources().getConfiguration(), true);
+        configureLayout();
         if (act.root != null) act.root.requestApplyInsets();
         syncViewportLayout(reattachIfUnchanged);
         act.ime.syncManualImeButton();
@@ -267,8 +265,8 @@ final class WaylandViewportController {
         unregisterDisplayListener();
     }
 
-    void onConfigurationChanged(Configuration newConfig) {
-        applyWindowChrome(newConfig, true);
+    void onConfigurationChanged() {
+        configureLayout();
         requestHighRefreshRate();
     }
 
@@ -359,48 +357,14 @@ final class WaylandViewportController {
     }
 
     @SuppressWarnings("deprecation")
-    void applyWindowChrome(Configuration cfg, boolean canTouchController) {
+    void configureLayout() {
+        SystemBars.configureGuestLayout(act);
         Window win = act.getWindow();
-        if (win == null) return;
-        boolean landscape = cfg != null && cfg.orientation == Configuration.ORIENTATION_LANDSCAPE;
-        boolean hideStatus = ViewportLayoutLogic.shouldHideStatusBar(
-            DisplayPrefs.getStatusBarMode(act), landscape, act.isInMultiWindowMode());
-        if (Build.VERSION.SDK_INT >= 30) {
-            win.setDecorFitsSystemWindows(false);
-            WindowManager.LayoutParams lp = win.getAttributes();
-            if (lp.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS) {
-                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-                win.setAttributes(lp);
-            }
-            if (canTouchController) {
-                WindowInsetsController c = win.getInsetsController();
-                if (c != null) {
-                    c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                    if (hideStatus) c.hide(WindowInsets.Type.statusBars());
-                    else c.show(WindowInsets.Type.statusBars());
-                }
-            }
-        } else {
+        if (win != null && Build.VERSION.SDK_INT < 30) {
             int wantSoft = isImeOverlay()
                 ? (WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
                 : (WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
             if (win.getAttributes().softInputMode != wantSoft) win.setSoftInputMode(wantSoft);
-            /* shortcut: API 29 lacks separate WindowInsets.Type.displayCutout; dp threshold toggles SHORT_EDGES vs DEFAULT. */
-            WindowManager.LayoutParams lp = win.getAttributes();
-            int want = DisplayPrefs.getCutoutMaxDp(act) != 0
-                ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
-            if (lp.layoutInDisplayCutoutMode != want) {
-                lp.layoutInDisplayCutoutMode = want;
-                win.setAttributes(lp);
-            }
-            if (canTouchController) {
-                int vis = hideStatus
-                    ? (View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN)
-                    : View.SYSTEM_UI_FLAG_VISIBLE;
-                win.getDecorView().setSystemUiVisibility(vis);
-            }
         }
     }
 

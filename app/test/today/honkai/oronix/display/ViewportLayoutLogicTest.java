@@ -37,16 +37,20 @@ public final class ViewportLayoutLogicTest {
             "preview 2.5x both orientations");
 
         /* 2. Status bar mode and cutout threshold */
-        check("landscape".equals(ViewportLayoutLogic.normalizeStatusBarMode(null))
-            && "landscape".equals(ViewportLayoutLogic.normalizeStatusBarMode("weird"))
+        check("hide".equals(ViewportLayoutLogic.normalizeStatusBarMode(null))
+            && "hide".equals(ViewportLayoutLogic.normalizeStatusBarMode("weird"))
+            && "landscape".equals(ViewportLayoutLogic.normalizeStatusBarMode("landscape"))
             && "show".equals(ViewportLayoutLogic.normalizeStatusBarMode("show"))
             && "hide".equals(ViewportLayoutLogic.normalizeStatusBarMode("hide")), "normalizeStatusBarMode");
-        check(ViewportLayoutLogic.shouldHideStatusBar("landscape", true, false)
-            && !ViewportLayoutLogic.shouldHideStatusBar("landscape", false, false)
-            && !ViewportLayoutLogic.shouldHideStatusBar("landscape", true, true)
-            && ViewportLayoutLogic.shouldHideStatusBar("hide", false, false)
-            && !ViewportLayoutLogic.shouldHideStatusBar("hide", false, true)
-            && !ViewportLayoutLogic.shouldHideStatusBar("show", true, false), "shouldHideStatusBar");
+        check(ViewportLayoutLogic.shouldHideSystemBars(null, false, false)
+            && ViewportLayoutLogic.shouldHideSystemBars("unknown", true, false)
+            && !ViewportLayoutLogic.shouldHideSystemBars(null, true, true), "immersive default outside multi-window");
+        check(ViewportLayoutLogic.shouldHideSystemBars("landscape", true, false)
+            && !ViewportLayoutLogic.shouldHideSystemBars("landscape", false, false)
+            && !ViewportLayoutLogic.shouldHideSystemBars("landscape", true, true)
+            && ViewportLayoutLogic.shouldHideSystemBars("hide", false, false)
+            && !ViewportLayoutLogic.shouldHideSystemBars("hide", false, true)
+            && !ViewportLayoutLogic.shouldHideSystemBars("show", true, false), "shouldHideSystemBars");
         check(ViewportLayoutLogic.normalizeCutoutMaxDp(-5) == -1
             && ViewportLayoutLogic.normalizeCutoutMaxDp(0) == 0
             && ViewportLayoutLogic.normalizeCutoutMaxDp(48) == 48

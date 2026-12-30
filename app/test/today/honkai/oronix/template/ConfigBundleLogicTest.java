@@ -196,7 +196,11 @@ public final class ConfigBundleLogicTest {
         ConfigBundleLogic.GlobalSettings gs = b.globalSettings;
         gs.setScalar("appLang", "zh-CN");
         gs.setScalar("theme", "dark");
-        gs.setScalar("statusBarMode", "hide");
+        ConfigBundleLogic.ScalarField bars = ConfigBundleLogic.SCALAR_BY_KEY.get("statusBarMode");
+        check("wayland_status_bar".equals(bars.prefKey) && "hide".equals(bars.defaultVal)
+            && "hide".equals(ConfigBundleLogic.normalizeString(bars.normId, "invalid", null)),
+            "system bars export default and invalid mode fallback");
+        gs.setScalar("statusBarMode", "landscape");
         gs.setScalar("cutoutMaxDp", 48);
         gs.setScalar("imeMode", "overlay");
         gs.setScalar("backMode", "double_close");
@@ -286,7 +290,7 @@ public final class ConfigBundleLogicTest {
         check(p.isBackup() && p.instances.size() == 1, "backup parsed with 1 instance");
         ConfigBundleLogic.GlobalSettings pgs = p.globalSettings;
         check("zh-CN".equals(pgs.getString("appLang")) && "dark".equals(pgs.getString("theme"))
-            && "hide".equals(pgs.getString("statusBarMode"))
+            && "landscape".equals(pgs.getString("statusBarMode"))
             && Integer.valueOf(48).equals(pgs.getInt("cutoutMaxDp")) && "overlay".equals(pgs.getString("imeMode"))
             && "double_close".equals(pgs.getString("backMode")) && Boolean.TRUE.equals(pgs.getBool("hudEnabled"))
             && "top_start".equals(pgs.getString("hudPosition")) && "presentation".equals(pgs.getString("extDisplayMode"))

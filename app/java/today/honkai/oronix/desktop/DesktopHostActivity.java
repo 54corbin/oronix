@@ -37,7 +37,6 @@ import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
-import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -59,6 +58,8 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import today.honkai.oronix.display.SystemBars;
+import today.honkai.oronix.display.SystemBarsActivity;
 import today.honkai.oronix.GamepadServer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.LinuxService;
@@ -92,7 +93,7 @@ import today.honkai.oronix.x11.DndLogic;
  * teardown, lightweight native fallback overlay while disconnected, and full reuse of Oronix
  * IME, KeyBridge, keyboard routing, clipboard, DnD, gamepad, modifier rail, and Start Menu.
  */
-public final class DesktopHostActivity extends Activity implements
+public final class DesktopHostActivity extends SystemBarsActivity implements
         SurfaceHolder.Callback,
         DisplayManager.DisplayListener,
         WaylandImeHost,
@@ -212,7 +213,7 @@ public final class DesktopHostActivity extends Activity implements
         root = new FrameLayout(this);
         root.setMotionEventSplittingEnabled(true);
         root.setBackgroundColor(Color.BLACK);
-        applyWindowChrome(getResources().getConfiguration(), false);
+        SystemBars.configureGuestLayout(this);
         installWindowInsets(root);
 
         sv = new DesktopSurfaceView(this);
@@ -235,7 +236,7 @@ public final class DesktopHostActivity extends Activity implements
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob) -> input.clampModifierRail());
         ime.syncHwX11Ime(getResources().getConfiguration());
         setContentView(root);
-        applyWindowChrome(getResources().getConfiguration(), true);
+        SystemBars.configureGuestLayout(this);
         if (Build.VERSION.SDK_INT >= 33) {
             OnBackInvokedCallback cb = this::handleBackAction;
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb);
@@ -435,7 +436,7 @@ public final class DesktopHostActivity extends Activity implements
             return;
         }
         resumed = true;
-        applyWindowChrome(getResources().getConfiguration(), true);
+        SystemBars.configureGuestLayout(this);
         if (!displayListenerRegistered) {
             displayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
             if (displayManager != null) {
@@ -498,7 +499,7 @@ public final class DesktopHostActivity extends Activity implements
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        applyWindowChrome(newConfig, true);
+        SystemBars.configureGuestLayout(this);
         requestHighRefreshRate(false);
         if (root != null) root.requestApplyInsets();
         ime.onConfigurationChanged(newConfig);
@@ -508,7 +509,7 @@ public final class DesktopHostActivity extends Activity implements
     @Override
     public void onMultiWindowModeChanged(boolean isInMultiWindowMode, Configuration newConfig) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig);
-        applyWindowChrome(newConfig, true);
+        SystemBars.configureGuestLayout(this);
         if (root != null) root.requestApplyInsets();
         input.onMultiWindowModeChanged();
     }
@@ -518,7 +519,7 @@ public final class DesktopHostActivity extends Activity implements
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             WaylandTaskController.onWindowFocused(this);
-            applyWindowChrome(getResources().getConfiguration(), true);
+            SystemBars.configureGuestLayout(this);
             WaylandServer.syncClipboardFromAndroid(this);
         } else {
             input.onWindowFocusLost();
@@ -697,40 +698,6 @@ public final class DesktopHostActivity extends Activity implements
         } else if (Build.VERSION.SDK_INT >= 30) {
             s.setFrameRate(hz, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
             appliedSurfaceHz = hz;
-        }
-    }
-
-    @SuppressWarnings("deprecation")
-    private void applyWindowChrome(Configuration cfg, boolean canTouchController) {
-        Window win = getWindow();
-        if (win == null) return;
-        boolean hideStatus = WaylandTaskController.shouldHideStatusBar(
-            DisplayPrefs.getStatusBarMode(this), cfg != null && cfg.orientation == Configuration.ORIENTATION_LANDSCAPE, isInMultiWindowMode());
-        WindowManager.LayoutParams lp = win.getAttributes();
-        if (Build.VERSION.SDK_INT >= 30) {
-            win.setDecorFitsSystemWindows(false);
-            if (lp.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS) {
-                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-                win.setAttributes(lp);
-            }
-            WindowInsetsController c = canTouchController ? win.getInsetsController() : null;
-            if (c != null) {
-                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                if (hideStatus) c.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-                else c.show(WindowInsets.Type.statusBars());
-            }
-        } else {
-            int want = DisplayPrefs.getCutoutMaxDp(this) != 0
-                ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
-            if (lp.layoutInDisplayCutoutMode != want) { lp.layoutInDisplayCutoutMode = want; win.setAttributes(lp); }
-            if (canTouchController) {
-                win.getDecorView().setSystemUiVisibility(hideStatus
-                    ? (View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
-                    : View.SYSTEM_UI_FLAG_VISIBLE);
-            }
         }
     }
 
@@ -1088,7 +1055,7 @@ public final class DesktopHostActivity extends Activity implements
 
     void onDisplaySettingsChanged() {
         if (!isHostAlive()) return;
-        applyWindowChrome(getResources().getConfiguration(), true);
+        SystemBars.configureGuestLayout(this);
         if (root != null) root.requestApplyInsets();
         ime.syncHardwareKeyboardPolicy();
         input.syncInputSettings();

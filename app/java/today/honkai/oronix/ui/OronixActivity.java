@@ -1,6 +1,5 @@
 package today.honkai.oronix.ui;
 
-import android.app.Activity;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -8,6 +7,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import today.honkai.oronix.display.SystemBarsActivity;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.HttpClient;
@@ -19,7 +19,7 @@ import today.honkai.oronix.widget.UiKit;
  * Handles theme/palette setup, automatic dark-mode & I18n recreation, Wayland foreground
  * tracking, SubPage horizontal padding refresh, and leak-free progress/cancel teardown.
  */
-public abstract class OronixActivity extends Activity {
+public abstract class OronixActivity extends SystemBarsActivity {
     private static final String FALLBACK_VERSION = "0.7.0";
 
     protected UiKit.Palette p;

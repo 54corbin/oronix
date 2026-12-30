@@ -28,6 +28,7 @@ import android.widget.Toast;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import today.honkai.oronix.display.SystemBarsActivity;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.R;
@@ -44,7 +45,7 @@ import today.honkai.oronix.widget.UiKit;
  * terminals ({@code Terminal=true}). All PTY / {@link TermServer} ownership and UI registries live
  * in {@link TerminalSessionManager} so Activity recreation never terminates running CLI processes.
  */
-public final class TerminalActivity extends Activity {
+public final class TerminalActivity extends SystemBarsActivity {
     public static final String EXTRA_INSTANCE_ID = "instance_id";
     static final String EXTRA_APP_KEY = "app_key";
     static final String EXTRA_TERM_ID = "term_id";

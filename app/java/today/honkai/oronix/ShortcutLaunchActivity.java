@@ -1,6 +1,5 @@
 package today.honkai.oronix;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Typeface;
@@ -19,6 +18,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
+import today.honkai.oronix.display.SystemBarsActivity;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.desktop.DesktopHostActivity;
 import today.honkai.oronix.desktop.DesktopWmLogic;
@@ -42,7 +42,7 @@ import today.honkai.oronix.widget.UiKit;
  * Stays in the foreground until WaylandServer opens the first window so Android 14+ BAL allows it.
  * Accepts only instanceId + appKey identifiers (never arbitrary shell commands).
  */
-public final class ShortcutLaunchActivity extends Activity {
+public final class ShortcutLaunchActivity extends SystemBarsActivity {
     public static final String ACTION_LAUNCH = "today.honkai.oronix.LAUNCH_APP";
     public static final String EXTRA_INSTANCE_ID = "instance_id";
     public static final String EXTRA_APP_KEY = "app_key";

@@ -269,11 +269,11 @@ public final class ViewportLayoutLogic {
 
     public static String normalizeStatusBarMode(String v) {
         if (STATUS_BAR_SHOW.equals(v)) return STATUS_BAR_SHOW;
-        if (STATUS_BAR_HIDE.equals(v)) return STATUS_BAR_HIDE;
-        return STATUS_BAR_LANDSCAPE;
+        if (STATUS_BAR_LANDSCAPE.equals(v)) return STATUS_BAR_LANDSCAPE;
+        return STATUS_BAR_HIDE;
     }
 
-    static boolean shouldHideStatusBar(String mode, boolean landscape, boolean multiWindow) {
+    static boolean shouldHideSystemBars(String mode, boolean landscape, boolean multiWindow) {
         if (multiWindow) return false;
         String m = normalizeStatusBarMode(mode);
         return STATUS_BAR_HIDE.equals(m) || (STATUS_BAR_LANDSCAPE.equals(m) && landscape);

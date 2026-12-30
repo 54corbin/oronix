@@ -186,10 +186,6 @@ public final class WaylandTaskController {
         return ViewportLayoutLogic.shouldUpdateFrameRate(appliedHz, targetHz, force);
     }
 
-    public static boolean shouldHideStatusBar(String mode, boolean landscape, boolean multiWindow) {
-        return ViewportLayoutLogic.shouldHideStatusBar(mode, landscape, multiWindow);
-    }
-
     public static int effectiveCutoutInset(int rawInsetPx, int maxCutDp, float density) {
         return ViewportLayoutLogic.effectiveCutoutInset(rawInsetPx, maxCutDp, density);
     }
