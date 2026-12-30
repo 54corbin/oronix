@@ -6,12 +6,28 @@ import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
 import today.honkai.oronix.core.PrefsStore;
 
-/** IME, keybinding, KeyBridge and graphics tablet preferences. */
+/** IME, keybinding, KeyBridge, phone gamepad and graphics tablet preferences. */
 public final class InputPrefs {
     private static final Object KEYBINDINGS_LOCK = new Object();
     private static volatile KeybindingLogic.Config cachedKeybindings;
 
     private InputPrefs() {}
+
+    /** Device-local geometry, intentionally separate from portable guest settings. */
+    public static PhoneGamepadEditor.Store phoneLayouts(Context ctx) {
+        SharedPreferences prefs = PrefsStore.prefs(ctx);
+        return new PhoneGamepadEditor.Store() {
+            @Override public String read(String key) {
+                return prefs.getString(key, "");
+            }
+            @Override public void write(String key, String value) {
+                SharedPreferences.Editor edit = prefs.edit();
+                if (value.isEmpty()) edit.remove(key);
+                else edit.putString(key, value);
+                edit.apply();
+            }
+        };
+    }
 
     public static String getImeMode(Context ctx) {
         return ImePolicyLogic.normalizeImeMode(

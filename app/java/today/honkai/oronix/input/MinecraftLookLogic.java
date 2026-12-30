@@ -21,6 +21,8 @@ final class MinecraftLookLogic {
     float speed() { return SPEEDS[speed]; }
     float stickX() { return targetX; }
     float stickY() { return targetY; }
+    float originX() { return originX; }
+    float originY() { return originY; }
     void cycleSpeed() { speed = (speed + 1) % SPEEDS.length; }
     void toggleMode() { stop(); swipe = !swipe; }
 

@@ -17,6 +17,7 @@
 
 ## Android routing and lifecycle
 
+- `SystemBarsActivity` applies the shared immersive default, explicit display preference and multi-window override. Keep IME and cutout insets in each screen. External presentations own their bars separately.
 - Rootless and single-window external presentation render directly through `ASurfaceControl`. Reserve the EGL sink for desktop composition. On API 35 use `View.setRequestedFrameRate` and `WindowManager.LayoutParams.setFrameRatePowerSavingsBalanced(false)` for adaptive refresh.
 - Preserve caller display ID with `ActivityOptions.setLaunchDisplayId` when opening desktop, rootless or terminal activities from secondary displays including `scrcpy --new-display`.
 - Exclude scrcpy virtual displays from auto-projection and phone touchpad activation. Preserve USB-C DP Alt Mode, HDMI and wireless Miracast detection. Yield by default to DeX and Android Desktop.

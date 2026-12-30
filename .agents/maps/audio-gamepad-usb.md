@@ -21,7 +21,8 @@ All five shared bridges use `SharedServiceLease` with one holder per instance ID
 - Abstract AF_UNIX address `oxvd:<e|h><idx><r|w>:<16-hex-cookie>` preserves open mode across dup, fork, exec and SCM_RIGHTS. Order pending `write(EV_FF)` before control ioctls.
 - BLE HID keyboards may report `SOURCE_JOYSTICK` via Consumer Control `ABS_VOLUME`. Exclude OEM `uinput*` devices unconditionally. Retain exact touchscreen and internal zero-VID/PID alphabetic keyboard guards. Align virtual device filtering with physical keyboard detection.
 - During projection, `GamepadServer.PhonePad` reserves one non-rumbling slot. `PhoneGamepadLogic` routes touches exclusively to evdev or Minecraft keyboard/mouse output for the focused window. Release through the old route before switching modes or detaching focus. Cancel on blur and rotation. Invalidate the owner on bridge disable or last lease release.
-- Both fullscreen layouts reserve the toolbar handle's hit area. `MinecraftLookLogic` owns one look contact: send swipe distance directly, schedule frame callbacks only for a deflected stick, and stop immediately on release or layout changes.
+- `PhoneGamepadEditor` cancels held inputs on entry, suppresses game input and saves layout drafts by mode and orientation. Reserve the toolbar handle in both modes. Never resize the Minecraft gesture plane.
+- `MinecraftLookLogic` tracks one full-screen swipe or floating stick. Preserve movement, D-pad and hotbar drags. Fire taps on lift, never on cancellation. Schedule frames only for a deflected stick and stop immediately on release or layout changes.
 
 ## USB authority and teardown
 

@@ -73,6 +73,19 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
         editor.finish(false);
     }
 
+    private void selectWithoutMoving() {
+        open(true);
+        pad.layout(1920, 900, 3);
+        float x = a.x(), y = a.y();
+        editor.begin();
+        touchA();
+        pad.move(1, x + 7, y + 5);
+        pad.lift(1, x - 8, y);
+        check(editor.selected() == Control.A && a.x() == x && a.y() == y, "select despite jitter");
+        editor.finish(true);
+        check(writes == 0, "mere selection must not pin adaptive coordinates");
+    }
+
     private void overlapAndReset() {
         open(false);
         Pad b = pad.pad(Control.B);
@@ -138,6 +151,7 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
         PhoneGamepadEditorTest test = new PhoneGamepadEditorTest();
         test.isolation(false);
         test.isolation(true);
+        test.selectWithoutMoving();
         test.overlapAndReset();
         test.profiles();
     }

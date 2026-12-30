@@ -6,14 +6,17 @@ import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.os.SystemClock;
 import android.view.Choreographer;
+import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.widget.FrameLayout;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.input.CapturedMouseController;
 import today.honkai.oronix.input.ModifierBarTouchBinder;
+import today.honkai.oronix.input.PhoneGamepadEditor;
 import today.honkai.oronix.input.PhoneGamepadLogic;
 import today.honkai.oronix.input.PhoneGamepadLogic.Control;
 import today.honkai.oronix.input.PhoneGamepadLogic.Pad;
@@ -30,14 +33,18 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     private static final String[] SLOTS = {"1", "2", "3", "4", "5", "6", "7", "8", "9"};
     private static final Control[] CONTROLS = Control.values();
     private final PhoneGamepadLogic pad;
+    private final PhoneGamepadEditor editor;
+    private PhoneGamepadEditorBar editorBar;
     private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Choreographer frames = Choreographer.getInstance();
     private final String[] actions = new String[CONTROLS.length];
     private boolean aiming;
+    private int alpha = 255;
 
-    PhoneGamepadView(Context context, PhoneGamepadLogic.Sink sink) {
+    PhoneGamepadView(Context context, PhoneGamepadLogic.Sink sink, PhoneGamepadEditor.Store layouts) {
         super(context);
-        pad = new PhoneGamepadLogic(sink, this);
+        pad = new PhoneGamepadLogic(sink, this, layouts);
+        editor = pad.editor();
         actions[Control.A.ordinal()] = I18n.t(S.ext_mc_jump);
         actions[Control.B.ordinal()] = I18n.t(S.ext_mc_sneak);
         actions[Control.X.ordinal()] = I18n.t(S.ext_mc_swap);
@@ -51,6 +58,7 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         actions[Control.SELECT.ordinal()] = I18n.t(S.ext_mc_players);
         actions[Control.START.ordinal()] = I18n.t(S.ext_mc_menu);
         actions[Control.RIGHT_STICK.ordinal()] = I18n.t(S.ext_mc_look);
+        actions[Control.CONFIRM.ordinal()] = I18n.t(S.ext_mc_confirm);
         setBackgroundColor(0xFF000000);
         setContentDescription(I18n.t(S.setsec_ext_phone_gamepad_title));
         setFocusable(false);
@@ -61,6 +69,7 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
 
     void setTarget(int winId, String title, boolean focused) {
         pad.setTarget(winId, title, focused);
+        if (editor.active()) syncEditor();
         invalidate();
     }
 
@@ -69,6 +78,54 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     void toggleMinecraft() {
         pad.toggleMinecraft();
         invalidate();
+    }
+
+    private String controlName(Control c) {
+        if (c == null) return null;
+        switch (c) {
+            case LEFT_STICK: return I18n.t(S.ext_gamepad_left);
+            case RIGHT_STICK: return I18n.t(S.ext_gamepad_right);
+            case DPAD: return I18n.t(S.ext_gamepad_dpad);
+            case HOTBAR: return I18n.t(S.ext_gamepad_hotbar);
+            case LOOK_MODE: return I18n.t(pad.isSwipeLook() ? S.ext_mc_swipe : S.ext_mc_stick);
+            case LOOK_SPEED: return I18n.t(S.ext_gamepad_speed);
+            default: return pad.isMinecraft() ? actions[c.ordinal()] : c.name();
+        }
+    }
+
+    private void syncEditor() {
+        editorBar.sync(controlName(editor.selected()), editor.size(), editor.opacity(editor.selected()));
+        invalidate();
+    }
+
+    void startEditing(FrameLayout parent, View handle, View menu) {
+        if (editor.active()) return;
+        editor.begin();
+        editorBar = new PhoneGamepadEditorBar(getContext(), new PhoneGamepadEditorBar.Host() {
+            @Override public void onSize(int percent) { editor.setSize(percent); invalidate(); }
+            @Override public void onOpacity(int percent) { editor.setOpacity(percent); invalidate(); }
+            @Override public void onNext() { editor.next(); syncEditor(); }
+            @Override public void onReset() { editor.reset(false); syncEditor(); }
+            @Override public void onResetAll() { editor.reset(true); syncEditor(); }
+            @Override public void onFinish(boolean save) {
+                if (editorBar == null) return;
+                editor.finish(save);
+                parent.removeView(editorBar);
+                editorBar = null;
+                handle.setVisibility(VISIBLE);
+                invalidate();
+            }
+        });
+        handle.setVisibility(GONE);
+        parent.addView(editorBar, parent.indexOfChild(menu), new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+        syncEditor();
+    }
+
+    boolean cancelEditing() {
+        if (editorBar == null) return false;
+        editorBar.cancel();
+        return true;
     }
 
     @Override public void key(int winId, int evdev, boolean down) {
@@ -112,6 +169,7 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
         pad.layout(w, h, getResources().getDisplayMetrics().density);
+        if (editor.active()) syncEditor();
     }
 
     @Override protected void onDetachedFromWindow() {
@@ -128,14 +186,16 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         }
         if (action == MotionEvent.ACTION_DOWN) pad.cancel();
         int index = ev.getActionIndex();
+        Control selected = editor.selected();
+        boolean lifting = action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_UP;
         for (int i = 0; i < ev.getPointerCount(); i++) {
             int id = ev.getPointerId(i);
             int tool = ev.getToolType(i);
             if (tool != MotionEvent.TOOL_TYPE_FINGER && tool != MotionEvent.TOOL_TYPE_UNKNOWN) {
-                pad.up(id);
-            } else if (i == index && (action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_UP)) {
-                if (!ModifierBarTouchBinder.isCanceledEvent(ev)) pad.finishSwipe(id, ev.getX(i), ev.getY(i));
-                pad.up(id);
+                pad.release(id);
+            } else if (i == index && lifting) {
+                // Process the lift after the other contacts: Confirm uses this sample's cursor.
+                continue;
             } else if (i == index && (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN)) {
                 if (!ModifierBarTouchBinder.isCanceledEvent(ev) && pad.down(id, ev.getX(i), ev.getY(i))
                         && !pad.isLookPointer(id)) {
@@ -145,8 +205,14 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
                 pad.move(id, ev.getX(i), ev.getY(i));
             }
         }
+        if (lifting) {
+            int id = ev.getPointerId(index);
+            if (ModifierBarTouchBinder.isCanceledEvent(ev)) pad.release(id);
+            else pad.lift(id, ev.getX(index), ev.getY(index));
+        }
         if (action == MotionEvent.ACTION_UP) pad.cancel();
         else pad.flush();
+        if (selected != editor.selected()) syncEditor();
         invalidate();
         // Consume even empty space so another finger can land on a control without clicking the game.
         return true;
@@ -154,35 +220,50 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
 
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
+        Pad area = pad.pad(Control.RIGHT_STICK);
+        if (pad.isMinecraft() && !editor.active() && !area.pressed()) drawLook(canvas, area);
         for (Control c : CONTROLS) {
             Pad p = pad.pad(c);
-            if (p.halfW() <= 0 || p.halfH() <= 0) continue;
-            canvas.save();
-            canvas.translate(p.x(), p.y());
-            if (pad.isMinecraft()) drawMinecraft(canvas, p);
-            else switch (c) {
-                case LEFT_STICK: case RIGHT_STICK: drawStick(canvas, p); break;
-                case DPAD: drawHat(canvas, p); break;
-                case A: drawButton(canvas, p, 0xFF68E3AA); break;
-                case B: drawButton(canvas, p, 0xFFFF827D); break;
-                case X: drawButton(canvas, p, 0xFF78B7FF); break;
-                case Y: drawButton(canvas, p, 0xFFFFD071); break;
-                default: drawButton(canvas, p, ACCENT); break;
-            }
-            canvas.restore();
+            if (p.halfW() <= 0 || p.halfH() <= 0 || c == editor.selected() || (pad.isMinecraft() && p == area)) continue;
+            drawControl(canvas, p, false);
+        }
+        if (editor.selected() != null) drawControl(canvas, pad.pad(editor.selected()), true);
+        if (pad.isMinecraft() && area.pressed()) drawLook(canvas, area);
+    }
+
+    private void drawControl(Canvas canvas, Pad p, boolean selected) {
+        canvas.save();
+        canvas.translate(p.x(), p.y());
+        alpha = (editor.opacity(p.control) * 255 + 50) / 100;
+        if (pad.isMinecraft()) drawMinecraft(canvas, p);
+        else switch (p.control) {
+            case LEFT_STICK: case RIGHT_STICK: drawStick(canvas, p); break;
+            case DPAD: drawHat(canvas, p); break;
+            case A: drawButton(canvas, p, 0xFF68E3AA); break;
+            case B: drawButton(canvas, p, 0xFFFF827D); break;
+            case X: drawButton(canvas, p, 0xFF78B7FF); break;
+            case Y: drawButton(canvas, p, 0xFFFFD071); break;
+            default: drawButton(canvas, p, ACCENT); break;
+        }
+        alpha = 255;
+        canvas.restore();
+        if (selected) {
+            float d = getResources().getDisplayMetrics().density;
+            canvas.drawRoundRect(p.x() - p.halfW() - d, p.y() - p.halfH() - d,
+                p.x() + p.halfW() + d, p.y() + p.halfH() + d, 7*d, 7*d, line(ACCENT, 2*d));
         }
     }
 
     private Paint fill(int color) {
         ink.setStyle(Paint.Style.FILL);
-        ink.setColor(color);
+        ink.setColor((color & 0xFFFFFF) | (alpha << 24));
         return ink;
     }
 
     private Paint line(int color, float width) {
         ink.setStyle(Paint.Style.STROKE);
         ink.setStrokeWidth(width);
-        ink.setColor(color);
+        ink.setColor((color & 0xFFFFFF) | (alpha << 24));
         return ink;
     }
 
@@ -208,12 +289,12 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         String text = actions[p.control.ordinal()];
         switch (p.control) {
             case LEFT_STICK: drawStick(canvas, p); return;
-            case RIGHT_STICK: drawLook(canvas, p); return;
             case DPAD: drawHat(canvas, p); return;
             case HOTBAR: drawHotbar(canvas, p); return;
             case RT: color = 0xFFFFA491; bg = 0xFF3B211E; break;
             case LT: color = ACCENT; bg = 0xFF103044; break;
             case A: color = GREEN; bg = 0xFF153824; break;
+            case CONFIRM: color = 0xFFC5B3FF; bg = 0xFF2A2344; break;
             case Y: case LB: case RB: color = AMBER; break;
             case LOOK_MODE:
                 text = I18n.t(pad.isSwipeLook() ? S.ext_mc_swipe : S.ext_mc_stick);
@@ -247,29 +328,33 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     }
 
     private void drawLook(Canvas canvas, Pad p) {
-        float w = p.halfW(), h = p.halfH(), r = Math.min(w, h);
-        canvas.drawRoundRect(-w, -h, w, h, r * .16f, r * .16f, fill(WELL));
-        canvas.drawRoundRect(-w, -h, w, h, r * .16f, r * .16f, line(p.pressed() ? ACCENT : EDGE, r * .016f));
-        if (!pad.isSwipeLook()) {
-            canvas.drawCircle(0, 0, r * .78f, line(EDGE, r * .025f));
-            canvas.drawCircle(pad.lookStickX() * r * .54f, pad.lookStickY() * r * .54f,
-                r * .25f, fill(p.pressed() ? ACCENT : EDGE));
-            return;
-        }
+        float w = 2*p.halfW(), h = 2*p.halfH();
+        if (w <= 0 || h <= 0) return;
+        boolean wide = w >= h;
+        float r = Math.min(60 * getResources().getDisplayMetrics().density, Math.min(w, h) * .18f);
+        canvas.save();
         if (p.pressed()) {
-            float x = Math.max(-w + .12f*r, Math.min(w - .12f*r, p.dx()));
-            float y = Math.max(-h + .12f*r, Math.min(h - .12f*r, p.dy()));
-            canvas.translate(x, y);
+            canvas.translate(p.x() + (pad.isSwipeLook() ? p.dx() : pad.stickOriginX()),
+                p.y() + (pad.isSwipeLook() ? p.dy() : pad.stickOriginY()));
         } else {
-            canvas.translate(0, -r * .15f);
+            canvas.translate(w * (wide ? .636f : .73f), h * (wide ? .415f : .37f));
         }
-        int tint = p.pressed() ? ACCENT : 0xFF8195AA;
-        canvas.drawLine(-r * .1f, 0, r * .1f, 0, line(tint, r * .025f));
-        canvas.drawLine(0, -r * .1f, 0, r * .1f, ink);
-        if (!p.pressed()) {
-            canvas.translate(0, r * .32f);
-            label(canvas, actions[Control.RIGHT_STICK.ordinal()], tint, r * .16f);
+        if (!pad.isSwipeLook()) {
+            canvas.drawCircle(0, 0, r, line(EDGE, r * .04f));
+            canvas.drawCircle(pad.lookStickX() * r * .7f, pad.lookStickY() * r * .7f,
+                r * .29f, fill(p.pressed() ? ACCENT : EDGE));
+        } else {
+            int tint = p.pressed() ? ACCENT : 0xFF8195AA;
+            canvas.drawLine(-r * .2f, 0, r * .2f, 0, line(tint, r * .04f));
+            canvas.drawLine(0, -r * .2f, 0, r * .2f, ink);
+            if (!p.pressed()) {
+                canvas.translate(0, r * .55f);
+                String hint = actions[Control.RIGHT_STICK.ordinal()];
+                ink.setTextSize(r * .25f);
+                label(canvas, hint, tint, r * .25f * Math.min(1f, (wide ? .32f : .41f) * w / ink.measureText(hint)));
+            }
         }
+        canvas.restore();
     }
 
     private void drawStick(Canvas canvas, Pad p) {

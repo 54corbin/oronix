@@ -7,6 +7,8 @@ final class MinecraftGamepadLayout {
     private MinecraftGamepadLayout() {}
 
     static void arrange(PhoneGamepadLogic pad, int width, int height, float density) {
+        // A background gesture plane, below every interactive control in both orientations.
+        pad.place(Control.RIGHT_STICK, width / 2f, height / 2f, width / 2f, height / 2f);
         if (width >= height) {
             float s = Math.min(density * 1.6f, Math.min(width / 660f, height / 310f));
             landscape(pad, width, height, s);
@@ -39,8 +41,7 @@ final class MinecraftGamepadLayout {
         p.place(Control.DPAD, side, middle, 43*s, 43*s);
         p.place(Control.B, side, top + 226*s + extra, 43*s, 20*s);
 
-        float left = 293*s + inset, right = w - 112*s;
-        p.place(Control.RIGHT_STICK, (left + right)/2, middle, (right - left)/2, 92*s + extra/2);
+        p.place(Control.CONFIRM, w - 168*s, top + 219*s + extra, 52*s, 27*s);
         float x = w - 58*s, step = 43*s + extra/3;
         p.place(Control.LOOK_MODE, x, top + 80*s, 46*s, 18*s);
         p.place(Control.LOOK_SPEED, x, top + 80*s + step, 46*s, 18*s);
@@ -68,7 +69,7 @@ final class MinecraftGamepadLayout {
 
         float middle = top + 210*s + extra/2;
         p.place(Control.LEFT_STICK, w*.245f, middle, 75*s, 75*s);
-        p.place(Control.RIGHT_STICK, w*.73f, middle, w*.24f, 91*s + extra/2);
+        p.place(Control.CONFIRM, w*.79f, top + 275*s + extra, 62*s, 25*s);
         float actions = top + 359*s + extra;
         p.place(Control.DPAD, w*.15f, actions, 45*s, 45*s);
         p.place(Control.L3, w*.40f, actions - 26*s, 36*s, 22*s);

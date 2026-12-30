@@ -7,6 +7,8 @@ import today.honkai.oronix.input.PhoneGamepadLogic.Pad;
 
 /** Sparse overrides for one orientation and controller mode. */
 public final class PhoneGamepadLayout {
+    public static final int MIN_SIZE = 50, MAX_SIZE = 180;
+    public static final int MIN_OPACITY = 30, MAX_OPACITY = 100;
     private static final int MAX_LENGTH = 4096;
     private static final class Setting {
         float x = -1, y = -1;
@@ -14,8 +16,6 @@ public final class PhoneGamepadLayout {
     }
 
     private final EnumMap<Control, Setting> settings = new EnumMap<>(Control.class);
-
-    public PhoneGamepadLayout() {}
 
     /** NAME,size,opacity[,x,y]. Reject a malformed record without losing its neighbors. */
     public static PhoneGamepadLayout parse(String text) {
@@ -28,7 +28,7 @@ public final class PhoneGamepadLayout {
                 Control c = Control.valueOf(fields[0]);
                 int size = Integer.parseInt(fields[1]);
                 int opacity = Integer.parseInt(fields[2]);
-                if (size < 50 || size > 180 || opacity < 30 || opacity > 100) continue;
+                if (size < MIN_SIZE || size > MAX_SIZE || opacity < MIN_OPACITY || opacity > MAX_OPACITY) continue;
                 Setting s = new Setting();
                 if (fields.length == 5) {
                     s.x = Float.parseFloat(fields[3]);
@@ -69,13 +69,13 @@ public final class PhoneGamepadLayout {
         s.y = Math.max(0, Math.min(1, yFraction));
     }
 
-    public void setSize(Control c, int percent) { edit(c).size = Math.max(50, Math.min(180, percent)); }
+    public void setSize(Control c, int percent) { edit(c).size = Math.max(MIN_SIZE, Math.min(MAX_SIZE, percent)); }
     public int size(Control c) {
         Setting s = settings.get(c);
         return s == null ? 100 : s.size;
     }
 
-    public void setOpacity(Control c, int percent) { edit(c).opacity = Math.max(30, Math.min(100, percent)); }
+    public void setOpacity(Control c, int percent) { edit(c).opacity = Math.max(MIN_OPACITY, Math.min(MAX_OPACITY, percent)); }
     public int opacity(Control c) {
         Setting s = settings.get(c);
         return s == null ? 100 : s.opacity;

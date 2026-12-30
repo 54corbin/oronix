@@ -43,7 +43,7 @@ public final class PhoneGamepadLayoutTest {
     }
 
     private static void geometry() {
-        PhoneGamepadLogic pad = new PhoneGamepadLogic(null, null);
+        PhoneGamepadLogic pad = new PhoneGamepadLogic(null, null, null);
         PhoneGamepadLayout layout = new PhoneGamepadLayout();
         layout.move(Control.A, .25f, .75f);
         layout.move(Control.B, .25f, .75f);

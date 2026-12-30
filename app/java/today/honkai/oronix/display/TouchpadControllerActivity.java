@@ -20,7 +20,6 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
-import android.view.WindowInsetsController;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.widget.FrameLayout;
@@ -66,7 +65,7 @@ import today.honkai.oronix.ui.SettingsSectionActivity;
  * TrackpadSessionAdapter, CapturedMouseController, ExternalStylusController,
  * WaylandKeyboardController, and WaylandImeController.
  */
-public final class TouchpadControllerActivity extends Activity
+public final class TouchpadControllerActivity extends SystemBarsActivity
     implements WaylandImeHost, WaylandKeyHost, KeyBridgeHost,
                ExternalDisplayController.TouchpadHostCallback, DimWakeContainer.DimHost {
 
@@ -110,8 +109,6 @@ public final class TouchpadControllerActivity extends Activity
     private TouchpadTopBarView topBar;
     private View topDivider;
     private View gamepadHandle;
-    private int previousBarsBehavior;
-    private int previousSystemUi;
     private TouchpadModifierBarView modBar;
     private FrameLayout trackpadFrame;
     private TrackpadView trackpadView;
@@ -374,7 +371,6 @@ public final class TouchpadControllerActivity extends Activity
         applyOledDimState();
         refreshWindowDock();
         if (hasWindowFocus()) {
-            if (gamepadView != null) applyGamepadBars(true);
             syncGamepadFocus(true);
             WaylandServer.syncClipboardFromAndroid(this);
             int mask = railLogic.getActiveVirtualModMask();
@@ -412,7 +408,6 @@ public final class TouchpadControllerActivity extends Activity
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         syncGamepadFocus(hasFocus);
-        if (hasFocus && resumed && gamepadView != null) applyGamepadBars(true);
         if (hasFocus) {
             WaylandServer.syncClipboardFromAndroid(this);
             if (!isStartMenuOpen()) {
@@ -449,10 +444,7 @@ public final class TouchpadControllerActivity extends Activity
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        if (gamepadView != null) {
-            gamepadView.cancelTouches();
-            applyGamepadBars(true);
-        }
+        if (gamepadView != null) gamepadView.cancelTouches();
         dismissDockMenu();
         syncLayoutForConfig(newConfig);
         trackpadAdapter.syncSettings(this);
@@ -546,22 +538,24 @@ public final class TouchpadControllerActivity extends Activity
         trackpadAdapter.cancelActiveGesture(now);
         if (stylusController != null) stylusController.onWindowFocusLost(now);
         ime.setSoftInputSuspended(true);
-        gamepadView = new PhoneGamepadView(this, phonePad);
+        gamepadView = new PhoneGamepadView(this, phonePad, InputPrefs.phoneLayouts(this));
         // Leave the app launcher above the controller, and the keyboard/mouse target underneath.
         trackpadFrame.addView(gamepadView, trackpadFrame.indexOfChild(gamepadHandle),
             new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         modBar.setVisibility(View.GONE);
         topBar.setGamepadMode(true);
         setGamepadToolbarExpanded(false);
-        rememberSystemBars();
-        applyGamepadBars(true);
+        root.requestApplyInsets();
         dockView.updateVisibility();
         syncGamepadFocus(hasWindowFocus());
     }
 
     private void closePhoneGamepad() {
         if (phonePad == null) return;
-        if (gamepadView != null) gamepadView.setTarget(0, "", false);
+        if (gamepadView != null) {
+            gamepadView.cancelEditing();
+            gamepadView.setTarget(0, "", false);
+        }
         phonePad.close();
         phonePad = null;
         if (gamepadView == null) return;
@@ -571,7 +565,7 @@ public final class TouchpadControllerActivity extends Activity
         modBar.setVisibility(View.VISIBLE);
         topBar.setGamepadMode(false);
         setGamepadToolbarExpanded(true);
-        applyGamepadBars(false);
+        root.requestApplyInsets();
         dockView.updateVisibility();
         syncCaptureChip();
         syncTabletPill();
@@ -601,35 +595,9 @@ public final class TouchpadControllerActivity extends Activity
 
     /* ======================== UI ASSEMBLY & INSETS ======================== */
 
-    @SuppressWarnings("deprecation")
-    private void rememberSystemBars() {
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController controller = getWindow().getInsetsController();
-            if (controller != null) previousBarsBehavior = controller.getSystemBarsBehavior();
-        } else {
-            previousSystemUi = getWindow().getDecorView().getSystemUiVisibility();
-        }
-    }
-
-    @SuppressWarnings("deprecation")
-    private void applyGamepadBars(boolean immersive) {
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController controller = getWindow().getInsetsController();
-            if (controller != null) {
-                int bars = WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars();
-                controller.setSystemBarsBehavior(immersive
-                    ? WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE : previousBarsBehavior);
-                if (immersive) controller.hide(bars);
-                else controller.show(bars);
-            }
-        } else {
-            getWindow().getDecorView().setSystemUiVisibility(immersive
-                ? previousSystemUi | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
-                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                : previousSystemUi);
-        }
-        root.requestApplyInsets();
+    private boolean immersivePad() {
+        return gamepadView != null && ViewportLayoutLogic.shouldHideSystemBars(
+            DisplayPrefs.getStatusBarMode(this), isLandscape, isInMultiWindowMode());
     }
 
     @SuppressWarnings("deprecation")
@@ -637,7 +605,7 @@ public final class TouchpadControllerActivity extends Activity
         if (Build.VERSION.SDK_INT >= 30) {
             root.setOnApplyWindowInsetsListener((v, insets) -> {
                 // Transient bars overlay the pad. Never move controls underneath held fingers.
-                int bars = gamepadView != null && !isInMultiWindowMode()
+                int bars = immersivePad()
                     ? WindowInsets.Type.captionBar() : WindowInsets.Type.systemBars();
                 Insets sys = insets.getInsets(bars
                     | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
@@ -654,7 +622,7 @@ public final class TouchpadControllerActivity extends Activity
             root.setOnApplyWindowInsetsListener((v, insets) -> {
                 boolean imeVis = insets.getSystemWindowInsetBottom() > dp(120);
                 WindowInsets out;
-                if (gamepadView != null && !isInMultiWindowMode()) {
+                if (immersivePad()) {
                     DisplayCutout cutout = insets.getDisplayCutout();
                     Insets safe = cutout == null ? Insets.NONE : Insets.of(cutout.getSafeInsetLeft(),
                         cutout.getSafeInsetTop(), cutout.getSafeInsetRight(), cutout.getSafeInsetBottom());
@@ -698,6 +666,12 @@ public final class TouchpadControllerActivity extends Activity
             @Override public void onDimButtonClicked() { oledDimmed = !oledDimmed; applyOledDimState(); }
             @Override public void onKbdButtonClicked() { ime.toggleManualIme(); }
             @Override public void onToggleGamepad() { dismissStartMenu(); togglePhoneGamepad(); }
+            @Override public void onEditGamepadLayout() {
+                if (gamepadView == null) return;
+                dismissStartMenu();
+                setGamepadToolbarExpanded(false);
+                gamepadView.startEditing(trackpadFrame, gamepadHandle, startMenu.getRootView());
+            }
             @Override public void onCollapseGamepadToolbar() {
                 if (gamepadView == null) return;
                 dismissStartMenu();
@@ -1030,6 +1004,7 @@ public final class TouchpadControllerActivity extends Activity
         if (!isAlive()) return;
         if (isStartMenuOpen()) { dismissStartMenu(); return; }
         if (dockMenu != null && dockMenu.isShowing()) { dismissDockMenu(); return; }
+        if (gamepadView != null && gamepadView.cancelEditing()) return;
         if (phonePad != null) { closePhoneGamepad(); return; }
         if (activeWinId > 0 && hasOpenPopups() && WaylandServer.dismissPopups(activeWinId)) return;
         if (oledDimmed) { oledDimmed = false; applyOledDimState(); return; }

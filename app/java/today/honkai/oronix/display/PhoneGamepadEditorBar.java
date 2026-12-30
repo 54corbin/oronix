@@ -17,6 +17,7 @@ import java.util.function.IntConsumer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.R;
 import today.honkai.oronix.S;
+import today.honkai.oronix.input.PhoneGamepadLayout;
 
 /** Overlay only: moving the editor never resizes the underlying gamepad. */
 final class PhoneGamepadEditorBar extends LinearLayout {
@@ -32,12 +33,14 @@ final class PhoneGamepadEditorBar extends LinearLayout {
     private static final int ACCENT = 0xFFA2EAFF;
     private static final int TEXT = 0xFFE5E7EB;
     private final TextView selection;
+    private final Host host;
     private final TextView reset;
     private final Adjustment sizeControl;
     private final Adjustment opacityControl;
 
     PhoneGamepadEditorBar(Context ctx, Host host) {
         super(ctx);
+        this.host = host;
         setOrientation(VERTICAL);
         setBackgroundColor(0xFA090C12);
         setPadding(dp(4), 0, dp(4), 0);
@@ -72,14 +75,18 @@ final class PhoneGamepadEditorBar extends LinearLayout {
         controls.setGravity(Gravity.CENTER_VERTICAL);
         scroll.addView(controls);
         addView(scroll, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        sizeControl = new Adjustment(ctx, S.ext_gamepad_size, 50, 180, host::onSize);
-        opacityControl = new Adjustment(ctx, S.ext_gamepad_opacity, 30, 100, host::onOpacity);
+        sizeControl = new Adjustment(ctx, S.ext_gamepad_size,
+            PhoneGamepadLayout.MIN_SIZE, PhoneGamepadLayout.MAX_SIZE, host::onSize);
+        opacityControl = new Adjustment(ctx, S.ext_gamepad_opacity,
+            PhoneGamepadLayout.MIN_OPACITY, PhoneGamepadLayout.MAX_OPACITY, host::onOpacity);
         controls.addView(sizeControl, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 1));
         controls.addView(opacityControl, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 1));
         reset = pill(controls, S.common_reset, TEXT, v -> host.onReset());
         pill(controls, S.ext_gamepad_reset_all, 0xFFFCA5A5, v -> host.onResetAll());
         sync(null, 100, 100);
     }
+
+    void cancel() { host.onFinish(false); }
 
     private void moveBar(View arrow) {
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) getLayoutParams();

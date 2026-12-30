@@ -40,6 +40,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
         void onKbdButtonClicked();
         void onToggleGamepad();
         void onToggleMinecraft();
+        void onEditGamepadLayout();
         void onCollapseGamepadToolbar();
         void onAppsButtonClicked();
         void onExitButtonClicked();
@@ -60,6 +61,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
     private final ImageButton gamepadBtn;
     private final ImageButton collapseBtn;
     private final TextView minecraftBtn;
+    private final TextView layoutBtn;
     private final TextView touchpadBtn;
     private final TextView exitBtn;
     private boolean gamepadMode;
@@ -198,6 +200,11 @@ final class TouchpadTopBarView extends DimWakeContainer {
         minecraftBtn.setOnClickListener(v -> host.onToggleMinecraft());
         row.addView(minecraftBtn, new LinearLayout.LayoutParams(cplp));
 
+        layoutBtn = buildPill(ctx, I18n.t(S.ext_gamepad_layout), COLOR_BTN_OFF, COLOR_BTN_STROKE, Color.WHITE);
+        layoutBtn.setVisibility(View.GONE);
+        layoutBtn.setOnClickListener(v -> host.onEditGamepadLayout());
+        row.addView(layoutBtn, new LinearLayout.LayoutParams(cplp));
+
         gamepadBtn = buildIconButton(ctx, R.drawable.ic_gamepad, I18n.t(S.setsec_ext_phone_gamepad_title));
         gamepadBtn.setOnClickListener(v -> {
             if (gamepadMode) host.onAppsButtonClicked();
@@ -275,9 +282,11 @@ final class TouchpadTopBarView extends DimWakeContainer {
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         if (gamepadMode) {
             // Reserve both icons and their margins even with large fonts or long translations.
-            int limit = Math.max(0, (MeasureSpec.getSize(widthSpec) - dp(getContext(), 112)) / 2);
+            int space = Math.max(0, MeasureSpec.getSize(widthSpec) - dp(getContext(), 112));
+            int limit = space * 3 / 8;
             if (minecraftBtn.getMaxWidth() != limit) minecraftBtn.setMaxWidth(limit);
             if (touchpadBtn.getMaxWidth() != limit) touchpadBtn.setMaxWidth(limit);
+            if (layoutBtn.getMaxWidth() != space / 4) layoutBtn.setMaxWidth(space / 4);
         }
         super.onMeasure(widthSpec, heightSpec);
     }
@@ -300,6 +309,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
         kbdBtn.setVisibility(active ? View.GONE : View.VISIBLE);
         exitBtn.setVisibility(active ? View.GONE : View.VISIBLE);
         minecraftBtn.setVisibility(active ? View.VISIBLE : View.GONE);
+        layoutBtn.setVisibility(active ? View.VISIBLE : View.GONE);
         collapseBtn.setVisibility(active ? View.VISIBLE : View.GONE);
         touchpadBtn.setVisibility(active ? View.VISIBLE : View.GONE);
         // Keep a launcher available for games that enumerate controllers only at startup.
@@ -452,7 +462,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
                 b.setLayoutParams(llp);
             }
         }
-        TextView[] pills = { capturePill, tabletPill, minecraftBtn, exitBtn, touchpadBtn };
+        TextView[] pills = { capturePill, tabletPill, minecraftBtn, layoutBtn, exitBtn, touchpadBtn };
         for (TextView pill : pills) {
             pill.setPadding(pillPadH, pillPadV, pillPadH, pillPadV);
             ViewGroup.LayoutParams lp = pill.getLayoutParams();

@@ -17,12 +17,29 @@ final class MinecraftGamepadLogic {
     private final PhoneGamepadLogic.KeyboardMouse out;
     private final boolean[] held = new boolean[TrackpadLogic.BTN_MIDDLE + 1];
     private int modifiers, heldSlot;
-    private boolean prevSlot, nextSlot, changed;
+    private boolean changed;
 
     MinecraftGamepadLogic(PhoneGamepadLogic.KeyboardMouse out) { this.out = out; }
 
     static boolean matches(String title) {
         return title != null && TITLE.matcher(title).find();
+    }
+
+    /** Defer one-shot actions until lift: a swipe starting on Menu should not pause the game. */
+    void tap(int winId, Control c) {
+        int code;
+        switch (c) {
+            case CONFIRM: code = TrackpadLogic.BTN_LEFT; break;
+            case START: code = KeybindingLogic.EVDEV_ESC; break;
+            case X: code = KEY_F; break;
+            case Y: code = KEY_E; break;
+            case LB: out.wheel(winId, -1); return;
+            case RB: out.wheel(winId, 1); return;
+            default: return;
+        }
+        if (held[code]) return; // Do not cancel a simultaneous attack/mine hold.
+        press(winId, code, true);
+        press(winId, code, false);
     }
 
     private void press(int winId, int code, boolean down) {
@@ -61,20 +78,10 @@ final class MinecraftGamepadLogic {
         axis(winId, hat.dx(), KEY_LEFT, KEY_RIGHT);
         axis(winId, hat.dy(), KEY_UP, KEY_DOWN);
         press(winId, KeybindingLogic.EVDEV_SPACE, pad.pad(Control.A).pressed());
-        press(winId, KEY_F, pad.pad(Control.X).pressed());
-        press(winId, KEY_E, pad.pad(Control.Y).pressed());
         press(winId, KeybindingLogic.EVDEV_TAB, pad.pad(Control.SELECT).pressed());
-        press(winId, KeybindingLogic.EVDEV_ESC, pad.pad(Control.START).pressed());
         press(winId, TrackpadLogic.BTN_LEFT, pad.pad(Control.RT).pressed());
         press(winId, TrackpadLogic.BTN_RIGHT, pad.pad(Control.LT).pressed());
         press(winId, TrackpadLogic.BTN_MIDDLE, pad.pad(Control.R3).pressed());
-
-        boolean lb = pad.pad(Control.LB).pressed(), rb = pad.pad(Control.RB).pressed();
-        if (lb && !prevSlot) out.wheel(winId, -1);
-        if (rb && !nextSlot) out.wheel(winId, 1);
-        changed |= lb != prevSlot || rb != nextSlot;
-        prevSlot = lb;
-        nextSlot = rb;
 
         int slot = pad.pad(Control.HOTBAR).slot();
         if (heldSlot != slot) {
