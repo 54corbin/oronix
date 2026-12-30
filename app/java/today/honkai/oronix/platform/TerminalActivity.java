@@ -180,6 +180,7 @@ public final class TerminalActivity extends SystemBarsActivity {
     private final Map<Integer, ShellTab> shellTabs = new LinkedHashMap<>();
     private TerminalTabsLogic tabs;
     private LinearLayout tabRow;
+    private TextView addTabButton;
     private android.widget.FrameLayout terminalHost;
     private WebView primaryWebView;
     private String primaryStatus;
@@ -198,7 +199,6 @@ public final class TerminalActivity extends SystemBarsActivity {
             view = createTerminalWebView();
         }
     }
-    private TextView titleView;
     private TextView statusView;
     private LinearLayout sigkillBannerHost;
     private TextView ctrlBtn;
@@ -259,46 +259,14 @@ public final class TerminalActivity extends SystemBarsActivity {
             root.setFitsSystemWindows(true);
         }
 
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(0xFF161B22);
-        bar.setPadding(dp(8), dp(6), dp(12), dp(6));
-
-        ImageView back = new ImageView(this);
-        back.setImageResource(R.drawable.ic_back);
-        back.setImageTintList(ColorStateList.valueOf(0xFFE6EDF3));
-        back.setContentDescription(I18n.t(S.common_back));
-        back.setPadding(dp(8), dp(8), dp(8), dp(8));
-        back.setBackground(UiKit.rippleCircle(this, 0xFF30363D));
-        back.setOnClickListener(v -> finish());
-        back.setFocusable(false);
-        bar.addView(back, new LinearLayout.LayoutParams(dp(38), dp(38)));
-
-        titleView = UiKit.text(this, app != null ? app.name : inst.name, 15.5f, 0xFFE6EDF3, UiKit.SANS_MED);
-        UiKit.ellipsizeSingle(titleView);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.setMarginStart(dp(6));
-        bar.addView(titleView, tlp);
-
-        statusView = UiKit.text(this, I18n.t(S.term_connecting), 12f, 0xFF8B949E, UiKit.SANS);
-        bar.addView(statusView);
-
-        root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(buildTabBar(app != null ? app.name : inst.name), new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         sigkillBannerHost = new LinearLayout(this);
         sigkillBannerHost.setOrientation(LinearLayout.VERTICAL);
         sigkillBannerHost.setVisibility(View.GONE);
         root.addView(sigkillBannerHost, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        HorizontalScrollView tabScroll = new HorizontalScrollView(this);
-        tabScroll.setHorizontalScrollBarEnabled(false);
-        tabScroll.setBackgroundColor(0xFF161B22);
-        tabRow = new LinearLayout(this);
-        tabRow.setOrientation(LinearLayout.HORIZONTAL);
-        tabScroll.addView(tabRow);
-        root.addView(tabScroll, new LinearLayout.LayoutParams(-1, -2));
 
         terminalHost = new android.widget.FrameLayout(this);
         primaryWebView = createTerminalWebView();
@@ -360,49 +328,105 @@ public final class TerminalActivity extends SystemBarsActivity {
 
     private void setPrimaryStatus(String status) {
         primaryStatus = status;
-        if (tabs.selectedId() == 0) statusView.setText(status);
+        if (tabs.selectedId() == 0) showStatus(status);
     }
 
-    private void renderTabs() {
-        tabRow.removeAllViews();
-        for (int id : tabs.ids()) {
-            LinearLayout item = new LinearLayout(this);
-            item.setGravity(Gravity.CENTER_VERTICAL);
-            item.setBackgroundColor(id == tabs.selectedId() ? 0xFF30363D : 0xFF161B22);
-            String label = id == 0 ? titleView.getText().toString() : I18n.t(S.term_shell_tab, id);
-            TextView name = UiKit.text(this, label, 13f, 0xFFE6EDF3, UiKit.SANS_MED);
-            name.setMaxWidth(dp(180));
-            UiKit.ellipsizeSingle(name);
-            name.setPadding(dp(12), dp(12), dp(12), dp(12));
-            name.setMinHeight(dp(48));
-            name.setSelected(id == tabs.selectedId());
-            name.setOnClickListener(v -> selectTab(id));
-            item.addView(name);
-            if (id > 0) {
-                TextView close = UiKit.text(this, "×", 20f, 0xFFE6EDF3, UiKit.SANS);
-                close.setGravity(Gravity.CENTER);
-                close.setContentDescription(I18n.t(S.term_close_tab, label));
-                close.setOnClickListener(v -> UiKit.styledConfirmDialog(this, new UiKit.Palette(true),
-                    I18n.t(S.term_close_tab, label), I18n.t(S.term_close_tab_message),
-                    I18n.t(S.common_ok), true, () -> closeShellTab(id, true)));
-                item.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
-            }
-            tabRow.addView(item);
-            if (id == tabs.selectedId()) item.post(() -> item.requestRectangleOnScreen(
-                new android.graphics.Rect(0, 0, item.getWidth(), item.getHeight()), true));
-        }
-        TextView add = UiKit.text(this, "+", 24f, 0xFFE6EDF3, UiKit.SANS);
-        add.setGravity(Gravity.CENTER);
-        add.setContentDescription(I18n.t(S.term_new_tab));
-        add.setEnabled(tabs.ids().length < TerminalTabsLogic.MAX_TABS);
-        add.setAlpha(add.isEnabled() ? 1f : 0.35f);
-        add.setOnClickListener(v -> {
+    private void showStatus(String status) {
+        statusView.setText(status);
+        statusView.setTooltipText(status);
+    }
+
+    private LinearLayout buildTabBar(String primaryLabel) {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBaselineAligned(false);
+        bar.setBackgroundColor(0xFF161B22);
+
+        ImageView back = new ImageView(this);
+        back.setImageResource(R.drawable.ic_back);
+        back.setImageTintList(ColorStateList.valueOf(0xFFE6EDF3));
+        back.setContentDescription(I18n.t(S.common_back));
+        back.setPadding(dp(13), dp(13), dp(13), dp(13));
+        back.setBackground(UiKit.rippleCircle(this, 0xFF30363D));
+        back.setOnClickListener(v -> finish());
+        back.setFocusable(false);
+        bar.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        // The main tab doubles as the title. Only the tabs scroll, not the actions.
+        HorizontalScrollView tabScroll = new HorizontalScrollView(this);
+        tabScroll.setHorizontalScrollBarEnabled(false);
+        tabRow = new LinearLayout(this);
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabRow.addView(createTab(0, primaryLabel));
+        tabScroll.addView(tabRow);
+        tabScroll.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> revealSelectedTab());
+        bar.addView(tabScroll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        statusView = UiKit.text(this, "", 12f, 0xFF8B949E, UiKit.SANS);
+        UiKit.ellipsizeSingle(statusView);
+        statusView.setMaxWidth(dp(112));
+        statusView.setPadding(dp(8), 0, 0, 0);
+        statusView.setGravity(Gravity.CENTER_VERTICAL);
+        bar.addView(statusView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)));
+
+        addTabButton = UiKit.text(this, "+", 24f, 0xFFE6EDF3, UiKit.SANS);
+        addTabButton.setGravity(Gravity.CENTER);
+        addTabButton.setContentDescription(I18n.t(S.term_new_tab));
+        addTabButton.setBackground(UiKit.rippleCircle(this, 0xFF30363D));
+        addTabButton.setOnClickListener(v -> {
             int id = TerminalSessionManager.allocateTermId();
             if (!tabs.add(id)) return;
             attachShellTab(id);
             selectTab(id);
         });
-        tabRow.addView(add, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        bar.addView(addTabButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        return bar;
+    }
+
+    private LinearLayout createTab(int id, String label) {
+        LinearLayout item = new LinearLayout(this);
+        item.setTag(id);
+        item.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = UiKit.text(this, label, 14f, 0xFFE6EDF3, UiKit.SANS_MED);
+        UiKit.ellipsizeSingle(name);
+        name.setTooltipText(label);
+        name.setMinWidth(dp(48));
+        name.setMaxWidth(dp(180));
+        name.setMinHeight(dp(48));
+        name.setGravity(Gravity.CENTER);
+        name.setPadding(dp(10), 0, dp(10), 0);
+        name.setOnClickListener(v -> selectTab(id));
+        item.addView(name);
+        if (id > 0) {
+            TextView close = UiKit.text(this, "×", 20f, 0xFFE6EDF3, UiKit.SANS);
+            close.setGravity(Gravity.CENTER);
+            close.setContentDescription(I18n.t(S.term_close_tab, label));
+            close.setOnClickListener(v -> UiKit.styledConfirmDialog(this, new UiKit.Palette(true),
+                I18n.t(S.term_close_tab, label), I18n.t(S.term_close_tab_message),
+                I18n.t(S.common_ok), true, () -> closeShellTab(id, true)));
+            item.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        }
+        return item;
+    }
+
+    private void revealSelectedTab() {
+        View item = tabRow.findViewWithTag(tabs.selectedId());
+        if (item != null && item.isLaidOut()) item.requestRectangleOnScreen(
+            new android.graphics.Rect(0, 0, item.getWidth(), item.getHeight()), true);
+    }
+
+    private void updateTabBar() {
+        int count = tabRow.getChildCount();
+        for (int i = 0; i < count; i++) {
+            View item = tabRow.getChildAt(i);
+            boolean selected = item.getTag().equals(tabs.selectedId());
+            item.setSelected(selected);
+            item.setBackgroundColor(selected && count > 1 ? 0xFF30363D : Color.TRANSPARENT);
+        }
+        addTabButton.setEnabled(count < TerminalTabsLogic.MAX_TABS);
+        addTabButton.setAlpha(addTabButton.isEnabled() ? 1f : 0.35f);
+        revealSelectedTab();
     }
 
     private void selectTab(int id) {
@@ -414,7 +438,7 @@ public final class TerminalActivity extends SystemBarsActivity {
         webView = tab != null ? tab.view : primaryWebView;
         primaryWebView.setVisibility(id == 0 ? View.VISIBLE : View.GONE);
         for (ShellTab other : shellTabs.values()) other.view.setVisibility(other.id == id ? View.VISIBLE : View.GONE);
-        statusView.setText(tab != null ? tab.status : (primaryStatus != null ? primaryStatus : I18n.t(S.term_connecting)));
+        showStatus(tab != null ? tab.status : (primaryStatus != null ? primaryStatus : I18n.t(S.term_connecting)));
         webView.requestFocus();
         WebView selectedView = webView;
         selectedView.post(() -> {
@@ -422,12 +446,13 @@ public final class TerminalActivity extends SystemBarsActivity {
                 selectedView.evaluateJavascript("window.activateTerminal && window.activateTerminal()", null);
             }
         });
-        renderTabs();
+        updateTabBar();
     }
 
     private void attachShellTab(int id) {
         ShellTab tab = new ShellTab(id);
         shellTabs.put(id, tab);
+        tabRow.addView(createTab(id, I18n.t(S.term_shell_tab, id)));
         tab.view.setVisibility(View.GONE);
         terminalHost.addView(tab.view, new android.widget.FrameLayout.LayoutParams(-1, -1));
         tab.ui = new TerminalSessionManager.DedicatedTerminalUi() {
@@ -443,20 +468,20 @@ public final class TerminalActivity extends SystemBarsActivity {
                 update(() -> {
                     tab.status = instId;
                     loadTerminalUrl(tab.view, pageUrl);
-                    if (tabs.selectedId() == id) statusView.setText(tab.status);
+                    if (tabs.selectedId() == id) showStatus(tab.status);
                 });
             }
             @Override public void onStartFailed(String status, String toast) {
                 update(() -> {
                     tab.status = status != null ? status : I18n.t(S.term_start_failed);
-                    if (tabs.selectedId() == id) statusView.setText(tab.status);
+                    if (tabs.selectedId() == id) showStatus(tab.status);
                     if (toast != null) Toast.makeText(TerminalActivity.this, toast, Toast.LENGTH_SHORT).show();
                 });
             }
             @Override public void onExited(ReliabilityMonitor.Incident inc) {
                 update(() -> {
                     tab.status = I18n.t(S.term_exited);
-                    if (tabs.selectedId() == id) statusView.setText(tab.status);
+                    if (tabs.selectedId() == id) showStatus(tab.status);
                     if (inc != null && inc.diagnosis.verdict != ReliabilityLogic.Verdict.USER_STOPPED) showSigkillBanner(inc);
                 });
             }
@@ -471,6 +496,7 @@ public final class TerminalActivity extends SystemBarsActivity {
         if (tab == null) return;
         tab.closed = true;
         tabs.remove(id);
+        tabRow.removeView(tabRow.findViewWithTag(id));
         TerminalSessionManager.detachDedicatedUi(id, tab.ui, stop);
         if (webView == tab.view) webView = null;
         destroyTerminalView(tab.view);
