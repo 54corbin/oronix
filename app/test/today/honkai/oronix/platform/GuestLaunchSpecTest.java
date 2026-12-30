@@ -1,5 +1,7 @@
 package today.honkai.oronix.platform;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 import java.util.function.Supplier;
@@ -34,31 +36,44 @@ public final class GuestLaunchSpecTest {
         check(limited.runtimeHostDir == null && !limited.hasApiTools, "late binds affected launch");
         slots[127] = "/bad\0bind";
         GuestLaunchSpec invalid = spec(slots);
-        check(!invalid.valid && invalid.preparedBinds == null, "embedded NUL in last retained slot");
+        check(!invalid.valid && invalid.preparedBinds != null, "embedded NUL in last retained slot");
         check(spec((String[]) null).preparedBinds.isEmpty() && spec().preparedBinds.isEmpty(), "no binds");
     }
 
     private static void testRuntimeDir() {
         for (String suffix : new String[] { "", ":rw", "///", "/:rw" }) {
-            GuestLaunchSpec launch = spec("/first:/run/user/0" + suffix, "/second:/run/user/0");
+            GuestLaunchSpec launch = spec("/first:/run/user/0" + suffix,
+                "/sock:/run/user/0/wayland-0:ro", "/second:/run/user/0");
             check("/first".equals(launch.runtimeHostDir), "first writable runtime " + suffix);
+            check(launch.preparedBinds.equals(List.of("/first:/run/user/0" + suffix, "/sock:/run/user/0/wayland-0:ro")),
+                "deduplicate exact runtime binds while preserving subpaths " + suffix);
         }
-        check(spec("/first:/run/user/0:ro", "/second:/run/user/0:rw").runtimeHostDir == null,
-            "read-only runtime takes precedence");
-        check(spec("/run/user/0", "/second:/run/user/0:rw").runtimeHostDir == null,
-            "bare runtime takes precedence");
+        GuestLaunchSpec roFirst = spec("/first:/run/user/0:ro", "/second:/run/user/0:rw");
+        check(roFirst.runtimeHostDir == null && roFirst.preparedBinds.equals(List.of("/first:/run/user/0:ro")),
+            "read-only runtime takes precedence and drops shadowed bind");
+        GuestLaunchSpec bareFirst = spec("/run/user/0", "/second:/run/user/0:rw");
+        check(bareFirst.runtimeHostDir == null && bareFirst.preparedBinds.equals(List.of("/run/user/0")),
+            "bare runtime takes precedence and drops shadowed bind");
         check(spec("/a:/run/user/00", "/b:/run/user/0/bus").runtimeHostDir == null,
             "runtime requires an exact guest");
         String[] malformed = { ":/run/user/0", "relative:host:/run/user/0", "/a:/run/user/0:",
             "/b:/run/user/0:RO", "/c:/run/user/0:bad", "/d:/run/user/0:rw:ro" };
         check(spec(malformed).runtimeHostDir == null, "invalid runtime bind");
-        check("relative".equals(spec("relative:host:/run/user/0", "relative:/run/user/0").runtimeHostDir),
-            "skip malformed bind before a valid relative host");
-        for (String host : new String[] { "a".repeat(4064), "文本".repeat(676) + "🍉🍉" }) {
+        GuestLaunchSpec relative = spec("relative:host:/run/user/0", "relative:/run/user/0:rw");
+        String expectedRel = new File("relative").getAbsolutePath();
+        check(expectedRel.equals(relative.runtimeHostDir)
+            && relative.preparedBinds.equals(List.of("relative:host:/run/user/0", "relative:/run/user/0:rw")),
+            "resolve relative runtime host to absolute path while keeping raw -b");
+        for (String host : new String[] { "/" + "a".repeat(4063), "/" + "文本".repeat(676) + "aaa🍉" }) {
+            check(host.getBytes(StandardCharsets.UTF_8).length == 4064, "test fixture exact 4064 UTF-8 bytes");
             check(host.equals(spec(host + ":/run/user/0:rw").runtimeHostDir), "4064 UTF-8 bytes");
             check(spec(host + "a:/run/user/0", "/next:/run/user/0").runtimeHostDir == null,
                 "oversized first host takes precedence");
         }
+        int cwdBytes = new File("x").getAbsolutePath().getBytes(StandardCharsets.UTF_8).length;
+        String oversizedRel = "x".repeat(Math.max(1, 4066 - cwdBytes));
+        check(spec(oversizedRel + ":/run/user/0:rw", "/next:/run/user/0").runtimeHostDir == null,
+            "length check applies after resolving relative runtime path");
     }
 
     private static void testUser() {

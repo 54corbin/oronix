@@ -85,7 +85,7 @@ final class GuestEnvBuilder {
             env.put("LOGNAME", user);
         }
 
-        env.put("XDG_RUNTIME_DIR", "/run/user/0");
+        env.put("XDG_RUNTIME_DIR", GuestLaunchSpec.RUNTIME_GUEST_DIR);
         env.put("WAYLAND_DISPLAY", "wayland-0");
         env.putIfAbsent("SDL_JOYSTICK_DISABLE_UDEV", "1");
         boolean hasUsbSdlHid = spec.runtimeHostDir != null && spec.usbSdlHid;
@@ -93,12 +93,12 @@ final class GuestEnvBuilder {
         env.putIfAbsent("APPIMAGE_EXTRACT_AND_RUN", "1");
         if (pulseServer != null && !pulseServer.isEmpty()) {
             env.put("PULSE_SERVER", pulseServer);
-            env.put("PULSE_COOKIE", "/run/user/0/pulse-cookie");
+            env.put("PULSE_COOKIE", GuestLaunchSpec.RUNTIME_GUEST_DIR + "/pulse-cookie");
             // Skip PipeWire probing in OpenAL Soft.
             env.putIfAbsent("ALSOFT_DRIVERS", "pulse,null");
         }
         if (hasSessionBus) {
-            env.put("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/0/bus");
+            env.put("DBUS_SESSION_BUS_ADDRESS", "unix:path=" + GuestLaunchSpec.RUNTIME_GUEST_DIR + "/bus");
             // PortalBridge does not run org.a11y.Bus.
             env.putIfAbsent("NO_AT_BRIDGE", "1");
             env.putIfAbsent("GTK_A11Y", "none");

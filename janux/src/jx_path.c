@@ -1322,30 +1322,55 @@ static void init_ipc_dir(const char *state_dir) {
     g_ipc_dir[0] = '\0';
     g_ipc_dir_len = 0;
     if (state_dir) {
-        long r = canonicalize_path(state_dir, O_PATH, g_ipc_dir, sizeof(g_ipc_dir));
+        long r = canonicalize_path(state_dir, O_PATH | O_DIRECTORY, g_ipc_dir, sizeof(g_ipc_dir));
         if (r > 0) {
+            if (r == 1) {
+                write_str(2, "janux: invalid --state-dir host directory\n");
+                sc1(__NR_exit_group, 2);
+            }
             g_ipc_dir_len = (size_t)r;
             return;
         }
-        /* The state directory may be created on first use. Resolve its parent now. */
+        if (r != -ENOENT) {
+            write_str(2, "janux: --state-dir is not a directory\n");
+            sc1(__NR_exit_group, 2);
+        }
+        /* The final directory may be created on first use under an existing directory parent. */
         size_t len = non_root_path_len(state_dir);
-        if (!len || len >= sizeof(g_ipc_dir)) return;
+        if (!len || len >= sizeof(g_ipc_dir)) {
+            write_str(2, "janux: invalid --state-dir host directory\n");
+            sc1(__NR_exit_group, 2);
+        }
+        char buf[PATH_MAX_LEN];
+        memcpy(buf, state_dir, len);
+        buf[len] = '\0';
+        struct stat st;
+        if (sc4(__NR_newfstatat, AT_FDCWD, (long)buf, (long)&st, AT_SYMLINK_NOFOLLOW) == 0) {
+            write_str(2, "janux: --state-dir is not a directory\n");
+            sc1(__NR_exit_group, 2);
+        }
         size_t slash = len - 1;
-        while (slash && state_dir[slash] != '/') slash--;
+        while (slash && buf[slash] != '/') slash--;
+        const char *tail = state_dir;
+        size_t tail_len = len;
         size_t prefix = 0;
         if (slash) {
-            char parent[PATH_MAX_LEN];
-            memcpy(parent, state_dir, slash);
-            parent[slash] = '\0';
-            r = canonicalize_path(parent, O_PATH, g_ipc_dir, sizeof(g_ipc_dir));
-            if (r > 0 && (size_t)r + (len - slash) < sizeof(g_ipc_dir)) {
-                prefix = r == 1 ? 0 : (size_t)r;
-                state_dir += slash;
-                len -= slash;
+            buf[slash] = '\0';
+            r = canonicalize_path(buf, O_PATH | O_DIRECTORY, g_ipc_dir, sizeof(g_ipc_dir));
+            if (r <= 0) {
+                write_str(2, "janux: --state-dir parent is not a directory\n");
+                sc1(__NR_exit_group, 2);
             }
+            if ((size_t)r + (len - slash) >= sizeof(g_ipc_dir)) {
+                write_str(2, "janux: --state-dir path too long\n");
+                sc1(__NR_exit_group, 2);
+            }
+            prefix = r == 1 ? 0 : (size_t)r;
+            tail = state_dir + slash;
+            tail_len = len - slash;
         }
-        memcpy(g_ipc_dir + prefix, state_dir, len);
-        g_ipc_dir_len = prefix + len;
+        memcpy(g_ipc_dir + prefix, tail, tail_len);
+        g_ipc_dir_len = prefix + tail_len;
         g_ipc_dir[g_ipc_dir_len] = '\0';
         return;
     }

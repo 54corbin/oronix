@@ -69,7 +69,7 @@ public final class GuestConfigLogic {
     public static final String FALLBACK_LANG = "C.UTF-8";
     public static final String DEFAULT_USERNAME = "user";
 
-    static final int MAX_BINDS = 128;
+    public static final int MAX_BINDS = 128;
     static final int RESERVED_SYSTEM_BINDS = 23;
     public static final int MAX_USER_BINDS = MAX_BINDS - RESERVED_SYSTEM_BINDS;
 

@@ -82,9 +82,20 @@ public final class JanuxArgvBuilderTest {
     private static void testRuntimePrecedence() {
         for (String first : List.of("/first:/run/user/0:ro", "/run/user/0", "/" + "a".repeat(4064) + ":/run/user/0")) {
             String[] binds = {first, "/second:/run/user/0:rw"};
-            checkArgv(JanuxArgvBuilder.build(JANUX, spec(binds, true, null), null), binds,
+            checkArgv(JanuxArgvBuilder.build(JANUX, spec(binds, true, null), null), new String[] {first},
                 JANUX, "--fake-root", "--try-cwd", "/", "--", ROOTFS, SHELL, "-l");
         }
+        String[] dupWritable = {"/first:/run/user/0:rw", "/sock:/run/user/0/wayland-0:ro", "/second:/run/user/0:rw"};
+        checkArgv(JanuxArgvBuilder.build(JANUX, spec(dupWritable, false, "alice"), "id"),
+            new String[] {"/first:/run/user/0:rw", "/sock:/run/user/0/wayland-0:ro"},
+            JANUX, "--try-cwd", "/home/alice", "--state-dir", "/first/.sysv", "--ro-root",
+            "-w", "/tmp", "-w", "/var/tmp", "-w", "/run/user/0", "-w", "/home/alice", "-w", "/mnt",
+            "--", ROOTFS, SHELL, "-lc", "id");
+        String[] relBind = {"rel-rt:/run/user/0:rw"};
+        String absState = new java.io.File("rel-rt").getAbsolutePath() + "/.sysv";
+        checkArgv(JanuxArgvBuilder.build(JANUX, spec(relBind, true, null), "id"), relBind,
+            JANUX, "--fake-root", "--try-cwd", "/", "--state-dir", absState,
+            "--", ROOTFS, SHELL, "-lc", "id");
     }
 
     private static void testLoginAndHome() {

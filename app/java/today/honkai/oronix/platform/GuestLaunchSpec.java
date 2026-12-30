@@ -1,5 +1,6 @@
 package today.honkai.oronix.platform;
 
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -11,7 +12,6 @@ import today.honkai.oronix.core.GuestConfigLogic;
 
 /** Fixed inputs shared by argv and envp, plus an optional live Xwayland display. */
 public final class GuestLaunchSpec {
-    private static final int MAX_BINDS = 128;
     private static final int MAX_RO_WRITABLES = 128;
     static final String RUNTIME_GUEST_DIR = "/run/user/0";
     private static final List<String> PROTECTED_PREFIXES = Collections.unmodifiableList(Arrays.asList(
@@ -50,34 +50,47 @@ public final class GuestLaunchSpec {
         if (!fakeRoot) Collections.addAll(writable, "/tmp", "/var/tmp", RUNTIME_GUEST_DIR, homePath, "/mnt");
         Bind runtime = null;
         boolean usbTools = false, apiTools = false;
-        // Empty slots count toward the limit. Only the original strings go to -b.
-        int limit = binds == null ? 0 : Math.min(binds.length, MAX_BINDS);
+        // Empty slots count toward the limit. Keep only the first exact runtime bind so static and dynamic mounts agree.
+        int limit = binds == null ? 0 : Math.min(binds.length, GuestConfigLogic.MAX_BINDS);
         List<String> snapshot = new ArrayList<>(limit);
         for (int i = 0; i < limit; i++) {
             String raw = binds[i];
             if (raw == null || raw.isEmpty()) continue;
-            snapshot.add(raw);
             Bind bind = Bind.parse(raw);
             if (bind == null) {
                 // Leave syntax errors to Janux, but a NUL cannot be passed through execve.
                 if (hasNul(raw)) inputsValid = false;
+                snapshot.add(raw);
                 continue;
             }
             String guest = bind.guest;
-            if (runtime == null && guest.equals(RUNTIME_GUEST_DIR)) runtime = bind;
+            if (guest.equals(RUNTIME_GUEST_DIR)) {
+                if (runtime != null) continue;
+                runtime = bind;
+            }
+            snapshot.add(raw);
             if (guest.equals(GuestConfigLogic.USB_TOOLS_GUEST_DIR)) usbTools = true;
             if (guest.equals(GuestConfigLogic.API_TOOLS_GUEST_DIR)) apiTools = true;
             if (!fakeRoot && !bind.readOnly && writable.size() < MAX_RO_WRITABLES
                     && shouldAutoWritableBind(guest, homePath)) writable.add(guest);
         }
         valid = inputsValid;
-        preparedBinds = valid ? Collections.unmodifiableList(snapshot) : null;
-        // Janux keeps the first equal-length match, even when we cannot use it for markers.
-        runtimeHostDir = runtime != null && runtime.explicitHost != null && !runtime.readOnly
-            && runtime.explicitHost.getBytes(StandardCharsets.UTF_8).length + 32 <= 4096 ? runtime.explicitHost : null;
+        preparedBinds = Collections.unmodifiableList(snapshot);
+        runtimeHostDir = resolveRuntimeHostDir(runtime);
         hasUsbTools = usbTools;
         hasApiTools = apiTools;
         writablePaths = Collections.unmodifiableList(new ArrayList<>(writable));
+    }
+
+    private static String resolveRuntimeHostDir(Bind runtime) {
+        if (runtime == null || runtime.explicitHost == null || runtime.readOnly) return null;
+        String host = runtime.explicitHost;
+        if (!host.startsWith("/")) host = new File(host).getAbsolutePath();
+        if (!host.startsWith("/")) return null;
+        int end = host.length();
+        while (end > 1 && host.charAt(end - 1) == '/') end--;
+        if (end != host.length()) host = host.substring(0, end);
+        return host.getBytes(StandardCharsets.UTF_8).length + 32 <= 4096 ? host : null;
     }
 
     /** Parse one Janux -b for launch decisions. A bare path has no explicit Android host. */

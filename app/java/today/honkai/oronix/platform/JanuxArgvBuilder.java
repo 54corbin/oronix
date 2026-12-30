@@ -15,7 +15,8 @@ final class JanuxArgvBuilder {
         if (spec.fakeRoot) argv.add("--fake-root");
         Collections.addAll(argv, "--try-cwd", spec.effectiveUsername.isEmpty() ? "/" : spec.homePath);
         if (spec.runtimeHostDir != null) {
-            Collections.addAll(argv, "--state-dir", spec.runtimeHostDir + "/.sysv");
+            String stateDir = "/".equals(spec.runtimeHostDir) ? "/.sysv" : spec.runtimeHostDir + "/.sysv";
+            Collections.addAll(argv, "--state-dir", stateDir);
         }
         if (!spec.fakeRoot) {
             argv.add("--ro-root");

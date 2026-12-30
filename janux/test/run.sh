@@ -268,6 +268,16 @@ suite_fs() {
     for bad in / ///; do
         assert_cli_error "invalid --state-dir" --state-dir "$bad" "${cwd[@]}"
     done
+    local state_file="$BIND_HOST/state_file" state_dangling="$BIND_HOST/state_dangling" state_root="$BIND_HOST/state_root"
+    printf 'not-a-dir\n' > "$state_file"
+    ln -s "$BIND_HOST/no-such-target" "$state_dangling"
+    ln -s / "$state_root"
+    assert_cli_error "--state-dir is not a directory" --state-dir "$state_file" "${cwd[@]}"
+    assert_cli_error "--state-dir is not a directory" --state-dir "$state_file/child" "${cwd[@]}"
+    assert_cli_error "--state-dir is not a directory" --state-dir "$state_dangling" "${cwd[@]}"
+    assert_cli_error "--state-dir is not a directory" --state-dir "$state_dangling///" "${cwd[@]}"
+    assert_cli_error "invalid --state-dir" --state-dir "$state_root" "${cwd[@]}"
+    assert_cli_error "--state-dir parent is not a directory" --state-dir "$BIND_HOST/missing-parent/state" "${cwd[@]}"
     assert_cli_error "invalid --try-cwd" --try-cwd
     assert_cli_error "invalid --state-dir" --state-dir
     assert_cli_error "missing -b" -b

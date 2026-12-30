@@ -7,9 +7,11 @@
 
 `GuestProcessLauncher` takes a `GuestLaunchSpec` for each PTY or pipe launch. The spec validates the rootfs, shell and username, derives the home path and parses the first 128 bind slots once. Null and empty slots count toward the limit. `JanuxArgvBuilder` and `GuestEnvProbe` consume these results.
 
-`SessionResourceStack` uses the same parser to respect user binds, including read-only overrides. The first valid `/run/user/0` bind wins after trimming guest trailing slashes. A bare path, a read-only bind or a host path over 4064 UTF-8 bytes disables Android runtime probes and leaves `runtimeHostDir` unset even if a later bind is writable.
+`SessionResourceStack` uses the same parser to respect user binds, including read-only overrides. The first valid `/run/user/0` bind wins after trimming trailing slashes; later duplicate exact `/run/user/0` binds are dropped from `preparedBinds` (subpaths remain) so static and `--ro-root` mounts agree.
 
-`JanuxArgvBuilder` emits `--state-dir <runtimeHostDir>/.sysv` only when the spec supplies that host directory. Janux never infers state from binds. Without the option it uses `<rootfs>/dev/shm/.sysv` or, if `dev/shm` is absent, `<rootfs>/tmp/.janux-sysv`. This directory holds `dirgen`, SysV IPC, TCP and mount state.
+Relative explicit runtime host paths resolve to absolute paths before the 4064-byte UTF-8 check, probes and `--state-dir`. A bare, read-only or oversized first match disables probes and omits `--state-dir`.
+
+`JanuxArgvBuilder` emits `--state-dir <runtimeHostDir>/.sysv` only when `runtimeHostDir` is set. Janux never infers state from binds and rejects existing non-directories, dangling symlinks and missing or non-directory parents with exit 2. Without it, Janux uses `<rootfs>/dev/shm/.sysv` or `<rootfs>/tmp/.janux-sysv` for `dirgen`, SysV IPC, TCP and mount state.
 
 `GuestEnvProbe` checks `PulseServer.port()` and Vulkan ICD files at launch. With a usable runtime directory it also checks the `bus` socket and `wl-dmabuf` marker. SDL HID requires that directory and an explicit request. Standalone commands, daemons and Portal helpers pass `false` for SDL HID.
 

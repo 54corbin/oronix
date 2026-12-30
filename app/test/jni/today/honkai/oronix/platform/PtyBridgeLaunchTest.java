@@ -413,6 +413,64 @@ public final class PtyBridgeLaunchTest {
         System.out.println("PASS 3E: 6 invalid launches and 26 invalid JNI calls returned null, 0 launch fd leaks");
     }
 
+    private static void testRuntimePathAndPrecedence() throws IOException {
+        Path relDir = Files.createDirectory(tmp.resolve("rel-rt"));
+        Files.writeString(relDir.resolve("tag"), "rel-ok\n");
+        Files.createFile(relDir.resolve("wl-dmabuf"));
+        Files.writeString(icd, hw + "\n");
+        try {
+            String relSpec = Path.of("").toAbsolutePath().relativize(relDir) + ":/run/user/0:rw";
+            check(!relSpec.startsWith("/"), "expected relative runtime spec: " + relSpec);
+            for (boolean fakeRoot : new boolean[] {true, false}) {
+                GuestLaunchSpec spec = new GuestLaunchSpec(root, shell, new String[] {relSpec},
+                    fakeRoot, fakeRoot ? null : "alice", false, null);
+                String text = output(GuestProcessLauncher.spawnPipe(ctx, spec,
+                    "read -r t < /run/user/0/tag && printf '%s|%s\\n' \"$t\" \"${VK_DRIVER_FILES-<unset>}\""), null, 0);
+                check(("rel-ok|" + hw + "\n").equals(text),
+                    "relative runtime failed (fakeRoot=" + fakeRoot + "): " + text);
+                check(Files.isRegularFile(relDir.resolve(".sysv/dirgen")),
+                    "relative runtime state missing (fakeRoot=" + fakeRoot + ")");
+            }
+
+            Path first = Files.createDirectory(tmp.resolve("dup-first"));
+            Path second = Files.createDirectory(tmp.resolve("dup-second"));
+            Path sub = Files.createDirectory(tmp.resolve("dup-sub"));
+            Files.writeString(first.resolve("tag"), "first\n");
+            Files.createFile(first.resolve("wl-dmabuf"));
+            Files.writeString(second.resolve("tag"), "second\n");
+            Files.writeString(sub.resolve("child"), "child\n");
+            String[] dupMounts = {
+                first + ":/run/user/0:rw",
+                second + ":/run/user/0:rw",
+                sub + ":/run/user/0/sub:ro"
+            };
+            GuestLaunchSpec nonRootDup = new GuestLaunchSpec(root, shell, dupMounts, false, "alice", false, null);
+            String dupOut = output(GuestProcessLauncher.spawnPipe(ctx, nonRootDup,
+                "read -r a < /run/user/0/tag && cd /run/user/0 && read -r b < tag"
+                    + " && read -r c < /run/user/0/sub/child"
+                    + " && printf '%s|%s|%s|%s\\n' \"$a\" \"$b\" \"$c\" \"${VK_DRIVER_FILES-<unset>}\""), null, 0);
+            check(("first|first|child|" + hw + "\n").equals(dupOut),
+                "non-root duplicate runtime diverged: " + dupOut);
+            check(Files.isRegularFile(first.resolve(".sysv/dirgen")), "missing state in winning non-root runtime");
+            check(Files.notExists(second.resolve(".sysv")), "shadowed non-root runtime received state");
+
+            Path roFirst = Files.createDirectory(tmp.resolve("dup-ro-first"));
+            Files.writeString(roFirst.resolve("tag"), "ro-first\n");
+            Files.createFile(roFirst.resolve("wl-dmabuf"));
+            String[] roDupMounts = {roFirst + ":/run/user/0:ro", second + ":/run/user/0:rw"};
+            GuestLaunchSpec nonRootRoDup = new GuestLaunchSpec(root, shell, roDupMounts, false, "alice", false, null);
+            String roOut = output(GuestProcessLauncher.spawnPipe(ctx, nonRootRoDup,
+                "read -r a < /run/user/0/tag && ! (echo x > /run/user/0/blocked) 2>/dev/null"
+                    + " && printf '%s|%s\\n' \"$a\" \"${VK_DRIVER_FILES-<unset>}\""), null, 0);
+            check("ro-first|<unset>\n".equals(roOut), "non-root :ro duplicate runtime diverged: " + roOut);
+            check(Files.notExists(roFirst.resolve(".sysv")), "state written into non-root :ro runtime");
+            check(Files.notExists(second.resolve(".sysv")), "state written into shadowed runtime after :ro");
+        } finally {
+            Files.deleteIfExists(icd);
+        }
+        System.out.println("PASS 3H: relative runtime bind and non-root duplicate runtime precedence");
+    }
+
     public static void main(String[] args) throws Exception {
         ctx.getApplicationInfo().nativeLibraryDir = System.getProperty("oronix.test.libdir");
         testFiles();
@@ -421,5 +479,6 @@ public final class PtyBridgeLaunchTest {
         testJni();
         testToolPath();
         testNonRootHome();
+        testRuntimePathAndPrecedence();
     }
 }

@@ -127,7 +127,7 @@ make -C janux clean
 Janux uses the caller's real UID and GID by default. Pass `--fake-root` to start with virtual UID and GID 0. In either mode Janux passes the caller's environment unchanged to the ELF loader. The caller supplies any guest values for `PATH`, `HOME`, `TMPDIR`, `TERM`, `USER` and `LOGNAME`. An empty environment stays empty.
 
 - `--try-cwd` selects the initial **guest** directory. Janux follows guest symlinks and binds after mount setup. If the option is absent or the directory is inaccessible, the guest starts in `/` without a warning.
-- `--state-dir` selects the **host** directory (`<ipc_dir>` above) for shared state, including `dirgen`, SysV IPC, TCP and mount data. Janux can create the final directory under an existing parent. Without this option it uses `<rootfs>/dev/shm/.sysv` if `<rootfs>/dev/shm` is a directory, otherwise `<rootfs>/tmp/.janux-sysv`. A bind at `/run/user/0` has no effect on this choice.
+- `--state-dir` selects the **host** directory (`<ipc_dir>` above) for shared state, including `dirgen`, SysV IPC, TCP and mount data. Janux can create the final directory under an existing directory parent; existing non-directories, dangling symlinks and missing or non-directory parents exit with status 2. Without this option it uses `<rootfs>/dev/shm/.sysv` if `<rootfs>/dev/shm` is a directory, otherwise `<rootfs>/tmp/.janux-sysv`. A bind at `/run/user/0` has no effect on this choice.
 
 Both options require absolute paths shorter than 4096 bytes. The state directory cannot be `/`, including repeated slashes. Each option takes its last value. Unknown options, missing option arguments and invalid directory arguments produce a diagnostic on stderr and exit with status 2. Use `--` before a rootfs path beginning with `-`.
 
