@@ -633,7 +633,7 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
             .toggle(I18n.t(S.setsec_gamepad_bridge_title), I18n.t(S.setsec_gamepad_bridge_sub),
                 PrefsStore.isGamepadEnabled(act), on -> {
                     PrefsStore.setGamepadEnabled(act, on);
-                    host.renderAfterSwitch();
+                    host.scheduleRender();
                     GamepadServer.setEnabled(act, on);
                 })
             .toggle(I18n.t(S.setsec_gamepad_rumble_title), null,

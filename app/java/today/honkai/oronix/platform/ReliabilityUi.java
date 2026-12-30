@@ -393,16 +393,16 @@ public final class ReliabilityUi {
 
     /* ======================== SETTINGS -> RELIABILITY SECTION ======================== */
 
-    public static void renderReliabilitySection(Activity act, UiKit.Palette p, UiKit.SubPage page, Runnable onRefresh) {
+    public static void renderReliabilitySection(Activity act, UiKit.Palette p, UiKit.SubPage page, FormBuilder form,
+                                                Runnable onRefresh) {
         page.setTitle(I18n.t(S.rel_page_title));
         page.setSubtitle(I18n.t(S.rel_page_sub));
 
         int sdk = Build.VERSION.SDK_INT;
         int setting = ReliabilityMonitor.readPhantomMonitorSetting(act);
-        FormBuilder fb = FormBuilder.into(act, p, page.col);
 
         /* 1. Phantom Process Limit & Live Process Count */
-        fb.section(I18n.t(S.rel_sec_phantom), card -> {
+        form.section(I18n.t(S.rel_sec_phantom), card -> {
             String stLabel, stSub;
             int pillBg, pillFg;
             if (sdk < 31 || setting == ReliabilityLogic.PHANTOM_SETTING_DISABLED) {
@@ -448,7 +448,7 @@ public final class ReliabilityUi {
         boolean keepAwake = PrefsStore.isKeepCpuAwakeEnabled(act);
         String wakeSub = formatWakeLockSubtitle(keepAwake);
         ReliabilityLogic.ComputeStatus health = ReliabilityMonitor.sampleComputeHealth(act);
-        fb.section(I18n.t(S.rel_sec_battery), card -> card
+        form.section(I18n.t(S.rel_sec_battery), card -> card
                 .row(I18n.t(S.rel_set_battery_title),
                     I18n.t(battIgnored ? S.rel_set_battery_on : S.rel_set_battery_off),
                     statusPill(act, I18n.t(battIgnored ? S.rel_battery_unrestricted : S.rel_battery_optimized),
@@ -463,7 +463,7 @@ public final class ReliabilityUi {
             .footer(I18n.t(S.rel_oem_footer));
 
         /* 3. Diagnostics Report */
-        fb.section(I18n.t(S.rel_sec_diagnostics), card -> {
+        form.section(I18n.t(S.rel_sec_diagnostics), card -> {
             LinearLayout diagBox = vBox(act);
             diagBox.setPadding(dp(act, 18), dp(act, 14), dp(act, 16), dp(act, 14));
             diagBox.addView(UiKit.text(act, I18n.t(S.rel_diag_card_title), 15f, p.textPrimary, UiKit.SANS_BOLD));
@@ -491,7 +491,7 @@ public final class ReliabilityUi {
         /* 4. Latest Kill Incident (if any) */
         ReliabilityMonitor.Incident latest = actionableIncident();
         if (latest != null) {
-            fb.section(I18n.t(S.rel_sec_latest_incident), card -> card.nav(
+            form.section(I18n.t(S.rel_sec_latest_incident), card -> card.nav(
                 verdictTitle(latest.diagnosis, latest.appExitHint),
                 I18n.t(S.rel_latest_incident_row_sub),
                 () -> showSigkillDialog(act, p, latest, onRefresh)));

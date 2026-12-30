@@ -5,8 +5,8 @@ import android.content.Context;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
-import android.widget.Switch;
 import android.widget.TextView;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.BiConsumer;
@@ -17,16 +17,21 @@ import java.util.function.IntConsumer;
 /**
  * Declarative, chainable Micro UI DSL over {@link UiKit} primitives.
  * Targets a vertical {@link LinearLayout} container and auto-inserts dividers between card rows.
+ *
+ * <p>{@link #render} can run repeatedly: cards, rows and inline forms are updated in place, matching rows by
+ * kind and title. Everything else is replaced.
  */
 public final class FormBuilder {
     private final Context ctx;
     private final UiKit.Palette p;
-    private final LinearLayout container;
+    private final RetainedChildren<View> children;
+    private final List<CardBuilder> cards = new ArrayList<>();
+    private String sectionTitle = "";
 
     private FormBuilder(Context ctx, UiKit.Palette p, LinearLayout container) {
         this.ctx = ctx;
         this.p = p;
-        this.container = container;
+        this.children = retainedChildren(container);
     }
 
     public static FormBuilder into(Activity act, UiKit.Palette p, LinearLayout container) {
@@ -37,21 +42,45 @@ public final class FormBuilder {
         return new FormBuilder(ctx, p, container);
     }
 
-    public FormBuilder header(String title) {
-        if (title != null && !title.isEmpty()) {
-            container.addView(UiKit.sectionHeader(ctx, p, title));
+    /** Runs {@code page} to describe the whole container again. */
+    public void render(Consumer<FormBuilder> page) {
+        try {
+            page.accept(this);
+        } finally {
+            for (CardBuilder card : cards) card.finish();
+            cards.clear();
+            children.finish();
+            sectionTitle = "";
         }
-        return this;
+    }
+
+    private static RetainedChildren<View> retainedChildren(LinearLayout parent) {
+        return new RetainedChildren<>(new RetainedChildren.Container<View>() {
+            @Override public int size() { return parent.getChildCount(); }
+            @Override public View get(int index) { return parent.getChildAt(index); }
+            @Override public void insert(View view, int index) { parent.addView(view, index); }
+            @Override public void remove(int from, int count) { parent.removeViews(from, count); }
+        });
+    }
+
+    private void place(View view, LinearLayout.LayoutParams lp) {
+        view.setLayoutParams(lp);
+        children.place(view);
+    }
+
+    public FormBuilder header(String title) {
+        return header(title, 18);
     }
 
     public FormBuilder header(String title, int topMarginDp) {
         if (title != null && !title.isEmpty()) {
+            sectionTitle = title;
             TextView hdr = UiKit.sectionHeader(ctx, p, title);
             ViewGroup.LayoutParams lp = hdr.getLayoutParams();
             if (lp instanceof LinearLayout.LayoutParams) {
                 ((LinearLayout.LayoutParams) lp).topMargin = UiKit.dp(ctx, topMarginDp);
             }
-            container.addView(hdr);
+            children.place(hdr);
         }
         return this;
     }
@@ -78,9 +107,11 @@ public final class FormBuilder {
 
     /** Appends a grouped card and returns its {@link CardBuilder} directly (avoids lambda capture overhead). */
     public CardBuilder addCard(int topMarginDp) {
-        LinearLayout card = UiKit.groupedCard(ctx, p);
-        container.addView(card, UiKit.lpMatchWrap(ctx, topMarginDp, 0));
-        return new CardBuilder(ctx, p, card);
+        CardBuilder card = children.item(CardBuilder.class, sectionTitle,
+            () -> new CardBuilder(ctx, p, UiKit.groupedCard(ctx, p)));
+        cards.add(card);
+        place(card.card, UiKit.lpMatchWrap(ctx, topMarginDp, 0));
+        return card;
     }
 
     /** Appends a section header + grouped card and returns its {@link CardBuilder} directly. */
@@ -96,7 +127,7 @@ public final class FormBuilder {
     public FormBuilder surfaceCard(int topMarginDp, Consumer<LinearLayout> block) {
         LinearLayout card = UiKit.surfaceCard(ctx, p);
         if (block != null) block.accept(card);
-        container.addView(card, UiKit.lpMatchWrap(ctx, topMarginDp, 0));
+        place(card, UiKit.lpMatchWrap(ctx, topMarginDp, 0));
         return this;
     }
 
@@ -123,58 +154,10 @@ public final class FormBuilder {
 
     public FormBuilder inlineCustomForm(Consumer<CustomFormSpec> configurer) {
         CustomFormSpec spec = new CustomFormSpec();
-        if (configurer != null) configurer.accept(spec);
-        return inlineCustomForm(spec);
-    }
-
-    public FormBuilder inlineCustomForm(CustomFormSpec spec) {
-        if (spec == null) return this;
-        LinearLayout card = UiKit.surfaceCard(ctx, p);
-        UiKit.InputField field = UiKit.inputField(
-            ctx, p, spec.label, spec.hint, spec.initialValue, spec.multiline);
-        if (spec.inputType != 0) field.edit.setInputType(spec.inputType);
-        if (spec.monospace) field.setMonospace();
-        if (spec.minLines > 0) field.edit.setMinLines(spec.minLines);
-        if (spec.onDraftChanged != null || spec.liveValidator != null) {
-            field.onTextChanged(text -> {
-                if (spec.onDraftChanged != null) spec.onDraftChanged.accept(text);
-                if (spec.liveValidator != null) {
-                    String err = spec.liveValidator.apply(text);
-                    if (err != null && !err.isEmpty()) field.setError(err);
-                }
-            });
-        }
-        card.addView(field.root, UiKit.lpMatchWrap(ctx, 0, 0));
-
-        boolean hasTip = spec.tip != null && !spec.tip.isEmpty();
-        if (hasTip) {
-            TextView tip = UiKit.text(ctx, spec.tip, 12f, p.textSecondary, UiKit.SANS);
-            tip.setPadding(UiKit.dp(ctx, 2), UiKit.dp(ctx, 8), UiKit.dp(ctx, 2), UiKit.dp(ctx, 12));
-            card.addView(tip);
-        }
-
-        LinearLayout btns = UiKit.buttonRow(ctx);
-        if (spec.primaryLabel != null && !spec.primaryLabel.isEmpty()) {
-            LinearLayout primaryBtn = UiKit.tonalButton(
-                ctx, spec.primaryLabel, spec.primaryIconRes, p.accentSoft, p.accentText, p.accentPressed);
-            primaryBtn.setOnClickListener(v -> {
-                if (spec.onSubmit != null) {
-                    String err = spec.onSubmit.apply(field.getTrimmed());
-                    if (err != null && !err.isEmpty()) field.setError(err);
-                }
-            });
-            btns.addView(primaryBtn);
-        }
-        if (spec.secondaryLabel != null && !spec.secondaryLabel.isEmpty() && spec.onSecondary != null) {
-            LinearLayout secondaryBtn = UiKit.tonalButton(
-                ctx, spec.secondaryLabel, 0, p.surfaceMuted, p.textSecondary, p.surfacePressed);
-            secondaryBtn.setOnClickListener(v -> spec.onSecondary.run());
-            btns.addView(secondaryBtn, UiKit.lpWrap(ctx, btns.getChildCount() > 0 ? 8 : 0, 0, 0, 0));
-        }
-        if (btns.getChildCount() > 0) {
-            card.addView(btns, UiKit.lpMatchWrap(ctx, hasTip ? 0 : 12, 0));
-        }
-        container.addView(card, UiKit.lpMatchWrap(ctx, spec.topMarginDp, 0));
+        configurer.accept(spec);
+        InlineForm form = children.item(InlineForm.class, spec.label, () -> new InlineForm(ctx, p, spec));
+        form.bind(spec);
+        place(form.card, UiKit.lpMatchWrap(ctx, spec.topMarginDp, 0));
         return this;
     }
 
@@ -183,26 +166,14 @@ public final class FormBuilder {
     }
 
     public FormBuilder banner(String text, int bg, int fg, int topMarginDp, int bottomMarginDp) {
-        container.addView(UiKit.bannerBox(ctx, text, bg, fg), UiKit.lpMatchWrap(ctx, topMarginDp, bottomMarginDp));
+        place(UiKit.bannerBox(ctx, text, bg, fg), UiKit.lpMatchWrap(ctx, topMarginDp, bottomMarginDp));
         return this;
     }
 
     public FormBuilder footer(String text) {
         if (text != null && !text.isEmpty()) {
-            container.addView(UiKit.footerNote(ctx, p, text));
+            children.place(UiKit.footerNote(ctx, p, text));
         }
-        return this;
-    }
-
-    FormBuilder emptyState(int iconRes, String title, String subtitle) {
-        return emptyState(iconRes, title, subtitle, null, 0, null);
-    }
-
-    public FormBuilder emptyState(int iconRes, String title, String subtitle,
-                                  String actionLabel, int actionIconRes, Runnable onAction) {
-        container.addView(
-            UiKit.emptyStateCard(ctx, p, iconRes, title, subtitle, actionLabel, actionIconRes, onAction),
-            UiKit.lpMatchWrap(ctx, 0, 0));
         return this;
     }
 
@@ -211,12 +182,12 @@ public final class FormBuilder {
     }
 
     public FormBuilder addView(View view, int topMarginDp, int bottomMarginDp) {
-        if (view != null) container.addView(view, UiKit.lpMatchWrap(ctx, topMarginDp, bottomMarginDp));
+        if (view != null) place(view, UiKit.lpMatchWrap(ctx, topMarginDp, bottomMarginDp));
         return this;
     }
 
     public FormBuilder addWrapView(View view, int topMarginDp) {
-        if (view != null) container.addView(view, UiKit.lpWrap(ctx, 0, topMarginDp, 0, 0));
+        if (view != null) place(view, UiKit.lpWrap(ctx, 0, topMarginDp, 0, 0));
         return this;
     }
 
@@ -240,15 +211,11 @@ public final class FormBuilder {
         String label;
         String hint;
         String initialValue;
-        String tip;
         int inputType;
         boolean monospace;
-        boolean multiline;
-        int minLines;
         Consumer<String> onDraftChanged;
         Function<String, String> liveValidator;
         String primaryLabel;
-        int primaryIconRes;
         Function<String, String> onSubmit;
         String secondaryLabel;
         Runnable onSecondary;
@@ -257,24 +224,14 @@ public final class FormBuilder {
         public CustomFormSpec label(String v) { this.label = v; return this; }
         public CustomFormSpec hint(String v) { this.hint = v; return this; }
         public CustomFormSpec value(String v) { this.initialValue = v; return this; }
-        public CustomFormSpec tip(String v) { this.tip = v; return this; }
         public CustomFormSpec inputType(int v) { this.inputType = v; return this; }
         public CustomFormSpec monospace() { this.monospace = true; return this; }
-        public CustomFormSpec multiline(int minLines) { this.multiline = true; this.minLines = minLines; return this; }
         public CustomFormSpec topMargin(int dp) { this.topMarginDp = dp; return this; }
         public CustomFormSpec onDraftChanged(Consumer<String> cb) { this.onDraftChanged = cb; return this; }
         public CustomFormSpec liveValidator(Function<String, String> fn) { this.liveValidator = fn; return this; }
 
         public CustomFormSpec primary(String label, Function<String, String> onSubmit) {
             this.primaryLabel = label;
-            this.primaryIconRes = 0;
-            this.onSubmit = onSubmit;
-            return this;
-        }
-
-        public CustomFormSpec primary(String label, int iconRes, Function<String, String> onSubmit) {
-            this.primaryLabel = label;
-            this.primaryIconRes = iconRes;
             this.onSubmit = onSubmit;
             return this;
         }
@@ -286,13 +243,53 @@ public final class FormBuilder {
         }
     }
 
+    /** The field owns its text; {@code onDraftChanged} keeps the caller's value equal to it. */
+    private static final class InlineForm {
+        final LinearLayout card;
+        private final UiKit.InputField field;
+        private CustomFormSpec spec;
+
+        InlineForm(Context ctx, UiKit.Palette p, CustomFormSpec initial) {
+            spec = initial;
+            card = UiKit.surfaceCard(ctx, p);
+            field = UiKit.inputField(ctx, p, spec.label, spec.hint, spec.initialValue, false);
+            if (spec.inputType != 0) field.edit.setInputType(spec.inputType);
+            if (spec.monospace) field.setMonospace();
+            field.onTextChanged(text -> {
+                spec.onDraftChanged.accept(text);
+                if (spec.liveValidator != null) field.setError(spec.liveValidator.apply(text));
+            });
+            card.addView(field.root, UiKit.lpMatchWrap(ctx, 0, 0));
+
+            LinearLayout btns = UiKit.buttonRow(ctx);
+            LinearLayout primaryBtn = UiKit.tonalButton(
+                ctx, spec.primaryLabel, 0, p.accentSoft, p.accentText, p.accentPressed);
+            primaryBtn.setOnClickListener(v -> field.setError(spec.onSubmit.apply(field.getTrimmed())));
+            btns.addView(primaryBtn);
+            if (spec.secondaryLabel != null) {
+                LinearLayout secondaryBtn = UiKit.tonalButton(
+                    ctx, spec.secondaryLabel, 0, p.surfaceMuted, p.textSecondary, p.surfacePressed);
+                secondaryBtn.setOnClickListener(v -> spec.onSecondary.run());
+                btns.addView(secondaryBtn, UiKit.lpWrap(ctx, 8, 0, 0, 0));
+            }
+            card.addView(btns, UiKit.lpMatchWrap(ctx, 12, 0));
+        }
+
+        void bind(CustomFormSpec next) {
+            spec = next;
+            field.edit.setHint(next.hint);
+            /* Setting equal text would end the IME composition and move the cursor. */
+            if (!field.getText().equals(next.initialValue)) field.setText(next.initialValue);
+        }
+    }
+
     public static final class CardBuilder {
         private final Context ctx;
         private final UiKit.Palette p;
         private final LinearLayout card;
+        private final RetainedChildren<View> children;
         private final Runnable beforeClick;
-        private int rowCount;
-        private View lastDivider;
+        private boolean hasRows;
         private UiKit.SettingsRowViews lastRow;
 
         public CardBuilder(Context ctx, UiKit.Palette p, LinearLayout card) {
@@ -303,23 +300,33 @@ public final class FormBuilder {
             this.ctx = ctx;
             this.p = p;
             this.card = card;
+            this.children = retainedChildren(card);
             this.beforeClick = beforeClick;
         }
 
-        private void beforeRow() {
-            if (rowCount > 0) {
-                lastDivider = UiKit.hairline(ctx, p, 18);
-                card.addView(lastDivider);
-            } else {
-                lastDivider = null;
-            }
-            rowCount++;
+        private void finish() {
+            children.finish();
+            hasRows = false;
         }
 
-        private void attachRow(UiKit.SettingsRowViews row) {
-            row.dividerView = lastDivider;
+        private UiKit.SettingsRowViews row(String kind, String title) {
+            return children.item(UiKit.SettingsRowViews.class, kind + ':' + title,
+                () -> new UiKit.SettingsRowViews(ctx, p));
+        }
+
+        private CardBuilder place(UiKit.SettingsRowViews row) {
+            /* A row keeps its own divider so that inserting rows does not detach the ones around them. */
+            if (row.dividerView == null) row.dividerView = UiKit.hairline(ctx, p, 18);
+            if (hasRows) children.place(row.dividerView);
+            children.place(row.row);
+            hasRows = true;
             lastRow = row;
-            card.addView(row.row);
+            return this;
+        }
+
+        private void placeDivider() {
+            if (hasRows) children.place(UiKit.hairline(ctx, p, 18));
+            hasRows = true;
         }
 
         private View.OnClickListener wrapClick(Runnable onClick) {
@@ -337,19 +344,7 @@ public final class FormBuilder {
 
         public CardBuilder toggle(String title, String subtitle, boolean checked,
                                   BiConsumer<UiKit.SettingsRowViews, Boolean> onChanged) {
-            beforeRow();
-            Switch sw = new Switch(ctx);
-            sw.setChecked(checked);
-            UiKit.SettingsRowViews row = UiKit.settingsRowViews(ctx, p, title, subtitle, sw, v -> sw.toggle());
-            if (onChanged != null) {
-                sw.setOnCheckedChangeListener((b, on) -> {
-                    if (!row.isToggleCallbackSuppressed()) {
-                        onChanged.accept(row, on);
-                    }
-                });
-            }
-            attachRow(row);
-            return this;
+            return place(row("toggle", title).bindToggle(title, subtitle, checked, onChanged));
         }
 
         public CardBuilder nav(String title, String subtitle, Runnable onClick) {
@@ -357,12 +352,10 @@ public final class FormBuilder {
         }
 
         public CardBuilder nav(String title, String subtitle, String valueOrNull, Runnable onClick) {
-            beforeRow();
             View trailing = (valueOrNull != null && !valueOrNull.isEmpty())
                 ? UiKit.valueChevron(ctx, p, valueOrNull)
                 : UiKit.chevron(ctx, p);
-            attachRow(UiKit.settingsRowViews(ctx, p, title, subtitle, trailing, wrapClick(onClick)));
-            return this;
+            return place(row("nav", title).bind(title, subtitle, trailing, wrapClick(onClick)));
         }
 
         public CardBuilder info(String title, String subtitle) {
@@ -370,9 +363,7 @@ public final class FormBuilder {
         }
 
         public CardBuilder info(String title, String subtitle, View trailing) {
-            beforeRow();
-            attachRow(UiKit.settingsRowViews(ctx, p, title, subtitle, trailing, null));
-            return this;
+            return row(title, subtitle, trailing, null);
         }
 
         public CardBuilder action(String title, String subtitle, boolean danger, Runnable onClick) {
@@ -380,10 +371,8 @@ public final class FormBuilder {
         }
 
         public CardBuilder action(String title, String subtitle, boolean danger, View trailing, Runnable onClick) {
-            beforeRow();
-            UiKit.SettingsRowViews row = UiKit.settingsRowViews(ctx, p, title, subtitle, trailing, wrapClick(onClick));
-            if (danger) row.setTitleColor(p.danger);
-            attachRow(row);
+            row(title, subtitle, trailing, onClick);
+            if (danger) lastRow.setTitleColor(p.danger);
             return this;
         }
 
@@ -392,12 +381,12 @@ public final class FormBuilder {
         }
 
         public CardBuilder segmented(String title, String subtitle, String[] labels, int selectedIdx, IntConsumer onSelect) {
-            beforeRow();
-            card.addView(UiKit.segmentedRow(ctx, p, title, labels, selectedIdx, onSelect));
+            placeDivider();
+            children.place(UiKit.segmentedRow(ctx, p, title, labels, selectedIdx, onSelect));
             if (subtitle != null && !subtitle.isEmpty()) {
                 TextView cap = UiKit.text(ctx, subtitle, 12f, p.textSecondary, UiKit.SANS);
                 cap.setPadding(UiKit.dp(ctx, 18), 0, UiKit.dp(ctx, 16), UiKit.dp(ctx, 12));
-                card.addView(cap);
+                children.place(cap);
             }
             lastRow = null;
             return this;
@@ -408,18 +397,14 @@ public final class FormBuilder {
         }
 
         public CardBuilder option(String title, String subtitle, boolean selected, View extraTrailing, Runnable onClick) {
-            beforeRow();
             Runnable wrapped = (beforeClick != null && onClick != null)
                 ? () -> { beforeClick.run(); onClick.run(); }
                 : onClick;
-            attachRow(UiKit.optionRowViews(ctx, p, title, subtitle, selected, extraTrailing, wrapped));
-            return this;
+            return place(row("option", title).bindOption(title, subtitle, selected, extraTrailing, wrapped));
         }
 
         public CardBuilder row(String title, String subtitle, View trailing, Runnable onClick) {
-            beforeRow();
-            attachRow(UiKit.settingsRowViews(ctx, p, title, subtitle, trailing, wrapClick(onClick)));
-            return this;
+            return place(row("row", title).bind(title, subtitle, trailing, wrapClick(onClick)));
         }
 
         public CardBuilder custom(View view) {
@@ -428,8 +413,8 @@ public final class FormBuilder {
 
         public CardBuilder custom(View view, boolean withDivider) {
             if (view == null) return this;
-            if (withDivider) beforeRow();
-            card.addView(view);
+            if (withDivider) placeDivider();
+            children.place(view);
             lastRow = null;
             return this;
         }

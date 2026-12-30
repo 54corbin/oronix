@@ -323,7 +323,6 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
                 })
             .toggle(I18n.t(S.setsec_ext_tablet_prop_title), I18n.t(S.setsec_ext_tablet_prop_sub),
                 InputPrefs.isExtTabletForceProportions(act), on -> {
-                    host.deferBackgroundRendersForSwitch();
                     InputPrefs.setExtTabletForceProportions(act, on);
                     ExternalDisplayController.getInstance().notifySettingsChanged();
                 })
@@ -345,13 +344,11 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
             })
             .toggle(I18n.t(S.setsec_ext_tablet_hide_dock_title), null,
                 InputPrefs.isExtTabletHideDockInPenOnly(act), on -> {
-                    host.deferBackgroundRendersForSwitch();
                     InputPrefs.setExtTabletHideDockInPenOnly(act, on);
                     ExternalDisplayController.getInstance().notifySettingsChanged();
                 })
             .toggle(I18n.t(S.setsec_ext_tablet_left_handed_title), null,
                 InputPrefs.isExtTabletLeftHanded(act), on -> {
-                    host.deferBackgroundRendersForSwitch();
                     InputPrefs.setExtTabletLeftHanded(act, on);
                     ExternalDisplayController.getInstance().notifySettingsChanged();
                 }));

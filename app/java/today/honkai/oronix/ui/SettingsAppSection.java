@@ -310,7 +310,6 @@ final class SettingsAppSection implements SettingsSectionActivity.SectionControl
         form.section(I18n.t(S.setsec_upd_sec_auto), 6, card -> {
             final UiKit.SettingsRowViews[] wifiRowRef = new UiKit.SettingsRowViews[1];
             card.toggle(I18n.t(S.setsec_upd_auto_title), I18n.t(S.setsec_upd_auto_sub), autoEnabled, on -> {
-                host.deferBackgroundRendersForSwitch();
                 PrefsStore.setAutoCheckUpdatesEnabled(act, on);
                 if (wifiRowRef[0] != null) {
                     UiKit.beginSmoothTransition(host.page().col);

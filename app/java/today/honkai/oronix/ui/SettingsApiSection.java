@@ -166,7 +166,7 @@ final class SettingsApiSection implements SettingsSectionActivity.SectionControl
                 if (snap.state == ApiBridgeClient.CompanionState.DISABLED_IN_ORONIX) {
                     LinearLayout enableBtn = UiKit.tonalButton(act, I18n.t(S.setsec_api_btn_enable), 0,
                         p.accentSoft, p.accentText, p.accentPressed);
-                    enableBtn.setOnClickListener(v -> applyApiBridgeEnabled(act, true, false));
+                    enableBtn.setOnClickListener(v -> applyApiBridgeEnabled(act, true));
                     btns.addView(enableBtn);
 
                     LinearLayout openBtn = UiKit.tonalButton(act, I18n.t(S.setsec_api_btn_open_companion), 0,
@@ -208,7 +208,7 @@ final class SettingsApiSection implements SettingsSectionActivity.SectionControl
         /* 2. Global Options */
         form.section(I18n.t(S.setsec_api_sec_options), card -> {
             card.toggle(I18n.t(S.setsec_api_enable_title), I18n.t(S.setsec_api_enable_sub),
-                enabled, on -> applyApiBridgeEnabled(act, on, true));
+                enabled, on -> applyApiBridgeEnabled(act, on));
             if (companionVerified || enabled) {
                 card.toggle(I18n.t(S.setsec_api_termux_compat_title), I18n.t(S.setsec_api_termux_compat_sub),
                     termuxCompat, on -> {
@@ -333,18 +333,16 @@ final class SettingsApiSection implements SettingsSectionActivity.SectionControl
         return instId;
     }
 
-    private void applyApiBridgeEnabled(Activity act, boolean on, boolean fromSwitch) {
-        if (fromSwitch) host.renderAfterSwitch();
+    private void applyApiBridgeEnabled(Activity act, boolean on) {
         LinuxService.setApiBridgeEnabled(act, on);
         if (on && hasRunningApiInstanceNeedingRestart(act)) {
             Toast.makeText(act, I18n.t(S.setsec_api_restart_hint_toast), Toast.LENGTH_LONG).show();
         }
-        if (!fromSwitch) host.render();
+        host.render();
     }
 
     private void onToggleInstanceApi(Activity act, String instId, UiKit.SettingsRowViews row, boolean on) {
         boolean globalWasEnabled = PrefsStore.isApiBridgeEnabled(act);
-        if (on && !globalWasEnabled) host.deferBackgroundRendersForSwitch();
         InstanceApiToggleResult res = toggleInstanceApi(act, instId, on);
         if (res == InstanceApiToggleResult.INSTANCE_NOT_FOUND) {
             host.render();
@@ -360,7 +358,7 @@ final class SettingsApiSection implements SettingsSectionActivity.SectionControl
         }
         boolean globalNowEnabled = PrefsStore.isApiBridgeEnabled(act);
         if (globalNowEnabled != globalWasEnabled) {
-            host.renderAfterSwitch();
+            host.scheduleRender();
         } else {
             row.setSubtitle(formatInstanceApiSubtitle(instId, on, globalNowEnabled));
         }

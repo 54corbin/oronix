@@ -49,7 +49,7 @@ Before coding on any **Known Debt**, cross-domain lifecycle, or repeat bug, chec
 | Current debt | Direction when touched |
 | :--- | :--- |
 | Process-wide static locks in runtime, GPU and Nix code | Narrow synchronization around the protected state and preserve the lock order below. |
-| `OronixActivity` `removeAllViews()` rebuilds and switch redraw deferral | Update persistent rows in place while preserving focus and scroll. |
+| Screens outside `FormBuilder` that redraw with `removeAllViews()` | Describe rows through a retained `FormBuilder` so focus, scroll and animations survive. |
 | Scattered `/run/` marker files | Trace readers and writers together before consolidating guest launch policy. |
 | Duplicated `*BridgeClient` Binder transport code & Android runtime orchestration | Share companion Binder connection mechanics while preserving each companion's permission checks, and keep extracting host-testable transitions. |
 
