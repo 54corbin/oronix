@@ -1,0 +1,144 @@
+package today.honkai.oronix.input;
+
+import java.util.HashMap;
+import java.util.Map;
+import today.honkai.oronix.input.PhoneGamepadLogic.Control;
+import today.honkai.oronix.input.PhoneGamepadLogic.Pad;
+
+public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, PhoneGamepadLogic.KeyboardMouse {
+    private final Map<String, String> saved = new HashMap<>();
+    private int output, writes;
+    private boolean held;
+    private PhoneGamepadLogic pad;
+    private PhoneGamepadEditor editor;
+    private Pad a;
+
+    @Override public String read(String key) { return saved.get(key); }
+    @Override public void write(String key, String value) { writes++; saved.put(key, value); }
+    @Override public void key(int win, int code, boolean down) {
+        output++;
+        if (code == KeybindingLogic.EVDEV_SPACE) held = down;
+    }
+    @Override public void modifiers(int win, int mask) { output++; }
+    @Override public void button(int win, int button, boolean down) { output++; }
+    @Override public void wheel(int win, int steps) { output++; }
+    @Override public void move(int win, float dx, float dy) { output++; }
+    @Override public void setAiming(boolean active) { if (active) output++; }
+
+    private static void check(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+
+    private void open(boolean minecraft) {
+        pad = new PhoneGamepadLogic((win, types, codes, values, count) -> {
+            output++;
+            for (int i = 0; i < count; i++) {
+                if (codes[i] == Control.A.key) held = values[i] != 0;
+            }
+        }, this, this);
+        pad.setTarget(1, minecraft ? "Minecraft" : "Game", true);
+        pad.layout(1600, 900, 1);
+        editor = pad.editor();
+        a = pad.pad(Control.A);
+    }
+
+    private void touchA() {
+        check(pad.down(1, a.x(), a.y()), "touch A");
+    }
+
+    private void isolation(boolean minecraft) {
+        open(minecraft);
+        touchA();
+        pad.flush();
+        check(held, "game key down");
+        editor.begin();
+        check(!held && !a.pressed(), "begin releases game key");
+        int before = output;
+        touchA();
+        pad.move(1, 800, 450);
+        check(!pad.flush() && !a.pressed() && a.x() == 800, "drag without game input");
+        String title = minecraft ? "Minecraft" : "Game";
+        pad.setTarget(1, title, false);
+        pad.setTarget(1, title, true);
+        pad.lift(1, 600, 300);
+        check(editor.active() && a.x() == 800, "focus loss ends drag, not draft");
+        touchA();
+        pad.cancel();
+        pad.move(1, 500, 300);
+        check(a.x() == 800, "cancelled pointer ignored");
+        touchA();
+        pad.lift(1, 640, 360);
+        pad.flush();
+        check(a.x() == 640 && output == before, "new drag stays silent");
+        editor.finish(false);
+    }
+
+    private void overlapAndReset() {
+        open(false);
+        Pad b = pad.pad(Control.B);
+        float original = a.x(), radius = a.halfW();
+        editor.begin();
+        touchA();
+        editor.setSize(75);
+        editor.setOpacity(45);
+        pad.lift(1, b.x(), b.y());
+        check(a.halfW() < radius && pad.hit(a.x(), a.y()) == b, "B covers resized A");
+        editor.next();
+        check(editor.selected() == Control.B, "next selects B");
+        editor.setOpacity(65);
+        for (int i = 0; i < Control.values().length && editor.selected() != Control.A; i++) editor.next();
+        check(editor.selected() == Control.A && editor.size() == 75 && editor.opacity(Control.A) == 45, "cycle to covered A");
+        touchA();
+        pad.lift(1, 800, 450);
+        check(a.x() == 800 && b.x() != 800, "drag covered selection");
+        editor.reset(false);
+        check(a.x() == original && a.halfW() == radius && editor.opacity(Control.A) == 100
+            && editor.opacity(Control.B) == 65, "reset only A");
+        editor.reset(true);
+        check(editor.opacity(Control.B) == 100, "reset entire layout");
+        editor.finish(true);
+        check(writes == 0, "unchanged layout not written");
+    }
+
+    private void profiles() {
+        for (boolean mc : new boolean[]{false, true}) {
+            open(mc);
+            editor.begin();
+            touchA();
+            editor.setSize(80);
+            editor.setOpacity(mc ? 40 : 50);
+            pad.lift(1, 800, 450);
+            pad.layout(900, 1600, 1);
+            check(editor.selected() == null && editor.opacity(Control.A) == 100, "fresh portrait");
+            touchA();
+            editor.setOpacity(mc ? 60 : 70);
+            pad.layout(960, 1700, 1);
+            pad.toggleMinecraft();
+            editor.finish(true);
+        }
+        check(saved.size() == 4 && writes == 4, "four independent saves");
+        for (boolean mc : new boolean[]{false, true}) {
+            open(mc);
+            check(a.x() == 800 && editor.opacity(Control.A) == (mc ? 40 : 50), "restore landscape");
+            editor.begin();
+            touchA();
+            check(editor.size() == 80, "restore size");
+            editor.reset(true);
+            pad.layout(900, 1600, 1);
+            editor.reset(true);
+            editor.finish(false);
+            check(!editor.active() && writes == 4 && editor.opacity(Control.A) == (mc ? 60 : 70),
+                "cancel restores portrait without writing");
+            pad.layout(1600, 900, 1);
+            check(a.x() == 800 && editor.opacity(Control.A) == (mc ? 40 : 50), "discard landscape draft");
+        }
+    }
+
+    public static void main(String[] args) {
+        PhoneGamepadEditorTest test = new PhoneGamepadEditorTest();
+        test.isolation(false);
+        test.isolation(true);
+        test.overlapAndReset();
+        test.profiles();
+    }
+}
