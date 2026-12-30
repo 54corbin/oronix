@@ -80,7 +80,7 @@ Oronix 内置零外部依赖的纯 C Wayland 合成器（`libwlbridge.so`），�
 #### 配套原生与宿主桥接组件
 
 - **`libpabridge.so`（`PulseServer`）**：PulseAudio 原生 TCP v21（256 字节 `0600` Cookie 鉴权）至低延迟 Android AAudio 的播放与可选麦克风采集（`oronix-source`）桥，具备无锁 SPSC 环形缓冲、面向并发录音流的单路共享 AAudio 采集中心、原生采样率抗混叠重采样、增量式 `peak_detect`、路由切换退避自动重开、三态 `AudioFocus` 策略、拔耳机软斜坡静音以及瞬时硬件熔断机制。
-- **`libgpbridge.so`（`GamepadServer`）**：免 Root 虚拟手柄桥，可将最多 16 路 Android 实体手柄映射为 `/dev/input/event*` + `/sys/class/input` + `NETLINK_KOBJECT_UEVENT`，并支持 API 31+ `FF_RUMBLE` 震动回传（共享线协议头文件 `janux/include/jx_vinput_proto.h`）。
+- **`libgpbridge.so`（`GamepadServer`）**：免 Root 虚拟手柄桥，可将最多 16 路 Android 实体手柄映射为 `/dev/input/event*` + `/sys/class/input` + `NETLINK_KOBJECT_UEVENT`，并支持 API 31+ `FF_RUMBLE` 震动回传（共享线协议头文件 `janux/include/jx_vinput_proto.h`）。外屏投屏时，`display/TouchpadControllerActivity` 托管 `display/PhoneGamepadView`，由纯 JVM 的 `input/PhoneGamepadLogic` 将多点触控转换为手柄状态，通过 `GamepadServer.PhonePad` 上报为不带震动的 evdev 手柄。
 - **`libptybridge.so`（`PtyBridge`）**：负责在 `execv` 拉起 `libjanux.so` 前通过 PTY / 管道创建客体进程、注入配置的绑定挂载（依据 `<rtDir>/usb-sdl-hid` 标记将 `SDL_HINT_HIDAPI_LIBUSB` 设为 `"1"`，默认保持 `"0"`），并提供详尽的 `waitpid` 退出状态汇报、`/proc` 子进程计数、基于公开 NDK `__system_property_get` 的系统属性读取，以及供 `UsbServer` 使用的 `AF_UNIX SOCK_SEQPACKET` + `SCM_RIGHTS` 与非阻塞发送原语（`listenUnixSeqpacket`、`createWakePipe`、`acceptUnixClient`、`recvUnixPacket`、`sendUnixPacketWithFd`、`sendUnixPacketNoWait`）。
 - **`libzinkkopper.so`、`libvgbm.so` 与 `libhardware.so`**：两枚零 `DT_NEEDED` 客体侧垫片（`libzinkkopper.so` 负责受 `/run/user/0/wl-dmabuf` 门控的 Zink/Kopper EGL、`VK_KHR_display` 过滤及经 `/run/user/0/wl-dmabuf-nosync` 联动的 Linux `< 6.0` `vkQueuePresentKHR` 同步；`libvgbm.so` 负责默认关闭、按需仅向 Chromium/Electron 注入的独立虚拟 DRM/GBM `dma_heap` 合成桥，受宿主线性 dmabuf 自检 `/run/user/0/wl-dmabuf-heap` 门控）以及宿主侧 `libhardware.so` 桩库（在 Android 10 / API 29 上额外以 `RTLD_GLOBAL` 提供无版本 `call_once` → `pthread_once` 垫片以兼容 NDK API `>= 30` 构建的宿主 ICD，详见 [GPU 硬件加速](./gpu-acceleration.md)）。
 - **`PortalBridge`**：按实例启动 `dbus-daemon` 与 `xdg-desktop-portal`（`OpenURI`、Linux 原生优先的 `FileChooser` 及深浅色 `Settings`），并配套 `OronixDocumentsProvider`。
@@ -91,7 +91,7 @@ Oronix 内置零外部依赖的纯 C Wayland 合成器（`libwlbridge.so`），�
 
 ### 内置终端多标签
 
-`platform/TerminalActivity` 承载标签栏与每个标签独立的 WebView，`TerminalSessionManager` 管理共享终端与独立 Shell 会话。纯 JVM `platform/TerminalTabsLogic` 负责有序标签 ID、选中状态、恢复、不可移除的主标签及**总计 8 个标签的上限**；`platform/TerminalTabsLogicTest` 覆盖恢复校验、新建 / 切换 / 移除、容量限制与主标签保护。该逻辑类属于 `PURE_JVM_FILES` 注册的 **51 个纯 JVM 类**之一。
+`platform/TerminalActivity` 承载标签栏与每个标签独立的 WebView，`TerminalSessionManager` 管理共享终端与独立 Shell 会话。纯 JVM `platform/TerminalTabsLogic` 负责有序标签 ID、选中状态、恢复、不可移除的主标签及**总计 8 个标签的上限**；`platform/TerminalTabsLogicTest` 覆盖恢复校验、新建 / 切换 / 移除、容量限制与主标签保护。该逻辑类属于 `PURE_JVM_FILES` 注册的 **52 个纯 JVM 类**之一。
 
 终端前端在 `app/assets/term/` 中固定内置离线 `xterm.js` **5.5.0** 与适配版本 `@xterm/addon-image` **0.8.0**，图片渲染无需 CDN 或运行时依赖下载。每个标签的图片插件解析 PTY 字节流中的 **SIXEL** 与 **iTerm2 OSC 1337 内联图片（IIP）**。IIP 仅支持 PNG/JPEG/GIF 静态帧，**不支持 Kitty graphics**；`cat` 输出普通 PNG 字节不等于发送图片协议。前端不会自动读取 Android / 客体文件或获取远端图片。
 
@@ -179,7 +179,7 @@ Oronix 拉取 `https://raw.githubusercontent.com/Era-Nova/oronix-packages/master
 | [`tools/check-arch.sh`](../../tools/check-arch.sh) | 零依赖静态架构边界门禁脚本，强制校验全部 7 项约束：子包目录一致性、根包锚点、`core/` 与 `store/` 边界隔离、纯 JVM 零 Android 依赖边界、零 AndroidX / 旧版控件约束，以及 Manifest 与无障碍卫生门禁 |
 | [`app/assets/`](../../app/assets/) | 内置离线种子资源：[`compat/app-recipes.json`](../../app/assets/compat/app-recipes.json)（应用兼容性配方）、`presets-index.json`（10 套官方预设）与 `store-featured.json`（商店精选目录） |
 | [`app/assets/term/`](../../app/assets/term/) | 固定离线 `xterm.js` 5.5.0 + 适配的 `@xterm/addon-image` 0.8.0 前端资源（SIXEL / iTerm2 IIP，无运行时 CDN 依赖） |
-| [`app/test/`](../../app/test/) | 22 套宿主机 C 桥接测试套件（`wl_pointer_constraints`、`wl_glock_decouple`、`wl_input_gestures`、`wl_xdg_dialog`、`wl_hud`、`wl_clipboard`、`wl_primary_selection`、`wl_cursor`、`wl_external_display`、`wl_tablet_cursor`、`wl_stream`、`wl_log`、`wl_desktop_proto`、`wl_desktop_sink`、`wl_wm_ipc`、`wlgpu_sc`、`wlgpu_vk_mode`、`zinkkopper`、`vgbm`、`pabridge_latency`、`ptybridge`、`gpbridge`），以及位于 [`app/test/today/honkai/oronix/`](../../app/test/today/honkai/oronix/) 下与应用子包一一对应的 47 套纯 JVM Java 单元测试（含 `platform/TerminalTabsLogicTest`） |
+| [`app/test/`](../../app/test/) | 22 套宿主机 C 桥接测试套件（`wl_pointer_constraints`、`wl_glock_decouple`、`wl_input_gestures`、`wl_xdg_dialog`、`wl_hud`、`wl_clipboard`、`wl_primary_selection`、`wl_cursor`、`wl_external_display`、`wl_tablet_cursor`、`wl_stream`、`wl_log`、`wl_desktop_proto`、`wl_desktop_sink`、`wl_wm_ipc`、`wlgpu_sc`、`wlgpu_vk_mode`、`zinkkopper`、`vgbm`、`pabridge_latency`、`ptybridge`、`gpbridge`），以及位于 [`app/test/today/honkai/oronix/`](../../app/test/today/honkai/oronix/) 下与应用子包一一对应的 48 套纯 JVM Java 单元测试（含 `platform/TerminalTabsLogicTest`、`input/PhoneGamepadLogicTest`） |
 | [`janux/test/`](../../janux/test/) | 面向 `janux` 的模块化 `x86_64` / `aarch64` C 回归测试与微基准套件（`janux/test/run.sh`） |
 | [`AGENTS.md`](../../AGENTS.md) | 贡献者与 AI 工程开发指南，详述 Java 包边界、`PURE_JVM_FILES`、锁顺序、Nix 不变量与原生 `.so` ELF 不变量 |
 | [`Makefile`](../../Makefile) | 免 Gradle 构建脚本，统一管理宿主机 `janux`、测试、`arm64-v8a` 原生 `.so` 库及主包（`build/oronix.apk`）打包签名 |

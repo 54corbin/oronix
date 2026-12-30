@@ -89,7 +89,7 @@ For the full list of implemented Wayland protocols, see [Architecture](./archite
 ### Virtual Gamepad Bridge
 
 - Exposes up to **16 connected USB, Bluetooth, or built-in handheld Android gamepads** into Linux guests as standard `/dev/input/event*` devices with live hotplug events, automatically filtering out OEM kernel `/dev/uinput` virtual injectors (such as `uinput-xiaomi`), touchscreen/alphabetic omni-injectors, and BLE HID keyboards while preserving non-rumble controllers and DualSense touchpads.
-- Supports **Android 12+ dual-motor haptic rumble feedback** (single-motor fallback on Android 10–11), with deadzone, layout, and controller test controls under **Settings → Gamepad**.
+- Supported physical controllers offer dual-motor rumble on Android 12+ and single-motor fallback on Android 10–11. **Settings → Gamepad** provides bridge and rumble switches, connected devices, and a rumble test.
 
 ### Portals & Android File Access
 
@@ -125,6 +125,15 @@ Connect a USB-C / HDMI monitor or wireless presentation display and configure be
   - **4-edge macOS-style floating glass Dock** with an **All Apps** Start Menu launcher — toggleable via **`Ctrl+Alt+Space`** (customizable, works even with 0 open windows), supporting hardware-keyboard direct typing (including first-character CJK composition without popping the phone soft keyboard), highlighted first match with `Enter` / soft-keyboard Search to launch, and remap-aware `Esc` dismissal — plus a dark long-press menu and customizable **`Alt+Tab`** window cycling.
   - **Direct Passthrough (Desktop / XR)** for physical keyboards (configured under **Settings → Hardware Keyboard & Shortcuts** for single-screen/Desktop/XR and **Settings → External Display** for external displays) so hardware typing never triggers a phone keyboard bar, plus on-demand phone CJK IME that never resizes the external window.
   - Native Linux file dialogs appear directly on the external monitor.
+
+### Use your phone as a gamepad
+
+1. Check **Settings → Gamepad → Enable Gamepad Bridge** (on by default). Use **Project to Display** to show a Linux game on the monitor. This requires an active Oronix projection, not Android native desktop or Aquicast.
+2. On the phone touchpad page, tap the **gamepad icon** in the top bar. In an SDL game with controller support, try moving a stick while pressing A. The game stays on the monitor.
+   - If the game only detects controllers at startup, switch to gamepad mode with the instance running, then launch the game from **All Apps** in the top bar. The phone uses one of the 16 shared controller slots.
+3. Press **Back** or tap **Touchpad** to return without ending projection. Switching back or unplugging the display disconnects the virtual controller. This mode applies only to the current controller session.
+
+The multi-touch pad has twin analog sticks, an eight-way D-pad, ABXY, LB/RB, L3/R3, Select/Start and LT/RT. Each trigger reports a digital button and an axis (0 released, 1023 pressed). The phone does not rumble. Switching windows, losing focus, pausing or rotating releases held buttons and resets axes.
 
 ---
 

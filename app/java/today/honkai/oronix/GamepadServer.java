@@ -24,10 +24,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.function.Consumer;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.input.GamepadApi31;
 import today.honkai.oronix.input.GamepadLogic;
+import today.honkai.oronix.input.PhoneGamepadLogic;
 
 /**
  * Reference-counted virtual gamepad bridge singleton (libgpbridge.so).
@@ -307,7 +309,7 @@ public final class GamepadServer {
         Context app = ctx.getApplicationContext();
         synchronized (LIFECYCLE_LOCK) {
             appCtx = app;
-            enabled = PrefsStore.isGamepadEnabled(app);
+            updateEnabled(PrefsStore.isGamepadEnabled(app));
             rumbleEnabled = PrefsStore.isGamepadRumbleEnabled(app);
             if (running) {
                 refCount++;
@@ -361,8 +363,9 @@ public final class GamepadServer {
             if (refCount > 0 || !running) return;
 
             Handler h = bgHandler;
-            running = false;
             synchronized (FOCUS_LOCK) {
+                running = false;
+                invalidatePhonePadLocked();
                 if (h != null) h.removeCallbacks(FOCUS_BLUR_TASK);
                 FOCUS_DEBOUNCE.reset();
                 focusedInstId = "";
@@ -371,13 +374,7 @@ public final class GamepadServer {
             }
 
             List<TrackedDevice> snapshot = snapshotTrackedDevices();
-            synchronized (STATE_LOCK) {
-                for (int i = 0; i < MAX_DEVICES; i++) SLOTS.set(i, null);
-                BY_DEV_ID.clear();
-                PROBE_PENDING.clear();
-                PROBE_FAILED.clear();
-                LOGGED_REJECTED_IDS.clear();
-            }
+            clearTrackedDevicesLocked();
             for (TrackedDevice td : snapshot) {
                 invalidateDeviceRumble(td);
                 if (h != null) {
@@ -467,9 +464,16 @@ public final class GamepadServer {
         }
     }
 
+    private static void updateEnabled(boolean on) {
+        synchronized (FOCUS_LOCK) {
+            enabled = on;
+            if (!on) invalidatePhonePadLocked();
+        }
+    }
+
     public static void setEnabled(Context ctx, boolean on) {
         if (ctx != null) appCtx = ctx.getApplicationContext();
-        enabled = on;
+        updateEnabled(on);
         if (!running) {
             notifyDeviceListeners();
             return;
@@ -481,7 +485,7 @@ public final class GamepadServer {
         if (h != null) {
             h.post(() -> {
                 synchronized (LIFECYCLE_LOCK) {
-                    if (!running) return;
+                    if (!running || bgHandler != h) return;
                     if (enabled) {
                         synchronized (STATE_LOCK) {
                             PROBE_PENDING.clear();
@@ -530,6 +534,109 @@ public final class GamepadServer {
         });
     }
 
+    /* One phone surface owns the synthetic device. FOCUS_LOCK serializes handoff
+     * and frame submission. Only the owning bridge handler touches native slots. */
+    private static PhonePad phonePad;
+
+    public static PhonePad openPhonePad(Consumer<Boolean> onReady) {
+        PhonePad pad = new PhonePad(onReady);
+        synchronized (FOCUS_LOCK) {
+            invalidatePhonePadLocked();
+            phonePad = pad;
+            Handler h = bgHandler;
+            if (!running || !enabled || h == null || !h.post(() -> pad.register(h))) {
+                invalidatePhonePadLocked();
+            }
+        }
+        return pad;
+    }
+
+    private static void invalidatePhonePadLocked() {
+        PhonePad pad = phonePad;
+        if (pad == null) return;
+        phonePad = null;
+        int slot = pad.slot;
+        Handler h = bgHandler;
+        if (slot >= 0 && running && h != null) {
+            nativeNeutralizeSlot(slot);
+            // Queue before any replacement registration. nativeStop owns shutdown cleanup.
+            h.post(() -> {
+                synchronized (LIFECYCLE_LOCK) {
+                    if (running && bgHandler == h) removePhoneSlotLocked(slot);
+                }
+            });
+        }
+        pad.reportLocked(false);
+    }
+
+    private static void removePhoneSlotLocked(int slot) {
+        nativeRemoveDevice(slot);
+        synchronized (STATE_LOCK) {
+            PROBE_FAILED.clear();
+        }
+    }
+
+    public static final class PhonePad implements PhoneGamepadLogic.Sink, AutoCloseable {
+        private final Consumer<Boolean> onReady;
+        private boolean closed;
+        private int slot = -1;
+
+        private PhonePad(Consumer<Boolean> onReady) {
+            this.onReady = onReady;
+        }
+
+        private void register(Handler h) {
+            synchronized (LIFECYCLE_LOCK) {
+                synchronized (FOCUS_LOCK) {
+                    if (phonePad != this || bgHandler != h || !running) return;
+                }
+                // Negative ID outside the physical namespace, no rumble or Android InputDevice.
+                int id = nativeAddDevice(Integer.MIN_VALUE, "Oronix Phone Gamepad", 0, 0, 0);
+                boolean valid = id >= 0 && id < MAX_DEVICES && SLOTS.get(id) == null;
+                synchronized (FOCUS_LOCK) {
+                    if (phonePad == this && enabled && valid) {
+                        slot = id;
+                        reportLocked(true);
+                        return;
+                    }
+                    if (phonePad == this) invalidatePhonePadLocked();
+                }
+                if (valid) removePhoneSlotLocked(id);
+            }
+        }
+
+        private void reportLocked(boolean ready) {
+            if (closed || onReady == null) return;
+            MAIN_HANDLER.post(() -> {
+                synchronized (FOCUS_LOCK) {
+                    if (closed || (ready && phonePad != this)) return;
+                }
+                onReady.accept(ready);
+            });
+        }
+
+        @Override public void send(int winId, int[] types, int[] codes, int[] values, int count) {
+            if (winId <= 0 || count < 2 || count > MAX_FRAME_EVENTS || types == null
+                    || codes == null || values == null || count > types.length
+                    || count > codes.length || count > values.length
+                    || types[count - 1] != GamepadLogic.GP_EV_SYN
+                    || codes[count - 1] != GamepadLogic.GP_SYN_REPORT) return;
+            synchronized (FOCUS_LOCK) {
+                if (phonePad != this || slot < 0 || !running || !enabled || focusedWinId != winId
+                        || !FOCUS_DEBOUNCE.isFocused() || FOCUS_DEBOUNCE.isBlurPending()) return;
+                // JNI copies the complete frame synchronously, before the UI reuses its arrays.
+                nativeSendFrame(slot, types, codes, values, count);
+            }
+        }
+
+        @Override public void close() {
+            synchronized (FOCUS_LOCK) {
+                closed = true;
+                if (phonePad == this) invalidatePhonePadLocked();
+            }
+        }
+    }
+
     /* ======================== FOCUS & SCREEN-OFF SAFETY ======================== */
 
     public static void setFocusedInstance(String instId, int winId) {
@@ -543,6 +650,9 @@ public final class GamepadServer {
             if (h != null) h.removeCallbacks(FOCUS_BLUR_TASK);
             FOCUS_DEBOUNCE.onFocusGained();
             boolean instChanged = !norm.equals(focusedInstId);
+            if (phonePad != null && phonePad.slot >= 0 && focusedWinId != winId) {
+                nativeNeutralizeSlot(phonePad.slot);
+            }
             focusedInstId = norm;
             focusedWinId = winId;
             if (instChanged) {
@@ -563,6 +673,8 @@ public final class GamepadServer {
             if (!FOCUS_DEBOUNCE.isFocused() && focusedInstId.isEmpty()) {
                 return;
             }
+            // Unlike physical pads, touch ownership ends even on a very brief focus loss.
+            if (phonePad != null && phonePad.slot >= 0) nativeNeutralizeSlot(phonePad.slot);
             Handler h = bgHandler;
             long now = SystemClock.uptimeMillis();
             if (h == null) {
@@ -819,15 +931,22 @@ public final class GamepadServer {
         }
     }
 
-    private static void removeAllTrackedDevicesLocked() {
-        List<TrackedDevice> snapshot = snapshotTrackedDevices();
+    private static void clearTrackedDevicesLocked() {
         synchronized (STATE_LOCK) {
-            for (int i = 0; i < MAX_DEVICES; i++) SLOTS.set(i, null);
+            // Drain in-flight physical frames before native slots can be reused.
+            synchronized (UI_FRAME_LOCK) {
+                for (int i = 0; i < MAX_DEVICES; i++) SLOTS.set(i, null);
+            }
             BY_DEV_ID.clear();
             PROBE_PENDING.clear();
             PROBE_FAILED.clear();
             LOGGED_REJECTED_IDS.clear();
         }
+    }
+
+    private static void removeAllTrackedDevicesLocked() {
+        List<TrackedDevice> snapshot = snapshotTrackedDevices();
+        clearTrackedDevicesLocked();
         Handler h = bgHandler;
         for (TrackedDevice td : snapshot) {
             invalidateDeviceRumble(td);
@@ -926,8 +1045,8 @@ public final class GamepadServer {
             td = BY_DEV_ID.get(deviceId);
             if (td == null) return false;
             BY_DEV_ID.remove(deviceId);
-            if (td.slot >= 0 && td.slot < MAX_DEVICES && SLOTS.get(td.slot) == td) {
-                SLOTS.set(td.slot, null);
+            synchronized (UI_FRAME_LOCK) {
+                SLOTS.compareAndSet(td.slot, td, null);
             }
             PROBE_PENDING.delete(deviceId);
             /* Freeing a slot may let previously rejected gamepads succeed on retry. */
@@ -1098,6 +1217,7 @@ public final class GamepadServer {
 
         boolean down = (action == KeyEvent.ACTION_DOWN);
         synchronized (UI_FRAME_LOCK) {
+            if (SLOTS.get(td.slot) != td) return false;
             int n = 0;
             if (cls == GamepadLogic.KEY_ACTION_DPAD) {
                 if (td.hatDpad.onDpadKey(kc, down)) {
@@ -1195,6 +1315,7 @@ public final class GamepadServer {
 
         int hist = ev.getHistorySize();
         synchronized (UI_FRAME_LOCK) {
+            if (SLOTS.get(td.slot) != td) return false;
             for (int h = 0; h <= hist; h++) {
                 processMotionSampleLocked(td, ev, h, h < hist);
             }

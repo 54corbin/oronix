@@ -372,6 +372,7 @@ test-java:
 			app/java/today/honkai/oronix/x11/X11WireCodec.java \
 			app/java/today/honkai/oronix/x11/XdndClientSession.java \
 			app/java/today/honkai/oronix/input/GamepadLogic.java \
+			app/java/today/honkai/oronix/input/PhoneGamepadLogic.java \
 			app/java/today/honkai/oronix/input/GraphicsTabletLogic.java \
 			app/java/today/honkai/oronix/input/ImePolicyLogic.java \
 			app/java/today/honkai/oronix/input/KeyBridgeLogic.java \
@@ -419,6 +420,7 @@ test-java:
 			app/test/today/honkai/oronix/x11/DndLogicTest.java \
 			app/test/today/honkai/oronix/x11/X11WireCodecTest.java \
 			app/test/today/honkai/oronix/input/GamepadLogicTest.java \
+			app/test/today/honkai/oronix/input/PhoneGamepadLogicTest.java \
 			app/test/today/honkai/oronix/input/GraphicsTabletLogicTest.java \
 			app/test/today/honkai/oronix/input/ImePolicyLogicTest.java \
 			app/test/today/honkai/oronix/input/KeyBridgeLogicTest.java \
@@ -466,6 +468,7 @@ test-java:
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.x11.DndLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.x11.X11WireCodecTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.input.GamepadLogicTest && \
+		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.input.PhoneGamepadLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.input.GraphicsTabletLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.input.ImePolicyLogicTest && \
 		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.input.KeyBridgeLogicTest && \

@@ -37,6 +37,7 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
 
     private boolean imeEnabled, imeManual, imeHwX11, imeSuppressAuto;
     private boolean imeWantShow, imeWasVisible, imeInputDirty, imeDisablePending, imeManualOverride;
+    private boolean softInputSuspended;
     private boolean imeDeferredRestartPending, imeDeferredRestartDelayed;
     private String lastHwKbdImeWinMode = ImePolicyLogic.HW_KBD_IME_WIN_OFF;
     private long imeLastManualShowMs;
@@ -199,7 +200,10 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
         InputMethodManager imm = getImm();
         if (imm != null && target != null) imm.restartInput(target);
     }
-    private boolean isAutoImeDisabled() { int wid = winId(); return wid > 0 && WaylandServer.isWindowAutoImeDisabled(wid); }
+    private boolean isAutoImeDisabled() {
+        int wid = winId();
+        return softInputSuspended || (wid > 0 && WaylandServer.isWindowAutoImeDisabled(wid));
+    }
     private boolean isHardKeyboardActive(Configuration cfg) { return hwKbdObserver.isHardKeyboardActive(cfg); }
     private boolean isEditorBindingSuppressed(boolean hwKbd) { return hwKbdObserver.isEditorBindingSuppressed(hwKbd, imeManualOverride); }
     private boolean canTapReshowIme() {
@@ -460,7 +464,16 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
         hwKbdObserver.recordSuppressBind(true);
     }
 
+    /** Keep text-input state and physical keyboard routing while a touch controller covers the editor. */
+    public void setSoftInputSuspended(boolean suspended) {
+        softInputSuspended = suspended;
+        if (!suspended) return;
+        if (imeManual) setManualIme(false);
+        else if (imeEnabled && (imeWantShow || imeWasVisible || imeManualOverride)) toggleManualIme();
+    }
+
     private boolean showIme(boolean userInitiated) {
+        if (softInputSuspended) { imeWantShow = false; return false; }
         View target = targetView();
         if (target == null || (!imeEnabled && !imeManual) || !isHostAlive()) return false;
         boolean hwKbd = isHardKeyboardActive(hostConfig());

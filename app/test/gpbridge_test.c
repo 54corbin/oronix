@@ -543,6 +543,30 @@ static void test_seqpacket_events_and_send_frame(void) {
         assert(ev.tv_sec >= 0 && ev.tv_usec >= 0 && ev.tv_usec < 1000000);
     }
 
+    /* Simultaneous phone controls, including both channels of the right trigger.
+     * Neutralization and hotplug must not affect the physical pad in slot 0. */
+    assert(gp_add_device(INT32_MIN, "Oronix Phone Gamepad", 0, 0, 0) == 1);
+    int phone = connect_data_client(dir, 1, 1, 0x3334ULL);
+    int32_t t[] = { GP_EV_ABS, GP_EV_ABS, GP_EV_ABS, GP_EV_KEY, GP_EV_ABS, GP_EV_KEY, GP_EV_SYN };
+    int32_t c[] = { GP_ABS_X, GP_ABS_RY, GP_ABS_HAT0Y, GP_BTN_SOUTH, GP_ABS_RZ, GP_BTN_TR2, GP_SYN_REPORT };
+    int32_t v[] = { 22000, -19000, -1, 1, 1023, 1, 0 };
+    gp_send_frame(1, t, c, v, 7);
+    struct gp_input_event ev;
+    for (int i = 0; i < 7; i++) {
+        assert(recv_ev_timeout(phone, &ev, 1000) == 1);
+        assert(ev.type == t[i] && ev.code == c[i] && ev.value == v[i]);
+    }
+    gp_neutralize_slot(1);
+    for (int i = 0; i < 6; i++) {
+        assert(recv_ev_timeout(phone, &ev, 1000) == 1 && ev.type != GP_EV_SYN && ev.value == 0);
+    }
+    assert(recv_ev_timeout(phone, &ev, 1000) == 1 && ev.type == GP_EV_SYN && ev.code == GP_SYN_REPORT);
+    gp_remove_device(1);
+    close(phone);
+    assert(gp_add_device(INT32_MIN, "Oronix Phone Gamepad", 0, 0, 0) == 1);
+    gp_send_sync(0);
+    assert(recv_ev_timeout(data, &ev, 1000) == 1 && ev.type == GP_EV_SYN);
+
     close(data);
     close(ctl);
     gp_stop();

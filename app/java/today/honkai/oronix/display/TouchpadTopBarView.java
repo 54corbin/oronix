@@ -23,7 +23,7 @@ import today.honkai.oronix.S;
  * OLED top status & action bar for TouchpadControllerActivity.
  * Houses active window title, external display metrics, inline GPU/FPS HUD pill,
  * mouse capture & graphics-tablet status chips, OLED dim toggle,
- * IME toggle, and exit pill.
+ * IME toggle, phone gamepad switch and exit pill.
  */
 final class TouchpadTopBarView extends DimWakeContainer {
     private static final int COLOR_BG_OLED = 0xFF000000;
@@ -36,6 +36,8 @@ final class TouchpadTopBarView extends DimWakeContainer {
         void onTabletPillLongClicked();
         void onDimButtonClicked();
         void onKbdButtonClicked();
+        void onToggleGamepad();
+        void onAppsButtonClicked();
         void onExitButtonClicked();
     }
 
@@ -51,7 +53,10 @@ final class TouchpadTopBarView extends DimWakeContainer {
     private final TextView tabletPill;
     private final ImageButton dimBtn;
     private final ImageButton kbdBtn;
+    private final ImageButton gamepadBtn;
+    private final TextView touchpadBtn;
     private final TextView exitBtn;
+    private boolean gamepadMode;
 
     TouchpadTopBarView(Context ctx, DimHost dimHost, Host host) {
         super(ctx, dimHost, false, false);
@@ -175,6 +180,18 @@ final class TouchpadTopBarView extends DimWakeContainer {
         kblp.setMarginEnd(dp(ctx, 4));
         row.addView(kbdBtn, kblp);
 
+        gamepadBtn = buildIconButton(ctx, R.drawable.ic_gamepad, I18n.t(S.setsec_ext_phone_gamepad_title));
+        gamepadBtn.setOnClickListener(v -> {
+            if (gamepadMode) host.onAppsButtonClicked();
+            else host.onToggleGamepad();
+        });
+        row.addView(gamepadBtn, new LinearLayout.LayoutParams(kblp));
+
+        touchpadBtn = buildPill(ctx, I18n.t(S.ext_gamepad_touchpad), 0xFF103047, 0xFF4589AC, 0xFFA2EAFF);
+        touchpadBtn.setVisibility(View.GONE);
+        touchpadBtn.setOnClickListener(v -> host.onToggleGamepad());
+        row.addView(touchpadBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 30)));
+
         exitBtn = buildPill(ctx, I18n.t(S.ext_exit_phone), 0xFF28171B, 0xFF7F1D1D, 0xFFFCA5A5);
         exitBtn.setOnClickListener(v -> host.onExitButtonClicked());
         row.addView(exitBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 30)));
@@ -222,6 +239,21 @@ final class TouchpadTopBarView extends DimWakeContainer {
         titleTv.setText(text);
     }
 
+    void setGamepadMode(boolean active) {
+        gamepadMode = active;
+        if (active) {
+            capturePill.setVisibility(View.GONE);
+            tabletPill.setVisibility(View.GONE);
+        }
+        dimBtn.setVisibility(active ? View.GONE : View.VISIBLE);
+        kbdBtn.setVisibility(active ? View.GONE : View.VISIBLE);
+        exitBtn.setVisibility(active ? View.GONE : View.VISIBLE);
+        touchpadBtn.setVisibility(active ? View.VISIBLE : View.GONE);
+        // Keep a launcher available for games that enumerate controllers only at startup.
+        gamepadBtn.setImageResource(active ? R.drawable.ic_apps : R.drawable.ic_gamepad);
+        gamepadBtn.setContentDescription(I18n.t(active ? S.ext_dock_apps_title : S.setsec_ext_phone_gamepad_title));
+    }
+
     void setMetricsFromSpec(ExternalDisplayLogic.DisplaySpec display,
                             ExternalDisplayLogic.ExternalViewport viewport,
                             float refreshHz) {
@@ -251,7 +283,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
     }
 
     void syncCaptureChip(boolean mouseSeen, boolean pointerCaptureActive, boolean guestPointerLocked) {
-        boolean show = mouseSeen || pointerCaptureActive || guestPointerLocked;
+        boolean show = !gamepadMode && (mouseSeen || pointerCaptureActive || guestPointerLocked);
         capturePill.setVisibility(show ? View.VISIBLE : View.GONE);
         if (!show) return;
         Context ctx = getContext();
@@ -275,6 +307,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
     }
 
     void syncTabletPill(boolean show, boolean penOnly, boolean tabletActive, boolean isLandscape) {
+        if (gamepadMode) return;
         tabletPill.setVisibility(show ? View.VISIBLE : View.GONE);
         if (!show) return;
         Context ctx = getContext();
@@ -344,7 +377,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
             infoCol.setLayoutParams(infoLp);
         }
 
-        ImageButton[] iconBtns = { dimBtn, kbdBtn };
+        ImageButton[] iconBtns = { dimBtn, kbdBtn, gamepadBtn };
         for (ImageButton b : iconBtns) {
             b.setPadding(iconPad, iconPad, iconPad, iconPad);
             ViewGroup.LayoutParams lp = b.getLayoutParams();
@@ -356,14 +389,14 @@ final class TouchpadTopBarView extends DimWakeContainer {
                 b.setLayoutParams(llp);
             }
         }
-        TextView[] pills = { capturePill, tabletPill, exitBtn };
+        TextView[] pills = { capturePill, tabletPill, exitBtn, touchpadBtn };
         for (TextView pill : pills) {
             pill.setPadding(pillPadH, pillPadV, pillPadH, pillPadV);
             ViewGroup.LayoutParams lp = pill.getLayoutParams();
             if (lp instanceof LinearLayout.LayoutParams) {
                 LinearLayout.LayoutParams llp = (LinearLayout.LayoutParams) lp;
                 llp.height = pillHeight;
-                if (pill != exitBtn) llp.setMarginEnd(gap);
+                if (pill != exitBtn && pill != touchpadBtn) llp.setMarginEnd(gap);
                 pill.setLayoutParams(llp);
             }
         }

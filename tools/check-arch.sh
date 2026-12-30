@@ -262,6 +262,7 @@ PURE_JVM_FILES=(
     "$JAVA_ROOT/x11/X11WireCodec.java"
     "$JAVA_ROOT/x11/XdndClientSession.java"
     "$JAVA_ROOT/input/GamepadLogic.java"
+    "$JAVA_ROOT/input/PhoneGamepadLogic.java"
     "$JAVA_ROOT/input/GraphicsTabletLogic.java"
     "$JAVA_ROOT/input/ImePolicyLogic.java"
     "$JAVA_ROOT/input/KeyBridgeLogic.java"

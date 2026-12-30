@@ -15,6 +15,7 @@ Oronix 同时覆盖触屏软键盘（Gboard、搜狗、百度、三星等）、U
 | **实体键盘（`桌面 / XR 直通`）** | 无 | 游戏、终端、Linux `fcitx5`、外接屏/XR 办公 | 抑制 Android `InputConnection` 绑定，实体键直达 Linux 且不弹出手机输入法条 |
 | **宿主快捷键自定义与实体改键** | 无 | 全平台（尤其不装插件的国产平板） | 自定义「解锁指针」「切换外屏窗口」「开关开始菜单」「开关安卓输入法」，并支持 5 槽位实体键重映射（`CapsLock`、`Right Alt`、`Right Ctrl`、`Esc`、`` ` ``） |
 | **Oronix KeyBridge 独立伴生插件** *（可选）* | **无** *（独立约 `42 KB` Release、零权限 APK）* | HyperOS / ColorOS / MagicOS / OneUI 平板外接物理键盘 | 抢回被系统 `PhoneWindowManager` 截胡的 `Super/Win`、`Super+*`、`Alt+Tab`、`Alt+F4`、`Alt+Space`、`Alt+Esc`（及按需开启的裸 `Esc`、`Ctrl+Space`、`F1–F12` 或全屏全量键） |
+| **[手机手柄](desktop-and-casting.md#用手机当游戏手柄)** | 无 | Oronix 外接显示器投屏 | 点手机触控板顶栏的手柄图标，发送 Linux evdev 手柄输入，不模拟 WASD 键。按**返回**或点**触控板**切回。 |
 
 ---
 
