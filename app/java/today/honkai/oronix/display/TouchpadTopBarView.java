@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RotateDrawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -38,6 +39,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
         void onKbdButtonClicked();
         void onToggleGamepad();
         void onToggleMinecraft();
+        void onCollapseGamepadToolbar();
         void onAppsButtonClicked();
         void onExitButtonClicked();
     }
@@ -55,6 +57,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
     private final ImageButton dimBtn;
     private final ImageButton kbdBtn;
     private final ImageButton gamepadBtn;
+    private final ImageButton collapseBtn;
     private final TextView minecraftBtn;
     private final TextView touchpadBtn;
     private final TextView exitBtn;
@@ -182,6 +185,12 @@ final class TouchpadTopBarView extends DimWakeContainer {
         kblp.setMarginEnd(dp(ctx, 4));
         row.addView(kbdBtn, kblp);
 
+        collapseBtn = buildIconButton(ctx, R.drawable.ic_chevron_right, I18n.t(S.ext_gamepad_collapse));
+        collapseBtn.setRotation(-90f);
+        collapseBtn.setVisibility(View.GONE);
+        collapseBtn.setOnClickListener(v -> host.onCollapseGamepadToolbar());
+        row.addView(collapseBtn, new LinearLayout.LayoutParams(kblp));
+
         minecraftBtn = buildPill(ctx, I18n.t(S.ext_minecraft), COLOR_BTN_OFF, COLOR_BTN_STROKE, Color.WHITE);
         minecraftBtn.setVisibility(View.GONE);
         minecraftBtn.setContentDescription(I18n.t(S.ext_minecraft_toggle));
@@ -239,6 +248,41 @@ final class TouchpadTopBarView extends DimWakeContainer {
         return btn;
     }
 
+    static View buildGamepadHandle(Context ctx) {
+        ImageButton handle = new ImageButton(ctx) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                int available = MeasureSpec.getSize(widthSpec);
+                int width = dp(ctx, 56);
+                if (available > MeasureSpec.getSize(heightSpec) || available < dp(ctx, 320)) {
+                    width = Math.min(width, available / 10);
+                }
+                setMeasuredDimension(resolveSize(width, widthSpec), resolveSize(dp(ctx, 32), heightSpec));
+            }
+        };
+        RotateDrawable arrow = new RotateDrawable();
+        arrow.setDrawable(ctx.getDrawable(R.drawable.ic_chevron_right));
+        arrow.setToDegrees(90f);
+        handle.setImageDrawable(arrow);
+        handle.setImageLevel(10000);
+        handle.setColorFilter(0xFFE5E7EB);
+        handle.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        handle.setBackground(makeRoundBg(ctx, COLOR_BTN_OFF, COLOR_BTN_STROKE, 12));
+        handle.setPadding(0, 0, 0, 0);
+        handle.setFocusable(false);
+        handle.setContentDescription(I18n.t(S.ext_gamepad_expand));
+        return handle;
+    }
+
+    @Override protected void onMeasure(int widthSpec, int heightSpec) {
+        if (gamepadMode) {
+            // Reserve both icons and their margins even with large fonts or long translations.
+            int limit = Math.max(0, (MeasureSpec.getSize(widthSpec) - dp(getContext(), 112)) / 2);
+            if (minecraftBtn.getMaxWidth() != limit) minecraftBtn.setMaxWidth(limit);
+            if (touchpadBtn.getMaxWidth() != limit) touchpadBtn.setMaxWidth(limit);
+        }
+        super.onMeasure(widthSpec, heightSpec);
+    }
+
     void performTabletPillHaptic() {
         tabletPill.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
     }
@@ -257,6 +301,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
         kbdBtn.setVisibility(active ? View.GONE : View.VISIBLE);
         exitBtn.setVisibility(active ? View.GONE : View.VISIBLE);
         minecraftBtn.setVisibility(active ? View.VISIBLE : View.GONE);
+        collapseBtn.setVisibility(active ? View.VISIBLE : View.GONE);
         touchpadBtn.setVisibility(active ? View.VISIBLE : View.GONE);
         // Keep a launcher available for games that enumerate controllers only at startup.
         gamepadBtn.setImageResource(active ? R.drawable.ic_apps : R.drawable.ic_gamepad);
@@ -396,7 +441,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
             infoCol.setLayoutParams(infoLp);
         }
 
-        ImageButton[] iconBtns = { dimBtn, kbdBtn, gamepadBtn };
+        ImageButton[] iconBtns = { dimBtn, kbdBtn, gamepadBtn, collapseBtn };
         for (ImageButton b : iconBtns) {
             b.setPadding(iconPad, iconPad, iconPad, iconPad);
             ViewGroup.LayoutParams lp = b.getLayoutParams();
