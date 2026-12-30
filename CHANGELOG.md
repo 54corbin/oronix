@@ -10,8 +10,11 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 ### 中文
 
 #### 优化改进
-- 投屏时手机手柄默认全屏，点顶部中央下箭头展开工具栏
-  - Minecraft Java 版专属手柄用动作名称替代 ABXY，支持物品栏 1 至 9 直选。默认滑动视角不加速，也可切换为线性右摇杆，两种模式均支持三档灵敏度。
+- 全应用默认隐藏状态栏和导航栏，从屏幕边缘滑入可临时显示
+  - 「窗口与显示 → 状态栏」更名为「系统栏」，默认改为「始终隐藏」。原选择继续生效，多窗口模式下由系统决定。
+- 投屏时手机手柄默认全屏，支持自定义布局
+  - 点顶部箭头展开工具栏，选「布局」调整按钮位置、大小和不透明度。标准手柄和 Minecraft 专属手柄的横竖屏布局分别保存在本机。
+  - Minecraft Java 版专属手柄用动作名称替代 ABXY，支持物品栏 1 至 9 直选。默认整屏滑动看向，可滑过任意按钮。菜单中滑到目标后点「确定」即可单击。无加速滑动和线性右摇杆均支持三档速度。
 - Android 文件选择器改为只用于打开文件，保存与选目录始终使用 Linux 对话框
   - 已挂载的文件直接使用真实路径，其他文件生成真正只读的临时副本，直接保存会报错而不再静默丢失
   - 未安装 `zenity` 或 `kdialog` 时保存会失败并提示；**设置 → 文件选择** 会列出缺少对话框的实例
@@ -41,8 +44,11 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 ### English
 
 #### Improved
-- The projected phone gamepad now opens fullscreen. Tap the top-center arrow to show the toolbar.
-  - The Minecraft Java Edition layout replaces ABXY with action labels and adds direct hotbar selection (1 to 9). Look around by swiping without acceleration (default) or using a linear right stick. Both modes offer three sensitivity levels.
+- Oronix now hides the status and navigation bars by default throughout the app. Swipe from an edge to reveal them briefly.
+  - **Window & Display → System Bars** (formerly **Status Bar**) now defaults to **Always Hide**. Existing selections still apply. Android controls the bars in multi-window mode.
+- The fullscreen phone gamepad now supports custom layouts during projection.
+  - Tap the top arrow and choose **Layout** to move buttons, resize them or change their opacity. Each gamepad saves its portrait and landscape layouts separately on the phone.
+  - Minecraft Java Edition replaces ABXY with named actions and adds hotbar slots 1 to 9. Swipe anywhere, even across buttons, to look around. In menus, move the pointer and tap **Confirm** to click. Both swipe (default, no acceleration) and linear right-stick modes offer three speeds.
 - The Android file picker now only opens files; saving and folder selection always use a Linux dialog
   - Mounted files keep their real path and other files become truly read-only temporary copies, so saving over one reports an error instead of silently losing edits
   - Saving fails with a notice when neither `zenity` nor `kdialog` is installed; **Settings → File Dialogs** lists the affected instances

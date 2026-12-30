@@ -249,7 +249,8 @@ public final class SettingsSearchLogic {
         entries.add(new Entry(
             TARGET_STATUS_BAR, secWindow, I18n.t(S.main_set_status_bar),
             I18n.t(S.main_set_status_bar_sub),
-            "status bar fullscreen hide landscape 状态栏 全屏 隐藏 横屏"));
+            "system bars status bar navigation bar fullscreen immersive always hide landscape edge swipe "
+                + "系统栏 状态栏 导航栏 全屏 沉浸式 始终隐藏 仅横屏隐藏 边缘滑动"));
         entries.add(new Entry(
             TARGET_CUTOUT, secWindow, I18n.t(S.main_set_cutout),
             I18n.t(S.main_set_cutout_sub),
@@ -394,7 +395,9 @@ public final class SettingsSearchLogic {
             TARGET_EXT_DISPLAY, grpExt, I18n.t(S.setsec_ext_phone_gamepad_title),
             I18n.t(S.setsec_ext_phone_gamepad_sub),
             "phone gamepad touchpad controller 手机手柄 手机游戏手柄 外屏手柄 触控板 minecraft java 我的世界 "
-                + "fullscreen gamepad swipe look right stick sensitivity hotbar 全屏手柄 投屏手柄 MC专属手柄 滑动视角 右摇杆 灵敏度 倍率 物品栏"));
+                + "fullscreen gamepad swipe look swipe anywhere right stick sensitivity hotbar confirm mouse click "
+                + "edit layout button size opacity reset 全屏手柄 投屏手柄 MC专属手柄 滑动视角 全屏滑动看向 整屏滑动 "
+                + "右摇杆 灵敏度 倍率 物品栏 确定键 鼠标点击 手柄布局 编辑布局 按钮位置 按键大小 不透明度 重置"));
         entries.add(new Entry(
             TARGET_EXT_DISPLAY, grpExt, I18n.t(S.setsec_ext_sec_hw_kbd),
             I18n.t(S.setsec_ext_hw_kbd_direct_title),
