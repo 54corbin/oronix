@@ -17,6 +17,45 @@ static int is_valid_ro_writable(const char *s) {
     return 1;
 }
 
+#if JANUX_ENABLE_BINFMT
+static const char *add_binfmt_rule(const char *arg) {
+    if (!arg) return "janux: missing --binfmt argument\n";
+    uint16_t machine;
+    const char *interp;
+    if (c_strncmp(arg, "x86_64=", 7) == 0) {
+        machine = EM_X86_64;
+        interp = arg + 7;
+    } else if (c_strncmp(arg, "i386=", 5) == 0) {
+        machine = EM_386;
+        interp = arg + 5;
+    } else {
+        return "janux: expected --binfmt x86_64=<interp> or i386=<interp>\n";
+    }
+
+    size_t len = c_strlen(interp);
+    if (interp[0] == '/') {
+        if (len < 2 || len >= PATH_MAX_LEN || interp[len - 1] == '/')
+            return "janux: invalid --binfmt guest path\n";
+    } else {
+        if (!len || len > 255 || c_strcmp(interp, ".") == 0 || c_strcmp(interp, "..") == 0)
+            return "janux: invalid --binfmt command name\n";
+        for (size_t i = 0; i < len; i++) {
+            if (interp[i] == '/') return "janux: invalid --binfmt command name\n";
+        }
+    }
+    if (g_nbinfmt_rules >= MAX_BINFMT_RULES) return "janux: too many --binfmt rules\n";
+    if (len + 1 > BINFMT_POOL_CAP - g_binfmt_used) return "janux: --binfmt string pool full\n";
+
+    /* update_host_cmdline() overwrites the original argv after startup. */
+    struct binfmt_rule *rule = &g_binfmt_rules[g_nbinfmt_rules++];
+    rule->machine = machine;
+    rule->interp_off = (uint16_t)g_binfmt_used;
+    memcpy(g_binfmt_pool + g_binfmt_used, interp, len + 1);
+    g_binfmt_used += len + 1;
+    return NULL;
+}
+#endif
+
 static void record_host_segs(unsigned long at_phdr, unsigned long at_phnum, unsigned long at_phent) {
     g_nhost_segs = 0;
     if (at_phdr && at_phnum > 0 && at_phnum <= 64 && at_phent == sizeof(Elf64_Phdr)) {
@@ -193,6 +232,17 @@ void c_main(unsigned long *init_sp) {
             }
             add_bind_mount(argv[argi + 1]);
             argi += 2;
+        } else if (c_strcmp(argv[argi], "--binfmt") == 0) {
+#if JANUX_ENABLE_BINFMT
+            const char *err = add_binfmt_rule(argv[argi + 1]);
+#else
+            const char *err = "janux: --binfmt requires JANUX_ENABLE_BINFMT=1\n";
+#endif
+            if (err) {
+                write_str(2, err);
+                sc1(__NR_exit_group, 2);
+            }
+            argi += 2;
         } else if (c_strcmp(argv[argi], "--") == 0) {
             argi++;
             break;
@@ -208,7 +258,7 @@ void c_main(unsigned long *init_sp) {
     }
 #endif
     if (argc - argi < 2) {
-        write_str(2, "usage: janux [--fake-root] [--try-cwd <guest_dir>] [--state-dir <host_dir>] [--ro-root] [-w <guest_path>]... [-b host[:guest[:ro|:rw]]]... [--] <rootfs_dir> <guest_cmd> [args...]\n");
+        write_str(2, "usage: janux [--fake-root] [--try-cwd <guest_dir>] [--state-dir <host_dir>] [--ro-root] [-w <guest_path>]... [-b host[:guest[:ro|:rw]]]... [--binfmt <arch>=<interp>]... [--] <rootfs_dir> <guest_cmd> [args...]\n");
         sc1(__NR_exit_group, 2);
     }
 

@@ -106,6 +106,17 @@ static size_t g_max_bind_guest_len;
 static char g_guest_exe[PATH_MAX_LEN];
 static char g_ipc_dir[PATH_MAX_LEN];
 static size_t g_ipc_dir_len;
+#if JANUX_ENABLE_BINFMT
+#define MAX_BINFMT_RULES 32
+#define BINFMT_POOL_CAP  16384
+static struct binfmt_rule {
+    uint16_t machine;
+    uint16_t interp_off;
+} g_binfmt_rules[MAX_BINFMT_RULES];
+static int g_nbinfmt_rules;
+static char g_binfmt_pool[BINFMT_POOL_CAP];
+static size_t g_binfmt_used;
+#endif
 #if JANUX_ENABLE_DIR_CACHE
 static uint64_t *g_shared_dir_gen;
 static size_t g_shared_dir_gen_sz;

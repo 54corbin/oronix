@@ -572,6 +572,16 @@ static int probe_elf_precommit(int fd, char *interp_out, size_t interp_out_sz,
     return 0;
 }
 
+static inline int jx_probe_guest_regfile(const char *guest_path, int access_mode) {
+    char host[PATH_MAX_LEN];
+    struct stat st;
+    return resolve_guest_path(AT_FDCWD, guest_path, RP_FOLLOW | RP_EXIST,
+                              host, sizeof(host), NULL, 0) >= 0 &&
+           sc4(__NR_newfstatat, AT_FDCWD, (long)host, (long)&st, 0) == 0 &&
+           S_ISREG(st.st_mode) &&
+           sc3(__NR_faccessat, AT_FDCWD, (long)host, access_mode) == 0;
+}
+
 #if JANUX_ENABLE_BINFMT
 static uint16_t foreign_elf_machine(const char *hdr, long n) {
     if (n < (long)sizeof(Elf32_Ehdr) ||
@@ -591,6 +601,49 @@ static uint16_t foreign_elf_machine(const char *hdr, long n) {
         return 0;
     }
     return e_machine;
+}
+
+static int resolve_foreign_elf(uint16_t e_machine, int envc, const char *const *envp,
+                               char *out_vpath, size_t out_sz) {
+    if (g_nbinfmt_rules == 0) return 0;
+    const char *path = NULL;
+    for (int i = 0; i < g_nbinfmt_rules; i++) {
+        const struct binfmt_rule *rule = &g_binfmt_rules[i];
+        if (rule->machine != e_machine) continue;
+        const char *interp = g_binfmt_pool + rule->interp_off;
+        size_t len = c_strlen(interp);
+        if (interp[0] == '/') {
+            if (len >= out_sz || !jx_probe_guest_regfile(interp, X_OK)) continue;
+            memcpy(out_vpath, interp, len + 1);
+            return 1;
+        }
+
+        /* Look up PATH once per exec, only for a matching bare command. */
+        if (!path) {
+            path = "";
+            for (int j = 0; j < envc; j++) {
+                if (c_strncmp(envp[j], "PATH=", 5) == 0) {
+                    path = envp[j] + 5;
+                    break;
+                }
+            }
+        }
+        const char *p = path;
+        while (*p) {
+            const char *start = p;
+            while (*p && *p != ':') p++;
+            size_t dlen = (size_t)(p - start);
+            if (*p == ':') p++;
+            if (dlen == 0 || start[0] != '/') continue;
+            while (dlen > 1 && start[dlen - 1] == '/') dlen--;
+            if (dlen + (dlen > 1) + len >= out_sz) continue;
+            memcpy(out_vpath, start, dlen);
+            if (dlen > 1) out_vpath[dlen++] = '/';
+            memcpy(out_vpath + dlen, interp, len + 1);
+            if (jx_probe_guest_regfile(out_vpath, X_OK)) return 1;
+        }
+    }
+    return 0;
 }
 #endif
 
@@ -903,7 +956,7 @@ static int exec_guest_image(int dirfd, const char *guest_path, char *const *u_ar
         char interp_vpath[PATH_MAX_LEN];
         uint16_t machine = foreign_elf_machine(hdr, n);
         if (machine && binfmt_hops < 2 &&
-            jx_policy_resolve_foreign_elf(machine, envc, es->s_envp, interp_vpath, sizeof(interp_vpath))) {
+            resolve_foreign_elf(machine, envc, es->s_envp, interp_vpath, sizeof(interp_vpath))) {
             sc1(__NR_close, fd);
             fd = -1;
             binfmt_hops++;

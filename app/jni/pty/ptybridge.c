@@ -38,7 +38,7 @@
 #endif
 #endif
 
-/* Local JNI heap allocation cap only. JanuxArgvBuilder emits at most 523 arguments.
+/* Local JNI heap allocation cap only. JanuxArgvBuilder emits at most 543 arguments.
  * Janux has its own MAX_EXEC_ARGS (16384). */
 #define MAX_JNI_ARGV 1024
 /* Local JNI heap allocation guard, independent of Janux MAX_EXEC_ENVS (16384). */

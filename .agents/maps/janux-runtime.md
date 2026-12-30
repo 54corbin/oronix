@@ -29,9 +29,13 @@ The pinned JNI entry `app/java/today/honkai/oronix/PtyBridge.java` passes both v
 
 Follow a syscall from selective seccomp-BPF through SIGSYS dispatch to path translation, device emulation or ELF loading in `janux/src/`.
 
-`janux/include/jx_exec_policy.h` selects the exec policy at compile time. Standalone `make -C janux` builds pure Janux with no-op hooks. The root Makefile sets `JANUX_EXEC_POLICY_INC` for `build/janux` and `libjanux.so`. `app/jni/janux/oronix_exec_policy.c` centralizes the rules for Chromium/Electron `--no-sandbox`, Zink preload restoration and foreign ELF interpreter lookup.
+`JanuxArgvBuilder` emits five `--binfmt <arch>=<interp>` pairs each for `x86_64` and `i386` before `--`. Janux searches absolute entries in the current guest `PATH` for `box64`, then tries it under `/usr/local/bin`, `/usr/bin`, `/root/.nix-profile/bin` and `/run/current-system/sw/bin`. The `ORONIX_BINFMT_*` overrides are gone.
 
-The Unity Build includes the policy before `janux/src/jx_elf.c` defines `struct exec_stage`, so the structure is invisible to the hooks. They read staged strings and return decisions. The loader alone edits argv and envp and enforces capacity limits. Include order provides no opaque ABI boundary. `JANUX_ENABLE_BINFMT=0` disables only the foreign ELF trampoline.
+Janux copies up to 32 rules into static storage before rewriting the host command line. Interpreter strings share 16 KiB including NULs. Native rules count but never redirect. Without a matching executable or after two redirects, a foreign ELF fails with `ENOEXEC`. `JANUX_ENABLE_BINFMT=0` omits rule storage and rejects `--binfmt` with exit 2.
+
+`janux/include/jx_exec_policy.h` selects the exec policy at compile time. Standalone `make -C janux` builds pure Janux with no-op hooks. The root Makefile sets `JANUX_EXEC_POLICY_INC` for `build/janux` and `libjanux.so`. `app/jni/janux/oronix_exec_policy.c` still handles Chromium/Electron `--no-sandbox` and Zink preload restoration.
+
+The Unity Build includes the policy before `janux/src/jx_elf.c` defines `struct exec_stage`, so the structure is invisible to the hooks. They read staged strings and return decisions. The loader alone edits argv and envp and enforces capacity limits. Include order provides no opaque ABI boundary.
 
 - Compile the freestanding runtime through `janux/janux.c` as a single translation unit. Every raw host syscall must lie in `[__executable_start, _etext)`. Host and Android static PIE require zero libc, `PT_INTERP` and `R_X86_64_*` or `R_AARCH64_*` relocations. Align both Android libraries to 16 KB.
 - Require native arm64 before provisioning. Cross-check uname, Android 64-bit ABIs and packaged Janux ELF machine. Reject translated emulators.

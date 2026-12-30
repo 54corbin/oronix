@@ -433,12 +433,56 @@ suite_sysv() {
     assert_eq "SYSV_V1_UPGRADE_OK" "$("$JANUX_BIN" --fake-root "$ROOT" /bin/test_sysv --sysv-v1-upgrade)" "SysV .sysv/state v1->v2 upgrade"
 }
 
+test_binfmt() {
+    local guest=("$ROOT" /bin/test_execmod_elf --exec-foreign)
+    local rules=(--binfmt x86_64=/translator --binfmt i386=/missing --binfmt i386=translator
+                 --binfmt i386=/tmp --binfmt i386=/etc/os-release --binfmt i386=/fallback --binfmt i386=/translator)
+    local file
+    for file in translator tmp/translator fallback; do
+        ln "$ROOT/usr/bin/test_execmod_elf" "$ROOT/$file"
+    done
+    assert_eq ENOEXEC_OK "$("$JANUX_BIN" "${guest[@]}" i386 /tmp)" "no binfmt rules"
+    assert_eq ENOEXEC_OK "$("$JANUX_BIN" --binfmt i386=/tmp/foreign --binfmt i386=/fallback "${guest[@]}" i386 /tmp)" \
+        "binfmt self-loop stops at hop limit"
+    assert_eq "/tmp/translator /tmp/foreign arg" \
+        "$(PATH=/ "$JANUX_BIN" "${rules[@]}" "${guest[@]}" i386 ':.:/tmp///:/' 2>&1)" "guest PATH replaces launch PATH"
+    assert_eq "/fallback /tmp/foreign arg" \
+        "$("$JANUX_BIN" "${rules[@]}" "${guest[@]}" i386 ':tmp::.:')" "skip empty and relative PATH, first fallback wins"
+    assert_eq "/translator /tmp/foreign arg" \
+        "$("$JANUX_BIN" "${rules[@]}" "${guest[@]}" i386 /)" "root PATH segment"
+    if [[ "$ARCH" == aarch64 || "$ARCH" == arm64 ]]; then
+        assert_eq "/translator /tmp/foreign arg" \
+            "$("$JANUX_BIN" "${rules[@]}" "${guest[@]}" x86_64 /tmp)" "x86_64 on ARM64"
+    else
+        assert_eq "/bin/test_execmod_elf native arg" \
+            "$("$JANUX_BIN" --binfmt x86_64=/translator "$ROOT" /bin/test_execmod_elf native arg 2>&1)" \
+            "native x86_64 runs directly and silently"
+    fi
+
+    local bad name longest i capacity=()
+    printf -v name '%0255d' 0
+    printf -v longest '/%04094d' 0
+    assert_cli_error "missing --binfmt" --binfmt
+    for bad in i386 arm64=cmd i386= i386=/ i386=/bin/ i386=bin/cmd i386=. i386=.. "x86_64=${name}x" "x86_64=${longest}x"; do
+        assert_cli_error "--binfmt" --binfmt "$bad" "${guest[@]}" i386 /
+    done
+    # Native x86_64 rules still count toward both limits.
+    for ((i=0; i<32; i++)); do capacity+=(--binfmt "x86_64=$name"); done
+    assert_eq ENOEXEC_OK "$("$JANUX_BIN" "${capacity[@]}" "${guest[@]}" i386 / 2>&1)" "32 rules, 255-byte name"
+    assert_cli_error "too many --binfmt" "${capacity[@]}" --binfmt x86_64=x "${guest[@]}" i386 /
+    capacity=()
+    for ((i=0; i<4; i++)); do capacity+=(--binfmt "x86_64=$longest"); done
+    assert_eq ENOEXEC_OK "$("$JANUX_BIN" "${capacity[@]}" "${guest[@]}" i386 /)" "16384-byte pool including NULs"
+    assert_cli_error "--binfmt string pool" "${capacity[@]}" --binfmt x86_64=x "${guest[@]}" i386 /
+}
+
 suite_execmod() {
     build_guest test_execmod_elf "$SCRIPT_DIR/test_execmod_elf.c"
     cp "$BUILD_DIR/test_execmod_elf" "$ROOT/usr/bin/test_execmod_elf"
 
     assert_eq "EXECMOD_ELF_OK" "$("$JANUX_BIN" --fake-root "$ROOT" /bin/test_execmod_elf)" "normal mprotect + ET_EXEC VA + bad PT_INTERP"
     assert_eq "EXECMOD_FALLBACK_OK" "$(ORONIX_TEST_FORCE_EXECMOD_FALLBACK=1 "$JANUX_BIN" --fake-root "$ROOT" /bin/test_execmod_elf --execmod-fallback)" "forced execmod fallback"
+    test_binfmt
 }
 
 find_host_lsof() {

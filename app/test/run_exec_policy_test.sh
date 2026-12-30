@@ -70,39 +70,47 @@ echo '[PASS] Chromium / Electron argv'
 
 ln "$ROOT/bin/policy" "$ROOT/bin/echo"
 env -i "$JANUX_BIN" "$ROOT" /bin/policy --emit-foreign /tmp/fake_i386 /tmp/fake_x86_64
-expect '/tmp/fake_i386 --print-args foo' \
-    ORONIX_BINFMT_I386=/bin/echo ORONIX_BINFMT_X86_64=/bin/policy \
-    "$JANUX_BIN" "$ROOT" /tmp/fake_i386 --print-args foo
-expect '/tmp/fake_i386 baz' ORONIX_BINFMT_X86_64=/bin/echo "$JANUX_BIN" "$ROOT" /tmp/fake_i386 baz
-expect '/tmp/fake_i386 stale' ORONIX_BINFMT_I386=/nonexistent/box64 ORONIX_BINFMT_X86_64=/bin/echo \
-    "$JANUX_BIN" "$ROOT" /tmp/fake_i386 stale
-
 # Only a surviving caller that got ENOEXEC can print ENOEXEC_OK.
 i386=("$ROOT" /bin/policy --exec-foreign /tmp/fake_i386 foo)
-expect '/tmp/fake_i386 foo' ORONIX_BINFMT_I386=/bin/echo "$JANUX_BIN" "${i386[@]}"
-expect ENOEXEC_OK ORONIX_BINFMT_I386=/bin/echo "$JANUX_PURE_BIN" "${i386[@]}"
-expect ENOEXEC_OK ORONIX_BINFMT_I386=/bin/echo "$JANUX_NOBINFMT_BIN" "${i386[@]}"
-expect ENOEXEC_OK ORONIX_BINFMT_I386=bin/echo "$JANUX_BIN" "${i386[@]}"
-expect ENOEXEC_OK ORONIX_BINFMT_DISABLE=1 ORONIX_BINFMT_I386=/bin/echo "$JANUX_BIN" "${i386[@]}"
-expect ENOEXEC_OK ORONIX_BINFMT_I386=/tmp/fake_i386 "$JANUX_BIN" "${i386[@]}"
-if [[ "$ARCH" == aarch64 || "$ARCH" == arm64 ]]; then
-    x64=("$ROOT" /bin/policy --exec-foreign /tmp/fake_x86_64 x64arg)
-    expect '/tmp/fake_x86_64 x64arg' ORONIX_BINFMT_X86_64=/bin/echo "$JANUX_BIN" "$ROOT" /tmp/fake_x86_64 x64arg
-    expect ENOEXEC_OK ORONIX_BINFMT_DISABLE=1 ORONIX_BINFMT_X86_64=/bin/echo "$JANUX_BIN" "${x64[@]}"
-    expect ENOEXEC_OK ORONIX_BINFMT_X86_64=/tmp/fake_x86_64 "$JANUX_BIN" "${x64[@]}"
-
-    # Install both candidates only after the override rejection checks.
-    mkdir -p "$ROOT/opt/compat" "$ROOT/run/current-system/sw/bin"
-    printf '#!/bin/echo PATH\n' > "$ROOT/opt/compat/box64"
-    printf '#!/bin/echo NIX\n' > "$ROOT/run/current-system/sw/bin/box64"
-    chmod 755 "$ROOT/opt/compat/box64" "$ROOT/run/current-system/sw/bin/box64"
-    expect 'PATH /opt/compat/box64 /tmp/fake_x86_64 arg' \
-        PATH=/opt/compat:/usr/bin:/bin "$JANUX_BIN" "$ROOT" /tmp/fake_x86_64 arg
-    expect 'NIX /run/current-system/sw/bin/box64 /tmp/fake_x86_64 arg' \
-        "$JANUX_BIN" "$ROOT" /tmp/fake_x86_64 arg
-    echo '[PASS] ARM64 box64 PATH priority and NixOS fallback'
+for bin in "$JANUX_BIN" "$JANUX_PURE_BIN" "$JANUX_NOBINFMT_BIN"; do
+    expect ENOEXEC_OK ORONIX_BINFMT_I386=/bin/echo ORONIX_BINFMT_X86_64=/bin/echo "$bin" "${i386[@]}"
+done
+for bin in "$JANUX_BIN" "$JANUX_PURE_BIN"; do
+    expect '/tmp/fake_i386 foo' ORONIX_BINFMT_DISABLE=1 "$bin" --binfmt i386=/bin/echo "${i386[@]}"
+done
+rc=0
+err="$("$JANUX_NOBINFMT_BIN" --binfmt i386=/bin/echo "${i386[@]}" 2>&1 >/dev/null)" || rc=$?
+if [[ "$rc" != 2 || "$err" != *"--binfmt"* ]]; then
+    echo "FAIL: disabled --binfmt returned $rc, stderr '$err'" >&2
+    exit 1
 fi
-echo '[PASS] Foreign ELF overrides and ENOEXEC'
+echo '[PASS] Foreign ELF CLI, removed overrides and ENOEXEC'
+
+# Mirror JanuxArgvBuilder for ARM64 CI, which runs without a JDK.
+binfmt=()
+for arch in x86_64 i386; do
+    for interp in box64 /usr/local/bin/box64 /usr/bin/box64 /root/.nix-profile/bin/box64 /run/current-system/sw/bin/box64; do
+        binfmt+=(--binfmt "$arch=$interp")
+    done
+done
+mkdir -p "$ROOT/opt/compat" "$ROOT/run/current-system/sw/bin"
+printf '#!/bin/echo PATH\n' > "$ROOT/opt/compat/box64"
+printf '#!/bin/echo NIX\n' > "$ROOT/run/current-system/sw/bin/box64"
+chmod 755 "$ROOT/opt/compat/box64" "$ROOT/run/current-system/sw/bin/box64"
+foreign=(i386)
+if [[ "$ARCH" == aarch64 || "$ARCH" == arm64 ]]; then
+    foreign+=(x86_64)
+fi
+for arch in "${foreign[@]}"; do
+    elf="/tmp/fake_$arch"
+    expect ENOEXEC_OK PATH=/opt/compat ORONIX_BINFMT_X86_64=/bin/echo \
+        "$JANUX_BIN" "$ROOT" /bin/policy --exec-foreign "$elf" arg
+    expect "PATH /opt/compat/box64 $elf arg" \
+        PATH=/opt/compat:/usr/bin:/bin "$JANUX_BIN" "${binfmt[@]}" -- "$ROOT" "$elf" arg
+    expect "NIX /run/current-system/sw/bin/box64 $elf arg" \
+        "$JANUX_BIN" "${binfmt[@]}" -- "$ROOT" "$elf" arg
+    echo "[PASS] $arch box64 PATH priority and NixOS fallback"
+done
 
 expect ZINK_PRELOAD_OK "$JANUX_BIN" --fake-root "$ROOT" /bin/policy --zink-preload
 expect ZINK_PRELOAD_OK "$JANUX_BIN" "$ROOT" /bin/policy --zink-preload

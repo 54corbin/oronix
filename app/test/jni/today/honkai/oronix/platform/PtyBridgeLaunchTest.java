@@ -4,6 +4,8 @@ import android.content.Context;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -347,6 +349,23 @@ public final class PtyBridgeLaunchTest {
         System.out.println("PASS 3F: non-login PATH and USB/API tool execution");
     }
 
+    private static void testBinfmt() throws IOException {
+        ByteBuffer elf = ByteBuffer.allocate(52).order(ByteOrder.LITTLE_ENDIAN);
+        elf.put(new byte[] {0x7f, 'E', 'L', 'F', 1, 1, 1}); // ELFCLASS32, little endian
+        elf.putShort(16, (short) 2).putShort(18, (short) 3); // ET_EXEC, EM_386
+        elf.putInt(20, 1).putShort(40, (short) elf.capacity());
+        Path guest = Files.write(Path.of(root, "tmp/i386"), elf.array());
+        Path box64 = Files.writeString(Path.of(root, "tmp/box64"),
+            "#!/bin/bash\nprintf '<%s>\\n' \"$0\" \"$@\"\n");
+        check(guest.toFile().setExecutable(true) && box64.toFile().setExecutable(true), "binfmt chmod failed");
+
+        GuestLaunchSpec spec = new GuestLaunchSpec(root, shell, null, true, null, false, null);
+        String text = output(GuestProcessLauncher.spawnPipe(ctx, spec,
+            "export PATH=/tmp && exec /tmp/i386 'two words' ''"), null, 0);
+        check(text.equals("</tmp/box64>\n</tmp/i386>\n<two words>\n<>\n"), "unexpected binfmt argv\n" + text);
+        System.out.println("PASS 3I: i386 dispatch through guest PATH and Box64 arguments");
+    }
+
     private static Map<String, String> launchFds() throws IOException {
         Map<String, String> fds = new TreeMap<>();
         try (DirectoryStream<Path> entries = Files.newDirectoryStream(Path.of("/proc/self/fd"))) {
@@ -480,5 +499,6 @@ public final class PtyBridgeLaunchTest {
         testToolPath();
         testNonRootHome();
         testRuntimePathAndPrecedence();
+        testBinfmt();
     }
 }

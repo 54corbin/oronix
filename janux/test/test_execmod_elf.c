@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "harness.h"
 
+#include <elf.h>
 #include <pthread.h>
 #include <sys/stat.h>
 
@@ -271,7 +272,30 @@ static int run_execmod_fallback(void) {
     return 0;
 }
 
+static int exec_foreign(const char *arch, const char *path) {
+    /* Only the common prefix through e_machine is needed for dispatch. */
+    int i386 = strcmp(arch, "i386") == 0;
+    TEST_ASSERT(i386 || strcmp(arch, "x86_64") == 0);
+    Elf64_Ehdr eh = {
+        .e_ident = { ELFMAG0, ELFMAG1, ELFMAG2, ELFMAG3, i386 ? ELFCLASS32 : ELFCLASS64, ELFDATA2LSB, EV_CURRENT },
+        .e_type = ET_EXEC, .e_machine = i386 ? EM_386 : EM_X86_64, .e_version = EV_CURRENT,
+    };
+    int fd = open("/tmp/foreign", O_WRONLY | O_CREAT | O_TRUNC, 0755);
+    TEST_ASSERT(fd >= 0 && write(fd, &eh, sizeof(eh)) == (ssize_t)sizeof(eh));
+    TEST_ASSERT(close(fd) == 0);
+    TEST_ASSERT(setenv("PATH", path, 1) == 0);
+    char *args[] = { "ignored-argv0", "arg", NULL };
+    TEST_ASSERT_ERRNO(execv("/tmp/foreign", args), ENOEXEC);
+    puts("ENOEXEC_OK");
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 4 && strcmp(argv[1], "--exec-foreign") == 0) return exec_foreign(argv[2], argv[3]);
+    if (argc == 3 && strcmp(argv[2], "arg") == 0) {
+        printf("%s %s %s\n", argv[0], argv[1], argv[2]);
+        return 0;
+    }
     if (argc >= 2 && strcmp(argv[1], "--execmod-fallback") == 0) {
         return run_execmod_fallback();
     }

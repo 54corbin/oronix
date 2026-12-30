@@ -4,6 +4,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 
 final class JanuxArgvBuilder {
+    private static final String[] BOX64_CANDIDATES = {
+        "box64", "/usr/local/bin/box64", "/usr/bin/box64",
+        "/root/.nix-profile/bin/box64", "/run/current-system/sw/bin/box64"
+    };
+
     private JanuxArgvBuilder() {}
 
     static String[] build(String januxPath, GuestLaunchSpec spec, String cmd) {
@@ -28,6 +33,12 @@ final class JanuxArgvBuilder {
         for (String bind : spec.preparedBinds) {
             argv.add("-b");
             argv.add(bind);
+        }
+        for (String arch : new String[] {"x86_64", "i386"}) {
+            for (String interp : BOX64_CANDIDATES) {
+                argv.add("--binfmt");
+                argv.add(arch + "=" + interp);
+            }
         }
         Collections.addAll(argv, "--", spec.rootfsPath, spec.shellPath);
         if (cmd != null && !cmd.isEmpty()) {

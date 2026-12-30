@@ -55,7 +55,8 @@ LinuxService（foregroundServiceType="specialUse|microphone"）
 - **三层路径解析快路径**：结合叶子节点 `NOFOLLOW` 乐观直执（`RP_DEFER_LEAF`）、无隐藏文件描述符的临时 `O_PATH` + `d_path` 校验，以及跨进程一致的根目录缓存（`src/jx_dir_cache.c`），并辅以无锁 `/nix/store` 缓存（`src/jx_nix_cache.c`）。
 - **进程身份、IPC、`binfmt` 与 Android 兼容性**：
   - Janux 默认使用调用者的真实 UID 和 GID。传入 `--fake-root` 后，客体以虚拟 UID 0 和 GID 0 启动。Janux 在用户态模拟 SysV `shm*`/`sem*`。
-  - 仓库根目录的 Makefile 将 [Oronix 执行策略](../../app/jni/janux/oronix_exec_policy.c) 编译进 `libjanux.so` 和 `build/janux`。该策略通过 `ORONIX_BINFMT_*` 选择异构 ELF 解释器，在 ARM64 上还会查找 `box64`。设置 `ORONIX_NO_SANDBOX=1` 后，策略会请求为符合条件的 Chromium/Electron 进程添加 `--no-sandbox`。独立版 Janux 使用空钩子。
+  - Janux 按命令行顺序从可重复传入的 `--binfmt <arch>=<interp>` 选项中选择异构 ELF 解释器。本机架构的 ELF 始终直接执行。原有的 `ORONIX_BINFMT_*` 环境变量覆盖机制已移除。
+  - 仓库根目录的 Makefile 仍将 [`oronix_exec_policy.c`](../../app/jni/janux/oronix_exec_policy.c) 编译进 `libjanux.so` 和 `build/janux`，用于恢复 Zink 预加载，并在 `ORONIX_NO_SANDBOX=1` 时为符合条件的 Chromium/Electron 进程添加 `--no-sandbox`。独立版 Janux 使用空钩子。
   - Oronix 默认设置 `APPIMAGE_EXTRACT_AND_RUN=1`，支持在没有 FUSE 的环境中运行 AppImage。
   - 虚拟输入设备桥接（`/dev/input/event*`、`/dev/hidraw*`、`NETLINK_KOBJECT_UEVENT`）、虚拟 USB 设备桥接（`src/jx_vusb.c` 与 `include/jx_vusb_proto.h`：将 `/dev/bus/usb/BBB/DDD` 零字节占位文件补丁为 `S_IFCHR | 0660` 主设备号 `189` 节点，经 `SOCK_SEQPACKET` + `SCM_RIGHTS` 向 `UsbServer` 代理 `openat`，并将 `NETLINK_KOBJECT_UEVENT` 套接字升级为实时 `VUSB_OP_SUBSCRIBE_UEVENT` 流，在 `recvmsg` 上补丁 `msg_name` 与 `{0,0,0}` `SCM_CREDENTIALS` 且在断连 EOF 时平滑回退为空闲套接字，原生兼容 `libudev` 与 `libusb_hotplug`）、虚拟 USB 串口 TTY 桥接（`src/jx_vtty.c` 与 `include/jx_vtty_proto.h`：在挂载 `/run/oronix/vtty` 时激活，暴露主设备号 `166` 的 `/dev/ttyACM<0..15>` 与主设备号 `188` 的 `/dev/ttyUSB<0..15>` 及 sysfs/udev 元数据，经 `oxtt:` 抽象 `AF_UNIX` `SOCK_STREAM` 数据通道与 `SOCK_SEQPACKET` 控制 RPC 代理 `termios`/`termios2`、调制解调线、break、`flock` 与 `TIOCEXCL`），并对 `DMA_HEAP_IOCTL_ALLOC`（`'H'` 且 `nr=0`）直接走 `SECCOMP_RET_ALLOW` 放行，使 `/dev/dma_heap/*` GPU 缓冲分配零 `SIGSYS` 陷入。
   - 跨 `execve` 更新内核进程名（`PR_SET_NAME` + `/proc/self/task/<pid>/comm`）与原地更新 `/proc/<pid>/cmdline`，使 `fastfetch`、`ps`、`htop`、`pgrep` 显示真实的客体进程名与命令行。
@@ -92,6 +93,7 @@ Oronix 内置零外部依赖的纯 C Wayland 合成器（`libwlbridge.so`），�
 - **`GuestProcessLauncher`** 每次启动 PTY 或管道进程时接收一份 `GuestLaunchSpec`。会话内启动时，输入取自同一个运行中的会话。快照校验用户名、推导家目录，并一次性解析绑定列表的前 128 个槽位，`null` 和空字符串也计入上限。
   - 去掉客体路径末尾的斜杠后，快照选取首条有效的 `/run/user/0` 绑定，并从 `-b` 中剔除后续重复的精确 `/run/user/0` 绑定（保留子路径绑定），确保静态挂载与 `--ro-root` 动态挂载表一致。若首条绑定可写且显式指定了宿主路径，相对路径会先转为绝对路径，再校验 UTF-8 长度不超过 4064 字节并用于探针和 `--state-dir`。若首条匹配仅写单一路径、只读或宿主路径过长，则关闭运行目录探针并省略 `--state-dir`。
 - **`JanuxArgvBuilder`** 将保留的每条绑定原样传给 `-b`（精确 `/run/user/0` 仅保留首条），在 rootfs 路径前用 `--` 结束选项解析。Janux 遇到未知选项时以状态码 2 退出。
+  - 构造器为 `x86_64` 和 `i386` 各传入五条 `--binfmt` 规则。Janux 先在客体当前 `PATH` 的绝对路径目录中查找 `box64`，再依次尝试 `/usr/local/bin`、`/usr/bin`、`/root/.nix-profile/bin` 和 `/run/current-system/sw/bin`。
   - 模拟 Root 时传入 `--fake-root`。非 Root 实例启用 `--ro-root`，可写路径（`-w`）总计最多 128 条。快照提供 5 条基础路径，并从受保护目录之外的可写绑定中提取最多 123 条不重复的自定义路径。
   - 非 Root 用户有用户名时，`--try-cwd` 指向 `/home/<用户名>`，其余情况指向 `/`。Janux 在挂载完成后按客体符号链接和绑定解析该路径。若无法进入目标目录，进程仍从 `/` 启动，`HOME` 保持不变。
   - 快照提供运行目录时，构造器传入 `--state-dir <runtimeHostDir>/.sysv`，用于存放 SysV IPC 和目录缓存的 `dirgen` 文件等共享状态。否则 Janux 使用 `<rootfs>/dev/shm/.sysv`，缺少 `dev/shm` 目录时回退到 `<rootfs>/tmp/.janux-sysv`。Janux 不从绑定推断状态目录。
