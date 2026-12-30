@@ -33,7 +33,7 @@
 - **In-Process Dynamic Mount Table, Virtual Namespaces & Userspace OverlayFS (`src/jx_mount.c`, `src/jx_overlay.c`, `JANUX_ENABLE_DYN_MOUNT=1`)**:
   - Zero overhead in static mode; lazily promotes `/`, `-b` binds, and implicit `/proc`/`/sys`/`/dev`/`/dev/shm` into a 512-entry `.bss` mount table (256 KiB string arena, seqlock readers, fork-safe spinlock writer, compaction GC) on the first `clone(CLONE_NEW*)`/`unshare`/`mount`/`pivot_root`/`mount_setattr`, or at startup when `--ro-root` is passed.
   - **Read-only CLI binds (`-b host:guest:ro` / `:rw`) & rootfs write protection (`--ro-root` + repeatable `-w <guest_path>`)**:
-    - CLI `-b host:guest:ro` binds (such as `/host/tools:/opt/tools:ro`) enforce `-EROFS` in both static and dynamic mount modes with an immutable `DMNT_LOCK_RDONLY` lock that neither `--ro-root`/`-w` nor guest `MS_REMOUNT`/`mount_setattr` can clear (`-EPERM`), trap `fchmod`/`fchown`/`fsetxattr`/`fremovexattr` (including under `--no-fake-root`) and `fstatfs` (`ST_RDONLY`), and enforce RO containment across `/proc/(self|thread-self|<pid>)[/task/<tid>]/(fd|cwd|root|map_files|exe)` magic symlinks.
+    - CLI `-b host:guest:ro` binds (such as `/host/tools:/opt/tools:ro`) enforce `-EROFS` in both static and dynamic mount modes with an immutable `DMNT_LOCK_RDONLY` lock that neither `--ro-root`/`-w` nor guest `MS_REMOUNT`/`mount_setattr` can clear (`-EPERM`), trap `fchmod`/`fchown`/`fsetxattr`/`fremovexattr` with both real and virtual credentials and `fstatfs` (`ST_RDONLY`), and enforce RO containment across `/proc/(self|thread-self|<pid>)[/task/<tid>]/(fd|cwd|root|map_files|exe)` magic symlinks.
     - `--ro-root` initializes `/` and all CLI `-b` mounts with `DMNT_RDONLY` (preserving `DMNT_LOCK_RDONLY` on `:ro` binds and keeping `/proc`, `/sys`, `/dev`, and `/dev/shm` writable), resolves symlinks on each `-w` target (up to 128 entries) without overriding `DMNT_LOCK_RDONLY` mounts, exposes `ST_RDONLY` via `statfs`/`fstatfs`, blocks `AF_UNIX` `bind()` and mountpoint `unlink`/`rmdir`/`rename` on RO parents (`-EROFS`/`-EBUSY`), keeps virtual char-device placeholders (`/dev/input/event*`, `/dev/hidraw*`, `/dev/bus/usb/BBB/DDD`) usable for `O_RDWR`/`access(W_OK)`, and leaves `g_dyn_mnt_topo_dirty == 0` so Layer 1–3 read fast paths incur zero overhead.
   - Supports real `bwrap` (including `--overlay`, `--tmp-overlay`, `--ro-overlay`, `--unshare-net`, `--unshare-all`, and `--seccomp <fd>`) and Nix `buildFHSEnv` without host mount/userns syscalls or `close()`/`write()`/`recvfrom()`/`lseek()` traps (`MS_BIND`/`MS_REC`, single-file binds, `tmpfs` under `<ipc_dir>/mnt/<pid>-<seq>`, `proc`/`devpts`/`sysfs`, multi-lower RW/RO `overlay` with atomic workdir copy-up, collision-free `<workdir>/.jx_wh/` whiteouts/opaques, and merged `getdents64`, `MS_REMOUNT`, `MS_MOVE`, `mount_setattr`, `umount2(MNT_DETACH)`, classic and stacked `.`/`.` two-stage `pivot_root`, `DMNT_RDONLY` `-EROFS` enforcement, live-verified `fd -> vpath` cache, `memfd`-backed `uid_map`/`gid_map`/`setgroups`, synthetic `/proc/self/mountinfo`, virtual `CLONE_NEWNET` Netlink loopback ACK swap + Android `SIOCGIFINDEX` `AF_INET` fallback, and Android SELinux `/proc/sys/kernel/overflow{u,g}id` fallbacks).
   - **Scope & limits**: `unshare(CLONE_NEWTIME)` and unsupported kernel filesystems (`ext4`/`fuse`/`squashfs`) honestly return `-EPERM`; virtual OverlayFS supports up to 32 active mounts and 16 lowers per mount, enforces Linux `redirect_dir=off` (`-EXDEV` on lower/merged dir rename), keeps `upperdir` free of `.wh*`/`.jx_*` metadata, and treats sub-directory bind-mounts of an overlay as binding the resolved layer; `CLONE_NEWPID` and `CLONE_NEWNET` are emulated in-process for `bwrap` compatibility without kernel PID or network isolation (and without mutating host network interfaces).
@@ -74,22 +74,22 @@ janux/
 │   ├── jx_elf.c           # In-process ELF64 & #! loader, dethread, auxv, comm/cmdline stealth
 │   ├── jx_dispatch_fs.c   # Path, filesystem, metadata, socket, and ioctl dispatch handlers
 │   ├── jx_dispatch.c      # Top-level SIGSYS handler & exec/signal/cred/compat dispatch
-│   └── jx_main.c          # Host segment/VA discovery, CLI parsing, env hygiene, c_main
+│   └── jx_main.c          # Host segment/VA discovery, CLI parsing, initial cwd, c_main
 └── test/                  # Modular C regression suite & microbenchmark (run.sh)
 ```
 
 ## Compile-Time Feature Flags
 
-Standalone `make -C janux` uses the no-op hooks in [`include/jx_exec_policy.h`](include/jx_exec_policy.h). Without a policy, foreign ELF execution returns `ENOEXEC`.
+Standalone `make -C janux` uses the no-op hooks in [`include/jx_exec_policy.h`](include/jx_exec_policy.h). Both standalone and embedded builds support `--binfmt` independently of these hooks.
 
-An embedding build can define `JANUX_EXEC_POLICY_INC` as a quoted include path to supply its own hooks. They can select an interpreter, request an extra argument at `argv[1]` or return a single library path to restore in `LD_PRELOAD`. The ELF loader applies the changes within its staging limits.
+An embedding build can define `JANUX_EXEC_POLICY_INC` as a quoted include path. Oronix still uses `oronix_exec_policy.c` to request Chromium/Electron’s `--no-sandbox` at `argv[1]` and restore the Zink shim in `LD_PRELOAD`. The ELF loader applies the changes within its staging limits.
 
 Pass overrides via `EXTRA_CFLAGS="-D..."`:
 
 | Flag | Default | Description |
 | :--- | :---: | :--- |
 | `JANUX_ENABLE_SYSV` | `1` | Userspace SysV `shm*`/`sem*` IPC emulation (`0` compiles stubs returning `-ENOSYS` and omits SysV BPF traps) |
-| `JANUX_ENABLE_BINFMT` | `1` | Gates only the foreign ELF trampoline. Dispatch requires a policy-selected interpreter. Argument and preload hooks remain active at `0`. |
+| `JANUX_ENABLE_BINFMT` | `1` | At `0`, omits foreign ELF dispatch and rule storage and rejects `--binfmt` with exit status 2. Argument and preload hooks remain active. |
 | `JANUX_ENABLE_VINPUT` | `1` | Virtual `/dev/input/event*`, `/dev/hidraw*`, and `NETLINK_KOBJECT_UEVENT` subsystem (its `ioctl` BPF rule allows `(cmd & 0xFFFF) == 0x4800` / `DMA_HEAP_IOCTL_ALLOC` directly via `SECCOMP_RET_ALLOW` so `/dev/dma_heap/*` GPU allocations incur zero `SIGSYS` traps while all Linux `hidraw` ioctls `nr=0x01..0x0d` remain intercepted) |
 | `JANUX_ENABLE_DIR_CACHE` | `1` | Cross-process coherent rootfs directory non-symlink cache (`MAP_SHARED` epoch `<ipc_dir>/dirgen`) |
 | `JANUX_ENABLE_DYN_MOUNT` | `1` | In-process dynamic mount table & virtual namespaces (`mount`/`umount2`/`pivot_root`/`unshare`/`mount_setattr`) |
@@ -121,11 +121,30 @@ make -C janux clean
 ## CLI Usage
 
 ```bash
-./janux/janux [--no-fake-root] [--user <name>] [--ro-root] [-w <guest_path>]... [--append-path <guest_dir>]... [-b host[:guest[:ro|:rw]]]... <rootfs_dir> <guest_cmd> [args...]
+./janux/janux [--fake-root] [--try-cwd <guest_dir>] [--state-dir <host_dir>] [--ro-root] [-w <guest_path>]... [-b host[:guest[:ro|:rw]]]... [--binfmt <arch>=<interp>]... [--] <rootfs_dir> <guest_cmd> [args...]
 ```
 
-Janux discards the host `PATH`. Each `--append-path` adds an absolute guest directory in order, stripping trailing slashes and skipping duplicates. Bind mounts alone leave `PATH` unchanged.
+Janux uses the caller's real UID and GID by default. Pass `--fake-root` to start with virtual UID and GID 0. In either mode Janux passes the caller's environment unchanged to the ELF loader. The caller supplies any guest values for `PATH`, `HOME`, `TMPDIR`, `TERM`, `USER` and `LOGNAME`. An empty environment stays empty.
+
+- `--try-cwd` selects the initial **guest** directory. Janux follows guest symlinks and binds after mount setup. If the option is absent or the directory is inaccessible, the guest starts in `/` without a warning.
+- `--state-dir` selects the **host** directory (`<ipc_dir>` above) for shared state, including `dirgen`, SysV IPC, TCP and mount data. Janux can create the final directory under an existing directory parent; existing non-directories, dangling symlinks and missing or non-directory parents exit with status 2. Without this option it uses `<rootfs>/dev/shm/.sysv` if `<rootfs>/dev/shm` is a directory, otherwise `<rootfs>/tmp/.janux-sysv`. A bind at `/run/user/0` has no effect on this choice.
+
+Both options require absolute paths shorter than 4096 bytes. The state directory cannot be `/`, including repeated slashes. Each option takes its last value. Unknown options, missing option arguments and invalid directory arguments produce a diagnostic on stderr and exit with status 2. Use `--` before a rootfs path beginning with `-`.
+
+### Foreign ELF interpreters
+
+Repeat `--binfmt <arch>=<interp>` to supply ordered candidates for `x86_64` (ELF64) or `i386` (ELF32). Janux validates and counts native architecture rules but never redirects native ELFs. Oronix’s `JanuxArgvBuilder` supplies Box64 candidates for `x86_64` only (`i386` stays unmapped because channel Box64 lacks `BOX32`). The former `ORONIX_BINFMT_*` overrides have been removed.
+
+- An absolute guest path must be 2–4095 bytes and cannot end in `/`. A bare command must be 1–255 bytes, contain no `/` and differ from `.` and `..`.
+- Janux copies up to 32 rules at startup. Interpreter strings share 16,384 bytes including their terminating NULs. Invalid rules and capacity errors produce a diagnostic on stderr and exit with status 2.
+- On each exec, Janux tries matching rules in CLI order. Bare commands search only absolute directories in that exec’s guest `PATH`, skipping empty and relative entries. The first executable regular file wins. The interpreter receives the guest ELF path followed by the original arguments starting at `argv[1]`. A foreign ELF with no matching interpreter or one still foreign after two redirects fails with `ENOEXEC`.
 
 ```bash
-./janux/janux --no-fake-root --user alice --ro-root -w /tmp -w /var/tmp -w /home/alice -w /mnt --append-path /opt/tools -b "$HOME/nix:/nix" -b "$HOME/tools:/opt/tools:ro" -b "$HOME/work:/mnt/work" ./work/rootfs /bin/sh -l
+env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/tools \
+  HOME=/home/alice USER=alice LOGNAME=alice TMPDIR=/tmp TERM=xterm-256color \
+  ./janux/janux --try-cwd /home/alice --state-dir "$HOME/.janux-state" --ro-root \
+  -w /tmp -w /var/tmp -w /home/alice -w /mnt \
+  -b "$HOME/nix:/nix" -b "$HOME/tools:/opt/tools:ro" -b "$HOME/work:/mnt/work" \
+  --binfmt x86_64=box64 --binfmt x86_64=/run/current-system/sw/bin/box64 \
+  -- ./work/rootfs /bin/sh -l
 ```

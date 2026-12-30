@@ -239,12 +239,15 @@ static int run_zink_preload_tests(const char *single_expect) {
     char *child[] = { "/bin/policy", "--zink-child", NULL };
     char *wayland = "WAYLAND_DISPLAY=wayland-0";
     char *zink = "MESA_LOADER_DRIVER_OVERRIDE=zink";
+    char *hw = "VK_DRIVER_FILES=/gpu/freedreno_icd.json";
+    char *lvp = "VK_DRIVER_FILES=/run/opengl-driver/share/vulkan/icd.d/lvp_icd.aarch64.json";
+    char *legacy_hw = "VK_ICD_FILENAMES=/gpu/freedreno_icd.json";
     char *gpu_env[] = { wayland, zink, NULL };
-    const char *want_zink_only =
+    char want_zink_only[] =
         "PRELOAD=/run/user/0/libzinkkopper.so|ZINK=0x5a1c|OTHER=0x0|FIRST=2";
     const char *want_other_then_zink =
         "PRELOAD=/run/user/0/libother_dummy.so:/run/user/0/libzinkkopper.so|ZINK=0x5a1c|OTHER=0x7ae|FIRST=1";
-    const char *want_unset =
+    char want_unset[] =
         "PRELOAD=<unset>|ZINK=0x0|OTHER=0x0|FIRST=0";
 
     if (single_expect) {
@@ -262,16 +265,24 @@ static int run_zink_preload_tests(const char *single_expect) {
           { wayland, zink, NULL } },
         { "B1-vk-driver-files", want_zink_only,
           { wayland, "VK_DRIVER_FILES=/some/icd.json", NULL } },
-        { "B2-vk-icd-filenames", want_zink_only,
-          { wayland, "VK_ICD_FILENAMES=/some/icd.json", NULL } },
+        { "B2-vk-driver-unset-falls-back", want_zink_only,
+          { wayland, legacy_hw, NULL } },
         { "B3-vk-lvp-only", want_unset,
-          { wayland, "VK_DRIVER_FILES=/run/opengl-driver/share/vulkan/icd.d/lvp_icd.aarch64.json", NULL } },
+          { wayland, lvp, NULL } },
         { "B4-vk-swrast-colon", want_unset,
           { wayland,
             "VK_ICD_FILENAMES=/run/opengl-driver/share/vulkan/icd.d/LVP_icd.json:/usr/share/vulkan/icd.d/swrast_icd.json", NULL } },
         { "B5-vk-mixed-hw-lvp", want_zink_only,
           { wayland,
             "VK_DRIVER_FILES=/run/opengl-driver/share/vulkan/icd.d/freedreno_icd.aarch64.json:/run/opengl-driver/share/vulkan/icd.d/lvp_icd.aarch64.json", NULL } },
+        { "B6-vk-lvp-overrides-legacy-hw", want_unset,
+          { wayland, lvp, legacy_hw, NULL } },
+        { "B7-vk-empty-overrides-legacy-hw", want_unset,
+          { wayland, "VK_DRIVER_FILES=", legacy_hw, NULL } },
+        { "B8-vk-hw-overrides-legacy-lvp", want_zink_only,
+          { wayland, "VK_ICD_FILENAMES=/run/opengl-driver/share/vulkan/icd.d/lvp_icd.aarch64.json", hw, NULL } },
+        { "B9-vk-repeated-driver-empty-first", want_unset,
+          { wayland, "VK_DRIVER_FILES=", hw, NULL } },
         { "C-empty-preload", want_zink_only,
           { wayland, zink, "LD_PRELOAD=", NULL } },
         { "D-append-order", want_other_then_zink,
@@ -307,6 +318,12 @@ static int run_zink_preload_tests(const char *single_expect) {
         assert_exec_eq(cases[i].label, child, cases[i].env, cases[i].want);
     }
 
+    /* Pass the grandchild's ICD and expected preload to the child. */
+    char *to_lvp[] = { child[0], child[1], lvp, want_unset, NULL };
+    char *to_hw[] = { child[0], child[1], hw, want_zink_only, NULL };
+    assert_exec_eq("K1-hw-to-lvp", to_lvp, (char *[]){ wayland, zink, hw, NULL }, want_zink_only);
+    assert_exec_eq("K2-lvp-to-hw", to_hw, (char *[]){ wayland, lvp, NULL }, want_unset);
+
     char *static_probe[] = { "/bin/static_env_probe", NULL };
     char *musl[] = { "/bin/policy_musl", "--zink-child", NULL };
     assert_exec_eq("I-static-elf", static_probe, gpu_env, "LD_PRELOAD=<unset>");
@@ -339,7 +356,15 @@ int main(int argc, char **argv) {
         puts("ENOEXEC_OK");
         return 0;
     }
-    if (strcmp(argv[1], "--zink-child") == 0) return run_zink_child();
+    if (strcmp(argv[1], "--zink-child") == 0) {
+        CHECK(argc == 2 || argc == 4);
+        if (argc == 4) {
+            char *grandchild[] = { argv[0], argv[1], NULL };
+            char *env[] = { "WAYLAND_DISPLAY=wayland-0", argv[2], NULL };
+            assert_exec_eq("zink-grandchild", grandchild, env, argv[3]);
+        }
+        return run_zink_child();
+    }
     if (strcmp(argv[1], "--zink-preload") == 0) {
         return run_zink_preload_tests(argc >= 3 ? argv[2] : NULL);
     }

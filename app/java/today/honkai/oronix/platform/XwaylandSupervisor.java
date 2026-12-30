@@ -6,13 +6,14 @@ import android.system.Os;
 import android.util.Log;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
-import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.GuestPathResolver;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.distro.InstanceProvisioner;
@@ -111,7 +112,6 @@ final class XwaylandSupervisor {
     private final Context appCtx;
     private final String instanceId;
     private final File rootfs;
-    private final String shell;
     private final boolean fakeRoot;
     private final String username;
     private final File rtDir;
@@ -124,12 +124,11 @@ final class XwaylandSupervisor {
     private int consecutiveCrashes;
     private long nextRestartAllowedElapsedMs;
 
-    XwaylandSupervisor(Context ctx, String instanceId, File rootfs, String shell, boolean fakeRoot,
+    XwaylandSupervisor(Context ctx, String instanceId, File rootfs, boolean fakeRoot,
                        String username, File rtDir, String[] binds) {
         this.appCtx = ctx != null ? ctx.getApplicationContext() : null;
         this.instanceId = instanceId;
         this.rootfs = rootfs;
-        this.shell = shell;
         this.fakeRoot = fakeRoot;
         this.username = username;
         this.rtDir = rtDir;
@@ -269,15 +268,14 @@ final class XwaylandSupervisor {
         try { Os.chmod(x11Dir.getPath(), 01777); } catch (Throwable ignored) {}
 
         String xwlDir = xwl.substring(0, xwl.lastIndexOf('/'));
-        String pathPrefix = ("/usr/bin".equals(xwlDir) || "/bin".equals(xwlDir))
-            ? "" : ("export PATH=" + GuestConfigLogic.shQuote(xwlDir) + ":\"$PATH\"; ");
-        String cmd = "unset LD_PRELOAD MESA_LOADER_DRIVER_OVERRIDE GALLIUM_DRIVER DISPLAY; "
-            + "export ORONIX_DISABLE_ZINK_SHIM=1; "
-            + pathPrefix + "export RUST_LOG=\"${RUST_LOG:-info}\"; "
-            + "exec " + GuestConfigLogic.shQuote(sat) + " -glamor none -nolisten tcp";
+        String prependPath = ("/usr/bin".equals(xwlDir) || "/bin".equals(xwlDir)) ? null : xwlDir;
+        Map<String, String> env = new LinkedHashMap<>();
+        env.put("WAYLAND_DISPLAY", "wayland-0");
+        env.put("RUST_LOG", "info");
         long waylandGen = WaylandServer.startGeneration();
-        GuestLaunchSpec spec = new GuestLaunchSpec(rootfs.getAbsolutePath(), shell, binds, fakeRoot, username, false, null);
-        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(appCtx, spec, cmd);
+        GuestLaunchSpec spec = GuestLaunchSpec.forDirect(rootfs.getAbsolutePath(), binds, fakeRoot, username);
+        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnDirectPipe(
+            appCtx, spec, new String[] { sat, "-glamor", "none", "-nolisten", "tcp" }, prependPath, env);
         if (proc == null) {
             Log.w(TAG, "Failed to spawn xwayland-satellite for " + instanceId);
             return null;

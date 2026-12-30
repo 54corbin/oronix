@@ -11,6 +11,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import today.honkai.oronix.core.MirrorLogic;
@@ -129,7 +130,7 @@ public final class PortalBridge {
     }
 
     public static Session start(Context ctx, Instance inst, File rtDir, String[] binds,
-                                Supplier<String> displaySource) {
+                                Supplier<String> displaySource, Map<String, String> initialActivationEnv) {
         String dbusBin = PortalDbusSession.findDbusDaemon(inst.rootfsDir());
         if (dbusBin == null) return null;
 
@@ -156,7 +157,7 @@ public final class PortalBridge {
         String nixProfileDir = MirrorLogic.nixInstanceProfilePath(SharedNixStore.safeNixId(inst.id));
         PortalDbusSession dbus = new PortalDbusSession(
             ctx.getApplicationContext(), inst, nixProfileDir, rtDir, busFile, xdgOpenFile,
-            binds.clone(), proc.pid, PortalDbusSession.readMachineId(inst.rootfsDir()));
+            binds.clone(), proc.pid, PortalDbusSession.readMachineId(inst.rootfsDir()), initialActivationEnv);
         Session sess = new Session(dbus, portalDir, displaySource);
         Session raced = SESSIONS.put(inst.id, sess);
         if (raced != null) raced.close();

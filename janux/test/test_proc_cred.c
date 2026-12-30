@@ -270,7 +270,7 @@ int main(int argc, char **argv) {
                 TEST_ASSERT(syscall(SYS_setfsgid, (gid_t)-1) == (long)cur_g);
             }
 #endif
-            /* --no-fake-root execve checks: dir, 0644 file, 0645 (no u+x) -> EACCES; 0755 -> succeeds */
+            /* Real-credential execve checks: dir, 0644 file, 0645 (no u+x) -> EACCES; 0755 -> succeeds */
             {
                 char *da[] = { "/tmp", NULL };
                 TEST_ASSERT_ERRNO(execv("/tmp", da), EACCES);
@@ -298,7 +298,7 @@ int main(int argc, char **argv) {
                 char *ca[] = { "/tmp/nfr_exec_copy", "--exec-ok", NULL };
                 TEST_ASSERT_ERRNO(execv("/tmp/nfr_exec_copy", ca), EACCES);
                 if (getuid() != 0) {
-                    /* Owner lacks u+x (0645 = rw-r--r-x): must fail EACCES under --no-fake-root */
+                    /* Owner lacks u+x (0645 = rw-r--r-x): must fail with EACCES for the real owner */
                     TEST_ASSERT(chmod("/tmp/nfr_exec_copy", 0645) == 0);
                     TEST_ASSERT_ERRNO(execv("/tmp/nfr_exec_copy", ca), EACCES);
                 }
@@ -356,21 +356,12 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    if (argc >= 2 && strcmp(argv[1], "--path-env") == 0) {
-        const char *path = getenv("PATH");
-        TEST_ASSERT(path != NULL);
-        puts(path);
-        return 0;
-    }
-
-    if (argc >= 2 && strcmp(argv[1], "--user-env") == 0) {
-        char cwd[256] = "";
-        TEST_ASSERT(getcwd(cwd, sizeof(cwd)) != NULL);
-        const char *h = getenv("HOME");
-        const char *u = getenv("USER");
-        const char *l = getenv("LOGNAME");
-        printf("HOME=%s USER=%s LOGNAME=%s CWD=%s UID=%u\n",
-               h ? h : "", u ? u : "", l ? l : "", cwd, (unsigned)geteuid());
+    if (argc >= 2 && strcmp(argv[1], "--check-env") == 0) {
+        for (int i = 0; i < argc - 2; i++) {
+            TEST_ASSERT(environ[i] && strcmp(environ[i], argv[i + 2]) == 0);
+        }
+        TEST_ASSERT(environ[argc - 2] == NULL);
+        puts("ENV_OK");
         return 0;
     }
 
@@ -570,7 +561,7 @@ int main(int argc, char **argv) {
         return run_proc_identity(argc, argv);
     }
 
-    /* Default mode: fake-root creds, groups, posix_spawn, worker fork+exec, shebang, execveat, big args */
+    /* Fake-root creds, groups, posix_spawn, worker fork+exec, shebang, execveat, big args */
     TEST_ASSERT(geteuid() == 0 && getegid() == 0);
     {
         char comm[32], scomm[32], cmd[4096];

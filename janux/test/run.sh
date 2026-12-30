@@ -174,6 +174,14 @@ assert_eq() {
     [ "$got" = "$want" ] || { echo "FAIL ($label): want '$want', got '$got'" >&2; exit 1; }
 }
 
+assert_cli_error() {
+    local expected="$1" err rc=0
+    shift
+    err="$("$JANUX_BIN" "$@" 2>&1 >/dev/null)" || rc=$?
+    assert_eq "2" "$rc" "invalid $1"
+    [[ "$err" == *"$expected"* ]] || { echo "FAIL ($1): unexpected stderr '$err'" >&2; exit 1; }
+}
+
 run_capture_stderr() {
     local errfile="$1"; shift
     local out rc=0
@@ -195,8 +203,8 @@ setup_rootfs
 if [ "$BENCH_MODE" -eq 1 ]; then
     build_guest bench "$SCRIPT_DIR/bench.c"
     cp "$BUILD_DIR/bench" "$ROOT/usr/bin/bench"
-    EM_RES="$(ORONIX_TEST_FORCE_EXECMOD_FALLBACK=1 "$JANUX_BIN" "$ROOT" /bin/bench --execmod-probe)"
-    exec "$JANUX_BIN" "$ROOT" /bin/bench --execmod-result="$EM_RES" "${BENCH_ARGS[@]}"
+    EM_RES="$(ORONIX_TEST_FORCE_EXECMOD_FALLBACK=1 "$JANUX_BIN" --fake-root "$ROOT" /bin/bench --execmod-probe)"
+    exec "$JANUX_BIN" --fake-root "$ROOT" /bin/bench --execmod-result="$EM_RES" "${BENCH_ARGS[@]}"
 fi
 
 MANY_BINDS=()
@@ -208,14 +216,145 @@ suite_fs() {
     build_guest test_fs_path "$SCRIPT_DIR/test_fs_path.c"
     cp "$BUILD_DIR/test_fs_path" "$ROOT/usr/bin/test_fs_path"
 
-    assert_eq "FS_PATH_OK" "$("$JANUX_BIN" "$ROOT" /bin/test_fs_path)" "fs/path core checks"
-    assert_eq "NIX_BIND_OK" "$("$JANUX_BIN" -b "$BIND_SUB:/nix/store/ro-pkg/share/bound" "$ROOT" /bin/test_fs_path --nix-bind)" "per-entry nix_cache child-bind safety"
-    assert_eq "NOFAKEROOT_FSTAT_OK" "$("$JANUX_BIN" --no-fake-root "$ROOT" /bin/test_fs_path --no-fake-root-fstat)" "--no-fake-root untrapped fstat"
-    assert_eq "BIND_OK" "$("$JANUX_BIN" -b "$BIND_LINK:/mnt/shared" -b "$BIND_SUB:/mnt/shared/sub" "$ROOT" /bin/test_fs_path --bind)" "bind mounts"
+    local cwd=("$ROOT" /bin/test_fs_path --cwd)
+    mkdir "$BIND_HOST/state"
+    assert_eq "/" "$("$JANUX_BIN" --state-dir "$BIND_HOST/state" "${cwd[@]}")" "existing state directory"
+    [ -f "$BIND_HOST/state/dirgen" ] || { echo "FAIL: missing state/dirgen" >&2; exit 1; }
+    # At 4095 bytes, /dirgen only fits after resolving the symlinked parent.
+    local state_dir
+    printf -v state_dir '%4095s' "$BIND_LINK/fresh///"
+    state_dir=${state_dir// /\/}
+    assert_eq "/" "$("$JANUX_BIN" --state-dir "$BIND_HOST/unused" --state-dir "$state_dir" "${cwd[@]}")" \
+        "new state directory under symlink"
+    [ ! -e "$BIND_HOST/unused" ] && [ -f "$BIND_HOST/fresh/dirgen" ] || { echo "FAIL: last --state-dir wins" >&2; exit 1; }
+
+    local race_bin="$BUILD_DIR/state_dir_race"
+    if needs_build "$race_bin" "$SCRIPT_DIR/run.sh"; then
+        "$CC" "${CFLAGS_COMMON[@]}" -x c - -o "$race_bin" <<'EOF'
+#include <fcntl.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+    if (argc < 6) return 2;
+    const char *janux = argv[1], *root = argv[2], *base = argv[3];
+    int nprocs = atoi(argv[4]), rounds = atoi(argv[5]);
+    if (nprocs < 1 || nprocs > 32 || rounds < 1) return 2;
+    int fails = 0;
+    for (int r = 0; r < rounds; r++) {
+        char sd[PATH_MAX], dg[PATH_MAX + 16];
+        int sn = snprintf(sd, sizeof(sd), "%s/race-%d", base, r);
+        if (sn < 0 || (size_t)sn >= sizeof(sd)) return 2;
+        int rdy[2], go[2];
+        if (pipe(rdy) != 0 || pipe(go) != 0) return 2;
+        pid_t pids[32];
+        for (int i = 0; i < nprocs; i++) {
+            pid_t p = fork();
+            if (p < 0) return 2;
+            if (p == 0) {
+                char c = 1;
+                close(rdy[0]);
+                close(go[1]);
+                int dn = open("/dev/null", O_WRONLY);
+                if (dn >= 0) { dup2(dn, 1); close(dn); }
+                if (write(rdy[1], &c, 1) != 1) _exit(126);
+                close(rdy[1]);
+                if (read(go[0], &c, 1) < 0) _exit(126);
+                close(go[0]);
+                char *av[] = {(char *)janux, "--state-dir", sd, (char *)root, "/bin/test_fs_path", "--cwd", NULL};
+                execv(janux, av);
+                _exit(127);
+            }
+            pids[i] = p;
+        }
+        close(rdy[1]);
+        close(go[0]);
+        for (int i = 0; i < nprocs; i++) {
+            char c;
+            if (read(rdy[0], &c, 1) != 1) return 2;
+        }
+        close(rdy[0]);
+        close(go[1]);
+        for (int i = 0; i < nprocs; i++) {
+            int st = 0;
+            if (waitpid(pids[i], &st, 0) < 0 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) fails++;
+        }
+        int dn = snprintf(dg, sizeof(dg), "%s/dirgen", sd);
+        if (dn < 0 || (size_t)dn >= sizeof(dg) || unlink(dg) != 0 || rmdir(sd) != 0) fails++;
+    }
+    return fails ? 1 : 0;
+}
+EOF
+    fi
+    "$race_bin" "$JANUX_BIN" "$ROOT" "$BIND_HOST" 12 60 || { echo "FAIL: concurrent --state-dir init" >&2; exit 1; }
+
+    [ ! -e "$ROOT/dev/shm/.sysv" ] || { echo "FAIL: explicit state also used rootfs" >&2; exit 1; }
+    assert_eq "/" "$("$JANUX_BIN" -b "$BIND_HOST:/run/user/0" "${cwd[@]}")" "runtime bind without --state-dir"
+    [ ! -e "$BIND_HOST/.sysv" ] && [ -f "$ROOT/dev/shm/.sysv/dirgen" ] || { echo "FAIL: expected rootfs state" >&2; exit 1; }
+
+    local bin
+    bin="$(readlink -f "$JANUX_BIN")"
+    ln -s "$ROOT" "$BIND_HOST/-rootfs"
+    assert_eq "/" "$(cd "$BIND_HOST" && "$bin" -- -rootfs /bin/test_fs_path --cwd)" "dash-prefixed rootfs after --"
+
+    assert_eq "FS_PATH_OK" "$("$JANUX_BIN" --fake-root "$ROOT" /bin/test_fs_path)" "fs/path core checks"
+    assert_eq "/home/alice" "$("$JANUX_BIN" --try-cwd /home/alice "${cwd[@]}")" "initial cwd"
+    assert_eq "/usr/bin" "$("$JANUX_BIN" --fake-root --try-cwd /bin "${cwd[@]}")" "cwd follows guest symlink"
+    assert_eq "/mnt/bound" "$("$JANUX_BIN" --fake-root --try-cwd /mnt/bound -b "$BIND_HOST:/mnt/bound:ro" "${cwd[@]}")" \
+        "cwd follows guest bind"
+    assert_eq "/" "$("$JANUX_BIN" --fake-root --try-cwd /etc --try-cwd / "${cwd[@]}")" "last --try-cwd wins"
+    ln -s /missing "$ROOT/tmp/broken-cwd"
+    local dir
+    for dir in /missing /etc/os-release /tmp/broken-cwd; do
+        assert_eq "/" "$("$JANUX_BIN" --fake-root --try-cwd "$dir" "${cwd[@]}" 2>&1)" "silent cwd fallback for $dir"
+    done
+    if [ "$(id -u)" != 0 ]; then
+        local denied mode_before status=0
+        mode_before="$(stat -c '%a' "$ROOT/home/alice")"
+        chmod 0600 "$ROOT/home/alice"
+        denied="$("$JANUX_BIN" --try-cwd /home/alice "${cwd[@]}" 2>&1)" || status=$?
+        chmod "$mode_before" "$ROOT/home/alice"
+        assert_eq "0" "$status" "launch without cwd search permission"
+        assert_eq "/" "$denied" "silent cwd fallback without search permission"
+    fi
+
+    local bad longest
+    printf -v longest '/%04094d' 0
+    assert_eq "/" "$("$JANUX_BIN" --fake-root --try-cwd "$longest" "${cwd[@]}" 2>&1)" "4095-byte cwd is valid syntax"
+    for bad in relative "" "${longest}x"; do
+        assert_cli_error "invalid --try-cwd" --try-cwd "$bad" "${cwd[@]}"
+        assert_cli_error "invalid --state-dir" --state-dir "$bad" "${cwd[@]}"
+    done
+    for bad in / ///; do
+        assert_cli_error "invalid --state-dir" --state-dir "$bad" "${cwd[@]}"
+    done
+    local state_file="$BIND_HOST/state_file" state_dangling="$BIND_HOST/state_dangling" state_root="$BIND_HOST/state_root"
+    printf 'not-a-dir\n' > "$state_file"
+    ln -s "$BIND_HOST/no-such-target" "$state_dangling"
+    ln -s / "$state_root"
+    assert_cli_error "--state-dir is not a directory" --state-dir "$state_file" "${cwd[@]}"
+    assert_cli_error "--state-dir is not a directory" --state-dir "$state_file/child" "${cwd[@]}"
+    assert_cli_error "--state-dir is not a directory" --state-dir "$state_dangling" "${cwd[@]}"
+    assert_cli_error "--state-dir is not a directory" --state-dir "$state_dangling///" "${cwd[@]}"
+    assert_cli_error "invalid --state-dir" --state-dir "$state_root" "${cwd[@]}"
+    assert_cli_error "--state-dir parent is not a directory" --state-dir "$BIND_HOST/missing-parent/state" "${cwd[@]}"
+    assert_cli_error "invalid --try-cwd" --try-cwd
+    assert_cli_error "invalid --state-dir" --state-dir
+    assert_cli_error "missing -b" -b
+    for bad in no-fake-root user append-path bogus; do
+        assert_cli_error "unknown option" "--$bad" "${cwd[@]}"
+    done
+
+    assert_eq "NIX_BIND_OK" "$("$JANUX_BIN" --fake-root -b "$BIND_SUB:/nix/store/ro-pkg/share/bound" "$ROOT" /bin/test_fs_path --nix-bind)" "per-entry nix_cache child-bind safety"
+    assert_eq "NOFAKEROOT_FSTAT_OK" "$("$JANUX_BIN" "$ROOT" /bin/test_fs_path --real-fstat)" "default untrapped fstat"
+    assert_eq "BIND_OK" "$("$JANUX_BIN" --fake-root -b "$BIND_LINK:/mnt/shared" -b "$BIND_SUB:/mnt/shared/sub" "$ROOT" /bin/test_fs_path --bind)" "bind mounts"
     assert_eq "guest-ok" "$(cat "$BIND_HOST/from_guest.txt")" "bind write visible on host"
-    assert_eq "BIND_OK" "$("$JANUX_BIN" "${MANY_BINDS[@]}" -b "$BIND_LINK:/mnt/shared" -b "$BIND_SUB:/mnt/shared/sub" "$ROOT" /bin/test_fs_path --bind)" "128 bind mounts"
+    assert_eq "BIND_OK" "$("$JANUX_BIN" --fake-root "${MANY_BINDS[@]}" -b "$BIND_LINK:/mnt/shared" -b "$BIND_SUB:/mnt/shared/sub" "$ROOT" /bin/test_fs_path --bind)" "128 bind mounts"
     local rc129=0
-    "$JANUX_BIN" "${MANY_BINDS[@]}" -b "/nonexistent-bind-127:/mnt/extra-127" \
+    "$JANUX_BIN" --fake-root "${MANY_BINDS[@]}" -b "/nonexistent-bind-127:/mnt/extra-127" \
         -b "$BIND_LINK:/mnt/shared" -b "$BIND_SUB:/mnt/shared/sub" \
         "$ROOT" /bin/test_fs_path --bind >/dev/null 2>&1 || rc129=$?
     [ "$rc129" -ne 0 ] || { echo "FAIL: 129th bind mount must fail" >&2; exit 1; }
@@ -225,67 +364,42 @@ suite_proc() {
     build_guest test_proc_cred "$SCRIPT_DIR/test_proc_cred.c"
     cp "$BUILD_DIR/test_proc_cred" "$ROOT/usr/bin/test_proc_cred"
 
-    assert_eq "PROC_CRED_OK" "$("$JANUX_BIN" "$ROOT" /bin/test_proc_cred)" "proc/cred core checks"
-    assert_eq "UID=$(id -u)" "$("$JANUX_BIN" --no-fake-root "$ROOT" /bin/test_proc_cred --uid --check)" "--no-fake-root UID"
-    assert_eq "HOME=/home/alice USER=alice LOGNAME=alice CWD=/home/alice UID=$(id -u)" \
-        "$(USER=host LOGNAME=host HOME=/host "$JANUX_BIN" --no-fake-root --user alice "$ROOT" /bin/test_proc_cred --user-env)" \
-        "--no-fake-root --user alice"
-    local bad rc
-    for bad in ../bad root 1bad "a:b" Alice; do
-        rc=0
-        "$JANUX_BIN" --no-fake-root --user "$bad" "$ROOT" /bin/test_proc_cred --user-env >/dev/null 2>&1 || rc=$?
-        [ "$rc" -eq 2 ] || { echo "FAIL: expected exit 2 for --user '$bad', got $rc" >&2; exit 1; }
-    done
+    assert_eq "PROC_CRED_OK" "$("$JANUX_BIN" --fake-root "$ROOT" /bin/test_proc_cred)" "proc/cred core checks"
+    assert_eq "UID=$(id -u)" "$("$JANUX_BIN" "$ROOT" /bin/test_proc_cred --uid --check)" "default UID"
+    assert_eq "UID=0" "$("$JANUX_BIN" --fake-root "$ROOT" /bin/test_proc_cred --uid)" "fake-root UID"
 
-    local base=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-    local probe=("$ROOT" /bin/test_proc_cred --path-env)
-    assert_eq "$base" "$(PATH=/host "$JANUX_BIN" "${probe[@]}")" "discard host PATH"
-    assert_eq "$base" "$("$JANUX_BIN" -b "$BIND_HOST:/opt/tools:ro" "${probe[@]}")" "bind alone leaves PATH clean"
-    assert_eq "$base:/opt/tools:/opt/tool" \
-        "$("$JANUX_BIN" --append-path /opt/tools/// --append-path /usr/bin/ --append-path /opt/tool \
-            --append-path /opt/tools "${probe[@]}")" "ordered, normalized and deduplicated PATH segments"
-    assert_eq "$base:/opt/tools" \
-        "$("$JANUX_BIN" --no-fake-root --ro-root -w /tmp --append-path /opt/tools "${probe[@]}")" \
-        "--append-path with read-only root"
-
-    local prefix="PATH=$base:/" fill err
-    printf -v fill '%0*d' "$((4096 - ${#prefix} - 1))" 0
-    assert_eq "$base:/$fill" "$("$JANUX_BIN" --append-path "/$fill" --append-path "/$fill/" "${probe[@]}")" \
-        "duplicate fits even at PATH_MAX_LEN"
-    for bad in relative / /opt/../bin /opt/./bin /a:/b $'/a\tb' $'/a\x7f' "/${fill}x"; do
-        rc=0
-        err="$("$JANUX_BIN" --append-path "$bad" "${probe[@]}" 2>&1 >/dev/null)" || rc=$?
-        [ "$rc" -eq 2 ] && [ -n "$err" ] || { echo "FAIL: invalid --append-path '$bad' (exit $rc)" >&2; exit 1; }
-    done
-    rc=0
-    err="$("$JANUX_BIN" --append-path 2>&1 >/dev/null)" || rc=$?
-    [ "$rc" -eq 2 ] && [ -n "$err" ] || { echo "FAIL: missing --append-path argument (exit $rc)" >&2; exit 1; }
+    local probe=("$ROOT" /bin/test_proc_cred --check-env)
+    local vars=(PATH=/custom/bin:/bin TMPDIR=/scratch HOME=/custom/home LD_FOO=bar NIX_PATH=/custom/nix
+                ANDROID_ROOT=/custom/android BOOTCLASSPATH=classes USER=caller LOGNAME=login TERM=dumb EMPTY=)
+    assert_eq "ENV_OK" "$(env -i "${vars[@]}" "$JANUX_BIN" --try-cwd /home/alice \
+        "${probe[@]}" "${vars[@]}")" "verbatim initial environment independent of cwd"
+    assert_eq "ENV_OK" "$(env -i "$JANUX_BIN" --fake-root "${probe[@]}")" "empty initial environment under fake root"
 
     local host_auxv
     host_auxv="$("$LD_HOST" --library-path "$ROOT/usr/lib" "$ROOT/usr/bin/test_proc_cred" --auxv)"
     [ -n "$host_auxv" ] || { echo "FAIL: cannot read host auxv via $LD_HOST" >&2; exit 1; }
-    assert_eq "$host_auxv" "$("$JANUX_BIN" "$ROOT" /bin/test_proc_cred --auxv)" "auxv forwarding"
+    assert_eq "$host_auxv" "$("$JANUX_BIN" --fake-root "$ROOT" /bin/test_proc_cred --auxv)" "auxv forwarding"
 
     local host_inotify
     host_inotify="$(tr -d '\n' </proc/sys/fs/inotify/max_user_watches)|$(tr -d '\n' </proc/sys/fs/inotify/max_user_instances)|$(tr -d '\n' </proc/sys/fs/inotify/max_queued_events)"
     [ -n "$host_inotify" ] || { echo "FAIL: cannot read host /proc/sys/fs/inotify/*" >&2; exit 1; }
-    assert_eq "$host_inotify" "$("$JANUX_BIN" "$ROOT" /bin/test_proc_cred --inotify-sysctl)" "inotify sysctl host passthrough (fake-root)"
-    assert_eq "$host_inotify" "$("$JANUX_BIN" --no-fake-root "$ROOT" /bin/test_proc_cred --inotify-sysctl)" "inotify sysctl host passthrough (no-fake-root)"
+    assert_eq "$host_inotify" "$("$JANUX_BIN" --fake-root "$ROOT" /bin/test_proc_cred --inotify-sysctl)" "inotify sysctl host passthrough (fake-root)"
+    assert_eq "$host_inotify" "$("$JANUX_BIN" "$ROOT" /bin/test_proc_cred --inotify-sysctl)" "inotify sysctl host passthrough (no-fake-root)"
 
-    assert_eq "PROC_IDENTITY_OK" "$("$JANUX_BIN" "$ROOT" /bin/test_proc_cred --proc-identity arg1 arg2)" "proc identity"
-    assert_eq "PROC_IDENTITY_OK" "$("$JANUX_BIN" "${MANY_BINDS[@]}" "$ROOT" /bin/test_proc_cred --proc-identity arg1 arg2)" "proc identity multi-page host argv"
+    assert_eq "PROC_IDENTITY_OK" "$("$JANUX_BIN" --fake-root "$ROOT" /bin/test_proc_cred --proc-identity arg1 arg2)" "proc identity"
+    assert_eq "PROC_IDENTITY_OK" "$("$JANUX_BIN" --fake-root "${MANY_BINDS[@]}" "$ROOT" /bin/test_proc_cred --proc-identity arg1 arg2)" "proc identity multi-page host argv"
     printf '#!/bin/test_proc_cred --init-sc\n' > "$ROOT/tmp/init_script.sh"
     chmod 0755 "$ROOT/tmp/init_script.sh"
-    assert_eq "INIT_SCRIPT_OK" "$("$JANUX_BIN" "$ROOT" /tmp/init_script.sh hello)" "initial shebang script"
+    assert_eq "INIT_SCRIPT_OK" "$("$JANUX_BIN" --fake-root "$ROOT" /tmp/init_script.sh hello)" "initial shebang script"
 }
 
 suite_sig() {
     build_guest test_sig_seccomp "$SCRIPT_DIR/test_sig_seccomp.c"
     cp "$BUILD_DIR/test_sig_seccomp" "$ROOT/usr/bin/test_sig_seccomp"
 
-    assert_eq "SIG_SECCOMP_OK" "$("$JANUX_BIN" "$ROOT" /bin/test_sig_seccomp)" "sig/seccomp core checks"
-    assert_eq "PTRACE_ALLOW_OK" "$(ORONIX_ALLOW_PTRACE_ATTACH=1 "$JANUX_BIN" "$ROOT" /bin/test_sig_seccomp --ptrace-allow)" "ORONIX_ALLOW_PTRACE_ATTACH=1 initial env"
-    assert_eq "VINPUT_BPF_BYPASS_OK" "$("$JANUX_BIN" "$ROOT" /bin/test_sig_seccomp --vinput-bpf-bypass)" "vinput BPF bypass (runtime disabled)"
+    assert_eq "SIG_SECCOMP_OK" "$("$JANUX_BIN" --fake-root "$ROOT" /bin/test_sig_seccomp)" "sig/seccomp core checks"
+    assert_eq "PTRACE_ALLOW_OK" "$(ORONIX_ALLOW_PTRACE_ATTACH=1 "$JANUX_BIN" --fake-root "$ROOT" /bin/test_sig_seccomp --ptrace-allow)" "ORONIX_ALLOW_PTRACE_ATTACH=1 initial env"
+    assert_eq "VINPUT_BPF_BYPASS_OK" "$("$JANUX_BIN" --fake-root "$ROOT" /bin/test_sig_seccomp --vinput-bpf-bypass)" "vinput BPF bypass (runtime disabled)"
 
     local novinput_bin="$BUILD_DIR/janux_novinput"
     local src_dir; src_dir="$(dirname "$JANUX_SRC")"
@@ -305,26 +419,70 @@ suite_sig() {
     if readelf -l "$novinput_bin" | grep -q 'INTERP'; then
         echo "FAIL: PT_INTERP in JANUX_ENABLE_VINPUT=0 build" >&2; exit 1
     fi
-    assert_eq "VINPUT_BPF_BYPASS_OK" "$("$novinput_bin" "$ROOT" /bin/test_sig_seccomp --vinput-bpf-bypass)" "JANUX_ENABLE_VINPUT=0 build bypass"
+    assert_eq "VINPUT_BPF_BYPASS_OK" "$("$novinput_bin" --fake-root "$ROOT" /bin/test_sig_seccomp --vinput-bpf-bypass)" "JANUX_ENABLE_VINPUT=0 build bypass"
 }
 
 suite_sysv() {
     build_guest test_sysv "$SCRIPT_DIR/test_sysv.c"
     cp "$BUILD_DIR/test_sysv" "$ROOT/usr/bin/test_sysv"
 
-    assert_eq "SYSV_OK" "$("$JANUX_BIN" "$ROOT" /bin/test_sysv)" "SysV shm/sem + 1024-slot reclaim"
+    assert_eq "SYSV_OK" "$("$JANUX_BIN" --fake-root "$ROOT" /bin/test_sysv)" "SysV shm/sem + 1024-slot reclaim"
     rm -rf "$ROOT/dev/shm/.sysv"
     mkdir -p "$ROOT/dev/shm/.sysv"
     dd if=/dev/zero of="$ROOT/dev/shm/.sysv/state" bs=4096 count=1 status=none
-    assert_eq "SYSV_V1_UPGRADE_OK" "$("$JANUX_BIN" "$ROOT" /bin/test_sysv --sysv-v1-upgrade)" "SysV .sysv/state v1->v2 upgrade"
+    assert_eq "SYSV_V1_UPGRADE_OK" "$("$JANUX_BIN" --fake-root "$ROOT" /bin/test_sysv --sysv-v1-upgrade)" "SysV .sysv/state v1->v2 upgrade"
+}
+
+test_binfmt() {
+    local guest=("$ROOT" /bin/test_execmod_elf --exec-foreign)
+    local rules=(--binfmt x86_64=/translator --binfmt i386=/missing --binfmt i386=translator
+                 --binfmt i386=/tmp --binfmt i386=/etc/os-release --binfmt i386=/fallback --binfmt i386=/translator)
+    local file
+    for file in translator tmp/translator fallback; do
+        ln "$ROOT/usr/bin/test_execmod_elf" "$ROOT/$file"
+    done
+    assert_eq ENOEXEC_OK "$("$JANUX_BIN" "${guest[@]}" i386 /tmp)" "no binfmt rules"
+    assert_eq ENOEXEC_OK "$("$JANUX_BIN" --binfmt i386=/tmp/foreign --binfmt i386=/fallback "${guest[@]}" i386 /tmp)" \
+        "binfmt self-loop stops at hop limit"
+    assert_eq "/tmp/translator /tmp/foreign arg" \
+        "$(PATH=/ "$JANUX_BIN" "${rules[@]}" "${guest[@]}" i386 ':.:/tmp///:/' 2>&1)" "guest PATH replaces launch PATH"
+    assert_eq "/fallback /tmp/foreign arg" \
+        "$("$JANUX_BIN" "${rules[@]}" "${guest[@]}" i386 ':tmp::.:')" "skip empty and relative PATH, first fallback wins"
+    assert_eq "/translator /tmp/foreign arg" \
+        "$("$JANUX_BIN" "${rules[@]}" "${guest[@]}" i386 /)" "root PATH segment"
+    if [[ "$ARCH" == aarch64 || "$ARCH" == arm64 ]]; then
+        assert_eq "/translator /tmp/foreign arg" \
+            "$("$JANUX_BIN" "${rules[@]}" "${guest[@]}" x86_64 /tmp)" "x86_64 on ARM64"
+    else
+        assert_eq "/bin/test_execmod_elf native arg" \
+            "$("$JANUX_BIN" --binfmt x86_64=/translator "$ROOT" /bin/test_execmod_elf native arg 2>&1)" \
+            "native x86_64 runs directly and silently"
+    fi
+
+    local bad name longest i capacity=()
+    printf -v name '%0255d' 0
+    printf -v longest '/%04094d' 0
+    assert_cli_error "missing --binfmt" --binfmt
+    for bad in i386 arm64=cmd i386= i386=/ i386=/bin/ i386=bin/cmd i386=. i386=.. "x86_64=${name}x" "x86_64=${longest}x"; do
+        assert_cli_error "--binfmt" --binfmt "$bad" "${guest[@]}" i386 /
+    done
+    # Native x86_64 rules still count toward both limits.
+    for ((i=0; i<32; i++)); do capacity+=(--binfmt "x86_64=$name"); done
+    assert_eq ENOEXEC_OK "$("$JANUX_BIN" "${capacity[@]}" "${guest[@]}" i386 / 2>&1)" "32 rules, 255-byte name"
+    assert_cli_error "too many --binfmt" "${capacity[@]}" --binfmt x86_64=x "${guest[@]}" i386 /
+    capacity=()
+    for ((i=0; i<4; i++)); do capacity+=(--binfmt "x86_64=$longest"); done
+    assert_eq ENOEXEC_OK "$("$JANUX_BIN" "${capacity[@]}" "${guest[@]}" i386 /)" "16384-byte pool including NULs"
+    assert_cli_error "--binfmt string pool" "${capacity[@]}" --binfmt x86_64=x "${guest[@]}" i386 /
 }
 
 suite_execmod() {
     build_guest test_execmod_elf "$SCRIPT_DIR/test_execmod_elf.c"
     cp "$BUILD_DIR/test_execmod_elf" "$ROOT/usr/bin/test_execmod_elf"
 
-    assert_eq "EXECMOD_ELF_OK" "$("$JANUX_BIN" "$ROOT" /bin/test_execmod_elf)" "normal mprotect + ET_EXEC VA + bad PT_INTERP"
-    assert_eq "EXECMOD_FALLBACK_OK" "$(ORONIX_TEST_FORCE_EXECMOD_FALLBACK=1 "$JANUX_BIN" "$ROOT" /bin/test_execmod_elf --execmod-fallback)" "forced execmod fallback"
+    assert_eq "EXECMOD_ELF_OK" "$("$JANUX_BIN" --fake-root "$ROOT" /bin/test_execmod_elf)" "normal mprotect + ET_EXEC VA + bad PT_INTERP"
+    assert_eq "EXECMOD_FALLBACK_OK" "$(ORONIX_TEST_FORCE_EXECMOD_FALLBACK=1 "$JANUX_BIN" --fake-root "$ROOT" /bin/test_execmod_elf --execmod-fallback)" "forced execmod fallback"
+    test_binfmt
 }
 
 find_host_lsof() {
@@ -347,115 +505,115 @@ suite_android() {
     build_host wrap_android_eacces "$SCRIPT_DIR/wrap_android_eacces.c"
     cp "$BUILD_DIR/test_android_sim" "$ROOT/usr/bin/test_android_sim"
 
-    assert_eq "ANDROID_BASELINE_OK" "$("$JANUX_BIN" "$ROOT" /bin/test_android_sim)" "baseline netlink"
+    assert_eq "ANDROID_BASELINE_OK" "$("$JANUX_BIN" --fake-root "$ROOT" /bin/test_android_sim)" "baseline netlink"
 
     touch "$ROOT/tmp/deny_file" && chmod 000 "$ROOT/tmp/deny_file"
     mkdir -p "$ROOT/tmp/deny_dir" && chmod 000 "$ROOT/tmp/deny_dir"
     local pout
     pout="$("$BUILD_DIR/wrap_android_eacces" --proc-mount "$ROOT/tmp/deny_file" "$ROOT/tmp/deny_dir" \
-        "$JANUX_BIN" "$ROOT" /bin/test_android_sim --proc-fallback)"
+        "$JANUX_BIN" --fake-root "$ROOT" /bin/test_android_sim --proc-fallback)"
     chmod 700 "$ROOT/tmp/deny_dir" "$ROOT/tmp/deny_file"
     [ "$pout" = "PROC_FALLBACK_OK" ] || [ "$pout" = "SKIP" ] || { echo "FAIL (proc fallback): got '$pout'" >&2; exit 1; }
 
     assert_eq "LINKAT_FALLBACK_OK" \
-        "$("$BUILD_DIR/wrap_android_eacces" --deny-linkat "$JANUX_BIN" "$ROOT" /bin/test_android_sim --linkat-fallback)" \
+        "$("$BUILD_DIR/wrap_android_eacces" --deny-linkat "$JANUX_BIN" --fake-root "$ROOT" /bin/test_android_sim --linkat-fallback)" \
         "SELinux linkat EACCES -> copy_file_range fallback"
     assert_eq "LINKAT_FALLBACK_OK" \
-        "$("$BUILD_DIR/wrap_android_eacces" --deny-linkat-cfr-enosys "$JANUX_BIN" "$ROOT" /bin/test_android_sim --linkat-fallback-cfr-enosys)" \
+        "$("$BUILD_DIR/wrap_android_eacces" --deny-linkat-cfr-enosys "$JANUX_BIN" --fake-root "$ROOT" /bin/test_android_sim --linkat-fallback-cfr-enosys)" \
         "SELinux linkat EACCES + copy_file_range ENOSYS -> read/write fallback"
     assert_eq "LINKAT_FALLBACK_OK" \
-        "$("$BUILD_DIR/wrap_android_eacces" --deny-linkat-cfr-exdev "$JANUX_BIN" "$ROOT" /bin/test_android_sim --linkat-fallback-cfr-exdev)" \
+        "$("$BUILD_DIR/wrap_android_eacces" --deny-linkat-cfr-exdev "$JANUX_BIN" --fake-root "$ROOT" /bin/test_android_sim --linkat-fallback-cfr-exdev)" \
         "SELinux linkat EACCES + copy_file_range EXDEV -> read/write fallback"
     local cfr_err="$ROOT/tmp/cfr_trap.stderr"
     assert_eq "LINKAT_FALLBACK_OK" \
         "$(run_capture_stderr "$cfr_err" "$BUILD_DIR/wrap_android_eacces" --deny-linkat-cfr-trap \
-            "$JANUX_BIN" "$ROOT" /bin/test_android_sim --linkat-fallback)" \
+            "$JANUX_BIN" --fake-root "$ROOT" /bin/test_android_sim --linkat-fallback)" \
         "SELinux linkat EACCES + Zygote copy_file_range SECCOMP_RET_TRAP -> silent read/write fallback"
     assert_eq "" "$(cat "$cfr_err")" "Zygote copy_file_range SECCOMP_RET_TRAP stderr must be empty"
     assert_eq "LINKAT_CFR_EIO_OK" \
-        "$("$BUILD_DIR/wrap_android_eacces" --deny-linkat-cfr-eio "$JANUX_BIN" "$ROOT" /bin/test_android_sim --linkat-cfr-eio)" \
+        "$("$BUILD_DIR/wrap_android_eacces" --deny-linkat-cfr-eio "$JANUX_BIN" --fake-root "$ROOT" /bin/test_android_sim --linkat-cfr-eio)" \
         "SELinux linkat EACCES + copy_file_range EIO -> abort & unlink dst (0B skips copy)"
     assert_eq "TCGETS2_FALLBACK_OK" \
-        "$("$BUILD_DIR/wrap_android_eacces" --deny-tcgets2 "$JANUX_BIN" "$ROOT" /bin/test_android_sim --tcgets2-fallback)" \
+        "$("$BUILD_DIR/wrap_android_eacces" --deny-tcgets2 "$JANUX_BIN" --fake-root "$ROOT" /bin/test_android_sim --tcgets2-fallback)" \
         "SELinux TCGETS2 EACCES -> TCGETS fallback"
     assert_eq "NETLINK_FALLBACK_OK" \
-        "$("$BUILD_DIR/wrap_android_eacces" --deny-netlink-all "$JANUX_BIN" "$ROOT" /bin/test_android_sim --netlink-fallback)" \
+        "$("$BUILD_DIR/wrap_android_eacces" --deny-netlink-all "$JANUX_BIN" --fake-root "$ROOT" /bin/test_android_sim --netlink-fallback)" \
         "SELinux NETLINK_ROUTE bind+RTM_GETLINK EACCES fallback"
     assert_eq "NETLINK_GETLINK32_OK" \
-        "$("$BUILD_DIR/wrap_android_eacces" --deny-netlink-getlink32 "$JANUX_BIN" "$ROOT" /bin/test_android_sim --netlink-getlink32)" \
+        "$("$BUILD_DIR/wrap_android_eacces" --deny-netlink-getlink32 "$JANUX_BIN" --fake-root "$ROOT" /bin/test_android_sim --netlink-getlink32)" \
         "SELinux NETLINK_ROUTE 32B RTM_GETLINK + host RTM_GETADDR fallback"
 
     local rout rerr
     rerr="$ROOT/tmp/robust.stderr"
     rout="$("$BUILD_DIR/wrap_android_eacces" --trap-robust-list \
-        "$JANUX_BIN" "$ROOT" /bin/test_android_sim --robust-list-fallback 2>"$rerr")"
+        "$JANUX_BIN" --fake-root "$ROOT" /bin/test_android_sim --robust-list-fallback 2>"$rerr")"
     assert_eq "ROBUST_LIST_FALLBACK_OK" "$rout" \
         "Zygote SECCOMP_RET_TRAP set_robust_list/get_robust_list fallback"
     assert_eq "" "$(cat "$rerr")" \
         "Zygote robust_list fallback stderr must be empty"
 
     assert_eq "PROC_NET_TCP_OK" \
-        "$("$BUILD_DIR/wrap_android_eacces" --deny-proc-net-tcp "$JANUX_BIN" "$ROOT" /bin/test_android_sim --proc-net-tcp)" \
+        "$("$BUILD_DIR/wrap_android_eacces" --deny-proc-net-tcp "$JANUX_BIN" --fake-root "$ROOT" /bin/test_android_sim --proc-net-tcp)" \
         "SELinux /proc/net/tcp[6] fallback (fake-root)"
     assert_eq "PROC_NET_TCP_OK" \
-        "$("$BUILD_DIR/wrap_android_eacces" --deny-proc-net-tcp "$JANUX_BIN" --no-fake-root "$ROOT" /bin/test_android_sim --proc-net-tcp)" \
+        "$("$BUILD_DIR/wrap_android_eacces" --deny-proc-net-tcp "$JANUX_BIN" "$ROOT" /bin/test_android_sim --proc-net-tcp)" \
         "SELinux /proc/net/tcp[6] fallback (no-fake-root)"
 
     local ierr="$ROOT/tmp/inotify.stderr"
     assert_eq "PROC_INOTIFY_FALLBACK_OK" \
         "$(run_capture_stderr "$ierr" "$BUILD_DIR/wrap_android_eacces" --deny-proc-inotify \
-            "$JANUX_BIN" "$ROOT" /bin/test_android_sim --proc-inotify-fallback)" \
+            "$JANUX_BIN" --fake-root "$ROOT" /bin/test_android_sim --proc-inotify-fallback)" \
         "SELinux /proc/sys/fs/inotify/* fallback (fake-root)"
     assert_eq "" "$(cat "$ierr")" "/proc/sys/fs/inotify/* fallback stderr must be empty (fake-root)"
     assert_eq "PROC_INOTIFY_FALLBACK_OK" \
         "$(run_capture_stderr "$ierr" "$BUILD_DIR/wrap_android_eacces" --deny-proc-inotify \
-            "$JANUX_BIN" --no-fake-root "$ROOT" /bin/test_android_sim --proc-inotify-fallback)" \
+            "$JANUX_BIN" "$ROOT" /bin/test_android_sim --proc-inotify-fallback)" \
         "SELinux /proc/sys/fs/inotify/* fallback (no-fake-root)"
     assert_eq "" "$(cat "$ierr")" "/proc/sys/fs/inotify/* fallback stderr must be empty (no-fake-root)"
 
     local merr="$ROOT/tmp/memfd.stderr"
     assert_eq "MEMFD_DUP_RO_OK" \
         "$(run_capture_stderr "$merr" "$BUILD_DIR/wrap_android_eacces" --deny-proc-fd-memfd \
-            "$JANUX_BIN" "$ROOT" /bin/test_android_sim --memfd-dup-ro)" \
+            "$JANUX_BIN" --fake-root "$ROOT" /bin/test_android_sim --memfd-dup-ro)" \
         "SELinux /proc/self/fd/<memfd> scoped DupReadOnly fallback (fake-root)"
     assert_eq "" "$(cat "$merr")" "memfd DupReadOnly fallback stderr must be empty (fake-root)"
     assert_eq "MEMFD_DUP_RO_OK" \
         "$(run_capture_stderr "$merr" "$BUILD_DIR/wrap_android_eacces" --deny-proc-fd-memfd \
-            "$JANUX_BIN" --no-fake-root "$ROOT" /bin/test_android_sim --memfd-dup-ro)" \
+            "$JANUX_BIN" "$ROOT" /bin/test_android_sim --memfd-dup-ro)" \
         "SELinux /proc/self/fd/<memfd> scoped DupReadOnly fallback (no-fake-root)"
     assert_eq "" "$(cat "$merr")" "memfd DupReadOnly fallback stderr must be empty (no-fake-root)"
     assert_eq "MEMFD_NOSYS_FALLBACK_OK" \
         "$(run_capture_stderr "$merr" "$BUILD_DIR/wrap_android_eacces" --deny-proc-fd-memfd --deny-seal-future-write \
-            "$JANUX_BIN" "$ROOT" /bin/test_android_sim --memfd-nosys-fallback)" \
+            "$JANUX_BIN" --fake-root "$ROOT" /bin/test_android_sim --memfd-nosys-fallback)" \
         "SELinux /proc/self/fd/<memfd> + no F_SEAL_FUTURE_WRITE Conditional-2B ENOSYS fallback"
     assert_eq "" "$(cat "$merr")" "memfd Conditional-2B ENOSYS fallback stderr must be empty"
 
     local a10err="$ROOT/tmp/a10_seccomp.stderr"
     assert_eq "ANDROID10_SECCOMP_TRAP_OK" \
         "$(run_capture_stderr "$a10err" "$BUILD_DIR/wrap_android_eacces" --android10-seccomp-trap \
-            "$JANUX_BIN" "$ROOT" /bin/test_android_sim --android10-seccomp-trap)" \
+            "$JANUX_BIN" --fake-root "$ROOT" /bin/test_android_sim --android10-seccomp-trap)" \
         "Android 10 parent SECCOMP_RET_TRAP on statx/pidfd_open/close_range (fake-root)"
     assert_eq "" "$(cat "$a10err")" "Android 10 parent SECCOMP_RET_TRAP stderr must be empty (fake-root)"
     assert_eq "ANDROID10_SECCOMP_TRAP_OK" \
         "$(run_capture_stderr "$a10err" "$BUILD_DIR/wrap_android_eacces" --android10-seccomp-trap \
-            "$JANUX_BIN" --no-fake-root "$ROOT" /bin/test_android_sim --android10-seccomp-trap)" \
+            "$JANUX_BIN" "$ROOT" /bin/test_android_sim --android10-seccomp-trap)" \
         "Android 10 parent SECCOMP_RET_TRAP on statx/pidfd_open/close_range (no-fake-root)"
     assert_eq "" "$(cat "$a10err")" "Android 10 parent SECCOMP_RET_TRAP stderr must be empty (no-fake-root)"
 
     assert_eq "STATX_ENOSYS_BPF_OK" \
         "$(run_capture_stderr "$a10err" "$BUILD_DIR/wrap_android_eacces" --deny-statx-enosys \
-            "$JANUX_BIN" "$ROOT" /bin/test_android_sim --statx-enosys-bpf)" \
+            "$JANUX_BIN" --fake-root "$ROOT" /bin/test_android_sim --statx-enosys-bpf)" \
         "Kernel/parent statx ENOSYS -> zero-trap fast BPF RET_ERRNO|ENOSYS (fake-root)"
     assert_eq "" "$(cat "$a10err")" "statx fast-ENOSYS BPF stderr must be empty (fake-root)"
     assert_eq "STATX_ENOSYS_BPF_OK" \
         "$(run_capture_stderr "$a10err" "$BUILD_DIR/wrap_android_eacces" --deny-statx-enosys \
-            "$JANUX_BIN" --no-fake-root "$ROOT" /bin/test_android_sim --statx-enosys-bpf)" \
+            "$JANUX_BIN" "$ROOT" /bin/test_android_sim --statx-enosys-bpf)" \
         "Kernel/parent statx ENOSYS -> zero-trap fast BPF RET_ERRNO|ENOSYS (no-fake-root)"
     assert_eq "" "$(cat "$a10err")" "statx fast-ENOSYS BPF stderr must be empty (no-fake-root)"
 
     assert_eq "TRAP_UNKNOWN_NR_OK" \
         "$(run_capture_stderr "$a10err" "$BUILD_DIR/wrap_android_eacces" --trap-unknown-nr \
-            "$JANUX_BIN" "$ROOT" /bin/test_android_sim --trap-unknown-nr)" \
+            "$JANUX_BIN" --fake-root "$ROOT" /bin/test_android_sim --trap-unknown-nr)" \
         "Unexpected parent-trapped syscall still returns ENOSYS with diagnostic stderr"
     assert_eq "janux: blocked by parent seccomp nr=999" "$(cat "$a10err")" \
         "Unexpected parent-trapped syscall stderr diagnostic preserved"
@@ -492,10 +650,10 @@ suite_android() {
             done
         fi
         assert_eq "PROC_NET_LSOF_OK" \
-            "$("$BUILD_DIR/wrap_android_eacces" --deny-proc-net-tcp "$JANUX_BIN" "${lsof_binds[@]}" "$ROOT" /bin/test_android_sim --proc-net-lsof "$lsof_guest")" \
+            "$("$BUILD_DIR/wrap_android_eacces" --deny-proc-net-tcp "$JANUX_BIN" --fake-root "${lsof_binds[@]}" "$ROOT" /bin/test_android_sim --proc-net-lsof "$lsof_guest")" \
             "real lsof over synthetic /proc/net/tcp under SELinux EACCES (fake-root)"
         assert_eq "PROC_NET_LSOF_OK" \
-            "$("$BUILD_DIR/wrap_android_eacces" --deny-proc-net-tcp "$JANUX_BIN" --no-fake-root "${lsof_binds[@]}" "$ROOT" /bin/test_android_sim --proc-net-lsof "$lsof_guest")" \
+            "$("$BUILD_DIR/wrap_android_eacces" --deny-proc-net-tcp "$JANUX_BIN" "${lsof_binds[@]}" "$ROOT" /bin/test_android_sim --proc-net-lsof "$lsof_guest")" \
             "real lsof over synthetic /proc/net/tcp under SELinux EACCES (no-fake-root)"
     else
         printf '[INFO] android: real lsof not found on host; skipping real-lsof subtests\n'
@@ -531,10 +689,10 @@ suite_vinput() {
     build_guest vinput_guest_test "$SCRIPT_DIR/test_vinput/vinput_guest_test.c" -I"$GP_PROTO_INC"
     cp "$BUILD_DIR/vinput_guest_test" "$ROOT/usr/bin/vinput_guest_test"
 
-    run_vinput_mode "fake-root"
-    run_vinput_mode "no-fake-root" --no-fake-root
-    assert_eq "UEVENT_DENIED_OK" "$("$BUILD_DIR/uevent_eacces_wrap" "$JANUX_BIN" "$ROOT" /bin/vinput_guest_test --uevent-denied-no-vinput)" "uevent denied without vinput"
-    assert_eq "UEVENT_DENIED_OK" "$("$BUILD_DIR/uevent_eacces_wrap" "$JANUX_BIN" -b "$BIND_HOST:/dev/input" "$ROOT" /bin/vinput_guest_test --uevent-denied-no-vinput)" "non-/dev bind without ctl keeps vinput disabled"
+    run_vinput_mode "fake-root" --fake-root
+    run_vinput_mode "no-fake-root"
+    assert_eq "UEVENT_DENIED_OK" "$("$BUILD_DIR/uevent_eacces_wrap" "$JANUX_BIN" --fake-root "$ROOT" /bin/vinput_guest_test --uevent-denied-no-vinput)" "uevent denied without vinput"
+    assert_eq "UEVENT_DENIED_OK" "$("$BUILD_DIR/uevent_eacces_wrap" "$JANUX_BIN" --fake-root -b "$BIND_HOST:/dev/input" "$ROOT" /bin/vinput_guest_test --uevent-denied-no-vinput)" "non-/dev bind without ctl keeps vinput disabled"
 }
 
 run_vusb_mode() {
@@ -590,8 +748,8 @@ suite_vusb() {
     build_guest t_vusb "$SCRIPT_DIR/t_vusb.c" -I"$GP_PROTO_INC"
     cp "$BUILD_DIR/t_vusb" "$ROOT/usr/bin/t_vusb"
 
-    run_vusb_mode "fake-root"
-    run_vusb_mode "no-fake-root" --no-fake-root
+    run_vusb_mode "fake-root" --fake-root
+    run_vusb_mode "no-fake-root"
 
     # Long (>108 byte) host socket directory path exercises O_PATH + /proc/self/fd/<dfd>/ctl
     VUSB_LONG_DIR="$(mktemp -d /tmp/janux-vusb-long.XXXXXX)"
@@ -606,7 +764,7 @@ suite_vusb() {
     done
     [ -f "$deep_dir/ready" ] || { echo "FAIL: vusb long-path mock server not ready" >&2; exit 1; }
     local lout
-    lout="$("$JANUX_BIN" -b "$deep_dir/dev:/dev/bus/usb" "$ROOT" /bin/t_vusb --long-path)"
+    lout="$("$JANUX_BIN" --fake-root -b "$deep_dir/dev:/dev/bus/usb" "$ROOT" /bin/t_vusb --long-path)"
     kill "$VUSB_SRV_PID" 2>/dev/null || true
     wait "$VUSB_SRV_PID" 2>/dev/null || true
     VUSB_SRV_PID=""
@@ -618,10 +776,10 @@ suite_vusb() {
     mkdir -p "$inert_dir/001"
     : > "$inert_dir/001/002"
     assert_eq "VUSB_INERT_NOBIND_OK" \
-        "$("$BUILD_DIR/uevent_eacces_wrap" "$JANUX_BIN" "$ROOT" /bin/t_vusb --inert-no-bind)" \
+        "$("$BUILD_DIR/uevent_eacces_wrap" "$JANUX_BIN" --fake-root "$ROOT" /bin/t_vusb --inert-no-bind)" \
         "vusb inert without /dev/bus/usb bind"
     assert_eq "VUSB_INERT_OK" \
-        "$("$BUILD_DIR/uevent_eacces_wrap" "$JANUX_BIN" -b "$inert_dir:/dev/bus/usb" "$ROOT" /bin/t_vusb --inert-no-ctl)" \
+        "$("$BUILD_DIR/uevent_eacces_wrap" "$JANUX_BIN" --fake-root -b "$inert_dir:/dev/bus/usb" "$ROOT" /bin/t_vusb --inert-no-ctl)" \
         "vusb inert with non-/dev bind lacking ctl"
 
     # Compile-time JANUX_ENABLE_VUSB=0 gate produces 0 relocs, 0 PT_INTERP, and stays inert
@@ -644,7 +802,7 @@ suite_vusb() {
         echo "FAIL: PT_INTERP in JANUX_ENABLE_VUSB=0 build" >&2; exit 1
     fi
     assert_eq "VUSB_INERT_OK" \
-        "$("$BUILD_DIR/uevent_eacces_wrap" "$novusb_bin" -b "$inert_dir:/dev/bus/usb" "$ROOT" /bin/t_vusb --inert-no-ctl)" \
+        "$("$BUILD_DIR/uevent_eacces_wrap" "$novusb_bin" --fake-root -b "$inert_dir:/dev/bus/usb" "$ROOT" /bin/t_vusb --inert-no-ctl)" \
         "JANUX_ENABLE_VUSB=0 build inert"
 }
 
@@ -677,13 +835,13 @@ suite_vtty() {
 
     # 1. Core suite without pre-existing /run/udev/data in rootfs (fake-root & no-fake-root & --ro-root)
     rm -rf "$ROOT/run/udev"
-    run_vtty_mode "fake-root"
-    run_vtty_mode "no-fake-root" --no-fake-root
-    run_vtty_mode "ro-root" --no-fake-root --ro-root -w /tmp
+    run_vtty_mode "fake-root" --fake-root
+    run_vtty_mode "no-fake-root"
+    run_vtty_mode "ro-root" --ro-root -w /tmp
 
     # 2. Core suite WITH pre-existing /run/udev/data in rootfs (verifies dir_cache/fast_prepare_leaf_op bypass)
     mkdir -p "$ROOT/run/udev/data"
-    run_vtty_mode "existing-udev-dir"
+    run_vtty_mode "existing-udev-dir" --fake-root
     rm -rf "$ROOT/run/udev"
 
     # 3. Host TCGETS2 SELinux EACCES denial must NOT downgrade virtual TTY TCSETS2 BOTHER 921600
@@ -697,7 +855,7 @@ suite_vtty() {
     done
     [ -f "$VTTY_DIR/ready" ] || { echo "FAIL: vtty mock server not ready (tcgets2-denied)" >&2; exit 1; }
     assert_eq "VTTY_TCGETS2_DENIED_OK" \
-        "$("$BUILD_DIR/wrap_android_eacces" --deny-tcgets2 "$JANUX_BIN" -b "$VTTY_DIR:/run/oronix/vtty" "$ROOT" /bin/t_vtty --tcgets2-denied)" \
+        "$("$BUILD_DIR/wrap_android_eacces" --deny-tcgets2 "$JANUX_BIN" --fake-root -b "$VTTY_DIR:/run/oronix/vtty" "$ROOT" /bin/t_vtty --tcgets2-denied)" \
         "vtty TCSETS2 BOTHER preserved when host TCGETS2 returns EACCES"
 
     # 4. Combined vtty + vinput BPF coexistence (both enabled simultaneously, FIONREAD & DMA_HEAP still 0-trap)
@@ -706,7 +864,7 @@ suite_vtty() {
         mkdir -p "$VINPUT_DIR/dev"
         touch "$VINPUT_DIR/ctl"
         assert_eq "VTTY_ALL_OK" \
-            "$("$JANUX_BIN" -b "$VINPUT_DIR/dev:/dev/input" -b "$VTTY_DIR:/run/oronix/vtty" "$ROOT" /bin/t_vtty --with-vinput)" \
+            "$("$JANUX_BIN" --fake-root -b "$VINPUT_DIR/dev:/dev/input" -b "$VTTY_DIR:/run/oronix/vtty" "$ROOT" /bin/t_vtty --with-vinput)" \
             "vtty + vinput combined BPF coexistence"
     fi
 
@@ -716,7 +874,7 @@ suite_vtty() {
         mkdir -p "$VUSB_DIR/dev" "$VUSB_DIR/sys-dev-char"
         ln -s "../../bus/usb/devices/1-2" "$VUSB_DIR/sys-dev-char/189:1"
         assert_eq "VTTY_ALL_OK" \
-            "$("$JANUX_BIN" -b "$VUSB_DIR/dev:/dev/bus/usb" -b "$VUSB_DIR/sys-dev-char:/sys/dev/char" -b "$VTTY_DIR:/run/oronix/vtty" "$ROOT" /bin/t_vtty --with-vusb)" \
+            "$("$JANUX_BIN" --fake-root -b "$VUSB_DIR/dev:/dev/bus/usb" -b "$VUSB_DIR/sys-dev-char:/sys/dev/char" -b "$VTTY_DIR:/run/oronix/vtty" "$ROOT" /bin/t_vtty --with-vusb)" \
             "vtty + vusb /sys/dev/char coexistence"
     fi
 
@@ -753,7 +911,7 @@ suite_vtty() {
             done
         fi
         assert_eq "VTTY_BWRAP_OK" \
-            "$("$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" \
+            "$("$JANUX_BIN" "${bwrap_binds[@]}" \
                 -b "$VTTY_DIR:/run/oronix/vtty" \
                 "$ROOT" "$bwrap_guest" \
                 --dev-bind /dev /dev --ro-bind /sys /sys --proc /proc --tmpfs /tmp \
@@ -766,7 +924,7 @@ suite_vtty() {
     # 5b. /dev fallback when <vttyDir>/dev-view does not exist (falls back cleanly to real /dev)
     rm -rf "$VTTY_DIR/dev-view"
     assert_eq "VTTY_DEV_FALLBACK_OK" \
-        "$("$JANUX_BIN" -b "$VTTY_DIR:/run/oronix/vtty" "$ROOT" /bin/t_vtty --dev-fallback)" \
+        "$("$JANUX_BIN" --fake-root -b "$VTTY_DIR:/run/oronix/vtty" "$ROOT" /bin/t_vtty --dev-fallback)" \
         "vtty /dev fallback when dev-view absent"
 
     kill "$VTTY_SRV_PID" 2>/dev/null || true
@@ -786,7 +944,7 @@ suite_vtty() {
     done
     [ -f "$deep_dir/ready" ] || { echo "FAIL: vtty long-path mock server not ready" >&2; exit 1; }
     local lout
-    lout="$("$JANUX_BIN" -b "$deep_dir:/run/oronix/vtty" "$ROOT" /bin/t_vtty --long-path)"
+    lout="$("$JANUX_BIN" --fake-root -b "$deep_dir:/run/oronix/vtty" "$ROOT" /bin/t_vtty --long-path)"
     kill "$VTTY_SRV_PID" 2>/dev/null || true
     wait "$VTTY_SRV_PID" 2>/dev/null || true
     VTTY_SRV_PID=""
@@ -794,10 +952,10 @@ suite_vtty() {
 
     # 7. Inertness when /run/oronix/vtty is NOT bound (0 BPF delta, 0 overhead)
     assert_eq "VTTY_INERT_OK" \
-        "$("$JANUX_BIN" --no-fake-root "$ROOT" /bin/t_vtty --inert)" \
+        "$("$JANUX_BIN" "$ROOT" /bin/t_vtty --inert)" \
         "vtty inert without /run/oronix/vtty bind"
     assert_eq "VTTY_INERT_OK" \
-        "$("$JANUX_BIN" --no-fake-root -b "$BIND_HOST:/run/oronix/vtty-other" "$ROOT" /bin/t_vtty --inert)" \
+        "$("$JANUX_BIN" -b "$BIND_HOST:/run/oronix/vtty-other" "$ROOT" /bin/t_vtty --inert)" \
         "vtty inert with non-exact /run/oronix/vtty-other bind"
 
     # 8. Compile-time JANUX_ENABLE_VTTY=0 gate produces 0 relocs, 0 PT_INTERP, and stays inert
@@ -820,7 +978,7 @@ suite_vtty() {
         echo "FAIL: PT_INTERP in JANUX_ENABLE_VTTY=0 build" >&2; exit 1
     fi
     assert_eq "VTTY_INERT_OK" \
-        "$("$novtty_bin" --no-fake-root -b "$VTTY_DIR:/run/oronix/vtty" "$ROOT" /bin/t_vtty --inert)" \
+        "$("$novtty_bin" -b "$VTTY_DIR:/run/oronix/vtty" "$ROOT" /bin/t_vtty --inert)" \
         "JANUX_ENABLE_VTTY=0 build inert"
 }
 
@@ -845,31 +1003,31 @@ suite_mount() {
     cp "$BUILD_DIR/test_mount" "$ROOT/usr/bin/test_mount"
 
     # 1. Pure C unit/API tests (always run, zero external deps)
-    assert_eq "MOUNT_UNIT_OK" "$("$JANUX_BIN" "$ROOT" /bin/test_mount)" "dynamic mount unit tests (fake-root)"
-    assert_eq "MOUNT_UNIT_OK" "$("$JANUX_BIN" --no-fake-root "$ROOT" /bin/test_mount)" "dynamic mount unit tests (no-fake-root)"
+    assert_eq "MOUNT_UNIT_OK" "$("$JANUX_BIN" --fake-root "$ROOT" /bin/test_mount)" "dynamic mount unit tests (fake-root)"
+    assert_eq "MOUNT_UNIT_OK" "$("$JANUX_BIN" "$ROOT" /bin/test_mount)" "dynamic mount unit tests (no-fake-root)"
 
     # 2. Android Zygote/SELinux simulation on unit tests (no host mount/unshare/pivot_root/PR_CAPBSET_DROP)
     touch "$ROOT/tmp/deny_overflow" && chmod 000 "$ROOT/tmp/deny_overflow"
     local uerr="$ROOT/tmp/mount_unit.stderr"
     local uout
     uout="$(run_capture_stderr "$uerr" "$BUILD_DIR/wrap_android_eacces" --android-sandbox "$ROOT/tmp/deny_overflow" \
-        "$JANUX_BIN" --no-fake-root "$ROOT" /bin/test_mount)"
+        "$JANUX_BIN" "$ROOT" /bin/test_mount)"
     assert_eq "MOUNT_UNIT_OK" "$uout" "dynamic mount unit tests under Android Zygote/SELinux simulation"
     assert_eq "" "$(cat "$uerr")" "Android Zygote simulation unit stderr must be empty"
 
     # 2b. SIOCGIFINDEX AF_UNIX EACCES -> AF_INET retry fallback + full Android vnetns SELinux unit checks
     assert_eq "SIOCGIFINDEX_RETRY_OK" \
         "$("$BUILD_DIR/wrap_android_eacces" --deny-siocgifindex-highfd \
-            "$JANUX_BIN" --no-fake-root "$ROOT" /bin/test_mount --siocgifindex-retry)" \
+            "$JANUX_BIN" "$ROOT" /bin/test_mount --siocgifindex-retry)" \
         "SIOCGIFINDEX AF_UNIX EACCES -> AF_INET retry fallback"
     local verr="$ROOT/tmp/vnetns_android.stderr"
     local vout
     vout="$(run_capture_stderr "$verr" "$BUILD_DIR/wrap_android_eacces" --android-sandbox-vnetns "$ROOT/tmp/deny_overflow" \
-        "$JANUX_BIN" --no-fake-root "$ROOT" /bin/test_mount --vnetns-android-unit)"
+        "$JANUX_BIN" "$ROOT" /bin/test_mount --vnetns-android-unit)"
     assert_eq "VNETNS_ANDROID_UNIT_OK" "$vout" "vnetns unit tests under Android Zygote+SELinux simulation"
     assert_eq "" "$(cat "$verr")" "Android vnetns unit stderr must be empty"
 
-    # 2c. --ro-root + -w <guest_path> write protection (fake-root, non-root --user alice, vinput placeholder, CLI validation, DYN_MOUNT=0)
+    # 2c. --ro-root + -w <guest_path> write protection (fake-root, non-root --try-cwd /home/alice, vinput placeholder, CLI validation, DYN_MOUNT=0)
     local ro_host="$BUILD_DIR/ro_root_binds"
     rm -rf "$ro_host" "$ROOT/home/alice" "$ROOT/work" "$ROOT/ro_nix_bind" "$ROOT/mnt/shared" \
            "$ROOT/tmp/wlink_target" "$ROOT/var/wlink" "$ROOT/var/root_link" \
@@ -893,7 +1051,7 @@ suite_mount() {
         -b "$ro_host/ro_nix:/ro_nix_bind"
     )
     assert_eq "RO_ROOT_OK" \
-        "$("$JANUX_BIN" "${ro_common_args[@]}" "$ROOT" /bin/test_mount --ro-root-check)" \
+        "$("$JANUX_BIN" --fake-root "${ro_common_args[@]}" "$ROOT" /bin/test_mount --ro-root-check)" \
         "--ro-root write protection (fake-root)"
     assert_eq "ssh-ok" "$(cat "$ro_host/ssh/id_test")" "--ro-root child bind /home/alice/.ssh writes to host bind"
     assert_eq "mnt-ok" "$(cat "$ro_host/mnt/doc.txt")" "--ro-root child bind /mnt/shared writes to host bind"
@@ -901,8 +1059,8 @@ suite_mount() {
     rm -f "$ro_host/ssh/id_test" "$ro_host/mnt/doc.txt" "$ro_host/work/out/sub_ok.txt"
 
     assert_eq "RO_ROOT_OK" \
-        "$("$JANUX_BIN" --no-fake-root --user alice "${ro_common_args[@]}" "$ROOT" /bin/test_mount --ro-root-check)" \
-        "--ro-root write protection (--no-fake-root --user alice)"
+        "$("$JANUX_BIN" --try-cwd /home/alice "${ro_common_args[@]}" "$ROOT" /bin/test_mount --ro-root-check)" \
+        "--ro-root write protection (default --try-cwd /home/alice)"
     assert_eq "ssh-ok" "$(cat "$ro_host/ssh/id_test")" "--ro-root non-root child bind /home/alice/.ssh"
     assert_eq "sub-ok" "$(cat "$ro_host/work/out/sub_ok.txt")" "--ro-root non-root subpath -w /work/out"
 
@@ -920,7 +1078,7 @@ suite_mount() {
         done
         [ -f "$VINPUT_DIR/ready" ] || { echo "FAIL: vinput mock server not ready (ro-root)" >&2; exit 1; }
         local rvi_out
-        rvi_out="$("$JANUX_BIN" --no-fake-root --user alice "${ro_common_args[@]}" \
+        rvi_out="$("$JANUX_BIN" --try-cwd /home/alice "${ro_common_args[@]}" \
             -b "$VINPUT_DIR/dev:/dev/input" -b "$VINPUT_DIR/sys-dev-char:/sys/dev/char" \
             "$ROOT" /bin/test_mount --ro-root-check --with-vinput)"
         kill "$VINPUT_SRV_PID" 2>/dev/null || true
@@ -1021,18 +1179,18 @@ suite_mount() {
         --bind /nix /nix -- /bin/test_mount --bwrap-basic
     )
     assert_eq "BWRAP_BASIC_OK" \
-        "$("$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" "${bw_basic_args[@]}")" \
+        "$("$JANUX_BIN" --fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" "${bw_basic_args[@]}")" \
         "real bwrap basic (fake-root)"
     assert_eq "BWRAP_BASIC_OK" \
-        "$("$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" "${bw_basic_args[@]}")" \
+        "$("$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" "${bw_basic_args[@]}")" \
         "real bwrap basic (no-fake-root)"
     assert_eq "BWRAP_BASIC_OK" \
-        "$("$JANUX_BIN" --no-fake-root --user alice --ro-root -w /tmp -w /home/alice "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" "${bw_basic_args[@]}")" \
+        "$("$JANUX_BIN" --try-cwd /home/alice --ro-root -w /tmp -w /home/alice "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" "${bw_basic_args[@]}")" \
         "real bwrap nested inside --ro-root"
 
     # Test 3b: Real nixpkgs buildFHSEnv-equivalent invocation (tmpfs inside /nix/store/ro-pkg/etc + symlink + file ro-bind + remount-ro)
     assert_eq "BWRAP_FHS_OK" \
-        "$("$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
+        "$("$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
             --dev-bind /dev /dev --proc /proc --bind /nix /nix --tmpfs /tmp \
             --tmpfs /nix/store/ro-pkg/etc \
             --tmpfs /etc \
@@ -1048,7 +1206,7 @@ suite_mount() {
 
     # Test 3c: Nested bwrap inside bwrap
     assert_eq "BWRAP_BASIC_OK" \
-        "$("$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
+        "$("$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
             --ro-bind /etc /etc --dev /dev --proc /proc --tmpfs /tmp \
             --ro-bind /usr /usr --symlink /usr/bin /bin --symlink /usr/lib /lib --symlink /usr/lib /lib64 \
             --bind /nix /nix -- "$bwrap_guest" "${bw_basic_args[@]}")" \
@@ -1056,7 +1214,7 @@ suite_mount() {
 
     # Test 3d: Real bwrap --unshare-pid (+ --unshare-user --unshare-uts --hostname --unshare-ipc --unshare-cgroup --die-with-parent)
     assert_eq "BWRAP_BASIC_OK" \
-        "$("$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
+        "$("$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
             --unshare-pid --unshare-user --unshare-uts --hostname jx-box --unshare-ipc --unshare-cgroup --die-with-parent \
             "${bw_basic_args[@]}")" \
         "real bwrap --unshare-pid + all virtual namespaces"
@@ -1065,7 +1223,7 @@ suite_mount() {
     local aerr="$ROOT/tmp/bwrap_android.stderr"
     local aout
     aout="$(run_capture_stderr "$aerr" "$BUILD_DIR/wrap_android_eacces" --android-sandbox "$ROOT/tmp/deny_overflow" \
-        "$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
+        "$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
         --unshare-pid --unshare-user --unshare-uts --hostname android-box --unshare-ipc --unshare-cgroup --die-with-parent \
         "${bw_basic_args[@]}")"
     assert_eq "BWRAP_BASIC_OK" "$aout" "real bwrap under Android Zygote/SELinux simulation"
@@ -1073,24 +1231,24 @@ suite_mount() {
 
     # Test 3f: Real bwrap --unshare-net and --unshare-all (fake-root & no-fake-root)
     assert_eq "BWRAP_BASIC_OK" \
-        "$("$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
+        "$("$JANUX_BIN" --fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
             --unshare-net "${bw_basic_args[@]}")" \
         "real bwrap --unshare-net (fake-root)"
     assert_eq "BWRAP_BASIC_OK" \
-        "$("$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
+        "$("$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
             --unshare-net "${bw_basic_args[@]}")" \
         "real bwrap --unshare-net (no-fake-root)"
     assert_eq "BWRAP_BASIC_OK" \
-        "$("$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
+        "$("$JANUX_BIN" --fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
             --unshare-all "${bw_basic_args[@]}")" \
         "real bwrap --unshare-all (fake-root)"
     assert_eq "BWRAP_BASIC_OK" \
-        "$("$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
+        "$("$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
             --unshare-all "${bw_basic_args[@]}")" \
         "real bwrap --unshare-all (no-fake-root)"
 
     # Test 3f1: Real bwrap --unshare-all --seccomp <fd> (glycin-style seccomp BPF filter fd)
-    "$JANUX_BIN" "$ROOT" /bin/test_mount --emit-seccomp /tmp/glycin.bpf
+    "$JANUX_BIN" --fake-root "$ROOT" /bin/test_mount --emit-seccomp /tmp/glycin.bpf
     local bw_sc_args=(
         --unshare-all --seccomp 3
         --ro-bind /etc /etc --dev /dev --proc /proc --tmpfs /tmp
@@ -1098,7 +1256,7 @@ suite_mount() {
         --bind /nix /nix -- /bin/test_mount --bwrap-seccomp
     )
     assert_eq "BWRAP_SECCOMP_OK" \
-        "$("$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
+        "$("$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
             "${bw_sc_args[@]}" 3<"$ROOT/tmp/glycin.bpf")" \
         "real bwrap --unshare-all --seccomp <fd> (glycin-style)"
 
@@ -1107,12 +1265,12 @@ suite_mount() {
     local vaerr="$ROOT/tmp/bwrap_android_vnetns.stderr"
     local vaout
     vaout="$(run_capture_stderr "$vaerr" "$BUILD_DIR/wrap_android_eacces" --android-sandbox-vnetns "$ROOT/tmp/deny_overflow" \
-        "$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
+        "$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
         --unshare-all --die-with-parent "${bw_basic_args[@]}")"
     assert_eq "BWRAP_BASIC_OK" "$vaout" "real bwrap --unshare-all under Android Zygote+SELinux vnetns simulation"
     assert_eq "" "$(cat "$vaerr")" "Android Zygote+SELinux bwrap --unshare-all stderr must be empty"
     vaout="$(run_capture_stderr "$vaerr" "$BUILD_DIR/wrap_android_eacces" --android-sandbox-vnetns "$ROOT/tmp/deny_overflow" \
-        "$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
+        "$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
         "${bw_sc_args[@]}" 3<"$ROOT/tmp/glycin.bpf")"
     assert_eq "BWRAP_SECCOMP_OK" "$vaout" "real bwrap --unshare-all --seccomp under Android Zygote+SELinux vnetns simulation"
     assert_eq "" "$(cat "$vaerr")" "Android Zygote+SELinux bwrap --unshare-all --seccomp stderr must be empty"
@@ -1124,16 +1282,16 @@ suite_mount() {
         --bind /nix /nix --
     )
     assert_eq "BWRAP_VNETNS_NET_OK" \
-        "$("$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
+        "$("$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
             "${bw_net_prefix[@]}" /bin/test_mount --bwrap-vnetns-net)" \
         "if_nametoindex/if_nameindex/getifaddrs inside real bwrap --unshare-all"
     assert_eq "BWRAP_VNETNS_NET_OK" \
         "$("$BUILD_DIR/wrap_android_eacces" --deny-netlink-getlink32 \
-            "$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
+            "$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
             "${bw_net_prefix[@]}" /bin/test_mount --bwrap-vnetns-net)" \
         "if_nametoindex/if_nameindex/getifaddrs inside real bwrap --unshare-all under SELinux RTM_GETLINK denial"
     vaout="$(run_capture_stderr "$vaerr" "$BUILD_DIR/wrap_android_eacces" --android-sandbox-vnetns "$ROOT/tmp/deny_overflow" \
-        "$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
+        "$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
         "${bw_net_prefix[@]}" /bin/test_mount --bwrap-vnetns-net-android)"
     assert_eq "BWRAP_VNETNS_NET_ANDROID_OK" "$vaout" \
         "if_nametoindex/if_nameindex inside real bwrap --unshare-all under Android Zygote+SELinux vnetns simulation"
@@ -1141,7 +1299,7 @@ suite_mount() {
 
     # Test 3f2: Real bwrap symlink jail escape attempts inside --tmpfs /etc
     assert_eq "BWRAP_JAIL_OK" \
-        "$("$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
+        "$("$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
             --tmpfs /etc --tmpfs /tmp --dev /dev --proc /proc \
             --ro-bind /usr /usr --symlink /usr/bin /bin --symlink /usr/lib /lib --symlink /usr/lib /lib64 \
             --bind /nix /nix -- /bin/test_mount --bwrap-jail)" \
@@ -1154,7 +1312,7 @@ suite_mount() {
         touch "$VINPUT_DIR/dev/event0" "$VINPUT_DIR/ctl"
         ln -s "../../devices/virtual/input/input0/event0" "$VINPUT_DIR/sys-dev-char/13:64"
         assert_eq "VINPUT_DYN_OK" \
-            "$("$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" \
+            "$("$JANUX_BIN" "${bwrap_binds[@]}" \
                 -b "$VINPUT_DIR/dev:/dev/input" -b "$VINPUT_DIR/sys-dev-char:/sys/dev/char" \
                 "$ROOT" "$bwrap_guest" \
                 --dev-bind /dev /dev --ro-bind /sys /sys --proc /proc --tmpfs /tmp \
@@ -1186,18 +1344,18 @@ suite_mount() {
         --bind /nix /nix
     )
     assert_eq "BWRAP_TMP_OVERLAY_OK" \
-        "$("$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" "${bw_ovl_base[@]}" \
+        "$("$JANUX_BIN" --fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" "${bw_ovl_base[@]}" \
             --overlay-src /tmp/ovl_bw/lo2 --overlay-src /tmp/ovl_bw/lo1 --tmp-overlay /mnt \
             -- /bin/test_mount --bwrap-tmp-overlay)" \
         "real bwrap --tmp-overlay (fake-root)"
     assert_eq "BWRAP_TMP_OVERLAY_OK" \
-        "$("$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" "${bw_ovl_base[@]}" \
+        "$("$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" "${bw_ovl_base[@]}" \
             --overlay-src /tmp/ovl_bw/lo2 --overlay-src /tmp/ovl_bw/lo1 --tmp-overlay /mnt \
             -- /bin/test_mount --bwrap-tmp-overlay)" \
         "real bwrap --tmp-overlay (no-fake-root)"
 
     assert_eq "BWRAP_RW_OVERLAY_OK" \
-        "$("$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" "${bw_ovl_base[@]}" \
+        "$("$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" "${bw_ovl_base[@]}" \
             --overlay-src /tmp/ovl_bw/lo2 --overlay-src /tmp/ovl_bw/lo1 \
             --overlay /tmp/ovl_bw/rw_up /tmp/ovl_bw/rw_wk /mnt \
             -- /bin/test_mount --bwrap-rw-overlay)" \
@@ -1212,7 +1370,7 @@ suite_mount() {
     assert_eq "" "$(find "$ROOT/tmp/ovl_bw/rw_up" \( -name '.wh*' -o -name '.jx_*' \))" "rw overlay upperdir has zero .wh/.jx pollution"
 
     assert_eq "BWRAP_RO_OVERLAY_OK" \
-        "$("$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" "${bw_ovl_base[@]}" \
+        "$("$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" "${bw_ovl_base[@]}" \
             --overlay-src /tmp/ovl_bw/lo2 --overlay-src /tmp/ovl_bw/lo1 --ro-overlay /mnt \
             -- /bin/test_mount --bwrap-ro-overlay)" \
         "real bwrap --ro-overlay"
@@ -1220,7 +1378,7 @@ suite_mount() {
     local ovl_aerr="$ROOT/tmp/bwrap_ovl_android.stderr"
     local ovl_aout
     ovl_aout="$(run_capture_stderr "$ovl_aerr" "$BUILD_DIR/wrap_android_eacces" --android-sandbox-vnetns "$ROOT/tmp/deny_overflow" \
-        "$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
+        "$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
         --unshare-all "${bw_ovl_base[@]}" \
         --overlay-src /tmp/ovl_bw/lo2 --overlay-src /tmp/ovl_bw/lo1 --tmp-overlay /mnt \
         -- /bin/test_mount --bwrap-tmp-overlay)"
@@ -1230,7 +1388,7 @@ suite_mount() {
     # Test 3i: Combined scenario: real bwrap --unshare-all --tmp-overlay + synthetic /proc/net/tcp + Breakpad ptrace guard
     assert_eq "BWRAP_OVERLAY_STEAM_COMBO_OK" \
         "$("$BUILD_DIR/wrap_android_eacces" --deny-proc-net-tcp \
-            "$JANUX_BIN" --no-fake-root "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
+            "$JANUX_BIN" "${bwrap_binds[@]}" "$ROOT" "$bwrap_guest" \
             --unshare-all "${bw_ovl_base[@]}" \
             --overlay-src /tmp/ovl_bw/lo2 --overlay-src /tmp/ovl_bw/lo1 --tmp-overlay /mnt \
             -- /bin/test_mount --bwrap-overlay-steam-combo)" \
@@ -1281,13 +1439,13 @@ suite_robind() {
 
     # 2. Explicit :rw option works and is writable
     assert_eq "EXPLICIT_RW_OK" \
-        "$("$JANUX_BIN" -b "$RO_BIND_RW_SUB:/run/test-rw:rw" "$ROOT" /bin/t_ro_bind --explicit-rw)" \
+        "$("$JANUX_BIN" --fake-root -b "$RO_BIND_RW_SUB:/run/test-rw:rw" "$ROOT" /bin/t_ro_bind --explicit-rw)" \
         "explicit -b host:guest:rw"
     assert_eq "rw-ok" "$(cat "$RO_BIND_RW_SUB/explicit_rw.txt")" "explicit :rw write visible on host"
 
     # 3. Static mode (fake-root & no-fake-root) + nested writable bind + depth-1 RO bind (+ trailing slash)
     assert_eq "RO_BIND_STATIC_OK" \
-        "$(TEST_RO_HOST_PATH="$RO_BIND_HOST" "$JANUX_BIN" \
+        "$(TEST_RO_HOST_PATH="$RO_BIND_HOST" "$JANUX_BIN" --fake-root \
             -b "$RO_BIND_HOST:/run/test-ro/:ro" \
             -b "$RO_BIND_RW_SUB:/run/test-ro/rw" \
             -b "$RO_BIND_HOST:/ro1:ro" \
@@ -1296,7 +1454,7 @@ suite_robind() {
     assert_eq "nested-rw-static" "$(cat "$RO_BIND_RW_SUB/from_nested_rw.txt")" "nested rw write visible on host (static)"
 
     assert_eq "RO_BIND_STATIC_OK" \
-        "$(TEST_RO_HOST_PATH="$RO_BIND_HOST" "$JANUX_BIN" --no-fake-root \
+        "$(TEST_RO_HOST_PATH="$RO_BIND_HOST" "$JANUX_BIN" \
             -b "$RO_BIND_RW_SUB:/run/test-ro/rw:rw" \
             -b "$RO_BIND_HOST:/run/test-ro:ro" \
             -b "$RO_BIND_HOST:/ro1:ro" \
@@ -1306,7 +1464,7 @@ suite_robind() {
     # 4. Dynamic mount namespace transition (unshare(CLONE_NEWNS)) preserves :ro and nested :rw
     if [ "${JANUX_ENABLE_DYN_MOUNT:-1}" != "0" ] && LC_ALL=C grep -aq 'jx-idmap' "$JANUX_BIN"; then
         assert_eq "RO_BIND_DYN_OK" \
-            "$(TEST_RO_HOST_PATH="$RO_BIND_HOST" "$JANUX_BIN" \
+            "$(TEST_RO_HOST_PATH="$RO_BIND_HOST" "$JANUX_BIN" --fake-root \
                 -b "$RO_BIND_HOST:/run/test-ro:ro" \
                 -b "$RO_BIND_RW_SUB:/run/test-ro/rw" \
                 -b "$RO_BIND_HOST:/ro1:ro" \
@@ -1315,7 +1473,7 @@ suite_robind() {
         assert_eq "nested-rw-dyn" "$(cat "$RO_BIND_RW_SUB/from_nested_rw.txt")" "nested rw write visible on host (dyn)"
 
         assert_eq "RO_BIND_DYN_OK" \
-            "$(TEST_RO_HOST_PATH="$RO_BIND_HOST" "$JANUX_BIN" --no-fake-root \
+            "$(TEST_RO_HOST_PATH="$RO_BIND_HOST" "$JANUX_BIN" \
                 -b "$RO_BIND_HOST:/run/test-ro:ro" \
                 -b "$RO_BIND_RW_SUB:/run/test-ro/rw:rw" \
                 -b "$RO_BIND_HOST:/ro1:ro" \
@@ -1325,7 +1483,7 @@ suite_robind() {
         # 4b. Combined --ro-root + -w + -b host:guest:ro (including conflicting -w /run, -w /run/test-ro, -w /run/test-ro/subdir)
         mkdir -p "$ROOT/home/alice"
         assert_eq "RO_ROOT_COMBO_OK" \
-            "$(TEST_RO_HOST_PATH="$RO_BIND_HOST" "$JANUX_BIN" \
+            "$(TEST_RO_HOST_PATH="$RO_BIND_HOST" "$JANUX_BIN" --fake-root \
                 --ro-root -w /tmp -w /run -w /run/test-ro -w /run/test-ro/subdir -w /run/test-ro/rw \
                 -b "$RO_BIND_HOST:/run/test-ro:ro" \
                 -b "$RO_BIND_RW_SUB:/run/test-ro/rw:rw" \
@@ -1333,13 +1491,13 @@ suite_robind() {
                 "$ROOT" /bin/t_ro_bind --ro-root-combo)" \
             "combined --ro-root + -w + :ro bind (fake-root)"
         assert_eq "RO_ROOT_COMBO_OK" \
-            "$(TEST_RO_HOST_PATH="$RO_BIND_HOST" "$JANUX_BIN" --no-fake-root --user alice \
+            "$(TEST_RO_HOST_PATH="$RO_BIND_HOST" "$JANUX_BIN" --try-cwd /home/alice \
                 --ro-root -w /tmp -w /home/alice -w /run -w /run/test-ro -w /run/test-ro/subdir -w /run/test-ro/rw \
                 -b "$RO_BIND_HOST:/run/test-ro:ro" \
                 -b "$RO_BIND_RW_SUB:/run/test-ro/rw:rw" \
                 -b "$RO_BIND_HOST:/ro1:ro" \
                 "$ROOT" /bin/t_ro_bind --ro-root-combo)" \
-            "combined --ro-root + -w + :ro bind (no-fake-root --user alice)"
+            "combined --ro-root + -w + :ro bind (no-fake-root --try-cwd /home/alice)"
     fi
 
     # 5. Compile-time JANUX_ENABLE_DYN_MOUNT=0 build still enforces static :ro binds cleanly
@@ -1362,7 +1520,7 @@ suite_robind() {
         echo "FAIL: PT_INTERP in JANUX_ENABLE_DYN_MOUNT=0 build" >&2; exit 1
     fi
     assert_eq "RO_BIND_STATIC_OK" \
-        "$(TEST_RO_HOST_PATH="$RO_BIND_HOST" "$nodynmnt_bin" \
+        "$(TEST_RO_HOST_PATH="$RO_BIND_HOST" "$nodynmnt_bin" --fake-root \
             -b "$RO_BIND_HOST:/run/test-ro:ro" \
             -b "$RO_BIND_RW_SUB:/run/test-ro/rw" \
             -b "$RO_BIND_HOST:/ro1:ro" \

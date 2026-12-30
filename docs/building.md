@@ -75,20 +75,25 @@ If signing variables are omitted, `tools/sign-apk.sh` reads `./keystore.properti
 
 ```bash
 make -C janux && make -C janux test
-./janux/janux [--no-fake-root] [--user <name>] [--ro-root] [-w <guest_path>]... [-b host[:guest]]... <rootfs_dir> <guest_cmd> [args...]
+./janux/janux [--fake-root] [--try-cwd <guest_dir>] [--state-dir <host_dir>] [--ro-root] [-w <guest_path>]... [-b host[:guest[:ro|:rw]]]... [--binfmt <arch>=<interp>]... [--] <rootfs_dir> <guest_cmd> [args...]
 ```
 
-Example with bind mounts:
+Janux uses the caller’s real UID and GID by default. Pass `--fake-root` for virtual root. `--try-cwd` takes an absolute guest path and `--state-dir` takes an absolute host path other than `/`. Without `--state-dir`, Janux stores shared state in `<rootfs>/dev/shm/.sysv` or, when `dev/shm` is absent, `<rootfs>/tmp/.janux-sysv`. Unknown options exit with status 2.
+
+Repeat `--binfmt` for `x86_64` or `i386` in search order. For example, `--binfmt x86_64=box64 --binfmt x86_64=/usr/bin/box64` searches absolute directories in the current guest `PATH` before trying the fixed guest path. Oronix’s `JanuxArgvBuilder` supplies Box64 candidates for `x86_64` only (`i386` remains unmapped and returns `ENOEXEC` because channel Box64 is built without `BOX32`). The `ORONIX_BINFMT_*` overrides have been removed.
+
+This example starts a virtual root shell with two binds and an explicit state directory.
 
 ```bash
-./janux/janux -b "$HOME/nix:/nix" -b "$HOME/work:/mnt/work" ./work/nix-rootfs /bin/bash -l
+./janux/janux --fake-root --state-dir "$HOME/.janux-state" \
+  -b "$HOME/nix:/nix" -b "$HOME/work:/mnt/work" -- ./work/nix-rootfs /bin/bash -l
 ```
 
 ---
 
 ## Running Tests & Architecture Checks
 
-The standalone targets use `janux/janux` with no-op hooks. The root targets compile Oronix’s exec policy into `build/janux`. Both builds check for zero relocations and no `PT_INTERP`.
+The standalone targets use `janux/janux` with no-op hooks. The root targets still compile `oronix_exec_policy.c` into `build/janux` for Chromium/Electron arguments and Zink preload restoration. Both builds check for zero relocations and no `PT_INTERP`.
 
 When invoked directly, `./janux/test/run.sh` prefers an executable `build/janux` unless `JANUX_BIN` is set. This applies to both `--suite <name>` and `--bench` (with optional `--markdown` or `--json`). The script runs the generic suites or benchmark. The root `make test-janux` target also runs the policy tests.
 

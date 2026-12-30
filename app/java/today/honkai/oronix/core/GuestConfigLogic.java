@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import today.honkai.oronix.I18n;
@@ -69,7 +70,7 @@ public final class GuestConfigLogic {
     public static final String FALLBACK_LANG = "C.UTF-8";
     public static final String DEFAULT_USERNAME = "user";
 
-    static final int MAX_BINDS = 128;
+    public static final int MAX_BINDS = 128;
     static final int RESERVED_SYSTEM_BINDS = 23;
     public static final int MAX_USER_BINDS = MAX_BINDS - RESERVED_SYSTEM_BINDS;
 
@@ -249,66 +250,55 @@ public final class GuestConfigLogic {
      * ignoring blank lines, {@code #} comments, and invalid keys. Returns {@code ""} if no valid directives remain.
      */
     public static String renderInstanceEnvScript(String extraEnv) {
-        if (extraEnv == null || extraEnv.trim().isEmpty()) return "";
         StringBuilder body = new StringBuilder();
-        for (String raw : extraEnv.split("\\r?\\n")) {
-            String s = raw.trim();
-            if (s.isEmpty() || s.startsWith("#")) continue;
-            if (s.startsWith("!")) {
-                String k = s.substring(1).trim();
-                if (isValidEnvKey(k)) body.append("unset ").append(k).append('\n');
-                continue;
-            }
-            if (s.startsWith("unset ") || s.startsWith("unset\t")) {
-                String k = s.substring(5).trim();
-                if (isValidEnvKey(k)) body.append("unset ").append(k).append('\n');
-                continue;
-            }
-            int eq = s.indexOf('=');
-            if (eq <= 0) continue;
-            String k = s.substring(0, eq).trim();
-            String v = s.substring(eq + 1);
-            if (!isValidEnvKey(k) || v.indexOf('\0') >= 0) continue;
-            body.append("export ").append(k).append('=').append(shQuote(v)).append('\n');
-        }
-        if (body.length() == 0) return "";
-        return MANAGED_SH_MARKER + "\n" + body;
+        forEachInstanceEnvDirective(extraEnv, (key, value) -> {
+            if (value == null) body.append("unset ").append(key).append('\n');
+            else body.append("export ").append(key).append('=').append(shQuote(value)).append('\n');
+        });
+        return body.length() == 0 ? "" : MANAGED_SH_MARKER + "\n" + body;
     }
 
-    /**
-     * Filters multi-line {@code extraEnv} text from external sources (e.g. remote presets), keeping only
-     * syntactically valid non-dangerous {@code KEY=VALUE}, {@code !KEY}, and {@code unset KEY} lines.
-     */
-    public static String filterSafeExtraEnv(String extraEnv) {
-        if (extraEnv == null || extraEnv.trim().isEmpty()) return "";
-        StringBuilder out = new StringBuilder();
+    /** Applies the instance's exports and unsets in the same order as the login script. */
+    public static void applyInstanceEnvDirectives(Map<String, String> target, String extraEnv) {
+        if (target == null) return;
+        forEachInstanceEnvDirective(extraEnv, (key, value) -> {
+            if (value == null) target.remove(key);
+            else target.put(key, value);
+        });
+    }
+
+    /** A null value means unset. An empty string is a valid assignment. */
+    private static void forEachInstanceEnvDirective(String extraEnv, BiConsumer<String, String> accept) {
+        if (extraEnv == null || extraEnv.trim().isEmpty()) return;
         for (String raw : extraEnv.split("\\r?\\n")) {
+            if (raw.indexOf('\0') >= 0) continue;
             String s = raw.trim();
             if (s.isEmpty() || s.startsWith("#")) continue;
+            String key;
+            String value = null;
             if (s.startsWith("!")) {
-                String k = s.substring(1).trim();
-                if (isValidEnvKey(k) && !isDangerousEnvKey(k)) {
-                    if (out.length() > 0) out.append('\n');
-                    out.append('!').append(k);
-                }
-                continue;
+                key = s.substring(1).trim();
+            } else if (s.startsWith("unset ") || s.startsWith("unset\t")) {
+                key = s.substring(5).trim();
+            } else {
+                int eq = s.indexOf('=');
+                if (eq <= 0) continue;
+                key = s.substring(0, eq).trim();
+                value = s.substring(eq + 1);
             }
-            if (s.startsWith("unset ") || s.startsWith("unset\t")) {
-                String k = s.substring(5).trim();
-                if (isValidEnvKey(k) && !isDangerousEnvKey(k)) {
-                    if (out.length() > 0) out.append('\n');
-                    out.append("!").append(k);
-                }
-                continue;
-            }
-            int eq = s.indexOf('=');
-            if (eq <= 0) continue;
-            String k = s.substring(0, eq).trim();
-            String v = s.substring(eq + 1);
-            if (!isValidEnvKey(k) || isDangerousEnvKey(k) || v.indexOf('\0') >= 0) continue;
-            if (out.length() > 0) out.append('\n');
-            out.append(k).append('=').append(v);
+            if (isValidEnvKey(key)) accept.accept(key, value);
         }
+    }
+
+    /** Keeps only syntactically valid, non-dangerous directives from external sources. */
+    public static String filterSafeExtraEnv(String extraEnv) {
+        StringBuilder out = new StringBuilder();
+        forEachInstanceEnvDirective(extraEnv, (key, value) -> {
+            if (isDangerousEnvKey(key)) return;
+            if (out.length() > 0) out.append('\n');
+            if (value == null) out.append('!').append(key);
+            else out.append(key).append('=').append(value);
+        });
         return out.toString();
     }
 
@@ -322,6 +312,25 @@ public final class GuestConfigLogic {
         }
         home = stripTrailingSlash(home);
         return "/".equals(home) ? "/root" : home;
+    }
+
+    /** Guest discovery paths in zz-oronix-nix.sh order, using the stable profile links. */
+    public static String buildNixPathPrefix(String effectiveHome) {
+        String home = normalizeHomePath(effectiveHome);
+        String base = "/root/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/root/.local/state/oronix/runtime/bin";
+        return "/root".equals(home) ? base : home + "/.local/bin:" + base;
+    }
+
+    public static String buildGuestXdgDataDirs(String effectiveHome) {
+        String home = normalizeHomePath(effectiveHome);
+        String base = "/root/.local/share:/root/.nix-profile/share:/root/.local/state/oronix/runtime/share:"
+            + "/nix/var/nix/profiles/default/share:/usr/local/share:/usr/share";
+        return "/root".equals(home) ? base : home + "/.local/share:" + base;
+    }
+
+    public static String buildGuestXdgConfigDirs() {
+        return "/root/.nix-profile/etc/xdg:/root/.local/state/oronix/runtime/etc/xdg:"
+            + "/nix/var/nix/profiles/default/etc/xdg:/etc/xdg";
     }
 
     public static boolean isPanvkIcdSpec(String icd) {
@@ -390,68 +399,84 @@ public final class GuestConfigLogic {
         return out.isEmpty() ? Collections.emptyMap() : Collections.unmodifiableMap(out);
     }
 
-    public static String buildGpuProfile(String icd, boolean zink, boolean hasEglVendor, boolean hasDriDir) {
-        return buildGpuProfile(icd, zink, hasEglVendor, hasDriDir, false, null);
+    /** Instance GPU settings and guest file probes, independent of the current Wayland session. */
+    public static final class ResolvedGpuConfig {
+        public static final ResolvedGpuConfig EMPTY =
+            new ResolvedGpuConfig("", false, false, false, false, Collections.emptyMap());
+
+        public final String icd;
+        public final boolean customIcd;
+        public final boolean zink;
+        public final boolean hasEglVendor;
+        public final boolean hasDriDir;
+        public final Map<String, String> safeGpuEnv;
+        private final boolean software;
+        private final boolean emitLegacyPanvkDri3;
+
+        public ResolvedGpuConfig(String icd, boolean customIcd, boolean zink, boolean hasEglVendor,
+                                 boolean hasDriDir, Map<String, String> safeGpuEnv) {
+            this.icd = icd != null ? icd.trim() : "";
+            this.customIcd = customIcd;
+            this.zink = zink;
+            this.hasEglVendor = hasEglVendor;
+            this.hasDriDir = hasDriDir;
+            this.safeGpuEnv = filterSafeGpuEnv(safeGpuEnv);
+            software = isSoftwareVkIcdSpec(this.icd);
+            emitLegacyPanvkDri3 = !software && isPanvkIcdSpec(this.icd)
+                && !this.safeGpuEnv.containsKey("PANVK_KBASE_DRI3");
+        }
     }
 
-    public static String buildGpuProfile(String icd, boolean zink, boolean hasEglVendor, boolean hasDriDir,
-                                         boolean customIcd) {
-        return buildGpuProfile(icd, zink, hasEglVendor, hasDriDir, customIcd, null);
+    /** Activation gets the current GPU variables. The execve hook handles LD_PRELOAD for children. */
+    public static Map<String, String> buildGpuActivationEnv(ResolvedGpuConfig cfg, boolean hasWlDmabuf) {
+        Map<String, String> env = new LinkedHashMap<>();
+        if (cfg == null || cfg.icd.isEmpty()) return env;
+        if (!cfg.customIcd && !cfg.software && !hasWlDmabuf) return env;
+
+        env.put("VK_DRIVER_FILES", cfg.icd);
+        env.put("VK_ICD_FILENAMES", cfg.icd);
+        if (cfg.software) return env;
+
+        if (hasWlDmabuf && cfg.emitLegacyPanvkDri3) env.put("PANVK_KBASE_DRI3", "1");
+        env.putAll(cfg.safeGpuEnv);
+        if (hasWlDmabuf && cfg.zink) {
+            if (cfg.hasEglVendor) env.put("__EGL_VENDOR_LIBRARY_FILENAMES", EGL_MESA_VENDOR);
+            if (cfg.hasDriDir) env.put("LIBGL_DRIVERS_PATH", DRI_DRIVERS_DIR);
+            env.put("MESA_LOADER_DRIVER_OVERRIDE", "zink");
+            env.put("GALLIUM_DRIVER", "zink");
+        }
+        return env;
     }
 
-    public static String buildGpuProfile(String icd, boolean zink, boolean hasEglVendor, boolean hasDriDir,
-                                         boolean customIcd, Map<String, String> extraSafeGpuEnv) {
-        String clean = icd != null ? icd.trim() : "";
-        if (clean.isEmpty()) return "";
-        String quoted = shQuote(clean);
-        if (!customIcd && isSoftwareVkIcdSpec(clean)) {
-            /* Managed software Lavapipe ICD: bypass DRM-only Mesa ICDs (e.g. powervr_mesa) even
-             * without wl-dmabuf, keep OpenGL on native llvmpipe (never Zink / libzinkkopper.so),
-             * and strip any inherited libvgbm.so. */
-            StringBuilder sb = new StringBuilder();
-            sb.append("if [ -r ").append(quoted).append(" ]; then\n")
-                .append("  export VK_DRIVER_FILES=").append(quoted).append('\n')
-                .append("  export VK_ICD_FILENAMES=").append(quoted).append('\n')
-                .append("else\n")
-                .append("  unset VK_DRIVER_FILES VK_ICD_FILENAMES\n")
-                .append("fi\n")
-                .append("unset MESA_LOADER_DRIVER_OVERRIDE GALLIUM_DRIVER\n");
+    /** Login shells evaluate the wl-dmabuf marker each time they source the profile. */
+    public static String buildGpuProfile(ResolvedGpuConfig cfg) {
+        if (cfg == null || cfg.icd.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        if (cfg.software) {
+            // Only the managed fallback is a single file. A custom spec can list multiple ICDs.
+            String quoted = shQuote(cfg.icd);
+            if (!cfg.customIcd) sb.append("if [ -r ").append(quoted).append(" ]; then\n");
+            appendIcdExports(sb, quoted, cfg.customIcd ? "" : "  ");
+            if (!cfg.customIcd) sb.append("else\n  unset VK_DRIVER_FILES VK_ICD_FILENAMES\nfi\n");
+            sb.append("unset MESA_LOADER_DRIVER_OVERRIDE GALLIUM_DRIVER\n");
             appendVgbmPreloadStrip(sb);
             return sb.toString();
         }
-        boolean isPanvk = isPanvkIcdSpec(clean);
-        Map<String, String> safeEnv = filterSafeGpuEnv(extraSafeGpuEnv);
-        boolean emitLegacyPanvkDri3 = isPanvk && !safeEnv.containsKey("PANVK_KBASE_DRI3");
-        StringBuilder sb = new StringBuilder();
-        if (customIcd) {
-            /* Explicit user custom VK_DRIVER_FILES stays exported even without wl-dmabuf
-             * (e.g. headless Vulkan compute or custom ICD testing). */
-            sb.append("export VK_DRIVER_FILES=").append(quoted).append('\n');
-            sb.append("export VK_ICD_FILENAMES=").append(quoted).append('\n');
-            for (Map.Entry<String, String> e : safeEnv.entrySet()) {
-                sb.append("export ").append(e.getKey()).append('=').append(shQuote(e.getValue())).append('\n');
-            }
-        }
-        if (!customIcd || emitLegacyPanvkDri3 || zink) {
+
+        appendVgbmPreloadStrip(sb);
+        if (cfg.customIcd) appendHardwareIcd(sb, cfg, "");
+        if (!cfg.customIcd || cfg.emitLegacyPanvkDri3 || cfg.zink) {
             sb.append("if [ -e /run/user/0/").append(WL_DMABUF_MARKER).append(" ]; then\n");
-            if (!customIcd) {
-                sb.append("  export VK_DRIVER_FILES=").append(quoted).append('\n');
-                sb.append("  export VK_ICD_FILENAMES=").append(quoted).append('\n');
-            }
-            if (emitLegacyPanvkDri3) {
+            if (!cfg.customIcd) appendHardwareIcd(sb, cfg, "  ");
+            if (cfg.emitLegacyPanvkDri3) {
                 sb.append("  export PANVK_KBASE_DRI3=\"${PANVK_KBASE_DRI3:-1}\"\n");
             }
-            if (!customIcd) {
-                for (Map.Entry<String, String> e : safeEnv.entrySet()) {
-                    sb.append("  export ").append(e.getKey()).append('=').append(shQuote(e.getValue())).append('\n');
-                }
-            }
-            if (zink) {
-                if (hasEglVendor) {
+            if (cfg.zink) {
+                if (cfg.hasEglVendor) {
                     sb.append("  export __EGL_VENDOR_LIBRARY_FILENAMES=\"${__EGL_VENDOR_LIBRARY_FILENAMES:-")
                         .append(EGL_MESA_VENDOR).append("}\"\n");
                 }
-                if (hasDriDir) {
+                if (cfg.hasDriDir) {
                     sb.append("  export LIBGL_DRIVERS_PATH=\"${LIBGL_DRIVERS_PATH:-")
                         .append(DRI_DRIVERS_DIR).append("}\"\n");
                 }
@@ -459,34 +484,39 @@ public final class GuestConfigLogic {
                 sb.append("  export GALLIUM_DRIVER=zink\n");
             }
             sb.append("else\n");
-            if (!customIcd) {
+            if (!cfg.customIcd) {
                 sb.append("  unset VK_DRIVER_FILES VK_ICD_FILENAMES\n");
-            }
-            if (emitLegacyPanvkDri3) {
-                sb.append("  unset PANVK_KBASE_DRI3\n");
-            }
-            if (!customIcd && !safeEnv.isEmpty()) {
-                sb.append("  unset");
-                for (String k : safeEnv.keySet()) {
-                    sb.append(' ').append(k);
+                if (!cfg.safeGpuEnv.isEmpty()) {
+                    sb.append("  unset ").append(String.join(" ", cfg.safeGpuEnv.keySet())).append('\n');
                 }
-                sb.append('\n');
             }
-            if (zink) {
-                sb.append("  unset MESA_LOADER_DRIVER_OVERRIDE GALLIUM_DRIVER\n");
-            }
+            if (cfg.emitLegacyPanvkDri3) sb.append("  unset PANVK_KBASE_DRI3\n");
+            if (cfg.zink) sb.append("  unset MESA_LOADER_DRIVER_OVERRIDE GALLIUM_DRIVER\n");
             sb.append("fi\n");
         }
-        appendVgbmPreloadStrip(sb);
-        /* libzinkkopper.so handles both Zink/Kopper EGL and KGSL Turnip VK_KHR_display filtering,
-         * and passes through transparently on musl; keep LD_PRELOAD strictly inside login profile. */
-        sb.append("if [ -r ").append(ZINK_SHIM_GUEST).append(" ]; then\n")
-            .append("  case \":${LD_PRELOAD:-}:\" in\n")
-            .append("    *:").append(ZINK_SHIM_GUEST).append(":*) ;;\n")
-            .append("    *) export LD_PRELOAD=\"").append(ZINK_SHIM_GUEST).append("${LD_PRELOAD:+:$LD_PRELOAD}\" ;;\n")
-            .append("  esac\n")
-            .append("fi\n");
         return sb.toString();
+    }
+
+    private static void appendIcdExports(StringBuilder sb, String quoted, String indent) {
+        sb.append(indent).append("export VK_DRIVER_FILES=").append(quoted).append('\n');
+        sb.append(indent).append("export VK_ICD_FILENAMES=").append(quoted).append('\n');
+    }
+
+    private static void appendHardwareIcd(StringBuilder sb, ResolvedGpuConfig cfg, String indent) {
+        appendIcdExports(sb, shQuote(cfg.icd), indent);
+        for (Map.Entry<String, String> e : cfg.safeGpuEnv.entrySet()) {
+            sb.append(indent).append("export ").append(e.getKey()).append('=').append(shQuote(e.getValue())).append('\n');
+        }
+        /* Interactive login shells preload libzinkkopper.so for VK_KHR_display filtering and present
+         * sync even without Zink. If a parent strips it, oronix_exec_policy.c restores it at execve
+         * for glibc programs with Wayland and an active GPU environment. */
+        sb.append(indent).append("if [ -r ").append(ZINK_SHIM_GUEST).append(" ]; then\n")
+            .append(indent).append("  case \":${LD_PRELOAD:-}:\" in\n")
+            .append(indent).append("    *:").append(ZINK_SHIM_GUEST).append(":*) ;;\n")
+            .append(indent).append("    *) export LD_PRELOAD=\"").append(ZINK_SHIM_GUEST)
+            .append("${LD_PRELOAD:+:$LD_PRELOAD}\" ;;\n")
+            .append(indent).append("  esac\n")
+            .append(indent).append("fi\n");
     }
 
     private static void appendVgbmPreloadStrip(StringBuilder sb) {

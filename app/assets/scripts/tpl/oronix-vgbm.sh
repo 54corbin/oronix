@@ -27,7 +27,7 @@ for _a in "$@"; do
   esac
 done
 [ -n "$_prev" ] && _skip=1
-_oronix_vk="${VK_DRIVER_FILES:-${VK_ICD_FILENAMES:-}}"
+_oronix_vk="${VK_DRIVER_FILES-${VK_ICD_FILENAMES:-}}"
 _oronix_hw_vk=0
 _oronix_vk_rem="$_oronix_vk"
 while [ -n "$_oronix_vk_rem" ]; do

@@ -447,9 +447,16 @@ test-ptybridge-jni: build/host/libjanux.so build/gen/today/honkai/oronix/S.java
 	root="$$tmp/root"; \
 	mkdir -p "$$root/bin" "$$root/root" "$$root/etc/oronix" "$$root/run/user/0" "$$root/tmp" \
 		"$$root/var/tmp" "$$root/mnt/check" "$$root/work" "$$tmp/rt" "$$tmp/bind"; \
+	$(CC) -O2 -Wall -Wextra -Werror -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 \
+		app/test/oronix_exec_policy_test.c -o "$$root/bin/policy"; \
+	$(CC) -O2 -Wall -Wextra -Werror -nostdlib -fno-stack-protector -shared -fPIC -DDUMMY_ZINK_DSO \
+		$(if $(filter aarch64 arm64,$(HOST_ARCH)),-mno-outline-atomics -mbranch-protection=none) \
+		app/test/oronix_exec_policy_test.c -o "$$tmp/rt/libzinkkopper.so"; \
 	for tool in bash env; do \
 		cp -L "$$(command -v "$$tool")" "$$root/bin/$$tool"; \
-		ldd "$$root/bin/$$tool" > "$$tmp/deps"; \
+	done; \
+	for bin in "$$root/bin/bash" "$$root/bin/env" "$$root/bin/policy"; do \
+		ldd "$$bin" > "$$tmp/deps"; \
 		awk '{for (i=1; i<=NF; ++i) if ($$i ~ /^\//) print $$i}' "$$tmp/deps" | \
 		while IFS= read -r lib; do \
 			[ -f "$$lib" ] && [ ! -e "$$root$$lib" ] || continue; \
@@ -459,6 +466,9 @@ test-ptybridge-jni: build/host/libjanux.so build/gen/today/honkai/oronix/S.java
 	done; \
 	mkfifo "$$root/etc/oronix/vk-icd"; \
 	env -i PATH="$$PATH" TERM=dumb DISPLAY=:99 DBUS_SESSION_BUS_ADDRESS=unix:path=/stale \
+		ANDROID_ROOT=/host/android LD_LIBRARY_PATH=/host/lib NIX_PATH=/host/nix BOOTCLASSPATH=/host/classes \
+		TMPDIR=/host/tmp HOME=/host/home USER=host-user LOGNAME=host-login \
+		MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink \
 		VK_ICD_FILENAMES=/stale.json VK_DRIVER_FILES=/stale.json APPIMAGE_EXTRACT_AND_RUN=0 \
 		timeout -k 2s 30s "$(JDK_DIR)/bin/java" -Xcheck:jni -Djava.library.path="$$PWD/build/host" \
 		-Doronix.test.dir="$$tmp" -Doronix.test.libdir="$$PWD/build/host" \

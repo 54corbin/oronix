@@ -49,16 +49,14 @@ final class SessionResourceStack implements AutoCloseable {
     }
 
     static boolean hasRuntimeBind(String[] binds) {
-        return hasBindGuest(binds, "/run/user/0");
+        return hasBindGuest(binds, GuestLaunchSpec.RUNTIME_GUEST_DIR);
     }
 
     static boolean hasBindGuest(String[] binds, String guestPath) {
         if (binds == null || guestPath == null || guestPath.isEmpty()) return false;
-        String exact = ":" + guestPath;
-        String ro = exact + ":ro";
-        String rw = exact + ":rw";
-        for (String b : binds) {
-            if (b != null && (b.endsWith(exact) || b.endsWith(ro) || b.endsWith(rw))) return true;
+        for (String raw : binds) {
+            GuestLaunchSpec.Bind bind = GuestLaunchSpec.Bind.parse(raw);
+            if (bind != null && guestPath.equals(bind.guest)) return true;
         }
         return false;
     }

@@ -896,6 +896,12 @@ public final class DbusCodec {
         }
     }
 
+    static byte[] encodeStringMap(Map<String, String> vars) {
+        Writer w = new Writer();
+        w.writeValue("a{ss}", vars != null ? vars : Collections.emptyMap(), 0);
+        return w.toByteArray();
+    }
+
     static String hexEncode(String ascii) {
         byte[] b = ascii.getBytes(StandardCharsets.US_ASCII);
         char[] out = new char[b.length * 2];

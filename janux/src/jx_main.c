@@ -1,24 +1,10 @@
 /* Included by janux/janux.c (Unity Build).
- * Host segment discovery, VA limit detection, CLI argument parsing, environment hygiene, and c_main.
+ * Host segment discovery, VA limit detection, CLI argument parsing, and guest startup.
  */
 
-static int is_valid_guest_user(const char *s) {
-    if (!s || !s[0] || c_strcmp(s, "root") == 0) return 0;
-    for (size_t n = 0; s[n]; n++) {
-        char c = s[n];
-        int ok = (c >= 'a' && c <= 'z') || c == '_' ||
-                 (n > 0 && ((c >= '0' && c <= '9') || c == '-'));
-        if (!ok || n >= 32) return 0;
-    }
-    return 1;
-}
-
 static int is_valid_ro_writable(const char *s) {
-    if (!s || s[0] != '/') return 0;
-    size_t len = c_strlen(s);
-    if (len >= PATH_MAX_LEN) return 0;
-    while (len > 1 && s[len - 1] == '/') len--;
-    if (len < 2) return 0; /* reject "/" */
+    size_t len = non_root_path_len(s);
+    if (!len) return 0;
     size_t i = 0;
     while (i < len) {
         while (i < len && s[i] == '/') i++;
@@ -31,28 +17,44 @@ static int is_valid_ro_writable(const char *s) {
     return 1;
 }
 
-static int append_guest_path(char *path_env, size_t capacity, const char *dir) {
-    if (!is_valid_ro_writable(dir)) return 0;
-    size_t seg_len = 0;
-    while (dir[seg_len]) {
-        unsigned char c = dir[seg_len++];
-        if (c == ':' || c < 0x20 || c == 0x7f) return 0;
+#if JANUX_ENABLE_BINFMT
+static const char *add_binfmt_rule(const char *arg) {
+    if (!arg) return "janux: missing --binfmt argument\n";
+    uint16_t machine;
+    const char *interp;
+    if (c_strncmp(arg, "x86_64=", 7) == 0) {
+        machine = EM_X86_64;
+        interp = arg + 7;
+    } else if (c_strncmp(arg, "i386=", 5) == 0) {
+        machine = EM_386;
+        interp = arg + 5;
+    } else {
+        return "janux: expected --binfmt x86_64=<interp> or i386=<interp>\n";
     }
-    while (seg_len > 1 && dir[seg_len - 1] == '/') seg_len--;
 
-    size_t path_len = sizeof("PATH=") - 1;
-    while (path_env[path_len]) {
-        size_t start = path_len;
-        while (path_env[path_len] && path_env[path_len] != ':') path_len++;
-        if (path_len - start == seg_len && c_memeq(path_env + start, dir, seg_len)) return 1;
-        if (path_env[path_len] == ':') path_len++;
+    size_t len = c_strlen(interp);
+    if (interp[0] == '/') {
+        if (len < 2 || len >= PATH_MAX_LEN || interp[len - 1] == '/')
+            return "janux: invalid --binfmt guest path\n";
+    } else {
+        if (!len || len > 255 || c_strcmp(interp, ".") == 0 || c_strcmp(interp, "..") == 0)
+            return "janux: invalid --binfmt command name\n";
+        for (size_t i = 0; i < len; i++) {
+            if (interp[i] == '/') return "janux: invalid --binfmt command name\n";
+        }
     }
-    if (path_len + 1 + seg_len >= capacity) return 0;
-    path_env[path_len++] = ':';
-    memcpy(path_env + path_len, dir, seg_len);
-    path_env[path_len + seg_len] = '\0';
-    return 1;
+    if (g_nbinfmt_rules >= MAX_BINFMT_RULES) return "janux: too many --binfmt rules\n";
+    if (len + 1 > BINFMT_POOL_CAP - g_binfmt_used) return "janux: --binfmt string pool full\n";
+
+    /* update_host_cmdline() overwrites the original argv after startup. */
+    struct binfmt_rule *rule = &g_binfmt_rules[g_nbinfmt_rules++];
+    rule->machine = machine;
+    rule->interp_off = (uint16_t)g_binfmt_used;
+    memcpy(g_binfmt_pool + g_binfmt_used, interp, len + 1);
+    g_binfmt_used += len + 1;
+    return NULL;
 }
+#endif
 
 static void record_host_segs(unsigned long at_phdr, unsigned long at_phnum, unsigned long at_phent) {
     g_nhost_segs = 0;
@@ -163,7 +165,16 @@ void c_main(unsigned long *init_sp) {
     char **argv = (char **)(init_sp + 1);
     char **envp = argv + argc + 1;
     char **ep = envp;
-    while (*ep) ep++;
+    while (*ep) {
+        const char *var = *ep++;
+#if JANUX_ENABLE_TEST_HOOKS
+        if (c_strcmp(var, "ORONIX_TEST_FORCE_EXECMOD_FALLBACK=1") == 0) g_test_force_execmod = 1;
+#endif
+        if (c_strncmp(var, "ORONIX_ALLOW_PTRACE_ATTACH=", 27) == 0) {
+            int allow = (var[27] == '1' && var[28] == '\0');
+            __atomic_store_n(&g_allow_ptrace_attach, allow, __ATOMIC_RELEASE);
+        }
+    }
     unsigned long *auxv = (unsigned long *)(ep + 1);
     unsigned long at_phdr = 0, at_phnum = 0, at_phent = 0;
     for (size_t i = 0; auxv[i] != AT_NULL; i += 2) {
@@ -177,16 +188,30 @@ void c_main(unsigned long *init_sp) {
         if (auxv[i] == AT_PHENT) at_phent = auxv[i + 1];
     }
 
-    const char *guest_user = NULL;
+    const char *try_cwd = NULL;
+    const char *state_dir = NULL;
     int ro_root = 0;
     const char *ro_writables[MAX_RO_WRITABLES];
     int n_ro_writables = 0;
-    char path_env[PATH_MAX_LEN] = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
     int argi = 1;
     while (argi < argc && argv[argi][0] == '-') {
-        if (c_strcmp(argv[argi], "--no-fake-root") == 0) {
-            g_fake_root = 0;
+        if (c_strcmp(argv[argi], "--fake-root") == 0) {
+            g_fake_root = 1;
             argi++;
+        } else if (c_strcmp(argv[argi], "--try-cwd") == 0) {
+            if (argi + 1 >= argc || argv[argi + 1][0] != '/' || c_strlen(argv[argi + 1]) >= PATH_MAX_LEN) {
+                write_str(2, "janux: invalid --try-cwd guest directory\n");
+                sc1(__NR_exit_group, 2);
+            }
+            try_cwd = argv[argi + 1];
+            argi += 2;
+        } else if (c_strcmp(argv[argi], "--state-dir") == 0) {
+            if (argi + 1 >= argc || !non_root_path_len(argv[argi + 1])) {
+                write_str(2, "janux: invalid --state-dir host directory\n");
+                sc1(__NR_exit_group, 2);
+            }
+            state_dir = argv[argi + 1];
+            argi += 2;
         } else if (c_strcmp(argv[argi], "--ro-root") == 0) {
             ro_root = 1;
             argi++;
@@ -200,27 +225,30 @@ void c_main(unsigned long *init_sp) {
             }
             ro_writables[n_ro_writables++] = argv[argi + 1];
             argi += 2;
-        } else if (c_strcmp(argv[argi], "--append-path") == 0) {
-            if (argi + 1 >= argc || !append_guest_path(path_env, sizeof(path_env), argv[argi + 1])) {
-                write_str(2, "janux: invalid --append-path guest directory or PATH too long\n");
+        } else if (c_strcmp(argv[argi], "-b") == 0) {
+            if (argi + 1 >= argc) {
+                write_str(2, "janux: missing -b bind argument\n");
                 sc1(__NR_exit_group, 2);
             }
-            argi += 2;
-        } else if (c_strcmp(argv[argi], "--user") == 0 && argi + 1 < argc) {
-            guest_user = argv[argi + 1];
-            if (!is_valid_guest_user(guest_user)) {
-                write_str(2, "janux: invalid --user\n");
-                sc1(__NR_exit_group, 2);
-            }
-            argi += 2;
-        } else if (c_strcmp(argv[argi], "-b") == 0 && argi + 1 < argc) {
             add_bind_mount(argv[argi + 1]);
+            argi += 2;
+        } else if (c_strcmp(argv[argi], "--binfmt") == 0) {
+#if JANUX_ENABLE_BINFMT
+            const char *err = add_binfmt_rule(argv[argi + 1]);
+#else
+            const char *err = "janux: --binfmt requires JANUX_ENABLE_BINFMT=1\n";
+#endif
+            if (err) {
+                write_str(2, err);
+                sc1(__NR_exit_group, 2);
+            }
             argi += 2;
         } else if (c_strcmp(argv[argi], "--") == 0) {
             argi++;
             break;
         } else {
-            break;
+            write_str(2, "janux: unknown option\n");
+            sc1(__NR_exit_group, 2);
         }
     }
 #if !JANUX_ENABLE_DYN_MOUNT
@@ -230,7 +258,7 @@ void c_main(unsigned long *init_sp) {
     }
 #endif
     if (argc - argi < 2) {
-        write_str(2, "usage: janux [--no-fake-root] [--user <name>] [--ro-root] [-w <guest_path>]... [--append-path <guest_dir>]... [-b host[:guest[:ro|:rw]]]... <rootfs_dir> <guest_cmd> [args...]\n");
+        write_str(2, "usage: janux [--fake-root] [--try-cwd <guest_dir>] [--state-dir <host_dir>] [--ro-root] [-w <guest_path>]... [-b host[:guest[:ro|:rw]]]... [--binfmt <arch>=<interp>]... [--] <rootfs_dir> <guest_cmd> [args...]\n");
         sc1(__NR_exit_group, 2);
     }
 
@@ -290,83 +318,22 @@ void c_main(unsigned long *init_sp) {
     g_rootfs_canon = 1;
     long cr = sc1(__NR_chdir, (long)g_rootfs);
     if (cr < 0) die("chdir(rootfs) failed", cr);
-    init_ipc_dir();
+    init_ipc_dir(state_dir);
     dir_cache_init();
     vinput_init();
     vusb_init();
     vtty_init();
     if (ro_root) dmnt_init_ro_root(ro_writables, n_ro_writables);
 
-    /* Provide clean default guest env and strip Android/host-path variables (e.g. Zygote TMPDIR) */
-    size_t env_map_sz = page_up((size_t)(MAX_EXEC_ENVS + 1) * sizeof(char *));
-    long env_map = sc6(__NR_mmap, 0, (long)env_map_sz, PROT_READ | PROT_WRITE,
-                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (env_map < 0 && env_map > -4096) die("mmap guest env failed", env_map);
-    char **guest_env = (char **)env_map;
-    int ge = 0;
-    char home_env[64];
-    char tmp_env[]  = "TMPDIR=/tmp";
-    char term_env[] = "TERM=xterm-256color";
-    char user_env[64];
-    char logname_env[64];
-    if (guest_user) {
-        size_t ul = c_strlen(guest_user);
-        memcpy(home_env, "HOME=/home/", 11);
-        memcpy(home_env + 11, guest_user, ul + 1);
-        memcpy(user_env, "USER=", 5);
-        memcpy(user_env + 5, guest_user, ul + 1);
-        memcpy(logname_env, "LOGNAME=", 8);
-        memcpy(logname_env + 8, guest_user, ul + 1);
-        char host_home[PATH_MAX_LEN];
-        if (resolve_guest_path(AT_FDCWD, home_env + 5, 1, host_home, sizeof(host_home), NULL, 0) == 0) {
-            (void)sc1(__NR_chdir, (long)host_home);
+    if (try_cwd != NULL && c_strcmp(try_cwd, "/") != 0) {
+        char host_cwd[PATH_MAX_LEN];
+        if (resolve_guest_path(AT_FDCWD, try_cwd, RP_FOLLOW, host_cwd, sizeof(host_cwd), NULL, 0) == 0) {
+            (void)sc1(__NR_chdir, (long)host_cwd);
         }
-    } else {
-        memcpy(home_env, "HOME=/root", 11);
-        memcpy(user_env, "USER=root", 10);
     }
-    int has_term = 0, has_user = 0;
-    for (int i = 0; envp[i]; i++) {
-#if JANUX_ENABLE_TEST_HOOKS
-        if (c_strcmp(envp[i], "ORONIX_TEST_FORCE_EXECMOD_FALLBACK=1") == 0) g_test_force_execmod = 1;
-#endif
-        if (c_strncmp(envp[i], "ORONIX_ALLOW_PTRACE_ATTACH=", 27) == 0) {
-            int allow = (envp[i][27] == '1' && envp[i][28] == '\0');
-            __atomic_store_n(&g_allow_ptrace_attach, allow, __ATOMIC_RELEASE);
-        }
-        if (c_strncmp(envp[i], "PATH=", 5) == 0) continue;
-        if (c_strncmp(envp[i], "HOME=", 5) == 0) continue;
-        if (c_strncmp(envp[i], "TMPDIR=", 7) == 0) continue;
-        if (c_strncmp(envp[i], "TMP=", 4) == 0) continue;
-        if (c_strncmp(envp[i], "TEMP=", 5) == 0) continue;
-        if (c_strncmp(envp[i], "LD_", 3) == 0) continue;
-        if (c_strncmp(envp[i], "NIX_", 4) == 0) continue;
-        if (c_strncmp(envp[i], "ANDROID_", 8) == 0) continue;
-        if (c_strncmp(envp[i], "BOOTCLASSPATH=", 14) == 0) continue;
-        if (c_strncmp(envp[i], "DEX2OATBOOTCLASSPATH=", 21) == 0) continue;
-        if (c_strncmp(envp[i], "SYSTEMSERVERCLASSPATH=", 22) == 0) continue;
-        if (c_strncmp(envp[i], "STANDALONE_SYSTEMSERVER_JARS=", 29) == 0) continue;
-        if (guest_user && (c_strncmp(envp[i], "USER=", 5) == 0 || c_strncmp(envp[i], "LOGNAME=", 8) == 0)) continue;
-        if (c_strncmp(envp[i], "TERM=", 5) == 0) has_term = 1;
-        if (c_strncmp(envp[i], "USER=", 5) == 0) has_user = 1;
-        if (ge >= MAX_EXEC_ENVS - 8) die("initial environment too large", -E2BIG);
-        guest_env[ge++] = envp[i];
-    }
-    guest_env[ge++] = path_env;
-    guest_env[ge++] = home_env;
-    guest_env[ge++] = tmp_env;
-    if (!has_term) guest_env[ge++] = term_env;
-    if (guest_user) {
-        guest_env[ge++] = user_env;
-        guest_env[ge++] = logname_env;
-    } else if (!has_user && g_fake_root) {
-        guest_env[ge++] = user_env;
-    }
-    guest_env[ge] = NULL;
 
     uintptr_t entry = 0, sp = 0;
-    int rc = exec_guest_image(AT_FDCWD, argv[argi + 1], &argv[argi + 1], guest_env, 0, 0, NULL, &entry, &sp);
-    (void)sc2(__NR_munmap, env_map, (long)env_map_sz);
+    int rc = exec_guest_image(AT_FDCWD, argv[argi + 1], &argv[argi + 1], envp, 0, 0, NULL, &entry, &sp);
     if (rc < 0) die("failed to load initial guest ELF", rc);
 
     probe_memfd_caps();

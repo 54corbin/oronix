@@ -21,6 +21,8 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayDeque;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -88,6 +90,7 @@ final class PortalDbusSession {
     final boolean fakeRoot;
     final String machineId;
     final int dbusPid;
+    private final Map<String, String> initialActivationEnv;
 
     private final AtomicBoolean dbusReaped = new AtomicBoolean(false);
     private final AtomicBoolean closed = new AtomicBoolean(false);
@@ -106,7 +109,7 @@ final class PortalDbusSession {
 
     PortalDbusSession(Context ctx, Instance inst, String nixProfileDir,
                       File rtDir, File busFile, File xdgOpenFile,
-                      String[] binds, int dbusPid, String machineId) {
+                      String[] binds, int dbusPid, String machineId, Map<String, String> initialActivationEnv) {
         this.ctx = ctx;
         this.instanceId = inst.id;
         this.rootfsPath = inst.rootfsPath;
@@ -122,6 +125,8 @@ final class PortalDbusSession {
         this.fakeRoot = inst.fakeRoot;
         this.dbusPid = dbusPid;
         this.machineId = machineId;
+        this.initialActivationEnv = initialActivationEnv == null ? Collections.emptyMap()
+            : Collections.unmodifiableMap(new LinkedHashMap<>(initialActivationEnv));
         this.lastColorScheme = PortalBridge.currentColorScheme(ctx, null);
     }
 
@@ -147,11 +152,17 @@ final class PortalDbusSession {
 
     static GuestProcessLauncher.SpawnedProcess spawnDaemon(
             Context ctx, Instance inst, String dbusBin, String[] binds) {
-        String cmd = "unset LD_PRELOAD; exec " + GuestConfigLogic.shQuote(dbusBin)
-            + " --session --address=unix:path=/run/user/0/bus --nofork --nopidfile --print-address=1";
-        GuestLaunchSpec spec = new GuestLaunchSpec(inst.rootfsPath, inst.shell, binds,
-            inst.fakeRoot, inst.effectiveUsername(), false, null);
-        return GuestProcessLauncher.spawnPipe(ctx, spec, cmd);
+        String home = inst.effectiveHome();
+        String prependPath = GuestConfigLogic.buildNixPathPrefix(home);
+        Map<String, String> daemonEnv = Collections.singletonMap(
+            "XDG_DATA_DIRS", GuestConfigLogic.buildGuestXdgDataDirs(home));
+        GuestLaunchSpec spec = GuestLaunchSpec.forDirect(
+            inst.rootfsPath, binds, inst.fakeRoot, inst.effectiveUsername());
+        String[] argv = {
+            dbusBin, "--session", "--address=unix:path=/run/user/0/bus",
+            "--nofork", "--nopidfile", "--print-address=1"
+        };
+        return GuestProcessLauncher.spawnDirectPipe(ctx, spec, argv, prependPath, daemonEnv);
     }
 
     static void refreshNotificationChannel(Context ctx) {
@@ -416,6 +427,8 @@ final class PortalDbusSession {
                 "org.freedesktop.DBus", "Hello", null, null);
             closeMessageFds(waitReply(is, helloSerial));
 
+            updateActivationEnvironment(is);
+
             DbusCodec.Writer rn = new DbusCodec.Writer();
             rn.writeString(BUS_NAME);
             rn.writeUint32(6); /* REPLACE_EXISTING | DO_NOT_QUEUE */
@@ -522,6 +535,20 @@ final class PortalDbusSession {
         }
     }
 
+    private void updateActivationEnvironment(InputStream is) {
+        if (initialActivationEnv.isEmpty()) return;
+        try {
+            int serial = sendCall("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                "org.freedesktop.DBus", "UpdateActivationEnvironment", "a{ss}",
+                DbusCodec.encodeStringMap(initialActivationEnv));
+            closeMessageFds(waitReply(is, serial));
+        } catch (IOException e) {
+            Log.w(TAG, "UpdateActivationEnvironment failed for " + instanceId + ": " + e.getMessage());
+            AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "portal",
+                "UpdateActivationEnvironment failed: " + e.getMessage());
+        }
+    }
+
     private void requestOptionalBusName(InputStream is, String name) {
         try {
             DbusCodec.Writer rn = new DbusCodec.Writer();
@@ -616,9 +643,9 @@ final class PortalDbusSession {
         } catch (Throwable ignored) {}
     }
 
-    private int sendCall(String dest, String path, String iface, String member, String sig, byte[] body) {
+    private int sendCall(String dest, String path, String iface, String member, String sig, byte[] body) throws IOException {
         int serial = serialGen.getAndIncrement();
-        sendRaw(DbusCodec.buildMessage(DbusCodec.TYPE_METHOD_CALL, 0, serial,
+        writeFrame(DbusCodec.buildMessage(DbusCodec.TYPE_METHOD_CALL, 0, serial,
             path, iface, member, null, 0, dest, sig, body));
         return serial;
     }
@@ -684,14 +711,19 @@ final class PortalDbusSession {
     }
 
     private void sendRaw(byte[] frame) {
+        try {
+            writeFrame(frame);
+        } catch (IOException e) {
+            if (!closed.get()) Log.w(TAG, "D-Bus write failed: " + e.getMessage());
+        }
+    }
+
+    // A synchronous call must not wait for a reply if the write failed.
+    private void writeFrame(byte[] frame) throws IOException {
         synchronized (writeLock) {
-            if (out == null || closed.get()) return;
-            try {
-                out.write(frame);
-                out.flush();
-            } catch (IOException e) {
-                Log.w(TAG, "D-Bus write failed: " + e.getMessage());
-            }
+            if (out == null || closed.get()) throw new IOException("Portal closed");
+            out.write(frame);
+            out.flush();
         }
     }
 }

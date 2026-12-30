@@ -5,32 +5,52 @@
 
 ## Execution boundary
 
-`GuestProcessLauncher` takes a `GuestLaunchSpec` for each PTY or pipe launch. Its fixed inputs are the rootfs, shell, prepared binds, fake-root mode, username and SDL HID policy. `JanuxArgvBuilder` and `GuestEnvProbe` share the bind snapshot. Truncate to 128 slots before skipping empty entries.
+`GuestProcessLauncher` takes a `GuestLaunchSpec` for each PTY or pipe launch. The spec validates the rootfs, username and any required shell, derives the home path and parses the first 128 bind slots once. Null and empty slots count toward the limit.
 
-`GuestEnvProbe` checks `PulseServer.port()` and Vulkan ICD files at launch. With a `/run/user/0` bind it also checks the `bus` socket and `wl-dmabuf` marker. SDL HID requires that bind and an explicit request. Standalone commands, daemons and Portal helpers pass `false` for SDL HID.
+`GuestLaunchSpec.forDirect` needs no shell. `GuestProcessLauncher.spawnDirectPipe` runs the D-Bus, Xwayland and virtual TTY daemons without login scripts or probes. `JanuxArgvBuilder.buildDirect` appends the guest argv verbatim after the rootfs. Shell launches use the same builder with `-l` or `-lc`.
 
-Session launches and native Portal file choosers get a live `DISPLAY` supplier from the owning session’s `XwaylandSupervisor` when available. With a runtime bind, `GuestEnvProbe` calls the supplier once per launch. It no longer reads legacy `<rtDir>/xwayland-display` files, even in custom runtime binds.
+`GuestEnvBuilder.buildMinimalEnv` inherits nothing from the host. It supplies the base guest environment, `XDG_RUNTIME_DIR` for a usable runtime bind and only the requested path prefix and extra variables. Keep daemon inputs separate from the session’s D-Bus activation snapshot.
 
-The pure-JVM `GuestEnvBuilder` finds the runtime directory, validates display and ICD values and builds `envp` from `System.getenv()`. It omits `DISPLAY` without a runtime bind or a valid display, including when Xwayland is closed, stopping or pending respawn.
+`SessionResourceStack` uses the same parser to respect user binds, including read-only overrides. The first valid `/run/user/0` bind wins after trimming trailing slashes; later duplicate exact `/run/user/0` binds are dropped from `preparedBinds` (subpaths remain) so static and `--ro-root` mounts agree.
+
+Relative explicit runtime host paths resolve to absolute paths before the 4064-byte UTF-8 check, probes and `--state-dir`. A bare, read-only or oversized first match disables probes and omits `--state-dir`.
+
+`JanuxArgvBuilder` emits `--state-dir <runtimeHostDir>/.sysv` only when `runtimeHostDir` is set. Janux never infers state from binds and rejects existing non-directories, dangling symlinks and missing or non-directory parents with exit 2. Without it, Janux uses `<rootfs>/dev/shm/.sysv` or `<rootfs>/tmp/.janux-sysv` for `dirgen`, SysV IPC, TCP and mount state.
+
+`GuestEnvProbe` checks `PulseServer.port()` and Vulkan ICD files for shell launches. With a usable runtime directory it also checks the `bus` socket and `wl-dmabuf` marker. SDL HID requires that directory and an explicit request. Standalone commands and Portal helpers pass `false` for SDL HID.
+
+Session launches and native Portal file choosers get a live `DISPLAY` supplier from the owning session’s `XwaylandSupervisor` when available. With a usable runtime directory, `GuestEnvProbe` calls the supplier once per launch. It no longer reads legacy `<rtDir>/xwayland-display` files, even in custom runtime binds.
+
+The pure-JVM `GuestEnvBuilder` sets `HOME` from the spec, `TMPDIR=/tmp` and `TERM=xterm-256color`. It sets `USER` and `LOGNAME` to `root` for fake root or the effective username for named non-root launches. Both keys are absent for unnamed non-root launches.
+
+For shell launches it filters host paths, identity, Android and Zygote variables, `MESA_LOADER_DRIVER_OVERRIDE` and `GALLIUM_DRIVER` from `System.getenv()`. Only a usable runtime bind enables `WAYLAND_DISPLAY`. Validate ICD and display values. Omit `DISPLAY` without a usable runtime directory or valid display, including when Xwayland is closed, stopping or pending respawn. With a session bus default `GTK_A11Y` to `none`.
+
+Janux uses the caller’s real UID and GID by default. `JanuxArgvBuilder` passes `--fake-root` only for fake root and `--try-cwd` with the home path for named non-root launches or `/` otherwise. Janux resolves the directory after mount setup. Failure leaves the cwd at `/` and preserves `HOME`. Janux passes the caller’s `envp` unchanged to the ELF loader.
+
+Use absolute paths shorter than 4096 bytes for `--try-cwd` (guest) and `--state-dir` (host, excluding `/`). The last value of each wins. End options with `--` before the rootfs. Unknown options and missing arguments exit with status 2.
 
 The pinned JNI entry `app/java/today/honkai/oronix/PtyBridge.java` passes both vectors to `app/jni/pty/ptybridge.c`, which copies them before opening the PTY or pipe and calling `fork`. The child uses async-signal-safe operations to `execve` into `libjanux.so` or report errno on stderr and `_exit(127)` on failure.
 
 Follow a syscall from selective seccomp-BPF through SIGSYS dispatch to path translation, device emulation or ELF loading in `janux/src/`.
 
-`janux/include/jx_exec_policy.h` selects the exec policy at compile time. Standalone `make -C janux` builds pure Janux with no-op hooks. The root Makefile sets `JANUX_EXEC_POLICY_INC` for `build/janux` and `libjanux.so`. `app/jni/janux/oronix_exec_policy.c` centralizes the rules for Chromium/Electron `--no-sandbox`, Zink preload restoration and foreign ELF interpreter lookup.
+`JanuxArgvBuilder` emits five `--binfmt x86_64=<interp>` pairs before `--` (`i386` stays unmapped because channel Box64 lacks `BOX32`). Janux searches absolute entries in the current guest `PATH` for `box64`, then tries `/usr/local/bin`, `/usr/bin`, `/root/.nix-profile/bin` and `/run/current-system/sw/bin`. The `ORONIX_BINFMT_*` overrides are gone.
 
-The Unity Build includes the policy before `janux/src/jx_elf.c` defines `struct exec_stage`, so the structure is invisible to the hooks. They read staged strings and return decisions. The loader alone edits argv and envp and enforces capacity limits. Include order provides no opaque ABI boundary. `JANUX_ENABLE_BINFMT=0` disables only the foreign ELF trampoline.
+Janux copies up to 32 rules into static storage before rewriting the host command line. Interpreter strings share 16 KiB including NULs. Native rules count but never redirect. Without a matching executable or after two redirects, a foreign ELF fails with `ENOEXEC`. `JANUX_ENABLE_BINFMT=0` omits rule storage and rejects `--binfmt` with exit 2.
+
+`janux/include/jx_exec_policy.h` selects the exec policy at compile time. Standalone `make -C janux` builds pure Janux with no-op hooks. The root Makefile sets `JANUX_EXEC_POLICY_INC` for `build/janux` and `libjanux.so`. `app/jni/janux/oronix_exec_policy.c` still handles Chromium/Electron `--no-sandbox` and Zink preload restoration.
+
+The Unity Build includes the policy before `janux/src/jx_elf.c` defines `struct exec_stage`, so the structure is invisible to the hooks. They read staged strings and return decisions. The loader alone edits argv and envp and enforces capacity limits. Include order provides no opaque ABI boundary.
 
 - Compile the freestanding runtime through `janux/janux.c` as a single translation unit. Every raw host syscall must lie in `[__executable_start, _etext)`. Host and Android static PIE require zero libc, `PT_INTERP` and `R_X86_64_*` or `R_AARCH64_*` relocations. Align both Android libraries to 16 KB.
 - Require native arm64 before provisioning. Cross-check uname, Android 64-bit ABIs and packaged Janux ELF machine. Reject translated emulators.
-- Allow 128 binds including 23 reserved system slots (105 user). Pass each `-b` verbatim. For non-root launches emit `--ro-root` and at most 128 total `-w` paths (5 base plus up to 123 custom). Strip explicit `:rw` only when deriving `-w`. Skip `:ro`, empty and unknown options for `-w`.
-- With a session bus, `GuestEnvBuilder` defaults `GTK_A11Y` to `none`. Janux discards host `PATH` and appends only explicit `--append-path` entries. `JanuxArgvBuilder` emits `--append-path` for exact tool binds in USB→API order. Mirror these in login profiles and test non-login launches.
+- Allow 128 binds including 23 reserved system slots (105 user). Pass each `-b` verbatim. For non-root launches emit `--ro-root` and at most 128 total `-w` paths (5 base plus up to 123 custom). Use normalized guest paths for `-w`. Skip `:ro`, empty and unknown options.
+- `GuestEnvBuilder` starts `PATH` at `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` and appends the tool directories for exact binds in USB→API order. Mirror these in login profiles and test non-login launches.
 - The bridge also supplies wait status, child counting, NDK system properties and Unix `SOCK_SEQPACKET` IPC with nonblocking sends and `SCM_RIGHTS`. Receive with `MSG_CMSG_CLOEXEC`, cap at 16 FDs and close overflow.
 
 ## Filesystem and execution semantics
 
 - `-b host:guest:ro` sets `DMNT_LOCK_RDONLY`. Root overrides cannot unlock it. Reject attempts to clear `RDONLY` via remount or `mount_setattr` with `-EPERM`. Report `ST_RDONLY` on `statfs` and `fstatfs`.
-- Return `-EROFS` on `fchmod`, `fchown`, `fsetxattr` and `fremovexattr` even with `--no-fake-root`. Preserve containment through `/proc/(self|thread-self|<pid>)[/task/<tid>]/(fd|cwd|root|map_files|exe)` magic links.
+- Return `-EROFS` on `fchmod`, `fchown`, `fsetxattr` and `fremovexattr` with both real and virtual credentials. Preserve containment through `/proc/(self|thread-self|<pid>)[/task/<tid>]/(fd|cwd|root|map_files|exe)` magic links.
 - Ignore dirfd for absolute paths. For relative `*at` calls distinguish invalid `-EBADF` from non-directory `-ENOTDIR`. Preserve trailing slash errors even on cold paths. Validate flags and errno precedence for `faccessat2`, `linkat` and `unlinkat`. Evict stale overlay state on FD reuse.
 - Trap `setfsuid` and `setfsgid`. Across `execve`, `execveat`, shebang and binfmt require a regular executable, enforce `DMNT_NOEXEC` and `X_OK`, and normalize empty argv to one empty string (CVE-2021-4034).
 
@@ -52,7 +72,7 @@ The Unity Build includes the policy before `janux/src/jx_elf.c` defines `struct 
 
 ## Known Debt (Do Not Imitate)
 
-- Oronix launch policy still spans `GuestConfigLogic`, `DesktopEntryLogic`, `AppCatalog`, `XwaylandSupervisor` and `UsbToolsLogic`. Trace their profiles, arguments and opt-outs alongside the PTY and ELF paths before changing implicit `LD_PRELOAD` restoration.
+- Trace `GuestConfigLogic`, `DesktopEntryLogic`, `AppCatalog` and D-Bus activation alongside the PTY and ELF paths before changing implicit `LD_PRELOAD` restoration. Exec and shell hardware checks consult `VK_ICD_FILENAMES` only when `VK_DRIVER_FILES` is unset. An empty value suppresses fallback.
 - `app/jni/janux/oronix_exec_policy.c` requests restoration of only `/run/user/0/libzinkkopper.so` for dynamic glibc `ld-linux*` with a nonempty `WAYLAND_DISPLAY` and either Zink or a hardware ICD. Exclude `lvp_*`, `lvp.*` and `swrast*` from hardware detection. Honor `ORONIX_DISABLE_ZINK_SHIM=1`. Keep the zero-syscall fast path when every preload entry contains the shim. Never restore vGBM.
 - `/run/user/0/wl-dmabuf` gates GPU settings at launch and in the guest. Trace both consumers before changing it.
 

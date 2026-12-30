@@ -138,7 +138,7 @@ public final class DesktopEntryLogicTest {
         check(vsScript.contains("--ozone-platform=wayland"), "electron wayland");
         check(vsScript.contains("--wayland-text-input-version=3"), "electron text-input v3");
         check(vsScript.contains("--use-gl=angle --use-angle=vulkan"), "electron angle vulkan");
-        check(vsScript.contains("${VK_DRIVER_FILES:-${VK_ICD_FILENAMES:-}}"), "electron checks both VK_DRIVER_FILES and VK_ICD_FILENAMES");
+        check(vsScript.contains("${VK_DRIVER_FILES-${VK_ICD_FILENAMES:-}}"), "electron checks VK_DRIVER_FILES with unset-only fallback to VK_ICD_FILENAMES");
         check(!vsScript.contains("ORONIX_EGL_HIDE_SW_DEVICE"), "electron keeps EGLDevice for ANGLE");
         String vsSw = DesktopEntryLogic.buildLaunchScript(
             "/usr/bin/code", "code", "Code", "code.desktop", "", true, true, true, "--disable-gpu", "");
@@ -202,7 +202,7 @@ public final class DesktopEntryLogicTest {
         check(paseoScript.contains("export PASEO_ELECTRON_FLAGS=\"${PASEO_ELECTRON_FLAGS:-$ORONIX_PASEO_FLAGS}\"")
             && paseoScript.contains("--ozone-platform=wayland --enable-wayland-ime --wayland-text-input-version=3")
             && paseoScript.contains("--use-gl=angle --use-angle=vulkan")
-            && paseoScript.contains("${VK_DRIVER_FILES:-${VK_ICD_FILENAMES:-}}"),
+            && paseoScript.contains("${VK_DRIVER_FILES-${VK_ICD_FILENAMES:-}}"),
             "paseo exports Wayland/IME/ANGLE flags via PASEO_ELECTRON_FLAGS and checks both VK env vars");
         String paseoNoSb = DesktopEntryLogic.buildLaunchScript(
             "paseo", "paseo", "Paseo", "Paseo.desktop", DesktopEntryLogic.RECIPE_ELECTRON, "", false, true, false, "", "");

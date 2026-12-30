@@ -75,20 +75,25 @@ make clean
 
 ```bash
 make -C janux && make -C janux test
-./janux/janux [--no-fake-root] [--user <name>] [--ro-root] [-w <guest_path>]... [-b host[:guest]]... <rootfs_dir> <guest_cmd> [args...]
+./janux/janux [--fake-root] [--try-cwd <guest_dir>] [--state-dir <host_dir>] [--ro-root] [-w <guest_path>]... [-b host[:guest[:ro|:rw]]]... [--binfmt <arch>=<interp>]... [--] <rootfs_dir> <guest_cmd> [args...]
 ```
 
-带绑定挂载的使用示例：
+Janux 默认使用调用者的真实 UID 和 GID，传入 `--fake-root` 可模拟 Root。`--try-cwd` 接收客体绝对路径，`--state-dir` 接收除 `/` 以外的宿主绝对路径。省略 `--state-dir` 时，共享状态保存在 `<rootfs>/dev/shm/.sysv`，缺少 `dev/shm` 目录时回退到 `<rootfs>/tmp/.janux-sysv`。遇到未知选项时，Janux 以状态码 2 退出。
+
+可按查找顺序为 `x86_64` 或 `i386` 重复传入 `--binfmt`。例如，`--binfmt x86_64=box64 --binfmt x86_64=/usr/bin/box64` 先在客体当前 `PATH` 的绝对路径目录中查找，再尝试固定的客体路径。Oronix 由 `JanuxArgvBuilder` 仅为 `x86_64` 传入 Box64 候选项（由于频道 Box64 未启用 `BOX32`，默认不映射 `i386`，调用方直接收到 `ENOEXEC`）。原有的 `ORONIX_BINFMT_*` 环境变量覆盖机制已移除。
+
+以下示例启动模拟 Root 的 Shell，挂载两个目录并显式指定状态目录。
 
 ```bash
-./janux/janux -b "$HOME/nix:/nix" -b "$HOME/work:/mnt/work" ./work/nix-rootfs /bin/bash -l
+./janux/janux --fake-root --state-dir "$HOME/.janux-state" \
+  -b "$HOME/nix:/nix" -b "$HOME/work:/mnt/work" -- ./work/nix-rootfs /bin/bash -l
 ```
 
 ---
 
 ## 运行测试与架构边界检查
 
-独立版 `janux/janux` 使用空钩子。在仓库根目录构建时，Makefile 将 Oronix 执行策略编译进 `build/janux`。两种构建都会校验重定位项为零且没有 `PT_INTERP`。
+独立版 `janux/janux` 使用空钩子。在仓库根目录构建时，Makefile 仍将 `oronix_exec_policy.c` 编译进 `build/janux`，用于处理 Chromium/Electron 参数和恢复 Zink 预加载。两种构建都会校验重定位项为零且没有 `PT_INTERP`。
 
 直接运行 `./janux/test/run.sh` 时，若未指定 `JANUX_BIN`，脚本会优先使用已有且可执行的 `build/janux`。`--suite <name>` 和 `--bench`（可加 `--markdown` 或 `--json`）都遵循这个顺序。脚本只运行通用套件或微基准测试，根目录的 `make test-janux` 还会运行执行策略测试。
 
