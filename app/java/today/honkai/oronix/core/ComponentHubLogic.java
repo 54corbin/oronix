@@ -120,6 +120,23 @@ public final class ComponentHubLogic {
                 && sizeBytes > 0L
                 && sizeBytes <= UpdateManifestLogic.MAX_APK_BYTES;
         }
+
+        /** The detail dialog, quick updates and installer must agree on the source and eligibility. */
+        public boolean canInstallApk() {
+            if (availableCode <= 0 || availableCode < installedCode) return false;
+            if (kind == ComponentKind.HOST_APP) {
+                return state == InstallState.UPDATE_AVAILABLE && hasDirectDownload();
+            }
+            if (kind != ComponentKind.COMPANION_APK || (state != InstallState.NOT_INSTALLED
+                    && state != InstallState.UPDATE_AVAILABLE && state != InstallState.INCOMPATIBLE_PROTOCOL)) {
+                return false;
+            }
+            if (!AppBuild.hasBundledUsb(id)) return hasDirectDownload();
+            UpdateManifestLogic.PackageRelease apk = AppBuild.BUNDLED_USB;
+            return downloadUrl.isEmpty() && availableCode == apk.versionCode
+                && sizeBytes == apk.sizeBytes && sizeBytes > 0L && sizeBytes <= UpdateManifestLogic.MAX_APK_BYTES
+                && UpdateManifestLogic.isValidSha256(sha256) && sha256.equals(apk.sha256);
+        }
     }
 
     public static final class PassiveCheckDecision {
@@ -235,10 +252,11 @@ public final class ComponentHubLogic {
         String relDate = remote != null ? remote.date : "";
         String relSummary = remote != null ? remote.summary(zh) : "";
         String relUrl = remote != null ? remote.releaseUrl : "";
-        boolean canDirect = remote != null && !remoteIncompatible && remote.isValidDirectDownload();
-        String dlUrl = canDirect ? remote.apkUrl : "";
-        String dlSha = canDirect ? remote.sha256 : "";
-        long dlSize = canDirect ? remote.sizeBytes : 0L;
+        boolean hasApk = remote != null && !remoteIncompatible
+            && (remote.isValidDirectDownload() || remote == AppBuild.BUNDLED_USB);
+        String dlUrl = hasApk ? remote.apkUrl : "";
+        String dlSha = hasApk ? remote.sha256 : "";
+        long dlSize = hasApk ? remote.sizeBytes : 0L;
 
         /* Step 1: Local package anomalies take highest precedence. */
         if (loc == LocalPackageStatus.SIGNATURE_MISMATCH || loc == LocalPackageStatus.UID_INVALID) {

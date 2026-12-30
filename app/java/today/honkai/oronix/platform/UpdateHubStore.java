@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
+import today.honkai.oronix.core.AppBuild;
 import today.honkai.oronix.core.ChannelLogic;
 import today.honkai.oronix.core.CompanionPackageVerifier;
 import today.honkai.oronix.core.ComponentHubLogic;
@@ -46,6 +47,7 @@ import today.honkai.oronix.gpu.GpuCatalogLogic;
 import today.honkai.oronix.gpu.GpuDeviceProbe;
 import today.honkai.oronix.gpu.GpuDriverStore;
 import today.honkai.oronix.gpu.TurnipStore;
+import today.honkai.oronix.usb.UsbBridgeLogic;
 
 /**
  * Unified Components & Updates Hub storage, local snapshot aggregator, passive throttled
@@ -423,6 +425,9 @@ public final class UpdateHubStore {
      */
     public static UpdateManifestLogic.PackageRelease readCachedDirectPackage(Context ctx, String id) {
         if (ctx == null || id == null) return null;
+        if (!AppBuild.usesPublicManifest(id)) {
+            return AppBuild.hasBundledUsb(id) ? AppBuild.BUNDLED_USB : null;
+        }
         String url = UpdateManifestLogic.releaseMetaUrlForId(id);
         String expectedPkg = UpdateManifestLogic.expectedPackageNameForId(id);
         if (url.isEmpty() || expectedPkg.isEmpty()) return null;
@@ -449,6 +454,9 @@ public final class UpdateHubStore {
                                                               HttpClient.CancelToken cancel) {
         if (ctx == null) {
             return new PackageFetchResult(ManifestFetchStatus.FAILED, null, "Context is null");
+        }
+        if (!AppBuild.usesPublicManifest(id)) {
+            return new PackageFetchResult(ManifestFetchStatus.NOT_MODIFIED, readCachedDirectPackage(ctx, id), "");
         }
         String url = UpdateManifestLogic.releaseMetaUrlForId(id);
         String expectedPkg = UpdateManifestLogic.expectedPackageNameForId(id);
@@ -532,7 +540,7 @@ public final class UpdateHubStore {
         String usbName = (usbVp.packageInfo != null && usbVp.packageInfo.versionName != null)
             ? usbVp.packageInfo.versionName : "";
         int usbProtoVer = readMetaPositiveInt(
-            usbVp.packageInfo, "today.honkai.oronix.usbbridge.PROTOCOL_VERSION");
+            usbVp.packageInfo, UsbBridgeLogic.META_PROTOCOL_VERSION);
         ComponentHubLogic.ComponentStatus usbStatus = ComponentHubLogic.evaluateCompanionApk(
             UpdateManifestLogic.ID_USBBRIDGE, usbLoc,
             usbCode, usbName,

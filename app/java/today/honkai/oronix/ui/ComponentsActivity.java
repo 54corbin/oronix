@@ -24,6 +24,7 @@ import java.util.function.Consumer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.R;
 import today.honkai.oronix.S;
+import today.honkai.oronix.core.AppBuild;
 import today.honkai.oronix.core.ComponentHubLogic;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.PrefsStore;
@@ -449,15 +450,8 @@ public final class ComponentsActivity extends OronixActivity {
             case UpdateManifestLogic.ID_USBBRIDGE:
             case UpdateManifestLogic.ID_API:
             case UpdateManifestLogic.ID_ORONIX:
-                if (c.hasDirectDownload()) {
-                    String pkg = UpdateManifestLogic.ID_KEYBRIDGE.equals(c.id)
-                        ? UpdateManifestLogic.KEYBRIDGE_PACKAGE
-                        : (UpdateManifestLogic.ID_USBBRIDGE.equals(c.id)
-                            ? UpdateManifestLogic.USBBRIDGE_PACKAGE
-                            : (UpdateManifestLogic.ID_API.equals(c.id)
-                                ? UpdateManifestLogic.API_PACKAGE
-                                : UpdateManifestLogic.HOST_PACKAGE));
-                    startVerifiedApkInstall(c, pkg, componentDisplayName(c.id));
+                if (c.canInstallApk()) {
+                    startVerifiedApkInstall(c);
                 } else {
                     showApkComponentDialog(c.id, c);
                 }
@@ -600,12 +594,13 @@ public final class ComponentsActivity extends OronixActivity {
         boolean isSelf = UpdateManifestLogic.ID_ORONIX.equals(id);
         boolean isKb = UpdateManifestLogic.ID_KEYBRIDGE.equals(id);
         boolean isApi = UpdateManifestLogic.ID_API.equals(id);
+        boolean bundled = AppBuild.hasBundledUsb(id);
+        if (bundled && st == null) {
+            Toast.makeText(this, I18n.t(S.common_preparing), Toast.LENGTH_SHORT).show();
+            return;
+        }
         String title = componentDisplayName(id);
-        String displayPkg = isSelf
-            ? getPackageName()
-            : (isKb ? UpdateManifestLogic.KEYBRIDGE_PACKAGE
-                    : (isApi ? UpdateManifestLogic.API_PACKAGE : UpdateManifestLogic.USBBRIDGE_PACKAGE));
-        String expectedPkg = isSelf ? UpdateManifestLogic.HOST_PACKAGE : displayPkg;
+        String displayPkg = isSelf ? getPackageName() : UpdateManifestLogic.expectedPackageNameForId(id);
 
         StringBuilder info = new StringBuilder();
         info.append(I18n.t(S.setsec_comp_dlg_pkg, displayPkg));
@@ -617,7 +612,7 @@ public final class ComponentsActivity extends OronixActivity {
             info.append('\n').append(I18n.t(S.setsec_comp_dlg_inst,
                 formatVerWithCode(st.installedVersion, id, st.installedCode)));
         }
-        if (st != null && !st.availableVersion.isEmpty()) {
+        if (!bundled && st != null && !st.availableVersion.isEmpty()) {
             String avail = formatVerWithCode(st.availableVersion, id, st.availableCode)
                 + (!st.releaseDate.isEmpty() ? (" \u00b7 " + st.releaseDate) : "");
             info.append('\n').append(I18n.t(S.setsec_comp_dlg_avail, avail));
@@ -632,7 +627,7 @@ public final class ComponentsActivity extends OronixActivity {
                          : UpdateManifestLogic.HOST_USBBRIDGE_PROTOCOL_VERSION);
             info.append('\n').append(I18n.t(compatRes, protoVer));
         }
-        if (st != null && st.hasDirectDownload()) {
+        if (st != null && st.canInstallApk()) {
             info.append('\n').append(I18n.t(S.setsec_comp_dlg_size_sha,
                 InstanceStore.formatBytes(st.sizeBytes), shortSha(st.sha256)));
         }
@@ -654,25 +649,24 @@ public final class ComponentsActivity extends OronixActivity {
             }
         }
 
-        if (st != null && !st.releaseSummary.isEmpty()) {
+        if (bundled) {
+            sd.addBanner(I18n.t(S.setsec_comp_dlg_bundled,
+                formatVerWithCode(st.availableVersion, id, st.availableCode)), p.surfaceMuted, p.textSecondary);
+        } else if (st != null && !st.releaseSummary.isEmpty()) {
             sd.addBanner(st.releaseSummary, p.surfaceMuted, p.textPrimary);
         } else if (!isSelf && (st == null || (!st.hasDirectDownload() && st.availableVersion.isEmpty()))) {
             sd.addBanner(I18n.t(S.setsec_comp_dlg_no_manifest), p.surfaceMuted, p.textSecondary);
         }
 
-        String fallbackUrl = isSelf
-            ? FALLBACK_RELEASES_ORONIX
-            : (isKb ? FALLBACK_RELEASES_KEYBRIDGE
-                    : (isApi ? FALLBACK_RELEASES_API : FALLBACK_RELEASES_USBBRIDGE));
-        String releaseUrl = (st != null && !st.releaseUrl.isEmpty()) ? st.releaseUrl : fallbackUrl;
-        String copyUrl = (st != null && st.hasDirectDownload()) ? st.downloadUrl : releaseUrl;
-
-        FormBuilder.CardBuilder cb = sd.addActionCard(p, 4);
-        if (!isSelf && st != null && st.installed
-                && st.state != ComponentHubLogic.InstallState.SIGNATURE_MISMATCH
-                && st.state != ComponentHubLogic.InstallState.DISABLED
-                && st.state != ComponentHubLogic.InstallState.INCOMPATIBLE_PROTOCOL) {
-            if (isKb) {
+        boolean installedCompanion = !isSelf && st != null && st.installed;
+        FormBuilder.CardBuilder cb = installedCompanion || !bundled ? sd.addActionCard(p, 4) : null;
+        if (installedCompanion) {
+            if (st.state == ComponentHubLogic.InstallState.SIGNATURE_MISMATCH
+                    || st.state == ComponentHubLogic.InstallState.DISABLED
+                    || st.state == ComponentHubLogic.InstallState.INCOMPATIBLE_PROTOCOL) {
+                cb.nav(I18n.t(S.setsec_comp_action_app_info), I18n.t(S.setsec_comp_action_app_info_sub),
+                    () -> openPackageAppInfo(displayPkg));
+            } else if (isKb) {
                 cb.nav(I18n.t(S.setsec_comp_action_a11y), I18n.t(S.setsec_comp_action_a11y_sub),
                     () -> SystemSettingsIntents.openAccessibilitySettings(this));
                 cb.nav(I18n.t(S.setsec_comp_action_kb_settings), I18n.t(S.setsec_comp_action_kb_settings_sub),
@@ -689,28 +683,23 @@ public final class ComponentsActivity extends OronixActivity {
                     () -> startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_USB)));
             }
         }
-        if (!isSelf && st != null && (st.state == ComponentHubLogic.InstallState.SIGNATURE_MISMATCH
-                || st.state == ComponentHubLogic.InstallState.DISABLED)) {
-            cb.nav(I18n.t(S.setsec_comp_action_app_info), I18n.t(S.setsec_comp_action_app_info_sub),
-                () -> openPackageAppInfo(displayPkg));
+        if (!bundled) {
+            String fallbackUrl = isSelf ? FALLBACK_RELEASES_ORONIX : isKb ? FALLBACK_RELEASES_KEYBRIDGE
+                : isApi ? FALLBACK_RELEASES_API : FALLBACK_RELEASES_USBBRIDGE;
+            String releaseUrl = st != null && !st.releaseUrl.isEmpty() ? st.releaseUrl : fallbackUrl;
+            String copyUrl = st != null && st.hasDirectDownload() ? st.downloadUrl : releaseUrl;
+            cb.nav(I18n.t(S.setsec_comp_action_releases), I18n.t(S.setsec_comp_action_releases_sub),
+                () -> openExternalUrl(releaseUrl));
+            cb.nav(I18n.t(S.setsec_comp_action_copy_link), I18n.t(S.setsec_comp_action_copy_link_sub),
+                () -> copyToClipboard(title, copyUrl));
         }
-        cb.nav(I18n.t(S.setsec_comp_action_releases), I18n.t(S.setsec_comp_action_releases_sub),
-            () -> openExternalUrl(releaseUrl));
-        cb.nav(I18n.t(S.setsec_comp_action_copy_link), I18n.t(S.setsec_comp_action_copy_link_sub),
-            () -> copyToClipboard(title, copyUrl));
-        addSkipUpdateRow(cb, id, st);
-
-        boolean canInstallDirect = st != null && st.hasDirectDownload()
-            && (isSelf
-                ? st.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE
-                : (st.state != ComponentHubLogic.InstallState.REQUIRES_HOST_UPDATE
-                    && (!st.installed || st.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE
-                        || st.state == ComponentHubLogic.InstallState.INCOMPATIBLE_PROTOCOL)));
+        if (cb != null) addSkipUpdateRow(cb, id, st);
 
         sd.addCloseAction(p);
-        if (canInstallDirect) {
-            int btnRes = (!isSelf && st.installed) ? S.common_update : S.setsec_comp_action_dl_install;
-            sd.addPrimaryActionDismiss(p, I18n.t(btnRes), () -> startVerifiedApkInstall(st, expectedPkg, title));
+        if (st != null && st.canInstallApk()) {
+            int btnRes = !isSelf && st.installed ? S.common_update
+                : bundled ? S.setsec_comp_action_install_bundled : S.setsec_comp_action_dl_install;
+            sd.addPrimaryActionDismiss(p, I18n.t(btnRes), () -> startVerifiedApkInstall(st));
         }
         sd.show();
     }
@@ -803,8 +792,7 @@ public final class ComponentsActivity extends OronixActivity {
 
     /* ======================== ACTIONS ======================== */
 
-    private void startVerifiedApkInstall(ComponentHubLogic.ComponentStatus st, String expectedPkg,
-                                         String displayName) {
+    private void startVerifiedApkInstall(ComponentHubLogic.ComponentStatus st) {
         if (!CompanionApkInstaller.canRequestPackageInstalls(this)) {
             UiKit.styledConfirmDialog(this, p,
                 I18n.t(S.setsec_comp_unknown_src_title),
@@ -819,11 +807,11 @@ public final class ComponentsActivity extends OronixActivity {
             return;
         }
         AsyncActionRunner.runWithProgress(this, p,
-            I18n.t(S.setsec_comp_apk_title, displayName),
-            I18n.t(S.setsec_comp_apk_stage_connect),
+            I18n.t(S.setsec_comp_apk_title, componentDisplayName(st.id)),
+            I18n.t(AppBuild.hasBundledUsb(st.id) ? S.setsec_comp_apk_stage_verify : S.setsec_comp_apk_stage_connect),
             true, I18n.t(S.setsec_op_failed),
-            (cancel, progress) -> CompanionApkInstaller.downloadVerifyAndInstall(
-                this, expectedPkg, st.availableCode, st.downloadUrl, st.sha256, st.sizeBytes, cancel,
+            (cancel, progress) -> CompanionApkInstaller.verifyAndInstall(
+                this, st, cancel,
                 (stage, pct, done, total) -> {
                     if (progress == null) return;
                     String text;

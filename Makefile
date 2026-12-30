@@ -15,6 +15,7 @@ BUILD_TOOLS ?= $(shell ls -d $(ANDROID_SDK_ROOT)/build-tools/* 2>/dev/null | sor
 D8_JAR ?= $(if $(wildcard $(BUILD_TOOLS)/lib/d8.jar),$(BUILD_TOOLS)/lib/d8.jar,$(BUILD_TOOLS)/d8.jar)
 ANDROID_JAR ?= $(shell ls -d $(ANDROID_SDK_ROOT)/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -n 1)
 CHANNEL_PACKAGES_FLAKE ?= ../oronix-channel-packages
+USBBRIDGE_DIR ?= ../oronix-usbbridge
 KEYSTORE_PROPERTIES ?=
 KEYSTORE ?=
 KEY_ALIAS ?=
@@ -551,6 +552,13 @@ endif
 		assert not bad, f"missing unversioned global FUNC {bad} in {p}: {syms}"' build/jni/arm64-v8a/libhardware.so
 	@ls -lh build/jni/arm64-v8a/*.so
 
+# Only paired builds require the companion checkout. Each runs the normal APK
+# recipe in a private tree, so neither the release sources nor APK are replaced.
+.PHONY: apk-local apk-with-usb
+apk-local apk-with-usb:
+	@JAVA_HOME="$(JAVA_HOME)" BUILD_TOOLS="$(BUILD_TOOLS)" \
+		python3 tools/build_paired_apk.py "$(USBBRIDGE_DIR)" $(if $(filter apk-local,$@),--local)
+
 apk: android-bins
 	@rm -rf build/pkg/lib build/classes build/classes-core build/classes-widget build/dex build/gen build/i18n-assets build/res.zip build/base.apk build/aligned.apk build/aapt-rules.pro build/mapping.txt
 	@mkdir -p build/classes build/dex build/gen build/i18n-assets build/pkg/lib/arm64-v8a
@@ -558,7 +566,8 @@ apk: android-bins
 	cp build/jni/arm64-v8a/*.so build/pkg/lib/arm64-v8a/
 	"$(BUILD_TOOLS)/aapt2" compile --dir app/res -o build/res.zip
 	"$(BUILD_TOOLS)/aapt2" link -o build/base.apk -I "$(ANDROID_JAR)" \
-		--manifest app/AndroidManifest.xml -A app/assets -A build/i18n-assets --java build/gen --proguard build/aapt-rules.pro build/res.zip
+		--manifest app/AndroidManifest.xml $(if $(APK_MANIFEST_PACKAGE),--rename-manifest-package "$(APK_MANIFEST_PACKAGE)") \
+		-A app/assets -A build/i18n-assets --java build/gen --proguard build/aapt-rules.pro build/res.zip
 	@# Each layer compiles against the layers below it only, so a reference upwards does not compile:
 	@# core/ (with I18n and S), then widget/ (with R), then everything else.
 	PATH="$(JAVA_HOME)/bin:$$PATH" javac --release 11 -Xlint:deprecation \
