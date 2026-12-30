@@ -49,6 +49,10 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
             for (Control c : Control.values()) {
                 Pad p = pad.pad(c);
                 String label = w + "x" + h + " " + c;
+                if (c.isMinecraftOnly()) {
+                    check(p.halfW() == 0 && p.halfH() == 0, label);
+                    continue;
+                }
                 check(p.halfW() > 0 && p.halfH() > 0 && p.x() >= p.halfW() && p.y() >= p.halfH()
                     && p.x() + p.halfW() <= w && p.y() + p.halfH() <= h, label);
                 press(c, 3);
@@ -137,6 +141,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         pad.layout(1080, 2200, 3);
         pad.setTarget(42, "Game", true);
         for (Control c : Control.values()) {
+            if (c.isMinecraftOnly()) continue;
             press(c, c.ordinal());
             Pad p = pad.pad(c);
             pad.move(c.ordinal(), p.x() + p.halfW(), p.y() + p.halfH());
@@ -160,6 +165,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
 
     private final List<String> input = new ArrayList<>();
     private boolean aiming;
+    private int motions, aimChanges;
     private float travelX, travelY;
 
     @Override public void key(int win, int code, boolean down) {
@@ -170,9 +176,10 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
     }
     @Override public void modifiers(int win, int mask) { input.add(win + ":mod" + mask); }
     @Override public void wheel(int win, int steps) { input.add(win + ":wheel" + steps); }
-    @Override public void setAiming(boolean active) { aiming = active; }
+    @Override public void setAiming(boolean active) { aimChanges++; aiming = active; }
     @Override public void move(int win, float dx, float dy) {
-        check(win == 7 && aiming, "unexpected motion to " + win);
+        check(win == 7 && (pad.isSwipeLook() || aiming), "unexpected motion to " + win);
+        motions++;
         travelX += dx;
         travelY += dy;
     }
@@ -253,6 +260,48 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         check(frames == 0, "mapped controls leaked into evdev");
     }
 
+    private void geometry(boolean mapped) {
+        for (Control c : Control.values()) {
+            boolean special = c == Control.HOTBAR || c == Control.LOOK_MODE || c == Control.LOOK_SPEED;
+            check(c.isMinecraftOnly() == special, "classification " + c);
+            Pad p = pad.pad(c);
+            check(mapped || !special ? p.halfW() > 0 && p.halfH() > 0
+                : p.halfW() == 0 && p.halfH() == 0, "route geometry " + c);
+        }
+    }
+
+    private void hotbar() {
+        pad.layout(1920, 900, 3);
+        pad.setTarget(7, "Minecraft", true);
+        geometry(true);
+        Pad bar = pad.pad(Control.HOTBAR);
+        float cell = 2 * bar.halfW() / 9;
+        for (int slot = 1; slot <= 9; slot++) {
+            float x = bar.x() + (slot - 5) * cell;
+            check(pad.down(1, x, bar.y()) && bar.pressed(), "slot " + slot);
+            pad.flush();
+            expectInput("7:k" + (slot + 1) + "+");
+            pad.up(1);
+            pad.flush();
+            expectInput("7:k" + (slot + 1) + "-");
+        }
+        press(Control.HOTBAR, 1);
+        pad.flush();
+        expectInput("7:k6+");
+        check(!pad.down(2, bar.x() + cell, bar.y()), "second hotbar owner");
+        pad.move(1, bar.x() + .4f * cell, bar.y());
+        pad.flush();
+        expectInput();
+        pad.move(1, bar.x() + .6f * cell, bar.y());
+        pad.flush();
+        drag(Control.HOTBAR, 1, 2, 0);
+        drag(Control.HOTBAR, 1, -2, 0);
+        pad.cancel();
+        check(input.equals(List.of("7:k6-", "7:k7+", "7:k7-", "7:k10+", "7:k10-", "7:k2+", "7:k2-")),
+            "hotbar release order " + input);
+        check(!bar.pressed() && frames == 0, "hotbar cancellation");
+    }
+
     private void routing() {
         pad.layout(1920, 900, 3);
         for (String title : new String[]{"Minecraft 26.4.1", "Minecraft 26.4.1 - 单人游戏", "Minecraft* 1.21.4",
@@ -268,6 +317,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         pad.flush();
         expect(GamepadLogic.GP_EV_KEY, GamepadLogic.GP_BTN_SOUTH, 1);
         pad.toggleMinecraft();
+        geometry(true);
         expect(GamepadLogic.GP_EV_KEY, GamepadLogic.GP_BTN_SOUTH, 0);
         pad.setTarget(7, "Custom title", false);
         pad.setTarget(7, "Custom title", true);
@@ -275,6 +325,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         expectInput();
         hold(Control.Y, "k18");
         pad.setTarget(8, "Terminal", true);
+        geometry(false);
         check(!pad.isMinecraft() && frames == 2, "manual mapping crossed windows");
     }
 
@@ -292,9 +343,103 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         }
     }
 
+    private void tap(Control c) {
+        Pad p = pad.pad(c);
+        check(pad.down(9, p.x(), p.y()), "tap " + c);
+        pad.flush();
+        pad.up(9);
+        pad.flush();
+        expectInput();
+    }
+
+    private static void close(float actual, float expected) {
+        check(Math.abs(actual - expected) < Math.abs(expected) * .01f, actual + " vs " + expected);
+    }
+
+    private float swipe(int density, int samples) {
+        pad.layout(640 * density, 300 * density, density);
+        pad.setTarget(7, "Minecraft", true);
+        check(pad.isSwipeLook(), "default swipe");
+        Pad p = pad.pad(Control.RIGHT_STICK);
+        press(Control.RIGHT_STICK, 1);
+        pad.flush();
+        check(motions == 0, "jump on down");
+        for (int i = 1; i <= samples; i++) {
+            float d = 16f * density * i / samples;
+            pad.move(1, p.x() + 2 * d, p.y() - d);
+            pad.flush();
+        }
+        float distance = travelX;
+        check(distance > 0, "swipe direction");
+        close(travelY, -distance / 2);
+        int before = motions;
+        pad.move(1, p.x() + 32 * density, p.y() - 16 * density);
+        pad.flush();
+        pad.aimFrame(100_000_000L);
+        pad.up(1);
+        pad.flush();
+        press(Control.RIGHT_STICK, 1);
+        pad.flush();
+        check(motions == before, "stationary or re-touch jump");
+        Pad a = pad.pad(Control.A);
+        pad.move(1, a.x(), a.y());
+        pad.flush();
+        pad.up(1);
+        pad.flush();
+        check(motions > before && aimChanges == 0 && frames == 0, "swipe capture");
+        expectInput();
+        return distance;
+    }
+
+    private void lookSettings() {
+        pad.layout(1920, 900, 3);
+        pad.setTarget(7, "Minecraft", true);
+        check(pad.lookSpeed() == 1f && pad.isSwipeLook(), "look defaults");
+        for (boolean swipe : new boolean[]{true, false}) {
+            float base = 0;
+            for (float speed : new float[]{1f, 1.5f, .6f}) {
+                check(pad.lookSpeed() == speed, "speed " + speed);
+                travelX = 0;
+                press(Control.RIGHT_STICK, 1);
+                drag(Control.RIGHT_STICK, 1, 1, 0);
+                pad.aimFrame(100_000_000L);
+                pad.aimFrame(120_000_000L);
+                pad.up(1);
+                pad.flush();
+                if (speed == 1f) base = travelX;
+                check(base > 0, "no look motion");
+                close(travelX, base * speed);
+                tap(Control.LOOK_SPEED);
+            }
+            check(pad.lookSpeed() == 1f, "speed wrap");
+            press(Control.Y, 2);
+            press(Control.RIGHT_STICK, 1);
+            drag(Control.RIGHT_STICK, 1, 1, 0);
+            expectInput("7:k18+");
+            int before = motions;
+            tap(Control.LOOK_MODE);
+            check(!pad.pad(Control.RIGHT_STICK).pressed() && !aiming, "look owner retained");
+            drag(Control.RIGHT_STICK, 1, -1, 0);
+            pad.up(1);
+            pad.aimFrame(200_000_000L);
+            pad.aimFrame(220_000_000L);
+            check(pad.isSwipeLook() != swipe && !aiming && motions == before && pad.pad(Control.Y).pressed(),
+                "mode switch disturbed ownership");
+            pad.up(2);
+            pad.flush();
+            expectInput("7:k18-");
+        }
+        tap(Control.LOOK_MODE);
+        tap(Control.LOOK_SPEED);
+        pad.setTarget(8, "Terminal", true);
+        pad.setTarget(7, "Minecraft", true);
+        check(!pad.isSwipeLook() && pad.lookSpeed() == 1.5f && frames == 0, "session settings");
+    }
+
     private void interrupted(Runnable interrupt) {
         pad.layout(1920, 900, 3);
         pad.setTarget(7, "Minecraft", true);
+        boolean swipe = pad.isSwipeLook();
         press(Control.Y, 1);
         press(Control.RT, 2);
         press(Control.B, 3);
@@ -302,7 +447,8 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         drag(Control.RIGHT_STICK, 4, 1, 0);
         expectInput("7:k18+", "7:b" + TrackpadLogic.BTN_LEFT + "+", "7:mod" + ModifierRailLogic.MOD_SHIFT);
         pad.setTarget(7, "Minecraft* 1.21.4", true);
-        check(aiming && input.isEmpty(), "same route title update");
+        check(aiming != swipe && input.isEmpty(), "same route title update");
+        int before = motions;
         interrupt.run();
         for (Control c : Control.values()) check(!pad.pad(c).pressed(), "still pressed: " + c);
         expectInput("7:k18-", "7:b" + TrackpadLogic.BTN_LEFT + "-", "7:mod0");
@@ -311,11 +457,15 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         pad.flush();
         pad.aimFrame(100_000_000L);
         pad.aimFrame(120_000_000L);
-        check(!aiming && travelX == 0 && frames == 0, "stale input after interruption");
+        check(!aiming && motions == before && frames == 0, "stale input after interruption");
         expectInput();
     }
 
-    private void interruptions() {
+    private void interruptions(boolean swipe) {
+        pad.layout(1920, 900, 3);
+        pad.setTarget(7, "Minecraft", true);
+        if (!swipe) tap(Control.LOOK_MODE);
+        interrupted(pad::cancel);
         interrupted(() -> pad.layout(900, 1920, 3));
         interrupted(() -> pad.setTarget(8, "Minecraft", true));
         interrupted(() -> pad.setTarget(7, "Minecraft Launcher", true));
@@ -325,6 +475,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
             check(!pad.down(5, a.x(), a.y()), "modal accepted input");
             pad.setTarget(7, "Minecraft", true);
         });
+        check(pad.isSwipeLook() == swipe, "mode lost on interruption");
         interrupted(pad::toggleMinecraft);
         pad.setTarget(7, "Minecraft", true);
         check(!pad.isMinecraft(), "manual evdev override lost");
@@ -337,18 +488,35 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
     private float aim(int hz) {
         pad.layout(1920, 900, 3);
         pad.setTarget(7, "Minecraft", true);
-        press(Control.RIGHT_STICK, 1);
+        tap(Control.LOOK_MODE);
+        Pad p = pad.pad(Control.RIGHT_STICK);
+        float x0 = p.x() - p.halfW() / 2, y0 = p.y() + p.halfH() / 2;
+        check(pad.down(1, x0, y0), "off-center origin");
+        pad.flush();
+        pad.aimFrame(900_000_000L);
+        pad.aimFrame(920_000_000L);
+        check(!aiming && motions == 0, "jump at stick origin");
         drag(Control.RIGHT_STICK, 1, 1, -1);
         check(aiming, "aim not started");
         pad.aimFrame(1_000_000_000L);
+        float first = 0;
         for (int i = 1; i <= hz; i++) {
             float x = travelX, y = travelY;
             pad.aimFrame(1_000_000_000L + i * 1_000_000_000L / hz);
             check(travelX > x && travelY < y, "held stick stopped");
+            if (i == 1) first = travelX - x;
+            if (i == hz) check(travelX - x > first, "no smooth acceleration");
         }
         float distance = travelX;
         pad.aimFrame(3_000_000_000L);
         check(travelX - distance < distance / 2, "unbounded stalled frame");
+        int before = motions;
+        pad.move(1, x0, y0);
+        pad.flush();
+        pad.aimFrame(3_010_000_000L);
+        check(!aiming && motions == before, "aim after recenter");
+        drag(Control.RIGHT_STICK, 1, 1, -1);
+        check(aiming, "aim did not resume");
         pad.up(1);
         pad.flush();
         float stopped = travelX;
@@ -365,7 +533,13 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         new PhoneGamepadLogicTest().mappedControls();
         new PhoneGamepadLogicTest().walkThresholds();
         new PhoneGamepadLogicTest().routing();
-        new PhoneGamepadLogicTest().interruptions();
+        new PhoneGamepadLogicTest().hotbar();
+        float swipe = new PhoneGamepadLogicTest().swipe(1, 1);
+        close(new PhoneGamepadLogicTest().swipe(1, 32), swipe);
+        close(new PhoneGamepadLogicTest().swipe(3, 32), swipe);
+        new PhoneGamepadLogicTest().lookSettings();
+        new PhoneGamepadLogicTest().interruptions(true);
+        new PhoneGamepadLogicTest().interruptions(false);
         float slow = new PhoneGamepadLogicTest().aim(30);
         float fast = new PhoneGamepadLogicTest().aim(120);
         check(Math.abs(slow - fast) < slow * .01f, "frame-dependent aim");
