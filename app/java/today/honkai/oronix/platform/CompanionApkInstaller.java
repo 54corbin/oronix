@@ -31,8 +31,10 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import today.honkai.oronix.core.AppBuild;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.CompanionPackageVerifier;
+import today.honkai.oronix.core.ComponentHubLogic;
 import today.honkai.oronix.core.HttpClient;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.UpdateManifestLogic;
@@ -40,11 +42,11 @@ import today.honkai.oronix.core.VerifiedFetch;
 
 /**
  * SHA-256 and same-single-signer verified APK downloader and Android {@link PackageInstaller}
- * session committer for Oronix self-updates and companion APKs (KeyBridge).
+ * session committer for Oronix self-updates and companion APKs.
  *
  * <p>Strictly verifies:
  * <ol>
- *   <li>GitHub URL allowlist ({@link UpdateManifestLogic#isAllowedDownloadUrl}).</li>
+ *   <li>Fixed build asset or GitHub URL allowlist ({@link UpdateManifestLogic#isAllowedDownloadUrl}).</li>
  *   <li>Streaming SHA-256 digest equality (constant-time {@link MessageDigest#isEqual}) and size cap.</li>
  *   <li>Pre-install archive identity: exact {@code packageName}, minimum {@code versionCode},
  *       and sole-signer SHA-256 match against the running Oronix host APK.</li>
@@ -108,38 +110,40 @@ public final class CompanionApkInstaller {
     }
 
     /**
-     * Downloads an APK with proxy/mirror/PAT support, verifies its SHA-256 digest and
+     * Stages the bundled or downloaded APK, verifies its SHA-256 digest and
      * same-single-signer certificate BEFORE calling {@link PackageInstaller}, streams it into
      * a {@link PackageInstaller.Session}, and launches the system install confirmation UI.
      *
      * @throws IOException on network, verification, cancellation, or PackageInstaller failure.
      */
-    public static InstallResult downloadVerifyAndInstall(
+    public static InstallResult verifyAndInstall(
             Activity act,
-            String expectedPkg,
-            int expectedMinVersionCode,
-            String apkUrl,
-            String expectedSha256,
-            long expectedSizeBytes,
+            ComponentHubLogic.ComponentStatus st,
             HttpClient.CancelToken cancel,
             ProgressCallback progress) throws IOException {
         if (act == null || act.isFinishing() || act.isDestroyed()) {
             throw new IOException("Activity is unavailable");
         }
-        String pkg = expectedPkg != null ? expectedPkg.trim() : "";
-        if (!isValidPackageName(pkg)) {
-            throw new IOException("Invalid target package name");
+        if (st == null || !st.canInstallApk()) {
+            throw new IOException("Component is not installable");
         }
-        String cleanUrl = apkUrl != null ? apkUrl.trim() : "";
-        if (!UpdateManifestLogic.isAllowedDownloadUrl(cleanUrl)) {
+        String pkg = UpdateManifestLogic.expectedPackageNameForId(st.id);
+        if (pkg.isEmpty()) throw new IOException("Unknown APK component");
+
+        // Only the build selects a bundled source. Never fall back to a release URL.
+        boolean bundled = AppBuild.hasBundledUsb(st.id);
+        UpdateManifestLogic.PackageRelease usb = AppBuild.BUNDLED_USB;
+        if (!bundled && !UpdateManifestLogic.isAllowedDownloadUrl(st.downloadUrl)) {
             throw new IOException("Disallowed APK download URL");
         }
-        String normSha = UpdateManifestLogic.normalizeSha256(expectedSha256);
+        int expectedMinVersionCode = bundled ? usb.versionCode : st.availableCode;
+        long expectedSizeBytes = bundled ? usb.sizeBytes : st.sizeBytes;
+        String normSha = UpdateManifestLogic.normalizeSha256(bundled ? usb.sha256 : st.sha256);
         if (!UpdateManifestLogic.isValidSha256(normSha)) {
             throw new IOException("Invalid expected APK SHA-256");
         }
-        if (expectedSizeBytes < 0L || expectedSizeBytes > UpdateManifestLogic.MAX_APK_BYTES) {
-            throw new IOException("APK size exceeds allowed limit");
+        if (expectedSizeBytes <= 0L || expectedSizeBytes > UpdateManifestLogic.MAX_APK_BYTES) {
+            throw new IOException("Invalid expected APK size");
         }
         if (expectedMinVersionCode <= 0) {
             throw new IOException("Invalid expected APK versionCode");
@@ -155,14 +159,13 @@ public final class CompanionApkInstaller {
             throw new IOException("Unable to prepare private APK staging directory");
         }
 
-        String safeBase = pkg.replaceAll("[^A-Za-z0-9._-]", "_");
         File tmpApk = new File(stageDir,
-            safeBase + "-" + System.nanoTime() + "-" + PosixFs.TMP_SEQ.incrementAndGet() + ".apk.tmp");
+            pkg + "-" + System.nanoTime() + "-" + PosixFs.TMP_SEQ.incrementAndGet() + ".apk");
 
         try {
-            /* 1. Download with proxy + GitHub mirror failover + PAT + streaming SHA-256 verification. */
-            long actualSize = downloadAndVerifySha256(
-                app, cleanUrl, normSha, expectedSizeBytes, tmpApk, cancel, progress);
+            /* 1. Stage and hash the selected source in one pass. */
+            long actualSize = stageVerifiedApk(app, bundled, st.downloadUrl, normSha,
+                expectedSizeBytes, tmpApk, cancel, progress);
 
             /* 2. Pre-verify archive packageName, versionCode, and exact same-single-signer BEFORE PackageInstaller. */
             if (cancel != null) cancel.check();
@@ -185,29 +188,36 @@ public final class CompanionApkInstaller {
         }
     }
 
-    private static long downloadAndVerifySha256(
+    private static long stageVerifiedApk(
             Context app,
+            boolean bundled,
             String apkUrl,
             String expectedSha256Hex,
             long expectedSizeBytes,
             File dst,
             HttpClient.CancelToken cancel,
             ProgressCallback progress) throws IOException {
+        VerifiedFetch.DownloadOptions dlOpts = new VerifiedFetch.DownloadOptions(UpdateManifestLogic.MAX_APK_BYTES)
+            .expectedSize(expectedSizeBytes)
+            .expectedSha256(expectedSha256Hex)
+            .tooLargeMessage("APK exceeds maximum allowed size")
+            .sizeMismatchMessage("APK size mismatch")
+            .sha256MismatchMessage("APK SHA-256 verification failed")
+            .progress((done, total) -> {
+                int pct = total > 0L ? (5 + (int) Math.min(75L, (done * 75L) / total)) : 35;
+                reportProgress(progress, bundled ? Stage.VERIFYING : Stage.DOWNLOADING, pct, done, total);
+            });
+        if (bundled) {
+            reportProgress(progress, Stage.VERIFYING, 0, 0L, expectedSizeBytes);
+            try (InputStream in = app.getAssets().open(AppBuild.USB_ASSET)) {
+                return VerifiedFetch.copyVerifiedStream(in, dst, dlOpts, cancel);
+            }
+        }
         VerifiedFetch.MirrorOptions mirrorOpts = new VerifiedFetch.MirrorOptions()
             .requireHttpsCandidate(true)
             .onCandidateStart(cand -> reportProgress(progress, Stage.CONNECTING, 0, 0L, expectedSizeBytes))
             .emptyCandidatesMessage("No candidate URL for APK download")
             .allFailedMessage("Failed to download APK");
-        VerifiedFetch.DownloadOptions dlOpts = new VerifiedFetch.DownloadOptions(UpdateManifestLogic.MAX_APK_BYTES)
-            .expectedSize(expectedSizeBytes)
-            .expectedSha256(expectedSha256Hex)
-            .tooLargeMessage("APK exceeds maximum allowed size")
-            .sizeMismatchMessage("Downloaded APK size mismatch")
-            .sha256MismatchMessage("APK SHA-256 verification failed")
-            .progress((done, total) -> {
-                int pct = total > 0L ? (5 + (int) Math.min(75L, (done * 75L) / total)) : 35;
-                reportProgress(progress, Stage.DOWNLOADING, pct, done, total);
-            });
         long bytes = VerifiedFetch.downloadVerifiedFileWithMirrors(
             app, apkUrl, dst, mirrorOpts, dlOpts, cancel);
         reportProgress(progress, Stage.DOWNLOADING, 80, bytes, bytes);
@@ -229,7 +239,7 @@ public final class CompanionApkInstaller {
         PackageInfo archivePi = getPackageArchiveInfoCompat(
             pm, apkFile.getAbsolutePath(), PackageManager.GET_SIGNING_CERTIFICATES);
         if (archivePi == null) {
-            throw new IOException("Downloaded file is not a valid signed APK");
+            throw new IOException("Staged file is not a valid signed APK");
         }
         if (!expectedPkg.equals(archivePi.packageName)) {
             throw new IOException("APK package mismatch: expected " + expectedPkg
@@ -455,25 +465,6 @@ public final class CompanionApkInstaller {
     @SuppressWarnings("deprecation")
     private static Intent getParcelableIntentExtraLegacy(Intent src, String key) {
         return src.getParcelableExtra(key);
-    }
-
-    private static boolean isValidPackageName(String pkg) {
-        if (pkg == null || pkg.isEmpty() || pkg.length() > 128) return false;
-        String[] parts = pkg.split("\\.", -1);
-        if (parts.length < 2) return false;
-        for (String seg : parts) {
-            if (seg.isEmpty()) return false;
-            char first = seg.charAt(0);
-            boolean firstOk = (first >= 'A' && first <= 'Z') || (first >= 'a' && first <= 'z');
-            if (!firstOk) return false;
-            for (int i = 1; i < seg.length(); i++) {
-                char c = seg.charAt(i);
-                boolean ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
-                    || (c >= '0' && c <= '9') || c == '_';
-                if (!ok) return false;
-            }
-        }
-        return true;
     }
 
     private static String randomHex8() {

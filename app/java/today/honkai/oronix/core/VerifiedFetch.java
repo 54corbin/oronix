@@ -442,17 +442,7 @@ public final class VerifiedFetch {
         if (dest == null) throw new IOException("Destination file is null");
         long maxBytes = opts != null ? opts.maxBytes : 0L;
         long expectedSize = opts != null ? opts.expectedSize : 0L;
-        long step = (opts != null && opts.progressStepBytes > 0L) ? opts.progressStepBytes : 65536L;
-
-        String normExpectedSha = "";
-        byte[] expectedDigest = null;
-        if (opts != null && opts.expectedSha256 != null && !opts.expectedSha256.trim().isEmpty()) {
-            normExpectedSha = MirrorLogic.normalizeSha256Digest(opts.expectedSha256);
-            if (normExpectedSha.isEmpty()) {
-                throw new IOException("Invalid expected SHA-256");
-            }
-            expectedDigest = PosixFs.hexToBytes(normExpectedSha);
-        }
+        String normExpectedSha = expectedSha256(opts);
 
         String tooLargeMsg = (opts != null && opts.tooLargeMessage != null && !opts.tooLargeMessage.isEmpty())
             ? opts.tooLargeMessage
@@ -483,6 +473,58 @@ public final class VerifiedFetch {
                 throw new IOException(msg);
             }
 
+            long done;
+            try (InputStream in = new BufferedInputStream(conn.getInputStream(), 65536)) {
+                done = writeVerified(in, dest, opts, cancel, contentLen, normExpectedSha, tooLargeMsg);
+            }
+            ok = true;
+            return done;
+        } catch (IOException e) {
+            if (cancel != null && cancel.isCancelled()) {
+                throw new HttpClient.CancelledException();
+            }
+            throw e;
+        } finally {
+            if (conn != null) {
+                if (cancel != null) cancel.conn.compareAndSet(conn, null);
+                conn.disconnect();
+            }
+            if (!ok) {
+                PosixFs.removeIfFileOrSymlink(dest);
+            }
+        }
+    }
+
+    private static String expectedSha256(DownloadOptions opts) throws IOException {
+        if (opts == null || opts.expectedSha256 == null || opts.expectedSha256.trim().isEmpty()) return "";
+        String sha = MirrorLogic.normalizeSha256Digest(opts.expectedSha256);
+        if (sha.isEmpty()) throw new IOException("Invalid expected SHA-256");
+        return sha;
+    }
+
+    /** Stage a caller-owned stream in a new private file, requiring size, cap and SHA-256. */
+    public static long copyVerifiedStream(InputStream in, File dest, DownloadOptions opts,
+                                          HttpClient.CancelToken cancel) throws IOException {
+        if (cancel != null) cancel.check();
+        String sha = expectedSha256(opts);
+        if (sha.isEmpty() || opts.expectedSize <= 0L || opts.expectedSize > opts.maxBytes) {
+            throw new IOException("Invalid stream verification metadata");
+        }
+        String tooLarge = opts.tooLargeMessage != null && !opts.tooLargeMessage.isEmpty()
+            ? opts.tooLargeMessage : "Stream exceeds maximum allowed size";
+        return writeVerified(in, dest, opts, cancel, -1L, sha, tooLarge);
+    }
+
+    private static long writeVerified(InputStream in, File dest, DownloadOptions opts,
+                                      HttpClient.CancelToken cancel, long contentLen,
+                                      String normExpectedSha, String tooLargeMsg) throws IOException {
+        long maxBytes = opts != null ? opts.maxBytes : 0L;
+        long expectedSize = opts != null ? opts.expectedSize : 0L;
+        long step = (opts != null && opts.progressStepBytes > 0L) ? opts.progressStepBytes : 65536L;
+        byte[] expectedDigest = normExpectedSha.isEmpty() ? null : PosixFs.hexToBytes(normExpectedSha);
+        boolean created = false;
+        boolean ok = false;
+        try {
             final MessageDigest md;
             try {
                 md = MessageDigest.getInstance("SHA-256");
@@ -494,9 +536,9 @@ public final class VerifiedFetch {
             long done = 0L;
             long lastCb = 0L;
             HttpClient.DlProgress progress = opts != null ? opts.progress : null;
-            try (InputStream in = new BufferedInputStream(conn.getInputStream(), 65536);
-                 FileOutputStream fos = PosixFs.openExclusiveNoFollow(dest, 0600);
+            try (FileOutputStream fos = PosixFs.openExclusiveNoFollow(dest, 0600);
                  BufferedOutputStream out = new BufferedOutputStream(fos, 65536)) {
+                created = true;
                 byte[] buf = new byte[65536];
                 int n;
                 while ((n = in.read(buf)) > 0) {
@@ -516,10 +558,6 @@ public final class VerifiedFetch {
                 out.flush();
                 fos.getFD().sync();
             }
-
-            if (cancel != null) cancel.conn.compareAndSet(conn, null);
-            conn.disconnect();
-            conn = null;
 
             if (done <= 0L) {
                 throw new IOException(I18n.t(S.distro_err_file_empty));
@@ -547,19 +585,8 @@ public final class VerifiedFetch {
 
             ok = true;
             return done;
-        } catch (IOException e) {
-            if (cancel != null && cancel.isCancelled()) {
-                throw new HttpClient.CancelledException();
-            }
-            throw e;
         } finally {
-            if (conn != null) {
-                if (cancel != null) cancel.conn.compareAndSet(conn, null);
-                conn.disconnect();
-            }
-            if (!ok) {
-                PosixFs.removeIfFileOrSymlink(dest);
-            }
+            if (created && !ok) PosixFs.removeIfFileOrSymlink(dest);
         }
     }
 }
