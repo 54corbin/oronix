@@ -19,6 +19,14 @@ case ":${PATH:-}:" in
   *:/root/.nix-profile/bin:*) ;;
   *) export PATH="/root/.nix-profile/bin:/nix/var/nix/profiles/default/bin:${PATH:-/usr/bin:/bin}" ;;
 esac
+# TUIs run xdg-open by name. Prefer session tools over Nix's xdg-utils, but
+# still let the user's ~/.local/bin and profile override them below.
+if [ -x /run/user/0/bin/xdg-open ] || [ -x /run/user/0/bin/oronix-vgbm ]; then
+  case ":${PATH:-}:" in
+    *:/run/user/0/bin:*) ;;
+    *) export PATH="/run/user/0/bin:${PATH:-/usr/bin:/bin}" ;;
+  esac
+fi
 case ":${XDG_DATA_DIRS:-}:" in
   *:/root/.local/share:*) ;;
   *)

@@ -974,8 +974,8 @@ public final class GuestConfigLogic {
     }
 
     /**
-     * Generates /etc/profile.d/oronix-portal.sh: puts /run/user/0/bin on PATH whenever xdg-open or
-     * oronix-vgbm is present, exposes BROWSER=xdg-open when xdg-open exists, and enables GTK3
+     * Generates /etc/profile.d/oronix-portal.sh: exposes BROWSER when xdg-open exists
+     * (zz-oronix-nix.sh orders session tools ahead of Nix on PATH), and enables GTK3
      * ({@code GTK_USE_PORTAL=1}) and GTK 4.18+ ({@code GDK_DEBUG=...portals}) portal file dialogs
      * only when xdg-open and the positive opt-in marker are present.
      */

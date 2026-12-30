@@ -769,21 +769,37 @@ public final class GuestConfigLogicTest {
                 check("GTK=0|GDK=portals".equals(evalPortalEnv("0", null, rewritten)),
                     "explicit GTK_USE_PORTAL=0 preserved");
 
-                /* Only oronix-vgbm present (no xdg-open): PATH gets /run/user/0/bin, BROWSER/GTK_USE_PORTAL/GDK_DEBUG stay unset */
+                // /etc/profile sources oronix-portal.sh before zz-oronix-nix.sh. A TUI such as
+                // jcode looks up xdg-open by name, not via $BROWSER.
+                File home = new File(tmpRt, "root");
+                File runtimeBin = new File(home, ".local/state/oronix/runtime/bin");
+                check(runtimeBin.mkdirs(), "created mock Nix runtime");
+                File nixOpen = new File(runtimeBin, "xdg-open");
+                Files.writeString(nixOpen.toPath(), "#!/bin/sh\nexit 1\n");
+                check(nixOpen.setExecutable(true), "mock Nix xdg-open executable");
+                String login = (portalProf + GuestScriptAssets.load("tpl/zz-oronix-nix.sh"))
+                    .replace("/root", home.getAbsolutePath())
+                    .replace("/run/user/0", tmpRt.getAbsolutePath())
+                    .replace("/etc/oronix/instance-env.sh", new File(tmpRt, "instance-env.sh").getAbsolutePath());
+                String opener = evalPortalFullEnv(home, login + "command -v xdg-open\n");
+                check(opener.startsWith(xdgOpen + "\n") && opener.contains("|BROWSER=" + xdgOpen + "|"),
+                    "login resolves xdg-open to the same portal as BROWSER: " + opener);
+
+                /* Only oronix-vgbm present (no xdg-open): keep the wrapper without opting into the portal. */
                 check(xdgOpen.delete(), "removed xdg-open for vgbm-only PATH check");
-                String neitherOut = evalPortalFullEnv("/usr/bin:/bin", rewritten);
-                check("PATH=/usr/bin:/bin|BROWSER=|GTK=|GDK=".equals(neitherOut),
-                    "neither xdg-open nor oronix-vgbm leaves PATH/BROWSER/GTK/GDK untouched: " + neitherOut);
+                String neitherOut = evalPortalFullEnv(home, login + "command -v xdg-open\n");
+                check(neitherOut.startsWith(nixOpen + "\n") && !neitherOut.contains(binDir + ":")
+                    && neitherOut.endsWith("|BROWSER=|GTK=|GDK="),
+                    "without session wrappers, the Nix opener stays available: " + neitherOut);
 
                 File vgbmWrap = new File(binDir, GuestConfigLogic.VGBM_WRAPPER_NAME);
                 java.nio.file.Files.write(vgbmWrap.toPath(), "#!/bin/sh\n".getBytes(StandardCharsets.UTF_8));
                 vgbmWrap.setExecutable(true);
-                String vgbmOnlyOut = evalPortalFullEnv("/usr/bin:/bin", rewritten);
-                String expectedBin = binDir.getAbsolutePath();
-                check(("PATH=" + expectedBin + ":/usr/bin:/bin|BROWSER=|GTK=|GDK=").equals(vgbmOnlyOut),
+                String vgbmOnlyOut = evalPortalFullEnv(home, login);
+                check(vgbmOnlyOut.contains(binDir + ":") && vgbmOnlyOut.endsWith("|BROWSER=|GTK=|GDK="),
                     "oronix-vgbm alone adds bin dir to PATH while keeping BROWSER and GTK_USE_PORTAL unset: " + vgbmOnlyOut);
-                String vgbmDedupOut = evalPortalFullEnv(expectedBin + ":/usr/bin:/bin", rewritten);
-                check(("PATH=" + expectedBin + ":/usr/bin:/bin|BROWSER=|GTK=|GDK=").equals(vgbmDedupOut),
+                String vgbmDedupOut = evalPortalFullEnv(home, login + login);
+                check(vgbmOnlyOut.equals(vgbmDedupOut),
                     "oronix-vgbm does not duplicate bin dir already on PATH: " + vgbmDedupOut);
             } finally {
                 deleteRec(tmpRt);
@@ -1447,15 +1463,13 @@ public final class GuestConfigLogicTest {
         }
     }
 
-    private static String evalPortalFullEnv(String initPath, String snippet) {
+    private static String evalPortalFullEnv(File home, String snippet) {
         try {
-            ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-c",
+            ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-eu", "-c",
                 snippet + "printf 'PATH=%s|BROWSER=%s|GTK=%s|GDK=%s' \"${PATH:-}\" \"${BROWSER:-}\" \"${GTK_USE_PORTAL:-}\" \"${GDK_DEBUG:-}\"");
-            if (initPath == null) pb.environment().remove("PATH");
-            else pb.environment().put("PATH", initPath);
-            pb.environment().remove("BROWSER");
-            pb.environment().remove("GTK_USE_PORTAL");
-            pb.environment().remove("GDK_DEBUG");
+            pb.environment().clear();
+            pb.environment().put("HOME", home.getAbsolutePath());
+            pb.environment().put("PATH", "/usr/bin:/bin");
             Process p = pb.start();
             byte[] out = p.getInputStream().readAllBytes();
             int rc = p.waitFor();
