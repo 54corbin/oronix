@@ -231,6 +231,39 @@ function assertRed(pixel, label) {
     `${label}: ${JSON.stringify(pixel)}`);
 }
 
+async function checkMouseReports(input) {
+  // Use xterm's device status reply as an ordered WebSocket boundary.
+  const status = '\x1b[0n';
+  async function drain(start) {
+    sendFrame('\x1b[5n');
+    await until(() => input().slice(start).endsWith(status), 'terminal status reply');
+    return input().slice(start, -status.length);
+  }
+  const before = input().length;
+  sendFrame('\x1b[?1002h\x1b[?1006h');
+  await drain(before);
+  for (const [device, col, row] of [['touch', 7, 3], ['mouse', 12, 5]]) {
+    const point = await cdp.evaluate(`(() => {
+      const rect = document.querySelector('.xterm-screen').getBoundingClientRect();
+      return { x: Math.round(rect.left + (${col} - 0.5) * rect.width / __term.cols),
+               y: Math.round(rect.top + (${row} - 0.5) * rect.height / __term.rows) };
+    })()`);
+    const start = input().length;
+    if (device === 'touch') {
+      await cdp.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await cdp.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } else {
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await cdp.call('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+      }
+    }
+    const sgr = `\x1b[<0;${col};${row}`;
+    const reports = await drain(start);
+    assert.equal(reports, sgr + 'M' + sgr + 'm', `${device}: exactly one left press and release`);
+    console.log(`ok - ${device} SGR reports`, JSON.stringify(reports));
+  }
+}
+
 async function main() {
   assert.equal(typeof WebSocket, 'function', 'Node 22+ global WebSocket required');
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -266,6 +299,7 @@ async function main() {
   await cdp.call('Page.enable');
   // Block external page requests as well as recording any attempted requests.
   await cdp.call('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+  await cdp.call('Emulation.setTouchEmulationEnabled', { enabled: true });
   await cdp.call('Page.navigate', { url: origin + '/?token=browser-test' });
   await until(() => peer && replies.some(reply => reply.startsWith('\x01')), 'terminal resize over real WS');
   await fragmented(Buffer.from('BEFORE_IMAGES\r\n'));
@@ -305,6 +339,7 @@ async function main() {
   const screenshotPath = path.join(scratch, 'terminal-images.png');
   fs.writeFileSync(screenshotPath, Buffer.from(screenshot.data, 'base64'));
   console.log('Screenshot: ' + screenshotPath);
+  await checkMouseReports(input);
   assert.deepEqual(pageErrors, [], 'no uncaught browser exceptions');
   assert.deepEqual(violations, [], 'all page HTTP/WS resources local');
   for (const asset of ['xterm.css', 'xterm.min.js', 'addon-fit.min.js', 'addon-image.min.js']) {
@@ -314,7 +349,7 @@ async function main() {
     return !window.__imageAddon.getImageAtBufferCell(${state.images[0].x}, ${state.images[0].y}); })()`),
   'dispose removes accessible image storage');
   console.log('ok - local-only resources, no browser errors, addon disposal');
-  console.log('PASS terminal real-browser image regression');
+  console.log('PASS terminal real-browser image and mouse regression');
 }
 
 let cleanupPromise;
