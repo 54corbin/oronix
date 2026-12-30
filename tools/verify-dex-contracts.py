@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Verify compiled classes.dex preserves all Manifest & JNI runtime contracts.
+"""Verify compiled classes.dex preserves Manifest, JNI and EnumMap contracts.
 
 Runs on both R8 (release) and D8 (debug) builds to prevent silent shrinking or
-renaming regressions across AndroidManifest components and C->Java JNI bridges.
+renaming regressions across Manifest components, JNI bridges and gamepad enums.
 """
 
 import glob
@@ -14,6 +14,10 @@ import xml.etree.ElementTree as ET
 
 ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
 COMPONENT_TAGS = {"application", "activity", "activity-alias", "service", "provider", "receiver"}
+GAMEPAD_ENUMS = (
+    "today.honkai.oronix.input.PhoneGamepadEditor$Profile",
+    "today.honkai.oronix.input.PhoneGamepadLogic$Control",
+)
 JNI_ANCHORS = {
     "today.honkai.oronix.WaylandServer",
     "today.honkai.oronix.PulseServer",
@@ -23,10 +27,11 @@ JNI_ANCHORS = {
 
 
 def parse_dex(dexdump_bin, dex_path):
-    """Parse classes, methods, native methods, and type refs from dexdump output."""
+    """Parse classes, method signatures and access flags from dexdump output."""
     out = subprocess.check_output([dexdump_bin, dex_path]).decode("utf-8", "replace")
     methods_by_cls = {}
     native_methods = []
+    public_static = set()
     cur_cls = None
     last_name = None
     last_type = None
@@ -67,12 +72,15 @@ def parse_dex(dexdump_bin, dex_path):
             continue
         ma = re.match(r"^\s*access\s*:\s*0x[0-9a-fA-F]+\s+\(([^)]+)\)", line)
         if ma and last_name is not None and last_type is not None:
-            if "NATIVE" in ma.group(1):
+            flags = ma.group(1).split()
+            if "PUBLIC" in flags and "STATIC" in flags:
+                public_static.add((cur_cls, last_name + last_type))
+            if "NATIVE" in flags:
                 native_methods.append((cur_cls, last_name, last_type))
             last_name = None
             last_type = None
 
-    return methods_by_cls, native_methods, out
+    return methods_by_cls, native_methods, public_static
 
 
 def parse_manifest_components(manifest_path):
@@ -158,7 +166,7 @@ def jni_mangle(cls_name, method_name):
 
 
 def verify_app(dexdump_bin, dex_path):
-    methods_by_cls, native_methods, _ = parse_dex(dexdump_bin, dex_path)
+    methods_by_cls, native_methods, public_static = parse_dex(dexdump_bin, dex_path)
     errors = []
 
     comps = parse_manifest_components("app/AndroidManifest.xml")
@@ -169,6 +177,12 @@ def verify_app(dexdump_bin, dex_path):
             errors.append(f"Missing manifest <{tag}> class in DEX: {fqcn}")
         elif "<init>()V" not in methods_by_cls[fqcn]:
             errors.append(f"Missing default <init>()V on manifest <{tag}> class: {fqcn}")
+
+    # EnumMap discovers enum constants via reflection on values().
+    for cls_name in GAMEPAD_ENUMS:
+        sig = f"values()[L{cls_name.replace('.', '/')};"
+        if (cls_name, sig) not in public_static:
+            errors.append(f"Missing EnumMap contract in DEX: public static {cls_name}.{sig}")
 
     callbacks = parse_c_jni_callbacks()
     if len(callbacks) < 20:
