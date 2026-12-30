@@ -19,15 +19,12 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
-import java.io.File;
 import today.honkai.oronix.core.AppLogStore;
-import today.honkai.oronix.core.GuestPathResolver;
 import today.honkai.oronix.desktop.DesktopHostActivity;
 import today.honkai.oronix.desktop.DesktopWmLogic;
 import today.honkai.oronix.display.WaylandTaskController;
 import today.honkai.oronix.display.WindowTaskMatcher;
 import today.honkai.oronix.distro.AppCatalog;
-import today.honkai.oronix.distro.DesktopEntryLogic;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.distro.SystemRuntime;
@@ -49,13 +46,13 @@ public final class ShortcutLaunchActivity extends Activity {
     public static final String ACTION_LAUNCH = "today.honkai.oronix.LAUNCH_APP";
     public static final String EXTRA_INSTANCE_ID = "instance_id";
     public static final String EXTRA_APP_KEY = "app_key";
+    private static final long LAUNCH_TIMEOUT_MS = 25_000L;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private int launchToken;
     private String instanceId;
     private AppCatalog.LinuxApp launchApp;
     private String exitZeroTail = "";
-    private long launchTimeoutMs = 25000L;
     private boolean finishedLaunch;
     private ProgressBar spinner;
     private TextView statusText;
@@ -65,10 +62,7 @@ public final class ShortcutLaunchActivity extends Activity {
 
     private final Runnable timeoutTask = () -> {
         if (finishedLaunch || isFinishing()) return;
-        String msg = launchTimeoutMs == 25000L
-            ? I18n.t(S.launch_timeout)
-            : I18n.t(S.launch_timeout_sec, (int) (launchTimeoutMs / 1000L));
-        showFailure(msg, "");
+        showFailure(I18n.t(S.launch_timeout), "");
     };
 
     private final Runnable exitZeroTask = () -> {
@@ -208,17 +202,7 @@ public final class ShortcutLaunchActivity extends Activity {
         title.setPadding(0, dp(16), 0, dp(4));
         card.addView(title);
 
-        boolean isWine = inst.effectiveAppRecipe(app.key, app.recipe) == DesktopEntryLogic.RECIPE_WINE;
-        launchTimeoutMs = isWine ? 180_000L : 25_000L;
-        String initialStatus = inst.name + " · " + inst.id;
-        if (isWine) {
-            File initMarker = GuestPathResolver.resolveGuestPath(inst.rootfsDir(),
-                inst.effectiveHome() + "/.local/share/oronix-wine/default/.oronix-initialized");
-            if (initMarker == null || !initMarker.isFile()) {
-                initialStatus = I18n.t(S.launch_wine_init_hint);
-            }
-        }
-        statusText = UiKit.text(this, initialStatus, 13f, p.textSecondary, UiKit.SANS);
+        statusText = UiKit.text(this, inst.name + " · " + inst.id, 13f, p.textSecondary, UiKit.SANS);
         statusText.setGravity(Gravity.CENTER);
         card.addView(statusText);
 
@@ -264,7 +248,7 @@ public final class ShortcutLaunchActivity extends Activity {
 
         if (app.desktopWm) {
             WaylandServer.setForeground(this, true);
-            main.postDelayed(timeoutTask, launchTimeoutMs);
+            main.postDelayed(timeoutTask, LAUNCH_TIMEOUT_MS);
             LinuxService.ensureInstanceRunning(this, inst.id, ready -> {
                 if (finishedLaunch || isFinishing() || isDestroyed()) return;
                 if (Boolean.TRUE.equals(ready) && SessionManager.isRunning(inst.id) && WaylandServer.isRunning()) {
@@ -282,7 +266,7 @@ public final class ShortcutLaunchActivity extends Activity {
         AppProcessRunner.addLaunchListener(launchListener);
         WaylandServer.setForeground(this, true);
         LinuxService.launchApp(this, inst.id, app.key, launchToken);
-        main.postDelayed(timeoutTask, launchTimeoutMs);
+        main.postDelayed(timeoutTask, LAUNCH_TIMEOUT_MS);
     }
 
     private void launchDesktopActivity(String instId, String wmCmd, String wmName, String appKey) {
