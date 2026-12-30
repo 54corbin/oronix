@@ -32,6 +32,7 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 #### 破坏性变更
 - 不再支持通过 Android 文件选择器从 Linux 应用直接保存到网盘或其他应用，请先保存到实例或挂载目录
 - 软件包频道下架 Oronix 自行维护的 `box64-wine` 软件包与预设，保留通用 Linux `--binfmt` 支持
+  - 已安装的软件包与既有 Wine 前缀不会被删除，但不再提供频道更新；恢复引用 `box64-wine` 的旧配置备份到新实例时，该软件包会被标记为缺失
 
 ### English
 
@@ -58,6 +59,7 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 #### Breaking Changes
 - Linux apps can no longer save straight to cloud drives or other apps through the Android file picker; save to the instance or a mounted folder first
 - Retired the Oronix-maintained `box64-wine` channel package and preset while preserving generic Linux `--binfmt` support
+  - Existing installations and Wine prefixes are left intact without further channel updates; restoring an older backup that references `box64-wine` into a new instance marks that package as missing
 
 ## v0.7.0 (2026-12-29)
 
