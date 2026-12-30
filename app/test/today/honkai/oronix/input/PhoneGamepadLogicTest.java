@@ -1,12 +1,14 @@
 package today.honkai.oronix.input;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import today.honkai.oronix.input.PhoneGamepadLogic.Control;
 import today.honkai.oronix.input.PhoneGamepadLogic.Pad;
 
-public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink {
-    private final PhoneGamepadLogic pad = new PhoneGamepadLogic(this);
+public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, PhoneGamepadLogic.KeyboardMouse {
+    private final PhoneGamepadLogic pad = new PhoneGamepadLogic(this, this);
     private final Map<Integer, Integer> events = new HashMap<>();
     private int frames, window;
 
@@ -38,7 +40,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink {
     }
 
     private void layouts() {
-        pad.setTarget(7);
+        pad.setTarget(7, "Game", true);
         int[][] sizes = {{360,430,1}, {630,252,1}, {1080,2200,3}, {2200,1080,3},
             {2560,720,2}, {800,800,2}, {1349,1000,3}, {1350,1000,3}, {320,160,2}};
         for (int[] size : sizes) {
@@ -69,7 +71,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink {
 
     private void directions() {
         pad.layout(1920, 900, 3);
-        pad.setTarget(7);
+        pad.setTarget(7, "Game", true);
         for (Control c : new Control[]{Control.LEFT_STICK, Control.RIGHT_STICK, Control.DPAD}) {
             Pad p = pad.pad(c);
             boolean hat = c == Control.DPAD;
@@ -102,21 +104,21 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink {
         pad.layout(1080, 2200, 3);
         Pad a = pad.pad(Control.A), b = pad.pad(Control.B);
         check(!pad.down(0, a.x(), a.y()), "no target");
-        pad.setTarget(7);
+        pad.setTarget(7, "Game", true);
         press(Control.A, 23);
         check(!pad.down(23, b.x(), b.y()) && !pad.down(1, a.x(), a.y()), "exclusive ownership");
         press(Control.B, 0);
         check(pad.flush() && frames == 1 && events.size() == 2, "one sample");
         expect(GamepadLogic.GP_EV_KEY, GamepadLogic.GP_BTN_SOUTH, 1);
         expect(GamepadLogic.GP_EV_KEY, GamepadLogic.GP_BTN_EAST, 1);
-        pad.setTarget(7);
+        pad.setTarget(7, "Game", true);
         pad.move(23, b.x(), b.y());
         pad.up(1);
         check(!pad.flush() && a.pressed() && b.pressed(), "retain owners");
         pad.up(0);
         check(pad.flush() && events.size() == 1 && a.pressed(), "independent release");
         expect(GamepadLogic.GP_EV_KEY, GamepadLogic.GP_BTN_EAST, 0);
-        pad.setTarget(8);
+        pad.setTarget(8, "Game", true);
         check(window == 7 && frames == 3 && !a.pressed(), "release old target");
         expect(GamepadLogic.GP_EV_KEY, GamepadLogic.GP_BTN_SOUTH, 0);
         pad.move(23, a.x(), a.y());
@@ -133,7 +135,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink {
 
     private void fullFrame() {
         pad.layout(1080, 2200, 3);
-        pad.setTarget(42);
+        pad.setTarget(42, "Game", true);
         for (Control c : Control.values()) {
             press(c, c.ordinal());
             Pad p = pad.pad(c);
@@ -156,11 +158,201 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink {
         check(!pad.flush() && frames == 2, "idempotent cancel");
     }
 
+    private final List<String> input = new ArrayList<>();
+    private boolean aiming;
+    private float travelX, travelY;
+
+    @Override public void key(int win, int code, boolean down) {
+        input.add(win + ":k" + code + (down ? "+" : "-"));
+    }
+    @Override public void button(int win, int code, boolean down) {
+        input.add(win + ":b" + code + (down ? "+" : "-"));
+    }
+    @Override public void modifiers(int win, int mask) { input.add(win + ":mod" + mask); }
+    @Override public void wheel(int win, int steps) { input.add(win + ":wheel" + steps); }
+    @Override public void setAiming(boolean active) { aiming = active; }
+    @Override public void move(int win, float dx, float dy) {
+        check(win == 7 && aiming, "unexpected motion to " + win);
+        travelX += dx;
+        travelY += dy;
+    }
+
+    private void expectInput(String... expected) {
+        List<String> wanted = List.of(expected);
+        check(input.size() == wanted.size() && input.containsAll(wanted), wanted + " vs " + input);
+        input.clear();
+    }
+
+    private void drag(Control c, int id, int x, int y) {
+        Pad p = pad.pad(c);
+        pad.move(id, p.x() + x * p.halfW(), p.y() + y * p.halfH());
+        pad.flush();
+    }
+
+    private void hold(Control c, String event) {
+        press(c, 1);
+        pad.flush();
+        expectInput("7:" + event + "+");
+        pad.flush();
+        expectInput();
+        pad.up(1);
+        pad.flush();
+        expectInput("7:" + event + "-");
+    }
+
+    private void mappedControls() {
+        pad.layout(1920, 900, 3);
+        pad.setTarget(7, "Minecraft 26.4.1", true);
+        hold(Control.A, "k" + KeybindingLogic.EVDEV_SPACE);
+        hold(Control.X, "k33"); // F
+        hold(Control.Y, "k18"); // E
+        hold(Control.SELECT, "k" + KeybindingLogic.EVDEV_TAB);
+        hold(Control.START, "k" + KeybindingLogic.EVDEV_ESC);
+        hold(Control.R3, "b" + TrackpadLogic.BTN_MIDDLE);
+        hold(Control.RT, "b" + TrackpadLogic.BTN_LEFT);
+        hold(Control.LT, "b" + TrackpadLogic.BTN_RIGHT);
+        for (Control c : new Control[]{Control.LB, Control.RB}) {
+            for (int i = 0; i < 2; i++) {
+                press(c, 1);
+                pad.flush();
+                expectInput(c == Control.LB ? "7:wheel-1" : "7:wheel1");
+                pad.flush();
+                pad.up(1);
+                pad.flush();
+                expectInput();
+            }
+        }
+        press(Control.LEFT_STICK, 1);
+        drag(Control.LEFT_STICK, 1, 1, -1);
+        expectInput("7:k17+", "7:k32+"); // W+D
+        press(Control.B, 2);
+        pad.flush();
+        expectInput("7:mod" + ModifierRailLogic.MOD_SHIFT);
+        press(Control.L3, 3);
+        pad.flush();
+        expectInput("7:mod" + (ModifierRailLogic.MOD_SHIFT | ModifierRailLogic.MOD_CTRL));
+        pad.up(2);
+        pad.flush();
+        expectInput("7:mod" + ModifierRailLogic.MOD_CTRL);
+        drag(Control.LEFT_STICK, 1, -1, 1);
+        check(input.indexOf("7:k32-") < input.indexOf("7:k30+")
+            && input.indexOf("7:k17-") < input.indexOf("7:k31+"), "release before reversing");
+        expectInput("7:k32-", "7:k17-", "7:k30+", "7:k31+"); // A+S
+        pad.up(1);
+        pad.up(3);
+        pad.flush();
+        expectInput("7:k30-", "7:k31-", "7:mod0");
+        press(Control.DPAD, 1);
+        drag(Control.DPAD, 1, -1, -1);
+        expectInput("7:k105+", "7:k103+");
+        drag(Control.DPAD, 1, 1, 1);
+        expectInput("7:k105-", "7:k103-", "7:k106+", "7:k108+");
+        pad.up(1);
+        pad.flush();
+        expectInput("7:k106-", "7:k108-");
+        check(frames == 0, "mapped controls leaked into evdev");
+    }
+
+    private void routing() {
+        pad.layout(1920, 900, 3);
+        for (String title : new String[]{"Minecraft 26.4.1", "Minecraft* 1.21.4", "Minecraft"}) {
+            pad.setTarget(7, title, true);
+            check(pad.isMinecraft(), title);
+        }
+        for (String title : new String[]{"Minecraft Launcher", "HMCL", "Terminal"}) {
+            pad.setTarget(7, title, true);
+            check(!pad.isMinecraft(), title);
+        }
+        press(Control.A, 1);
+        pad.flush();
+        expect(GamepadLogic.GP_EV_KEY, GamepadLogic.GP_BTN_SOUTH, 1);
+        pad.toggleMinecraft();
+        expect(GamepadLogic.GP_EV_KEY, GamepadLogic.GP_BTN_SOUTH, 0);
+        pad.setTarget(7, "Custom title", false);
+        pad.setTarget(7, "Custom title", true);
+        check(pad.isMinecraft() && !pad.flush(), "manual mapping lost on modal");
+        expectInput();
+        hold(Control.Y, "k18");
+        pad.setTarget(8, "Terminal", true);
+        check(!pad.isMinecraft() && frames == 2, "manual mapping crossed windows");
+    }
+
+    private void interrupted(Runnable interrupt) {
+        pad.layout(1920, 900, 3);
+        pad.setTarget(7, "Minecraft", true);
+        press(Control.Y, 1);
+        press(Control.RT, 2);
+        press(Control.B, 3);
+        press(Control.RIGHT_STICK, 4);
+        drag(Control.RIGHT_STICK, 4, 1, 0);
+        expectInput("7:k18+", "7:b" + TrackpadLogic.BTN_LEFT + "+", "7:mod" + ModifierRailLogic.MOD_SHIFT);
+        pad.setTarget(7, "Minecraft* 1.21.4", true);
+        check(aiming && input.isEmpty(), "same route title update");
+        interrupt.run();
+        for (Control c : Control.values()) check(!pad.pad(c).pressed(), "still pressed: " + c);
+        expectInput("7:k18-", "7:b" + TrackpadLogic.BTN_LEFT + "-", "7:mod0");
+        drag(Control.RIGHT_STICK, 4, -1, 0);
+        for (int id = 1; id <= 4; id++) pad.up(id);
+        pad.flush();
+        pad.aimFrame(100_000_000L);
+        pad.aimFrame(120_000_000L);
+        check(!aiming && travelX == 0 && frames == 0, "stale input after interruption");
+        expectInput();
+    }
+
+    private void interruptions() {
+        interrupted(() -> pad.layout(900, 1920, 3));
+        interrupted(() -> pad.setTarget(8, "Minecraft", true));
+        interrupted(() -> pad.setTarget(7, "Minecraft Launcher", true));
+        interrupted(() -> {
+            pad.setTarget(7, "Minecraft", false);
+            Pad a = pad.pad(Control.A);
+            check(!pad.down(5, a.x(), a.y()), "modal accepted input");
+            pad.setTarget(7, "Minecraft", true);
+        });
+        interrupted(pad::toggleMinecraft);
+        pad.setTarget(7, "Minecraft", true);
+        check(!pad.isMinecraft(), "manual evdev override lost");
+        press(Control.A, 1);
+        pad.flush();
+        expect(GamepadLogic.GP_EV_KEY, GamepadLogic.GP_BTN_SOUTH, 1);
+        expectInput();
+    }
+
+    private float aim(int hz) {
+        pad.layout(1920, 900, 3);
+        pad.setTarget(7, "Minecraft", true);
+        press(Control.RIGHT_STICK, 1);
+        drag(Control.RIGHT_STICK, 1, 1, -1);
+        check(aiming, "aim not started");
+        pad.aimFrame(1_000_000_000L);
+        for (int i = 1; i <= hz; i++) {
+            float x = travelX, y = travelY;
+            pad.aimFrame(1_000_000_000L + i * 1_000_000_000L / hz);
+            check(travelX > x && travelY < y, "held stick stopped");
+        }
+        float distance = travelX;
+        pad.aimFrame(3_000_000_000L);
+        check(travelX - distance < distance / 2, "unbounded stalled frame");
+        pad.up(1);
+        pad.flush();
+        float stopped = travelX;
+        pad.aimFrame(3_020_000_000L);
+        check(!aiming && travelX == stopped && frames == 0, "aim after release");
+        return distance;
+    }
+
     public static void main(String[] args) {
         new PhoneGamepadLogicTest().layouts();
         new PhoneGamepadLogicTest().directions();
         new PhoneGamepadLogicTest().ownership();
         new PhoneGamepadLogicTest().fullFrame();
+        new PhoneGamepadLogicTest().mappedControls();
+        new PhoneGamepadLogicTest().routing();
+        new PhoneGamepadLogicTest().interruptions();
+        float slow = new PhoneGamepadLogicTest().aim(30);
+        float fast = new PhoneGamepadLogicTest().aim(120);
+        check(Math.abs(slow - fast) < slow * .01f, "frame-dependent aim");
         System.out.println("PhoneGamepadLogicTest passed");
     }
 }
