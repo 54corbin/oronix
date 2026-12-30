@@ -356,7 +356,7 @@
   "setsec.ext_mode_pres_title": "Force Projection",
   "setsec.ext_oled_dim_sub": "Dim phone touchpad to prevent burn-in",
   "setsec.ext_oled_dim_title": "OLED Dim Mode",
-  "setsec.ext_phone_gamepad_sub": "Tap the gamepad icon on the phone touchpad when projecting. Requires Settings > Gamepad > Enable Gamepad Bridge. Tap Minecraft in the gamepad toolbar to toggle keyboard and mouse controls.",
+  "setsec.ext_phone_gamepad_sub": "Turn on the gamepad bridge in Settings > Gamepad. While projecting, tap the phone touchpad’s gamepad icon for fullscreen controls. Minecraft Java opens its own layout automatically. Tap the top arrow to toggle Minecraft manually.",
   "setsec.ext_phone_gamepad_title": "Phone Gamepad",
   "setsec.ext_res_1080p_short": "1080p",
   "setsec.ext_res_1080p_title": "1080p Fit",

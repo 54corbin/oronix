@@ -393,7 +393,8 @@ public final class SettingsSearchLogic {
         entries.add(new Entry(
             TARGET_EXT_DISPLAY, grpExt, I18n.t(S.setsec_ext_phone_gamepad_title),
             I18n.t(S.setsec_ext_phone_gamepad_sub),
-            "phone gamepad touchpad controller 手机手柄 手机游戏手柄 外屏手柄 触控板 minecraft java 我的世界"));
+            "phone gamepad touchpad controller 手机手柄 手机游戏手柄 外屏手柄 触控板 minecraft java 我的世界 "
+                + "fullscreen gamepad swipe look right stick sensitivity hotbar 全屏手柄 投屏手柄 MC专属手柄 滑动视角 右摇杆 灵敏度 倍率 物品栏"));
         entries.add(new Entry(
             TARGET_EXT_DISPLAY, grpExt, I18n.t(S.setsec_ext_sec_hw_kbd),
             I18n.t(S.setsec_ext_hw_kbd_direct_title),

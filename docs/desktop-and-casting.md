@@ -120,26 +120,28 @@ Connect a **USB-C DisplayPort Alt Mode / HDMI** monitor or **Miracast** wireless
 ### Use your phone as a gamepad
 
 1. Check **Settings → Gamepad → Enable Gamepad Bridge** (on by default). Tap **Project** to show a Linux game on the monitor. This requires an active Oronix projection, not Android native desktop.
-2. On the phone touchpad page, tap the **gamepad icon** in the top bar. In an SDL game with controller support, try moving a stick while pressing A. The game stays on the monitor.
-   - If the game only detects controllers at startup, switch to gamepad mode with the instance running, then launch the game from **All Apps** in the top bar. The phone uses one of the 16 shared controller slots.
-3. Press **Back** or tap **Touchpad** to return without ending projection. Switching back or unplugging the display disconnects the virtual controller. This mode applies only to the current controller session.
+2. Tap the **gamepad icon** on the phone touchpad to enter fullscreen. The phone hides its top and system bars without changing touchpad mode or the external display. Tap the down arrow at the top center to show the toolbar and the up arrow to hide it.
+   - If the game only detects controllers at startup, switch to gamepad mode with the instance running, then launch the game from **All Apps** in the toolbar. The phone uses one of the 16 shared controller slots.
+3. Press **Back** or open the toolbar and tap **Touchpad** to return without ending projection. Switching back or unplugging the display disconnects the virtual controller. This mode applies only to the current controller session.
 
-The multi-touch pad has twin analog sticks, an eight-way D-pad, ABXY, LB/RB, L3/R3, Select/Start and LT/RT. In evdev mode, each trigger reports a digital button and an axis (0 released, 1023 pressed). The phone does not rumble. Switching windows, losing focus, pausing or rotating releases held buttons and resets axes.
+The standard gamepad has twin analog sticks, an eight-way D-pad, ABXY, LB/RB, L3/R3, Select/Start and LT/RT. In evdev mode, each trigger reports a digital button and an axis (0 released, 1023 pressed). The phone does not rumble. Switching windows, losing focus, pausing or rotating releases held buttons and resets axes.
 
 #### Minecraft Java Edition (vanilla defaults)
 
-The **Minecraft** button in the gamepad toolbar lights up automatically for standard game window titles such as `Minecraft 26.4.1`. Tap it to turn it on in a nested desktop or when the title isn't recognized. If you use a controller mod, tap it off to restore evdev input. Your choice applies only to this projected window for this gamepad session. While lit, the phone pad still requires the bridge and reserves one slot, but sends only Wayland keyboard and mouse input.
+Recognized Minecraft Java Edition windows open a dedicated layout automatically. No mod is needed. If detection fails, open the toolbar and tap **Minecraft**. Tap again to restore standard evdev input. This override applies only to the current projected window in this gamepad session. The layout still requires the bridge and occupies one slot, but sends only Wayland keyboard and mouse input.
+
+Use the large area on the right to look around or move the menu cursor. In **Swipe** mode (default), movement is proportional to distance with no acceleration. Hold still to stop. Tap **Swipe / Stick** to switch to a right stick. Hold it off center to turn continuously. Speed increases linearly with deflection. The adjacent button cycles through **1× (default) → 1.5× → 0.6×** for both modes. Mode and sensitivity last only for this gamepad session.
+
+Buttons show actions instead of ABXY:
 
 | Control | Default mapping |
 | --- | --- |
-| Left / right stick | WASD to move / continuous mouse movement to look around or move the menu cursor |
-| RT / LT | Left click (attack, mine or click in menus) / right click (use or place) |
-| LB / RB | Scroll up / down one notch to change hotbar slots |
-| A / B | Space to jump / left Shift to sneak |
-| X / Y | F to swap hands / E for inventory |
-| L3 / R3 | Left Ctrl to sprint / middle click to pick a block |
-| SELECT / START | Tab for player list / Esc to pause or go back |
-| D-pad | Arrow keys |
+| Left stick / D-pad | WASD / arrow keys |
+| Attack or mine / use or place | Left click (also selects menu items) / right click |
+| Hotbar slots 1 to 9 / previous or next slot | Number keys 1 to 9 / scroll up or down one notch |
+| Jump / sneak / sprint | Space / left Shift / left Ctrl |
+| Swap hands / inventory / pick block | F / E / middle click |
+| Player list / menu | Tab / Esc |
 
 ---
 

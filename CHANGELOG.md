@@ -10,6 +10,8 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 ### 中文
 
 #### 优化改进
+- 投屏时手机手柄默认全屏，点顶部中央下箭头展开工具栏
+  - Minecraft Java 版专属手柄用动作名称替代 ABXY，支持物品栏 1 至 9 直选。默认滑动视角不加速，也可切换为线性右摇杆，两种模式均支持三档灵敏度。
 - Android 文件选择器改为只用于打开文件，保存与选目录始终使用 Linux 对话框
   - 已挂载的文件直接使用真实路径，其他文件生成真正只读的临时副本，直接保存会报错而不再静默丢失
   - 未安装 `zenity` 或 `kdialog` 时保存会失败并提示；**设置 → 文件选择** 会列出缺少对话框的实例
@@ -22,7 +24,7 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 
 #### Bug 修复
 - 修复投屏时手机手柄无法操作原版 Minecraft Java 版的问题
-  - 识别到游戏窗口时自动切换为键鼠输入。也可点手柄顶栏的 **Minecraft** 手动切换，使用手柄模组时可切回标准手柄。
+  - 识别到游戏窗口时自动切换为键鼠输入。也可展开工具栏点 **Minecraft** 手动切换，使用手柄模组时可切回标准手柄。
 - 修复带 `:ro`、`:rw` 或使用 `/sdcard` 等别名的挂载目录返回错误路径或多余副本的问题
 - 修复多路径自定义软件 Vulkan ICD 丢失配置及 `VK_DRIVER_FILES` 空值误回退的问题
   - 分离 Vulkan ICD 导出与 Zink 垫片加载：冒号分隔的多路径自定义软件 ICD 完整保留且不启用 Zink，托管硬件驱动仅在启用 `wl-dmabuf` 时加载垫片
@@ -39,6 +41,8 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 ### English
 
 #### Improved
+- The projected phone gamepad now opens fullscreen. Tap the top-center arrow to show the toolbar.
+  - The Minecraft Java Edition layout replaces ABXY with action labels and adds direct hotbar selection (1 to 9). Look around by swiping without acceleration (default) or using a linear right stick. Both modes offer three sensitivity levels.
 - The Android file picker now only opens files; saving and folder selection always use a Linux dialog
   - Mounted files keep their real path and other files become truly read-only temporary copies, so saving over one reports an error instead of silently losing edits
   - Saving fails with a notice when neither `zenity` nor `kdialog` is installed; **Settings → File Dialogs** lists the affected instances
@@ -51,7 +55,7 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 
 #### Fixed
 - Fixed the projected phone gamepad not controlling vanilla Minecraft Java Edition
-  - Recognized game windows automatically use keyboard and mouse input. Tap **Minecraft** in the gamepad toolbar to switch manually or return to standard controller input for mods.
+  - Recognized game windows automatically use keyboard and mouse input. Open the toolbar and tap **Minecraft** to switch manually or return to standard controller input for mods.
 - Fixed wrong paths or needless copies for mounts that use `:ro`, `:rw` or aliases such as `/sdcard`
 - Fixed custom multi-path software Vulkan ICD configs being dropped and empty `VK_DRIVER_FILES` falling back unexpectedly
   - Separates Vulkan ICD export from Zink shim loading so colon-separated custom software ICDs stay intact without enabling Zink, and managed hardware drivers preload the shim only when `wl-dmabuf` is active
