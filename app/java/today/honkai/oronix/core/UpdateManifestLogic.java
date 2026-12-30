@@ -36,10 +36,10 @@ public final class UpdateManifestLogic {
     public static final String ID_MANAGED_BASE = "managed_base";
 
     /* Companion package & protocol compatibility constants. */
-    public static final String HOST_PACKAGE = "today.honkai.oronix";
+    public static final String HOST_PACKAGE = AppBuild.PACKAGE_NAME;
     public static final String KEYBRIDGE_PACKAGE = "today.honkai.oronix.keybridge";
     public static final int HOST_KEYBRIDGE_PROTOCOL_VERSION = 1;
-    public static final String USBBRIDGE_PACKAGE = "today.honkai.oronix.usbbridge";
+    public static final String USBBRIDGE_PACKAGE = HOST_PACKAGE + ".usbbridge";
     public static final int HOST_USBBRIDGE_PROTOCOL_VERSION = 1;
     public static final String API_PACKAGE = "today.honkai.oronix.api";
     public static final int HOST_API_PROTOCOL_VERSION = 1;

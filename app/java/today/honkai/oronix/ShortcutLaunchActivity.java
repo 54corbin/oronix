@@ -19,6 +19,7 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import today.honkai.oronix.display.SystemBarsActivity;
+import today.honkai.oronix.core.AppBuild;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.desktop.DesktopHostActivity;
 import today.honkai.oronix.desktop.DesktopWmLogic;
@@ -43,7 +44,7 @@ import today.honkai.oronix.widget.UiKit;
  * Accepts only instanceId + appKey identifiers (never arbitrary shell commands).
  */
 public final class ShortcutLaunchActivity extends SystemBarsActivity {
-    public static final String ACTION_LAUNCH = "today.honkai.oronix.LAUNCH_APP";
+    public static final String ACTION_LAUNCH = AppBuild.PACKAGE_NAME + ".LAUNCH_APP";
     public static final String EXTRA_INSTANCE_ID = "instance_id";
     public static final String EXTRA_APP_KEY = "app_key";
     private static final long LAUNCH_TIMEOUT_MS = 25_000L;
@@ -142,7 +143,7 @@ public final class ShortcutLaunchActivity extends SystemBarsActivity {
         String instId = intent != null ? intent.getStringExtra(EXTRA_INSTANCE_ID) : null;
         String appKey = intent != null ? intent.getStringExtra(EXTRA_APP_KEY) : null;
         Uri data = intent != null ? intent.getData() : null;
-        if (data != null && "oronix".equals(data.getScheme())) {
+        if (data != null && AppBuild.SHORTCUT_SCHEME.equals(data.getScheme())) {
             if (instId == null) instId = data.getQueryParameter("instance");
             if (appKey == null) appKey = data.getQueryParameter("app");
         }

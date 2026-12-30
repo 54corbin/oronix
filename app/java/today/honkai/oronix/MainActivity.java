@@ -28,6 +28,7 @@ import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import today.honkai.oronix.core.AppBuild;
 import today.honkai.oronix.core.ComponentHubLogic;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.MirrorLogic;
@@ -182,7 +183,7 @@ public final class MainActivity extends OronixActivity {
         FrameLayout topBar = new FrameLayout(this);
         topBar.setMinimumHeight(dp(52));
 
-        topTitle = UiKit.text(this, "Oronix", 19f, p.textPrimary, UiKit.SANS_BOLD);
+        topTitle = UiKit.text(this, AppBuild.LABEL, 19f, p.textPrimary, UiKit.SANS_BOLD);
         FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
         topBar.addView(topTitle, tlp);

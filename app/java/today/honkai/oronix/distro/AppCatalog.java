@@ -51,6 +51,7 @@ import java.util.zip.GZIPInputStream;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.ShortcutLaunchActivity;
 import today.honkai.oronix.WaylandServer;
+import today.honkai.oronix.core.AppBuild;
 import today.honkai.oronix.core.GuestPathResolver;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.display.WindowTaskMatcher;
@@ -436,7 +437,7 @@ public final class AppCatalog {
         ShortcutManager sm = ctx.getSystemService(ShortcutManager.class);
         if (sm == null || !sm.isRequestPinShortcutSupported()) return false;
         Intent intent = new Intent(ShortcutLaunchActivity.ACTION_LAUNCH, null, ctx, ShortcutLaunchActivity.class);
-        intent.setData(new Uri.Builder().scheme("oronix").authority("launch")
+        intent.setData(new Uri.Builder().scheme(AppBuild.SHORTCUT_SCHEME).authority("launch")
             .appendQueryParameter("instance", inst.id)
             .appendQueryParameter("app", app.key).build());
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
