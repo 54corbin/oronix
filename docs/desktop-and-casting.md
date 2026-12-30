@@ -146,6 +146,8 @@ In a menu, swipe until the pointer rests on a button, then tap **Confirm** to cl
 
 Tap **Swipe / Stick** to switch to a floating stick centered where your finger lands. Hold it off center to turn continuously. Speed increases linearly with deflection. The adjacent button cycles through **1× (default) → 1.5× → 0.6×** for both modes. Mode and sensitivity last only for this gamepad session.
 
+In both modes, place **two fingers on empty space**, not on controls, and swipe vertically to scroll menus at the cursor or switch hotbar slots. Swipe up for wheel down (next slot), down for wheel up (previous slot). Held controls keep working independently. Lift either finger to resume aiming from the other finger’s current position.
+
 Buttons show actions instead of ABXY:
 
 | Control | Default mapping |
