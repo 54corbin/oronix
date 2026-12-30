@@ -34,6 +34,17 @@ public final class GuestLaunchSpec {
     public GuestLaunchSpec(String rootfsPath, String shellPath, String[] binds,
                            boolean fakeRoot, String username, boolean usbSdlHid,
                            Supplier<String> displaySource) {
+        this(rootfsPath, shellPath, binds, fakeRoot, username, usbSdlHid, displaySource, true);
+    }
+
+    public static GuestLaunchSpec forDirect(String rootfsPath, String[] binds,
+                                            boolean fakeRoot, String username) {
+        return new GuestLaunchSpec(rootfsPath, null, binds, fakeRoot, username, false, null, false);
+    }
+
+    private GuestLaunchSpec(String rootfsPath, String shellPath, String[] binds,
+                            boolean fakeRoot, String username, boolean usbSdlHid,
+                            Supplier<String> displaySource, boolean requireShell) {
         this.rootfsPath = rootfsPath;
         this.shellPath = shellPath;
         this.fakeRoot = fakeRoot;
@@ -43,7 +54,7 @@ public final class GuestLaunchSpec {
         String user = fakeRoot || username == null ? "" : username;
         effectiveUsername = user.isEmpty() ? "" : GuestConfigLogic.sanitizeUsername(user);
         homePath = effectiveUsername.isEmpty() ? "/root" : "/home/" + effectiveUsername;
-        boolean inputsValid = validPath(rootfsPath) && validPath(shellPath)
+        boolean inputsValid = validPath(rootfsPath) && (!requireShell || validPath(shellPath))
             && !hasNul(username) && user.equals(effectiveUsername);
 
         LinkedHashSet<String> writable = new LinkedHashSet<>();

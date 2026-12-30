@@ -9,7 +9,8 @@
 
 ## Portals and file containment
 
-- Run one `dbus-daemon` per active instance with D-Bus SASL and wire framing. Report unexpected kills to reliability monitoring. Serve `org.freedesktop.portal` OpenURI, FileChooser v3 and Settings (Read, ReadAll and service theme broadcasts).
+- Directly execute one `dbus-daemon` per active instance with Nix `PATH` and `XDG_DATA_DIRS` for service discovery. Use D-Bus SASL and wire framing. Report unexpected kills to reliability monitoring. Serve `org.freedesktop.portal` OpenURI, FileChooser v3 and Settings (Read, ReadAll and service theme broadcasts).
+- `SessionSubsystems` owns the startup activation snapshot, including resolved GPU settings and structured instance `extraEnv`. No shell runs `~/.config/oronix/profile.sh`. Portal sends `UpdateActivationEnvironment` after `Hello` and before `RequestName`. Log failures and continue. Later `DISPLAY` changes and Wayland restarts do not refresh the snapshot.
 - Keep `app/java/today/honkai/oronix/OronixDocumentsProvider.java` and `app/java/today/honkai/oronix/OronixClipProvider.java` pinned at root. Documents authority `today.honkai.oronix.documents` requires `MANAGE_DOCUMENTS`. Scope document IDs to instance home and downsample thumbnails.
 - For both providers and OpenFile, enforce canonical root containment and block `.ssh`. Check `lstat`, open with `O_NOFOLLOW | O_CLOEXEC` and verify `S_ISREG` by fstat. Receive guest FDs with `MSG_CMSG_CLOEXEC` and validate inside instance home before Android handoff.
 - Strip userinfo, path, query and fragment from OpenURI log labels. Retain ports only for loopback.
@@ -26,7 +27,7 @@
 ## X11, drops and clipboard
 
 - `DndBridge` and `X11ImeBridge` read session state through `X11SessionAccess.current()`. `OronixApp` installs the `platform/` implementation in the main process. Before installation lookups return no session or sockets. Keep `x11/` free of `platform/` imports.
-- Supervise `xwayland-satellite -glamor none -nolisten tcp` per instance. Respawn on process exit or Unix socket loss. Runtime diagnostics probe the active X11 Unix socket and report `xwayland-socket` if it is missing. Without DRI3, append `lvp_icd.aarch64.json` for X11 fallback while retaining Wayland hardware ICDs.
+- `XwaylandSupervisor` directly executes `xwayland-satellite -glamor none -nolisten tcp` with `WAYLAND_DISPLAY=wayland-0` and `RUST_LOG=info`. Respawn on process exit or Unix socket loss. Runtime diagnostics probe the active X11 Unix socket and report `xwayland-socket` if it is missing. Without DRI3, append `lvp_icd.aarch64.json` for X11 fallback while retaining Wayland hardware ICDs.
 - Respect the 104-byte X11 Unix socket limit. Query XTEST, inspect master and both XTEST and Xwayland slaves, and avoid occupied or modifier keycodes. Use up to 32 temporary slots, reload XKB and pace press/release pairs one character at a time for WPS Qt5 XEmbed.
 - Keep virtual-modifier shortcuts FIFO with XTEST commits (queue limit 64). Route Android and desktop drops to `wl_data_device` or serialized XDND. Complete the atomic handshake at drop time, without hover-time XdndPosition previews.
 - Sync UTF-8 text and PNG/JPEG/BMP up to 16 MiB. Inspect MIME and URI before text coercion. Android `coerceToText()` turns image URIs into pasted strings. Verify magic and size both ways. Stage host images asynchronously with dimension and pixel limits. Bound guest cache by file count and bytes and expose via `content://today.honkai.oronix.clipboard/...`.
@@ -34,7 +35,6 @@
 
 ## Known Debt (Do Not Imitate)
 
-- Oronix’s compile-time exec policy in `app/jni/janux/oronix_exec_policy.c` restores `libzinkkopper.so` when a parent strips `LD_PRELOAD`. `XwaylandSupervisor` explicitly opts out with `ORONIX_DISABLE_ZINK_SHIM=1` and unsets `LD_PRELOAD`, `MESA_LOADER_DRIVER_OVERRIDE`, `GALLIUM_DRIVER` and `DISPLAY`. Avoid more counteracting flags.
 - Trace marker readers before replacing `/run/user/0/portal-use-android-filechooser`. Only the chooser opt-in marker with no external projection permits `GTK_USE_PORTAL=1` and `GDK_DEBUG=portals`.
 - Keep XDND serialized under `X11_DND_LOCK` while it exists. Consolidate duplicated companion Binder client mechanics (`ApiBridgeClient`/`UsbBridgeClient`/`KeyBridgeClient`) without sharing permission decisions.
 

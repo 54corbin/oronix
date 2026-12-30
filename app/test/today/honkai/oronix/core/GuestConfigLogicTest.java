@@ -2,14 +2,18 @@ package today.honkai.oronix.core;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import today.honkai.oronix.I18n;
+import today.honkai.oronix.core.GuestConfigLogic.ResolvedGpuConfig;
 
 public final class GuestConfigLogicTest {
     private static int passed = 0;
@@ -355,11 +359,15 @@ public final class GuestConfigLogicTest {
 
         /* 9. GPU environment parity builders (profile.d, sshd_config.d, /etc/environment) */
         String sampleIcd = "/run/opengl-driver/share/vulkan/icd.d/freedreno_icd.aarch64.json";
-        check(GuestConfigLogic.buildGpuProfile("", true, true, true).isEmpty()
-            && GuestConfigLogic.buildGpuProfile(null, true, true, true).isEmpty()
-            && GuestConfigLogic.buildGpuProfile("", true, true, true, true).isEmpty(),
+        check(GuestConfigLogic.buildGpuProfile(null).isEmpty()
+            && GuestConfigLogic.buildGpuProfile(ResolvedGpuConfig.EMPTY).isEmpty()
+            && GuestConfigLogic.buildGpuProfile(
+                new ResolvedGpuConfig(null, false, true, true, true, null)).isEmpty()
+            && GuestConfigLogic.buildGpuProfile(
+                new ResolvedGpuConfig("", true, true, true, true, null)).isEmpty(),
             "empty icd -> empty gpu profile");
-        String gpFull = GuestConfigLogic.buildGpuProfile(sampleIcd, true, true, true);
+        String gpFull = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig(sampleIcd, false, true, true, true, null));
         check(gpFull.contains("if [ -e /run/user/0/" + GuestConfigLogic.WL_DMABUF_MARKER + " ]; then\n")
             && gpFull.contains("export VK_DRIVER_FILES='" + sampleIcd + "'\n")
             && gpFull.contains("export VK_ICD_FILENAMES='" + sampleIcd + "'\n")
@@ -372,7 +380,8 @@ public final class GuestConfigLogicTest {
             && gpFull.contains("if [ -r " + GuestConfigLogic.ZINK_SHIM_GUEST + " ]; then")
             && gpFull.contains("export LD_PRELOAD=\"" + GuestConfigLogic.ZINK_SHIM_GUEST),
             "buildGpuProfile managed zink gates VK vars and zink on wl-dmabuf + gated LD_PRELOAD");
-        String gpNoZink = GuestConfigLogic.buildGpuProfile(sampleIcd, false, true, true);
+        String gpNoZink = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig(sampleIcd, false, false, true, true, null));
         check(gpNoZink.contains("if [ -e /run/user/0/" + GuestConfigLogic.WL_DMABUF_MARKER + " ]; then\n")
             && gpNoZink.contains("export VK_DRIVER_FILES='" + sampleIcd + "'\n")
             && gpNoZink.contains("export VK_ICD_FILENAMES='" + sampleIcd + "'\n")
@@ -383,20 +392,23 @@ public final class GuestConfigLogicTest {
             && !gpNoZink.contains("LIBGL_DRIVERS_PATH")
             && gpNoZink.contains("if [ -r " + GuestConfigLogic.ZINK_SHIM_GUEST + " ]; then"),
             "buildGpuProfile zink=false omits zink/EGL/DRI while gating managed VK vars on wl-dmabuf");
-        String gpZinkNoDirs = GuestConfigLogic.buildGpuProfile(sampleIcd, true, false, false);
+        String gpZinkNoDirs = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig(sampleIcd, false, true, false, false, null));
         check(!gpZinkNoDirs.contains("__EGL_VENDOR_LIBRARY_FILENAMES")
             && !gpZinkNoDirs.contains("LIBGL_DRIVERS_PATH")
             && gpZinkNoDirs.contains("export MESA_LOADER_DRIVER_OVERRIDE=zink\n")
             && !gpZinkNoDirs.contains("PANVK_KBASE_DRI3"),
             "buildGpuProfile gates EGL/DRI exports on existence flags and omits PANVK_KBASE_DRI3 for Turnip");
-        String gpCustomZink = GuestConfigLogic.buildGpuProfile("/opt/custom/icd.json", true, true, true, true);
+        String gpCustomZink = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig("/opt/custom/icd.json", true, true, true, true, null));
         check(gpCustomZink.indexOf("export VK_DRIVER_FILES='/opt/custom/icd.json'\n") >= 0
             && gpCustomZink.indexOf("export VK_DRIVER_FILES='/opt/custom/icd.json'\n")
                 < gpCustomZink.indexOf("if [ -e /run/user/0/" + GuestConfigLogic.WL_DMABUF_MARKER + " ]; then\n")
             && !gpCustomZink.contains("unset VK_DRIVER_FILES")
             && gpCustomZink.contains("unset MESA_LOADER_DRIVER_OVERRIDE GALLIUM_DRIVER\n"),
             "buildGpuProfile customIcd keeps VK vars unconditional while gating zink on wl-dmabuf");
-        String gpCustomNoZink = GuestConfigLogic.buildGpuProfile("/opt/custom/icd.json", false, true, true, true);
+        String gpCustomNoZink = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig("/opt/custom/icd.json", true, false, true, true, null));
         check(gpCustomNoZink.contains("export VK_DRIVER_FILES='/opt/custom/icd.json'\n")
             && gpCustomNoZink.contains("export VK_ICD_FILENAMES='/opt/custom/icd.json'\n")
             && !gpCustomNoZink.contains(GuestConfigLogic.WL_DMABUF_MARKER)
@@ -460,8 +472,11 @@ public final class GuestConfigLogicTest {
                 check(pState.waitFor() == 0 && "LP=/opt/a.so:/opt/b.so|IFS=UNSET|NG=0|TMP=".equals(stateOut),
                     "buildGpuProfile restores unset IFS, globbing, and cleans temp vars: " + stateOut);
 
-                /* 9b-2. With libzinkkopper.so readable, libvgbm.so is stripped and libzinkkopper.so is preserved/added */
+                /* 9b-2. Managed hardware needs both the readable shim and wl-dmabuf. */
                 java.nio.file.Files.write(new File(zinkPath).toPath(), new byte[] { 0x7f, 'E', 'L', 'F' });
+                check("UNSET".equals(evalGpuProfilePreload(vgbmPath, rewrittenNoZink)),
+                    "without wl-dmabuf the profile still strips vGBM and leaves the readable shim disabled");
+                Files.createFile(tmpRt.toPath().resolve(GuestConfigLogic.WL_DMABUF_MARKER));
                 check(zinkPath.equals(evalGpuProfilePreload(vgbmPath + ":" + zinkPath, rewrittenNoZink)),
                     "libvgbm.so stripped while preserving libzinkkopper.so");
                 check((zinkPath + ":/opt/user.so").equals(
@@ -501,8 +516,7 @@ public final class GuestConfigLogicTest {
                 check(pUsage.waitFor() == 2 && usageErr.contains("Usage: oronix-vgbm"),
                     "vgbm wrapper exits 2 with usage on empty args: " + usageErr);
 
-                /* Populate all readiness markers + KGSL + dma_heap + libvgbm.so */
-                java.nio.file.Files.write(new File(tmpRt, GuestConfigLogic.WL_DMABUF_MARKER).toPath(), "1\n".getBytes(StandardCharsets.UTF_8));
+                /* Populate the remaining readiness marker + KGSL + dma_heap + libvgbm.so */
                 java.nio.file.Files.write(new File(tmpRt, GuestConfigLogic.WL_DMABUF_HEAP_MARKER).toPath(), "1\n".getBytes(StandardCharsets.UTF_8));
                 java.nio.file.Files.write(new File(fakeDev, "kgsl-3d0").toPath(), new byte[0]);
                 java.nio.file.Files.write(new File(fakeHeapDir, "system").toPath(), new byte[0]);
@@ -553,6 +567,21 @@ public final class GuestConfigLogicTest {
                         && mixedWrapOut.contains("[--render-node-override=/dev/dri/renderD191]"),
                     "vgbm wrapper still activates when hardware ICD accompanies Lavapipe: " + mixedWrapOut);
 
+                // Exercise both shell checks with the same legacy hardware ICD and a ready vGBM fixture.
+                for (boolean empty : new boolean[] { false, true }) {
+                    ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-eu", "-c",
+                        GuestConfigLogic.buildHwVkIcdCheckSnippet()
+                            + "\nprintf '%s|' \"$_oronix_hw_vk\"\nexec /bin/sh \"$@\"",
+                        "icd-check", wrapFile.getAbsolutePath(), fakeBin.getAbsolutePath());
+                    pb.environment().clear();
+                    pb.environment().put("VK_ICD_FILENAMES", sampleIcd);
+                    if (empty) pb.environment().put("VK_DRIVER_FILES", "");
+                    Process p = pb.start();
+                    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                    check(p.waitFor() == 0 && (empty ? out.equals("0|LD=|ARGS=") : out.startsWith("1|LD=" + vgbmPath + "|")),
+                        "hardware check and vGBM with VK_DRIVER_FILES " + (empty ? "empty" : "unset") + ": " + out);
+                }
+
                 /* Missing wl-dmabuf-heap marker suppresses injection */
                 new File(tmpRt, GuestConfigLogic.WL_DMABUF_HEAP_MARKER).delete();
                 String noHeapOut = runVgbmWrapper(wrapFile, fakeBin, zinkPath, sampleIcd, null, "--bar");
@@ -579,7 +608,8 @@ public final class GuestConfigLogicTest {
         check(GuestConfigLogic.isPanvkIcdSpec(panvkIcd)
             && GuestConfigLogic.isPanvkIcdSpec("/opt/panvk/custom.json")
             && !GuestConfigLogic.isPanvkIcdSpec(sampleIcd), "isPanvkIcdSpec detects PanVK ICDs");
-        String gpPanvk = GuestConfigLogic.buildGpuProfile(panvkIcd, true, true, true);
+        String gpPanvk = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig(panvkIcd, false, true, true, true, null));
         check(gpPanvk.contains("/run/user/0/" + GuestConfigLogic.WL_DMABUF_MARKER)
             && gpPanvk.contains("export PANVK_KBASE_DRI3=\"${PANVK_KBASE_DRI3:-1}\"")
             && gpPanvk.contains("unset PANVK_KBASE_DRI3")
@@ -592,7 +622,8 @@ public final class GuestConfigLogicTest {
                 String rwManaged = gpFull.replace("/run/user/0", tmpRt.getAbsolutePath());
                 String rwManagedNoZink = gpNoZink.replace("/run/user/0", tmpRt.getAbsolutePath());
                 String rwCustomZink = gpCustomZink.replace("/run/user/0", tmpRt.getAbsolutePath());
-                String rwCustomPanvkNoZink = GuestConfigLogic.buildGpuProfile(panvkIcd, false, true, true, true)
+                String rwCustomPanvkNoZink = GuestConfigLogic.buildGpuProfile(
+                    new ResolvedGpuConfig(panvkIcd, true, false, true, true, null))
                     .replace("/run/user/0", tmpRt.getAbsolutePath());
 
                 /* Absent wl-dmabuf marker: managed ICD + Zink + PANVK_KBASE_DRI3 are all unset */
@@ -785,22 +816,38 @@ public final class GuestConfigLogicTest {
         check(GuestConfigLogic.renderInstanceEnvScript(null).isEmpty()
             && GuestConfigLogic.renderInstanceEnvScript("   \n# comment only\n1BAD=x\n!2BAD\nunset 3BAD\n").isEmpty(),
             "renderInstanceEnvScript returns empty for empty/comment/invalid input");
-        String renderedEnv = GuestConfigLogic.renderInstanceEnvScript(
+        String directives =
             "# comment\n"
             + "EDITOR=nvim\n"
             + "MSG=it's a=b\n"
             + "!GTK_A11Y\n"
             + "unset NO_AT_BRIDGE\n"
             + "1INVALID=nope\n"
-            + "BAD-KEY=nope\n");
+            + "BAD-KEY=nope\n"
+            + "BAD_NUL=a\0b\nTRAILING_NUL=x\0\n";
+        String renderedEnv = GuestConfigLogic.renderInstanceEnvScript(directives);
         check(renderedEnv.startsWith(GuestConfigLogic.MANAGED_SH_MARKER + "\n")
             && renderedEnv.contains("export EDITOR='nvim'\n")
             && renderedEnv.contains("export MSG='it'\\''s a=b'\n")
             && renderedEnv.contains("unset GTK_A11Y\n")
             && renderedEnv.contains("unset NO_AT_BRIDGE\n")
             && !renderedEnv.contains("1INVALID")
-            && !renderedEnv.contains("BAD-KEY"),
+            && !renderedEnv.contains("BAD-KEY") && !renderedEnv.contains("NUL"),
             "renderInstanceEnvScript renders exports, unsets, quotes safely, and drops invalid keys");
+        Map<String, String> applied = new HashMap<>(Map.of("GTK_A11Y", "none", "NO_AT_BRIDGE", "1", "EDITOR", "vi"));
+        GuestConfigLogic.applyInstanceEnvDirectives(applied, directives);
+        check(applied.equals(Map.of("EDITOR", "nvim", "MSG", "it's a=b")),
+            "instance environment applies literal values and both unset forms, rejecting invalid directives");
+        GuestConfigLogic.applyInstanceEnvDirectives(applied, "ORONIX_DISABLE_ZINK_SHIM=1\r\nEMPTY=\r\n");
+        check("1".equals(applied.get("ORONIX_DISABLE_ZINK_SHIM")) && "".equals(applied.get("EMPTY")),
+            "explicit instance overrides allow ORONIX keys and empty values");
+        GuestConfigLogic.applyInstanceEnvDirectives(applied,
+            "ORONIX_DISABLE_ZINK_SHIM=1\nunset ORONIX_DISABLE_ZINK_SHIM\n!EDITOR\nEDITOR=vim\nunset\tMSG\n");
+        GuestConfigLogic.applyInstanceEnvDirectives(null, "FOO=bar");
+        GuestConfigLogic.applyInstanceEnvDirectives(applied, null);
+        GuestConfigLogic.applyInstanceEnvDirectives(applied, "  \t\n");
+        check(applied.equals(Map.of("EDITOR", "vim", "EMPTY", "")),
+            "instance overrides run in order and ignore absent or blank input");
         if (new File("/bin/sh").canExecute()) {
             ProcessBuilder pbEnv = new ProcessBuilder("/bin/sh", "-c",
                 renderedEnv + "printf 'E=%s|M=%s|G=%s|N=%s' \"$EDITOR\" \"$MSG\" \"${GTK_A11Y-UNSET}\" \"${NO_AT_BRIDGE-UNSET}\"");
@@ -821,6 +868,20 @@ public final class GuestConfigLogicTest {
             && "/root".equals(GuestConfigLogic.normalizeHomePath("relative"))
             && "/home/dev".equals(GuestConfigLogic.normalizeHomePath("/home/dev/")),
             "normalizeHomePath normalizes guest home paths");
+        String rootPath = "/root/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/root/.local/state/oronix/runtime/bin";
+        String rootData = "/root/.local/share:/root/.nix-profile/share:/root/.local/state/oronix/runtime/share:"
+            + "/nix/var/nix/profiles/default/share:/usr/local/share:/usr/share";
+        for (String home : new String[] { "/root", null, "/", "relative", "/bad home" }) {
+            check(rootPath.equals(GuestConfigLogic.buildNixPathPrefix(home))
+                && rootData.equals(GuestConfigLogic.buildGuestXdgDataDirs(home)),
+                "root discovery paths for home " + home);
+        }
+        check(("/home/alice/.local/bin:" + rootPath).equals(GuestConfigLogic.buildNixPathPrefix("/home/alice"))
+            && ("/home/alice/.local/share:" + rootData).equals(GuestConfigLogic.buildGuestXdgDataDirs("/home/alice/")),
+            "non-root discovery prepends the normalized user's local paths");
+        check(("/root/.nix-profile/etc/xdg:/root/.local/state/oronix/runtime/etc/xdg:"
+            + "/nix/var/nix/profiles/default/etc/xdg:/etc/xdg").equals(GuestConfigLogic.buildGuestXdgConfigDirs()),
+            "guest XDG config discovery follows the login profile order");
 
         /* 10. 3-state per-instance guest GPU mode helpers */
         check("default".equals(GuestConfigLogic.GUEST_GPU_MODE_DEFAULT)
@@ -917,7 +978,8 @@ public final class GuestConfigLogicTest {
         mixedQuirkEnv.put("MESA_VK_BAD", "$(id)");
 
         String packIcd = "/nix/store/0123456789abcdef0123456789abcdef-oronix-gpu-guest-turnip/share/vulkan/icd.d/freedreno_icd.aarch64.json";
-        String gpPackQuirks = GuestConfigLogic.buildGpuProfile(packIcd, true, true, true, false, mixedQuirkEnv);
+        String gpPackQuirks = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig(packIcd, false, true, true, true, mixedQuirkEnv));
         int gateIdx = gpPackQuirks.indexOf("if [ -e /run/user/0/" + GuestConfigLogic.WL_DMABUF_MARKER + " ]; then\n");
         int elseIdx = gpPackQuirks.indexOf("else\n");
         int panvkExpIdx = gpPackQuirks.indexOf("  export PANVK_KBASE_DRI3='1'\n");
@@ -931,21 +993,22 @@ public final class GuestConfigLogicTest {
             && !gpPackQuirks.contains("ORONIX_TOKEN")
             && !gpPackQuirks.contains("TU_INJECT")
             && !gpPackQuirks.contains("MESA_VK_BAD"),
-            "buildGpuProfile(6-arg) exports only safe GPU quirk vars inside wl-dmabuf gate and unsets in else");
+            "buildGpuProfile exports only safe GPU quirk vars inside wl-dmabuf gate and unsets in else");
 
-        String gpCustomQuirks = GuestConfigLogic.buildGpuProfile("/opt/custom/icd.json", false, false, false, true, mixedQuirkEnv);
+        String gpCustomQuirks = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig("/opt/custom/icd.json", true, false, false, false, mixedQuirkEnv));
         check(gpCustomQuirks.contains("export PANVK_KBASE_DRI3='1'\n")
             && gpCustomQuirks.contains("export TU_DEBUG='sysmem,noconform'\n")
             && !gpCustomQuirks.contains(GuestConfigLogic.WL_DMABUF_MARKER)
             && !gpCustomQuirks.contains("/evil.so")
             && !gpCustomQuirks.contains("TU_INJECT"),
-            "buildGpuProfile(6-arg) customIcd exports safe quirk vars unconditionally and drops unsafe entries");
+            "buildGpuProfile customIcd exports safe quirk vars unconditionally and drops unsafe entries");
 
         String gpLegacyPanvkDedup = GuestConfigLogic.buildGpuProfile(
-            panvkIcd, false, false, false, false, Collections.singletonMap("PANVK_KBASE_DRI3", "1"));
+            new ResolvedGpuConfig(panvkIcd, false, false, false, false, Collections.singletonMap("PANVK_KBASE_DRI3", "1")));
         check(countSubstr(gpLegacyPanvkDedup, "PANVK_KBASE_DRI3=") == 1
             && countSubstr(gpLegacyPanvkDedup, "unset PANVK_KBASE_DRI3") == 1,
-            "buildGpuProfile(6-arg) does not duplicate PANVK_KBASE_DRI3 for legacy PanVK ICD");
+            "buildGpuProfile does not duplicate PANVK_KBASE_DRI3 for legacy PanVK ICD");
 
         if (new File("/bin/sh").canExecute()) {
             File tmpRt = java.nio.file.Files.createTempDirectory("oronix-pack-quirk-").toFile();
@@ -991,7 +1054,8 @@ public final class GuestConfigLogicTest {
             && !GuestConfigLogic.isSoftwareVkIcdSpec(":"),
             "isSoftwareVkIcdSpec accurately distinguishes software-only vs hardware/mixed ICD specs");
 
-        String gpLvp = GuestConfigLogic.buildGpuProfile(GuestConfigLogic.LVP_VK_ICD, true, true, true, false, mixedQuirkEnv);
+        String gpLvp = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig(GuestConfigLogic.LVP_VK_ICD, false, true, true, true, mixedQuirkEnv));
         check(!gpLvp.contains(GuestConfigLogic.WL_DMABUF_MARKER)
             && !gpLvp.contains("MESA_LOADER_DRIVER_OVERRIDE=zink")
             && !gpLvp.contains("GALLIUM_DRIVER=zink")
@@ -1001,17 +1065,23 @@ public final class GuestConfigLogicTest {
             && !gpLvp.contains("TU_DEBUG"),
             "managed software Lavapipe profile omits wl-dmabuf gate, Zink, zinkkopper, and HW quirks while stripping vGBM");
 
-        String gpCustomLvp = GuestConfigLogic.buildGpuProfile(GuestConfigLogic.LVP_VK_ICD, true, true, true, true, null);
+        String gpCustomLvp = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig(GuestConfigLogic.LVP_VK_ICD, true, true, true, true, mixedQuirkEnv));
         check(gpCustomLvp.contains("export VK_DRIVER_FILES=")
-            && gpCustomLvp.contains(GuestConfigLogic.WL_DMABUF_MARKER),
-            "explicit customIcd=true retains explicit user semantics");
+            && !gpCustomLvp.contains("if [ -r ") && !gpCustomLvp.contains(GuestConfigLogic.WL_DMABUF_MARKER)
+            && !gpCustomLvp.contains(GuestConfigLogic.ZINK_SHIM_GUEST)
+            && !gpCustomLvp.contains("PANVK_KBASE_DRI3") && !gpCustomLvp.contains("TU_DEBUG"),
+            "custom software ICDs bypass file checks and all hardware settings");
+
+        testGpuPolicy(sampleIcd, panvkIcd);
 
         if (new File("/bin/sh").canExecute()) {
             File tmpLvp = java.nio.file.Files.createTempDirectory("oronix-lvp-prof-").toFile();
             try {
                 File fakeLvp = new File(tmpLvp, "lvp_icd.aarch64.json");
                 String vgbmPath = tmpLvp.getAbsolutePath() + "/libvgbm.so";
-                String rwLvp = GuestConfigLogic.buildGpuProfile(fakeLvp.getAbsolutePath(), true, true, true)
+                String rwLvp = GuestConfigLogic.buildGpuProfile(
+                    new ResolvedGpuConfig(fakeLvp.getAbsolutePath(), false, true, true, true, null))
                     .replace(GuestConfigLogic.VGBM_SHIM_GUEST, vgbmPath);
 
                 /* Missing lvp_icd file: unsets VK vars and stale Zink vars */
@@ -1399,6 +1469,93 @@ public final class GuestConfigLogicTest {
             for (File k : kids) deleteRec(k);
         }
         f.delete();
+    }
+
+    private static void testGpuPolicy(String turnip, String panvk) throws Exception {
+        Path runtime = Files.createTempDirectory("oronix-gpu-policy-");
+        try {
+            Files.createFile(runtime.resolve("libzinkkopper.so"));
+            String lvp = Files.createFile(runtime.resolve("lvp_icd.json")).toString();
+            String software = lvp + ":" + Files.createFile(runtime.resolve("swrast_icd.json"));
+            String mixed = lvp + ":" + panvk;
+            Map<String, String> quirks = Map.of("TU_DEBUG", "sysmem", "LD_PRELOAD", "/evil.so",
+                "PATH", "/evil", "MESA_VK_BAD", "$(id)");
+            ResolvedGpuConfig managedHw = new ResolvedGpuConfig("  " + panvk + " ", false, true, true, true, quirks);
+            ResolvedGpuConfig customHw = new ResolvedGpuConfig(mixed, true, true, true, false, quirks);
+            ResolvedGpuConfig managedSw = new ResolvedGpuConfig(lvp, false, true, true, true, quirks);
+            ResolvedGpuConfig customSw = new ResolvedGpuConfig(software, true, true, true, true, quirks);
+            ResolvedGpuConfig noZink = new ResolvedGpuConfig(turnip, false, false, true, true, null);
+            Map<String, String> turnipEnv = Map.of("VK_DRIVER_FILES", turnip, "VK_ICD_FILENAMES", turnip);
+            check(managedHw.icd.equals(panvk) && managedHw.safeGpuEnv.equals(Map.of("TU_DEBUG", "sysmem")),
+                "resolved GPU configuration trims the ICD and filters unsafe quirks");
+            check(GuestConfigLogic.buildGpuActivationEnv(null, true).isEmpty()
+                && GuestConfigLogic.buildGpuActivationEnv(ResolvedGpuConfig.EMPTY, false).isEmpty()
+                && GuestConfigLogic.buildGpuActivationEnv(
+                    new ResolvedGpuConfig(null, true, true, true, true, quirks), true).isEmpty(),
+                "missing GPU configuration or ICD yields no activation variables");
+
+            for (boolean dmabuf : new boolean[] { false, true }) {
+                if (dmabuf) Files.createFile(runtime.resolve(GuestConfigLogic.WL_DMABUF_MARKER));
+                checkGpuPolicy(runtime, managedSw, false, Map.of(
+                    "VK_DRIVER_FILES", lvp, "VK_ICD_FILENAMES", lvp));
+                checkGpuPolicy(runtime, customSw, false, Map.of(
+                    "VK_DRIVER_FILES", software, "VK_ICD_FILENAMES", software));
+                checkGpuPolicy(runtime, noZink, dmabuf, dmabuf ? turnipEnv : Map.of());
+                checkGpuPolicy(runtime, managedHw, dmabuf, dmabuf ? Map.of(
+                    "VK_DRIVER_FILES", panvk, "VK_ICD_FILENAMES", panvk, "TU_DEBUG", "sysmem",
+                    "PANVK_KBASE_DRI3", "1", "__EGL_VENDOR_LIBRARY_FILENAMES", GuestConfigLogic.EGL_MESA_VENDOR,
+                    "LIBGL_DRIVERS_PATH", GuestConfigLogic.DRI_DRIVERS_DIR,
+                    "MESA_LOADER_DRIVER_OVERRIDE", "zink", "GALLIUM_DRIVER", "zink") : Map.of());
+                checkGpuPolicy(runtime, customHw, true, dmabuf ? Map.of(
+                    "VK_DRIVER_FILES", mixed, "VK_ICD_FILENAMES", mixed, "TU_DEBUG", "sysmem",
+                    "PANVK_KBASE_DRI3", "1", "__EGL_VENDOR_LIBRARY_FILENAMES", GuestConfigLogic.EGL_MESA_VENDOR,
+                    "MESA_LOADER_DRIVER_OVERRIDE", "zink", "GALLIUM_DRIVER", "zink") : Map.of(
+                    "VK_DRIVER_FILES", mixed, "VK_ICD_FILENAMES", mixed, "TU_DEBUG", "sysmem"));
+            }
+
+            checkGpuPolicy(runtime, new ResolvedGpuConfig(panvk, false, true, false, true,
+                Map.of("PANVK_KBASE_DRI3", "0")), true, Map.of(
+                    "VK_DRIVER_FILES", panvk, "VK_ICD_FILENAMES", panvk, "PANVK_KBASE_DRI3", "0",
+                    "LIBGL_DRIVERS_PATH", GuestConfigLogic.DRI_DRIVERS_DIR,
+                    "MESA_LOADER_DRIVER_OVERRIDE", "zink", "GALLIUM_DRIVER", "zink"));
+            Files.delete(runtime.resolve("libzinkkopper.so"));
+            checkGpuPolicy(runtime, noZink, false, turnipEnv);
+        } finally {
+            deleteRec(runtime.toFile());
+        }
+    }
+
+    private static void checkGpuPolicy(Path runtime, ResolvedGpuConfig cfg, boolean preload,
+                                       Map<String, String> expected) throws Exception {
+        boolean dmabuf = Files.exists(runtime.resolve(GuestConfigLogic.WL_DMABUF_MARKER));
+        String name = cfg.icd + " custom=" + cfg.customIcd + " dmabuf=" + dmabuf + " zink=" + cfg.zink;
+        Map<String, String> active = GuestConfigLogic.buildGpuActivationEnv(cfg, dmabuf);
+        check(active instanceof LinkedHashMap && !active.containsKey("LD_PRELOAD") && active.equals(expected),
+            "GPU activation for " + name + " got " + active);
+
+        // Check what a child actually inherits, including removal of stale Zink and vGBM settings.
+        String profile = GuestConfigLogic.buildGpuProfile(cfg).replace("/run/user/0", runtime.toString());
+        ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-eu", "-c",
+            "export LD_PRELOAD=" + GuestConfigLogic.shQuote(runtime.resolve("libvgbm.so").toString()) + "\n"
+            + profile + "exec env");
+        pb.environment().clear();
+        pb.environment().put("PATH", System.getenv("PATH"));
+        if (cfg.zink) {
+            pb.environment().put("MESA_LOADER_DRIVER_OVERRIDE", "stale");
+            pb.environment().put("GALLIUM_DRIVER", "stale");
+        }
+        Process p = pb.start();
+        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        check(p.waitFor() == 0, "GPU profile shell failed for " + name);
+        Map<String, String> exported = new HashMap<>();
+        for (String line : out.split("\n")) {
+            int eq = line.indexOf('=');
+            if (eq > 0) exported.put(line.substring(0, eq), line.substring(eq + 1));
+        }
+        exported.keySet().removeAll(List.of("PATH", "PWD", "OLDPWD", "SHLVL", "_"));
+        Map<String, String> login = new HashMap<>(expected);
+        if (preload) login.put("LD_PRELOAD", runtime.resolve("libzinkkopper.so").toString());
+        check(exported.equals(login), "GPU login for " + name + " got " + exported);
     }
 
     private static String evalGpuEnv(String snippet) {

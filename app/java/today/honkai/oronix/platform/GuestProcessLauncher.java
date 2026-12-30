@@ -1,6 +1,7 @@
 package today.honkai.oronix.platform;
 
 import android.content.Context;
+import java.util.Map;
 import today.honkai.oronix.PtyBridge;
 
 /** Launches guest processes. Callers own the returned fd and child process. */
@@ -36,6 +37,17 @@ public final class GuestProcessLauncher {
         String[] argv = JanuxArgvBuilder.build(janux, spec, cmd);
         if (argv == null) return null;
         String[] envp = GuestEnvProbe.buildLaunchEnv(spec);
+        if (envp == null) return null;
+        return normalize(PtyBridge.spawnPipe(janux, argv, envp));
+    }
+
+    public static SpawnedProcess spawnDirectPipe(Context ctx, GuestLaunchSpec spec,
+                                                 String[] guestArgv, String prependPath,
+                                                 Map<String, String> extraEnv) {
+        String janux = JanuxBinary.path(ctx);
+        String[] argv = JanuxArgvBuilder.buildDirect(janux, spec, guestArgv);
+        if (argv == null) return null;
+        String[] envp = GuestEnvBuilder.buildMinimalEnv(spec, prependPath, extraEnv);
         if (envp == null) return null;
         return normalize(PtyBridge.spawnPipe(janux, argv, envp));
     }

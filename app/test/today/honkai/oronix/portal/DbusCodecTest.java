@@ -70,7 +70,24 @@ public final class DbusCodecTest {
         return w.toByteArray();
     }
 
+    private static void testStringMap() throws IOException {
+        check(Arrays.equals(new byte[8], DbusCodec.encodeStringMap(null)), "null map is an aligned empty dict");
+        for (Map<String, String> vars : List.of(Map.<String, String>of(),
+                Map.of("WAYLAND_DISPLAY", "wayland-0", "VK_DRIVER_FILES", "", "TEST", "值=a b"))) {
+            byte[] body = DbusCodec.encodeStringMap(vars);
+            byte[] frame = DbusCodec.buildMessage(DbusCodec.TYPE_METHOD_CALL, 0, 2,
+                "/org/freedesktop/DBus", "org.freedesktop.DBus", "UpdateActivationEnvironment",
+                null, 0, "org.freedesktop.DBus", "a{ss}", body);
+            DbusCodec.Message msg = DbusCodec.readMessage(new ByteArrayInputStream(frame));
+            check(msg != null && "a{ss}".equals(msg.signature), "activation environment signature");
+            DbusCodec.Reader reader = msg.bodyReader();
+            check(vars.equals(reader.readValue(msg.signature, 0)), "activation environment round trip");
+            check(reader.pos == body.length, "activation environment consumes the entire body");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        testStringMap();
         /* 1. Empty array alignment: length=0 followed by padding to 8-byte struct/dict boundary */
         DbusCodec.Writer w = new DbusCodec.Writer();
         w.writeString("p"); // 4 + 1 + 1 = 6

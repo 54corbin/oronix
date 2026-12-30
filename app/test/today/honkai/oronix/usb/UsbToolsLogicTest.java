@@ -1,5 +1,6 @@
 package today.honkai.oronix.usb;
 
+import java.util.Arrays;
 import java.util.List;
 import today.honkai.oronix.core.CompanionToolsLogic;
 
@@ -68,7 +69,7 @@ public final class UsbToolsLogicTest {
         check(UsbToolsLogic.needsRestartAfterToggle(true, true, false), "running with USB, want OFF -> restart");
         check(!UsbToolsLogic.needsRestartAfterToggle(true, true, true), "running with USB, want ON -> no restart");
 
-        /* 5. Bind specs & daemon command */
+        /* 5. Bind specs & daemon argv */
         check("/data/nb/usb-tools/1-2:/run/oronix/usb-tools:ro".equals(
                 UsbToolsLogic.buildUsbToolsBindSpec("/data/nb/usb-tools/1-2/")),
             "buildUsbToolsBindSpec trims trailing slash and appends :ro");
@@ -80,11 +81,9 @@ public final class UsbToolsLogicTest {
         check(UsbToolsLogic.buildUsbToolsBindSpec("/bad:dir") == null, "rejects colon in host dir");
         check(UsbToolsLogic.buildVttyBindSpec(null) == null, "rejects null host dir");
 
-        String cmd = UsbToolsLogic.buildVttyDaemonCommand();
-        check(cmd.contains("'/run/oronix/usb-tools/oronix-usb-serial'")
-                && cmd.contains("--vtty-daemon")
-                && cmd.contains("'/run/oronix/vtty'"),
-            "vtty daemon command targets frozen guest paths: " + cmd);
+        check(Arrays.equals(new String[] { "/run/oronix/usb-tools/oronix-usb-serial", "--vtty-daemon",
+                "/run/oronix/vtty" }, UsbToolsLogic.buildVttyDaemonArgv()),
+            "vtty daemon argv targets frozen guest paths");
 
         System.out.println("UsbToolsLogicTest: " + passed + " checks passed");
     }

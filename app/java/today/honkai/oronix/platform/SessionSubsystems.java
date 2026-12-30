@@ -9,6 +9,7 @@ import android.util.Log;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -215,7 +216,7 @@ final class SessionSubsystems {
                   Supplier<Set<String>> activeUsbToolsDirs,
                   Supplier<Set<String>> activeApiToolsDirs) {
             if (!root.isDirectory()) throw new IllegalStateException(I18n.t(S.svc_err_root_missing));
-            GuestFsSync.syncRuntimeConfig(ctx, inst);
+            GuestConfigLogic.ResolvedGpuConfig gpuConfig = GuestFsSync.syncRuntimeConfig(ctx, inst);
             String[] userBinds = inst.effectiveBinds(ctx);
             RuntimePaths paths = new RuntimePaths(ctx);
             if (!hasRuntimeBind(userBinds)) {
@@ -254,20 +255,28 @@ final class SessionSubsystems {
             stack.collectBinds(sysBinds);
             binds = GuestConfigLogic.mergeBinds(sysBinds, userBinds);
             stack.pushCleanup(this::killRemainingProcesses);
-            if (runtime != null && hasRuntimeBind(binds)) openDaemons(ctx, inst);
+            if (runtime != null && hasRuntimeBind(binds)) openDaemons(ctx, inst, gpuConfig);
         }
 
-        private void openDaemons(Context ctx, Instance inst) {
+        private void openDaemons(Context ctx, Instance inst, GuestConfigLogic.ResolvedGpuConfig gpuConfig) {
             if (wayland != null) {
-                xwayland = new XwaylandSupervisor(ctx, id, root, inst.shell, inst.fakeRoot,
+                xwayland = new XwaylandSupervisor(ctx, id, root, inst.fakeRoot,
                     inst.effectiveUsername(), rtDir(), binds);
             }
-            portal = PortalBridge.start(ctx, inst, rtDir(), binds, xwayland != null ? xwayland::display : null);
+            // Startup snapshot only. Later DISPLAY changes and Wayland restarts do not refresh it.
+            // Direct dbus-daemon startup honors structured extraEnv without running ~/.config/oronix/profile.sh.
+            GuestLaunchSpec spec = GuestLaunchSpec.forDirect(inst.rootfsPath, binds, inst.fakeRoot, inst.effectiveUsername());
+            Map<String, String> dbusActivationEnv = GuestEnvBuilder.buildDbusActivationEnv(
+                spec, gpuConfig, wayland != null, wayland != null && WaylandServer.isGpuAvailable(),
+                pulse != null ? GuestEnvBuilder.formatPulseServer(PulseServer.port(), true) : "",
+                wantUsbSdlHid(ctx), inst.extraEnv);
+            portal = PortalBridge.start(ctx, inst, rtDir(), binds,
+                xwayland != null ? xwayland::display : null, dbusActivationEnv);
             if (portal != null) stack.pushCleanup(portal::close);
             if (xwayland != null) stack.pushCleanup(xwayland::close);
             if (usb != null && usb.hasVtty() && hasBindGuest(binds, UsbToolsLogic.GUEST_TOOLS_DIR)
                     && hasBindGuest(binds, UsbToolsLogic.GUEST_VTTY_DIR)) {
-                vtty = new VttySupervisor(ctx, id, root, inst.shell, usb.vttyDir, binds);
+                vtty = new VttySupervisor(ctx, id, root, usb.vttyDir, binds);
                 stack.pushCleanup(vtty::close);
             }
         }

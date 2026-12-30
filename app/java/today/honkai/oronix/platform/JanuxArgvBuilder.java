@@ -12,8 +12,21 @@ final class JanuxArgvBuilder {
     private JanuxArgvBuilder() {}
 
     static String[] build(String januxPath, GuestLaunchSpec spec, String cmd) {
+        if (spec == null || !spec.valid || spec.shellPath == null || spec.shellPath.isEmpty()
+                || spec.shellPath.indexOf('\0') >= 0 || (cmd != null && cmd.indexOf('\0') >= 0)) return null;
+        String[] guestArgv = cmd == null || cmd.isEmpty()
+            ? new String[] {spec.shellPath, "-l"}
+            : new String[] {spec.shellPath, "-lc", cmd};
+        return buildDirect(januxPath, spec, guestArgv);
+    }
+
+    static String[] buildDirect(String januxPath, GuestLaunchSpec spec, String[] guestArgv) {
         if (spec == null || !spec.valid || januxPath == null || januxPath.isEmpty()
-                || januxPath.indexOf('\0') >= 0 || (cmd != null && cmd.indexOf('\0') >= 0)) return null;
+                || januxPath.indexOf('\0') >= 0 || guestArgv == null || guestArgv.length == 0
+                || guestArgv[0] == null || guestArgv[0].isEmpty()) return null;
+        for (String arg : guestArgv) {
+            if (arg == null || arg.indexOf('\0') >= 0) return null;
+        }
 
         ArrayList<String> argv = new ArrayList<>();
         argv.add(januxPath);
@@ -38,12 +51,8 @@ final class JanuxArgvBuilder {
             argv.add("--binfmt");
             argv.add("x86_64=" + interp);
         }
-        Collections.addAll(argv, "--", spec.rootfsPath, spec.shellPath);
-        if (cmd != null && !cmd.isEmpty()) {
-            Collections.addAll(argv, "-lc", cmd);
-        } else {
-            argv.add("-l");
-        }
+        Collections.addAll(argv, "--", spec.rootfsPath);
+        Collections.addAll(argv, guestArgv);
         return argv.toArray(new String[0]);
     }
 }

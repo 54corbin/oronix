@@ -126,9 +126,10 @@ static const char *jx_policy_ensure_preload(const char *interp, int envc, const 
 
     if (!wayland_display || wayland_display[0] == '\0') return NULL;
 
+    /* The Vulkan loader falls back only when VK_DRIVER_FILES is absent. */
+    const char *effective_vk_icd = vk_driver_files ? vk_driver_files : vk_icd_files;
     int has_gpu_env =
         (mesa_override && c_strcmp(mesa_override, k_zink) == 0) ||
-        is_hw_vk_icd_env(vk_driver_files) ||
-        is_hw_vk_icd_env(vk_icd_files);
+        is_hw_vk_icd_env(effective_vk_icd);
     return has_gpu_env ? "/run/user/0/libzinkkopper.so" : NULL;
 }

@@ -62,9 +62,8 @@ public final class UsbToolsLogic {
         return CompanionToolsLogic.buildBindSpec(hostDir, GUEST_VTTY_DIR, false);
     }
 
-    /** Builds the POSIX shell command used by {@code VttySupervisor} to launch {@code vtty-daemon}. */
-    public static String buildVttyDaemonCommand() {
-        return "unset LD_PRELOAD; export ORONIX_DISABLE_ZINK_SHIM=1; exec '"
-            + VTTY_DAEMON_GUEST_BIN + "' --vtty-daemon '" + GUEST_VTTY_DIR + "'";
+    /** Builds the direct guest argv used by {@code VttySupervisor} to launch {@code vtty-daemon}. */
+    public static String[] buildVttyDaemonArgv() {
+        return new String[] { VTTY_DAEMON_GUEST_BIN, "--vtty-daemon", GUEST_VTTY_DIR };
     }
 }

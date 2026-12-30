@@ -94,7 +94,6 @@ final class VttySupervisor {
     private final Context appCtx;
     private final String instanceId;
     private final File rootfs;
-    private final String shell;
     private final File vttyDir;
     private final String[] binds;
     private final Object lifecycleLock = new Object();
@@ -108,12 +107,10 @@ final class VttySupervisor {
     private long generation;
     private int consecutiveCrashes;
 
-    VttySupervisor(Context ctx, String instanceId, File rootfs, String shell,
-                   File vttyDir, String[] binds) {
+    VttySupervisor(Context ctx, String instanceId, File rootfs, File vttyDir, String[] binds) {
         this.appCtx = ctx != null ? ctx.getApplicationContext() : null;
         this.instanceId = instanceId;
         this.rootfs = rootfs;
-        this.shell = shell;
         this.vttyDir = vttyDir;
         this.binds = binds != null ? binds.clone() : new String[0];
     }
@@ -255,12 +252,11 @@ final class VttySupervisor {
         }
         cleanVttyDirContents(vttyDir);
 
-        String execShell = (shell != null && !shell.isEmpty()) ? shell : "/bin/sh";
-        String cmd = UsbToolsLogic.buildVttyDaemonCommand();
         /* Run vtty-daemon with fakeRoot=true so it can manage /run/oronix/vtty even in
          * non-root (--ro-root) instances while keeping /run/oronix/vtty unwritable to user apps. */
-        GuestLaunchSpec spec = new GuestLaunchSpec(rootfs.getAbsolutePath(), execShell, binds, true, "", false, null);
-        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(appCtx, spec, cmd);
+        GuestLaunchSpec spec = GuestLaunchSpec.forDirect(rootfs.getAbsolutePath(), binds, true, "");
+        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnDirectPipe(
+            appCtx, spec, UsbToolsLogic.buildVttyDaemonArgv(), null, null);
         if (proc == null) {
             Log.w(TAG, "Failed to spawn vtty-daemon for " + instanceId);
             AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, LOG_SOURCE,

@@ -293,10 +293,10 @@ public final class GuestFsSync {
         }
     }
 
-    public static void syncRuntimeConfig(Context ctx, Instance inst) {
-        if (inst == null) return;
+    public static GuestConfigLogic.ResolvedGpuConfig syncRuntimeConfig(Context ctx, Instance inst) {
+        if (inst == null) return GuestConfigLogic.ResolvedGpuConfig.EMPTY;
         File rootfs = inst.rootfsDir();
-        if (!rootfs.isDirectory()) return;
+        if (!rootfs.isDirectory()) return GuestConfigLogic.ResolvedGpuConfig.EMPTY;
         SharedNixStore.ensureSharedNix(ctx);
         syncGuestUser(rootfs, inst.effectiveUsername(), inst.shell, true);
         syncInstanceNixLinks(ctx, inst);
@@ -312,8 +312,7 @@ public final class GuestFsSync {
         syncGuestProxy(inst.effectiveProxy(ctx), rootfs);
         syncGuestLocale(inst.effectiveLang(ctx), rootfs);
         syncGuestTimezone(ctx, rootfs);
-        Instance.EffectiveVkIcd vk = inst.resolveEffectiveVkIcd(ctx);
-        syncGuestGpu(vk.path, vk.custom, inst.effectiveZink(ctx), vk.guestEnv, inst, rootfs);
+        GuestConfigLogic.ResolvedGpuConfig gpu = syncGuestGpu(ctx, inst, rootfs);
         syncGuestCompat(inst.effectiveCompatGlycin(ctx), inst.effectiveCompatSandbox(ctx), rootfs);
         syncInstanceEnv(inst.extraEnv, rootfs);
         GuestScriptSync.ensureGuestScriptsSynced(ctx, rootfs);
@@ -328,6 +327,7 @@ public final class GuestFsSync {
         if (inst.sharedSsh) {
             InstanceProvisioner.sharedSshBindSpec(ctx, inst);
         }
+        return gpu;
     }
 
     private static final class NoFollowProbe {
@@ -1222,39 +1222,41 @@ public final class GuestFsSync {
         } catch (Throwable ignored) {}
     }
 
-    private static void syncGuestGpu(String rawIcd, boolean customIcd, boolean zink,
-                                     Map<String, String> extraSafeGpuEnv, Instance inst, File rootfs) {
-        String normIcd = GuestConfigLogic.normalizeVkIcdSpec(rawIcd);
-        String icd = normIcd != null ? normIcd : "";
-        /* Sections 3, 4, and 5 cannot check /run/user/0/wl-dmabuf dynamically, so ONLY populate
-         * them for explicit user customIcd; for ALL managed GPU configs pass "" so stale symlinks
-         * and managed sshd/environment blocks are actively removed (eliminates Mate 30 wl-dmabuf leak). */
-        String ungatedIcd = customIcd ? icd : "";
-
-        /* 1. Login profile (/etc/profile.d/oronix-gpu.sh) — only layer exporting LD_PRELOAD / Zink / GPU driver env. */
-        try {
-            File profDir = new File(rootfs, "etc/profile.d");
-            profDir.mkdirs();
-            File pf = new File(profDir, "oronix-gpu.sh");
-            if (icd.isEmpty()) {
-                PosixFs.removeIfFileOrSymlink(pf);
-            } else {
-                boolean hasEglVendor = false;
-                boolean hasDriDir = false;
-                if (zink) {
+    private static GuestConfigLogic.ResolvedGpuConfig syncGuestGpu(Context ctx, Instance inst, File rootfs) {
+        Instance.EffectiveVkIcd vk = inst.resolveEffectiveVkIcd(ctx);
+        String icd = GuestConfigLogic.normalizeVkIcdSpec(vk.path);
+        GuestConfigLogic.ResolvedGpuConfig gpu = GuestConfigLogic.ResolvedGpuConfig.EMPTY;
+        if (icd != null && !icd.isEmpty()) {
+            boolean zink = inst.effectiveZink(ctx);
+            boolean hasEglVendor = false;
+            boolean hasDriDir = false;
+            if (zink) {
+                try {
                     File eglVendor = GuestPathResolver.resolveGuestPath(rootfs, InstanceProvisioner.EGL_MESA_VENDOR);
                     hasEglVendor = eglVendor != null && eglVendor.isFile();
                     File driDir = GuestPathResolver.resolveGuestPath(rootfs, InstanceProvisioner.DRI_DRIVERS_DIR);
                     hasDriDir = driDir != null && driDir.isDirectory();
-                }
-                String body = GuestConfigLogic.buildGpuProfile(
-                    icd, zink, hasEglVendor, hasDriDir, customIcd, extraSafeGpuEnv);
-                if (!body.isEmpty()) {
-                    PosixFs.writeTextIfChanged(pf, body);
-                    try { Os.chmod(pf.getPath(), 0644); } catch (Throwable ignored) {}
-                } else {
-                    PosixFs.removeIfFileOrSymlink(pf);
-                }
+                } catch (Throwable ignored) {}
+            }
+            gpu = new GuestConfigLogic.ResolvedGpuConfig(icd, vk.custom, zink, hasEglVendor, hasDriDir, vk.guestEnv);
+        }
+        /* Sections 3, 4, and 5 cannot check /run/user/0/wl-dmabuf dynamically, so ONLY populate
+         * them for explicit user customIcd; for ALL managed GPU configs pass "" so stale symlinks
+         * and managed sshd/environment blocks are actively removed (eliminates Mate 30 wl-dmabuf leak). */
+        String ungatedIcd = gpu.customIcd ? gpu.icd : "";
+
+        /* 1. oronix-gpu.sh configures GPU, Zink and LD_PRELOAD for login shells. If a parent
+         * strips libzinkkopper.so, oronix_exec_policy.c restores it on glibc Wayland+GPU execve. */
+        try {
+            File profDir = new File(rootfs, "etc/profile.d");
+            profDir.mkdirs();
+            File pf = new File(profDir, "oronix-gpu.sh");
+            String body = GuestConfigLogic.buildGpuProfile(gpu);
+            if (body.isEmpty()) {
+                PosixFs.removeIfFileOrSymlink(pf);
+            } else {
+                PosixFs.writeTextIfChanged(pf, body);
+                try { Os.chmod(pf.getPath(), 0644); } catch (Throwable ignored) {}
             }
         } catch (Throwable ignored) {}
 
@@ -1266,7 +1268,7 @@ public final class GuestFsSync {
             if (!PosixFs.isSymlink(oronixDir) && (!oronixDir.exists() || oronixDir.isDirectory())) {
                 File vkIcdFile = new File(oronixDir, "vk-icd");
                 File vkIcdCustomFile = new File(oronixDir, "vk-icd-custom");
-                if (icd.isEmpty()) {
+                if (gpu.icd.isEmpty()) {
                     PosixFs.removeIfFileOrSymlink(vkIcdFile);
                     PosixFs.removeIfFileOrSymlink(vkIcdCustomFile);
                 } else {
@@ -1275,9 +1277,9 @@ public final class GuestFsSync {
                         try { Os.chmod(oronixDir.getPath(), 0755); } catch (Throwable ignored) {}
                     }
                     if (PosixFs.isSymlink(vkIcdFile)) PosixFs.removeIfFileOrSymlink(vkIcdFile);
-                    PosixFs.writeTextIfChanged(vkIcdFile, icd + "\n");
+                    PosixFs.writeTextIfChanged(vkIcdFile, gpu.icd + "\n");
                     try { Os.chmod(vkIcdFile.getPath(), 0644); } catch (Throwable ignored) {}
-                    if (customIcd) {
+                    if (gpu.customIcd) {
                         if (PosixFs.isSymlink(vkIcdCustomFile)) PosixFs.removeIfFileOrSymlink(vkIcdCustomFile);
                         PosixFs.writeTextIfChanged(vkIcdCustomFile, "1\n");
                         try { Os.chmod(vkIcdCustomFile.getPath(), 0644); } catch (Throwable ignored) {}
@@ -1351,8 +1353,7 @@ public final class GuestFsSync {
                     }
                 }
                 if (canCheck) {
-                    String home = inst != null ? inst.effectiveHome() : "/root";
-                    String desired = GuestConfigLogic.buildSshdGpuConf(ungatedIcd, home);
+                    String desired = GuestConfigLogic.buildSshdGpuConf(ungatedIcd, inst.effectiveHome());
                     if (GuestConfigLogic.shouldWriteManagedFile(existing, desired, GuestConfigLogic.MANAGED_SH_MARKER)) {
                         if (!sshDir.exists()) {
                             sshDir.mkdirs();
@@ -1387,6 +1388,7 @@ public final class GuestFsSync {
                 }
             }
         } catch (Throwable ignored) {}
+        return gpu;
     }
 
     private static void syncResolvConf(Context ctx, File rootfs) {

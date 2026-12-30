@@ -47,7 +47,7 @@ public final class JanuxArgvBuilderTest {
             GuestLaunchSpec rootfs = new GuestLaunchSpec(bad, SHELL, null, true, null, false, null);
             GuestLaunchSpec shell = new GuestLaunchSpec(ROOTFS, bad, null, true, null, false, null);
             check(JanuxArgvBuilder.build(JANUX, rootfs, "id") == null, "rootfs path");
-            check(JanuxArgvBuilder.build(JANUX, shell, "id") == null, "shell path");
+            check(!shell.valid && JanuxArgvBuilder.build(JANUX, shell, "id") == null, "shell path");
         }
         check(JanuxArgvBuilder.build(JANUX, valid, "i\0d") == null, "NUL in cmd");
         check(JanuxArgvBuilder.build(JANUX, spec(null, true, "a\0b"), "id") == null, "NUL in user");
@@ -59,6 +59,35 @@ public final class JanuxArgvBuilderTest {
             JANUX, "--try-cwd", "/", "--ro-root",
             "-w", "/tmp", "-w", "/var/tmp", "-w", "/run/user/0", "-w", "/root", "-w", "/mnt",
             "--", ROOTFS, SHELL, "-lc", "id");
+    }
+
+    private static void testDirect() {
+        String[] binds = {"/rt:/run/user/0", "/data:/work:rw"};
+        GuestLaunchSpec direct = GuestLaunchSpec.forDirect(ROOTFS, binds, false, "alice");
+        check(direct.valid && direct.shellPath == null && !direct.usbSdlHid && direct.displaySource == null,
+            "direct spec defaults");
+        String[] args = {"/bin/daemon", "--name", "two words", "", "$HOME; 'literal'"};
+        checkArgv(JanuxArgvBuilder.buildDirect(JANUX, direct, args), binds,
+            JANUX, "--try-cwd", "/home/alice", "--state-dir", "/rt/.sysv", "--ro-root",
+            "-w", "/tmp", "-w", "/var/tmp", "-w", "/run/user/0", "-w", "/home/alice", "-w", "/mnt",
+            "-w", "/work", "--", ROOTFS, "/bin/daemon", "--name", "two words", "", "$HOME; 'literal'");
+        for (String cmd : new String[] {null, "id"}) {
+            check(JanuxArgvBuilder.build(JANUX, direct, cmd) == null, "login accepted direct spec");
+        }
+        check(JanuxArgvBuilder.buildDirect(JANUX, null, args) == null, "direct null spec");
+        for (String bad : new String[] {null, "", "/bad\0path"}) {
+            check(JanuxArgvBuilder.buildDirect(bad, direct, args) == null, "direct janux path");
+            check(!GuestLaunchSpec.forDirect(bad, null, true, null).valid, "direct rootfs path");
+        }
+        for (GuestLaunchSpec bad : new GuestLaunchSpec[] {
+                GuestLaunchSpec.forDirect(ROOTFS, null, false, "guest"),
+                GuestLaunchSpec.forDirect(ROOTFS, null, true, "a\0b"),
+                GuestLaunchSpec.forDirect(ROOTFS, new String[] {"/bad\0bind"}, true, null)}) {
+            check(!bad.valid && JanuxArgvBuilder.buildDirect(JANUX, bad, args) == null, "invalid direct spec");
+        }
+        for (String[] bad : new String[][] {null, {}, {null}, {""}, {"b\0in"}, {"bin", null}, {"bin", "a\0b"}}) {
+            check(JanuxArgvBuilder.buildDirect(JANUX, direct, bad) == null, "invalid argv " + Arrays.toString(bad));
+        }
     }
 
     private static void testFakeRootAndNonRoot() {
@@ -151,6 +180,7 @@ public final class JanuxArgvBuilderTest {
 
     public static void main(String[] args) {
         testInvalidInputs();
+        testDirect();
         testFakeRootAndNonRoot();
         testRuntimePrecedence();
         testLoginAndHome();
