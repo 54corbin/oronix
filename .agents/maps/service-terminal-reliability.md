@@ -21,7 +21,8 @@
 
 ## Terminal and process contracts
 
-- Shared instance terminals and dedicated CLI scripts each pair a PTY with a loopback `TermServer` serving offline `app/assets/term/`. Activity recreation detaches the WebView. Keep the PTY and server alive for reattachment.
+- Returning home destroys only the shared terminal UI. Keep each PTY and loopback `TermServer` serving offline `app/assets/term/` alive across detachment. `TerminalSessionManager` builds tab snapshots from existing PTY records, not a `Bundle`. Reattach all running or starting shells for that instance and restore selection unless the task panel targets a tab.
+- Never restore sessions after ×, shell exit or instance stop. Isolate dedicated CLI document tabs from shared tabs and end their shells on document finish. Do not promise recovery after app process death or restoration of full WebView history or images.
 - `TerminalTabsLogic` keeps the main tab and up to seven independent shells. Closing a shell tab ends only its session. Keep SIXEL and iTerm2 image decoding bounded and offline. Run `make test-terminal` for frontend changes.
 - Bind only `127.0.0.1:0` and require a 128-bit `SecureRandom` token. Reject duplicate Origin headers. WebSocket Origin may be absent or exactly `http://127.0.0.1:<port>` or `http://localhost:<port>`. Reject `null` and cross-origin values.
 - Attribute live children via `/proc` and track guest `SIGKILL` separately from Android `ApplicationExitInfo`. On PTY spawn failure report `execve` errno to stderr using async-signal-safe operations before `_exit(127)`.

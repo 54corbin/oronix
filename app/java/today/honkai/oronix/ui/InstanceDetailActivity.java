@@ -289,7 +289,7 @@ public final class InstanceDetailActivity extends OronixActivity {
             LinearLayout restartBtn = UiKit.tonalButton(this, I18n.t(S.main_restart_btn), R.drawable.ic_refresh, p.greenBtnBg, p.greenBtnText, p.greenPill);
             restartBtn.setOnClickListener(v -> LinuxService.restartInstance(this, inst.id));
             LinearLayout termBtn = UiKit.tonalButton(this, I18n.t(S.tasks_term_title), R.drawable.ic_terminal, p.greenBtnBg, p.greenBtnText, p.greenPill);
-            termBtn.setOnClickListener(v -> openTerminal(inst.id));
+            termBtn.setOnClickListener(v -> TerminalActivity.openSharedTerminal(this, inst.id));
             btns.addView(stopBtn);
             btns.addView(restartBtn);
             btns.addView(termBtn);
@@ -297,7 +297,7 @@ public final class InstanceDetailActivity extends OronixActivity {
             LinearLayout startBtn = UiKit.tonalButton(this, I18n.t(S.common_start), R.drawable.ic_play, p.accentSoft, p.accentText, p.accentPressed);
             startBtn.setOnClickListener(v -> LinuxService.startInstance(this, inst.id));
             LinearLayout termBtn = UiKit.tonalButton(this, I18n.t(S.tasks_term_title), R.drawable.ic_terminal, p.surfaceMuted, p.textPrimary, p.surfacePressed);
-            termBtn.setOnClickListener(v -> openTerminal(inst.id));
+            termBtn.setOnClickListener(v -> TerminalActivity.openSharedTerminal(this, inst.id));
             btns.addView(startBtn);
             btns.addView(termBtn);
         }
@@ -479,12 +479,6 @@ public final class InstanceDetailActivity extends OronixActivity {
         i.setAction(ShortcutLaunchActivity.ACTION_LAUNCH);
         i.putExtra(ShortcutLaunchActivity.EXTRA_INSTANCE_ID, inst.id);
         i.putExtra(ShortcutLaunchActivity.EXTRA_APP_KEY, app.key);
-        startActivity(i);
-    }
-
-    private void openTerminal(String instId) {
-        Intent i = new Intent(this, TerminalActivity.class);
-        i.putExtra(TerminalActivity.EXTRA_INSTANCE_ID, instId);
         startActivity(i);
     }
 

@@ -49,6 +49,7 @@ public final class TerminalActivity extends SystemBarsActivity {
     public static final String EXTRA_INSTANCE_ID = "instance_id";
     static final String EXTRA_APP_KEY = "app_key";
     static final String EXTRA_TERM_ID = "term_id";
+    private static final String EXTRA_SELECTED_TAB = "selected_tab";
     private static final String STATE_TERM_ID = "dedicated_term_id";
 
     public static final class DedicatedTerminalInfo {
@@ -111,18 +112,22 @@ public final class TerminalActivity extends SystemBarsActivity {
         return false;
     }
 
+    public static boolean openSharedTerminal(Activity fg, String instId) {
+        return showSharedTerminal(fg, instId, TerminalTabsLogic.RESUME_SELECTION);
+    }
+
     public static boolean bringTerminalToFront(Activity fg, String instId, int termId) {
         if (fg == null || fg.isFinishing() || fg.isDestroyed()) return false;
         if (termId > 0) {
             TerminalSessionManager.DedicatedLaunchTarget found =
                 TerminalSessionManager.findDedicatedForBringToFront(termId);
             if (found == null) return false;
+            if (found.ownerTermId == 0) return showSharedTerminal(fg, found.instanceId, termId);
+            int selected = termId == found.ownerTermId ? 0 : termId;
             if (found.aliveActivity instanceof TerminalActivity) {
                 TerminalActivity terminal = (TerminalActivity) found.aliveActivity;
                 terminal.runOnUiThread(() -> {
-                    if (!isAlive(terminal)) return;
-                    if (terminal.dedicatedTermId == termId) terminal.selectTab(0);
-                    else if (terminal.shellTabs.containsKey(termId)) terminal.selectTab(termId);
+                    if (isAlive(terminal)) terminal.selectTab(selected);
                 });
             }
             if (found.aliveActivity == fg) return true;
@@ -132,7 +137,8 @@ public final class TerminalActivity extends SystemBarsActivity {
                 if (found.intentData != null) i.setData(found.intentData);
                 i.putExtra(EXTRA_INSTANCE_ID, found.instanceId);
                 i.putExtra(EXTRA_APP_KEY, found.appKey);
-                i.putExtra(EXTRA_TERM_ID, found.termId);
+                i.putExtra(EXTRA_TERM_ID, found.ownerTermId);
+                i.putExtra(EXTRA_SELECTED_TAB, selected);
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT
                     | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
                     | Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -142,12 +148,16 @@ public final class TerminalActivity extends SystemBarsActivity {
                 return false;
             }
         }
-        if (instId == null || instId.isEmpty()) return false;
+        return showSharedTerminal(fg, instId, 0);
+    }
+
+    private static boolean showSharedTerminal(Activity fg, String instId, int selected) {
+        if (!isAlive(fg) || instId == null || instId.isEmpty()) return false;
         Activity shared = TerminalSessionManager.findAliveSharedActivity(instId);
         if (shared != null) {
-            if (shared instanceof TerminalActivity) {
+            if (shared instanceof TerminalActivity && selected != TerminalTabsLogic.RESUME_SELECTION) {
                 TerminalActivity terminal = (TerminalActivity) shared;
-                terminal.runOnUiThread(() -> { if (isAlive(terminal)) terminal.selectTab(0); });
+                terminal.runOnUiThread(() -> { if (isAlive(terminal)) terminal.selectTab(selected); });
             }
             if (shared == fg) return true;
             if (shared.getTaskId() != fg.getTaskId() && moveActivityTaskToFront(fg, shared)) return true;
@@ -155,6 +165,7 @@ public final class TerminalActivity extends SystemBarsActivity {
         try {
             Intent i = new Intent(fg, TerminalActivity.class);
             i.putExtra(EXTRA_INSTANCE_ID, instId);
+            i.putExtra(EXTRA_SELECTED_TAB, selected);
             if (shared != null) i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
             fg.startActivity(i);
             return true;
@@ -175,8 +186,6 @@ public final class TerminalActivity extends SystemBarsActivity {
         return TerminalSessionManager.closeDedicatedTerminal(termId);
     }
 
-    private static final String STATE_TAB_IDS = "terminal_tab_ids";
-    private static final String STATE_SELECTED_TAB = "terminal_selected_tab";
     private final Map<Integer, ShellTab> shellTabs = new LinkedHashMap<>();
     private TerminalTabsLogic tabs;
     private LinearLayout tabRow;
@@ -240,11 +249,16 @@ public final class TerminalActivity extends SystemBarsActivity {
             return;
         }
         terminalInstance = inst;
-        tabs = new TerminalTabsLogic(savedInstanceState != null
-            ? savedInstanceState.getIntArray(STATE_TAB_IDS) : null,
-            savedInstanceState != null ? savedInstanceState.getInt(STATE_SELECTED_TAB, 0) : 0);
         AppCatalog.LinuxApp app = (appKey != null && !appKey.isEmpty()) ? AppCatalog.findApp(inst, appKey) : null;
-        if (app != null) WaylandServer.applyOrientation(this, inst.effectiveAppOrientation(app.key), false);
+        if (app != null) {
+            dedicatedTermId = resolveDedicatedTermId(savedInstanceState);
+            WaylandServer.applyOrientation(this, inst.effectiveAppOrientation(app.key), false);
+        }
+        // A task-list request targets a tab once. Recreation resumes the latest selection.
+        int requested = savedInstanceState == null && getIntent() != null
+            ? getIntent().getIntExtra(EXTRA_SELECTED_TAB, TerminalTabsLogic.RESUME_SELECTION)
+            : TerminalTabsLogic.RESUME_SELECTION;
+        tabs = TerminalSessionManager.restoreTabs(inst.id, dedicatedTermId, requested);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -283,10 +297,13 @@ public final class TerminalActivity extends SystemBarsActivity {
             Bitmap icon = AppCatalog.getCachedIcon(this, inst, app);
             if (icon == null) icon = AppCatalog.makeMonogram(app.name, 128);
             applyTaskDescription(app.name, icon);
-            dedicatedTermId = resolveDedicatedTermId(savedInstanceState);
             dedicatedUi = createDedicatedUi(dedicatedTermId);
             Uri intentData = getIntent() != null ? getIntent().getData() : null;
-            TerminalSessionManager.attachOrStartDedicated(this, dedicatedTermId, inst, app, intentData, dedicatedUi);
+            if (!TerminalSessionManager.attachOrStartDedicated(this, dedicatedTermId, inst, app, intentData, dedicatedUi)) {
+                dedicatedUi = null;
+                finish();
+                return;
+            }
         } else {
             sharedUi = createSharedUi(inst.id);
             TerminalSessionManager.registerSharedUi(sharedUi);
@@ -302,7 +319,9 @@ public final class TerminalActivity extends SystemBarsActivity {
             });
         }
         for (int id : tabs.ids()) {
-            if (id > 0) attachShellTab(id);
+            if (id == 0) continue;
+            ShellTab tab = createShellTab(id);
+            if (!TerminalSessionManager.reattachShell(inst.id, dedicatedTermId, tab.ui)) removeShellTab(id);
         }
         selectTab(tabs.selectedId());
     }
@@ -377,8 +396,11 @@ public final class TerminalActivity extends SystemBarsActivity {
         addTabButton.setOnClickListener(v -> {
             int id = TerminalSessionManager.allocateTermId();
             if (!tabs.add(id)) return;
-            attachShellTab(id);
-            selectTab(id);
+            ShellTab tab = createShellTab(id);
+            if (!TerminalSessionManager.attachOrStartDedicated(this, dedicatedTermId, terminalInstance, null, null, tab.ui)) {
+                removeShellTab(id);
+            }
+            selectTab(tabs.selectedId());
         });
         bar.addView(addTabButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
         return bar;
@@ -404,7 +426,7 @@ public final class TerminalActivity extends SystemBarsActivity {
             close.setContentDescription(I18n.t(S.term_close_tab, label));
             close.setOnClickListener(v -> UiKit.styledConfirmDialog(this, new UiKit.Palette(true),
                 I18n.t(S.term_close_tab, label), I18n.t(S.term_close_tab_message),
-                I18n.t(S.common_ok), true, () -> closeShellTab(id, true)));
+                I18n.t(S.common_ok), true, () -> TerminalSessionManager.closeDedicatedTerminal(id)));
             item.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
         }
         return item;
@@ -431,6 +453,7 @@ public final class TerminalActivity extends SystemBarsActivity {
 
     private void selectTab(int id) {
         if (!tabs.select(id)) return;
+        TerminalSessionManager.rememberSelection(instanceId, dedicatedTermId, id);
         if (webView != null) webView.evaluateJavascript("window.setCtrlSticky && window.setCtrlSticky(false)", null);
         ctrlSticky = false;
         if (ctrlBtn != null) ctrlBtn.setBackground(UiKit.rippleRound(this, 0xFF21262D, 0xFF30363D, 8f));
@@ -449,7 +472,7 @@ public final class TerminalActivity extends SystemBarsActivity {
         updateTabBar();
     }
 
-    private void attachShellTab(int id) {
+    private ShellTab createShellTab(int id) {
         ShellTab tab = new ShellTab(id);
         shellTabs.put(id, tab);
         tabRow.addView(createTab(id, I18n.t(S.term_shell_tab, id)));
@@ -485,22 +508,24 @@ public final class TerminalActivity extends SystemBarsActivity {
                     if (inc != null && inc.diagnosis.verdict != ReliabilityLogic.Verdict.USER_STOPPED) showSigkillBanner(inc);
                 });
             }
-            @Override public void closeFromManager() { update(() -> closeShellTab(id, false)); }
+            @Override public void closeFromManager() {
+                update(() -> {
+                    removeShellTab(id);
+                    selectTab(tabs.selectedId());
+                });
+            }
         };
-        Uri data = Uri.parse("oronix-term://shell/" + Uri.encode(instanceId) + "/" + id);
-        TerminalSessionManager.attachOrStartDedicated(this, id, terminalInstance, null, data, tab.ui);
+        return tab;
     }
 
-    private void closeShellTab(int id, boolean stop) {
+    private void removeShellTab(int id) {
         ShellTab tab = shellTabs.remove(id);
         if (tab == null) return;
         tab.closed = true;
         tabs.remove(id);
         tabRow.removeView(tabRow.findViewWithTag(id));
-        TerminalSessionManager.detachDedicatedUi(id, tab.ui, stop);
         if (webView == tab.view) webView = null;
         destroyTerminalView(tab.view);
-        selectTab(tabs.selectedId());
     }
 
     private static void destroyTerminalView(WebView view) {
@@ -594,10 +619,6 @@ public final class TerminalActivity extends SystemBarsActivity {
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         if (dedicatedTermId > 0) outState.putInt(STATE_TERM_ID, dedicatedTermId);
-        if (tabs != null) {
-            outState.putIntArray(STATE_TAB_IDS, tabs.ids());
-            outState.putInt(STATE_SELECTED_TAB, tabs.selectedId());
-        }
     }
 
     @SuppressWarnings("deprecation")
@@ -674,18 +695,20 @@ public final class TerminalActivity extends SystemBarsActivity {
     @Override
     protected void onDestroy() {
         if (dedicatedUi != null && dedicatedTermId > 0) {
-            boolean userClosing = isFinishing() && !isChangingConfigurations();
-            TerminalSessionManager.detachDedicatedUi(dedicatedTermId, dedicatedUi, userClosing);
+            if (isFinishing() && !isChangingConfigurations()) {
+                TerminalSessionManager.closeDedicatedTerminal(dedicatedTermId);
+            } else {
+                TerminalSessionManager.detachDedicatedUi(dedicatedUi);
+            }
             dedicatedUi = null;
         }
         if (sharedUi != null) {
             TerminalSessionManager.unregisterSharedUi(sharedUi);
             sharedUi = null;
         }
-        boolean userClosing = isFinishing() && !isChangingConfigurations();
         for (ShellTab tab : shellTabs.values()) {
             tab.closed = true;
-            TerminalSessionManager.detachDedicatedUi(tab.id, tab.ui, userClosing);
+            TerminalSessionManager.detachDedicatedUi(tab.ui);
             destroyTerminalView(tab.view);
         }
         shellTabs.clear();

@@ -1,6 +1,8 @@
 package today.honkai.oronix.platform;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import today.honkai.oronix.platform.TerminalTabsLogic.Session;
 
 public final class TerminalTabsLogicTest {
     private static int passed;
@@ -36,6 +38,40 @@ public final class TerminalTabsLogicTest {
         }
     }
 
+    private static void testReentryWithoutBundle() {
+        var sessions = Arrays.asList(new Session(9, "a", 0), new Session(2, "a", 0));
+        TerminalTabsLogic.rememberSelection(sessions, "a", 0, 9);
+        state(TerminalTabsLogic.restore(sessions, "a", 0, -1), 9, 0, 9, 2);
+        state(TerminalTabsLogic.restore(sessions, "a", 0, 99), 9, 0, 9, 2);
+        state(TerminalTabsLogic.restore(sessions, "a", 0, 2), 2, 0, 9, 2);
+        state(TerminalTabsLogic.restore(sessions, "a", 0, 0), 0, 0, 9, 2);
+        TerminalTabsLogic.rememberSelection(sessions, "a", 0, 0);
+        state(TerminalTabsLogic.restore(sessions, "a", 0, -1), 0, 0, 9, 2);
+    }
+
+    private static void testSessionIsolationAndRemoval() {
+        Session shared = new Session(1, "a", 0);
+        Session child = new Session(4, "a", 3);
+        var sessions = new ArrayList<>(Arrays.asList(shared, new Session(2, "b", 0),
+                new Session(3, "a", 3), child, new Session(5, "a", 0)));
+        TerminalTabsLogic.rememberSelection(sessions, "a", 0, 1);
+        TerminalTabsLogic.rememberSelection(sessions, "b", 0, 2);
+        TerminalTabsLogic.rememberSelection(sessions, "a", 3, 4);
+        state(TerminalTabsLogic.restore(sessions, "a", 0, 4), 1, 0, 1, 5);
+        state(TerminalTabsLogic.restore(sessions, "b", 0, -1), 2, 0, 2);
+        state(TerminalTabsLogic.restore(sessions, "a", 3, -1), 4, 0, 4);
+
+        check(!shared.closesWith(0), "Leaving the shared terminal does not close a shell");
+        check(child.closesWith(3) && !shared.closesWith(3), "Closing a CLI document targets its shells only");
+        sessions.removeIf(session -> session.closesWith(1));
+        state(TerminalTabsLogic.restore(sessions, "a", 3, -1), 4, 0, 4);
+        child.exited = true;
+        state(TerminalTabsLogic.restore(sessions, "a", 0, 1), 0, 0, 5);
+        state(TerminalTabsLogic.restore(sessions, "a", 3, 4), 0, 0);
+        sessions.clear();
+        state(TerminalTabsLogic.restore(sessions, "a", 0, 5), 0, 0);
+    }
+
     private static void testAddAndSelect() {
         TerminalTabsLogic tabs = new TerminalTabsLogic(null, 0);
         for (int id : new int[]{0, -1, Integer.MIN_VALUE}) {
@@ -59,6 +95,15 @@ public final class TerminalTabsLogicTest {
 
     private static void testCapacity() {
         check(TerminalTabsLogic.MAX_TABS == 8, "Capacity includes main tab");
+        var sessions = new ArrayList<Session>();
+        for (int i = 1; i <= 8; i++) sessions.add(new Session(i, "a", 0));
+        state(TerminalTabsLogic.restore(sessions, "a", 0, 8), 0, 0, 1, 2, 3, 4, 5, 6, 7);
+        check(!TerminalTabsLogic.canAddShell(sessions, "a", 0), "Stale UI cannot bypass live tab limit");
+        check(TerminalTabsLogic.canAddShell(sessions, "b", 0), "Capacity belongs to the instance");
+        sessions.remove(7);
+        check(!TerminalTabsLogic.canAddShell(sessions, "a", 0), "Seven shells fill the instance terminal");
+        sessions.get(0).exited = true;
+        check(TerminalTabsLogic.canAddShell(sessions, "a", 0), "Exited shell frees its slot on reentry");
         int[] restored = {-1, 0, 7, 7, 6, 5, 0, 4, 3, 2, 1, 8, 9};
         state(new TerminalTabsLogic(restored, 1), 1, 0, 7, 6, 5, 4, 3, 2, 1);
         state(new TerminalTabsLogic(restored, 8), 0, 0, 7, 6, 5, 4, 3, 2, 1);
@@ -102,6 +147,8 @@ public final class TerminalTabsLogicTest {
 
     public static void main(String[] args) {
         testEmptyAndRestore();
+        testReentryWithoutBundle();
+        testSessionIsolationAndRemoval();
         testAddAndSelect();
         testCapacity();
         testRemove();

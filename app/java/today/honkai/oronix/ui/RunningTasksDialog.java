@@ -205,7 +205,7 @@ public final class RunningTasksDialog {
         if (filter != null) {
             styled.addAction(I18n.t(S.tasks_open_terminal), p.surfaceMuted, p.textPrimary, p.surfacePressed, () -> {
                 styled.dismiss();
-                TerminalActivity.bringTerminalToFront(act, filter, 0);
+                TerminalActivity.openSharedTerminal(act, filter);
             });
         }
         styled.addAction(I18n.t(S.common_close), p.accentSoft, p.accentText, p.accentPressed, styled::dismiss);

@@ -61,9 +61,9 @@ final class TermServer {
     }
 
     private void fireOnExit() {
-        if (!exitFired.compareAndSet(false, true)) return;
         Runnable cb = onExit;
-        if (cb != null) cb.run();
+        // A short-lived shell can exit before setOnExit installs its listener.
+        if (cb != null && exitFired.compareAndSet(false, true)) cb.run();
     }
 
     boolean isRunning() {

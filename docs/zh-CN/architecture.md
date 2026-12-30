@@ -121,9 +121,11 @@ Oronix 内置零外部依赖的纯 C Wayland 合成器（`libwlbridge.so`），�
 
 `platform/TerminalActivity` 承载标签栏与每个标签独立的 WebView，`TerminalSessionManager` 管理共享终端与独立 Shell 会话。纯 JVM `platform/TerminalTabsLogic` 负责有序标签 ID、选中状态、恢复、不可移除的主标签及**总计 8 个标签的上限**；`platform/TerminalTabsLogicTest` 覆盖恢复校验、新建 / 切换 / 移除、容量限制与主标签保护。
 
+从共享终端返回主页只销毁页面。`TerminalSessionManager` 从现存 PTY 记录而非 `Bundle` 生成标签快照。重进同一实例时恢复所有运行中或启动中的 Shell，默认选中上次的标签，也可由任务面板指定目标标签。用 **×** 关闭、Shell 退出或实例停止后，相应会话不再恢复。专用 CLI 文档的标签与共享终端隔离，结束文档时清理其所属 Shell。不保证应用进程被杀后能恢复会话。
+
 终端前端在 `app/assets/term/` 中固定内置离线 `xterm.js` **5.5.0** 与适配版本 `@xterm/addon-image` **0.8.0**，图片渲染无需 CDN 或运行时依赖下载。每个标签的图片插件解析 PTY 字节流中的 **SIXEL** 与 **iTerm2 OSC 1337 内联图片（IIP）**。IIP 仅支持 PNG/JPEG/GIF 静态帧，**不支持 Kitty graphics**；`cat` 输出普通 PNG 字节不等于发送图片协议。前端不会自动读取 Android / 客体文件或获取远端图片。
 
-图片状态按标签隔离：缓存 **16 MiB**，单图 **4,194,304 像素**，SIXEL **单序列上限 8 MiB**，IIP **原始图片文件上限 8 MiB**（`iipSizeLimit` 检查声明的文件字节数，而非 Base64 编码负载）。Base64 传输量约为原文件的 4/3，解码还需要额外瞬时内存，因此这些限制**不是总进程内存上限**。超限图片不显示，旧缓存按 FIFO 淘汰并留下占位。切换标签保留图片状态，但页面重建仅保留 PTY 会话，服务端 scrollback 有限，不能承诺图片历史完整还原。旧 Android WebView 的上游透明 canvas 问题可能遮挡文本，必要时需更新 WebView；内置图片插件不代表修复了 `xtermjs/xterm.js` **#5343**。Shell 协议示例见[快速入门](getting-started.md#存储管理ssh终端与诊断报告)。
+图片状态按标签隔离：缓存 **16 MiB**，单图 **4,194,304 像素**，SIXEL **单序列上限 8 MiB**，IIP **原始图片文件上限 8 MiB**（`iipSizeLimit` 检查声明的文件字节数，而非 Base64 编码负载）。Base64 传输量约为原文件的 4/3，解码还需要额外瞬时内存，因此这些限制**不是总进程内存上限**。超限图片不显示，旧缓存按 FIFO 淘汰并留下占位。切换标签保留图片状态，但服务端回滚缓冲有限，页面重建后不保证恢复完整的 WebView 历史或图片。旧 Android WebView 的上游透明 canvas 问题可能遮挡文本，必要时需更新 WebView；内置图片插件不代表修复了 `xtermjs/xterm.js` **#5343**。Shell 协议示例见[快速入门](getting-started.md#存储管理ssh终端与诊断报告)。
 
 ### 统一源管理、扩展与组件中心及三级更新引擎
 
