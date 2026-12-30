@@ -26,11 +26,13 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - 分离 Vulkan ICD 导出与 Zink 垫片加载：冒号分隔的多路径自定义软件 ICD 完整保留且不启用 Zink，托管硬件驱动仅在启用 `wl-dmabuf` 时加载垫片
   - 与真实 Vulkan Loader 保持一致，仅在 `VK_DRIVER_FILES` 未定义时回退到 `VK_ICD_FILENAMES`，显式置空时不再回退
 - 修复运行 32 位 x86（i386）ELF 时误走 Box64 触发循环执行，以及多进程并发初始化状态目录与挂载顺序的边界问题
-  - 频道内置 Box64 仅支持 x86_64，不再默认将 i386 ELF 路由到 Box64（改返回 `ENOEXEC`），同时保留 Janux 通用 `--binfmt i386=<解释器>` 能力
+  - Oronix 默认只为 `x86_64` ELF 配置 Box64 候选解释器，执行未映射的 Linux `i386` ELF 时返回 `ENOEXEC`。Janux 仍支持显式指定 `--binfmt i386=<解释器>`
   - 修复并发初始化 `--state-dir` IPC 目录的竞态，以及相对宿主运行目录路径校验与非 root 重复挂载覆盖顺序
 
 #### 破坏性变更
 - 不再支持通过 Android 文件选择器从 Linux 应用直接保存到网盘或其他应用，请先保存到实例或挂载目录
+- 软件包频道下架 Oronix 自行维护的 `box64-wine` 软件包与预设，保留通用 Linux `--binfmt` 支持
+  - 已安装的软件包与既有 Wine 前缀不会被删除，但不再提供频道更新；恢复引用 `box64-wine` 的旧配置备份到新实例时，该软件包会被标记为缺失
 
 ### English
 
@@ -51,11 +53,13 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - Separates Vulkan ICD export from Zink shim loading so colon-separated custom software ICDs stay intact without enabling Zink, and managed hardware drivers preload the shim only when `wl-dmabuf` is active
   - Matches the Vulkan Loader by falling back to `VK_ICD_FILENAMES` only when `VK_DRIVER_FILES` is unset, not when explicitly set to empty
 - Fixed 32-bit x86 (i386) ELFs looping through Box64 and edge cases in concurrent state-dir init and bind precedence
-  - Drops the default i386-to-Box64 mapping since channel Box64 only supports x86_64 (returning `ENOEXEC` instead), while keeping generic `--binfmt i386=<interp>` support in Janux
+  - Oronix configures Box64 candidates only for `x86_64` ELF files by default. Running an unmapped Linux `i386` ELF returns `ENOEXEC`. Janux still accepts explicit `--binfmt i386=<interp>` rules
   - Fixes the concurrent `--state-dir` initialization race along with relative host runtime path validation and non-root duplicate runtime bind precedence
 
 #### Breaking Changes
 - Linux apps can no longer save straight to cloud drives or other apps through the Android file picker; save to the instance or a mounted folder first
+- Retired the Oronix-maintained `box64-wine` channel package and preset while preserving generic Linux `--binfmt` support
+  - Existing installations and Wine prefixes are left intact without further channel updates; restoring an older backup that references `box64-wine` into a new instance marks that package as missing
 
 ## v0.7.0 (2026-12-29)
 

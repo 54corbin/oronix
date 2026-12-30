@@ -80,7 +80,7 @@ make -C janux && make -C janux test
 
 Janux 默认使用调用者的真实 UID 和 GID，传入 `--fake-root` 可模拟 Root。`--try-cwd` 接收客体绝对路径，`--state-dir` 接收除 `/` 以外的宿主绝对路径。省略 `--state-dir` 时，共享状态保存在 `<rootfs>/dev/shm/.sysv`，缺少 `dev/shm` 目录时回退到 `<rootfs>/tmp/.janux-sysv`。遇到未知选项时，Janux 以状态码 2 退出。
 
-可按查找顺序为 `x86_64` 或 `i386` 重复传入 `--binfmt`。例如，`--binfmt x86_64=box64 --binfmt x86_64=/usr/bin/box64` 先在客体当前 `PATH` 的绝对路径目录中查找，再尝试固定的客体路径。Oronix 由 `JanuxArgvBuilder` 仅为 `x86_64` 传入 Box64 候选项（由于频道 Box64 未启用 `BOX32`，默认不映射 `i386`，调用方直接收到 `ENOEXEC`）。原有的 `ORONIX_BINFMT_*` 环境变量覆盖机制已移除。
+可按查找顺序为 `x86_64` 或 `i386` 重复传入 `--binfmt`。例如，`--binfmt x86_64=box64 --binfmt x86_64=/usr/bin/box64` 先在客体当前 `PATH` 的绝对路径目录中查找，再尝试固定的客体路径。Oronix 的 `JanuxArgvBuilder` 默认只为 `x86_64` ELF 配置 Box64 候选解释器。Linux `i386` ELF 没有默认映射，执行时返回 `ENOEXEC`。原有的 `ORONIX_BINFMT_*` 环境变量覆盖机制已移除。
 
 以下示例启动模拟 Root 的 Shell，挂载两个目录并显式指定状态目录。
 

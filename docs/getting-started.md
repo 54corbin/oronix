@@ -36,7 +36,6 @@ Presets come from the signed [`Era-Nova/oronix-channel-packages`](https://github
 | **Blender + Krita Creative Suite** | Blender, Krita, and Breeze icons with Zink enabled plus landscape and manual-IME presets tailored for stylus and touch workflows. |
 | **VSCodium + Zed Dev Workspace** | VSCodium, Zed Editor, Git, `ripgrep`, `fd`, `foot` terminal, and `zenity` native file dialogs with an unprivileged `dev` user, Zink, and browser/Electron sandbox compatibility. |
 | **Local Vulkan AI (`llama-cpp-vulkan`)** | `llama.cpp` (Vulkan backend), `vulkan-tools`, and `curl` with Zink enabled plus one-tap Vulkan AI device inspector and Llama.cpp WebUI launchers. |
-| **Windows Apps (Box64 + Wine · Experimental)** | ARM64-only preset with Box64, x86_64 Wine WoW64 (Wayland driver), DXVK, an unprivileged `wine` user, Zink/Turnip acceleration, and `.exe` / `winecfg` / Explorer / DXVK helpers. Requires Qualcomm Adreno with Turnip/Zink (see [GPU Acceleration](./gpu-acceleration.md#experimental-arm64-windows-apps-box64--wine--dxvk)). |
 | **CLI Workspace** | Lightweight terminal workspace built on the **`CLI` managed base** (no Xwayland/font/Mesa GUI overhead) with Git, `ripgrep`, `fd`, `htop`, `fastfetch`, `curl`, `tmux`, and Vim. |
 | **Minimal Default** | Pure Nix runtime base (`Desktop` or `CLI`) with no extra apps installed — add only the packages you want from the Store or terminal. |
 
@@ -91,7 +90,7 @@ Open **Settings → Permissions & Background → Android 12+ Phantom Process Lim
 You never need to write Nix code to customize an instance or app:
 
 - **Instance Environment Variables**: Open **Instance Settings (`⚙`) → Instance Environment Variables** (the unified, categorized, instant-save management screen opened via the top-right `⚙` button) to add `KEY=VALUE` pairs or unset inherited defaults with `!KEY` / `unset KEY` (synced to `/etc/oronix/instance-env.sh` and sourced by both shells and GUI app launches).
-- **Per-App Overrides & Channel Compat Rules**: Open any app's **Display & Launch Settings** to customize window mode, scale, CLI arguments, and per-app environment variables (also supporting `!KEY` / `unset KEY`). Built-in compatibility rules for Firefox, Electron/Chromium, VS Code, Zed, X11, and Wine come from the packages channel's `compat.json` and update together with the channel.
+- **Per-App Overrides & Channel Compat Rules**: Open any app's **Display & Launch Settings** to customize window mode, scale, CLI arguments, and per-app environment variables (also supporting `!KEY` / `unset KEY`). Built-in compatibility rules for Firefox, Electron/Chromium, VS Code, Zed, and X11 come from the packages channel's `compat.json` and update together with the channel.
 - **Zero-Rebuild User Shell Drop-In (`~/.config/oronix/profile.sh`)**: Open **Instance Settings (`⚙`) → Edit Config Files** and edit `~/.config/oronix/profile.sh` (listed first) for shell aliases, `PATH` tweaks, or exports — sourced immediately on every new shell and app launch with zero Nix rebuild.
 - **Update Base & Default Config Anytime**: Run **Instance Settings (`⚙`) → Update Base & Default Config** to move to the latest packages channel and download its base runtime and defaults without wiping your instance or overwriting your settings. You can also switch an instance between **`CLI`** and **`Desktop`** base profiles in **Instance Settings (`⚙`)**.
 

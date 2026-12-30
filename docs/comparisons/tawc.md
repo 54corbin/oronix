@@ -13,13 +13,13 @@
 
 Their fundamental split comes down to product focus:
 
-- **Oronix** aims to be a **lightweight, complete Linux desktop workstation out of the box**: a **~1.4 MB Gradle-free APK** pairing a shared `/nix` multi-instance ecosystem with open-source Mesa GPU acceleration (full OpenGL 4.6 + Vulkan 1.4), true multi-window / external display / VR casting, low-latency audio, rumble gamepads, pressure stylus / tablet mode, X11 CJK IME & file DnD, and Box64 + Wine presets.
+- **Oronix** aims to be a **lightweight, complete Linux desktop workstation out of the box**: a **~1.4 MB Gradle-free APK** pairing a shared `/nix` multi-instance ecosystem with open-source Mesa GPU acceleration (full OpenGL 4.6 + Vulkan 1.4), true multi-window / external display / VR casting, low-latency audio, rumble gamepads, pressure stylus / tablet mode, and X11 CJK IME & file DnD.
 - **TAWC** aims to deliver **faithful stock Linux distributions and meticulous open-source engineering**: a **~15 MB APK** running stock Arch Linux ARM or Debian sid (`pacman`/`apt`), reusing stock Android GLES drivers via forked `libhybris` (proven on Pixel 10 PowerVR), with polished single-screen phone UX, a native Termux multi-tab terminal, built-in SSH/SFTP with encrypted relay, and F-Droid reproducible builds.
 
 ### Pick by Your Device & Workflow
 
 - **Choose Oronix** if you:
-  - Have a **Qualcomm Snapdragon (Adreno)** or supported **MediaTek Dimensity / Xiaomi XRing O1 (experimental Mali v6–v14)** device and need **full Desktop OpenGL 4.6 + Vulkan 1.4** for **VS Code / Electron, Blender, Krita, Qt/KDE apps, games, or Box64 + Wine + DXVK**;
+  - Have a **Qualcomm Snapdragon (Adreno)** or supported **MediaTek Dimensity / Xiaomi XRing O1 (experimental Mali v6–v14)** device and need **full Desktop OpenGL 4.6 + Vulkan 1.4** for **VS Code / Electron, Blender, Krita, Qt/KDE apps, or games**;
   - Want **audio, rumble gamepads, stylus/tablet mode, split-screen multi-window rendering, external monitor projection, or browser/VR streaming (Aquicast)**;
   - Prefer **one-click presets, a graphical Package Store, mirror fallback, per-package rollback**, and zero-duplication multi-instance Nix;
   - Use an OEM ROM sensitive to repeated `execve` storms (such as **ColorOS 16**), or need out-of-the-box Android IME and drag-and-drop in X11 apps.
@@ -42,7 +42,7 @@ Their fundamental split comes down to product focus:
 | **Runtime & Speed** | `janux`: pure userspace `exec` + path/Nix caches (**1.7–6.9× faster** paths, **1.1–1.3×** spawn/build on Snapdragon 8 Elite); real `bwrap` + OverlayFS | `tawcroot`: kernel re-exec `execveat` (triggers ColorOS 16 kills); rock-solid POSIX signals, hardlinks & SysV IPC |
 | **Windows & Screens** | Independent `ASurfaceControl` layers; **true split-screen, external display, Aquicast multi-workspace VR cast** | Single foreground render (no external display / casting); **excellent single-screen modal scrim & zero-flash launch** |
 | **X11 (XWayland)** | Per-instance Nix `xwayland-satellite` (strong isolation, **X11 IME & DnD**, CPU 2D) | Bundled Bionic `Xwayland` (**zero-copy X11 GLES via `TAWC-DRI`**, solid popups; shared `:0`, no X11 IME/DnD) |
-| **Audio / Gamepad / Stylus / x86** | **All shipping** (AAudio playback + opt-in mic, 16-slot rumble gamepad, `zwp_tablet_v2` + Tablet Mode, Box64+Wine preset) | **Not implemented** (audio & x86 remain in `plans/`; gamepads & tablet protocol explicitly out of scope) |
+| **Audio / Gamepad / Stylus** | **All shipping** (AAudio playback + opt-in mic, 16-slot rumble gamepad, `zwp_tablet_v2` + Tablet Mode) | **Not implemented** (audio remains in `plans/`, gamepads & tablet protocol explicitly out of scope) |
 | **Terminal & Remote** | Offline `xterm.js` WebView; **Aquicast graphical/VR streaming** | **Native Termux multi-tab terminal** (`chsh` aware); **built-in SSH/SFTP + encrypted relay** |
 | **Android Integration** | Standard **`xdg-desktop-portal`** (OpenURI/FileChooser/dark mode) + zero-permission **SAF Files provider** + text/image clipboard & DnD | **`ando` CLI bridge** + visual `:ro` bind UI + **zero-Toast lazy text clipboard** |
 | **APK, Build & Distribution** | **~1.4 MB**, Gradle-free, zero AndroidX, full 16 KB alignment; GPL-3.0 / Commercial; EN + ZH | **~15 MB** (unstripped symbols), Gradle + Kotlin + Rust; **F-Droid reproducible builds**; GPL-3.0 APK; English-only |
@@ -53,14 +53,14 @@ Their fundamental split comes down to product focus:
 
 ### 1. What Linux environment do I get, and how do I install software?
 
-- **Oronix prioritizes low-friction multi-instance Nix:** All instances share a single `/nix` store, so creating a second environment takes seconds with zero duplicate downloads. Installs run with `--max-jobs 0` by default to prevent accidental on-phone C/C++ compilation, paired with 10 one-click presets (Starter + Niri Desktop, Dev, Blender+Krita, Vulkan AI, WPS, Box64+Wine), a graphical Store, mirror fallback, and per-package rollback. The trade-off is Nix's non-FHS layout (mitigated by `nix-ld` and `buildFHSEnv`) and no full-instance offline export archive yet.
+- **Oronix prioritizes low-friction multi-instance Nix:** All instances share a single `/nix` store, so creating a second environment takes seconds with zero duplicate downloads. Installs run with `--max-jobs 0` by default to prevent accidental on-phone C/C++ compilation, paired with one-click presets (Starter + Niri Desktop, Dev, Blender+Krita, Vulkan AI, WPS), a graphical Store, mirror fallback, and per-package rollback. The trade-off is Nix's non-FHS layout (mitigated by `nix-ld` and `buildFHSEnv`) and no full-instance offline export archive yet.
 - **TAWC prioritizes traditional stock distros:** You get genuine Arch Linux ARM or Debian sid with `pacman` or `apt`, standard FHS paths, aggressive NAND trimming (stripping firmware, kernel modules, docs), and production-grade `.tawc.tar.zst` full-instance export/import with trailing SHA-256 verification. The trade-off is CLI-first setup, zero cross-instance storage deduplication, and no atomic package rollback.
 
 ### 2. Which GPUs work, and why do some desktop apps run on one but not the other?
 
 This is the single biggest day-to-day difference — a clean trade-off between **full Desktop OpenGL compatibility** and **broad stock-driver hardware coverage**:
 
-- **Oronix (Open-source Mesa + Zink):** Guests stay pure `glibc`/Nix and run upstream **Turnip (Qualcomm Adreno)** or experimental **PanVK (Mali v6–v14)** with Mesa Zink, exposing **OpenGL 4.6, Vulkan 1.4, and GLES 3.2**. Even older Snapdragon devices whose stock Android drivers are stuck on Vulkan 1.1 get modern Vulkan 1.4. As a result, **VS Code / Electron (ANGLE Vulkan), Firefox, Blender, Krita, Qt/KDE, and Box64 + Wine + DXVK** all run hardware-accelerated. On GPUs without open-source direct drivers (Pixel 10 PowerVR, Samsung Xclipse, Mali-G2 v15), Oronix safely falls back to CPU rendering.
+- **Oronix (Open-source Mesa + Zink):** Guests stay pure `glibc`/Nix and run upstream **Turnip (Qualcomm Adreno)** or experimental **PanVK (Mali v6–v14)** with Mesa Zink, exposing **OpenGL 4.6, Vulkan 1.4, and GLES 3.2**. Even older Snapdragon devices whose stock Android drivers are stuck on Vulkan 1.1 get modern Vulkan 1.4. As a result, **VS Code / Electron (ANGLE Vulkan), Firefox, Blender, Krita, and Qt/KDE** all run hardware-accelerated. On GPUs without open-source direct drivers (Pixel 10 PowerVR, Samsung Xclipse, Mali-G2 v15), Oronix safely falls back to CPU rendering.
 - **TAWC (`libhybris` reusing stock Android drivers):** TAWC's shipping release loads the phone's own Bionic Android GLES/Vulkan drivers inside `glibc` processes via a heavily patched `libhybris` fork. Its big advantage is **vendor reach**: any ARM64 phone with working Android drivers — including **Pixel 10 (PowerVR)** and **Mali-G715 (120 FPS)** — gets zero-copy GLES acceleration, plus zero-copy X11 GLES via TAWC's custom `TAWC-DRI` Xwayland patch. However, stock Android drivers **lack Desktop OpenGL**:
   - Desktop GL apps (Blender, Krita, many desktop tools/games) have no hardware GL path;
   - TAWC's own `issues/` document that **Chromium's GPU process crashes and falls back to software**, **Qt Quick fails with 0 matching EGLConfigs**, and older Snapdragon stock drivers remain locked at Vulkan 1.1;
@@ -104,7 +104,7 @@ Rather than comparing numbers from different machines, we cross-compiled both ru
 - Both runtimes tie on untrapped syscalls (`getpid`, `pipe`, `readdir` at ~1.03–1.14× native), putting both far ahead of legacy `proot`.
 - `janux` leads by **1.7×–3.3×** on path resolution and deep trees, **6.86×** on immutable `/nix/store` negative lookups (only 1.36× native), and **1.07×–1.31×** on real `fork+exec`, `git status`, `gcc -O2`, and `python3` startup.
 - On SysV IPC (compiled out of Android kernels), `janux`'s in-process shared mapping beats `tawcroot`'s `ipc_broker` daemon by **2.2×–4.0×** — while `tawcroot` trades that IPC round-trip for full `msg*` queues, in-memory `/dev/shm`, and instant `SO_PEERCRED` `SEM_UNDO` recovery.
-- On supplementary Linux `x86_64` host microbenchmarks (expandable below), `tawcroot` essentially ties on `posix_spawn` (`1.03×`, keeping `CLONE_VFORK` via handoff) and runs faster on writable uncached store misses and unblocked `mprotect(PROT_EXEC)` (which `janux` conditionally traps to support Android Wine `execmod` fallback).
+- On supplementary Linux `x86_64` host microbenchmarks (expandable below), `tawcroot` essentially ties on `posix_spawn` (`1.03×`, keeping `CLONE_VFORK` via handoff) and runs faster on writable uncached store misses and unblocked `mprotect(PROT_EXEC)` (which `janux` conditionally traps to support the Android `execmod` fallback).
 
 ### 4. What is daily desktop & mobile usage like?
 
@@ -135,7 +135,7 @@ The two apps are strikingly complementary in day-to-day polish:
 | Mechanism | `janux` (Oronix) | `tawcroot` (TAWC) |
 | :--- | :--- | :--- |
 | **Binary format** | Unity Build `-static-pie` (0 relocs, preserves ASLR) | Multi-TU non-PIE `ET_EXEC` (fixed base for 2-IP seccomp allowlist across re-exec) |
-| **`execve` path** | Pure in-process userspace ELF loader; 16 KiB misaligned segment fallback + Wine `execmod` atomic `mremap` + Box64 binfmt | Kernel `execveat("/proc/self/exe")` + memfd state handoff; rejects 16 KiB misaligned ELF (`-EINVAL`), no Wine `execmod` or Box64 |
+| **`execve` path** | Pure in-process userspace ELF loader; 16 KiB misaligned segment fallback, atomic `mremap` for `execmod`, and Linux ELF dispatch via `--binfmt` | Kernel `execveat("/proc/self/exe")` + memfd state handoff; rejects 16 KiB misaligned ELF (`-EINVAL`) |
 | **Blocking syscalls & signals** | Blocking calls execute synchronously inside `SIGSYS` handler | **PC Rewind + 256-slot lock-free Handoff Trampoline + static blocking audit** — async signals (`SIGINT`/`SIGTERM`) never masked while blocked |
 | **Containers & nested seccomp** | **4,244 LOC dynamic Mount NS + userspace OverlayFS** (runs real `bwrap` / `buildFHSEnv`) + **real userspace nested `seccomp` cBPF VM** | Denies `mount`/`unshare` (`-EPERM`); guest `seccomp()` validates and returns fake success |
 | **Paths & hardlinks** | Zero resident hidden FDs; 3-tier path cache + `/nix/store` cache; lexical `..`; SELinux-denied hardlinks fall back to full file copy | 96 high reserved dirfds; strict `fs/namei.c` semantics (36,000 `openat2` fuzz checks); native `:ro` binds; **crash-recoverable journaled `linkstore`** + virtual `CAP_DAC_OVERRIDE` (`rescue.c`) |

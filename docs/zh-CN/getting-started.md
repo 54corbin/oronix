@@ -36,7 +36,6 @@ Oronix 让你无需 Termux、`proot` 或虚拟机，就能在未 Root 的 Androi
 | **Blender + Krita 创意套件** | Blender、Krita 与 Breeze 图标（默认开启 Zink），并为手写笔与触控工作流预设横屏与手动唤起软键盘。 |
 | **VSCodium + Zed 开发工作站** | VSCodium、Zed 编辑器、Git、`ripgrep`、`fd`、`foot` 终端与 `zenity` 原生文件对话框，预设非特权用户 `dev`、Zink 加速与浏览器/Electron 沙盒兼容。 |
 | **本地 Vulkan AI（`llama-cpp-vulkan`）** | `llama.cpp`（Vulkan 后端）、`vulkan-tools` 与 `curl`（默认开启 Zink），附带一键 Vulkan AI 设备检测与 Llama.cpp WebUI 启动入口。 |
-| **Windows 应用 (Box64 + Wine · 实验性)** | 仅限 ARM64 的预设，包含 Box64、x86_64 Wine WoW64（Wayland 驱动）、DXVK、非特权用户 `wine`、Zink/Turnip 加速及 `.exe` / `winecfg` / 资源管理器 / DXVK 辅助工具。需配合高通 Adreno GPU 与 Turnip/Zink 使用（详见 [GPU 硬件加速](./gpu-acceleration.md#实验性-arm64-windows-应用box64--wine--dxvk)）。 |
 | **CLI 工作区** | 基于 **`CLI` 托管底座**（无 Xwayland / 字体 / Mesa 图形开销）的轻量终端环境，包含 Git、`ripgrep`、`fd`、`htop`、`fastfetch`、`curl`、`tmux` 与 Vim。 |
 | **极简默认** | 纯净的 Nix 运行底座（`Desktop` 或 `CLI`），不含额外软件——按需从软件包商店或终端自行安装。 |
 
@@ -91,7 +90,7 @@ Oronix 让你无需 Termux、`proot` 或虚拟机，就能在未 Root 的 Androi
 定制实例与应用运行行为无需手写 Nix 配置：
 
 - **实例环境变量**：点击实例详情页右上角 `⚙` 打开统一的分类即时保存页 **实例设置（`⚙`）→ 实例环境变量**，按行填写 `KEY=VALUE` 或使用 `!KEY` / `unset KEY` 取消继承默认变量（自动同步至 `/etc/oronix/instance-env.sh`，同时对终端与图形应用生效）。
-- **单应用覆写与频道兼容规则**：在任意应用的 **编辑显示与启动设置** 中可自定义窗口模式、缩放、启动参数与单应用环境变量（同样支持 `!KEY` / `unset KEY`）。Firefox、Electron/Chromium、VS Code、Zed、X11 与 Wine 等默认兼容性配方来自软件包频道的 `compat.json`，随频道一起更新。
+- **单应用覆写与频道兼容规则**：在任意应用的 **编辑显示与启动设置** 中可自定义窗口模式、缩放、启动参数与单应用环境变量（同样支持 `!KEY` / `unset KEY`）。Firefox、Electron/Chromium、VS Code、Zed 与 X11 等默认兼容性配方来自软件包频道的 `compat.json`，随频道一起更新。
 - **零重建用户脚本（`~/.config/oronix/profile.sh`）**：打开 **实例设置（`⚙`）→ 编辑配置文件**，首项即可编辑 `~/.config/oronix/profile.sh`，用于编写常用别名、`PATH` 调整或自定义导出——每次新开终端或启动应用时即时生效，无需重建 Nix 环境。
 - **随时更新托管底座与默认配置**：在 **实例设置（`⚙`）→ 更新底座与默认配置** 可一键切换到最新的软件包频道并下载其中的底座与默认配置，不会清空实例也不会覆盖你的设置；你也可以随时在 **实例设置（`⚙`）** 中切换 **`CLI`** 与 **`Desktop`** 底座档位。
 

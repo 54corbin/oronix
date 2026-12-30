@@ -94,7 +94,7 @@ Oronix 内置零外部依赖的纯 C Wayland 合成器（`libwlbridge.so`），�
 - **`GuestProcessLauncher`** 每次启动 PTY 或管道进程时接收一份 `GuestLaunchSpec`。会话内的 Shell 从所属的运行中会话获取启动参数。守护进程通过 `GuestLaunchSpec.forDirect` 和 `spawnDirectPipe` 直接启动，跳过登录 Shell。快照校验用户名、推导家目录，并一次性解析绑定列表的前 128 个槽位，`null` 和空字符串也计入上限。
   - 去掉客体路径末尾的斜杠后，快照选取首条有效的 `/run/user/0` 绑定，并从 `-b` 中剔除后续重复的精确 `/run/user/0` 绑定（保留子路径绑定），确保静态挂载与 `--ro-root` 动态挂载表一致。若首条绑定可写且显式指定了宿主路径，相对路径会先转为绝对路径，再校验 UTF-8 长度不超过 4064 字节并用于探针和 `--state-dir`。若首条匹配仅写单一路径、只读或宿主路径过长，则关闭运行目录探针并省略 `--state-dir`。
 - **`JanuxArgvBuilder`** 将保留的每条绑定原样传给 `-b`（精确 `/run/user/0` 仅保留首条），在 rootfs 路径前用 `--` 结束选项解析。`buildDirect` 在 rootfs 之后原样追加客体参数向量。Shell 启动也走这条路径，传入配置的 Shell 和 `-l` 或 `-lc`。Janux 遇到未知选项时以状态码 2 退出。
-  - 构造器为 `x86_64` 传入五条 `--binfmt` 规则（不为 `i386` 默认映射，避免无 `BOX32` 的 Box64 对 Linux `i386` ELF 反复重入，直接返回 `ENOEXEC`）。Janux 先在客体当前 `PATH` 的绝对路径目录中查找 `box64`，再依次尝试 `/usr/local/bin`、`/usr/bin`、`/root/.nix-profile/bin` 和 `/run/current-system/sw/bin`。
+  - Oronix 默认通过 `--binfmt` 为 `x86_64` ELF 配置五个 Box64 候选解释器。Linux `i386` ELF 没有默认映射，执行时返回 `ENOEXEC`。Janux 先在客体当前 `PATH` 的绝对路径目录中查找 `box64`，再依次尝试 `/usr/local/bin`、`/usr/bin`、`/root/.nix-profile/bin` 和 `/run/current-system/sw/bin`。
   - 模拟 Root 时传入 `--fake-root`。非 Root 实例启用 `--ro-root`，可写路径（`-w`）总计最多 128 条。快照提供 5 条基础路径，并从受保护目录之外的可写绑定中提取最多 123 条不重复的自定义路径。
   - 非 Root 用户有用户名时，`--try-cwd` 指向 `/home/<用户名>`，其余情况指向 `/`。Janux 在挂载完成后按客体符号链接和绑定解析该路径。若无法进入目标目录，进程仍从 `/` 启动，`HOME` 保持不变。
   - 快照提供运行目录时，构造器传入 `--state-dir <runtimeHostDir>/.sysv`，用于存放 SysV IPC 和目录缓存的 `dirgen` 文件等共享状态。否则 Janux 使用 `<rootfs>/dev/shm/.sysv`，缺少 `dev/shm` 目录时回退到 `<rootfs>/tmp/.janux-sysv`。Janux 不从绑定推断状态目录。

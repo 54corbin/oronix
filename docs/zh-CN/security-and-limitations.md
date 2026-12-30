@@ -140,7 +140,7 @@ Oronix 完全运行在 Android 标准的非特权 `untrusted_app` 应用沙盒�
   - 当手动切换为 Android SAF 模式（或容器内未安装 `zenity` 与 `kdialog`）时，用 Android 选择器打开文件。已挂载目录或实例家目录内的文件直接使用真实路径，其他文件生成只读临时副本。
   - 保存与选目录始终使用 Linux 对话框，`zenity` 与 `kdialog` 均不可用时失败并提示。需要双向共享时，可保存到挂载目录，或在 Android 文件管理器中打开实例家目录。
 
-### Nix、打包格式与实验性 Windows 应用栈
+### Nix 与打包格式
 
 - **Bubblewrap 与 AppImage**：
   - 标准 `bwrap`（`--bind`、`--ro-bind`、`--dev`、`--proc`、`--tmpfs`、`--symlink`、`--remount-ro`、`--overlay`、`--tmp-overlay`、`--ro-overlay`、`--unshare-net`、`--unshare-all --seccomp`）与 Nix `buildFHSEnv` 均已通过 `janux` 的进程内动态挂载与用户态 OverlayFS 引擎提供支持，且默认导出 `APPIMAGE_EXTRACT_AND_RUN=1` 以免 FUSE 运行 Type-2 AppImage。
@@ -148,9 +148,6 @@ Oronix 完全运行在 Android 标准的非特权 `untrusted_app` 应用沙盒�
 - **Nix 构建与 GC Root**：
   - 安装软件包默认以 `--max-jobs 0`（仅使用二进制缓存）执行。未命中二进制缓存的包需要用户显式确认才允许本地构建，而大型编译会受限于移动端内存、温控与幽灵进程限制。
   - 在共享 `/nix` 的多实例之间，手动创建的间接 GC root（例如 `nix build -o /root/result`）不受自动保护。
-- **实验性 Windows 应用栈（`Box64 + Wine + DXVK`）**：
-  - 依赖高通 Adreno GPU 及 Turnip / Zink 加速。
-  - Box64 0.4.4 缺少 Wayland `data_control` / `wl_data_source` 包装，且不支持内核级反作弊及部分 x86_64 程序。
 
 ### 宿主机测试范围
 

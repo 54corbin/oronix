@@ -27,7 +27,7 @@
 - **进程内运行时（`janux`）**：`seccomp-bpf` + `SIGSYS` 热路径直通内核，免 `proot` 与虚拟机，支持 `bwrap` 与 OverlayFS。
 - **原生 Wayland 与无根 X11**：每个 Linux 应用对应独立 Android 窗口，支持外接投屏、数位板模式、可插拔外部 Linux 桌面 WM（`oronix-wm-v1`）与 `scrcpy --new-display` 虚拟屏适配。
 - **可选 GPU 硬件加速（Adreno 与实验性 Mali）**：高通 Adreno 支持双侧 Turnip，联发科天玑 / 小米玄戒 O1（Mali v6–v14）提供实验性 `PanVK-kbase` / 系统 Vulkan Mode 2A 加速，均经零拷贝 `dmabuf` 提供 Vulkan 与 Zink OpenGL 加速——驱动来自 packages 通道并按设备 GPU 匹配，客体侧支持全局默认共享与按实例固定、浏览全部已列出版本、本地 `.so`/`.zip` 导入，不支持的 GPU 自动回退 CPU。
-- **多实例 Nix、托管底座、便携备份与零编译商店**：共享 `/nix`、独立 glibc 实例（`Desktop` 与轻量 `CLI` 双档托管底座）、热更新应用兼容规则、一键便携 JSON 备份/分享与 SAF/URL 同步、`--max-jobs 0`、国内镜像，以及内置与自定义第三方一键预设（入门、CLI、开发、创作、AI、Box64+Wine）。
+- **多实例 Nix、托管底座、便携备份与零编译商店**：共享 `/nix`、独立 glibc 实例（`Desktop` 与轻量 `CLI` 双档托管底座）、热更新应用兼容规则、一键便携 JSON 备份/分享与 SAF/URL 同步、`--max-jobs 0`、国内镜像，以及内置与自定义第三方一键预设（入门、CLI、开发、创作、AI）。
 - **完整桌面集成**：低延迟 PulseAudio ↔ AAudio（播放与可选麦克风）、软键盘虚拟修饰键与自定义快捷键/改键、可选零网络权限 KeyBridge 与 UsbBridge（`/dev/bus/usb` OTG 透传与实时 `NETLINK_KOBJECT_UEVENT` 热插拔推送，支持 `libusb`/`fastboot`/`dfu-util`/`openocd`、可选 DualSense/Switch Pro 的 SDL HID `libusb` 直通、通知栏一键「断开 USB」熔断开关，并支持免重启热插拔的 `/mnt/usb` 可移动 USB 存储自动映射）伴生插件、震动虚拟手柄、原生文件框与系统文件互通、离线 `xterm.js` 及 Android 12+ 防杀护栏。
 - **约 1.4 MB 免 Gradle APK**：纯 Java 11 与 C 构建，零 AndroidX，无内置第三方 GPU 驱动。
 
@@ -66,10 +66,10 @@
 | **系统调用 / I/O** | 热路径直通；I/O 快 `proot` 6–30× | 热路径直通；路径/`exec` 慢于 `janux` | `ptrace` 路径/执行慢 | 原生快；`proot` 慢 | 客体原生；有 VM 开销 |
 | **GUI 与 GPU** | 内置 Wayland/X11；Turnip + 实验性 Mali PanVK（GL 4.6 / Vk 1.4） | 内置 Smithay/X11；`libhybris` 原厂 GLES（无桌面 GL） | 外接 `Termux:X11`/VNC | 另装 `Termux:X11` | 早期显示与 `virgl` |
 | **发行版与包** | 共享 `/nix` 多实例、商店与预设 | 原生 Arch ARM / Debian（`pacman`/`apt`） | 声明式 `nix-on-droid` | `pkg`/`apt`；多发行版 | Debian 手动装 Nix |
-| **生态与特色** | 音频、震动手柄、压感笔、外接屏、桌面 WM、Box64+Wine | 原生 Termux 终端、内置 SSH/SFTP 穿透、整机导出 | 命令行 / SSH 优先 | `Termux:API` / `Termux:Boot` | 真实内核（`systemd`/Docker/FUSE） |
+| **生态与特色** | 音频、震动手柄、压感笔、外接屏、桌面 WM | 原生 Termux 终端、内置 SSH/SFTP 穿透、整机导出 | 命令行 / SSH 优先 | `Termux:API` / `Termux:Boot` | 真实内核（`systemd`/Docker/FUSE） |
 | **设备与包体** | Android 10+ (`arm64`)；约 1.4 MB | Android 10+ (`arm64`)；约 15 MB（F-Droid） | Android 7+ (`arm64`) | Android 7+；需配套应用 | Pixel / 部分 Android 15+ |
 
-- **选 Oronix**：约 1.4 MB 开箱即用的全功能 Linux 桌面（OpenGL 4.6 / VS Code / Blender / Wine、音频、手柄/手写笔、分屏/外接屏/桌面 WM、共享 `/nix`）。
+- **选 Oronix**：约 1.4 MB 开箱即用的全功能 Linux 桌面（OpenGL 4.6 / VS Code / Blender、音频、手柄/手写笔、分屏/外接屏/桌面 WM、共享 `/nix`）。
 - **选 TAWC**：偏好原生 Arch/Debian（`pacman`/`apt`）、Pixel 10 PowerVR 等原厂 GLES 覆盖、原生 Termux 多标签终端、内置 SSH 穿透与 F-Droid 可复现构建。
 - **选 `nix-on-droid`**：偏好 `nix-on-droid switch` 与 Home Manager 驱动的声明式命令行。
 - **选 Termux**：需要零开销原生 Bionic 命令行、脚本与 `Termux:API` 系统联动。
@@ -120,7 +120,7 @@ adb shell "settings put global settings_enable_monitor_phantom_procs false"
 | :--- | :--- |
 | [快速入门](docs/zh-CN/getting-started.md) | 安装、预设、Nix 商店与镜像、存储/GC、`~/.ssh`、Android 12+ 防杀 |
 | [同类方案对比](docs/zh-CN/comparison.md) | Oronix 与 [TAWC](docs/zh-CN/comparisons/tawc.md)、`nix-on-droid`、Termux + `proot-distro`、AVF |
-| [GPU 硬件加速](docs/zh-CN/gpu-acceleration.md) | Adreno Turnip 与实验性 Mali PanVK + Zink、可选 Chromium/Electron `vGBM`、`oronix-gpu-smoke`、Box64+Wine+DXVK |
+| [GPU 硬件加速](docs/zh-CN/gpu-acceleration.md) | Adreno Turnip 与实验性 Mali PanVK + Zink、可选 Chromium/Electron `vGBM`、`oronix-gpu-smoke` |
 | [桌面、外接屏与 `scrcpy`](docs/zh-CN/desktop-and-casting.md) | Wayland/X11、输入/IME/拖放、音频/手柄/Portal、外接投屏、数位板、桌面 WM、`scrcpy --new-display` |
 | [键盘、输入法与 KeyBridge](docs/zh-CN/keyboard-and-ime.md) | 软键盘虚拟修饰键快捷路由、快捷键自定义与改键、可选零网络权限 KeyBridge 伴生插件 |
 | [性能基准](docs/zh-CN/benchmarks.md) | 完整 10 项 CPU 对比、Adreno 830 GPU 实测与已验证应用 |

@@ -90,16 +90,3 @@ nix shell nixpkgs#vulkan-tools nixpkgs#mesa-demos nixpkgs#glmark2 -c \
 
 - **条目**：`id`、`kind`（`turnip` 或 `panvk`）、名称与 `match` 表（`gpu`、`models`、`from`/`to`、`vendors`、`env`、`defaultHost`）。条目顺序即探测顺序。
 - **构建**：每个版本的宿主构建（Android Bionic `lib/libvulkan_*.so`）与客体构建（Linux glibc `lib/libvulkan_*.so` + `share/vulkan/icd.d/*.json`）都是 Nix derivation，随通道缓存并签名，Oronix 直接替换获取，不再下载压缩包。
-
----
-
-## 实验性 ARM64 Windows 应用（Box64 + Wine + DXVK）
-
-在已配置 Turnip 与 Zink 的 `arm64-v8a` 高通 Adreno 设备上，你可以通过软件包频道 [`Era-Nova/oronix-channel-packages`](https://github.com/Era-Nova/oronix-channel-packages) 提供的 **Windows 应用 (Box64 + Wine · 实验性)** 一键预设来体验 Windows 程序。
-
-- **工作原理**：结合 `janux` 的异构架构 ELF `binfmt` 路由、Box64、x86_64 Wine WoW64（原生 Wayland 驱动）与 DXVK（Direct3D 转 Vulkan）。首次启动会初始化 Wine 前缀与 DXVK，通常需要 1–2 分钟。
-- **运行要求**：高通 Adreno GPU，且已启用宿主与客体 Turnip 以及 Zink。
-- **已知注意事项**：
-  - Box64 0.4.4 缺少 Wayland `data_control` / `wl_data_source` 包装，因此 Box64 客户端暂不支持高级 Wayland 剪贴板扩展。
-  - 依赖内核级反作弊的程序以及部分 x86_64 Windows 软件暂不可用。
-  - 完整的运行时限制请参阅 [安全与已知限制](./security-and-limitations.md)。
