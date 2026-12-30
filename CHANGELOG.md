@@ -21,6 +21,8 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - 统一由 `GuestLaunchSpec` 与 `JanuxArgvBuilder` 构造启动参数与过滤后的宿主环境，Janux 默认使用真实凭据并通过 `--fake-root`、`--state-dir`、`--try-cwd`、`--binfmt` 显式配置（移除旧版 `ORONIX_BINFMT_*` 覆写）
 
 #### Bug 修复
+- 修复投屏时手机手柄无法操作原版 Minecraft Java 版的问题
+  - 识别到游戏窗口时自动切换为键鼠输入。也可点手柄顶栏的 **Minecraft** 手动切换，使用手柄模组时可切回标准手柄。
 - 修复带 `:ro`、`:rw` 或使用 `/sdcard` 等别名的挂载目录返回错误路径或多余副本的问题
 - 修复多路径自定义软件 Vulkan ICD 丢失配置及 `VK_DRIVER_FILES` 空值误回退的问题
   - 分离 Vulkan ICD 导出与 Zink 垫片加载：冒号分隔的多路径自定义软件 ICD 完整保留且不启用 Zink，托管硬件驱动仅在启用 `wl-dmabuf` 时加载垫片
@@ -48,6 +50,8 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - Unifies launch inputs and filtered host environment construction in `GuestLaunchSpec` and `JanuxArgvBuilder`, while Janux defaults to real credentials and accepts explicit `--fake-root`, `--state-dir`, `--try-cwd`, and `--binfmt` options (removing legacy `ORONIX_BINFMT_*` overrides)
 
 #### Fixed
+- Fixed the projected phone gamepad not controlling vanilla Minecraft Java Edition
+  - Recognized game windows automatically use keyboard and mouse input. Tap **Minecraft** in the gamepad toolbar to switch manually or return to standard controller input for mods.
 - Fixed wrong paths or needless copies for mounts that use `:ro`, `:rw` or aliases such as `/sdcard`
 - Fixed custom multi-path software Vulkan ICD configs being dropped and empty `VK_DRIVER_FILES` falling back unexpectedly
   - Separates Vulkan ICD export from Zink shim loading so colon-separated custom software ICDs stay intact without enabling Zink, and managed hardware drivers preload the shim only when `wl-dmabuf` is active

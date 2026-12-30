@@ -43,6 +43,7 @@ public final class ExternalDisplayController implements WaylandWindowHost {
     }
 
     interface TouchpadHostCallback {
+        void onProjectedWindowLeaving(int winId);
         void onProjectedWindowChanged(int winId, String title,
                                       int cachedImeState, int cachedImeHint,
                                       int cachedImePurpose, boolean cachedImeSuppressAuto,
@@ -452,6 +453,7 @@ public final class ExternalDisplayController implements WaylandWindowHost {
             int handbackWinId = projectedWinId;
             Activity oldCtrl = controllerActivity;
             TouchpadHostCallback oldCb = hostCallback;
+            if (oldCb != null && handbackWinId > 0) oldCb.onProjectedWindowLeaving(handbackWinId);
             ExternalProjectionHost.TeardownSnapshot snap = projectionHost.snapshotAndResetForStop();
 
             PortalBridge.syncFileChooserPolicy(monitor.getAppContext());
@@ -524,6 +526,8 @@ public final class ExternalDisplayController implements WaylandWindowHost {
             return true;
         }
 
+        // A key release can acquire Wayland keyboard focus. Drain it before detaching the old window.
+        if (hostCallback != null && projectedWinId > 0) hostCallback.onProjectedWindowLeaving(projectedWinId);
         projectionHost.detachProjectedWindow(projectedWinId);
         projectedWinId = targetWinId;
 

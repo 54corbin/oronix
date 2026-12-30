@@ -1,6 +1,6 @@
 package today.honkai.oronix.input;
 
-/** Geometry, touch ownership and Linux input frames for the phone on an external display. */
+/** Geometry, touch ownership and exclusive output routing for the projected phone gamepad. */
 public final class PhoneGamepadLogic {
     public enum Control {
         LEFT_STICK, RIGHT_STICK, DPAD,
@@ -19,6 +19,15 @@ public final class PhoneGamepadLogic {
     /** Arrays are reused after the call. Each frame includes exactly one final SYN_REPORT. */
     public interface Sink {
         void send(int winId, int[] types, int[] codes, int[] values, int count);
+    }
+
+    public interface KeyboardMouse {
+        void key(int winId, int evdev, boolean down);
+        void modifiers(int winId, int mask);
+        void button(int winId, int button, boolean down);
+        void wheel(int winId, int steps);
+        void move(int winId, float dx, float dy);
+        void setAiming(boolean active);
     }
 
     /** Geometry is shared by drawing and hit testing. One finger owns a control until lifted. */
@@ -64,6 +73,9 @@ public final class PhoneGamepadLogic {
     }
 
     private final Sink sink;
+    private final MinecraftGamepadLogic minecraft;
+    private boolean mapped, manual;
+    private int window;
     private final Pad[] pads = new Pad[Control.values().length];
     // Sticks, hat and triggers each have a second channel. One extra event ends the frame.
     private final int[] previous = new int[pads.length + 5];
@@ -71,18 +83,36 @@ public final class PhoneGamepadLogic {
     private final int[] codes = new int[types.length], values = new int[types.length];
     private int index, count, target;
 
-    public PhoneGamepadLogic(Sink sink) {
+    public PhoneGamepadLogic(Sink sink, KeyboardMouse keyboardMouse) {
         this.sink = sink;
+        minecraft = new MinecraftGamepadLogic(keyboardMouse);
         for (Control c : Control.values()) pads[c.ordinal()] = new Pad(c);
     }
 
     public Pad pad(Control c) { return pads[c.ordinal()]; }
 
-    /** Release to the old window before changing focus. Never inherit fingers across windows. */
-    public void setTarget(int winId) {
-        if (target == winId) return;
-        cancel();
-        target = Math.max(0, winId);
+    /** Focus can be temporarily suspended by a menu. Only a different window resets a manual choice. */
+    public void setTarget(int winId, String title, boolean focused) {
+        int next = focused ? Math.max(0, winId) : 0;
+        if (window != winId) manual = false;
+        boolean useMapping = manual ? mapped : winId > 0 && MinecraftGamepadLogic.matches(title);
+        if (target != next || mapped != useMapping) cancel();
+        window = winId;
+        target = next;
+        mapped = useMapping;
+    }
+
+    public boolean isMinecraft() { return mapped; }
+
+    public void toggleMinecraft() {
+        if (window <= 0) return;
+        cancel(); // Release through the old route before accepting any new fingers.
+        mapped = !mapped;
+        manual = true;
+    }
+
+    public void aimFrame(long frameNanos) {
+        if (mapped && target > 0) minecraft.aimFrame(target, frameNanos);
     }
 
     private void place(Control c, float x, float y, float halfW, float halfH) {
@@ -177,6 +207,7 @@ public final class PhoneGamepadLogic {
 
     /** Diff once per multi-pointer sample, not once per finger. No allocation on the input path. */
     public boolean flush() {
+        if (mapped) return minecraft.update(target, this);
         index = count = 0;
         for (Pad p : pads) {
             Control c = p.control;

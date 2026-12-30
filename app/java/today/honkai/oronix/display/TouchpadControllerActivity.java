@@ -490,17 +490,16 @@ public final class TouchpadControllerActivity extends Activity
     }
 
     private boolean syncGamepadFocus(boolean hasFocus) {
-        if (hasFocus && resumed && !isStartMenuOpen() && activeWinId > 0 && isAlive()) {
-            String instId = WaylandServer.resolveInstanceIdForWindow(activeWinId);
-            if (instId != null && !instId.isEmpty()) {
-                GamepadServer.setFocusedInstance(instId, activeWinId);
-                if (gamepadView != null) gamepadView.setTarget(activeWinId);
-                return true;
-            }
+        boolean focused = hasFocus && resumed && !isStartMenuOpen() && activeWinId > 0 && isAlive();
+        String instId = focused ? WaylandServer.resolveInstanceIdForWindow(activeWinId) : null;
+        boolean ready = instId != null && !instId.isEmpty();
+        if (ready) GamepadServer.setFocusedInstance(instId, activeWinId);
+        if (gamepadView != null) {
+            gamepadView.setTarget(activeWinId, activeTitle, ready);
+            topBar.syncMinecraft(gamepadView.isMinecraft(), activeWinId > 0);
         }
-        if (gamepadView != null) gamepadView.setTarget(0);
-        if (activeWinId > 0) GamepadServer.clearFocusedWindow(activeWinId);
-        return false;
+        if (!ready && activeWinId > 0) GamepadServer.clearFocusedWindow(activeWinId);
+        return ready;
     }
 
     private void togglePhoneGamepad() {
@@ -548,7 +547,7 @@ public final class TouchpadControllerActivity extends Activity
 
     private void closePhoneGamepad() {
         if (phonePad == null) return;
-        if (gamepadView != null) gamepadView.setTarget(0);
+        if (gamepadView != null) gamepadView.setTarget(0, "", false);
         phonePad.close();
         phonePad = null;
         if (gamepadView == null) return;
@@ -632,6 +631,12 @@ public final class TouchpadControllerActivity extends Activity
             @Override public void onDimButtonClicked() { oledDimmed = !oledDimmed; applyOledDimState(); }
             @Override public void onKbdButtonClicked() { ime.toggleManualIme(); }
             @Override public void onToggleGamepad() { dismissStartMenu(); togglePhoneGamepad(); }
+            @Override public void onToggleMinecraft() {
+                if (gamepadView == null || activeWinId <= 0) return;
+                dismissStartMenu();
+                gamepadView.toggleMinecraft();
+                topBar.syncMinecraft(gamepadView.isMinecraft(), true);
+            }
             @Override public void onAppsButtonClicked() { onToggleStartMenu(); }
             @Override public void onExitButtonClicked() { ExternalDisplayController.getInstance().stopProjection(true); }
         });
@@ -1045,6 +1050,10 @@ public final class TouchpadControllerActivity extends Activity
         if (keyboard != null) keyboard.onKeyBridgeDisconnected();
     }
 
+    @Override public void onProjectedWindowLeaving(int winId) {
+        if (winId == activeWinId && gamepadView != null) gamepadView.setTarget(0, "", false);
+    }
+
     @Override
     public void onProjectedWindowChanged(int winId, String title, int cachedImeState, int cachedImeHint,
                                          int cachedImePurpose, boolean cachedImeSuppressAuto, boolean cachedPointerLocked) {
@@ -1052,16 +1061,15 @@ public final class TouchpadControllerActivity extends Activity
         long nowMs = SystemClock.uptimeMillis();
         int prevWinId = activeWinId;
         if (prevWinId > 0 && prevWinId != winId) {
-            if (gamepadView != null) gamepadView.setTarget(0);
             if (keyboard != null) keyboard.resetForModalOverlay();
             mouseController.releaseAllButtons((int) nowMs, true);
             if (stylusController != null) stylusController.onActiveWindowChanging(nowMs);
             trackpadAdapter.cancelActiveGesture(nowMs);
         }
         activeWinId = winId;
-        boolean focusedNew = resumed && hasWindowFocus() && !isStartMenuOpen() && activeWinId > 0 && syncGamepadFocus(true);
-        if (prevWinId > 0 && prevWinId != winId && !focusedNew) GamepadServer.clearFocusedWindow(prevWinId);
         activeTitle = (title != null && !title.isEmpty()) ? title : (winId > 0 ? ("Linux #" + winId) : "");
+        boolean focusedNew = syncGamepadFocus(hasWindowFocus());
+        if (prevWinId > 0 && prevWinId != winId && !focusedNew) GamepadServer.clearFocusedWindow(prevWinId);
         if (topBar != null) topBar.setTitleText(activeWinId > 0 ? activeTitle : I18n.t(S.ext_no_window_short));
         if (activeWinId > 0) {
             WaylandServer.setSoftCursor(activeWinId, true);
@@ -1079,6 +1087,8 @@ public final class TouchpadControllerActivity extends Activity
         if (!isAlive()) return;
         if (winId == activeWinId && activeWinId > 0) {
             activeTitle = (title != null && !title.isEmpty()) ? title : ("Linux #" + winId);
+            // Native Wayland clients can publish both the title and instance attribution after mapping.
+            if (gamepadView != null) syncGamepadFocus(hasWindowFocus());
             if (topBar != null) topBar.setTitleText(activeTitle);
         }
         refreshWindowDock();

@@ -20,7 +20,7 @@ All five shared bridges use `SharedServiceLease` with one holder per instance ID
 - `janux/include/jx_vinput_proto.h` covers virtual evdev (major 13, minors 64+), hidraw (240), uevents and `FF_RUMBLE`. Zero caps means no rumble and remains a valid device.
 - Abstract AF_UNIX address `oxvd:<e|h><idx><r|w>:<16-hex-cookie>` preserves open mode across dup, fork, exec and SCM_RIGHTS. Order pending `write(EV_FF)` before control ioctls.
 - BLE HID keyboards may report `SOURCE_JOYSTICK` via Consumer Control `ABS_VOLUME`. Exclude OEM `uinput*` devices unconditionally. Retain exact touchscreen and internal zero-VID/PID alphabetic keyboard guards. Align virtual device filtering with physical keyboard detection.
-- During external projection, `GamepadServer.PhonePad` owns one non-rumbling slot without an Android input device. Route complete frames only to the focused window. Neutralize on blur, rotation and window changes. Invalidate the owner on bridge disable or last lease release.
+- During projection, `GamepadServer.PhonePad` reserves one non-rumbling slot. `PhoneGamepadLogic` routes touches exclusively to evdev or Minecraft keyboard/mouse output for the focused window. Release through the old route before switching modes or detaching focus. Cancel on blur and rotation. Invalidate the owner on bridge disable or last lease release.
 
 ## USB authority and teardown
 

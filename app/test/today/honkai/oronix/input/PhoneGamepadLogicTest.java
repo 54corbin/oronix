@@ -255,11 +255,12 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
 
     private void routing() {
         pad.layout(1920, 900, 3);
-        for (String title : new String[]{"Minecraft 26.4.1", "Minecraft* 1.21.4", "Minecraft"}) {
+        for (String title : new String[]{"Minecraft 26.4.1", "Minecraft 26.4.1 - 单人游戏", "Minecraft* 1.21.4",
+                                        "Minecraft 24w14a", "Minecraft: Java Edition", "Minecraft"}) {
             pad.setTarget(7, title, true);
             check(pad.isMinecraft(), title);
         }
-        for (String title : new String[]{"Minecraft Launcher", "HMCL", "Terminal"}) {
+        for (String title : new String[]{"Minecraft Launcher", "Minecraft 1.21 Guide", "Minecraft Dungeons", "HMCL", "Terminal"}) {
             pad.setTarget(7, title, true);
             check(!pad.isMinecraft(), title);
         }
@@ -275,6 +276,20 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         hold(Control.Y, "k18");
         pad.setTarget(8, "Terminal", true);
         check(!pad.isMinecraft() && frames == 2, "manual mapping crossed windows");
+    }
+
+    private void walkThresholds() {
+        pad.layout(1920, 900, 3);
+        pad.setTarget(7, "Minecraft", true);
+        press(Control.LEFT_STICK, 1);
+        Pad left = pad.pad(Control.LEFT_STICK);
+        for (float offset : new float[]{.22f, .30f, .22f, .18f}) {
+            pad.move(1, left.x() + offset * left.halfW(), left.y());
+            pad.flush();
+            if (offset == .30f) expectInput("7:k32+");
+            else if (offset == .18f) expectInput("7:k32-");
+            else expectInput(); // Same small deflection must not start or interrupt a walk.
+        }
     }
 
     private void interrupted(Runnable interrupt) {
@@ -348,6 +363,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         new PhoneGamepadLogicTest().ownership();
         new PhoneGamepadLogicTest().fullFrame();
         new PhoneGamepadLogicTest().mappedControls();
+        new PhoneGamepadLogicTest().walkThresholds();
         new PhoneGamepadLogicTest().routing();
         new PhoneGamepadLogicTest().interruptions();
         float slow = new PhoneGamepadLogicTest().aim(30);

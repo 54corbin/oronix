@@ -40,6 +40,7 @@ app/java/today/honkai/oronix/input/GraphicsTabletLogic.java
 app/java/today/honkai/oronix/input/ImePolicyLogic.java
 app/java/today/honkai/oronix/input/KeyBridgeLogic.java
 app/java/today/honkai/oronix/input/KeybindingLogic.java
+app/java/today/honkai/oronix/input/MinecraftGamepadLogic.java
 app/java/today/honkai/oronix/input/ModifierRailLogic.java
 app/java/today/honkai/oronix/input/PhoneGamepadLogic.java
 app/java/today/honkai/oronix/input/TrackpadLogic.java
