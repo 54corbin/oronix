@@ -65,7 +65,7 @@
   "ext.mc_confirm": "Confirm",
   "ext.mc_inventory": "Inventory",
   "ext.mc_jump": "Jump",
-  "ext.mc_look": "Swipe anywhere to look",
+  "ext.mc_look": "1 finger: aim · 2: scroll",
   "ext.mc_menu": "Menu",
   "ext.mc_next": "Next slot",
   "ext.mc_pick": "Pick",

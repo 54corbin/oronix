@@ -177,6 +177,11 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         super.onDetachedFromWindow();
     }
 
+    private static boolean isFinger(MotionEvent ev, int index) {
+        int tool = ev.getToolType(index);
+        return tool == MotionEvent.TOOL_TYPE_FINGER || tool == MotionEvent.TOOL_TYPE_UNKNOWN;
+    }
+
     @Override public boolean onTouchEvent(MotionEvent ev) {
         if (CapturedMouseController.isPhysicalMouseEvent(ev)) return false;
         int action = ev.getActionMasked();
@@ -185,30 +190,25 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
             return true;
         }
         if (action == MotionEvent.ACTION_DOWN) pad.cancel();
-        int index = ev.getActionIndex();
         Control selected = editor.selected();
         boolean lifting = action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_UP;
+        boolean landing = action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_DOWN;
+        int index = lifting || landing ? ev.getActionIndex() : -1;
+        // Establish the scroll midpoint, resume aim or click using this sample's other contacts,
+        // independent of the order Android assigned to the pointer indices.
         for (int i = 0; i < ev.getPointerCount(); i++) {
+            if (i == index) continue;
             int id = ev.getPointerId(i);
-            int tool = ev.getToolType(i);
-            if (tool != MotionEvent.TOOL_TYPE_FINGER && tool != MotionEvent.TOOL_TYPE_UNKNOWN) {
-                pad.release(id);
-            } else if (i == index && lifting) {
-                // Process the lift after the other contacts: Confirm uses this sample's cursor.
-                continue;
-            } else if (i == index && (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN)) {
-                if (!ModifierBarTouchBinder.isCanceledEvent(ev) && pad.down(id, ev.getX(i), ev.getY(i))
-                        && !pad.isLookPointer(id)) {
-                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-                }
-            } else {
-                pad.move(id, ev.getX(i), ev.getY(i));
-            }
+            if (isFinger(ev, i)) pad.move(id, ev.getX(i), ev.getY(i));
+            else pad.release(id);
         }
-        if (lifting) {
+        if (index >= 0) {
             int id = ev.getPointerId(index);
-            if (ModifierBarTouchBinder.isCanceledEvent(ev)) pad.release(id);
-            else pad.lift(id, ev.getX(index), ev.getY(index));
+            if (!isFinger(ev, index) || ModifierBarTouchBinder.isCanceledEvent(ev)) pad.release(id);
+            else if (lifting) pad.lift(id, ev.getX(index), ev.getY(index));
+            else if (pad.down(id, ev.getX(index), ev.getY(index)) && !pad.isLookPointer(id)) {
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            }
         }
         if (action == MotionEvent.ACTION_UP) pad.cancel();
         else pad.flush();
@@ -228,7 +228,7 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
             drawControl(canvas, p, false);
         }
         if (editor.selected() != null) drawControl(canvas, pad.pad(editor.selected()), true);
-        if (pad.isMinecraft() && area.pressed()) drawLook(canvas, area);
+        if (pad.isMinecraft() && area.pressed() && !pad.isScrolling()) drawLook(canvas, area);
     }
 
     private void drawControl(Canvas canvas, Pad p, boolean selected) {

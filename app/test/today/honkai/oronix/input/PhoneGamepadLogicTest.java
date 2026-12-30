@@ -432,7 +432,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         check(!pad.down(1, -1, 0) && !pad.down(1, Float.NaN, 2), "invalid look contact");
         for (int[] xy : new int[][] {{1,1}, {1,308}, {658,1}, {658,308}, {6,145}, {317,131}}) {
             check(pad.down(3, xy[0], xy[1]) && pad.isLookPointer(3), "missing background");
-            check(!pad.down(7, 4, 140) && !pad.down(3, 35, 24), "duplicate look owner");
+            check(!pad.down(3, 4, 140) && !pad.down(3, 35, 24), "duplicate look owner");
             int before = motions;
             pad.move(3, 96, 110); // Cross movement stick, hotbar and attack without activating them.
             pad.flush();
@@ -469,6 +469,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         pad.move(4, 120, 100);
         pad.flush();
         check(pad.isLookPointer(4), "cannot aim while mining");
+        check(!pad.down(5, 330, 150) && !pad.isScrolling(), "mining drag became a scroll");
         tap(Control.CONFIRM); // Shared left mouse button stays down until mining ends.
         pad.cancel();
         expectInput("7:b272-");
@@ -505,6 +506,103 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         pad.lift(1, p.x() + 8, p.y());
         pad.cancel();
         close(travelX, 2 * x);
+    }
+
+    private void twoFingerScroll(int d, boolean stick, boolean liftFirst) {
+        pad.layout(660 * d, 310 * d, d);
+        pad.setTarget(7, "Minecraft", true);
+        if (stick) tap(Control.LOOK_MODE);
+        tap(Control.LOOK_SPEED); // Look sensitivity must not change the wheel threshold.
+        check(pad.down(23, 310*d, 160*d), "first background finger");
+        pad.move(23, 340*d, 160*d);
+        pad.flush();
+        check(aiming == stick, "initial aim");
+        int before = motions;
+        check(pad.down(0, 420*d, 120*d) && pad.isScrolling() && !aiming, "second finger takes over");
+        check(pad.isLookPointer(23) && pad.isLookPointer(0) && !pad.down(0, 1, 1)
+            && !pad.down(17, 1, 1), "scroll pointer ownership");
+        pad.flush();
+        pad.aimFrame(100_000_000L);
+        pad.aimFrame(120_000_000L);
+        // Horizontal travel and opposite vertical movement leave the midpoint unchanged.
+        pad.move(0, 620*d, 80*d);
+        pad.move(23, 100*d, 200*d);
+        pad.flush();
+        pad.move(0, Float.NaN, 0);
+        pad.move(23, 0, Float.POSITIVE_INFINITY);
+        pad.flush();
+        expectInput();
+        for (int travel : new int[] {4, 12, 23, 28, 48, 0}) {
+            pad.move(23, 340*d, (160 - travel)*d);
+            pad.move(0, 420*d, (120 - travel)*d);
+            pad.flush();
+            if (travel == 0) expectInput("7:wheel-2");
+            else if (travel >= 24) expectInput("7:wheel1");
+            else expectInput();
+            check(!pad.flush(), "stationary fingers repeated a notch");
+        }
+        // The last 24 dp arrive only in POINTER_UP, including a fresh survivor coordinate.
+        int remaining = liftFirst ? 0 : 23;
+        pad.move(remaining, 370*d, 116*d);
+        pad.lift(liftFirst ? 23 : 0, 450*d, 116*d);
+        pad.flush();
+        expectInput("7:wheel1");
+        check(!pad.isScrolling() && pad.isLookPointer(remaining) && !aiming && motions == before,
+            "aim leaked during scroll or jumped on handoff");
+        pad.move(remaining, 390*d, 116*d);
+        pad.flush();
+        pad.aimFrame(200_000_000L);
+        pad.aimFrame(220_000_000L);
+        check(motions == before + 1 && travelX > 0 && travelY == 0, "single finger did not resume aim");
+        pad.lift(remaining, 390*d, 116*d);
+        pad.flush();
+        check(!aiming && !pad.pad(Control.RIGHT_STICK).pressed() && frames == 0, "scroll release");
+        expectInput();
+    }
+
+    private void scrollOwnership() {
+        pad.layout(660, 310, 1);
+        pad.setTarget(7, "Minecraft", true);
+        press(Control.LEFT_STICK, 1);
+        drag(Control.LEFT_STICK, 1, 0, -1);
+        press(Control.RT, 2);
+        press(Control.HOTBAR, 3);
+        pad.flush();
+        expectInput("7:k17+", "7:b272+", "7:k6+");
+        check(pad.down(4, 330, 160) && !pad.isScrolling() && pad.down(5, 410, 160), "independent contacts");
+        pad.move(4, 330, 130);
+        pad.move(5, 410, 130);
+        pad.flush();
+        expectInput("7:wheel1");
+        pad.move(5, 410, 50);
+        pad.release(4); // A canceled pointer does not commit a final step.
+        pad.flush();
+        check(!pad.isScrolling() && pad.isLookPointer(5) && motions == 0, "canceled finger handoff");
+        check(pad.down(4, 330, 160), "rejoin after cancel");
+        pad.move(4, 330, 141);
+        pad.move(5, 410, 31);
+        pad.flush();
+        expectInput(); // No remainder from the previous scroll.
+        tap(Control.LOOK_MODE);
+        check(!pad.isScrolling() && !pad.isLookPointer(4) && !pad.isLookPointer(5), "mode change");
+        pad.cancel();
+        expectInput("7:k17-", "7:b272-", "7:k6-");
+        for (Runnable interrupt : new Runnable[] {pad::cancel, () -> pad.layout(310, 660, 1),
+                () -> pad.setTarget(7, "Minecraft", false), () -> pad.editor().begin(), pad::toggleMinecraft}) {
+            pad.layout(660, 310, 1);
+            pad.setTarget(7, "Minecraft", true);
+            check(pad.down(4, 330, 160) && pad.down(5, 410, 160), "scroll before interrupt");
+            pad.move(4, 330, 60);
+            pad.move(5, 410, 60);
+            interrupt.run();
+            if (pad.editor().active()) pad.editor().finish(false);
+            pad.lift(4, 330, 60);
+            pad.lift(5, 410, 60);
+            pad.flush();
+            check(!pad.isScrolling() && !pad.pad(Control.RIGHT_STICK).pressed()
+                && !aiming && motions == 0 && frames == 0, "stale scroll after interrupt");
+            expectInput();
+        }
     }
 
     private void lookSettings() {
@@ -692,6 +790,11 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         close(new PhoneGamepadLogicTest().swipe(1, 32), swipe);
         close(new PhoneGamepadLogicTest().swipe(3, 32), swipe);
         new PhoneGamepadLogicTest().quickSwipe();
+        for (boolean stick : new boolean[] {false, true}) {
+            new PhoneGamepadLogicTest().twoFingerScroll(1, stick, true);
+            new PhoneGamepadLogicTest().twoFingerScroll(3, stick, false);
+        }
+        new PhoneGamepadLogicTest().scrollOwnership();
         new PhoneGamepadLogicTest().fullscreen();
         new PhoneGamepadLogicTest().steadyStick();
         new PhoneGamepadLogicTest().lookSettings();

@@ -52,6 +52,7 @@ public final class PhoneGamepadLogic {
         public float dx() { return dx; }
         public float dy() { return dy; }
         public boolean pressed() { return pointer >= 0; }
+        boolean owns(int id) { return pointer == id && id >= 0; }
         /** 1..9 while touching the Minecraft hotbar, otherwise 0. */
         public int slot() {
             if (control != Control.HOTBAR || !pressed()) return 0;
@@ -64,7 +65,7 @@ public final class PhoneGamepadLogic {
             return !round || ax * ax + ay * ay <= halfW * halfW;
         }
 
-        private void begin(int id, float px, float py) {
+        void begin(int id, float px, float py) {
             pointer = id;
             startX = px;
             startY = py;
@@ -72,7 +73,7 @@ public final class PhoneGamepadLogic {
             update(px, py);
         }
 
-        private void update(float px, float py) {
+        void update(float px, float py) {
             if (!control.tracksDrag()) return;
             // Rectangular look surface and hotbar use local pixels, never joystick normalization.
             if (control == Control.HOTBAR || (control == Control.RIGHT_STICK && !round)) {
@@ -95,7 +96,7 @@ public final class PhoneGamepadLogic {
             }
         }
 
-        private void release() { pointer = -1; dx = dy = 0f; }
+        void release() { pointer = -1; dx = dy = 0f; }
     }
 
     private final Sink sink;
@@ -117,8 +118,8 @@ public final class PhoneGamepadLogic {
         this.sink = sink;
         editor = new PhoneGamepadEditor(this, store);
         minecraft = new MinecraftGamepadLogic(keyboardMouse);
-        look = new MinecraftLookLogic(keyboardMouse);
         for (Control c : Control.values()) pads[c.ordinal()] = new Pad(c);
+        look = new MinecraftLookLogic(keyboardMouse, pad(Control.RIGHT_STICK));
     }
 
     public Pad pad(Control c) { return pads[c.ordinal()]; }
@@ -139,6 +140,7 @@ public final class PhoneGamepadLogic {
 
     public boolean isMinecraft() { return mapped; }
     public boolean isSwipeLook() { return look.isSwipe(); }
+    public boolean isScrolling() { return look.scrolling(); }
     public float lookSpeed() { return look.speed(); }
     public float lookStickX() { return look.stickX(); }
     public float lookStickY() { return look.stickY(); }
@@ -256,7 +258,7 @@ public final class PhoneGamepadLogic {
 
     private Pad owner(int id) {
         if (id >= 0) for (Pad p : pads) {
-            if (p.pointer == id && !(mapped && p.control == Control.RIGHT_STICK)) return p;
+            if (p.owns(id) && !(mapped && p.control == Control.RIGHT_STICK)) return p;
         }
         return null;
     }
@@ -271,10 +273,9 @@ public final class PhoneGamepadLogic {
             return true;
         }
         Pad area = pad(Control.RIGHT_STICK);
-        if (!mapped || area.pressed() || !area.contains(x, y)) return false;
-        area.begin(id, x, y);
-        look.begin(area);
-        return true;
+        // A drag from an action button can aim, but must not become half of a scroll.
+        if (!mapped || !area.contains(x, y) || owner(area.pointer) != null) return false;
+        return look.down(id, x, y);
     }
 
     public void move(int id, float x, float y) {
@@ -284,22 +285,19 @@ public final class PhoneGamepadLogic {
             p.update(x, y);
             return;
         }
-        if (!mapped || !Float.isFinite(x) || !Float.isFinite(y)) return;
+        if (!mapped || id < 0 || !Float.isFinite(x) || !Float.isFinite(y)) return;
         Pad area = pad(Control.RIGHT_STICK);
         // Ordinary action keys can also start a look. A resting finger never reserves the
         // gesture plane. Do not reassign another finger's swipe or steal movement/hotbar drags.
         if (p != null && !p.dragged && isDrag(x - p.startX, y - p.startY)) {
             p.dragged = true;
-            if (!area.pressed()) {
-                area.begin(id, p.startX, p.startY);
-                look.begin(area);
-            }
+            if (!area.pressed()) look.down(id, p.startX, p.startY);
         }
-        if (isLookPointer(id)) area.update(x, y);
+        look.move(id, x, y);
     }
 
     public boolean isLookPointer(int id) {
-        return mapped && id >= 0 && pad(Control.RIGHT_STICK).pointer == id;
+        return mapped && look.owns(id);
     }
 
     /** Final coordinates can arrive without a preceding MOVE. Only genuine lifts commit taps. */
@@ -312,13 +310,10 @@ public final class PhoneGamepadLogic {
         if (mapped) {
             Pad p = owner(id);
             if (isLookPointer(id) || (p != null && !p.control.tracksDrag())) move(id, x, y);
-            if (look.isSwipe()) look.update(target, pad(Control.RIGHT_STICK), density);
+            if (look.isSwipe() || look.scrolling()) look.update(target, density);
             if (p != null && !p.dragged && Float.isFinite(x) && Float.isFinite(y)) {
                 switch (p.control) {
-                    case LOOK_MODE:
-                        pad(Control.RIGHT_STICK).release();
-                        look.toggleMode();
-                        break;
+                    case LOOK_MODE: look.toggleMode(); break;
                     case LOOK_SPEED: look.cycleSpeed(); break;
                     default: minecraft.tap(target, p.control); break;
                 }
@@ -330,15 +325,17 @@ public final class PhoneGamepadLogic {
     /** Canceled contacts never produce a tap, even when Android reports a final position. */
     public void release(int id) {
         if (editor.active()) { editor.release(id); return; }
-        Pad area = pad(Control.RIGHT_STICK);
-        if (isLookPointer(id)) area.release();
+        if (mapped) look.release(id);
         Pad p = owner(id);
         if (p != null) p.release();
     }
 
     public void cancel() {
         editor.cancelDrag();
-        for (Pad p : pads) p.release();
+        for (Pad p : pads) {
+            if (mapped && p.control == Control.RIGHT_STICK) look.cancel();
+            else p.release();
+        }
         flush();
     }
 
@@ -356,7 +353,7 @@ public final class PhoneGamepadLogic {
     public boolean flush() {
         if (editor.active()) return false;
         if (mapped) {
-            boolean moved = look.update(target, pad(Control.RIGHT_STICK), density);
+            boolean moved = look.update(target, density);
             return minecraft.update(target, this) || moved;
         }
         index = count = 0;

@@ -2,20 +2,27 @@ package today.honkai.oronix.input;
 
 import today.honkai.oronix.input.PhoneGamepadLogic.Pad;
 
-/** The look surface owns one finger. Swipe measures travel, stick measures displacement from landing. */
+/** One finger aims by travel or stick displacement. A second background finger takes over for scrolling. */
 final class MinecraftLookLogic {
     private static final float[] SPEEDS = {1f, 1.5f, 0.6f};
     private static final float PIXELS_PER_DP = 3.5f;
+    private static final float DP_PER_NOTCH = 24f;
     private static final float STICK_PER_SECOND = 900f;
     private static final float FILTER_SECONDS = 0.035f;
 
     private final PhoneGamepadLogic.KeyboardMouse out;
+    private final Pad area;
+    private int second = -1;
+    private float secondX, secondY, scrollY;
     private boolean swipe = true;
     private int speed;
     private float originX, originY, targetX, targetY, filteredX, filteredY;
     private long lastFrame;
 
-    MinecraftLookLogic(PhoneGamepadLogic.KeyboardMouse out) { this.out = out; }
+    MinecraftLookLogic(PhoneGamepadLogic.KeyboardMouse out, Pad area) {
+        this.out = out;
+        this.area = area;
+    }
 
     boolean isSwipe() { return swipe; }
     float speed() { return SPEEDS[speed]; }
@@ -24,12 +31,54 @@ final class MinecraftLookLogic {
     float originX() { return originX; }
     float originY() { return originY; }
     void cycleSpeed() { speed = (speed + 1) % SPEEDS.length; }
-    void toggleMode() { stop(); swipe = !swipe; }
+    void toggleMode() { cancel(); swipe = !swipe; }
+    boolean scrolling() { return second >= 0; }
+    boolean owns(int id) { return id >= 0 && (area.owns(id) || id == second); }
 
-    void begin(Pad area) {
+    private void rebase() {
         originX = area.dx();
         originY = area.dy();
     }
+
+    boolean down(int id, float x, float y) {
+        if (scrolling()) return false;
+        if (!area.pressed()) {
+            area.begin(id, x, y);
+            rebase();
+        } else {
+            stop();
+            second = id;
+            secondX = x;
+            secondY = y;
+            scrollY = midpointY();
+        }
+        return true;
+    }
+
+    void move(int id, float x, float y) {
+        if (area.owns(id)) area.update(x, y);
+        else if (id == second) {
+            secondX = x;
+            secondY = y;
+        }
+    }
+
+    void release(int id) {
+        if (!owns(id)) return;
+        if (!scrolling()) { cancel(); return; }
+        // Either finger can lift first. Never turn the distance between fingers into aim.
+        if (area.owns(id)) area.begin(second, secondX, secondY);
+        second = -1;
+        rebase();
+    }
+
+    void cancel() {
+        second = -1;
+        area.release();
+        stop();
+    }
+
+    private float midpointY() { return (area.y() + area.dy() + secondY) * .5f; }
 
     private boolean moving() { return targetX != 0 || targetY != 0; }
 
@@ -41,12 +90,21 @@ final class MinecraftLookLogic {
         return true;
     }
 
-    boolean update(int winId, Pad area, float density) {
-        if (!area.pressed()) return stop();
+    boolean update(int winId, float density) {
+        if (!area.pressed()) return false;
+        if (scrolling()) {
+            // Sample both fingers together. Keep sub-notch travel and match natural touchpad scrolling.
+            float notch = DP_PER_NOTCH * density;
+            int steps = (int) ((scrollY - midpointY()) / notch);
+            if (steps == 0) return false;
+            scrollY -= steps * notch;
+            out.wheel(winId, steps);
+            return true;
+        }
         float x = area.dx() - originX, y = area.dy() - originY;
         if (swipe) {
             if (x == 0 && y == 0) return false;
-            begin(area);
+            rebase();
             float gain = PIXELS_PER_DP * speed() / density;
             out.move(winId, x * gain, y * gain);
             return true;

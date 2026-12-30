@@ -65,7 +65,7 @@
   "ext.mc_confirm": "确定",
   "ext.mc_inventory": "背包",
   "ext.mc_jump": "跳跃",
-  "ext.mc_look": "全屏滑动转向",
+  "ext.mc_look": "单指转向 · 双指滚动",
   "ext.mc_menu": "菜单",
   "ext.mc_next": "下一格",
   "ext.mc_pick": "选取",
