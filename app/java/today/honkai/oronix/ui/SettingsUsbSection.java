@@ -193,7 +193,7 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
                 if (snap.state == UsbBridgeClient.CompanionState.DISABLED_IN_ORONIX) {
                     LinearLayout enableBtn = UiKit.tonalButton(act, I18n.t(S.setsec_usb_btn_enable), 0,
                         p.accentSoft, p.accentText, p.accentPressed);
-                    enableBtn.setOnClickListener(v -> applyUsbBridgeEnabled(act, true, false));
+                    enableBtn.setOnClickListener(v -> applyUsbBridgeEnabled(act, true));
                     btns.addView(enableBtn);
 
                     LinearLayout openBtn = UiKit.tonalButton(act, I18n.t(S.setsec_usb_btn_open_companion), 0,
@@ -235,11 +235,11 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
         /* 2. Switches (USB Bridge + Removable Storage Auto-Mapping + Opt-In SDL HID libusb) */
         form.section(I18n.t(S.setsec_usb_sec_options), card -> {
             card.toggle(I18n.t(S.setsec_usb_enable_title), I18n.t(S.setsec_usb_enable_sub),
-                enabled, on -> applyUsbBridgeEnabled(act, on, true));
+                enabled, on -> applyUsbBridgeEnabled(act, on));
             if (companionVerified || enabled) {
                 card.toggle(I18n.t(S.setsec_usb_storage_title), I18n.t(S.setsec_usb_storage_sub),
                     storageMountEnabled, on -> {
-                        host.renderAfterSwitch();
+                        host.scheduleRender();
                         PrefsStore.setUsbStorageMountEnabled(act, on);
                         if (on) {
                             if (PrefsStore.isUsbBridgeEnabled(act) && UsbStorageManager.hasStoragePermission(act)) {
@@ -420,18 +420,16 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
         return instId;
     }
 
-    private void applyUsbBridgeEnabled(Activity act, boolean on, boolean fromSwitch) {
-        if (fromSwitch) host.renderAfterSwitch();
+    private void applyUsbBridgeEnabled(Activity act, boolean on) {
         LinuxService.setUsbBridgeEnabled(act, on);
         if (on && hasRunningUsbInstanceNeedingUsbRestart(act)) {
             Toast.makeText(act, I18n.t(S.setsec_usb_restart_hint_toast), Toast.LENGTH_LONG).show();
         }
-        if (!fromSwitch) host.render();
+        host.render();
     }
 
     private void onToggleInstanceUsb(Activity act, String instId, UiKit.SettingsRowViews row, boolean on) {
         boolean globalWasEnabled = PrefsStore.isUsbBridgeEnabled(act);
-        if (on && !globalWasEnabled) host.deferBackgroundRendersForSwitch();
         InstanceUsbToggleResult res = toggleInstanceUsb(act, instId, on);
         if (res == InstanceUsbToggleResult.INSTANCE_NOT_FOUND) {
             host.render();
@@ -447,7 +445,7 @@ final class SettingsUsbSection implements SettingsSectionActivity.SectionControl
         }
         boolean globalNowEnabled = PrefsStore.isUsbBridgeEnabled(act);
         if (globalNowEnabled != globalWasEnabled) {
-            host.renderAfterSwitch();
+            host.scheduleRender();
         } else {
             row.setSubtitle(formatInstanceUsbSubtitle(instId, on, globalNowEnabled));
         }

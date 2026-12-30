@@ -21,6 +21,7 @@
 - More than five actions need a full `OronixActivity` with categorized instant-save cards and preserved scroll. Group 2–6 related rows, omit decorative leading icons and avoid duplicate actions. Keep subtitles absent or one line when a right-hand value explains the row. Put warnings and technical detail on the subpage.
 - Wrap chip rows with `UiKit.flowRow()` and `ChipLinearLayout`. Keep watermarks subtle (alpha 0.16). Route actionable GPU badges to the appropriate fix or management screen via pure policy.
 - At 840 dp switch to a left rail with centered content. Allow wide catalog and detail views. Register `OnBackInvokedCallback` only on Settings. Back clears search, returns Home and then yields to native predictive back.
+- `OronixActivity` keeps one `FormBuilder` per page. `onRenderPage()` describes the whole page and `RetainedChildren` reuses rows by kind and title, so call `renderPage()` or `scheduleRenderPage()` directly from switch handlers. An inline form's `value()` must be the draft that `onDraftChanged()` updates.
 - Preserve focus, scroll and switch animation on updates. Coalesce redraws per frame without replacing active Settings search. Instance app search debounces typing (100 ms) and clears immediately. Respect `ValueAnimator.areAnimatorsEnabled()`.
 - Run file, network, Nix, logcat, `/proc`, `ApplicationExitInfo` and GPU work off-thread. Post results to a live UI owner.
 
@@ -33,7 +34,7 @@
 
 ## Known Debt (Do Not Imitate)
 
-`OronixActivity` uses `removeAllViews()` and `deferBackgroundRendersForSwitch()` to work around destructive rebuilds interrupting switches. Update persistent rows from their state owner. Avoid new delay flags. `AutoTransition` tracks view identity or ID, so applying it to a rebuild flashes the page and disrupts scroll restoration. Use it for persistent visibility changes.
+Segmented controls and views the caller builds (`custom()`, `surfaceCard()`, `addView()` and trailing views) are still replaced on every render, and `MainActivity` and several dialogs still redraw with `removeAllViews()`. `AutoTransition` tracks view identity or ID, so applying it to replaced views flashes the page. Use it for persistent visibility changes.
 
 ## Verification
 

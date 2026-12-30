@@ -207,7 +207,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
                 renderPermissions(form);
                 break;
             case SettingsSectionActivity.SECTION_RELIABILITY:
-                ReliabilityUi.renderReliabilitySection(host.activity(), host.palette(), host.page(), host::render);
+                ReliabilityUi.renderReliabilitySection(host.activity(), host.palette(), host.page(), form, host::render);
                 break;
             default:
                 break;
@@ -580,7 +580,6 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
             card.toggle(I18n.t(S.setsec_audio_mic_title), formatMicSubtitle(act), micEffective, (row, on) -> {
                 if (on) {
                     if (SystemSettingsIntents.hasRecordAudioPermission(act)) {
-                        host.deferBackgroundRendersForSwitch();
                         LinuxService.setMicEnabled(act, true);
                         row.setSubtitle(formatMicSubtitle(act));
                     } else {
@@ -589,7 +588,6 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
                         act.requestPermissions(new String[]{ Manifest.permission.RECORD_AUDIO }, REQ_MIC);
                     }
                 } else {
-                    host.deferBackgroundRendersForSwitch();
                     LinuxService.setMicEnabled(act, false);
                     row.setSubtitle(formatMicSubtitle(act));
                 }
