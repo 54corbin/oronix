@@ -10,7 +10,7 @@
 1. `make i18n` runs `tools/I18nCompiler.java` on JDK 11+ and writes generated sources and assets under `build/`.
 2. `make android-bins` targets `aarch64-linux-android29-clang`. Release strips all symbols from Janux and unneeded symbols elsewhere. Never bundle third-party GPU drivers.
 3. `make apk` compiles and links resources with `aapt2` and generated keep rules. Compile Java with `--release 11 -Xlint:deprecation` and remove inlined `S.class`. Release defaults to R8 with `build/mapping.txt`, debug to D8 (`USE_R8=0`).
-4. Run `tools/verify-dex-contracts.py` after either compiler. Preserve Manifest constructors, JNI anchors and native methods. Register new C `GetStaticMethodID` callbacks there and in `app/proguard-rules.pro`.
+4. Run `tools/verify-dex-contracts.py` after either compiler. Preserve Manifest constructors, JNI anchors and native methods. Register C `GetStaticMethodID` callbacks and reflective `EnumMap` keys there and in `app/proguard-rules.pro`. The phone gamepad needs `Profile.values()` and `Control.values()` even in the shrunk DEX.
 5. Use deterministic ZIP times (1980), deflated release libraries and `zipalign -f -p -z 4`, stored debug libraries and `zipalign -f -p 4`. `tools/sign-apk.sh` accepts `KEYSTORE_PROPERTIES`, `KEYSTORE` or the debug keystore. Check the packaged Manifest for Accessibility declarations with `aapt2 dump`.
 
 `make sync-assets` writes `app/assets/mirrors/mirrors.json` from the packages channel flake at `CHANNEL_PACKAGES_FLAKE`.
