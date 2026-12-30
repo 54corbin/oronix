@@ -13,13 +13,13 @@
 
 它们的核心分叉用一句话就能概括：
 
-- **Oronix** 追求的是**「开箱即用的轻量化全功能 Linux 桌面工作站」**：以约 **1.4 MB 免 Gradle APK** 交付共享 `/nix` 多实例生态、开源 Mesa GPU 加速（完整 OpenGL 4.6 + Vulkan 1.4）、多窗分屏/外接屏/VR 投屏、低延迟音频、震动手柄、手写笔、X11 中文输入/拖放与 Box64+Wine。
+- **Oronix** 追求的是**「开箱即用的轻量化全功能 Linux 桌面工作站」**：以约 **1.4 MB 免 Gradle APK** 交付共享 `/nix` 多实例生态、开源 Mesa GPU 加速（完整 OpenGL 4.6 + Vulkan 1.4）、多窗分屏/外接屏/VR 投屏、低延迟音频、震动手柄、手写笔、X11 中文输入与拖放。
 - **TAWC** 追求的是**「原汁原味的传统 Linux 发行版体验与极致的开源工程打磨」**：在约 **15 MB APK** 内整合原生 Arch ARM / Debian、借 `libhybris` 复用手机原厂 GLES 驱动（已实测跑通 Pixel 10 PowerVR）、优雅的手机单屏弹窗/启动过渡、原生 Termux 多标签终端、嵌入式 SSH/SFTP 公网穿透与 F-Droid 字节级可复现构建。
 
 ### 按你的手机和需求直接选
 
 - **优先选 Oronix**，如果你：
-  - 使用**高通骁龙（Adreno）**或**天玑/玄戒 O1（实验性 Mali v6–v14）**，需要完整 **Desktop OpenGL 4.6 / Vulkan 1.4** 来流畅运行 **VS Code / Electron、Blender、Krita、Qt/KDE、游戏或 Box64 + Wine + DXVK**；
+  - 使用**高通骁龙（Adreno）**或**天玑/玄戒 O1（实验性 Mali v6–v14）**，需要完整 **Desktop OpenGL 4.6 / Vulkan 1.4** 来流畅运行 **VS Code / Electron、Blender、Krita、Qt/KDE 或游戏**；
   - 需要**音频、游戏手柄震动、压感手写笔/数位板、平板分屏多窗口、外接显示器桌面、或浏览器/VR 投屏（Aquicast）**；
   - 喜欢**一键预设、中文图形商店、自动国内镜像与按包回滚**，或多实例共享 `/nix` 省流量省空间；
   - 使用对频繁 `execve` 敏感的国产系统（如 **ColorOS 16**），或需要 X11 应用开箱中文软键盘输入与文件拖放。
@@ -42,7 +42,7 @@
 | **运行时与速度** | `janux`：纯用户态 `exec` + 路径/Nix 缓存（骁龙 8 Elite 同机路径快 **1.7–6.9×**、进程/编译快 **1.1–1.3×**），支持真 `bwrap`/OverlayFS | `tawcroot`：内核重执行 `execveat`（部分国产 ROM 如 ColorOS 16 易触发杀进程）；POSIX 信号/硬链接/SysV 极严谨 |
 | **多窗口与大屏** | 独立 `ASurfaceControl` 图层；**真分屏并发、外接显示器、Aquicast 多工作区 VR 投屏** | 单前景重绘（无外屏/无投屏）；**手机单屏弹窗留在父页+遮罩与零闪烁启动极佳** |
 | **X11（XWayland）** | 每实例独立 Nix `xwayland-satellite`（强隔离、**支持 X11 中文 IME 与文件拖放**，无 X11 3D） | 内置魔改 Bionic `Xwayland`（**支持 X11 GLES 零拷贝**、弹窗极稳；共享 `:0`，无 X11 IME/拖放） |
-| **音频 / 手柄 / 手写笔 / x86** | **全部可用**（AAudio 播放与可选麦克风、16 路震动手柄、压感笔/数位板、Box64+Wine 预设） | **当前均未实现**（音频、x86 仍在 `plans/` 规划，手柄/压感笔明确不在范围内） |
+| **音频 / 手柄 / 手写笔** | **全部可用**（AAudio 播放与可选麦克风、16 路震动手柄、压感笔/数位板） | **当前均未实现**（音频仍在 `plans/` 规划，手柄/压感笔明确不在范围内） |
 | **终端与远程连接** | 离线 `xterm.js` WebView 终端；**Aquicast 图形/VR 投屏** | **原生 Termux 多标签终端**（支持 `chsh`）；**内置 SSH/SFTP + 加密公网穿透** |
 | **Android 互通** | 标准桌面 **`xdg-desktop-portal`**（点链接/文件框/暗黑模式）+ 零权限 **SAF 文件提供器** + 图文剪贴板/拖放 | **`ando` CLI 命令桥** + 可视化 `:ro` 目录绑定 + **零 Toast 延迟纯文本剪贴板** |
 | **APK 体积与分发** | **~1.4 MB**，免 Gradle/无 AndroidX，全量 16 KB 对齐；GPL-3.0 / 商业双许可；中英双语 | **~15 MB**（保留符号），Gradle + Kotlin + Rust；**F-Droid 可复现构建**；成品 GPL-3.0；纯英文 |
@@ -53,14 +53,14 @@
 
 ### 1. 装什么系统？平时怎么装软件？
 
-- **Oronix 走的是「省心多实例 + 防手机编译」路线**：所有实例共享一份 `/nix` 存储，新建第二个环境几乎秒开、不重复下载；默认开启 `--max-jobs 0` 防止手机端误触发漫长的源码编译，内置 10 套一键预设（入门/Niri 桌面、开发、Blender/Krita、AI、WPS、Box64+Wine 等）、图形商店、6 个国内镜像与按包回滚。缺点是少量非 Nix 打包的传统 Linux 脚本需要适应 `nix-ld` 或 `buildFHSEnv`，且目前缺少整机离线迁移包。
+- **Oronix 走的是「省心多实例 + 防手机编译」路线**：所有实例共享一份 `/nix` 存储，新建第二个环境几乎秒开、不重复下载；默认开启 `--max-jobs 0` 防止手机端误触发漫长的源码编译，提供一键预设（入门/Niri 桌面、开发、Blender/Krita、AI、WPS 等）、图形商店、6 个国内镜像与按包回滚。缺点是少量非 Nix 打包的传统 Linux 脚本需要适应 `nix-ld` 或 `buildFHSEnv`，且目前缺少整机离线迁移包。
 - **TAWC 走的是「传统标准发行版」路线**：直接装原版 Arch Linux ARM 或 Debian sid，打开终端就是熟悉的 `pacman -S` / `apt install`，标准 `/usr` 目录结构零学习成本，并对系统做了激进瘦身（剔除固件、内核模块、文档），还内置了带尾部 SHA-256 校验的 `.tawc.tar.zst` **整机导出/导入**。缺点是首次需要自己命令行配齐桌面和中文环境、多实例之间无法共享去重，且没有包级原子回滚。
 
 ### 2. 显卡加速谁更强？为什么有的桌面软件一个能跑、一个跑不了？
 
 这是普通用户体感差异**最大**的地方——本质是**「完整桌面 OpenGL 能力」**与**「全厂商原厂芯片覆盖」**的路线取舍：
 
-- **Oronix（开源 Mesa 驱动 + Zink）**：在客体保持纯净 Linux `glibc` 环境，用开源 **Turnip（高通 Adreno）** 或实验性 **PanVK（Mali v6–v14）** 配合 Mesa Zink 提供完整的 **OpenGL 4.6 + Vulkan 1.4 + GLES 3.2**。哪怕是原厂驱动停留在 Vulkan 1.1 的旧款骁龙手机，照样能获得现代 Vulkan 1.4。因此 **VS Code / Electron（ANGLE Vulkan）、Firefox、Blender、Krita、Qt/KDE 以及 Box64 + Wine + DXVK** 都能正常硬件加速；代价是遇到暂无开源驱动的芯片（如 Pixel 10 PowerVR、Samsung Xclipse、Mali-G2 v15）时只能自动回退 CPU 软渲染。
+- **Oronix（开源 Mesa 驱动 + Zink）**：在客体保持纯净 Linux `glibc` 环境，用开源 **Turnip（高通 Adreno）** 或实验性 **PanVK（Mali v6–v14）** 配合 Mesa Zink 提供完整的 **OpenGL 4.6 + Vulkan 1.4 + GLES 3.2**。哪怕是原厂驱动停留在 Vulkan 1.1 的旧款骁龙手机，照样能获得现代 Vulkan 1.4。因此 **VS Code / Electron（ANGLE Vulkan）、Firefox、Blender、Krita 以及 Qt/KDE** 都能正常硬件加速；代价是遇到暂无开源驱动的芯片（如 Pixel 10 PowerVR、Samsung Xclipse、Mali-G2 v15）时只能自动回退 CPU 软渲染。
 - **TAWC（`libhybris` 复用手机原厂驱动）**：TAWC 正式版直接在 `glibc` 进程里通过魔改 `libhybris` 调用手机自带的 Android 闭源 GLES/Vulkan 驱动。它的最大好处是**不挑 GPU 厂商**——只要手机本身有正常 Android 驱动，包括 **Pixel 10（PowerVR）** 和 **Mali-G715（120 FPS）** 都能拿到零拷贝硬件加速，甚至通过内置的 `TAWC-DRI` 补丁打通了 X11 GLES 加速。但手机原厂驱动天生**没有 Desktop OpenGL**，导致 TAWC 正式版里：
   - 依赖桌面 OpenGL 的软件（Blender、Krita、部分终端/游戏）无法硬件加速；
   - 源码 `issues/` 已确认 **Chromium GPU 进程会连续崩溃回退软渲染**、**Qt Quick 因缺少 `EGL_OPENGL_BIT` 直接报错**、旧款骁龙手机原厂驱动锁死 Vulkan 1.1；
@@ -135,7 +135,7 @@
 | 技术机制 | `janux` (Oronix) | `tawcroot` (TAWC) |
 | :--- | :--- | :--- |
 | **二进制形态** | Unity Build `-static-pie`（0 重定位，保留 ASLR） | 多 TU 非 PIE `ET_EXEC`（固定基址以支持重执行后的 2-IP BPF 白名单） |
-| **`execve` 实现** | 纯进程内用户态 ELF 映射，兼容 16 KiB 段偏移错位 + Wine `execmod` 原子 `mremap` + Box64 binfmt | 内核 `execveat("/proc/self/exe")` + memfd 状态传递；16 KiB 错位返 `-EINVAL`，无 Wine `execmod` 与 Box64 |
+| **`execve` 实现** | 纯进程内用户态 ELF 映射，兼容 16 KiB 段偏移错位，支持 `execmod` 原子 `mremap` 和 Linux ELF 的 `--binfmt` 分派 | 内核 `execveat("/proc/self/exe")` + memfd 状态传递；16 KiB 错位返 `-EINVAL` |
 | **阻塞系统调用与信号** | 多数阻塞调用在 `SIGSYS` handler 内同步执行 | **PC Rewind + 256 槽位无锁 Handoff Trampoline + 静态阻塞审计**，阻塞期间完全不丢 `SIGINT`/`SIGTERM` |
 | **容器与嵌套安全** | **4,244 LOC 动态 Mount NS + 用户态 OverlayFS**（可运行真实 `bwrap` / `buildFHSEnv`）+ **真·用户态嵌套 `seccomp` cBPF VM** | 拒绝 `mount`/`unshare`（`-EPERM`）；guest `seccomp()` 校验后假成功 |
 | **路径与硬链接** | 零常驻隐藏 FD；3 级缓存 + `/nix/store` 缓存；`..` 词法折叠；硬链接被 SELinux 拒绝时退化为整文件拷贝 | 96 槽位高位保留 dirfd；严格 `fs/namei.c` 语义（36,000 次 `openat2` Fuzz 零偏差）；原生 `:ro` 绑定；**崩溃可恢复日志化硬链接存储 `linkstore`** + 虚拟 `CAP_DAC_OVERRIDE` (`rescue.c`) |

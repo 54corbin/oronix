@@ -27,7 +27,7 @@ English | [简体中文](README_zh.md) | [Releases](https://github.com/Era-Nova/
 - **Fast in-process runtime (`janux`)**: Selective `seccomp-bpf` + `SIGSYS` runs hot syscalls natively without `proot` or a VM, with `bwrap` and OverlayFS.
 - **Native Wayland & rootless X11**: Each app is an Android window, with external display projection, Graphics Tablet Mode, pluggable external Linux Desktop WMs (`oronix-wm-v1`), and `scrcpy --new-display` virtual-display support.
 - **Optional GPU acceleration (Adreno & experimental Mali)**: Dual-side Turnip (Qualcomm Adreno) and experimental `PanVK-kbase` / System Vulkan Mode 2A (Mali v6–v14, e.g. MediaTek Dimensity & Xiaomi XRing O1) for Vulkan 1.4 & Zink OpenGL 4.6 over zero-copy `dmabuf` — drivers come from the packages channel and are matched to the device's GPU, with a shared Global Default or per-instance Guest driver, every listed version, local `.so`/`.zip` import, and automatic CPU fallback elsewhere.
-- **Multi-instance Nix, managed bases, portable backup & zero-compile Store**: Shared `/nix`, isolated glibc roots (`Desktop` & lightweight `CLI` managed bases from the Nix-signed `oronix-channel-packages` channel), hot-updatable app compat rules, one-tap portable JSON backup/share & SAF/URL sync, `--max-jobs 0`, mirrors, and 1-click built-in + custom presets (Starter, CLI, Dev, Creative, Vulkan AI, Box64+Wine).
+- **Multi-instance Nix, managed bases, portable backup & zero-compile Store**: Shared `/nix`, isolated glibc roots (`Desktop` & lightweight `CLI` managed bases from the Nix-signed `oronix-channel-packages` channel), hot-updatable app compat rules, one-tap portable JSON backup/share & SAF/URL sync, `--max-jobs 0`, mirrors, and 1-click built-in + custom presets (Starter, CLI, Dev, Creative, Vulkan AI).
 - **Full desktop integration**: Low-latency PulseAudio ↔ AAudio (playback + opt-in mic), soft-keyboard & customizable shortcuts, key remapping, optional zero-network KeyBridge & UsbBridge (`/dev/bus/usb` OTG passthrough with live `NETLINK_KOBJECT_UEVENT` hotplug for `libusb`/`fastboot`/`dfu-util`/`openocd`, opt-in SDL HID `libusb` passthrough for DualSense/Switch Pro, 1-tap notification **Disconnect USB** kill-switch, plus live hot-plug `/mnt/usb` removable USB storage mapping) companion APKs, rumble gamepads, native file dialogs + Android Files, offline `xterm.js`, and Android 12+ guardrails.
 - **Tiny ~1.4 MB Gradle-free APK**: Pure Java 11 and C, zero AndroidX, and zero bundled third-party GPU drivers.
 
@@ -66,10 +66,10 @@ English | [简体中文](README_zh.md) | [Releases](https://github.com/Era-Nova/
 | **Syscall / I/O** | Native hot path; 6–30× vs `proot` | Native hot path; slower `exec`/paths vs `janux` | `ptrace` path/exec overhead | Zero overhead native; `proot` slow | Native guest; VM RAM/boot |
 | **GUI & GPU** | Built-in Wayland/X11; Turnip + exp. Mali PanVK (GL 4.6 / Vk 1.4) | Built-in Smithay/X11; `libhybris` stock GLES (no Desktop GL) | External `Termux:X11` / VNC | Separate `Termux:X11` | Early display / `virgl` |
 | **Distro / Nix** | Shared `/nix` instances, Store, presets | Stock Arch ARM / Debian (`pacman`/`apt`) | Declarative `nix-on-droid` | `pkg`/`apt`; `proot` distros | Manual Nix in Debian |
-| **Extras / Media** | Audio, rumble gamepad, stylus, external screen, Desktop WM, Box64+Wine | Native Termux terminal, built-in SSH/SFTP relay, Zstd export | CLI / SSH focus | `Termux:API` / `Termux:Boot` | Real kernel (`systemd`/Docker/FUSE) |
+| **Extras / Media** | Audio, rumble gamepad, stylus, external screen, Desktop WM | Native Termux terminal, built-in SSH/SFTP relay, Zstd export | CLI / SSH focus | `Termux:API` / `Termux:Boot` | Real kernel (`systemd`/Docker/FUSE) |
 | **Device & APK** | Android 10+ (`arm64-v8a`); ~1.4 MB | Android 10+ (`arm64-v8a`); ~15 MB (F-Droid) | Android 7+ (`arm64-v8a`) | Android 7+; multi-app | Pixel / select Android 15+ |
 
-- **Choose Oronix** for a fast, all-in-one Linux desktop (OpenGL 4.6 / VS Code / Blender / Wine, audio, peripherals, multi-screen / Desktop WM, shared `/nix`) in a ~1.4 MB APK.
+- **Choose Oronix** for a fast, all-in-one Linux desktop (OpenGL 4.6 / VS Code / Blender, audio, peripherals, multi-screen / Desktop WM, shared `/nix`) in a ~1.4 MB APK.
 - **Choose TAWC** for stock Arch/Debian (`pacman`/`apt`), stock-driver GLES on GPUs like Pixel 10 PowerVR, native Termux tabs, built-in SSH relay, and F-Droid reproducible builds.
 - **Choose `nix-on-droid`** for a declarative CLI setup via `nix-on-droid switch` and Home Manager.
 - **Choose Termux** for zero-overhead native Bionic CLI tools, scripting, and `Termux:API`.
@@ -120,7 +120,7 @@ adb shell "settings put global settings_enable_monitor_phantom_procs false"
 | :--- | :--- |
 | [Getting Started](docs/getting-started.md) | Install, presets, Nix store & mirrors, storage/GC, `~/.ssh`, Android 12+ reliability |
 | [Comparison](docs/comparison.md) | Oronix vs [TAWC](docs/comparisons/tawc.md), `nix-on-droid`, Termux + `proot-distro`, AVF |
-| [GPU Acceleration](docs/gpu-acceleration.md) | Adreno Turnip & experimental Mali PanVK + Zink, opt-in Chromium/Electron `vGBM`, `oronix-gpu-smoke`, Box64+Wine+DXVK |
+| [GPU Acceleration](docs/gpu-acceleration.md) | Adreno Turnip & experimental Mali PanVK + Zink, opt-in Chromium/Electron `vGBM`, `oronix-gpu-smoke` |
 | [Desktop, External Display & `scrcpy`](docs/desktop-and-casting.md) | Wayland/X11, input/IME/DnD, audio/gamepad/portals, external display, Tablet Mode, Desktop WM, `scrcpy --new-display` |
 | [Keyboard, IME & KeyBridge](docs/keyboard-and-ime.md) | Soft-keyboard modifier shortcuts, customizable shortcuts & remaps, optional zero-network KeyBridge companion APK |
 | [Benchmarks](docs/benchmarks.md) | Full 10-row CPU table, Adreno 830 GPU results, verified apps |

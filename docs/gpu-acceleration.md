@@ -90,16 +90,3 @@ Drivers are listed in `gpu.nix` of [`Era-Nova/oronix-channel-packages`](https://
 
 - **Entry**: An `id`, a `kind` (`turnip` or `panvk`), names and a `match` table (`gpu`, `models`, `from`/`to`, `vendors`, `env`, `defaultHost`). The order of entries is the probe order.
 - **Builds**: Each version's host build (Android Bionic `lib/libvulkan_*.so`) and guest build (Linux glibc `lib/libvulkan_*.so` + `share/vulkan/icd.d/*.json`) are Nix derivations, cached and signed with the channel, so Oronix substitutes them instead of downloading archives.
-
----
-
-## Experimental ARM64 Windows Apps (Box64 + Wine + DXVK)
-
-On `arm64-v8a` Qualcomm Adreno devices with Turnip and Zink configured, you can test Windows applications via the one-click **Windows Apps (Box64 + Wine · Experimental)** preset from the packages channel [`Era-Nova/oronix-channel-packages`](https://github.com/Era-Nova/oronix-channel-packages).
-
-- **How it works**: Combines `janux`'s foreign-architecture ELF `binfmt` routing with Box64, x86_64 Wine WoW64 (native Wayland driver), and DXVK (Direct3D over Vulkan). The first launch initializes the Wine prefix and DXVK, which may take 1–2 minutes.
-- **Requirements**: Qualcomm Adreno GPU with Host & Guest Turnip and Zink enabled.
-- **Known caveats**:
-  - Box64 0.4.4 lacks Wayland `data_control` / `wl_data_source` wrappers, so advanced Wayland clipboard extensions are unavailable for Box64 clients.
-  - Kernel-level anti-cheat systems and certain x86_64 Windows titles are unsupported.
-  - See [Security & Limitations](./security-and-limitations.md) for full runtime boundaries.
