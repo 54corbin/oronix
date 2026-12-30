@@ -22,14 +22,12 @@ public final class JanuxArgvBuilderTest {
         for (String arg : args) {
             if (arg.equals("--")) {
                 for (String bind : binds) Collections.addAll(expected, "-b", bind);
-                for (String arch : List.of("x86_64", "i386")) {
-                    Collections.addAll(expected,
-                        "--binfmt", arch + "=box64",
-                        "--binfmt", arch + "=/usr/local/bin/box64",
-                        "--binfmt", arch + "=/usr/bin/box64",
-                        "--binfmt", arch + "=/root/.nix-profile/bin/box64",
-                        "--binfmt", arch + "=/run/current-system/sw/bin/box64");
-                }
+                Collections.addAll(expected,
+                    "--binfmt", "x86_64=box64",
+                    "--binfmt", "x86_64=/usr/local/bin/box64",
+                    "--binfmt", "x86_64=/usr/bin/box64",
+                    "--binfmt", "x86_64=/root/.nix-profile/bin/box64",
+                    "--binfmt", "x86_64=/run/current-system/sw/bin/box64");
             }
             expected.add(arg);
         }
@@ -132,7 +130,7 @@ public final class JanuxArgvBuilderTest {
         for (int i = 1; i <= 123; i++) Collections.addAll(expected, "-w", "/custom/d" + i);
         Collections.addAll(expected, "--", ROOTFS, SHELL, "-lc", "true");
         checkArgv(argv, raw, expected.toArray(new String[0]));
-        check(argv.length == 543, "maximum JNI argument count");
+        check(argv.length == 533, "maximum JNI argument count");
     }
 
     private static void testOptionsAndPrefixBoundaries() {

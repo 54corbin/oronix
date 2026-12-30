@@ -34,11 +34,9 @@ final class JanuxArgvBuilder {
             argv.add("-b");
             argv.add(bind);
         }
-        for (String arch : new String[] {"x86_64", "i386"}) {
-            for (String interp : BOX64_CANDIDATES) {
-                argv.add("--binfmt");
-                argv.add(arch + "=" + interp);
-            }
+        for (String interp : BOX64_CANDIDATES) {
+            argv.add("--binfmt");
+            argv.add("x86_64=" + interp);
         }
         Collections.addAll(argv, "--", spec.rootfsPath, spec.shellPath);
         if (cmd != null && !cmd.isEmpty()) {

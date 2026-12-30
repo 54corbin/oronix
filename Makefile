@@ -447,9 +447,13 @@ test-ptybridge-jni: build/host/libjanux.so build/gen/today/honkai/oronix/S.java
 	root="$$tmp/root"; \
 	mkdir -p "$$root/bin" "$$root/root" "$$root/etc/oronix" "$$root/run/user/0" "$$root/tmp" \
 		"$$root/var/tmp" "$$root/mnt/check" "$$root/work" "$$tmp/rt" "$$tmp/bind"; \
+	$(CC) -O2 -Wall -Wextra -Werror -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 \
+		app/test/oronix_exec_policy_test.c -o "$$root/bin/policy"; \
 	for tool in bash env; do \
 		cp -L "$$(command -v "$$tool")" "$$root/bin/$$tool"; \
-		ldd "$$root/bin/$$tool" > "$$tmp/deps"; \
+	done; \
+	for bin in "$$root/bin/bash" "$$root/bin/env" "$$root/bin/policy"; do \
+		ldd "$$bin" > "$$tmp/deps"; \
 		awk '{for (i=1; i<=NF; ++i) if ($$i ~ /^\//) print $$i}' "$$tmp/deps" | \
 		while IFS= read -r lib; do \
 			[ -f "$$lib" ] && [ ! -e "$$root$$lib" ] || continue; \

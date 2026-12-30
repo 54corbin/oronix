@@ -88,29 +88,29 @@ echo '[PASS] Foreign ELF CLI, removed overrides and ENOEXEC'
 
 # Mirror JanuxArgvBuilder for ARM64 CI, which runs without a JDK.
 binfmt=()
-for arch in x86_64 i386; do
-    for interp in box64 /usr/local/bin/box64 /usr/bin/box64 /root/.nix-profile/bin/box64 /run/current-system/sw/bin/box64; do
-        binfmt+=(--binfmt "$arch=$interp")
-    done
+for interp in box64 /usr/local/bin/box64 /usr/bin/box64 /root/.nix-profile/bin/box64 /run/current-system/sw/bin/box64; do
+    binfmt+=(--binfmt "x86_64=$interp")
 done
 mkdir -p "$ROOT/opt/compat" "$ROOT/run/current-system/sw/bin"
 printf '#!/bin/echo PATH\n' > "$ROOT/opt/compat/box64"
 printf '#!/bin/echo NIX\n' > "$ROOT/run/current-system/sw/bin/box64"
 chmod 755 "$ROOT/opt/compat/box64" "$ROOT/run/current-system/sw/bin/box64"
-foreign=(i386)
+expect ENOEXEC_OK PATH=/opt/compat:/usr/bin:/bin \
+    "$JANUX_BIN" "${binfmt[@]}" -- "$ROOT" /bin/policy --exec-foreign /tmp/fake_i386 arg
 if [[ "$ARCH" == aarch64 || "$ARCH" == arm64 ]]; then
-    foreign+=(x86_64)
-fi
-for arch in "${foreign[@]}"; do
-    elf="/tmp/fake_$arch"
+    elf=/tmp/fake_x86_64
     expect ENOEXEC_OK PATH=/opt/compat ORONIX_BINFMT_X86_64=/bin/echo \
         "$JANUX_BIN" "$ROOT" /bin/policy --exec-foreign "$elf" arg
     expect "PATH /opt/compat/box64 $elf arg" \
         PATH=/opt/compat:/usr/bin:/bin "$JANUX_BIN" "${binfmt[@]}" -- "$ROOT" "$elf" arg
     expect "NIX /run/current-system/sw/bin/box64 $elf arg" \
         "$JANUX_BIN" "${binfmt[@]}" -- "$ROOT" "$elf" arg
-    echo "[PASS] $arch box64 PATH priority and NixOS fallback"
-done
+    echo '[PASS] x86_64 box64 PATH priority, NixOS fallback and i386 ENOEXEC'
+else
+    expect '--print-args|native' PATH=/opt/compat:/usr/bin:/bin \
+        "$JANUX_BIN" "${binfmt[@]}" -- "$ROOT" /bin/policy --print-args native
+    echo '[PASS] Product x86_64 --binfmt leaves i386 ENOEXEC and native x86_64 direct'
+fi
 
 expect ZINK_PRELOAD_OK "$JANUX_BIN" --fake-root "$ROOT" /bin/policy --zink-preload
 expect ZINK_PRELOAD_OK "$JANUX_BIN" "$ROOT" /bin/policy --zink-preload

@@ -29,7 +29,7 @@ The pinned JNI entry `app/java/today/honkai/oronix/PtyBridge.java` passes both v
 
 Follow a syscall from selective seccomp-BPF through SIGSYS dispatch to path translation, device emulation or ELF loading in `janux/src/`.
 
-`JanuxArgvBuilder` emits five `--binfmt <arch>=<interp>` pairs each for `x86_64` and `i386` before `--`. Janux searches absolute entries in the current guest `PATH` for `box64`, then tries it under `/usr/local/bin`, `/usr/bin`, `/root/.nix-profile/bin` and `/run/current-system/sw/bin`. The `ORONIX_BINFMT_*` overrides are gone.
+`JanuxArgvBuilder` emits five `--binfmt x86_64=<interp>` pairs before `--` (`i386` stays unmapped because channel Box64 lacks `BOX32`). Janux searches absolute entries in the current guest `PATH` for `box64`, then tries `/usr/local/bin`, `/usr/bin`, `/root/.nix-profile/bin` and `/run/current-system/sw/bin`. The `ORONIX_BINFMT_*` overrides are gone.
 
 Janux copies up to 32 rules into static storage before rewriting the host command line. Interpreter strings share 16 KiB including NULs. Native rules count but never redirect. Without a matching executable or after two redirects, a foreign ELF fails with `ENOEXEC`. `JANUX_ENABLE_BINFMT=0` omits rule storage and rejects `--binfmt` with exit 2.
 

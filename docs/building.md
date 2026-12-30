@@ -80,7 +80,7 @@ make -C janux && make -C janux test
 
 Janux uses the caller’s real UID and GID by default. Pass `--fake-root` for virtual root. `--try-cwd` takes an absolute guest path and `--state-dir` takes an absolute host path other than `/`. Without `--state-dir`, Janux stores shared state in `<rootfs>/dev/shm/.sysv` or, when `dev/shm` is absent, `<rootfs>/tmp/.janux-sysv`. Unknown options exit with status 2.
 
-Repeat `--binfmt` for `x86_64` or `i386` in search order. For example, `--binfmt i386=box64 --binfmt i386=/usr/bin/box64` searches absolute directories in the current guest `PATH` before trying the fixed guest path. Oronix’s `JanuxArgvBuilder` supplies Box64 candidates for both architectures. The `ORONIX_BINFMT_*` overrides have been removed.
+Repeat `--binfmt` for `x86_64` or `i386` in search order. For example, `--binfmt x86_64=box64 --binfmt x86_64=/usr/bin/box64` searches absolute directories in the current guest `PATH` before trying the fixed guest path. Oronix’s `JanuxArgvBuilder` supplies Box64 candidates for `x86_64` only (`i386` remains unmapped and returns `ENOEXEC` because channel Box64 is built without `BOX32`). The `ORONIX_BINFMT_*` overrides have been removed.
 
 This example starts a virtual root shell with two binds and an explicit state directory.
 

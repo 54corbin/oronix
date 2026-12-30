@@ -133,7 +133,7 @@ Both options require absolute paths shorter than 4096 bytes. The state directory
 
 ### Foreign ELF interpreters
 
-Repeat `--binfmt <arch>=<interp>` to supply ordered candidates for `x86_64` (ELF64) or `i386` (ELF32). Janux validates and counts native architecture rules but never redirects native ELFs. Oronix’s `JanuxArgvBuilder` supplies Box64 candidates for both architectures. The former `ORONIX_BINFMT_*` overrides have been removed.
+Repeat `--binfmt <arch>=<interp>` to supply ordered candidates for `x86_64` (ELF64) or `i386` (ELF32). Janux validates and counts native architecture rules but never redirects native ELFs. Oronix’s `JanuxArgvBuilder` supplies Box64 candidates for `x86_64` only (`i386` stays unmapped because channel Box64 lacks `BOX32`). The former `ORONIX_BINFMT_*` overrides have been removed.
 
 - An absolute guest path must be 2–4095 bytes and cannot end in `/`. A bare command must be 1–255 bytes, contain no `/` and differ from `.` and `..`.
 - Janux copies up to 32 rules at startup. Interpreter strings share 16,384 bytes including their terminating NULs. Invalid rules and capacity errors produce a diagnostic on stderr and exit with status 2.

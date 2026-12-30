@@ -4,8 +4,6 @@ import android.content.Context;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.lang.reflect.Field;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -350,20 +348,37 @@ public final class PtyBridgeLaunchTest {
     }
 
     private static void testBinfmt() throws IOException {
-        ByteBuffer elf = ByteBuffer.allocate(52).order(ByteOrder.LITTLE_ENDIAN);
-        elf.put(new byte[] {0x7f, 'E', 'L', 'F', 1, 1, 1}); // ELFCLASS32, little endian
-        elf.putShort(16, (short) 2).putShort(18, (short) 3); // ET_EXEC, EM_386
-        elf.putInt(20, 1).putShort(40, (short) elf.capacity());
-        Path guest = Files.write(Path.of(root, "tmp/i386"), elf.array());
-        Path box64 = Files.writeString(Path.of(root, "tmp/box64"),
-            "#!/bin/bash\nprintf '<%s>\\n' \"$0\" \"$@\"\n");
-        check(guest.toFile().setExecutable(true) && box64.toFile().setExecutable(true), "binfmt chmod failed");
+        Path nixBin = Files.createDirectories(Path.of(root, "run/current-system/sw/bin"));
+        String probe = "#!/bin/bash\nprintf '<%s>\\n' \"$0\" \"$@\"\n";
+        Path pathBox64 = Files.writeString(Path.of(root, "tmp/box64"), probe);
+        Path nixBox64 = Files.writeString(nixBin.resolve("box64"), probe);
+        check(pathBox64.toFile().setExecutable(true) && nixBox64.toFile().setExecutable(true), "binfmt chmod failed");
 
         GuestLaunchSpec spec = new GuestLaunchSpec(root, shell, null, true, null, false, null);
-        String text = output(GuestProcessLauncher.spawnPipe(ctx, spec,
-            "export PATH=/tmp && exec /tmp/i386 'two words' ''"), null, 0);
-        check(text.equals("</tmp/box64>\n</tmp/i386>\n<two words>\n<>\n"), "unexpected binfmt argv\n" + text);
-        System.out.println("PASS 3I: i386 dispatch through guest PATH and Box64 arguments");
+        output(GuestProcessLauncher.spawnPipe(ctx, spec,
+            "/bin/policy --emit-foreign /tmp/i386 /tmp/x86_64"), null, 0);
+
+        String i386Out = output(GuestProcessLauncher.spawnPipe(ctx, spec,
+            "export PATH=/tmp && exec /bin/policy --exec-foreign /tmp/i386 'two words' ''"), null, 0);
+        check("ENOEXEC_OK\n".equals(i386Out), "expected ENOEXEC for unmapped i386, got\n" + i386Out);
+
+        String arch = System.getProperty("os.arch", "");
+        if ("aarch64".equals(arch) || "arm64".equals(arch)) {
+            String pathOut = output(GuestProcessLauncher.spawnPipe(ctx, spec,
+                "export PATH=/tmp && exec /bin/policy --exec-foreign /tmp/x86_64 'two words' ''"), null, 0);
+            check("</tmp/box64>\n</tmp/x86_64>\n<two words>\n<>\n".equals(pathOut),
+                "unexpected x86_64 PATH binfmt argv\n" + pathOut);
+            String fallbackOut = output(GuestProcessLauncher.spawnPipe(ctx, spec,
+                "export PATH=/bin && exec /bin/policy --exec-foreign /tmp/x86_64 'two words' ''"), null, 0);
+            check("</run/current-system/sw/bin/box64>\n</tmp/x86_64>\n<two words>\n<>\n".equals(fallbackOut),
+                "unexpected x86_64 fallback binfmt argv\n" + fallbackOut);
+            System.out.println("PASS 3I: x86_64 Box64 PATH/fallback dispatch and i386 ENOEXEC");
+        } else {
+            String nativeOut = output(GuestProcessLauncher.spawnPipe(ctx, spec,
+                "export PATH=/tmp && exec /bin/policy --print-args native"), null, 0);
+            check("--print-args|native\n".equals(nativeOut), "native x86_64 hijacked\n" + nativeOut);
+            System.out.println("PASS 3I: unmapped i386 ENOEXEC and native x86_64 bypass");
+        }
     }
 
     private static Map<String, String> launchFds() throws IOException {
