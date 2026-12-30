@@ -44,6 +44,7 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
@@ -214,7 +215,6 @@ public final class UiKit {
     }
 
     public static final int WIDE_SCREEN_MIN_DP = 840;
-    public static final long SWITCH_ANIM_MS = 180L;
 
     public static int dp(Context ctx, float v) {
         return Math.round(v * ctx.getResources().getDisplayMetrics().density);
@@ -571,26 +571,90 @@ public final class UiKit {
         return lp;
     }
 
+    /** One settings row. Binding sets every property, so a row can be reused with new content. */
     public static final class SettingsRowViews {
         public final LinearLayout row;
-        final LinearLayout texts;
-        final TextView titleView;
-        TextView subtitleView;
-        final View trailingView;
+        private final LinearLayout texts;
+        private final TextView titleView;
+        private TextView subtitleView;
+        private View trailingView;
         View dividerView;
-        private boolean suppressToggleCallback;
+        private Switch toggle;
+        private BiConsumer<SettingsRowViews, Boolean> onToggle;
         private final Context ctx;
         private final Palette p;
 
-        SettingsRowViews(Context ctx, Palette p, LinearLayout row, LinearLayout texts,
-                         TextView titleView, TextView subtitleView, View trailingView) {
+        SettingsRowViews(Context ctx, Palette p) {
             this.ctx = ctx;
             this.p = p;
-            this.row = row;
-            this.texts = texts;
-            this.titleView = titleView;
-            this.subtitleView = subtitleView;
-            this.trailingView = trailingView;
+            row = new LinearLayout(ctx);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(dp(ctx, 56));
+            row.setPadding(dp(ctx, 18), dp(ctx, 12), dp(ctx, 16), dp(ctx, 12));
+            texts = new LinearLayout(ctx);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            titleView = text(ctx, "", 15.5f, p.textPrimary, SANS_MED);
+            texts.addView(titleView);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            tlp.setMarginEnd(dp(ctx, 12));
+            row.addView(texts, tlp);
+        }
+
+        SettingsRowViews bind(String title, String subtitle, View trailing, View.OnClickListener onClick) {
+            titleView.setText(title);
+            setTitleColor(p.textPrimary);
+            setTitleSizeSp(15.5f);
+            setSubtitle(subtitle);
+            if (trailing != trailingView) {
+                row.removeView(trailingView);
+                if (trailing != null) row.addView(trailing);
+                trailingView = trailing;
+            }
+            /* Replacing the background would cut off the ripple of the click that caused this update. */
+            boolean clickable = onClick != null;
+            if (clickable != row.isClickable()) {
+                row.setBackground(clickable ? rippleRound(ctx, Color.TRANSPARENT, p.surfacePressed, 0) : null);
+            }
+            row.setOnClickListener(onClick);
+            row.setClickable(clickable);
+            row.setFocusable(clickable);
+            setOnLongClick(null);
+            return setVisible(true);
+        }
+
+        SettingsRowViews bindToggle(String title, String subtitle, boolean checked,
+                                    BiConsumer<SettingsRowViews, Boolean> onChanged) {
+            if (toggle == null) {
+                toggle = new Switch(ctx);
+                toggle.setOnCheckedChangeListener((b, on) -> {
+                    if (onToggle != null) onToggle.accept(this, on);
+                });
+            }
+            bind(title, subtitle, toggle, v -> toggle.toggle());
+            setSwitchCheckedSilent(checked);
+            onToggle = onChanged;
+            return this;
+        }
+
+        SettingsRowViews bindOption(String title, String subtitle, boolean selected, View extraTrailing,
+                                    Runnable onClick) {
+            View trailing = extraTrailing;
+            if (selected && extraTrailing != null) {
+                LinearLayout trailBox = new LinearLayout(ctx);
+                trailBox.setGravity(Gravity.CENTER_VERTICAL);
+                trailBox.addView(extraTrailing, lpWrap(ctx, 0, 0, 8, 0));
+                trailBox.addView(checkmark(ctx, p));
+                trailing = trailBox;
+            } else if (selected) {
+                trailing = checkmark(ctx, p);
+            }
+            bind(title, subtitle, trailing, onClick != null ? v -> onClick.run() : null);
+            int bg = selected ? p.accentSoft : Color.TRANSPARENT;
+            row.setBackground(onClick != null
+                ? rippleRound(ctx, bg, selected ? p.accentPressed : p.surfacePressed, 0)
+                : roundRect(ctx, bg, 0));
+            return this;
         }
 
         public SettingsRowViews setTitleColor(int color) {
@@ -624,30 +688,17 @@ public final class UiKit {
             return this;
         }
 
-        public SettingsRowViews setSwitchCheckedSilent(boolean checked) {
-            if (!(trailingView instanceof Switch)) return this;
-            Switch sw = (Switch) trailingView;
-            if (sw.isChecked() == checked) return this;
-            suppressToggleCallback = true;
-            try {
-                sw.setChecked(checked);
-            } finally {
-                suppressToggleCallback = false;
-            }
-            return this;
-        }
-
-        public boolean isAttached() {
-            return row.isAttachedToWindow();
-        }
-
-        boolean isToggleCallbackSuppressed() {
-            return suppressToggleCallback;
+        public void setSwitchCheckedSilent(boolean checked) {
+            BiConsumer<SettingsRowViews, Boolean> listener = onToggle;
+            onToggle = null;
+            toggle.setChecked(checked);
+            onToggle = listener;
         }
 
         SettingsRowViews setOnLongClick(Runnable onLongClick) {
             if (onLongClick == null) {
                 row.setOnLongClickListener(null);
+                row.setLongClickable(false);
             } else {
                 row.setOnLongClickListener(v -> {
                     onLongClick.run();
@@ -660,32 +711,7 @@ public final class UiKit {
 
     public static SettingsRowViews settingsRowViews(Context ctx, Palette p, String title, String subtitle,
                                              View trailing, View.OnClickListener onClick) {
-        LinearLayout row = new LinearLayout(ctx);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(ctx, 56));
-        row.setPadding(dp(ctx, 18), dp(ctx, 12), dp(ctx, 16), dp(ctx, 12));
-        if (onClick != null) {
-            row.setBackground(rippleRound(ctx, Color.TRANSPARENT, p.surfacePressed, 0));
-            row.setClickable(true);
-            row.setFocusable(true);
-            row.setOnClickListener(onClick);
-        }
-        LinearLayout texts = new LinearLayout(ctx);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        TextView t = text(ctx, title, 15.5f, p.textPrimary, SANS_MED);
-        texts.addView(t);
-        TextView sub = null;
-        if (subtitle != null && !subtitle.isEmpty()) {
-            sub = text(ctx, subtitle, 12.5f, p.textSecondary, SANS);
-            sub.setPadding(0, dp(ctx, 2), 0, 0);
-            texts.addView(sub);
-        }
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.setMarginEnd(dp(ctx, 12));
-        row.addView(texts, tlp);
-        if (trailing != null) row.addView(trailing);
-        return new SettingsRowViews(ctx, p, row, texts, t, sub, trailing);
+        return new SettingsRowViews(ctx, p).bind(title, subtitle, trailing, onClick);
     }
 
     public static LinearLayout settingsRow(Context ctx, Palette p, String title, String subtitle,
@@ -756,30 +782,7 @@ public final class UiKit {
 
     public static SettingsRowViews optionRowViews(Context ctx, Palette p, String title, String subtitle,
                                            boolean selected, View extraTrailing, Runnable onClick) {
-        View trailing = null;
-        if (selected && extraTrailing != null) {
-            LinearLayout trailBox = new LinearLayout(ctx);
-            trailBox.setOrientation(LinearLayout.HORIZONTAL);
-            trailBox.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            elp.setMarginEnd(dp(ctx, 8));
-            trailBox.addView(extraTrailing, elp);
-            trailBox.addView(checkmark(ctx, p));
-            trailing = trailBox;
-        } else if (selected) {
-            trailing = checkmark(ctx, p);
-        } else if (extraTrailing != null) {
-            trailing = extraTrailing;
-        }
-        SettingsRowViews views = settingsRowViews(ctx, p, title, subtitle, trailing,
-            onClick != null ? v -> onClick.run() : null);
-        if (selected) {
-            views.row.setBackground(onClick != null
-                ? rippleRound(ctx, p.accentSoft, p.accentPressed, 0)
-                : roundRect(ctx, p.accentSoft, 0));
-        }
-        return views;
+        return new SettingsRowViews(ctx, p).bindOption(title, subtitle, selected, extraTrailing, onClick);
     }
 
     static LinearLayout optionRow(Context ctx, Palette p, String title, String subtitle,

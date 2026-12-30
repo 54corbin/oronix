@@ -762,15 +762,8 @@ public final class GuestConfigLogic {
     }
 
     private static String bindGuestPath(String spec) {
-        if (spec == null) return null;
-        int c = spec.indexOf(':');
-        if (c <= 0 || c >= spec.length() - 1) return null;
-        String rest = spec.substring(c + 1).trim();
-        if (rest.endsWith(":ro") || rest.endsWith(":rw")) {
-            rest = rest.substring(0, rest.length() - 3).trim();
-        }
-        String guest = stripTrailingSlash(rest);
-        return guest.startsWith("/") && !"/".equals(guest) ? guest : null;
+        BindEntry e = BindEntry.parse(spec);
+        return e != null ? e.guest : null;
     }
 
     /** Places system binds first so user binds cannot crowd them out, deduplicating system guest paths. */
@@ -817,13 +810,34 @@ public final class GuestConfigLogic {
         return false;
     }
 
-    public static class BindEntry {
+    /** One {@code host:guest[:ro|:rw]} bind, parsed with the same rules as Janux {@code -b}. */
+    public static final class BindEntry {
         public final String host;
         public final String guest;
+        public final boolean readOnly;
 
-        public BindEntry(String host, String guest) {
+        public BindEntry(String host, String guest, boolean readOnly) {
             this.host = host;
             this.guest = guest;
+            this.readOnly = readOnly;
+        }
+
+        /** Returns null for a spec that Janux would refuse to mount. */
+        public static BindEntry parse(String spec) {
+            if (spec == null) return null;
+            int c = spec.indexOf(':');
+            if (c <= 0) return null;
+            int option = spec.indexOf(':', c + 1);
+            String mode = option < 0 ? "rw" : spec.substring(option + 1).trim();
+            if (!mode.equals("ro") && !mode.equals("rw")) return null;
+            String host = stripTrailingSlash(spec.substring(0, c).trim());
+            String guest = stripTrailingSlash(spec.substring(c + 1, option < 0 ? spec.length() : option).trim());
+            if (host.isEmpty() || !guest.startsWith("/") || guest.equals("/")) return null;
+            return new BindEntry(host, guest, mode.equals("ro"));
+        }
+
+        public String spec() {
+            return host + ":" + guest + (readOnly ? ":ro" : "");
         }
     }
 
@@ -833,23 +847,19 @@ public final class GuestConfigLogic {
         for (String line : raw.split("\\r?\\n")) {
             String s = line.trim();
             if (s.isEmpty() || s.startsWith("#")) continue;
-            int c = s.indexOf(':');
-            if (c <= 0 || c >= s.length() - 1) continue;
-            String host = s.substring(0, c).trim();
-            String guest = s.substring(c + 1).trim();
-            if (host.isEmpty() || !guest.startsWith("/")) continue;
-            out.add(new BindEntry(host, guest));
+            BindEntry e = BindEntry.parse(s);
+            if (e != null) out.add(e);
         }
         return out;
     }
 
-    public static String formatBindEntries(List<? extends BindEntry> entries) {
+    public static String formatBindEntries(List<BindEntry> entries) {
         if (entries == null || entries.isEmpty()) return "";
         StringBuilder sb = new StringBuilder();
         for (BindEntry e : entries) {
-            if (e == null || e.host == null || e.guest == null) continue;
+            if (e == null) continue;
             if (sb.length() > 0) sb.append('\n');
-            sb.append(e.host).append(':').append(e.guest);
+            sb.append(e.spec());
         }
         return sb.toString();
     }
@@ -886,7 +896,7 @@ public final class GuestConfigLogic {
         return err != null ? err.message : null;
     }
 
-    public static boolean containsBind(List<? extends BindEntry> entries, String host, String guest) {
+    public static boolean containsBind(List<BindEntry> entries, String host, String guest) {
         if (entries == null || host == null || guest == null) return false;
         String nh = stripTrailingSlash(host.trim());
         String ng = stripTrailingSlash(guest.trim());

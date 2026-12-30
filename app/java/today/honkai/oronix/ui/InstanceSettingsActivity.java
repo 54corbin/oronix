@@ -286,7 +286,6 @@ public final class InstanceSettingsActivity extends OronixActivity {
                     .lastRow().setTitleColor(p.accentText);
             }
             card.toggle(I18n.t(S.ssh_shared_title), I18n.t(S.ssh_shared_sub_inst), inst.sharedSsh, on -> {
-                deferBackgroundRendersForSwitch();
                 Instance cur = InstanceStore.find(this, instanceId);
                 if (cur == null) return;
                 cur.sharedSsh = on;
@@ -379,7 +378,6 @@ public final class InstanceSettingsActivity extends OronixActivity {
     }
 
     private void onToggleInstanceUsb(UiKit.SettingsRowViews row, boolean on) {
-        deferBackgroundRendersForSwitch();
         SettingsUsbSection.InstanceUsbToggleResult res =
             SettingsUsbSection.toggleInstanceUsb(this, instanceId, on);
         if (res == SettingsUsbSection.InstanceUsbToggleResult.INSTANCE_NOT_FOUND) {
@@ -408,7 +406,6 @@ public final class InstanceSettingsActivity extends OronixActivity {
     }
 
     private void onToggleInstanceApi(UiKit.SettingsRowViews row, boolean on) {
-        deferBackgroundRendersForSwitch();
         SettingsApiSection.InstanceApiToggleResult res =
             SettingsApiSection.toggleInstanceApi(this, instanceId, on);
         if (res == SettingsApiSection.InstanceApiToggleResult.INSTANCE_NOT_FOUND) {

@@ -86,6 +86,30 @@ public final class DbusCodecTest {
         }
     }
 
+    private static void checkMapping(String expected, String host, String... binds) {
+        String actual = DbusCodec.mapHostToGuest(host, binds,
+            root -> root.replaceFirst("^/sdcard(?=/|$)", "/storage/emulated/0"));
+        check(expected == null ? actual == null : expected.equals(actual),
+            host + " via " + String.join(", ", binds) + " -> " + actual + ", expected " + expected);
+    }
+
+    private static void testBindMapping() {
+        String all = "/storage/emulated/0:/mnt/sdcard";
+        String dl = "/storage/emulated/0/Download:/dl";
+        checkMapping("/mnt/sdcard/Docs/a.txt", "/storage/emulated/0/Docs/a.txt", all, dl);
+        checkMapping("/dl/x.zip", "/storage/emulated/0/Download/x.zip", all, dl);
+        checkMapping(null, "/storage/emulated/00/x", all, dl);
+        checkMapping("/docs/a", "/storage/emulated/0/Docs/a", "/storage/emulated/0/Docs/:/docs/:ro");
+        checkMapping("/docs/a", "/storage/emulated/0/Docs/a", all + ":rw", "/sdcard/Docs:/docs:ro");
+        checkMapping("/all/a", "/a", "/:/all");
+
+        /* Another bind covers the guest path, so it would open a different file. */
+        checkMapping(null, "/src/docs/a", "/src:/mnt", "/other:/mnt/docs");
+        checkMapping("/mnt/docs2/a", "/src/docs2/a", "/src:/mnt", "/other:/mnt/docs");
+        checkMapping(null, "/src/a", "/src:/mnt", "/other:/mnt");
+        checkMapping("/all/sub/a", "/src/sub/a", "/src:/all", "/src/sub:/mnt/x", "/other:/mnt/x");
+    }
+
     public static void main(String[] args) throws Exception {
         testStringMap();
         /* 1. Empty array alignment: length=0 followed by padding to 8-byte struct/dict boundary */
@@ -306,12 +330,7 @@ public final class DbusCodecTest {
         check("report.txt".equals(DbusCodec.sanitizeFileName("../../report.txt", "f")), "sanitize traversal");
         check("f".equals(DbusCodec.sanitizeFileName("..", "f")), "sanitize dotdot");
 
-        String[] binds = { "/storage/emulated/0:/mnt/sdcard", "/storage/emulated/0/Download:/dl" };
-        check("/mnt/sdcard/Docs/a.txt".equals(
-            DbusCodec.mapHostToGuest("/storage/emulated/0/Docs/a.txt", binds)), "bind map");
-        check("/dl/x.zip".equals(
-            DbusCodec.mapHostToGuest("/storage/emulated/0/Download/x.zip", binds)), "longest bind map");
-        check(DbusCodec.mapHostToGuest("/storage/emulated/00/x", binds) == null, "boundary respected");
+        testBindMapping();
 
         /* 6. Clean EOF and malformed frames */
         check(DbusCodec.readMessage(new ByteArrayInputStream(new byte[0])) == null, "clean eof");

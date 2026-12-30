@@ -76,8 +76,6 @@ public final class SettingsSectionActivity extends OronixActivity {
         boolean isAlive();
         void render();
         void scheduleRender();
-        void renderAfterSwitch();
-        void deferBackgroundRendersForSwitch();
         void syncI18n();
         void syncAllAsync();
         String versionName();
@@ -244,8 +242,6 @@ public final class SettingsSectionActivity extends OronixActivity {
         @Override public boolean isAlive() { return SettingsSectionActivity.this.isAlive(); }
         @Override public void render() { renderPage(); }
         @Override public void scheduleRender() { scheduleRenderPage(); }
-        @Override public void renderAfterSwitch() { renderPageAfterSwitch(); }
-        @Override public void deferBackgroundRendersForSwitch() { SettingsSectionActivity.this.deferBackgroundRendersForSwitch(); }
         @Override public void syncI18n() { syncI18nVersion(); }
         @Override public void syncAllAsync() { SettingsSectionActivity.this.syncAllAsync(); }
         @Override public String versionName() { return appVersionName(); }

@@ -50,7 +50,7 @@ jobs:
             KEY_PASS="${KEY_PASS:-$KEYSTORE_PASS}" \
               make apk BUILD_TYPE=release
             "$BUILD_TOOLS/apksigner" verify --print-certs build/oronix.apk
-            cp build/oronix.apk build/artifacts/oronix-release.apk
+            cp build/oronix.apk "build/artifacts/oronix-release-$GITHUB_SHA.apk"
 
             KEYSTORE="$RUNNER_TEMP/release.jks" \
             KEY_ALIAS="$KEY_ALIAS" \
@@ -58,23 +58,31 @@ jobs:
             KEY_PASS="${KEY_PASS:-$KEYSTORE_PASS}" \
               make apk BUILD_TYPE=debug
             "$BUILD_TOOLS/apksigner" verify --print-certs build/oronix.apk
-            cp build/oronix.apk build/artifacts/oronix-debug.apk
+            cp build/oronix.apk "build/artifacts/oronix-debug-$GITHUB_SHA.apk"
           else
             echo "Release signing secrets unavailable; building debug APK with debug keystore."
             make apk BUILD_TYPE=debug
             "$BUILD_TOOLS/apksigner" verify --print-certs build/oronix.apk
-            cp build/oronix.apk build/artifacts/oronix-debug.apk
+            cp build/oronix.apk "build/artifacts/oronix-debug-$GITHUB_SHA.apk"
           fi
 
       - name: Clean up temporary keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/release.jks"
 
-      - name: Upload APK artifacts
+      - name: Upload release APK
+        if: hashFiles('build/artifacts/oronix-release-*.apk') != ''
         uses: actions/upload-artifact@v7
         with:
-          name: oronix-apk-${{ github.sha }}
-          path: build/artifacts/*.apk
+          path: build/artifacts/oronix-release-${{ github.sha }}.apk
+          archive: false
+          retention-days: 14
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: build/artifacts/oronix-debug-${{ github.sha }}.apk
+          archive: false
           retention-days: 14
 
   test-janux-arm64:

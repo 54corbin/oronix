@@ -5,6 +5,36 @@ Each release entry is automatically extracted by `.github/workflows/release.yml`
 Starting from `v0.3.1`, entries are grouped under both Chinese and English into four categories (omitting empty sections): `新增功能 / Added`, `优化改进 / Improved`, `Bug 修复 / Fixed`, and `破坏性变更 / Breaking Changes`.
 For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`](docs/changelogs/v0.3-v0.5.md).
 
+## Unreleased
+
+### 中文
+
+#### 优化改进
+- Android 文件选择器改为只用于打开文件，保存与选目录始终使用 Linux 对话框
+  - 已挂载的文件直接使用真实路径，其他文件生成真正只读的临时副本，直接保存会报错而不再静默丢失
+  - 未安装 `zenity` 或 `kdialog` 时保存会失败并提示；**设置 → 文件选择** 会列出缺少对话框的实例
+- 设置类页面改为原地更新，切换开关、选择选项或保存后不再丢失键盘焦点，开关动画也不会中断
+
+#### Bug 修复
+- 修复带 `:ro`、`:rw` 或使用 `/sdcard` 等别名的挂载目录返回错误路径或多余副本的问题
+
+#### 破坏性变更
+- 不再支持通过 Android 文件选择器从 Linux 应用直接保存到网盘或其他应用，请先保存到实例或挂载目录
+
+### English
+
+#### Improved
+- The Android file picker now only opens files; saving and folder selection always use a Linux dialog
+  - Mounted files keep their real path and other files become truly read-only temporary copies, so saving over one reports an error instead of silently losing edits
+  - Saving fails with a notice when neither `zenity` nor `kdialog` is installed; **Settings → File Dialogs** lists the affected instances
+- Settings-style pages update in place, so flipping a switch, picking an option or saving no longer loses keyboard focus or cuts off the switch animation
+
+#### Fixed
+- Fixed wrong paths or needless copies for mounts that use `:ro`, `:rw` or aliases such as `/sdcard`
+
+#### Breaking Changes
+- Linux apps can no longer save straight to cloud drives or other apps through the Android file picker; save to the instance or a mounted folder first
+
 ## v0.7.0 (2026-12-29)
 
 ### 中文

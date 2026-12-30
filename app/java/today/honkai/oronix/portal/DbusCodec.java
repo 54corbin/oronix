@@ -4,6 +4,8 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -14,6 +16,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import today.honkai.oronix.core.GuestConfigLogic;
 
 /** Pure-Java D-Bus wire protocol v1 codec and xdg-desktop-portal helpers (no Android deps). */
 public final class DbusCodec {
@@ -1025,34 +1028,40 @@ public final class DbusCodec {
         return out;
     }
 
-    /** Maps a host path to its guest path using longest matching host prefix in "host:guest" binds. */
-    static String mapHostToGuest(String hostPath, String[] binds) {
+    /**
+     * Maps a canonical host path to the guest path that opens the same file, preferring the most
+     * specific host root. Returns null when no bind reaches it or another bind covers that guest path.
+     */
+    static String mapHostToGuest(String hostPath, String[] binds, Function<String, String> canonicalRoot) {
         if (hostPath == null || hostPath.isEmpty() || binds == null) return null;
-        String norm = trimTrailingSlash(hostPath);
-        int bestLen = -1;
-        String bestGuest = null;
+        Path file = Paths.get(hostPath);
+        List<GuestConfigLogic.BindEntry> entries = new ArrayList<>();
         for (String spec : binds) {
-            if (spec == null) continue;
-            int c = spec.indexOf(':');
-            if (c <= 0 || c >= spec.length() - 1) continue;
-            String hp = trimTrailingSlash(spec.substring(0, c));
-            String gp = trimTrailingSlash(spec.substring(c + 1));
-            if (!gp.startsWith("/")) continue;
-            boolean match = norm.equals(hp)
-                || ("/".equals(hp) ? norm.startsWith("/") : norm.startsWith(hp + "/"));
-            if (match && hp.length() > bestLen) {
-                bestLen = hp.length();
-                String rest = norm.substring("/".equals(hp) ? 0 : hp.length());
-                bestGuest = "/".equals(gp) && !rest.isEmpty() ? rest : (gp + rest);
-            }
+            GuestConfigLogic.BindEntry e = GuestConfigLogic.BindEntry.parse(spec);
+            if (e != null) entries.add(e);
         }
-        return bestGuest;
+        int bestDepth = -1;
+        Path best = null;
+        for (GuestConfigLogic.BindEntry e : entries) {
+            Path root = Paths.get(canonicalRoot.apply(e.host));
+            if (root.getNameCount() <= bestDepth || !file.startsWith(root)) continue;
+            Path mount = Paths.get(e.guest);
+            Path guest = file.equals(root) ? mount : mount.resolve(root.relativize(file));
+            if (isCovered(guest, e, entries)) continue;
+            bestDepth = root.getNameCount();
+            best = guest;
+        }
+        return best != null ? best.toString() : null;
     }
 
-    private static String trimTrailingSlash(String p) {
-        int end = p.length();
-        while (end > 1 && p.charAt(end - 1) == '/') end--;
-        return end == p.length() ? p : p.substring(0, end);
+    private static boolean isCovered(Path guest, GuestConfigLogic.BindEntry via,
+                                     List<GuestConfigLogic.BindEntry> entries) {
+        int depth = Paths.get(via.guest).getNameCount();
+        for (GuestConfigLogic.BindEntry e : entries) {
+            Path other = Paths.get(e.guest);
+            if (e != via && other.getNameCount() >= depth && guest.startsWith(other)) return true;
+        }
+        return false;
     }
 
     static final class FileFilter {

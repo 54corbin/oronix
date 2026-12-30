@@ -1,6 +1,5 @@
 package today.honkai.oronix.ui;
 
-import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -9,8 +8,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
-import android.widget.ScrollView;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.HttpClient;
@@ -34,12 +31,9 @@ public abstract class OronixActivity extends Activity {
     private boolean waylandForegroundTracked;
     private boolean oronixResumed;
     private boolean recreating;
-    private int pendingScrollY = -1;
+    private FormBuilder form;
     private final Handler pageHandler = new Handler(Looper.getMainLooper());
-    private boolean scheduledRenderPending;
-    private long scheduledRenderTargetMs;
-    private long deferRenderUntilMs;
-    private final Runnable scheduledRenderTask = this::runScheduledRender;
+    private final Runnable renderPageTask = this::renderPage;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -80,7 +74,7 @@ public abstract class OronixActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        cancelScheduledPageRender();
+        pageHandler.removeCallbacks(renderPageTask);
         dismissTrackedProgress();
         if (activeCancel != null) {
             activeCancel.cancel();
@@ -122,111 +116,24 @@ public abstract class OronixActivity extends Activity {
 
     protected final UiKit.SubPage initSubPage(String title, String subtitle, boolean allowWide) {
         page = UiKit.subPageScaffold(this, p, title, subtitle, allowWide);
+        form = FormBuilder.into(this, p, page.col);
         return page;
     }
 
-    /** Returns the SubPage vertical ScrollView, or {@code null} before {@link #initSubPage}. */
-    protected final ScrollView subPageScroll() {
-        return page != null ? page.scroll : null;
-    }
-
-    /** Clears {@code page.col}, invokes {@link #onRenderPage(FormBuilder)}, and restores scroll position. */
+    /** Describes the page again through {@link #onRenderPage(FormBuilder)}, updating its rows in place. */
     protected final void renderPage() {
-        cancelScheduledPageRender();
-        int saved = beginScrollPreservingRender();
-        if (saved == Integer.MIN_VALUE) return;
-        try {
-            onRenderPage(FormBuilder.into(this, p, page.col));
-        } finally {
-            endScrollPreservingRender(saved);
-        }
+        if (!isAlive() || form == null) return;
+        pageHandler.removeCallbacks(renderPageTask);
+        form.render(this::onRenderPage);
     }
 
-    /**
-     * Protects an in-flight native {@code Switch} thumb animation by deferring any coalesced
-     * {@link #scheduleRenderPage()} calls for {@link UiKit#SWITCH_ANIM_MS}.
-     */
-    protected final void deferBackgroundRendersForSwitch() {
-        if (!ValueAnimator.areAnimatorsEnabled()) return;
-        long until = SystemClock.uptimeMillis() + UiKit.SWITCH_ANIM_MS;
-        if (until > deferRenderUntilMs) deferRenderUntilMs = until;
-    }
-
-    /** Coalesces background-triggered page rebuilds per frame, respecting active switch animation windows. */
+    /** Posts one {@link #renderPage()} for any number of calls before it runs. */
     protected final void scheduleRenderPage() {
-        if (!isAlive() || page == null) return;
-        long now = SystemClock.uptimeMillis();
-        long targetMs = Math.max(now, deferRenderUntilMs);
-        if (scheduledRenderPending && scheduledRenderTargetMs >= targetMs) return;
-        pageHandler.removeCallbacks(scheduledRenderTask);
-        scheduledRenderPending = true;
-        scheduledRenderTargetMs = targetMs;
-        long delay = targetMs - now;
-        if (delay > 0L) {
-            pageHandler.postDelayed(scheduledRenderTask, delay);
-        } else {
-            pageHandler.post(scheduledRenderTask);
-        }
+        if (isAlive() && !pageHandler.hasCallbacks(renderPageTask)) pageHandler.post(renderPageTask);
     }
 
-    /** Schedules a full {@link #renderPage()} after the active {@code Switch} slide animation settles. */
-    protected final void renderPageAfterSwitch() {
-        deferBackgroundRendersForSwitch();
-        scheduleRenderPage();
-    }
-
-    private void runScheduledRender() {
-        scheduledRenderPending = false;
-        scheduledRenderTargetMs = 0L;
-        deferRenderUntilMs = 0L;
-        if (isAlive() && page != null) renderPage();
-    }
-
-    private void cancelScheduledPageRender() {
-        pageHandler.removeCallbacks(scheduledRenderTask);
-        scheduledRenderPending = false;
-        scheduledRenderTargetMs = 0L;
-        deferRenderUntilMs = 0L;
-    }
-
-    /** Override alongside {@link #renderPage()} to render a scroll-preserving {@link FormBuilder} SubPage. */
+    /** Override alongside {@link #renderPage()} to describe the whole SubPage. */
     protected void onRenderPage(FormBuilder form) {}
-
-    /** Clears {@code page.col}, executes {@code body}, and restores the SubPage scroll offset. */
-    protected final void renderPreservingScroll(Runnable body) {
-        cancelScheduledPageRender();
-        int saved = beginScrollPreservingRender();
-        if (saved == Integer.MIN_VALUE) return;
-        try {
-            if (body != null) body.run();
-        } finally {
-            endScrollPreservingRender(saved);
-        }
-    }
-
-    private int beginScrollPreservingRender() {
-        if (!isAlive() || page == null) return Integer.MIN_VALUE;
-        ScrollView sv = page.scroll;
-        int savedScrollY = pendingScrollY >= 0 ? pendingScrollY : (sv != null ? sv.getScrollY() : 0);
-        pendingScrollY = savedScrollY;
-        page.col.removeAllViews();
-        return savedScrollY;
-    }
-
-    private void endScrollPreservingRender(int savedScrollY) {
-        ScrollView sv = page != null ? page.scroll : null;
-        if (sv != null && savedScrollY > 0) {
-            sv.post(() -> {
-                int targetY = pendingScrollY;
-                pendingScrollY = -1;
-                if (targetY > 0 && isAlive() && page != null) {
-                    sv.scrollTo(0, targetY);
-                }
-            });
-        } else {
-            pendingScrollY = -1;
-        }
-    }
 
     protected final void syncI18nVersion() {
         i18nVer = I18n.version();

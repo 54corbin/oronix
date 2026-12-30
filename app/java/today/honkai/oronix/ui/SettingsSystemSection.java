@@ -207,7 +207,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
                 renderPermissions(form);
                 break;
             case SettingsSectionActivity.SECTION_RELIABILITY:
-                ReliabilityUi.renderReliabilitySection(host.activity(), host.palette(), host.page(), host::render);
+                ReliabilityUi.renderReliabilitySection(host.activity(), host.palette(), host.page(), form, host::render);
                 break;
             default:
                 break;
@@ -307,7 +307,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
                     persistBindsRaw(next, false);
                     host.render();
                 });
-                card.info(e.host + "  \u2192  " + e.guest, sub, rm).lastRow().setTitleSizeSp(14f);
+                card.info(e.host + "  \u2192  " + e.guest + (e.readOnly ? " (ro)" : ""), sub, rm).lastRow().setTitleSizeSp(14f);
             }
         });
 
@@ -342,7 +342,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
                         Toast.LENGTH_SHORT).show();
                     return;
                 }
-                entries.add(new GuestConfigLogic.BindEntry(hostPath, guestPath));
+                entries.add(new GuestConfigLogic.BindEntry(hostPath, guestPath, false));
                 persistBindsRaw(GuestConfigLogic.formatBindEntries(entries), false);
                 Toast.makeText(act, I18n.t(S.setsec_binds_added_guest, guestPath), Toast.LENGTH_SHORT).show();
                 host.render();
@@ -386,7 +386,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
                         guestField.setError(I18n.t(S.setsec_binds_max_toast, GuestConfigLogic.MAX_USER_BINDS));
                         return;
                     }
-                    entries.add(new GuestConfigLogic.BindEntry(hPath, gPath));
+                    entries.add(new GuestConfigLogic.BindEntry(hPath, gPath, false));
                     bindHostDraft = "";
                     bindGuestDraft = "";
                     persistBindsRaw(GuestConfigLogic.formatBindEntries(entries), false);
@@ -580,7 +580,6 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
             card.toggle(I18n.t(S.setsec_audio_mic_title), formatMicSubtitle(act), micEffective, (row, on) -> {
                 if (on) {
                     if (SystemSettingsIntents.hasRecordAudioPermission(act)) {
-                        host.deferBackgroundRendersForSwitch();
                         LinuxService.setMicEnabled(act, true);
                         row.setSubtitle(formatMicSubtitle(act));
                     } else {
@@ -589,7 +588,6 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
                         act.requestPermissions(new String[]{ Manifest.permission.RECORD_AUDIO }, REQ_MIC);
                     }
                 } else {
-                    host.deferBackgroundRendersForSwitch();
                     LinuxService.setMicEnabled(act, false);
                     row.setSubtitle(formatMicSubtitle(act));
                 }

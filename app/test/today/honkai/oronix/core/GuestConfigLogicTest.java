@@ -231,6 +231,10 @@ public final class GuestConfigLogicTest {
             GuestConfigLogic.formatBindEntries(binds)), "format binds");
         check(GuestConfigLogic.containsBind(binds, "/storage/emulated/0/", "/mnt/sdcard/"), "containsBind ignores trailing slash");
         check(!GuestConfigLogic.containsBind(binds, "/storage/emulated/0/Download", "/mnt/downloads"), "containsBind false");
+        List<GuestConfigLogic.BindEntry> modes = GuestConfigLogic.parseBindEntries("/a/:/b/:ro\n/c:/d:rw\n/e:/f:bad\n/g:/\n");
+        check(modes.size() == 2 && "/b".equals(modes.get(0).guest) && modes.get(0).readOnly && !modes.get(1).readOnly,
+            "access mode parsed apart from guest path; specs Janux refuses are dropped");
+        check("/a:/b:ro\n/c:/d".equals(GuestConfigLogic.formatBindEntries(modes)), "read-only mode survives formatting");
         check(GuestConfigLogic.validateBindPair("/storage/emulated/0/Download", "/mnt/downloads") == null, "valid bind pair");
         check(GuestConfigLogic.validateBindPair("", "/mnt/a") != null, "empty host rejected");
         check(GuestConfigLogic.validateBindPair("relative", "/mnt/a") != null, "relative host rejected");

@@ -175,7 +175,7 @@ public final class SourcesActivity extends OronixActivity {
             PrefsStore.githubMirrorSummaryLabel(this, proxy));
 
         /* 1. Built-in Nix Package Sources (+ one-tap update all Nix sources) */
-        addSectionHeaderWithAction(I18n.t(S.source_sec_builtin), I18n.t(S.source_refresh_all_nix_btn),
+        addSectionHeaderWithAction(fb, I18n.t(S.source_sec_builtin), I18n.t(S.source_refresh_all_nix_btn),
             this::refreshAllSources);
         FormBuilder.CardBuilder builtinCard = fb.addCard(0);
         for (NixStoreLogic.SourceSpec b : builtins) {
@@ -202,11 +202,9 @@ public final class SourcesActivity extends OronixActivity {
                 () -> startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_NETWORK)));
     }
 
-    private void addSectionHeaderWithAction(String title, String actionLabel, Runnable onAction) {
+    private void addSectionHeaderWithAction(FormBuilder fb, String title, String actionLabel, Runnable onAction) {
         LinearLayout hdr = UiKit.buttonRow(this);
-        LinearLayout.LayoutParams hlp = UiKit.lpMatchWrap(this, 18, 8);
-        hlp.setMarginStart(dp(4));
-        hlp.setMarginEnd(dp(4));
+        hdr.setPadding(dp(4), 0, dp(4), 0);
         hdr.addView(UiKit.text(this, title, 12.5f, p.textSecondary, UiKit.SANS_MED), StoreUi.lpWeight1(this, 0, 0));
         LinearLayout pill = UiKit.pill(this, actionLabel, p.accentSoft, p.accentText,
             R.drawable.ic_refresh, 26, 11.5f, 999f);
@@ -215,7 +213,7 @@ public final class SourcesActivity extends OronixActivity {
         pill.setFocusable(true);
         pill.setOnClickListener(v -> onAction.run());
         hdr.addView(pill, UiKit.lpWrap(this, 8, 0, 0, 0));
-        page.col.addView(hdr, hlp);
+        fb.addView(hdr, 18, 8);
     }
 
     private ImageView makeRefreshButton(Runnable onClick) {

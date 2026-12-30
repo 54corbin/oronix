@@ -55,6 +55,13 @@ public final class PortalFileChooserLogicTest {
         check(!PortalFileChooserLogic.shouldExportGtkUsePortal("unknown", false), "unknown -> no GTK_USE_PORTAL");
         check(!PortalFileChooserLogic.shouldUseNativeChooser("  ANDROID_SAF ", false), "trim/case android_saf");
 
+        /* Android SAF only ever opens files */
+        for (int i = 0; i < 3; i++) {
+            boolean save = i == 1, directory = i == 2;
+            check(new PortalFileChooserLogic.ChooserRequest(save, "", "", false, directory, "", "", "", null)
+                .requiresLinuxDialog() == (i != 0), "requiresLinuxDialog save=" + save + " directory=" + directory);
+        }
+
         /* Sequential backend retry policy */
         check(PortalFileChooserLogic.shouldTryNextBackend(PortalFileChooserLogic.ResultKind.NOT_INSTALLED),
             "NOT_INSTALLED retries next backend");
