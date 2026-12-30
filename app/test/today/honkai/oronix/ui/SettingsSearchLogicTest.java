@@ -231,6 +231,8 @@ public final class SettingsSearchLogicTest {
             { "手机手柄", SettingsSearchLogic.TARGET_EXT_DISPLAY },
             { "手机游戏手柄", SettingsSearchLogic.TARGET_EXT_DISPLAY },
             { "外屏手柄", SettingsSearchLogic.TARGET_EXT_DISPLAY },
+            { "Minecraft", SettingsSearchLogic.TARGET_EXT_DISPLAY },
+            { "我的世界", SettingsSearchLogic.TARGET_EXT_DISPLAY },
             { "usb", SettingsSearchLogic.TARGET_USB },
             { "usbbridge", SettingsSearchLogic.TARGET_USB },
             { "fastboot", SettingsSearchLogic.TARGET_USB },
