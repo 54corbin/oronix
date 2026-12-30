@@ -61,6 +61,16 @@ extern struct wl_dnd_drop g_dnd_drops[MAX_DND_DROPS];
 extern struct wl_soft_cursor g_cursor;
 
 /* wlbridge.c */
+/* Box64 lacks primary selection, data-control and source listeners.
+ * The focused wl_data_device clipboard remains available. */
+static inline int client_has_selection_listeners(const struct wl_client *c) {
+    return c && !c->is_box64;
+}
+
+static inline int client_allows_data_control(const struct wl_client *c) {
+    return g_allow_data_control && client_has_selection_listeners(c);
+}
+
 static inline void wl_hud_record_frame(struct wl_win *w, int is_sub, uint32_t mode) {
     if (__builtin_expect(__atomic_load_n(&g_hud_enabled, __ATOMIC_RELAXED) == 0, 1)) return;
     if (!w) return;

@@ -44,6 +44,35 @@ static uint8_t detect_box64_pid(pid_t pid) {
     return (strcmp(base, "box64") == 0 || strcmp(base, "oronix-box64") == 0) ? 1 : 0;
 }
 
+/* nativeStop joins this thread before closing the listener. Keep each new fd
+ * private until the peer probe is complete and we can publish a whole client. */
+static void accept_clients(int listener) {
+    for (;;) {
+        int fd = accept4(listener, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        if (fd < 0) return;
+        struct ucred cred;
+        socklen_t len = sizeof(cred);
+        pid_t pid = 0;
+        if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) == 0 &&
+            len == sizeof(cred) && cred.pid > 0) pid = cred.pid;
+        uint8_t is_box64 = detect_box64_pid(pid);
+
+        pthread_mutex_lock(&g_lock);
+        int slot = 0;
+        while (slot < MAX_CLIENTS && g_clients[slot].in_use) slot++;
+        if (!g_running || slot == MAX_CLIENTS) {
+            pthread_mutex_unlock(&g_lock);
+            close(fd);
+            return;
+        }
+        struct wl_client *c = &g_clients[slot];
+        *c = (struct wl_client){ .in_use = 1, .fd = fd, .pid = pid, .is_box64 = is_box64,
+                                 .next_srv_id = WL_SERVER_ID_START };
+        obj_set(c, 1, OBJ_DISPLAY, 1, NULL, 0);
+        pthread_mutex_unlock(&g_lock);
+    }
+}
+
 void wake_server(void) {
     int fd = __atomic_load_n(&g_wake_fd, __ATOMIC_ACQUIRE);
     if (fd >= 0) {
@@ -61,7 +90,7 @@ void wl_server_set_allow_data_control(int allow) {
     if (g_running && prev != on) {
         for (int i = 0; i < MAX_CLIENTS; i++) {
             struct wl_client *c = &g_clients[i];
-            if (!c->in_use || c->dead || c->is_box64) continue;
+            if (!c->in_use || c->dead || !client_has_selection_listeners(c)) continue;
             int dirty = 0;
             for (uint32_t j = 1; j < c->objs_hi; j++) {
                 if (c->objs[j].type == OBJ_REGISTRY) {
@@ -487,27 +516,6 @@ void *server_loop(void *arg) {
                 g_clip_writes[wi] = g_clip_writes[--g_nclip_writes];
             }
         }
-        if (pfds[0].revents & POLLIN) {
-            for (;;) {
-                int cfd = accept4(g_listen_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
-                if (cfd < 0) break;
-                int slot = -1;
-                for (int i = 0; i < MAX_CLIENTS; i++) if (!g_clients[i].in_use) { slot = i; break; }
-                if (slot < 0) { close(cfd); continue; }
-                memset(&g_clients[slot], 0, sizeof(g_clients[slot]));
-                g_clients[slot].in_use = 1;
-                g_clients[slot].fd = cfd;
-                struct ucred cred;
-                socklen_t clen = sizeof(cred);
-                if (getsockopt(cfd, SOL_SOCKET, SO_PEERCRED, &cred, &clen) == 0 &&
-                    clen == sizeof(cred) && cred.pid > 0) {
-                    g_clients[slot].pid = cred.pid;
-                    g_clients[slot].is_box64 = detect_box64_pid(cred.pid);
-                }
-                g_clients[slot].next_srv_id = WL_SERVER_ID_START;
-                obj_set(&g_clients[slot], 1, OBJ_DISPLAY, 1, NULL, 0);
-            }
-        }
         for (int i = 0; i < ncli; i++) {
             int ci = map[i];
             if (!g_clients[ci].in_use) continue;
@@ -521,6 +529,7 @@ void *server_loop(void *arg) {
         pthread_mutex_unlock(&g_lock);
         drain_deferred_gpu_work();
         drain_cbs(env);
+        if (pfds[0].revents & POLLIN) accept_clients(pfds[0].fd);
     }
 
     drain_deferred_gpu_work();

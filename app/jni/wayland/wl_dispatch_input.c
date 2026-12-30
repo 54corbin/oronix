@@ -121,7 +121,7 @@ void dispatch_srv_obj(int cidx, struct wl_client *c, uint32_t oid, uint16_t op, 
         const char *mime = rd_str(r);
         int fd = pop_in_fd(c);
         if (!r->ok || !mime[0] || fd < 0) { if (fd >= 0) close(fd); return; }
-        if (is_dc_offer && !g_allow_data_control) { close(fd); return; }
+        if (is_dc_offer && !client_allows_data_control(c)) { close(fd); return; }
         const struct wl_sel *sel = is_prim ? &g_prim_sel : &g_sel;
         if (so->gen != sel->gen) { close(fd); return; }
         if (!is_prim && so->is_host) {
@@ -135,7 +135,8 @@ void dispatch_srv_obj(int cidx, struct wl_client *c, uint32_t oid, uint16_t op, 
             }
         } else if (so->src_cidx >= 0 && so->src_cidx < MAX_CLIENTS) {
             struct wl_client *sc = &g_clients[so->src_cidx];
-            struct wl_obj *src_o = (sc->in_use && !sc->dead && !sc->is_box64) ? obj_get(sc, so->src_id) : NULL;
+            struct wl_obj *src_o = (sc->in_use && !sc->dead && client_has_selection_listeners(sc))
+                ? obj_get(sc, so->src_id) : NULL;
             int src_ok = src_o && sel->kind == 1 &&
                          sel->src_cidx == so->src_cidx && sel->src_id == so->src_id &&
                          (is_prim
@@ -206,7 +207,7 @@ void dispatch_data_device(int cidx, struct wl_client *c, uint32_t oid, struct wl
             uint8_t ver = o->ver;
             if (r->ok && id && obj_set(c, id, OBJ_DATA_DEV, ver, NULL, aux)) {
                 if (aux) {
-                    if (g_allow_data_control) {
+                    if (client_allows_data_control(c)) {
                         send_selection_to_dev(c, id, 1);
                         if (dc_supports_prim(obj_get(c, id))) send_prim_selection_to_dev(c, id, 1);
                     } else {
@@ -230,7 +231,7 @@ void dispatch_data_device(int cidx, struct wl_client *c, uint32_t oid, struct wl
             uint32_t src_id = rd_u32(r);
             if (!is_dc) (void)rd_u32(r);
             if (!r->ok) return;
-            if ((is_dc && !g_allow_data_control) || (!is_dc && !c->focused_kb_surf)) {
+            if (is_dc ? !client_allows_data_control(c) : !c->focused_kb_surf) {
                 if (src_id) cancel_data_src(c, src_id);
                 break;
             }
@@ -264,7 +265,7 @@ void dispatch_data_device(int cidx, struct wl_client *c, uint32_t oid, struct wl
         } else if (is_dc && op == 2) { /* set_primary_selection(source?) */
             uint32_t src_id = rd_u32(r);
             if (!r->ok) return;
-            if (!g_allow_data_control || (o->aux == 2 && o->ver < 2)) {
+            if (!client_allows_data_control(c) || (o->aux == 2 && o->ver < 2)) {
                 if (src_id) cancel_data_src(c, src_id);
                 break;
             }

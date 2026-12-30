@@ -181,7 +181,7 @@ void clip_read_abort(void) {
 }
 
 int cancel_data_src(struct wl_client *c, uint32_t src_id) {
-    if (!c || c->is_box64) return 0; /* Box64 0.4.4 does not wrap wl_data_source_listener */
+    if (!client_has_selection_listeners(c)) return 0;
     struct wl_obj *so = obj_get(c, src_id);
     if (!so || so->type != OBJ_DATA_SRC) return 0;
     wl_send_raw(c, src_id, so->aux ? 1 : 2, NULL, 0, -1); /* ext_data_control_source/wl_data_source.cancelled */
@@ -239,7 +239,7 @@ void broadcast_selection_to_focused(void) {
         if (!c->in_use || c->dead) continue;
         int dirty = 0;
         if (c->focused_kb_surf) { send_selection_to_client(c, 1); dirty = 1; }
-        if (g_allow_data_control) {
+        if (client_allows_data_control(c)) {
             for (uint32_t j = 1; j < c->objs_hi; j++) {
                 if (c->objs[j].type == OBJ_DATA_DEV && c->objs[j].aux && send_selection_to_dev(c, j, 1)) {
                     dirty = 1;
@@ -254,7 +254,7 @@ void broadcast_selection_to_focused(void) {
  * Strictly isolated from g_sel and Android clipboard: never syncs or emits CB_CLIP_*. */
 
 int cancel_prim_src(struct wl_client *c, uint32_t src_id) {
-    if (!c || c->is_box64) return 0;
+    if (!client_has_selection_listeners(c)) return 0;
     struct wl_obj *so = obj_get(c, src_id);
     if (!so || (so->type != OBJ_PRIM_SRC && !(so->type == OBJ_DATA_SRC && so->aux != 0))) return 0;
     wl_send_raw(c, src_id, 1, NULL, 0, -1); /* zwp_primary_selection_source / data_control_source.cancelled */
@@ -312,7 +312,7 @@ void broadcast_prim_selection_to_focused(void) {
         if (!c->in_use || c->dead) continue;
         int dirty = 0;
         if (c->focused_kb_surf) { send_prim_selection_to_client(c, 1); dirty = 1; }
-        if (g_allow_data_control) {
+        if (client_allows_data_control(c)) {
             for (uint32_t j = 1; j < c->objs_hi; j++) {
                 if (dc_supports_prim(&c->objs[j]) && send_prim_selection_to_dev(c, j, 1)) {
                     dirty = 1;
@@ -347,7 +347,7 @@ void maybe_start_clip_sync(void) {
     if (kind == 0 || !raw_mime) return;
     if (kind == 2 && (!g_clip_dir[0] || !ext)) return;
     struct wl_client *sc = &g_clients[g_sel.src_cidx];
-    if (!sc->in_use || sc->dead || sc->is_box64) return;
+    if (!sc->in_use || sc->dead || !client_has_selection_listeners(sc)) return;
     struct wl_obj *so = obj_get(sc, g_sel.src_id);
     if (!so || so->type != OBJ_DATA_SRC) return;
 
