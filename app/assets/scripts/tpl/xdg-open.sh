@@ -27,6 +27,19 @@ if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
           string:"" "string:$u" dict:string:variant: >/dev/null 2>&1 && exit 0
       fi ;;
     *)
+      # A TUI may pass a Markdown source location instead of a literal path.
+      # Keep existing names and URI schemes intact, and never change fallback "$@".
+      case "$u" in
+        file:*|http:*|https:*) ;;
+        *:[0-9]*|*'#L'[0-9]*)
+          if [ ! -e "$u" ] && [ ! -L "$u" ]; then
+            _src="$(printf '%s\n' "$u" | LC_ALL=C sed -E 's/(:[0-9]+(:[0-9]+)?|#L[0-9]+(-L[0-9]+)?)$//')"
+            case "$_src" in
+              *:*) ;;
+              *) if [ -f "$_src" ]; then u="$_src"; fi ;;
+            esac
+          fi ;;
+      esac
       if [ -n "$u" ] && { [ -e "$u" ] || [ -L "$u" ]; }; then
         case "$u" in
           /*) _p="$u" ;;

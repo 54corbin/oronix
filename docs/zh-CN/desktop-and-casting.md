@@ -98,6 +98,7 @@ Oronix 共享 Wayland 合成器将每个 Linux 顶层窗口 1:1 映射为独立�
 
 - 按需运行 `dbus-daemon` 与精简 `xdg-desktop-portal`，提供以下桌面能力：
   - **`OpenURI` 与 `OpenFile`**：直接调用 Android 应用打开网页链接（`http`、`https`、`mailto`、`tel`）以及实例家目录内的零权限本地文件（`file://` / `xdg-open`）。
+    jcode 等终端程序可通过 `xdg-open` 将链接交给 Android 打开。对于 `src/main.c:12:3` 或 `src/main.c#L12` 这类源码位置，系统会打开文件，但不会跳转到指定行。如果存在完全同名的文件，则优先打开它。
   - **`FileChooser`（默认 Linux 原生优先）**：GTK、Qt 与 Electron 应用默认直接使用内置 Linux 文件对话框；Zed 等纯 Portal 应用则调用容器内的 `zenity` 或 `kdialog` 原生 Wayland 对话框并直接返回容器路径。亦可在 **设置 → 文件对话框** 中按需启用仅用于打开文件的 **Android 文件选择器 (SAF)** 模式，保存与选目录始终使用 Linux 对话框（外接显示器投屏时仍自动优先使用 Linux 原生对话框）。
   - **`Settings`**：将 Android 系统的浅色/深色外观设置同步给 Linux 应用。
 - **Android 系统「文件」集成**：内置零权限系统文档提供程序，将各实例的家目录直接暴露给 Android「文件」应用与系统选取器，内置符号链接逃逸校验并严格排除 `.ssh`。

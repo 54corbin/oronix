@@ -98,6 +98,7 @@ For the full list of implemented Wayland protocols, see [Architecture](./archite
 
 - Runs an on-demand `dbus-daemon` and minimal `xdg-desktop-portal` providing:
   - **`OpenURI` & `OpenFile`**: Opens links (`http`, `https`, `mailto`, `tel`) and zero-permission local home files (`file://` / `xdg-open`) in Android apps.
+    Terminal apps such as jcode that use `xdg-open` can hand links to Android. For source locations like `src/main.c:12:3` or `src/main.c#L12`, the portal opens the file, not a specific line. An exact filename takes priority.
   - **`FileChooser` (Linux-native first)**: GTK, Qt, and Electron apps use their built-in Linux file dialogs by default, while pure-portal apps such as Zed launch in-container `zenity` or `kdialog` Wayland dialogs returning direct container paths. An opt-in **Android File Picker (SAF)** mode for opening files is also available under **Settings → File Dialogs**; saving and folder selection always use a Linux dialog (automatically preferring Linux native while projecting to an external display).
   - **`Settings`**: Syncs Android light/dark appearance preferences to Linux apps.
 - **Android Files integration**: A built-in zero-permission document provider exposes each instance's home directory in Android's Files app and system pickers, enforcing symlink-escape checks and excluding `.ssh`.
