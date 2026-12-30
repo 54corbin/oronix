@@ -4,10 +4,8 @@ import android.content.Context;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -16,6 +14,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.core.AppLogStore;
+import today.honkai.oronix.core.BridgeEndpointRegistry;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
 
@@ -39,22 +38,70 @@ public final class UsbServer {
         void onUsbServerStatusChanged();
     }
 
-    private static final Object LOCK = new Object();
-    private static int refCount = 0;
-    private static Context appCtx;
-    private static final Map<String, InstanceEndpoint> endpoints = new HashMap<>();
+    private static final BridgeEndpointRegistry<InstanceEndpoint> REGISTRY = new BridgeEndpointRegistry<>();
     private static final CopyOnWriteArrayList<StatusListener> statusListeners =
         new CopyOnWriteArrayList<>();
-    private static ExecutorService workerPool;
-    private static ExecutorService vfsSyncExec;
-    private static boolean clientListenerAttached = false;
+    private static volatile BridgeResources bridge;
     private static final AtomicInteger workerSeq = new AtomicInteger(0);
     private static final AtomicLong ueventSeq = new AtomicLong(0L);
-    private static volatile int cachedAuthorizedCount = 0;
-    private static volatile int cachedDeviceCount = 0;
+    // Guard both counts with REGISTRY so a late shutdown cannot clear a new registration.
+    private static int cachedAuthorizedCount;
+    private static int cachedDeviceCount;
 
-    private static final UsbBridgeClient.Listener CLIENT_LISTENER =
-        reasonCode -> scheduleVfsSyncAll();
+    // Each run owns a distinct listener so a delayed stop cannot remove its successor's listener.
+    private static final class BridgeResources implements UsbBridgeClient.Listener {
+        final Context app;
+        final ExecutorService workerPool = Executors.newFixedThreadPool(WORKER_POOL_SIZE, r -> {
+            Thread t = new Thread(r, "Oronix-UsbWorker-" + workerSeq.incrementAndGet());
+            t.setDaemon(true);
+            return t;
+        });
+        final ExecutorService vfsSyncExec = Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "Oronix-UsbVfsSync");
+            t.setDaemon(true);
+            return t;
+        });
+        private boolean consumerAcquired;
+        private boolean stopped;
+
+        BridgeResources(Context app) {
+            this.app = app;
+        }
+
+        synchronized void activate() {
+            if (stopped || consumerAcquired) return;
+            consumerAcquired = true;
+            UsbBridgeClient client = UsbBridgeClient.getInstance();
+            client.acquireConsumer(app);
+            client.addListener(app, this);
+        }
+
+        synchronized void deactivate() {
+            if (stopped) return;
+            stopped = true;
+            if (consumerAcquired) {
+                UsbBridgeClient client = UsbBridgeClient.getInstance();
+                client.removeListener(this);
+                client.releaseConsumer();
+            }
+            workerPool.shutdownNow();
+            vfsSyncExec.shutdownNow();
+        }
+
+        @Override public void onUsbBridgeUpdated(int reasonCode) {
+            scheduleVfsSyncAll();
+        }
+
+        void scheduleVfsSyncAll() {
+            if (bridge != this || REGISTRY.activeCount() == 0) return;
+            try {
+                vfsSyncExec.execute(() -> {
+                    UsbBridgeClient.StatusSnapshot snap = UsbBridgeClient.getInstance().getStatusSnapshot(app);
+                    if (bridge == this) syncAllEndpointsNow(snap.devices);
+                });
+            } catch (RejectedExecutionException ignored) {}
+        }
+    }
 
     private static final class UeventSubscriber {
         final int fd;
@@ -81,7 +128,6 @@ public final class UsbServer {
         int pendingSubscribers = 0;
         List<UsbBridgeLogic.UsbDeviceInfo> lastSyncedDevices = Collections.emptyList();
         volatile boolean closed = false;
-        volatile boolean disconnected = false;
         Thread acceptThread;
 
         InstanceEndpoint(
@@ -106,56 +152,6 @@ public final class UsbServer {
 
     private UsbServer() {}
 
-    public static void acquire(Context ctx) {
-        if (ctx == null) return;
-        Context app = ctx.getApplicationContext();
-        synchronized (LOCK) {
-            appCtx = app;
-            refCount++;
-        }
-        UsbBridgeClient.getInstance().acquireConsumer(app);
-    }
-
-    public static void release() {
-        List<InstanceEndpoint> leftover = null;
-        ExecutorService poolToStop = null;
-        ExecutorService syncToStop = null;
-        boolean detachListener = false;
-        synchronized (LOCK) {
-            if (refCount > 0) refCount--;
-            if (refCount == 0) {
-                if (!endpoints.isEmpty()) {
-                    leftover = new ArrayList<>(endpoints.values());
-                    endpoints.clear();
-                }
-                if (clientListenerAttached) {
-                    clientListenerAttached = false;
-                    detachListener = true;
-                }
-                poolToStop = workerPool;
-                workerPool = null;
-                syncToStop = vfsSyncExec;
-                vfsSyncExec = null;
-            }
-        }
-        if (detachListener) {
-            UsbBridgeClient.getInstance().removeListener(CLIENT_LISTENER);
-        }
-        if (leftover != null) {
-            for (InstanceEndpoint ep : leftover) {
-                teardownEndpoint(ep);
-            }
-        }
-        if (poolToStop != null) poolToStop.shutdownNow();
-        if (syncToStop != null) syncToStop.shutdownNow();
-        if (leftover != null) {
-            cachedAuthorizedCount = 0;
-            cachedDeviceCount = 0;
-            notifyStatusListeners();
-        }
-        UsbBridgeClient.getInstance().releaseConsumer();
-    }
-
     public static void addStatusListener(StatusListener listener) {
         if (listener != null) {
             statusListeners.addIfAbsent(listener);
@@ -169,20 +165,17 @@ public final class UsbServer {
     }
 
     public static int activeInstanceCount() {
-        synchronized (LOCK) {
-            int count = 0;
-            for (InstanceEndpoint ep : endpoints.values()) {
-                if (ep != null && !ep.closed && !ep.disconnected) {
-                    count++;
-                }
-            }
-            return count;
-        }
+        return REGISTRY.activeCount();
+    }
+
+    public static boolean isInstanceEndpointActive(String instId) {
+        return instId != null && !instId.isEmpty() && REGISTRY.isEndpointActive(instId);
     }
 
     public static int authorizedDeviceCount() {
-        if (activeInstanceCount() <= 0) return 0;
-        return cachedAuthorizedCount;
+        synchronized (REGISTRY) {
+            return REGISTRY.activeCount() > 0 ? cachedAuthorizedCount : 0;
+        }
     }
 
     public static boolean isRunning() {
@@ -197,28 +190,15 @@ public final class UsbServer {
      * intact until instances stop.
      */
     public static void disconnectAllSessions() {
-        List<InstanceEndpoint> snapshot;
-        synchronized (LOCK) {
-            if (endpoints.isEmpty()) {
-                snapshot = Collections.emptyList();
-            } else {
-                snapshot = new ArrayList<>(endpoints.values());
-                for (InstanceEndpoint ep : snapshot) {
-                    if (ep != null) {
-                        ep.disconnected = true;
-                    }
-                }
-            }
-        }
+        List<InstanceEndpoint> snapshot = REGISTRY.disconnectAll();
+        clearCountsIfIdle();
         for (InstanceEndpoint ep : snapshot) {
-            if (ep == null || ep.closed) continue;
             synchronized (ep.vfsLock) {
+                if (ep.closed || REGISTRY.isEndpointActive(ep)) continue;
                 List<UsbBridgeLogic.UsbDeviceInfo> prev = ep.lastSyncedDevices;
                 ep.lastSyncedDevices = Collections.emptyList();
-                if (!ep.closed) {
-                    UsbVfsManager.sync(
-                        ep.vusbDir, ep.udevDataDir, ep.sysDevCharDir, Collections.emptyList());
-                }
+                UsbVfsManager.sync(
+                    ep.vusbDir, ep.udevDataDir, ep.sysDevCharDir, Collections.emptyList());
                 List<UsbServerLogic.UeventEvent> removals =
                     UsbServerLogic.diffDevicesForUevent(prev, Collections.emptyList());
                 if (!removals.isEmpty()) {
@@ -227,8 +207,6 @@ public final class UsbServer {
                 closeAllSubscribers(ep);
             }
         }
-        cachedAuthorizedCount = 0;
-        cachedDeviceCount = 0;
         notifyStatusListeners();
     }
 
@@ -241,18 +219,9 @@ public final class UsbServer {
             disconnectAllSessions();
             return;
         }
-        boolean anyReconnected = false;
-        synchronized (LOCK) {
-            if (ctx != null) appCtx = ctx.getApplicationContext();
-            for (InstanceEndpoint ep : endpoints.values()) {
-                if (ep != null && !ep.closed && ep.disconnected) {
-                    ep.disconnected = false;
-                    anyReconnected = true;
-                }
-            }
-        }
-        if (anyReconnected) {
-            scheduleVfsSyncAll();
+        if (REGISTRY.reconnectAll()) {
+            BridgeResources current = bridge;
+            if (current != null) current.scheduleVfsSyncAll();
         }
         notifyStatusListeners();
     }
@@ -273,17 +242,56 @@ public final class UsbServer {
         }
         /* Tear down any prior endpoint for instId BEFORE binding the new ctl socket so old
          * cleanup cannot unlink the new ctl socket or wipe newly seeded VFS entries. */
-        InstanceEndpoint prior;
-        synchronized (LOCK) {
-            prior = endpoints.remove(instId);
+        InstanceEndpoint prior = REGISTRY.detachForReplace(instId);
+        InstanceEndpoint ep = null;
+        boolean committed = false;
+        try {
+            if (prior != null) teardownEndpoint(prior, null);
+            ep = bindEndpoint(instId, vusbDir, udevDataDir, sysDevCharDir);
+            if (ep == null) return false;
+
+            // Seed the projection from cached devices without binding the companion.
+            UsbBridgeClient client = UsbBridgeClient.getInstance();
+            List<UsbBridgeLogic.UsbDeviceInfo> initial = client.getStatusSnapshot(app).devices;
+            ep.lastSyncedDevices = initial;
+            UsbVfsManager.sync(vusbDir, udevDataDir, sysDevCharDir, initial);
+            BridgeEndpointRegistry.Registration<InstanceEndpoint> registration;
+            BridgeResources current;
+            synchronized (REGISTRY) {
+                registration = REGISTRY.commitRegister(
+                    instId, ep, () -> PrefsStore.isUsbBridgeEnabled(app), () -> {
+                        bridge = new BridgeResources(app);
+                        return true;
+                    });
+                current = registration.accepted ? bridge : null;
+            }
+            if (!registration.accepted) return false;
+            committed = true;
+            updateCachedDeviceCounts(initial);
+            if (registration.startedBridge) current.activate();
+            if (registration.replaced != null) teardownEndpoint(registration.replaced, ep);
+            startAcceptThread(ep, current);
+            client.refreshDevices(app);
+            notifyStatusListeners();
+            return true;
+        } catch (RuntimeException | Error failure) {
+            // SessionResources cannot unregister an endpoint until this method returns true.
+            if (committed) unregisterInstance(instId);
+            throw failure;
+        } finally {
+            if (!committed) {
+                if (ep != null) teardownEndpoint(ep, null);
+                if (prior != null) finishUnregister(instId);
+            }
         }
-        if (prior != null) {
-            teardownEndpoint(prior);
-        }
+    }
+
+    private static InstanceEndpoint bindEndpoint(
+            String instId, File vusbDir, File udevDataDir, File sysDevCharDir) {
         if (!UsbVfsManager.prepareDirectories(vusbDir, udevDataDir, sysDevCharDir)) {
             AppLogStore.append(instId, AppLogStore.CAT_EVENT, LOG_SOURCE,
                 "Failed to prepare vusb directories");
-            return false;
+            return null;
         }
 
         File ctlSock = new File(vusbDir, "ctl");
@@ -291,7 +299,7 @@ public final class UsbServer {
         if (listenFd < 0) {
             AppLogStore.append(instId, AppLogStore.CAT_EVENT, LOG_SOURCE,
                 "listenUnixSeqpacket failed (err=" + listenFd + ")");
-            return false;
+            return null;
         }
         int[] wakePipe = PtyBridge.createWakePipe();
         if (wakePipe == null || wakePipe.length != 2) {
@@ -299,110 +307,56 @@ public final class UsbServer {
             PosixFs.removeIfFileOrSymlink(ctlSock);
             AppLogStore.append(instId, AppLogStore.CAT_EVENT, LOG_SOURCE,
                 "createWakePipe failed");
-            return false;
+            return null;
         }
 
-        InstanceEndpoint ep = new InstanceEndpoint(
+        return new InstanceEndpoint(
             instId, vusbDir, udevDataDir, sysDevCharDir, ctlSock,
             listenFd, wakePipe[0], wakePipe[1]);
+    }
 
-        /* Seed initial VFS from currently known snapshot before guest spawns. */
-        List<UsbBridgeLogic.UsbDeviceInfo> initialDevices =
-            UsbBridgeClient.getInstance().getStatusSnapshot(app).devices;
-        List<UsbBridgeLogic.UsbDeviceInfo> initialCopy = (initialDevices != null && !initialDevices.isEmpty())
-            ? new ArrayList<>(initialDevices) : Collections.emptyList();
-        synchronized (ep.vfsLock) {
-            UsbVfsManager.sync(ep.vusbDir, ep.udevDataDir, ep.sysDevCharDir, initialCopy);
-            ep.lastSyncedDevices = initialCopy;
+    private static void startAcceptThread(InstanceEndpoint ep, BridgeResources current) {
+        String shortId = ep.instId.substring(0, Math.min(ep.instId.length(), 8));
+        Thread t = new Thread(() -> acceptLoop(ep, current), "Oronix-UsbCtl-" + shortId);
+        t.setDaemon(true);
+        synchronized (ep) {
+            if (ep.closed) return;
+            ep.acceptThread = t;
+            t.start();
         }
-        cachedAuthorizedCount = UsbServerLogic.countAuthorizedDevices(initialCopy);
-        cachedDeviceCount = initialCopy.size();
-
-        InstanceEndpoint replaced;
-        boolean attachListener = false;
-        synchronized (LOCK) {
-            appCtx = app;
-            replaced = endpoints.put(instId, ep);
-            ensureExecutorsLocked();
-            if (!clientListenerAttached) {
-                clientListenerAttached = true;
-                attachListener = true;
-            }
-        }
-        if (replaced != null) {
-            teardownEndpoint(replaced);
-        }
-        if (attachListener) {
-            UsbBridgeClient.getInstance().addListener(app, CLIENT_LISTENER);
-        }
-
-        String shortId = instId.length() > 8 ? instId.substring(0, 8) : instId;
-        Thread acceptThread = new Thread(() -> acceptLoop(ep), "Oronix-UsbCtl-" + shortId);
-        acceptThread.setDaemon(true);
-        ep.acceptThread = acceptThread;
-        acceptThread.start();
-
-        /* Trigger an async device refresh so companion binds & syncs VFS immediately. */
-        UsbBridgeClient.getInstance().refreshDevices(app);
-        notifyStatusListeners();
-        return true;
     }
 
     public static void unregisterInstance(String instId) {
         if (instId == null || instId.isEmpty()) return;
-        InstanceEndpoint ep;
-        boolean detachListener = false;
-        ExecutorService poolToStop = null;
-        ExecutorService syncToStop = null;
-        synchronized (LOCK) {
-            ep = endpoints.remove(instId);
-            if (endpoints.isEmpty()) {
-                if (clientListenerAttached) {
-                    clientListenerAttached = false;
-                    detachListener = true;
-                }
-                if (refCount == 0) {
-                    poolToStop = workerPool;
-                    workerPool = null;
-                    syncToStop = vfsSyncExec;
-                    vfsSyncExec = null;
-                }
-            }
-        }
-        if (detachListener) {
-            UsbBridgeClient.getInstance().removeListener(CLIENT_LISTENER);
-        }
-        if (ep != null) {
-            teardownEndpoint(ep);
-            if (activeInstanceCount() == 0) {
-                cachedAuthorizedCount = 0;
-                cachedDeviceCount = 0;
-            }
-            notifyStatusListeners();
-        }
-        if (poolToStop != null) poolToStop.shutdownNow();
-        if (syncToStop != null) syncToStop.shutdownNow();
-    }
-
-    private static void ensureExecutorsLocked() {
-        if (workerPool == null || workerPool.isShutdown()) {
-            workerPool = Executors.newFixedThreadPool(WORKER_POOL_SIZE, r -> {
-                Thread t = new Thread(r, "Oronix-UsbWorker-" + workerSeq.incrementAndGet());
-                t.setDaemon(true);
-                return t;
-            });
-        }
-        if (vfsSyncExec == null || vfsSyncExec.isShutdown()) {
-            vfsSyncExec = Executors.newSingleThreadExecutor(r -> {
-                Thread t = new Thread(r, "Oronix-UsbVfsSync");
-                t.setDaemon(true);
-                return t;
-            });
+        InstanceEndpoint ep = REGISTRY.detachForUnregister(instId);
+        if (ep == null) return;
+        try {
+            teardownEndpoint(ep, null);
+        } finally {
+            finishUnregister(instId);
         }
     }
 
-    private static void teardownEndpoint(InstanceEndpoint ep) {
-        ep.closed = true;
+    private static void finishUnregister(String instId) {
+        BridgeResources toStop;
+        synchronized (REGISTRY) {
+            BridgeResources current = bridge;
+            boolean stoppedBridge = REGISTRY.finishUnregister(instId, () -> bridge = null);
+            toStop = stoppedBridge ? current : null;
+        }
+        if (toStop != null) {
+            toStop.deactivate();
+        }
+        clearCountsIfIdle();
+        notifyStatusListeners();
+    }
+
+    private static void teardownEndpoint(InstanceEndpoint ep, InstanceEndpoint replacement) {
+        Thread t;
+        synchronized (ep) {
+            ep.closed = true;
+            t = ep.acceptThread;
+        }
         synchronized (ep.vfsLock) {
             List<UsbBridgeLogic.UsbDeviceInfo> prev = ep.lastSyncedDevices;
             ep.lastSyncedDevices = Collections.emptyList();
@@ -418,7 +372,6 @@ public final class UsbServer {
         } catch (Throwable ignored) {}
         /* Close write end before join so acceptThread wakes on POLLHUP even if pipe was full. */
         PtyBridge.closeFd(ep.wakeWriteFd);
-        Thread t = ep.acceptThread;
         if (t != null && t != Thread.currentThread()) {
             try {
                 t.join(ACCEPT_JOIN_TIMEOUT_MS);
@@ -428,13 +381,18 @@ public final class UsbServer {
         }
         PtyBridge.closeFd(ep.listenFd);
         PtyBridge.closeFd(ep.wakeReadFd);
-        PosixFs.removeIfFileOrSymlink(ep.ctlSockFile);
+        // A competing commit may already own the same path.
+        if (replacement == null || !ep.ctlSockFile.equals(replacement.ctlSockFile)) {
+            PosixFs.removeIfFileOrSymlink(ep.ctlSockFile);
+        }
         synchronized (ep.vfsLock) {
-            UsbVfsManager.cleanupSharedEntries(ep.udevDataDir, ep.sysDevCharDir);
+            UsbVfsManager.cleanupSharedEntries(
+                replacement != null && ep.udevDataDir.equals(replacement.udevDataDir) ? null : ep.udevDataDir,
+                replacement != null && ep.sysDevCharDir.equals(replacement.sysDevCharDir) ? null : ep.sysDevCharDir);
         }
     }
 
-    private static void acceptLoop(InstanceEndpoint ep) {
+    private static void acceptLoop(InstanceEndpoint ep, BridgeResources current) {
         while (!ep.closed) {
             int clientFd = PtyBridge.acceptUnixClient(ep.listenFd, ep.wakeReadFd);
             if (clientFd == -2 || ep.closed) {
@@ -450,23 +408,15 @@ public final class UsbServer {
                 }
                 continue;
             }
-            ExecutorService pool;
-            synchronized (LOCK) {
-                pool = workerPool;
-            }
-            if (pool == null || pool.isShutdown()) {
-                PtyBridge.closeFd(clientFd);
-                continue;
-            }
             try {
-                pool.execute(() -> handleClient(ep, clientFd));
+                current.workerPool.execute(() -> handleClient(current.app, ep, clientFd));
             } catch (RejectedExecutionException rejected) {
                 PtyBridge.closeFd(clientFd);
             }
         }
     }
 
-    private static void handleClient(InstanceEndpoint ep, int clientFd) {
+    private static void handleClient(Context ctx, InstanceEndpoint ep, int clientFd) {
         boolean keepOpen = false;
         try {
             byte[] reqBuf = new byte[UsbServerLogic.VUSB_REQ_SIZE];
@@ -483,17 +433,6 @@ public final class UsbServer {
                 return;
             }
 
-            Context ctx;
-            synchronized (LOCK) {
-                ctx = appCtx;
-            }
-            if (ctx == null) {
-                sendPacket(clientFd,
-                    UsbServerLogic.encodeErrorResponse(UsbServerLogic.NEG_EACCES, "service unavailable"),
-                    -1);
-                return;
-            }
-
             switch (req.op) {
                 case UsbServerLogic.VUSB_OP_OPEN:
                     handleOpen(ctx, ep, clientFd, req);
@@ -505,7 +444,7 @@ public final class UsbServer {
                     handleRequestPermission(ctx, ep, clientFd, req);
                     break;
                 case UsbServerLogic.VUSB_OP_STATUS:
-                    handleStatus(ctx, clientFd);
+                    handleStatus(ctx, ep, clientFd);
                     break;
                 case UsbServerLogic.VUSB_OP_SUBSCRIBE_UEVENT:
                     keepOpen = handleSubscribeUevent(ctx, ep, clientFd);
@@ -529,7 +468,7 @@ public final class UsbServer {
 
     private static void handleOpen(
             Context ctx, InstanceEndpoint ep, int clientFd, UsbServerLogic.CtlRequest req) {
-        if (ep.closed || ep.disconnected || !PrefsStore.isUsbBridgeEnabled(ctx)) {
+        if (!REGISTRY.isEndpointActive(ep) || !PrefsStore.isUsbBridgeEnabled(ctx)) {
             sendPacket(clientFd,
                 UsbServerLogic.encodeErrorResponse(UsbServerLogic.NEG_EACCES, "usb bridge disconnected"),
                 -1);
@@ -556,7 +495,7 @@ public final class UsbServer {
     }
 
     private static void handleList(Context ctx, InstanceEndpoint ep, int clientFd) {
-        if (ep.closed || ep.disconnected || !PrefsStore.isUsbBridgeEnabled(ctx)) {
+        if (!REGISTRY.isEndpointActive(ep) || !PrefsStore.isUsbBridgeEnabled(ctx)) {
             sendPacket(clientFd,
                 UsbServerLogic.encodeErrorResponse(UsbServerLogic.NEG_EACCES, "disabled_in_oronix"),
                 -1);
@@ -574,7 +513,7 @@ public final class UsbServer {
         /* Sync VFS from the monotonically newest cached snapshot to avoid out-of-order clobber. */
         List<UsbBridgeLogic.UsbDeviceInfo> snapDevices = client.getStatusSnapshot(ctx).devices;
         syncEndpointNow(ep, snapDevices);
-        updateCachedDeviceCounts(snapDevices);
+        if (updateCachedDeviceCounts(snapDevices)) notifyStatusListeners();
         byte[] payload = UsbServerLogic.encodeDeviceListPayload(rep.devices);
         byte[] resp = UsbServerLogic.encodeResponse(0, 0, payload);
         sendPacket(clientFd, resp, -1);
@@ -582,7 +521,7 @@ public final class UsbServer {
 
     private static void handleRequestPermission(
             Context ctx, InstanceEndpoint ep, int clientFd, UsbServerLogic.CtlRequest req) {
-        if (ep.closed || ep.disconnected || !PrefsStore.isUsbBridgeEnabled(ctx)) {
+        if (!REGISTRY.isEndpointActive(ep) || !PrefsStore.isUsbBridgeEnabled(ctx)) {
             sendPacket(clientFd,
                 UsbServerLogic.encodeErrorResponse(UsbServerLogic.NEG_EACCES, "usb bridge disconnected"),
                 -1);
@@ -614,7 +553,7 @@ public final class UsbServer {
 
     private static boolean handleSubscribeUevent(
             Context ctx, InstanceEndpoint ep, int clientFd) {
-        if (ep.closed || ep.disconnected || !PrefsStore.isUsbBridgeEnabled(ctx)) {
+        if (!REGISTRY.isEndpointActive(ep) || !PrefsStore.isUsbBridgeEnabled(ctx)) {
             sendPacket(clientFd,
                 UsbServerLogic.encodeErrorResponse(UsbServerLogic.NEG_EACCES, "usb bridge disconnected"),
                 -1);
@@ -623,7 +562,7 @@ public final class UsbServer {
         boolean full = false;
         boolean unavailable = false;
         synchronized (ep.subLock) {
-            if (ep.closed || ep.disconnected) {
+            if (!REGISTRY.isEndpointActive(ep)) {
                 unavailable = true;
             } else if (ep.subscribers.size() + ep.pendingSubscribers
                     >= UsbServerLogic.MAX_UEVENT_SUBSCRIBERS) {
@@ -654,7 +593,7 @@ public final class UsbServer {
 
         synchronized (ep.subLock) {
             ep.pendingSubscribers--;
-            if (wr == ack.length && !ep.closed && !ep.disconnected) {
+            if (wr == ack.length && REGISTRY.isEndpointActive(ep)) {
                 ep.subscribers.add(new UeventSubscriber(clientFd));
                 return true;
             }
@@ -662,9 +601,9 @@ public final class UsbServer {
         return false;
     }
 
-    private static void handleStatus(Context ctx, int clientFd) {
+    private static void handleStatus(Context ctx, InstanceEndpoint ep, int clientFd) {
         UsbBridgeClient client = UsbBridgeClient.getInstance();
-        if (PrefsStore.isUsbBridgeEnabled(ctx)) {
+        if (REGISTRY.isEndpointActive(ep) && PrefsStore.isUsbBridgeEnabled(ctx)) {
             client.listDevicesBlocking(ctx, 1_500L);
         }
         UsbBridgeClient.StatusSnapshot snap = client.getStatusSnapshot(ctx);
@@ -715,43 +654,20 @@ public final class UsbServer {
         }
     }
 
-    private static void scheduleVfsSyncAll() {
-        ExecutorService exec;
-        Context ctx;
-        synchronized (LOCK) {
-            exec = vfsSyncExec;
-            ctx = appCtx;
-            if (exec == null || exec.isShutdown() || endpoints.isEmpty() || ctx == null) {
-                return;
-            }
-        }
-        try {
-            exec.execute(() -> {
-                UsbBridgeClient.StatusSnapshot snap = UsbBridgeClient.getInstance().getStatusSnapshot(ctx);
-                syncAllEndpointsNow(snap.devices);
-            });
-        } catch (RejectedExecutionException ignored) {}
-    }
-
     private static void syncAllEndpointsNow(List<UsbBridgeLogic.UsbDeviceInfo> devices) {
-        List<InstanceEndpoint> snapshot;
-        synchronized (LOCK) {
-            if (endpoints.isEmpty()) return;
-            snapshot = new ArrayList<>(endpoints.values());
-        }
-        for (InstanceEndpoint ep : snapshot) {
+        for (InstanceEndpoint ep : REGISTRY.snapshotActive()) {
             syncEndpointNow(ep, devices);
         }
-        updateCachedDeviceCounts(devices);
+        if (updateCachedDeviceCounts(devices)) notifyStatusListeners();
     }
 
     private static void syncEndpointNow(
             InstanceEndpoint ep, List<UsbBridgeLogic.UsbDeviceInfo> devices) {
-        if (ep == null || ep.closed || ep.disconnected) return;
+        if (ep == null || !REGISTRY.isEndpointActive(ep)) return;
         List<UsbBridgeLogic.UsbDeviceInfo> next = (devices != null && !devices.isEmpty())
             ? new ArrayList<>(devices) : Collections.emptyList();
         synchronized (ep.vfsLock) {
-            if (ep.closed || ep.disconnected) return;
+            if (!REGISTRY.isEndpointActive(ep)) return;
             UsbVfsManager.sync(ep.vusbDir, ep.udevDataDir, ep.sysDevCharDir, next);
             List<UsbServerLogic.UeventEvent> events =
                 UsbServerLogic.diffDevicesForUevent(ep.lastSyncedDevices, next);
@@ -840,14 +756,24 @@ public final class UsbServer {
         }
     }
 
-    private static void updateCachedDeviceCounts(List<UsbBridgeLogic.UsbDeviceInfo> devices) {
-        boolean active = activeInstanceCount() > 0;
-        int auth = active ? UsbServerLogic.countAuthorizedDevices(devices) : 0;
-        int total = (active && devices != null) ? devices.size() : 0;
-        if (auth != cachedAuthorizedCount || total != cachedDeviceCount) {
+    private static void clearCountsIfIdle() {
+        synchronized (REGISTRY) {
+            if (REGISTRY.activeCount() == 0) {
+                cachedAuthorizedCount = 0;
+                cachedDeviceCount = 0;
+            }
+        }
+    }
+
+    private static boolean updateCachedDeviceCounts(List<UsbBridgeLogic.UsbDeviceInfo> devices) {
+        int auth = UsbServerLogic.countAuthorizedDevices(devices);
+        int total = devices.size();
+        synchronized (REGISTRY) {
+            if (REGISTRY.activeCount() == 0) return false;
+            if (auth == cachedAuthorizedCount && total == cachedDeviceCount) return false;
             cachedAuthorizedCount = auth;
             cachedDeviceCount = total;
-            notifyStatusListeners();
+            return true;
         }
     }
 

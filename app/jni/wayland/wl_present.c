@@ -147,13 +147,41 @@ void gw_list_detach_and_free(struct gw_list *l) {
     l->cap = (int)(sizeof(l->inline_buf) / sizeof(l->inline_buf[0]));
 }
 
+/* Sound full-surface opaque check in surface-local (logical) coordinates.
+ * Returns 1 ONLY when c_opaque_reg is a provably exact single rectangle covering [0, lw) x [0, lh). */
+int surf_is_fully_opaque(const struct wl_surf *s) {
+    if (!s || s->c_opaque_reg.empty || !s->c_opaque_reg.exact_rect) return 0;
+    int64_t lw = 0, lh = 0;
+    if (s->c_dw > 0 && s->c_dh > 0) {
+        lw = s->c_dw;
+        lh = s->c_dh;
+    } else {
+        int64_t sc = s->scale > 0 ? (int64_t)s->scale : 1;
+        if (s->c_sw > 0 && s->c_sh > 0) {
+            lw = ((int64_t)s->c_sw + 255LL) >> 8;
+            lh = ((int64_t)s->c_sh + 255LL) >> 8;
+        } else if (s->c_bw > 0 && s->c_bh > 0) {
+            lw = ((int64_t)s->c_bw + sc - 1) / sc;
+            lh = ((int64_t)s->c_bh + sc - 1) / sc;
+        } else {
+            return 0;
+        }
+    }
+    if (lw <= 0 || lh <= 0) return 0;
+    return s->c_opaque_reg.x <= 0 &&
+           s->c_opaque_reg.y <= 0 &&
+           s->c_opaque_reg.x + s->c_opaque_reg.w >= lw &&
+           s->c_opaque_reg.y + s->c_opaque_reg.h >= lh;
+}
+
 /* Route wl_shm through ASurfaceControl so the host SurfaceView BLAST layer never
  * gets a buffer-to-display scale transform that would distort child subsurface coordinates.
  * Caller holds g_lock on entry; unlocks g_lock across the SHM copy/present and relocks before returning. */
-int present_shm_unlocked(struct wl_client *c, struct wlgpu_win **layer, ANativeWindow *nw,
-                         int32_t dx, int32_t dy, int32_t dw, int32_t dh,
-                         int32_t z_order, float hz, struct shm_buf *b,
-                         int32_t sx, int32_t sy, int32_t sw, int32_t sh) {
+int present_shm_opaque_unlocked(struct wl_client *c, struct wlgpu_win **layer, ANativeWindow *nw,
+                                int32_t dx, int32_t dy, int32_t dw, int32_t dh,
+                                int32_t z_order, float hz, struct shm_buf *b,
+                                int32_t sx, int32_t sy, int32_t sw, int32_t sh,
+                                int surf_opaque) {
     if (!c || !c->in_use || c->dead || !layer || !nw || !b || !b->pool || !b->pool->map || !b->pool->map->data) {
         return 0;
     }
@@ -167,7 +195,7 @@ int present_shm_unlocked(struct wl_client *c, struct wlgpu_win **layer, ANativeW
     ANativeWindow_acquire(nw);
     shm_map_ref(map);
     uint32_t offset = b->offset, stride = b->stride, bw = b->w, bh = b->h;
-    int opaque = (b->format == 1);
+    int opaque = (b->format == 1) || (surf_opaque != 0);
     size_t map_size = map->size;
 
     pthread_mutex_unlock(&g_lock);
@@ -181,9 +209,17 @@ int present_shm_unlocked(struct wl_client *c, struct wlgpu_win **layer, ANativeW
     if (rc == -1) {
         LOGW("SIGBUS reading wl_shm buffer (%ux%u stride=%u offset=%u pool=%zu); disconnecting client",
              bw, bh, stride, offset, map_size);
-        if (c->in_use && !c->dead) send_error(c, 1, 3, "truncated shm pool");
+        send_shm_sigbus_error(c, b);
     }
     return rc;
+}
+
+int present_shm_unlocked(struct wl_client *c, struct wlgpu_win **layer, ANativeWindow *nw,
+                         int32_t dx, int32_t dy, int32_t dw, int32_t dh,
+                         int32_t z_order, float hz, struct shm_buf *b,
+                         int32_t sx, int32_t sy, int32_t sw, int32_t sh) {
+    return present_shm_opaque_unlocked(c, layer, nw, dx, dy, dw, dh, z_order, hz, b,
+                                       sx, sy, sw, sh, 0);
 }
 
 void present_shm_layer(struct wl_client *c, struct wlgpu_win **layer, ANativeWindow *nw,
@@ -239,14 +275,15 @@ int present_dmabuf_unlocked(struct dmabuf_present_req *req) {
     int max_busy = req->max_busy;
     int32_t dx = req->dx, dy = req->dy, dw = req->dw, dh = req->dh, z = req->z_order;
     float hz = req->hz;
+    int opaque_override = req->opaque_override ? 1 : 0;
     int32_t sx = req->sx, sy = req->sy, sw = req->sw, sh = req->sh;
 
     pthread_mutex_unlock(&g_lock);
     int done_fd = -1;
     int rc = nonblock
-        ? wlgpu_present_rect_try(gw, snap_gen, nw, dx, dy, dw, dh, z, hz,
+        ? wlgpu_present_rect_try(gw, snap_gen, nw, dx, dy, dw, dh, z, hz, opaque_override,
                                  sx, sy, sw, sh, gbuf, max_busy, &done_fd)
-        : wlgpu_present_rect(gw, snap_gen, nw, dx, dy, dw, dh, z, hz,
+        : wlgpu_present_rect(gw, snap_gen, nw, dx, dy, dw, dh, z, hz, opaque_override,
                              sx, sy, sw, sh, gbuf, &done_fd);
     ANativeWindow_release(nw);
     wlgpu_win_unref(gw);
@@ -323,11 +360,15 @@ static void drain_win_mailboxes(void) {
         w->mb_sx = w->mb_sy = w->mb_sw = w->mb_sh = 0;
         w->mb_ts_ms = 0;
 
+        int surf_opaque = surf_is_fully_opaque(s);
+        int eff_opaque = (buf_format_is_opaque(mb) || surf_opaque) ? 1 : 0;
+
         struct dmabuf_present_req req = {
             .c = c, .cidx = cidx, .layer = &w->gpu, .nw = w->nw,
             .buf = mb, .buf_id = mb_id,
             .dx = dx, .dy = dy, .dw = dw, .dh = dh,
             .z_order = DMABUF_BASE_Z, .hz = hz,
+            .opaque_override = surf_opaque,
             .sx = sx, .sy = sy, .sw = sw, .sh = sh,
             .nonblock = (age < 500U), .max_busy = 3,
             .ext_vsync = w->external_vsync, .ext_vsync_armed = w->ext_vsync_armed,
@@ -367,8 +408,9 @@ static void drain_win_mailboxes(void) {
         }
 
         if (rc == 1 && win_live && same_attach) {
+            win_log_first_frame_locked(w, mb, eff_opaque);
             wl_hud_record_frame(w, 0, WL_HUD_MODE_DMABUF);
-            if (w->stream_active && w->stream_is_desktop && !w->stream_culled) {
+            if (w->stream_active && !w->stream_culled) {
                 queue_cb_desktop_vsync_locked();
             }
             s = surf_get(c, snap_surf_id);
@@ -536,139 +578,6 @@ void present_reset_on_stop(void) {
     g_nsub_mbs = 0;
 }
 
-/* Phase 1 (caller holds g_lock, <50 us): collect visible layers for up to 4 active streamed
- * windows in exact Z-order (root + collect_stack_dfs subsurfaces + mapped popups) and ref each gw. */
-static void collect_stream_layers_locked(struct wlgpu_stream_layer *layers, int *nlayers, int cap) {
-    int win_idxs[WLGPU_STREAM_MAX_WINS];
-    int nwins = 0;
-    for (int i = 0; i < MAX_WINS && nwins < WLGPU_STREAM_MAX_WINS; i++) {
-        if (g_wins[i].in_use && g_wins[i].stream_active && !g_wins[i].stream_is_desktop &&
-            !g_wins[i].stream_culled && g_wins[i].nw &&
-            g_wins[i].stream_tile_w > 0 && g_wins[i].stream_tile_h > 0) {
-            win_idxs[nwins++] = i;
-        }
-    }
-    for (int i = 0; i < nwins; i++) {
-        for (int j = i + 1; j < nwins; j++) {
-            if (g_wins[win_idxs[j]].stream_slot < g_wins[win_idxs[i]].stream_slot) {
-                int tmp = win_idxs[i];
-                win_idxs[i] = win_idxs[j];
-                win_idxs[j] = tmp;
-            }
-        }
-    }
-
-    for (int k = 0; k < nwins && *nlayers < cap; k++) {
-        int wi = win_idxs[k];
-        struct wl_win *w = &g_wins[wi];
-        struct wl_client *c = &g_clients[w->client_idx];
-        if (!c->in_use || c->dead) continue;
-        struct wl_surf *root = surf_get(c, w->surf_id);
-        if (!root) continue;
-
-        int win_first_layer = *nlayers;
-        int32_t rdx = 0, rdy = 0, rdw = 0, rdh = 0;
-        win_root_disp_rect(c, w, root, &rdx, &rdy, &rdw, &rdh);
-        int prev_fit = w->stream_fit_active;
-        int32_t prev_fx = w->stream_fit_x, prev_fy = w->stream_fit_y;
-        int32_t prev_fw = w->stream_fit_w, prev_fh = w->stream_fit_h;
-        int32_t prev_sw = w->stream_fit_src_w, prev_sh = w->stream_fit_src_h;
-        int32_t s120 = win_eff_scale120(c, w);
-        int32_t eff_w = (root->c_gw > 0) ? win_v2d_x(w, log_to_phys(root->c_gw, s120)) : rdw;
-        int32_t eff_h = (root->c_gh > 0) ? win_v2d_y(w, log_to_phys(root->c_gh, s120)) : rdh;
-        if (!w->stream_is_desktop &&
-            (eff_w > w->stream_tile_w || eff_h > w->stream_tile_h) && rdw > 0 && rdh > 0 &&
-            root->c_stack.n == 0) {
-            /* Stubborn fixed-size app (e.g. glmark2/games ignoring configure): aspect-fit inside tile. */
-            int32_t orig_w = rdw, orig_h = rdh;
-            if ((int64_t)rdw * w->stream_tile_h >= (int64_t)rdh * w->stream_tile_w) {
-                rdh = (int32_t)(((int64_t)rdh * w->stream_tile_w) / rdw);
-                rdw = w->stream_tile_w;
-            } else {
-                rdw = (int32_t)(((int64_t)rdw * w->stream_tile_h) / rdh);
-                rdh = w->stream_tile_h;
-            }
-            if (rdw < 1) rdw = 1;
-            if (rdh < 1) rdh = 1;
-            rdx = (w->stream_tile_w - rdw) / 2;
-            rdy = (w->stream_tile_h - rdh) / 2;
-            w->stream_fit_active = 1;
-            w->stream_fit_x = rdx;
-            w->stream_fit_y = rdy;
-            w->stream_fit_w = rdw;
-            w->stream_fit_h = rdh;
-            w->stream_fit_src_w = orig_w;
-            w->stream_fit_src_h = orig_h;
-        } else {
-            w->stream_fit_active = 0;
-        }
-        if (w->stream_fit_active != prev_fit ||
-            (w->stream_fit_active &&
-             (w->stream_fit_x != prev_fx || w->stream_fit_y != prev_fy ||
-              w->stream_fit_w != prev_fw || w->stream_fit_h != prev_fh ||
-              w->stream_fit_src_w != prev_sw || w->stream_fit_src_h != prev_sh))) {
-            invalidate_client_ptr_view_locked(c, w->win_id);
-        }
-        collect_stream_surf_tree_locked(c, root, w, w->gpu, 0, 0, rdx, rdy, rdw, rdh,
-                                        0, win_first_layer, layers, nlayers, cap);
-
-        /* Collect mapped in-window popups sorted by ascending Z-order (p->order). */
-        int plist[MAX_POPUPS];
-        int np = 0;
-        for (int pi = 0; pi < MAX_POPUPS; pi++) {
-            struct wl_popup *p = &g_popups[pi];
-            if (p->in_use && p->win_idx == wi && p->mapped && !p->done_sent) {
-                plist[np++] = pi;
-            }
-        }
-        for (int i = 0; i < np; i++) {
-            for (int j = i + 1; j < np; j++) {
-                if (g_popups[plist[j]].order < g_popups[plist[i]].order) {
-                    int tmp = plist[i];
-                    plist[i] = plist[j];
-                    plist[j] = tmp;
-                }
-            }
-        }
-        for (int i = 0; i < np && *nlayers < cap; i++) {
-            struct wl_popup *p = &g_popups[plist[i]];
-            struct wl_surf *ps = surf_get(c, p->surf_id);
-            if (!ps) continue;
-            int32_t pdx = 0, pdy = 0, pdw = 0, pdh = 0;
-            popup_root_disp_rect(w, p, ps, s120, &pdx, &pdy, &pdw, &pdh);
-            collect_stream_surf_tree_locked(c, ps, w, p->gpu, p->phys_x, p->phys_y,
-                                            pdx, pdy, pdw, pdh,
-                                            1, win_first_layer, layers, nlayers, cap);
-        }
-    }
-}
-
-/* Two-phase lock-free stream composite (caller MUST NOT hold g_lock). */
-int wl_stream_maybe_composite_at(int64_t now_ns) {
-    uint32_t epoch = 0;
-    int was_forced = 0;
-    if (!wlgpu_stream_sink_take_due(now_ns, &epoch, &was_forced)) return 0;
-
-    struct wlgpu_stream_layer layers[WLGPU_STREAM_MAX_LAYERS];
-    int nlayers = 0;
-    pthread_mutex_lock(&g_lock);
-    collect_stream_layers_locked(layers, &nlayers, WLGPU_STREAM_MAX_LAYERS);
-    pthread_mutex_unlock(&g_lock);
-
-    int rc = wlgpu_stream_sink_composite(layers, nlayers, epoch, was_forced, now_ns);
-    for (int i = 0; i < nlayers; i++) {
-        wlgpu_win_unref(layers[i].gw);
-    }
-    return rc;
-}
-
-int wl_stream_maybe_composite(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    int64_t now_ns = (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
-    return wl_stream_maybe_composite_at(now_ns);
-}
-
 static inline int f32_is_finite(float x) {
     uint32_t u = 0;
     memcpy(&u, &x, sizeof(u));
@@ -828,7 +737,7 @@ int wl_desktop_expand_scene_cb(const int32_t *ints, const float *floats, int ncm
 
         case WLGPU_SCENE_TYPE_WAYLAND_WINDOW: {
             struct wl_win *w = find_win(iv[WLGPU_SCENE_I_TARGET_ID]);
-            if (!w || !w->in_use || !w->stream_active || !w->stream_is_desktop || w->stream_culled) {
+            if (!w || !w->in_use || !w->stream_active || w->stream_culled) {
                 break;
             }
             /* Sync canvas geometry for cross-parent place_popup() bounds. */
@@ -864,7 +773,7 @@ int wl_desktop_expand_scene_cb(const int32_t *ints, const float *floats, int ncm
 
         case WLGPU_SCENE_TYPE_WAYLAND_POPUP: {
             struct wl_win *w = find_win(iv[WLGPU_SCENE_I_TARGET_ID]);
-            if (!w || !w->in_use || !w->stream_active || !w->stream_is_desktop || w->stream_culled) {
+            if (!w || !w->in_use || !w->stream_active || w->stream_culled) {
                 break;
             }
             struct wl_client *c = &g_clients[w->client_idx];

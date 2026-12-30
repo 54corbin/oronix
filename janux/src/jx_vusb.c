@@ -8,15 +8,19 @@
 
 #include "jx_vusb_proto.h"
 
-static char g_vusb_dir[PATH_MAX_LEN];
+static int g_vusb_bind_idx = -1;
 static size_t g_vusb_dir_len;
 
 static inline int vusb_is_enabled(void) { return g_vusb_enabled; }
-static inline void vusb_disable(void) { g_vusb_enabled = 0; }
+static inline void vusb_disable(void) {
+    g_vusb_enabled = 0;
+    g_vusb_bind_idx = -1;
+    g_vusb_dir_len = 0;
+}
 
 static void vusb_init(void) {
     g_vusb_enabled = 0;
-    g_vusb_dir[0] = '\0';
+    g_vusb_bind_idx = -1;
     g_vusb_dir_len = 0;
 
     int bi = find_bind_by_guest("/dev/bus/usb");
@@ -45,18 +49,10 @@ static void vusb_init(void) {
         }
     }
 
-    if (dir_len == 0 || dir_len + 16 >= sizeof(g_vusb_dir)) return;
-    memcpy(g_vusb_dir, h, dir_len);
-    g_vusb_dir[dir_len] = '\0';
+    if (dir_len == 0 || dir_len + 16 >= PATH_MAX_LEN) return;
+    g_vusb_bind_idx = bi;
     g_vusb_dir_len = dir_len;
     g_vusb_enabled = 1;
-}
-
-static inline uint64_t vusb_makedev(uint32_t maj, uint32_t min) {
-    return (((uint64_t)(maj & 0x00000FFFU)) << 8)  |
-           (((uint64_t)(maj & 0xFFFFF000U)) << 32) |
-           (((uint64_t)(min & 0x000000FFU)))       |
-           (((uint64_t)(min & 0xFFFFFF00U)) << 12);
 }
 
 static int vusb_parse_3digit(const char *s, uint16_t max_val, uint16_t *out) {
@@ -101,29 +97,11 @@ static int vusb_is_sys_dev_char_entry(const char *s) {
     return 1;
 }
 
-static void vusb_apply_stat_patch(struct stat *st, uint16_t bus, uint16_t dev) {
-    uint32_t min = vusb_dev_minor(bus, dev);
-    st->st_mode = (mode_t)(S_IFCHR | 0660);
-    st->st_rdev = (dev_t)vusb_makedev(VUSB_USB_MAJOR, min);
-    st->st_size = 0;
-    st->st_blocks = 0;
-}
-
-static void vusb_apply_statx_patch(struct statx *stx, uint16_t bus, uint16_t dev) {
-    uint32_t min = vusb_dev_minor(bus, dev);
-    stx->stx_mode = (uint16_t)(S_IFCHR | 0660);
-    stx->stx_rdev_major = VUSB_USB_MAJOR;
-    stx->stx_rdev_minor = min;
-    stx->stx_size = 0;
-    stx->stx_blocks = 0;
-    stx->stx_mask |= STATX_TYPE | STATX_MODE | STATX_SIZE;
-}
-
 static void __attribute__((noinline)) vusb_patch_vpath_stat(const char *vpath, struct stat *st) {
     if (!g_vusb_enabled || !st || !S_ISREG(st->st_mode) || st->st_size != 0) return;
     uint16_t bus = 0, dev = 0;
     if (vusb_match_vpath(vpath, &bus, &dev)) {
-        vusb_apply_stat_patch(st, bus, dev);
+        vdev_apply_stat_patch(st, VUSB_USB_MAJOR, vusb_dev_minor(bus, dev));
     }
 }
 
@@ -131,80 +109,24 @@ static void __attribute__((noinline)) vusb_patch_vpath_statx(const char *vpath, 
     if (!g_vusb_enabled || !stx || !S_ISREG(stx->stx_mode) || stx->stx_size != 0) return;
     uint16_t bus = 0, dev = 0;
     if (vusb_match_vpath(vpath, &bus, &dev)) {
-        vusb_apply_statx_patch(stx, bus, dev);
+        vdev_apply_statx_patch(stx, VUSB_USB_MAJOR, vusb_dev_minor(bus, dev));
     }
-}
-
-static int __attribute__((noinline)) vusb_identify_opath_fd(int fd, char *p1, char *p2,
-                                                            uint16_t *bus_out, uint16_t *dev_out) {
-    if (!g_vusb_enabled || fd < 0 || !p1 || !p2) return 0;
-    char fd_path[64];
-    fmt_proc_fd(fd_path, fd);
-    long rl = sc4(__NR_readlinkat, AT_FDCWD, (long)fd_path, (long)p1, PATH_MAX_LEN - 1);
-    if (rl <= 0) return 0;
-    p1[rl] = '\0';
-    if (strip_rootfs_prefix(p1, p2, PATH_MAX_LEN) != 1) return 0;
-    return vusb_match_vpath(p2, bus_out, dev_out);
 }
 
 static void __attribute__((noinline)) vusb_patch_fd_stat(int fd, struct stat *st, char *p1, char *p2) {
     if (!g_vusb_enabled || !st || !S_ISREG(st->st_mode) || st->st_size != 0) return;
     uint16_t bus = 0, dev = 0;
-    if (vusb_identify_opath_fd(fd, p1, p2, &bus, &dev)) {
-        vusb_apply_stat_patch(st, bus, dev);
+    if (vdev_read_opath_vpath(fd, p1, p2) && vusb_match_vpath(p2, &bus, &dev)) {
+        vdev_apply_stat_patch(st, VUSB_USB_MAJOR, vusb_dev_minor(bus, dev));
     }
 }
 
 static void __attribute__((noinline)) vusb_patch_fd_statx(int fd, struct statx *stx, char *p1, char *p2) {
     if (!g_vusb_enabled || !stx || !S_ISREG(stx->stx_mode) || stx->stx_size != 0) return;
     uint16_t bus = 0, dev = 0;
-    if (vusb_identify_opath_fd(fd, p1, p2, &bus, &dev)) {
-        vusb_apply_statx_patch(stx, bus, dev);
+    if (vdev_read_opath_vpath(fd, p1, p2) && vusb_match_vpath(p2, &bus, &dev)) {
+        vdev_apply_statx_patch(stx, VUSB_USB_MAJOR, vusb_dev_minor(bus, dev));
     }
-}
-
-static long __attribute__((noinline)) vusb_connect_unix(int sfd, const char *name) {
-    size_t nlen = c_strlen(name);
-    struct sockaddr_un un;
-    memset(&un, 0, sizeof(un));
-    un.sun_family = AF_UNIX;
-
-    int is_root = (g_vusb_dir_len == 1 && g_vusb_dir[0] == '/');
-    size_t total = is_root ? (1 + nlen) : (g_vusb_dir_len + 1 + nlen);
-
-    if (total < sizeof(un.sun_path)) {
-        if (is_root) {
-            un.sun_path[0] = '/';
-            memcpy(un.sun_path + 1, name, nlen + 1);
-        } else {
-            memcpy(un.sun_path, g_vusb_dir, g_vusb_dir_len);
-            un.sun_path[g_vusb_dir_len] = '/';
-            memcpy(un.sun_path + g_vusb_dir_len + 1, name, nlen + 1);
-        }
-        long r;
-        do {
-            r = sc3(__NR_connect, sfd, (long)&un,
-                    (long)(offsetof(struct sockaddr_un, sun_path) + total + 1));
-        } while (r == -EINTR);
-        return r;
-    }
-
-    int dfd = (int)sc4(__NR_openat, AT_FDCWD, (long)g_vusb_dir, O_PATH | O_DIRECTORY | O_CLOEXEC, 0);
-    if (dfd < 0) return dfd;
-    size_t pos = fmt_proc_fd(un.sun_path, dfd);
-    un.sun_path[pos++] = '/';
-    if (pos + nlen >= sizeof(un.sun_path)) {
-        sc1(__NR_close, dfd);
-        return -ENAMETOOLONG;
-    }
-    memcpy(un.sun_path + pos, name, nlen + 1);
-    long r;
-    do {
-        r = sc3(__NR_connect, sfd, (long)&un,
-                (long)(offsetof(struct sockaddr_un, sun_path) + pos + nlen + 1));
-    } while (r == -EINTR);
-    sc1(__NR_close, dfd);
-    return r;
 }
 
 static long __attribute__((noinline)) vusb_open_device(const char *host_path, uint16_t bus,
@@ -233,7 +155,8 @@ static long __attribute__((noinline)) vusb_open_device(const char *host_path, ui
     (void)sc5(__NR_setsockopt, cfd, K_SOL_SOCKET, SO_RCVTIMEO, (long)&tv, sizeof(tv));
     (void)sc5(__NR_setsockopt, cfd, K_SOL_SOCKET, SO_SNDTIMEO, (long)&tv, sizeof(tv));
 
-    if (vusb_connect_unix(cfd, "ctl") < 0) {
+    const char *dir = (g_vusb_bind_idx >= 0) ? g_binds[g_vusb_bind_idx].host : NULL;
+    if (vdev_connect_unix(cfd, dir, g_vusb_dir_len, "ctl") < 0) {
         (void)sc1(__NR_close, cfd);
         return -ENODEV;
     }
@@ -386,7 +309,7 @@ static inline int vusb_try_open(const char *host_path, const char *vpath,
 /* --- Shared virtual-device helpers (/sys/dev/char selective filter & idle NETLINK_KOBJECT_UEVENT) --- */
 
 static inline int vdev_has_sys_dev_char_filter(void) {
-    return vinput_is_enabled() || vusb_is_enabled();
+    return vinput_is_enabled() || vusb_is_enabled() || vtty_is_enabled();
 }
 
 static inline int vdev_is_sys_dev_char_entry(const char *s) {
@@ -394,19 +317,30 @@ static inline int vdev_is_sys_dev_char_entry(const char *s) {
            (vusb_is_enabled() && vusb_is_sys_dev_char_entry(s));
 }
 
-#if JANUX_ENABLE_VINPUT || JANUX_ENABLE_VUSB
-
-#define VDEV_UEVENT_PREFIX     "oxue:"
-#define VDEV_UEVENT_PREFIX_LEN 5U
-
-static uint32_t g_uevent_seq;
-
-static inline int vdev_uevent_enabled(void) {
-    return vinput_is_enabled() || vusb_is_enabled();
+/* Treat 0-byte regular-file virtual char-device placeholders (/dev/input/event*, /dev/hidraw*,
+ * /dev/bus/usb/BBB/DDD, /dev/tty{ACM,USB}*) like S_ISCHR for RO mount open/access checks so O_RDWR
+ * device I/O works while creating or unlinking files in those directories stays blocked with -EROFS. */
+static inline int vdev_is_char_placeholder(const char *vpath, const struct stat *st) {
+    if (!vpath || !st || !S_ISREG(st->st_mode) || st->st_size != 0) return 0;
+#if JANUX_ENABLE_VINPUT
+    if (vinput_is_enabled()) {
+        uint8_t kind = 0, idx = 0;
+        if (vinput_match_vpath(vpath, &kind, &idx)) return 1;
+    }
+#endif
+#if JANUX_ENABLE_VUSB
+    if (vusb_is_enabled() && vusb_match_vpath(vpath, NULL, NULL)) return 1;
+#endif
+#if JANUX_ENABLE_VTTY
+    if (vtty_is_enabled() && vtty_match_vpath(vpath, NULL, NULL)) return 1;
+#endif
+    return 0;
 }
 
-/* systemd >=256 libudev verifies fstatfs(dirfd).f_type == SYSFS_MAGIC on /sys/devices/...;
- * spoof SYSFS_MAGIC for virtual /sys bind mounts when vinput or vusb is active. */
+#if JANUX_ENABLE_VINPUT || JANUX_ENABLE_VUSB || JANUX_ENABLE_VTTY
+
+/* systemd >=256 libudev verifies fstatfs(dirfd).f_type == SYSFS_MAGIC on /sys/devices/... and /sys/class/tty;
+ * spoof SYSFS_MAGIC for virtual /sys paths when vinput, vusb, or vtty is active. */
 static void __attribute__((noinline)) vdev_patch_sysfs_statfs(const char *vpath, void *buf) {
     if (!vdev_has_sys_dev_char_filter() || !vpath || !buf) return;
     if (vpath[0] == '/' && vpath[1] == 's' && vpath[2] == 'y' && vpath[3] == 's' &&
@@ -417,14 +351,30 @@ static void __attribute__((noinline)) vdev_patch_sysfs_statfs(const char *vpath,
 }
 
 static void __attribute__((noinline)) vdev_patch_fd_statfs(int fd, void *buf, char *p1, char *p2) {
-    if (!vdev_has_sys_dev_char_filter() || fd < 0 || !buf || !p1 || !p2) return;
-    char fd_path[64];
-    fmt_proc_fd(fd_path, fd);
-    long rl = sc4(__NR_readlinkat, AT_FDCWD, (long)fd_path, (long)p1, PATH_MAX_LEN - 1);
-    if (rl <= 0) return;
-    p1[rl] = '\0';
-    if (strip_rootfs_prefix(p1, p2, PATH_MAX_LEN) != 1) return;
-    vdev_patch_sysfs_statfs(p2, buf);
+    if (!vdev_has_sys_dev_char_filter() || !buf) return;
+    if (vdev_read_opath_vpath(fd, p1, p2)) {
+        vdev_patch_sysfs_statfs(p2, buf);
+    }
+}
+
+#else
+
+static inline void vdev_patch_sysfs_statfs(const char *vpath, void *buf) { (void)vpath; (void)buf; }
+static inline void vdev_patch_fd_statfs(int fd, void *buf, char *p1, char *p2) {
+    (void)fd; (void)buf; (void)p1; (void)p2;
+}
+
+#endif /* JANUX_ENABLE_VINPUT || JANUX_ENABLE_VUSB || JANUX_ENABLE_VTTY */
+
+#if JANUX_ENABLE_VINPUT || JANUX_ENABLE_VUSB
+
+#define VDEV_UEVENT_PREFIX     "oxue:"
+#define VDEV_UEVENT_PREFIX_LEN 5U
+
+static uint32_t g_uevent_seq;
+
+static inline int vdev_uevent_enabled(void) {
+    return vinput_is_enabled() || vusb_is_enabled();
 }
 
 static int vdev_parse_uevent_addr(const struct sockaddr_un *un, uint32_t alen) {
@@ -504,7 +454,7 @@ static long __attribute__((noinline)) vdev_open_idle_uevent_socket(long type) {
 
 /* AF_UNIX substitute for Android-denied NETLINK_KOBJECT_UEVENT sockets.
  * Bound to abstract "\0oxue:<pid>:<seq>" for stateless identification across dup/fork/execve.
- * When vusb is active, subscribes over SOCK_SEQPACKET to <g_vusb_dir>/ctl for live kernel
+ * When vusb is active, subscribes over SOCK_SEQPACKET to <vusbDir>/ctl for live kernel
  * uevent datagrams; gracefully falls back to an idle SOCK_DGRAM socket if ctl is unavailable. */
 static long __attribute__((noinline)) vdev_open_uevent_socket(long type) {
     int base_type = (int)(type & 0xFFL);
@@ -521,7 +471,8 @@ static long __attribute__((noinline)) vdev_open_uevent_socket(long type) {
                 (void)sc5(__NR_setsockopt, sfd, K_SOL_SOCKET, SO_RCVTIMEO, (long)&tv, sizeof(tv));
                 (void)sc5(__NR_setsockopt, sfd, K_SOL_SOCKET, SO_SNDTIMEO, (long)&tv, sizeof(tv));
 
-                if (vusb_connect_unix(sfd, "ctl") == 0) {
+                const char *dir = (g_vusb_bind_idx >= 0) ? g_binds[g_vusb_bind_idx].host : NULL;
+                if (vdev_connect_unix(sfd, dir, g_vusb_dir_len, "ctl") == 0) {
                     struct vusb_ctl_req req;
                     memset(&req, 0, sizeof(req));
                     req.magic   = VUSB_CTL_MAGIC;
@@ -641,10 +592,6 @@ static long __attribute__((noinline)) vdev_handle_uevent_eof(int fd, struct k_ms
 #else /* !JANUX_ENABLE_VINPUT && !JANUX_ENABLE_VUSB */
 
 static inline int vdev_uevent_enabled(void) { return 0; }
-static inline void vdev_patch_sysfs_statfs(const char *vpath, void *buf) { (void)vpath; (void)buf; }
-static inline void vdev_patch_fd_statfs(int fd, void *buf, char *p1, char *p2) {
-    (void)fd; (void)buf; (void)p1; (void)p2;
-}
 static inline int vdev_is_uevent_fd(int fd) { (void)fd; return 0; }
 static inline int vdev_classify_fd(int fd) { (void)fd; return VINPUT_FD_NONE; }
 static inline long vdev_open_uevent_socket(long type) { (void)type; return -EACCES; }

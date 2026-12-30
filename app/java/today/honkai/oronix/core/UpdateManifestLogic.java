@@ -5,33 +5,35 @@ import java.io.IOException;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.Locale;
-import java.util.Map;
 
 /**
- * Pure-JVM unified update manifest schema (v1), streaming {@link JsonStream} parser,
- * and strict URL / SHA-256 / commit-rev validators shared by the Sources & Extensions Hub,
- * companion APK installer, and managed base updater (zero {@code android.*} or {@code org.json.*}).
+ * Pure-JVM per-repository {@code release-meta} manifest schema (v1), streaming {@link JsonStream} parser,
+ * and strict URL / SHA-256 / commit-rev validators shared by the Components hub and the
+ * companion APK installer (zero {@code android.*} or {@code org.json.*}).
  */
 public final class UpdateManifestLogic {
     private UpdateManifestLogic() {}
 
-    public static final String UPDATES_MANIFEST_URL =
-        NixCommonLogic.ORONIX_PACKAGES_RAW_BASE + "/catalog/updates-v1.json";
+    public static final String ORONIX_RELEASE_META_URL =
+        "https://raw.githubusercontent.com/Era-Nova/oronix/release-meta/release-manifest.json";
+    public static final String KEYBRIDGE_RELEASE_META_URL =
+        "https://raw.githubusercontent.com/Era-Nova/oronix-keyboard/release-meta/release-manifest.json";
+    public static final String USBBRIDGE_RELEASE_META_URL =
+        "https://raw.githubusercontent.com/Era-Nova/oronix-usbbridge/release-meta/release-manifest.json";
+    public static final String API_RELEASE_META_URL =
+        "https://raw.githubusercontent.com/Era-Nova/oronix-api/release-meta/release-manifest.json";
     public static final int SCHEMA_VERSION = 1;
-    public static final int MAX_MANIFEST_BYTES = 256 * 1024;
+    public static final int MAX_SINGLE_MANIFEST_BYTES = 32 * 1024;
     public static final long MAX_APK_BYTES = 64L * 1024L * 1024L;
 
     /* Canonical Hub component IDs. */
     public static final String ID_ORONIX = "oronix";
     public static final String ID_KEYBRIDGE = "keybridge";
     public static final String ID_USBBRIDGE = "usbbridge";
-    public static final String ID_AQUICAST = "aquicast";
+    public static final String ID_API = "api";
     public static final String ID_GPU_DRIVER = "gpu_driver";
     public static final String ID_MANAGED_BASE = "managed_base";
-    public static final String ID_APP_COMPAT = "app_compat";
 
     /* Companion package & protocol compatibility constants. */
     public static final String HOST_PACKAGE = "today.honkai.oronix";
@@ -39,25 +41,34 @@ public final class UpdateManifestLogic {
     public static final int HOST_KEYBRIDGE_PROTOCOL_VERSION = 1;
     public static final String USBBRIDGE_PACKAGE = "today.honkai.oronix.usbbridge";
     public static final int HOST_USBBRIDGE_PROTOCOL_VERSION = 1;
+    public static final String API_PACKAGE = "today.honkai.oronix.api";
+    public static final int HOST_API_PROTOCOL_VERSION = 1;
 
-    /* All prefixes MUST stay lowercase because validateOfficialUrl matches against lower = url.toLowerCase(Locale.ROOT). */
+    /* All prefixes MUST stay lowercase because validateGithubUrl matches against lower = url.toLowerCase(Locale.ROOT). */
     private static final String PREFIX_GITHUB_ERA_NOVA = "https://github.com/era-nova/";
     private static final String PREFIX_RAW_ERA_NOVA = "https://raw.githubusercontent.com/era-nova/";
     private static final String PREFIX_GITHUB_LEGACY = "https://github.com/qrzbing/";
     private static final String PREFIX_RAW_LEGACY = "https://raw.githubusercontent.com/qrzbing/";
     private static final int MAX_URL_LEN = 2048;
-    private static final int MAX_PACKAGE_ENTRIES = 64;
 
     /* ======================== PUBLIC VALIDATORS ======================== */
 
-    /** Strict 40-character lowercase hex Git commit SHA validation. */
-    public static boolean isValidCommitRev(String rev) {
-        if (rev == null || rev.length() != 40) return false;
-        for (int i = 0; i < 40; i++) {
-            char c = rev.charAt(i);
-            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
-        }
-        return true;
+    /** Returns the canonical single-hop raw {@code release-meta} URL for an APK component ID, or {@code ""}. */
+    public static String releaseMetaUrlForId(String id) {
+        if (ID_ORONIX.equals(id)) return ORONIX_RELEASE_META_URL;
+        if (ID_KEYBRIDGE.equals(id)) return KEYBRIDGE_RELEASE_META_URL;
+        if (ID_USBBRIDGE.equals(id)) return USBBRIDGE_RELEASE_META_URL;
+        if (ID_API.equals(id)) return API_RELEASE_META_URL;
+        return "";
+    }
+
+    /** Returns the expected canonical Android package name for an APK component ID, or {@code ""}. */
+    public static String expectedPackageNameForId(String id) {
+        if (ID_ORONIX.equals(id)) return HOST_PACKAGE;
+        if (ID_KEYBRIDGE.equals(id)) return KEYBRIDGE_PACKAGE;
+        if (ID_USBBRIDGE.equals(id)) return USBBRIDGE_PACKAGE;
+        if (ID_API.equals(id)) return API_PACKAGE;
+        return "";
     }
 
     /** Strict 64-character lowercase hex SHA-256 validation. */
@@ -93,25 +104,25 @@ public final class UpdateManifestLogic {
     }
 
     /**
-     * Validates an official GitHub download URL: strictly HTTPS-only, zero userinfo/control/
+     * Validates a GitHub download URL: strictly HTTPS-only, zero userinfo/control/
      * fragment/traversal chars, non-loopback host, and strictly allowlisted to
      * {@code https://github.com/Era-Nova/} / {@code https://raw.githubusercontent.com/Era-Nova/}
      * (plus legacy {@code qrzbing/} during org migration) with a valid {@code <repo>/<path>} subpath.
      */
-    public static boolean isAllowedOfficialUrl(String url) {
-        return validateOfficialUrl(url, true, 2);
+    public static boolean isAllowedDownloadUrl(String url) {
+        return validateGithubUrl(url, true, 2);
     }
 
     /**
-     * Validates an official GitHub release page URL: strictly HTTPS-only, zero userinfo/control/
+     * Validates a GitHub release page URL: strictly HTTPS-only, zero userinfo/control/
      * fragment/traversal chars, and strictly allowlisted to {@code https://github.com/Era-Nova/}
      * (plus legacy {@code qrzbing/} during org migration).
      */
     public static boolean isAllowedReleaseUrl(String url) {
-        return validateOfficialUrl(url, false, 1);
+        return validateGithubUrl(url, false, 1);
     }
 
-    private static boolean validateOfficialUrl(String url, boolean allowRawHost, int minSubSegments) {
+    private static boolean validateGithubUrl(String url, boolean allowRawHost, int minSubSegments) {
         if (url == null || url.isEmpty() || url.length() > MAX_URL_LEN) return false;
         for (int i = 0; i < url.length(); i++) {
             char c = url.charAt(i);
@@ -191,31 +202,6 @@ public final class UpdateManifestLogic {
 
     /* ======================== IMMUTABLE DATA MODELS ======================== */
 
-    public static final class BaseRelease {
-        public final String rev;
-        public final String date;
-        public final String summaryEn;
-        public final String summaryZh;
-
-        public BaseRelease(String rev, String date, String summaryEn, String summaryZh) {
-            String trimmedRev = rev != null ? rev.trim() : "";
-            this.rev = isValidCommitRev(trimmedRev) ? trimmedRev : "";
-            this.date = sanitizeSingleLine(date, 64);
-            this.summaryEn = sanitizeShortText(summaryEn, 512);
-            this.summaryZh = sanitizeShortText(summaryZh, 512);
-        }
-
-        public boolean isValid() {
-            return isValidCommitRev(rev);
-        }
-
-        public String summary(boolean zh) {
-            return zh
-                ? (!summaryZh.isEmpty() ? summaryZh : summaryEn)
-                : (!summaryEn.isEmpty() ? summaryEn : summaryZh);
-        }
-    }
-
     public static final class PackageRelease {
         public final String id;
         public final String packageName;
@@ -242,7 +228,7 @@ public final class UpdateManifestLogic {
             this.sha256 = normalizeSha256(sha256);
             this.sizeBytes = sizeBytes > 0L ? sizeBytes : 0L;
             String cleanApk = apkUrl != null ? apkUrl.trim() : "";
-            this.apkUrl = isAllowedOfficialUrl(cleanApk) ? cleanApk : "";
+            this.apkUrl = isAllowedDownloadUrl(cleanApk) ? cleanApk : "";
             String cleanRel = releaseUrl != null ? releaseUrl.trim() : "";
             this.releaseUrl = isAllowedReleaseUrl(cleanRel) ? cleanRel : "";
             this.minHostVersionCode = Math.max(0, minHostVersionCode);
@@ -267,169 +253,71 @@ public final class UpdateManifestLogic {
         }
     }
 
-    public static final class UpdateManifest {
-        public final int schemaVersion;
-        public final String generatedAt;
-        public final BaseRelease base;
-        public final Map<String, PackageRelease> packages;
-
-        public UpdateManifest(int schemaVersion, String generatedAt, BaseRelease base,
-                              Map<String, PackageRelease> packages) {
-            this.schemaVersion = schemaVersion;
-            this.generatedAt = sanitizeSingleLine(generatedAt, 64);
-            this.base = (base != null && base.isValid()) ? base : null;
-            Map<String, PackageRelease> copy = new LinkedHashMap<>();
-            if (packages != null) {
-                for (Map.Entry<String, PackageRelease> e : packages.entrySet()) {
-                    if (e.getKey() != null && !e.getKey().trim().isEmpty() && e.getValue() != null) {
-                        copy.put(e.getKey().trim(), e.getValue());
-                    }
-                }
-            }
-            this.packages = Collections.unmodifiableMap(copy);
+    /**
+     * Parses a per-repository single-package {@code release-manifest.json} (schema v1) via
+     * {@link JsonStream}. Enforces strict {@code schemaVersion == 1}, UTF-8 byte length
+     * {@code <= MAX_SINGLE_MANIFEST_BYTES}, zero trailing tokens, strict {@code id} and
+     * {@code packageName} equality against expected values, and {@code versionCode > 0}.
+     * Unknown top-level fields are gracefully skipped for forward compatibility.
+     */
+    public static PackageRelease parseSinglePackageManifest(String json,
+                                                            String expectedId,
+                                                            String expectedPackageName) {
+        String expId = expectedId != null ? expectedId.trim() : "";
+        String expPkg = expectedPackageName != null ? expectedPackageName.trim() : "";
+        if (expId.isEmpty() || expPkg.isEmpty()) {
+            throw new IllegalArgumentException("expectedId and expectedPackageName must be non-empty");
         }
-
-        public PackageRelease packageRelease(String id) {
-            if (id == null) return null;
-            return packages.get(id);
+        try {
+            JsonStream js = openManifestObject(json, MAX_SINGLE_MANIFEST_BYTES, "release manifest");
+            int[] schema = { 0, -1 }; /* [0]=seen, [1]=value */
+            PackageRelease pkg = parsePackageObject(js, schema);
+            if (js.peekNonWs() >= 0) {
+                throw new IllegalArgumentException("trailing data after release manifest JSON");
+            }
+            if (schema[0] == 0 || schema[1] != SCHEMA_VERSION) {
+                throw new IllegalArgumentException(
+                    "unsupported release manifest schemaVersion: " + schema[1]);
+            }
+            if (!expId.equals(pkg.id)) {
+                throw new IllegalArgumentException("release manifest id mismatch: " + pkg.id);
+            }
+            if (!expPkg.equals(pkg.packageName)) {
+                throw new IllegalArgumentException(
+                    "release manifest packageName mismatch: " + pkg.packageName);
+            }
+            if (pkg.versionCode <= 0) {
+                throw new IllegalArgumentException("release manifest versionCode must be positive");
+            }
+            return pkg;
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (IOException e) {
+            throw new IllegalArgumentException("malformed release manifest JSON: " + e.getMessage(), e);
         }
-
-        /**
-         * Parses an {@code updates-v1.json} manifest via {@link JsonStream}.
-         * Enforces strict {@code schemaVersion == 1}, size <= {@link #MAX_MANIFEST_BYTES},
-         * and rejects malformed JSON or trailing tokens with {@link IllegalArgumentException}.
-         * Unknown fields are gracefully skipped for forward compatibility.
-         */
-        public static UpdateManifest parse(String json) {
-            if (json == null || json.trim().isEmpty()) {
-                throw new IllegalArgumentException("empty updates manifest");
-            }
-            String src = json.startsWith("\uFEFF") ? json.substring(1) : json;
-            byte[] raw = src.getBytes(StandardCharsets.UTF_8);
-            if (raw.length > MAX_MANIFEST_BYTES) {
-                throw new IllegalArgumentException("updates manifest exceeds " + MAX_MANIFEST_BYTES + " bytes");
-            }
-            try {
-                JsonStream js = new JsonStream(new ByteArrayInputStream(raw));
-                if (js.peekNonWs() != '{') {
-                    throw new IllegalArgumentException("updates manifest root must be a JSON object");
-                }
-                js.expect('{');
-
-                boolean hasSchemaVersion = false;
-                int schemaVersion = -1;
-                String generatedAt = "";
-                BaseRelease base = null;
-                Map<String, PackageRelease> packages = new LinkedHashMap<>();
-
-                while (!js.tryConsume('}')) {
-                    String k = js.readString();
-                    js.expect(':');
-                    if ("schemaVersion".equals(k)) {
-                        hasSchemaVersion = true;
-                        schemaVersion = readStrictInt(js);
-                    } else if ("generatedAt".equals(k)) {
-                        generatedAt = readStringOrSkip(js);
-                    } else if ("base".equals(k)) {
-                        if (js.peekNonWs() == '{') {
-                            base = parseBaseObject(js);
-                        } else {
-                            js.skipValue(0);
-                        }
-                    } else if ("packages".equals(k)) {
-                        if (js.peekNonWs() == '{') {
-                            parsePackagesMap(js, packages);
-                        } else {
-                            js.skipValue(0);
-                        }
-                    } else {
-                        js.skipValue(0);
-                    }
-                    if (!js.tryConsume(',')) {
-                        js.expect('}');
-                        break;
-                    }
-                }
-                if (js.peekNonWs() >= 0) {
-                    throw new IllegalArgumentException("trailing data after updates manifest JSON");
-                }
-                if (!hasSchemaVersion || schemaVersion != SCHEMA_VERSION) {
-                    throw new IllegalArgumentException("unsupported updates manifest schemaVersion: " + schemaVersion);
-                }
-                return new UpdateManifest(schemaVersion, generatedAt, base, packages);
-            } catch (IllegalArgumentException e) {
-                throw e;
-            } catch (IOException e) {
-                throw new IllegalArgumentException("malformed updates manifest JSON: " + e.getMessage(), e);
-            }
-        }
-    }
-
-    /** Convenience alias delegating to {@link UpdateManifest#parse(String)}. */
-    public static UpdateManifest parse(String json) {
-        return UpdateManifest.parse(json);
     }
 
     /* ======================== STREAMING PARSER HELPERS ======================== */
 
-    private static BaseRelease parseBaseObject(JsonStream js) throws IOException {
-        js.expect('{');
-        String rev = "";
-        String date = "";
-        String summaryEn = "";
-        String summaryZh = "";
-
-        while (!js.tryConsume('}')) {
-            String k = js.readString();
-            js.expect(':');
-            if ("rev".equals(k)) {
-                rev = readStringOrSkip(js);
-            } else if ("date".equals(k)) {
-                date = readStringOrSkip(js);
-            } else if ("summary".equals(k)) {
-                String[] loc = readLocalizedSummary(js);
-                if (!loc[0].isEmpty()) summaryEn = loc[0];
-                if (!loc[1].isEmpty()) summaryZh = loc[1];
-            } else if ("summaryEn".equals(k)) {
-                String s = readStringOrSkip(js);
-                if (!s.isEmpty()) summaryEn = s;
-            } else if ("summaryZh".equals(k)) {
-                String s = readStringOrSkip(js);
-                if (!s.isEmpty()) summaryZh = s;
-            } else {
-                js.skipValue(0);
-            }
-            if (!js.tryConsume(',')) {
-                js.expect('}');
-                break;
-            }
+    private static JsonStream openManifestObject(String json, int maxBytes, String label) throws IOException {
+        if (json == null || json.trim().isEmpty()) {
+            throw new IllegalArgumentException("empty " + label);
         }
-        String cleanRev = rev.trim();
-        if (!isValidCommitRev(cleanRev)) return null;
-        return new BaseRelease(cleanRev, date, summaryEn, summaryZh);
+        String src = json.startsWith("\uFEFF") ? json.substring(1) : json;
+        byte[] raw = src.getBytes(StandardCharsets.UTF_8);
+        if (raw.length > maxBytes) {
+            throw new IllegalArgumentException(label + " exceeds " + maxBytes + " bytes");
+        }
+        JsonStream js = new JsonStream(new ByteArrayInputStream(raw));
+        if (js.peekNonWs() != '{') {
+            throw new IllegalArgumentException(label + " root must be a JSON object");
+        }
+        return js;
     }
 
-    private static void parsePackagesMap(JsonStream js, Map<String, PackageRelease> out) throws IOException {
+    private static PackageRelease parsePackageObject(JsonStream js, int[] schemaVersionOut) throws IOException {
         js.expect('{');
-        while (!js.tryConsume('}')) {
-            String key = sanitizeSingleLine(js.readString(), 64);
-            js.expect(':');
-            if (!key.isEmpty() && out.size() < MAX_PACKAGE_ENTRIES && js.peekNonWs() == '{') {
-                PackageRelease pkg = parsePackageObject(js, key);
-                if (pkg != null) out.put(key, pkg);
-            } else {
-                js.skipValue(0);
-            }
-            if (!js.tryConsume(',')) {
-                js.expect('}');
-                break;
-            }
-        }
-    }
-
-    private static PackageRelease parsePackageObject(JsonStream js, String mapKey) throws IOException {
-        js.expect('{');
-        String id = mapKey;
+        String explicitId = "";
         String packageName = "";
         int versionCode = 0;
         String versionName = "";
@@ -448,9 +336,11 @@ public final class UpdateManifestLogic {
         while (!js.tryConsume('}')) {
             String k = js.readString();
             js.expect(':');
-            if ("id".equals(k)) {
-                String s = sanitizeSingleLine(readStringOrSkip(js), 64);
-                if (!s.isEmpty()) id = s;
+            if ("schemaVersion".equals(k)) {
+                schemaVersionOut[0] = 1;
+                schemaVersionOut[1] = readStrictInt(js);
+            } else if ("id".equals(k)) {
+                explicitId = sanitizeSingleLine(readStringOrSkip(js), 64);
             } else if ("packageName".equals(k)) {
                 packageName = readStringOrSkip(js);
             } else if ("versionCode".equals(k)) {
@@ -494,7 +384,7 @@ public final class UpdateManifestLogic {
         }
         long effSize = hasSizeBytes ? sizeBytes : fallbackSize;
         return new PackageRelease(
-            id, packageName, versionCode, versionName,
+            explicitId, packageName, versionCode, versionName,
             sha256, effSize, apkUrl, releaseUrl,
             minHostVersionCode, protocolVersion,
             date, summaryEn, summaryZh);

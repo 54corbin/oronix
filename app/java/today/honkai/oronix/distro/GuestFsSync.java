@@ -8,6 +8,7 @@ import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructStat;
+import android.util.Log;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -18,21 +19,31 @@ import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.UUID;
+import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.GuestPathResolver;
+import today.honkai.oronix.core.GuestScriptAssets;
+import today.honkai.oronix.core.GuestScriptSync;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.NixCommonLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.platform.RuntimeAbiProbe;
 
 /**
  * Stateless guest rootfs projection and {@code /etc} configuration synchronization.
  */
 public final class GuestFsSync {
+    private static final String LOG_TAG = "Oronix.Distro";
+    private static final String LOG_SOURCE = "fs-sync";
+
     private static final String[][] STATE_GC_LINKS = {
         { "runtime", "runtime" },
         { "config", "config" },
@@ -62,113 +73,6 @@ public final class GuestFsSync {
     private static final String DEFAULT_FONTS_CONF_XML =
         MirrorLogic.buildDefaultFontsConf(InstanceProvisioner.RUNTIME_STATE);
 
-    private static final String NIX_PROFILE_SH =
-        "export NIX_REMOTE=\n"
-        + "export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt\n"
-        + "export NIX_SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt\n"
-        + "export GC_NPROCS=\"${GC_NPROCS:-$(nproc 2>/dev/null || echo 1)}\"\n"
-        + "_oronix_cfg_dir=\"\"\n"
-        + "if [ -n \"${HOME:-}\" ] && [ -d \"$HOME/.local/state/oronix/config\" ]; then\n"
-        + "  _oronix_cfg_dir=\"$HOME/.local/state/oronix/config\"\n"
-        + "elif [ -d " + InstanceProvisioner.CONFIG_STATE + " ]; then\n"
-        + "  _oronix_cfg_dir=" + InstanceProvisioner.CONFIG_STATE + "\n"
-        + "fi\n"
-        + "if [ -n \"$_oronix_cfg_dir\" ]; then\n"
-        + "  export ORONIX_CONFIG_DIR=\"$_oronix_cfg_dir\"\n"
-        + "fi\n"
-        + "case \":${PATH:-}:\" in\n"
-        + "  *:" + InstanceProvisioner.RUNTIME_STATE + "/bin:*) ;;\n"
-        + "  *) export PATH=\"" + InstanceProvisioner.RUNTIME_STATE + "/bin:${PATH:-/usr/bin:/bin}\" ;;\n"
-        + "esac\n"
-        + "case \":${PATH:-}:\" in\n"
-        + "  *:/root/.nix-profile/bin:*) ;;\n"
-        + "  *) export PATH=\"/root/.nix-profile/bin:/nix/var/nix/profiles/default/bin:${PATH:-/usr/bin:/bin}\" ;;\n"
-        + "esac\n"
-        + "case \":${XDG_DATA_DIRS:-}:\" in\n"
-        + "  *:/root/.local/share:*) ;;\n"
-        + "  *)\n"
-        /* Resolve profile symlink once so Qt/GTK icon scans hit immutable /nix/store directly. */
-        + "    _oronix_np_share=/root/.nix-profile/share\n"
-        + "    if _oronix_np_real=\"$(readlink -f /root/.nix-profile 2>/dev/null)\" && [ -n \"$_oronix_np_real\" ]; then\n"
-        + "      _oronix_np_share=\"${_oronix_np_real}/share\"\n"
-        + "    fi\n"
-        + "    export XDG_DATA_DIRS=\"/root/.local/share:${_oronix_np_share}:" + InstanceProvisioner.RUNTIME_STATE + "/share:/nix/var/nix/profiles/default/share:/usr/local/share:/usr/share${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}\"\n"
-        + "    unset _oronix_np_share _oronix_np_real\n"
-        + "    ;;\n"
-        + "esac\n"
-        + "if [ -n \"$_oronix_cfg_dir\" ] && [ -d \"$_oronix_cfg_dir/xdg\" ]; then\n"
-        + "  case \":${XDG_CONFIG_DIRS:-}:\" in\n"
-        + "    *:\"$_oronix_cfg_dir/xdg\":*) ;;\n"
-        + "    *) export XDG_CONFIG_DIRS=\"$_oronix_cfg_dir/xdg${XDG_CONFIG_DIRS:+:$XDG_CONFIG_DIRS}\" ;;\n"
-        + "  esac\n"
-        + "fi\n"
-        + GuestConfigLogic.buildXdgConfigDirsProfile(InstanceProvisioner.RUNTIME_STATE)
-        + "if [ -n \"${HOME:-}\" ] && [ \"$HOME\" != /root ]; then\n"
-        + "  case \":${PATH:-}:\" in\n"
-        + "    *:\"$HOME/.local/bin\":*) ;;\n"
-        + "    *) export PATH=\"$HOME/.local/bin:${PATH:-/usr/bin:/bin}\" ;;\n"
-        + "  esac\n"
-        + "  case \":${XDG_DATA_DIRS:-}:\" in\n"
-        + "    *:\"$HOME/.local/share\":*) ;;\n"
-        + "    *) export XDG_DATA_DIRS=\"$HOME/.local/share:$XDG_DATA_DIRS\" ;;\n"
-        + "  esac\n"
-        + "fi\n"
-        + "for _oronix_gs in /root/.nix-profile/share/gsettings-schemas/*/glib-2.0/schemas " + InstanceProvisioner.RUNTIME_STATE + "/share/gsettings-schemas/*/glib-2.0/schemas; do\n"
-        + "  if [ -d \"$_oronix_gs\" ]; then\n"
-        + "    _oronix_gd=\"${_oronix_gs%/glib-2.0/schemas}\"\n"
-        + "    case \":${XDG_DATA_DIRS}:\" in\n"
-        + "      *:\"$_oronix_gd\":*) ;;\n"
-        + "      *) export XDG_DATA_DIRS=\"$_oronix_gd:$XDG_DATA_DIRS\" ;;\n"
-        + "    esac\n"
-        + "  fi\n"
-        + "done\n"
-        + "unset _oronix_gs _oronix_gd\n"
-        + "if [ -z \"${FONTCONFIG_FILE:-}\" ]; then\n"
-        + "  if [ -n \"${HOME:-}\" ] && [ -r \"$HOME/.local/state/oronix/fonts.conf\" ]; then\n"
-        + "    export FONTCONFIG_FILE=\"$HOME/.local/state/oronix/fonts.conf\"\n"
-        + "  elif [ -r " + InstanceProvisioner.STATE_FONTS_CONF + " ]; then\n"
-        + "    export FONTCONFIG_FILE=" + InstanceProvisioner.STATE_FONTS_CONF + "\n"
-        + "  elif [ -r " + InstanceProvisioner.DEFAULT_FONTS_CONF + " ]; then\n"
-        + "    export FONTCONFIG_FILE=" + InstanceProvisioner.DEFAULT_FONTS_CONF + "\n"
-        + "  fi\n"
-        + "fi\n"
-        + "if [ -z \"${LOCALE_ARCHIVE:-}\" ]; then\n"
-        + "  if [ -r /root/.nix-profile/lib/locale/locale-archive ]; then\n"
-        + "    export LOCALE_ARCHIVE=/root/.nix-profile/lib/locale/locale-archive\n"
-        + "  elif [ -r " + InstanceProvisioner.RUNTIME_STATE + "/lib/locale/locale-archive ]; then\n"
-        + "    export LOCALE_ARCHIVE=" + InstanceProvisioner.RUNTIME_STATE + "/lib/locale/locale-archive\n"
-        + "  fi\n"
-        + "fi\n"
-        + "if [ -x /root/.nix-profile/bin/bash ]; then\n"
-        + "  export SHELL=/root/.nix-profile/bin/bash\n"
-        + "elif [ -x " + InstanceProvisioner.RUNTIME_STATE + "/bin/bash ]; then\n"
-        + "  export SHELL=" + InstanceProvisioner.RUNTIME_STATE + "/bin/bash\n"
-        + "fi\n"
-        + "if [ -r " + InstanceProvisioner.NIX_LD_DIR + "/lib/ld.so ]; then\n"
-        + "  export NIX_LD=\"${NIX_LD:-" + InstanceProvisioner.NIX_LD_DIR + "/lib/ld.so}\"\n"
-        + "  export NIX_LD_LIBRARY_PATH=\"${NIX_LD_LIBRARY_PATH:-" + InstanceProvisioner.NIX_LD_DIR + "/lib}\"\n"
-        + "fi\n"
-        + "export SDL_JOYSTICK_DISABLE_UDEV=\"${SDL_JOYSTICK_DISABLE_UDEV:-1}\"\n"
-        + "export SDL_HINT_HIDAPI_LIBUSB=\"${SDL_HINT_HIDAPI_LIBUSB:-0}\"\n"
-        + "export APPIMAGE_EXTRACT_AND_RUN=\"${APPIMAGE_EXTRACT_AND_RUN:-1}\"\n"
-        + "_oronix_has_cfg_prof=0\n"
-        + "if [ -n \"${ORONIX_CONFIG_DIR:-}\" ] && [ -d \"$ORONIX_CONFIG_DIR/profile.d\" ]; then\n"
-        + "  for _oronix_cf in \"$ORONIX_CONFIG_DIR\"/profile.d/*.sh; do\n"
-        + "    if [ -r \"$_oronix_cf\" ]; then\n"
-        + "      _oronix_has_cfg_prof=1\n"
-        + "      . \"$_oronix_cf\"\n"
-        + "    fi\n"
-        + "  done\n"
-        + "  unset _oronix_cf\n"
-        + "fi\n"
-        + "if [ \"$_oronix_has_cfg_prof\" -eq 0 ]; then\n"
-        + "  export GSETTINGS_BACKEND=\"${GSETTINGS_BACKEND:-keyfile}\"\n"
-        + "  export GTK_A11Y=\"${GTK_A11Y:-none}\"\n"
-        + "  if [ -f " + GuestConfigLogic.INSTANCE_ENV_PATH + " ] && [ -r " + GuestConfigLogic.INSTANCE_ENV_PATH + " ]; then . " + GuestConfigLogic.INSTANCE_ENV_PATH + "; fi\n"
-        + "  if [ -f \"${HOME:-/root}/" + GuestConfigLogic.USER_PROFILE_REL_PATH + "\" ] && [ -r \"${HOME:-/root}/" + GuestConfigLogic.USER_PROFILE_REL_PATH + "\" ]; then . \"${HOME:-/root}/" + GuestConfigLogic.USER_PROFILE_REL_PATH + "\"; fi\n"
-        + "fi\n"
-        + "unset _oronix_has_cfg_prof _oronix_cfg_dir\n";
-
     private static final String[] GLIBC_PROBE_BINS = {
         InstanceProvisioner.RUNTIME_STATE + "/bin/bash",
         InstanceProvisioner.RUNTIME_STATE + "/bin/dbus-daemon",
@@ -185,23 +89,19 @@ public final class GuestFsSync {
         if (!rootfs.isDirectory() || !SharedNixStore.usesSharedNix(rootfs)) return;
         File shared = SharedNixStore.sharedNixDir(ctx);
         String safeId = SharedNixStore.safeNixId(inst.id);
-        /* Resolve effective guest GPU mode BEFORE acquiring NIX_LOCK to preserve lock discipline. */
-        String gpuMode = inst.effectiveGuestGpuMode(ctx);
+        String instId = inst.id != null ? inst.id : "";
+        List<String> warnings = new ArrayList<>();
         synchronized (SharedNixStore.NIX_LOCK) {
             SharedNixStore.enterNixLock();
             try {
             File profDirHost = new File(shared, "var/nix/profiles/oronix/" + safeId);
             File gcDirHost = new File(shared, "var/nix/gcroots/oronix/" + safeId);
-            profDirHost.mkdirs();
-            gcDirHost.mkdirs();
-
-            File globalDefaultGlLink = new File(shared,
-                "var/nix/gcroots/oronix/" + NixCommonLogic.DEFAULT_OPENGL_DRIVER_GCROOT_NAME);
-            String globalDefaultTarget = PosixFs.readlinkOrNull(globalDefaultGlLink);
-            String globalSub = NixCommonLogic.isValidStorePath(globalDefaultTarget)
-                ? MirrorLogic.mapGuestNixSubpath(globalDefaultTarget) : null;
-            boolean hasGlobalDefault = globalSub != null && !globalSub.isEmpty()
-                && new File(shared, globalSub).exists();
+            if (!profDirHost.isDirectory() && !profDirHost.mkdirs() && !profDirHost.isDirectory()) {
+                warnings.add("Failed to mkdir shared Nix profile dir");
+            }
+            if (!gcDirHost.isDirectory() && !gcDirHost.mkdirs() && !gcDirHost.isDirectory()) {
+                warnings.add("Failed to mkdir shared Nix gcroots dir");
+            }
 
             boolean prunedLegacyAuto = false;
             String profGuest = MirrorLogic.nixInstanceProfilePath(safeId);
@@ -222,16 +122,17 @@ public final class GuestFsSync {
                 }
             }
             if (needsProfileLink(rootProf, curProf, profGuest)) {
-                PosixFs.replaceSymlink(rootProf, profGuest);
+                repairManagedSymlink(rootProf, profGuest, "/root/.nix-profile", warnings);
             }
             String user = inst.effectiveUsername();
             File userStateDir = null;
             if (!user.isEmpty()) {
-                File userHome = new File(rootfs, "home/" + user);
-                if (userHome.isDirectory()) {
+                File homeBase = new File(rootfs, "home");
+                File userHome = new File(homeBase, user);
+                if (!PosixFs.isSymlink(homeBase) && !PosixFs.isSymlink(userHome) && userHome.isDirectory()) {
                     File userProf = new File(userHome, ".nix-profile");
                     if (needsProfileLink(userProf, PosixFs.readlinkOrNull(userProf), profGuest)) {
-                        PosixFs.replaceSymlink(userProf, profGuest);
+                        repairManagedSymlink(userProf, profGuest, "$HOME/.nix-profile", warnings);
                     }
                     userStateDir = new File(userHome, ".local/state/oronix");
                 }
@@ -244,43 +145,30 @@ public final class GuestFsSync {
                 String gcGuest = MirrorLogic.nixInstanceGcRootPath(safeId, pair[1]);
                 String cur = PosixFs.readlinkOrNull(stateLink);
                 boolean hasGc = PosixFs.existsLstat(gcLink);
-                if ("opengl-driver".equals(pair[0])
-                        && GuestConfigLogic.GUEST_GPU_MODE_DEFAULT.equals(gpuMode)
-                        && hasGlobalDefault) {
-                    /* Keep per-instance gcLink intact (pins stock Mesa); point state link at global default. */
-                    if (cur != null && cur.startsWith("/nix/store/")) {
-                        if (!hasGc) {
-                            PosixFs.replaceSymlink(gcLink, cur);
-                            hasGc = true;
-                        }
-                        prunedLegacyAuto = true;
+                if (cur != null && cur.startsWith("/nix/store/")) {
+                    if (!hasGc && repairManagedSymlink(gcLink, cur,
+                            "/nix/var/nix/gcroots/oronix/<id>/" + pair[1], warnings)) {
+                        hasGc = true;
                     }
-                    if (!NixCommonLogic.DEFAULT_OPENGL_DRIVER_GCROOT_PATH.equals(cur)) {
-                        PosixFs.replaceSymlink(stateLink, NixCommonLogic.DEFAULT_OPENGL_DRIVER_GCROOT_PATH);
+                    if (hasGc) {
+                        repairManagedSymlink(stateLink, gcGuest,
+                            "/root/.local/state/oronix/" + pair[0], warnings);
                     }
-                } else {
-                    if (cur != null && cur.startsWith("/nix/store/")) {
-                        if (!hasGc) {
-                            PosixFs.replaceSymlink(gcLink, cur);
-                            hasGc = true;
-                        }
-                        PosixFs.replaceSymlink(stateLink, gcGuest);
-                        prunedLegacyAuto = true;
-                    } else if (hasGc && !gcGuest.equals(cur)) {
-                        PosixFs.replaceSymlink(stateLink, gcGuest);
-                    } else if (!hasGc && (gcGuest.equals(cur)
-                            || ("opengl-driver".equals(pair[0])
-                                && NixCommonLogic.DEFAULT_OPENGL_DRIVER_GCROOT_PATH.equals(cur)))) {
-                        PosixFs.removeIfFileOrSymlink(stateLink);
-                    }
+                    prunedLegacyAuto = true;
+                } else if (hasGc && needsProfileLink(stateLink, cur, gcGuest)) {
+                    repairManagedSymlink(stateLink, gcGuest,
+                        "/root/.local/state/oronix/" + pair[0], warnings);
+                } else if (!hasGc && gcGuest.equals(cur)) {
+                    PosixFs.removeIfFileOrSymlink(stateLink);
                 }
                 if (userStateDir != null
                         && ("runtime".equals(pair[0]) || "config".equals(pair[0]) || "fonts.conf".equals(pair[0]))) {
                     File userStateLink = new File(userStateDir, pair[0]);
                     String userCur = PosixFs.readlinkOrNull(userStateLink);
                     if (hasGc) {
-                        if (!gcGuest.equals(userCur)) {
-                            PosixFs.replaceSymlink(userStateLink, gcGuest);
+                        if (needsProfileLink(userStateLink, userCur, gcGuest)) {
+                            repairManagedSymlink(userStateLink, gcGuest,
+                                "$HOME/.local/state/oronix/" + pair[0], warnings);
                         }
                     } else if (gcGuest.equals(userCur)) {
                         PosixFs.removeIfFileOrSymlink(userStateLink);
@@ -288,16 +176,108 @@ public final class GuestFsSync {
                 }
             }
             if (prunedLegacyAuto) pruneLegacyAutoGcRoots(shared);
+            } catch (Throwable t) {
+                warnings.add("Unexpected error syncing Nix links: " + describeErrorSafe(t));
             } finally {
                 SharedNixStore.exitNixLock();
             }
         }
+        for (String w : warnings) {
+            logFsSyncWarn(instId, w, null);
+        }
     }
 
     private static boolean needsProfileLink(File link, String cur, String target) {
-        return !PosixFs.existsLstat(link)
-            || MirrorLogic.LEGACY_NIX_PROFILE.equals(cur)
-            || (cur != null && cur.startsWith(MirrorLogic.NIX_PROFILES_ROOT + "/") && !target.equals(cur));
+        if (link == null) return false;
+        boolean exists = false;
+        boolean isSymlink = false;
+        try {
+            int mode = Os.lstat(link.getPath()).st_mode;
+            exists = true;
+            isSymlink = OsConstants.S_ISLNK(mode);
+        } catch (ErrnoException e) {
+            if (e.errno != OsConstants.ENOENT) return true;
+        } catch (Throwable ignored) {
+            return true;
+        }
+        return DesktopEntryLogic.needsSymlinkRepair(exists, isSymlink, cur, target);
+    }
+
+    private static boolean repairManagedSymlink(File link, String target, String guestLabel, List<String> warnings) {
+        if (link == null || target == null || target.isEmpty()) return false;
+        File parent = link.getParentFile();
+        if (parent != null) {
+            if (PosixFs.isSymlink(parent)) {
+                warnings.add("Refused to repair symlink " + guestLabel + ": parent is symlink");
+                return false;
+            }
+            if (!parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) {
+                warnings.add("Failed to mkdir parent for " + guestLabel);
+                return false;
+            }
+        }
+        try {
+            StructStat st = Os.lstat(link.getPath());
+            if (OsConstants.S_ISDIR(st.st_mode)) {
+                try {
+                    Os.remove(link.getPath());
+                } catch (Throwable dt) {
+                    warnings.add("Failed to replace directory at " + guestLabel + ": " + describeErrorSafe(dt));
+                    return false;
+                }
+            } else if (!OsConstants.S_ISLNK(st.st_mode) && !OsConstants.S_ISREG(st.st_mode)) {
+                warnings.add("Refused to replace special file at " + guestLabel);
+                return false;
+            }
+        } catch (ErrnoException e) {
+            if (e.errno != OsConstants.ENOENT) {
+                warnings.add("Failed to lstat " + guestLabel + ": " + describeErrorSafe(e));
+                return false;
+            }
+        } catch (Throwable t) {
+            warnings.add("Failed to inspect " + guestLabel + ": " + describeErrorSafe(t));
+            return false;
+        }
+        File tmp = new File(parent, "." + link.getName() + ".oronix."
+            + PosixFs.TMP_SEQ.incrementAndGet() + "." + System.nanoTime() + ".tmp");
+        boolean created = false;
+        try {
+            Os.symlink(target, tmp.getPath());
+            created = true;
+            Os.rename(tmp.getPath(), link.getPath());
+            created = false;
+            return true;
+        } catch (Throwable t) {
+            if (created) PosixFs.removeIfFileOrSymlink(tmp);
+            warnings.add("Failed to repair symlink " + guestLabel + ": " + describeErrorSafe(t));
+            return false;
+        }
+    }
+
+    private static void logFsSyncWarn(String instId, String message, Throwable err) {
+        if (message == null || message.isEmpty()) return;
+        String line = err != null ? (message + ": " + describeErrorSafe(err)) : message;
+        try {
+            Log.w(LOG_TAG, LOG_SOURCE + ": " + line);
+        } catch (Throwable ignored) {}
+        AppLogStore.append(instId != null ? instId : "", AppLogStore.CAT_EVENT, LOG_SOURCE, line);
+    }
+
+    private static String describeErrorSafe(Throwable t) {
+        if (t == null) return "unknown";
+        ErrnoException ee = null;
+        if (t instanceof ErrnoException) {
+            ee = (ErrnoException) t;
+        } else if (t.getCause() instanceof ErrnoException) {
+            ee = (ErrnoException) t.getCause();
+        }
+        if (ee != null) {
+            String name = OsConstants.errnoName(ee.errno);
+            return (name != null && !name.isEmpty())
+                ? (name + "(" + ee.errno + ")")
+                : ("errno=" + ee.errno);
+        }
+        return t.getClass().getSimpleName();
     }
 
     private static void pruneLegacyAutoGcRoots(File shared) {
@@ -313,27 +293,31 @@ public final class GuestFsSync {
         }
     }
 
-    public static void syncRuntimeConfig(Context ctx, Instance inst) {
+    public static GuestConfigLogic.ResolvedGpuConfig syncRuntimeConfig(Context ctx, Instance inst) {
+        if (inst == null) return GuestConfigLogic.ResolvedGpuConfig.EMPTY;
         File rootfs = inst.rootfsDir();
-        if (!rootfs.isDirectory()) return;
+        if (!rootfs.isDirectory()) return GuestConfigLogic.ResolvedGpuConfig.EMPTY;
         SharedNixStore.ensureSharedNix(ctx);
         syncGuestUser(rootfs, inst.effectiveUsername(), inst.shell, true);
         syncInstanceNixLinks(ctx, inst);
         syncResolvConf(ctx, rootfs);
         syncOpenGlDriverLink(rootfs);
         syncGlibcLoaderLink(rootfs);
+        syncCoreLinks(ctx, rootfs);
         syncGlibcToolsLinks(rootfs);
         syncGuestBaseFiles(rootfs);
-        syncPackageMirrors(ctx, inst);
+        syncNixMirrorConf(ctx, inst);
+        syncGuestGithubToken(ctx, inst);
+        syncLoginProfileScript(ctx, inst);
         syncGuestProxy(inst.effectiveProxy(ctx), rootfs);
         syncGuestLocale(inst.effectiveLang(ctx), rootfs);
         syncGuestTimezone(ctx, rootfs);
-        Instance.EffectiveVkIcd vk = inst.resolveEffectiveVkIcd(ctx);
-        syncGuestGpu(vk.path, vk.custom, inst.effectiveZink(ctx), inst, rootfs);
+        GuestConfigLogic.ResolvedGpuConfig gpu = syncGuestGpu(ctx, inst, rootfs);
         syncGuestCompat(inst.effectiveCompatGlycin(ctx), inst.effectiveCompatSandbox(ctx), rootfs);
         syncInstanceEnv(inst.extraEnv, rootfs);
+        GuestScriptSync.ensureGuestScriptsSynced(ctx, rootfs);
         for (String spec : inst.effectiveBinds(ctx)) {
-            String guest = spec.substring(spec.indexOf(':') + 1);
+            String guest = GuestConfigLogic.BindEntry.parse(spec).guest;
             if (guest.equals("/proc") || guest.startsWith("/proc/")
                 || guest.equals("/sys") || guest.startsWith("/sys/")
                 || guest.equals("/dev") || guest.startsWith("/dev/")) continue;
@@ -343,6 +327,136 @@ public final class GuestFsSync {
         if (inst.sharedSsh) {
             InstanceProvisioner.sharedSshBindSpec(ctx, inst);
         }
+        return gpu;
+    }
+
+    private static final class NoFollowProbe {
+        final boolean exists;
+        final boolean isSymlink;
+        final boolean isRegularFile;
+        final int modeBits;
+        final long sizeBytes;
+        final int parentDirModeBits;
+        final String linkTarget;
+
+        NoFollowProbe(boolean exists, boolean isSymlink, boolean isRegularFile,
+                      int modeBits, long sizeBytes, int parentDirModeBits, String linkTarget) {
+            this.exists = exists;
+            this.isSymlink = isSymlink;
+            this.isRegularFile = isRegularFile;
+            this.modeBits = modeBits;
+            this.sizeBytes = sizeBytes;
+            this.parentDirModeBits = parentDirModeBits;
+            this.linkTarget = linkTarget;
+        }
+    }
+
+    private static final NoFollowProbe PROBE_MISSING =
+        new NoFollowProbe(false, false, false, 0, 0L, -1, null);
+
+    private static NoFollowProbe probeNoFollowRelative(File rootfs, String... segments) {
+        if (rootfs == null || segments == null || segments.length == 0) return PROBE_MISSING;
+        try {
+            StructStat rootSt = Os.lstat(rootfs.getPath());
+            if (!OsConstants.S_ISDIR(rootSt.st_mode)) return PROBE_MISSING;
+        } catch (Throwable ignored) {
+            return PROBE_MISSING;
+        }
+        File cur = rootfs;
+        int parentMode = -1;
+        for (int i = 0; i < segments.length - 1; i++) {
+            cur = new File(cur, segments[i]);
+            try {
+                StructStat st = Os.lstat(cur.getPath());
+                if (OsConstants.S_ISLNK(st.st_mode) || !OsConstants.S_ISDIR(st.st_mode)) {
+                    return PROBE_MISSING;
+                }
+                parentMode = st.st_mode & 0777;
+            } catch (Throwable ignored) {
+                return PROBE_MISSING;
+            }
+        }
+        File leaf = new File(cur, segments[segments.length - 1]);
+        try {
+            StructStat st = Os.lstat(leaf.getPath());
+            boolean isSymlink = OsConstants.S_ISLNK(st.st_mode);
+            boolean isReg = OsConstants.S_ISREG(st.st_mode);
+            String target = isSymlink ? PosixFs.readlinkOrNull(leaf) : null;
+            return new NoFollowProbe(true, isSymlink, isReg, st.st_mode & 0777, st.st_size, parentMode, target);
+        } catch (ErrnoException e) {
+            if (e.errno == OsConstants.ENOENT) return PROBE_MISSING;
+            return new NoFollowProbe(false, false, false, -1, 0L, parentMode, null);
+        } catch (Throwable ignored) {
+            return new NoFollowProbe(false, false, false, -1, 0L, parentMode, null);
+        }
+    }
+
+    /**
+     * Off-UI-thread, symlink-safe redacted summary of guest login/Nix environment health for diagnostics
+     * (checks {@code .nix-profile}, {@code /etc/profile.d/zz-oronix-nix.sh}, and {@code runtime} links;
+     * emits zero raw host paths or usernames).
+     */
+    public static String summarizeGuestEnvHealth(Instance inst) {
+        if (inst == null || inst.rootfsPath == null || inst.rootfsPath.isEmpty()) return "no-rootfs";
+        try {
+            File rootfs = inst.rootfsDir();
+            StructStat rootSt;
+            try {
+                rootSt = Os.lstat(rootfs.getPath());
+            } catch (Throwable ignored) {
+                return "no-rootfs";
+            }
+            if (OsConstants.S_ISLNK(rootSt.st_mode) || !OsConstants.S_ISDIR(rootSt.st_mode)) {
+                return "no-rootfs";
+            }
+            boolean sharedNix = SharedNixStore.usesSharedNix(rootfs);
+            String safeId = SharedNixStore.safeNixId(inst.id);
+            String expectedProf = sharedNix
+                ? MirrorLogic.nixInstanceProfilePath(safeId)
+                : MirrorLogic.LEGACY_NIX_PROFILE;
+            String expectedRt = sharedNix
+                ? MirrorLogic.nixInstanceGcRootPath(safeId, "runtime")
+                : "";
+
+            NoFollowProbe rootProfProbe = probeNoFollowRelative(rootfs, "root", ".nix-profile");
+            String rootProfState = DesktopEntryLogic.classifySymlinkState(
+                rootProfProbe.exists, rootProfProbe.isSymlink, rootProfProbe.linkTarget, expectedProf, true);
+
+            NoFollowProbe zzProbe = probeNoFollowRelative(rootfs, "etc", "profile.d", "zz-oronix-nix.sh");
+            String zzState = DesktopEntryLogic.classifyProfileScriptState(
+                zzProbe.exists, zzProbe.isRegularFile, zzProbe.isSymlink,
+                zzProbe.modeBits, zzProbe.sizeBytes, zzProbe.parentDirModeBits);
+
+            NoFollowProbe rootRtProbe = probeNoFollowRelative(rootfs, "root", ".local", "state", "oronix", "runtime");
+            String rootRtExpected = (!expectedRt.isEmpty())
+                ? expectedRt
+                : (rootRtProbe.isSymlink && NixCommonLogic.isValidStorePath(rootRtProbe.linkTarget)
+                    ? rootRtProbe.linkTarget : "/nix/store/");
+            String rootRtState = DesktopEntryLogic.classifySymlinkState(
+                rootRtProbe.exists, rootRtProbe.isSymlink, rootRtProbe.linkTarget, rootRtExpected, false);
+
+            String homeProfState = null;
+            String homeRtState = null;
+            String user = inst.effectiveUsername();
+            if (!user.isEmpty()) {
+                NoFollowProbe homeProfProbe = probeNoFollowRelative(rootfs, "home", user, ".nix-profile");
+                homeProfState = DesktopEntryLogic.classifySymlinkState(
+                    homeProfProbe.exists, homeProfProbe.isSymlink, homeProfProbe.linkTarget, expectedProf, true);
+                NoFollowProbe homeRtProbe = probeNoFollowRelative(
+                    rootfs, "home", user, ".local", "state", "oronix", "runtime");
+                String homeRtExpected = (!expectedRt.isEmpty())
+                    ? expectedRt
+                    : (homeRtProbe.isSymlink && NixCommonLogic.isValidStorePath(homeRtProbe.linkTarget)
+                        ? homeRtProbe.linkTarget : "/nix/store/");
+                homeRtState = DesktopEntryLogic.classifySymlinkState(
+                    homeRtProbe.exists, homeRtProbe.isSymlink, homeRtProbe.linkTarget, homeRtExpected, false);
+            }
+
+            return DesktopEntryLogic.formatGuestEnvHealth(
+                rootProfState, homeProfState, zzState, rootRtState, homeRtState);
+        } catch (Throwable ignored) {
+            return "unknown";
+        }
     }
 
     public static void syncAllInstalled(Context ctx) {
@@ -351,12 +465,24 @@ public final class GuestFsSync {
         }
     }
 
+    /**
+     * Brings the runner rootfs up to date: core's commands (or the seed's while core is absent), DNS, and a
+     * nix.conf from the global mirror and binary caches.
+     */
+    static void syncRunner(Context ctx, File rootfs) throws IOException {
+        syncResolvConf(ctx, rootfs);
+        syncCoreLinks(ctx, rootfs);
+        syncGlibcToolsLinks(rootfs);
+        File nixDir = new File(rootfs, "etc/nix");
+        nixDir.mkdirs();
+        PosixFs.writePrivateTextIfChanged(new File(nixDir, "nix.conf"),
+            MirrorLogic.buildNixConf(PrefsStore.activeMirror(ctx), PrefsStore.getExtraCaches(ctx)), 0644);
+    }
+
     /** Points the FHS glibc loader at runtime's nix-ld (plus /run/current-system fallback), or glibc ld.so before flake rebuild. */
     static void syncGlibcLoaderLink(File rootfs) {
-        String abi = InstanceProvisioner.deviceAbi();
-        String linkGuest = "arm64-v8a".equals(abi) ? "/lib/ld-linux-aarch64.so.1"
-            : ("x86_64".equals(abi) ? "/lib64/ld-linux-x86-64.so.2" : null);
-        if (linkGuest == null) return;
+        if (!"arm64-v8a".equals(RuntimeAbiProbe.deviceAbi())) return;
+        String linkGuest = "/lib/ld-linux-aarch64.so.1";
         File link = new File(rootfs, linkGuest.substring(1));
         File nixLdBin = GuestPathResolver.resolveGuestPath(rootfs, InstanceProvisioner.NIX_LD_BIN);
         File nixLdSo = GuestPathResolver.resolveGuestPath(rootfs, InstanceProvisioner.NIX_LD_DIR + "/lib/ld.so");
@@ -388,12 +514,67 @@ public final class GuestFsSync {
         }
     }
 
-    /** Aligns /usr/bin/ldd and /bin/sh to Nix glibc runtime tools with automatic Stage-0 Alpine fallbacks. */
+    /** Points /usr/bin/ldd and /bin/sh at the instance runtime, falling back to core, then the seed. */
     static void syncGlibcToolsLinks(File rootfs) {
         if (rootfs == null || !rootfs.isDirectory()) return;
         syncRuntimeToolLink(rootfs, "/usr/bin/ldd", InstanceProvisioner.RUNTIME_STATE + "/bin/ldd",
-            MirrorLogic.muslLoaderForAbi(InstanceProvisioner.deviceAbi()));
-        syncRuntimeToolLink(rootfs, "/bin/sh", InstanceProvisioner.RUNTIME_STATE + "/bin/bash", "/bin/busybox");
+            CoreEnvLogic.coreGuestPath("bin/ldd"));
+        syncRuntimeToolLink(rootfs, "/bin/sh", InstanceProvisioner.RUNTIME_STATE + "/bin/bash",
+            firstExisting(rootfs, CoreEnvLogic.coreGuestPath("bin/bash"), CoreEnvLogic.seedGuestPath("bin/sh")));
+    }
+
+    /**
+     * Links every command of core (or of the seed while core is absent) into /usr/bin, plus /bin/bash and
+     * the CA bundle, and drops links left over from commands the environment no longer has. Regular files
+     * are left alone.
+     */
+    static void syncCoreLinks(Context ctx, File rootfs) {
+        if (rootfs == null || !rootfs.isDirectory()) return;
+        String root;
+        File hostBin;
+        if (SharedNixStore.isCoreInstalled(ctx)) {
+            root = CoreEnvLogic.CORE_GUEST_PATH;
+            String sub = MirrorLogic.mapGuestNixSubpath(SharedNixStore.readSharedGcRoot(ctx, CoreEnvLogic.GCROOT_NAME));
+            hostBin = new File(SharedNixStore.sharedNixDir(ctx), sub + "/bin");
+        } else if (SharedNixStore.seedDir(ctx).isDirectory()) {
+            root = CoreEnvLogic.SEED_GUEST_PATH;
+            hostBin = new File(SharedNixStore.seedDir(ctx), "bin");
+        } else {
+            return;
+        }
+        for (Map.Entry<String, String> e : CoreEnvLogic.extraLinks().entrySet()) {
+            linkIfChanged(new File(rootfs, e.getKey().substring(1)), root + "/" + e.getValue());
+        }
+        String[] names = hostBin.list();
+        if (names == null) return;
+        Set<String> linked = new HashSet<>();
+        File usrBin = new File(rootfs, "usr/bin");
+        for (String name : names) {
+            if (!CoreEnvLogic.isUsrBinLinkName(name)) continue;
+            linked.add(name);
+            linkIfChanged(new File(usrBin, name), root + "/bin/" + name);
+        }
+        String[] present = usrBin.list();
+        if (present == null) return;
+        for (String name : present) {
+            File link = new File(usrBin, name);
+            if (!linked.contains(name) && CoreEnvLogic.isManagedLinkTarget(PosixFs.readlinkOrNull(link))) {
+                PosixFs.removeIfFileOrSymlink(link);
+            }
+        }
+    }
+
+    private static void linkIfChanged(File link, String target) {
+        if (!target.equals(PosixFs.readlinkOrNull(link))) PosixFs.replaceSymlink(link, target);
+    }
+
+    /** First guest path that resolves to a file, or the first one when none does. */
+    private static String firstExisting(File rootfs, String... guestPaths) {
+        for (String g : guestPaths) {
+            File f = GuestPathResolver.resolveGuestPath(rootfs, g);
+            if (f != null && f.isFile()) return g;
+        }
+        return guestPaths[0];
     }
 
     private static void syncRuntimeToolLink(File rootfs, String guestLinkPath,
@@ -492,7 +673,7 @@ public final class GuestFsSync {
                 Os.chmod(passwdFile.getPath(), 0644);
                 Os.chmod(groupFile.getPath(), 0644);
             } catch (Throwable ignored) {}
-            /* Keep /root traversable so non-root tools reading /root/.local/state/oronix ignore Alpine's 0700 mode. */
+            /* Keep /root traversable so non-root users can read /root/.local/state/oronix. */
             File rootDir = new File(rootfs, "root");
             if (rootDir.isDirectory()) {
                 try { Os.chmod(rootDir.getPath(), 0755); } catch (Throwable ignored) {}
@@ -524,6 +705,7 @@ public final class GuestFsSync {
                 PosixFs.writeTextIfChanged(mid, UUID.randomUUID().toString().replace("-", "") + "\n");
                 try { Os.chmod(mid.getPath(), 0644); } catch (Throwable ignored) {}
             }
+            PosixFs.writePrivateTextIfChanged(new File(etc, "profile"), CoreEnvLogic.defaultProfileContent(), 0644);
             File fontsDir = new File(etc, "fonts");
             if (!PosixFs.isSymlink(fontsDir)) {
                 fontsDir.mkdirs();
@@ -584,7 +766,6 @@ public final class GuestFsSync {
                 }
             }
         } catch (Throwable ignored) {}
-        PosixFs.removeIfFileOrSymlink(new File(etc, "alpine-release"));
         File usr = new File(rootfs, "usr");
         File usrLib = new File(usr, "lib");
         if (!PosixFs.isSymlink(usr) && !PosixFs.isSymlink(usrLib)) {
@@ -721,6 +902,10 @@ public final class GuestFsSync {
             else pf.delete();
             /* Only activates when PortalBridge placed /run/user/0/bin/xdg-open for an instance with dbus-daemon. */
             PosixFs.writeTextIfChanged(new File(profDir, "oronix-portal.sh"), GuestConfigLogic.buildPortalProfile());
+            /* Only appends /run/oronix/usb-tools to PATH when companion USB tools are bind-mounted. */
+            PosixFs.writeTextIfChanged(new File(profDir, "oronix-usb-tools.sh"), GuestConfigLogic.buildUsbToolsProfile());
+            /* Only appends /run/oronix/api-tools to PATH when companion API tools are bind-mounted. */
+            PosixFs.writeTextIfChanged(new File(profDir, "oronix-api-tools.sh"), GuestConfigLogic.buildApiToolsProfile());
         } catch (Throwable ignored) {}
     }
 
@@ -783,42 +968,155 @@ public final class GuestFsSync {
     static void syncPackageMirrors(Context ctx, Instance inst) {
         if (inst == null) return;
         File rootfs = inst.rootfsDir();
-        boolean manual = PrefsStore.isManualMirror(ctx, inst);
-        MirrorLogic.MirrorSpec m = PrefsStore.effectiveMirror(ctx, inst);
-        try {
-            if (!manual) {
-                File nixDir = new File(rootfs, "etc/nix");
-                nixDir.mkdirs();
-                PosixFs.writeTextIfChanged(new File(nixDir, "nix.conf"), MirrorLogic.buildNixConf(m, PrefsStore.getExtraCaches(ctx)));
-            }
-            syncGuestGithubToken(ctx, rootfs);
-            File profDir = new File(rootfs, "etc/profile.d");
-            profDir.mkdirs();
-            PosixFs.writeTextIfChanged(new File(profDir, "zz-oronix-nix.sh"), NIX_PROFILE_SH);
-            File bashrc = new File(rootfs, "root/.bashrc");
-            if (!bashrc.exists()) {
-                PosixFs.writeTextIfChanged(bashrc, "[ -f /etc/profile ] && . /etc/profile\nexport PS1='[nix:\\w]# '\n");
-            }
-        } catch (Throwable ignored) {}
+        if (!rootfs.isDirectory()) return;
+        syncNixMirrorConf(ctx, inst);
+        syncGuestGithubToken(ctx, inst);
+        syncLoginProfileScript(ctx, inst);
     }
 
-    private static void syncGuestGithubToken(Context ctx, File rootfs) {
-        if (ctx == null || rootfs == null || !rootfs.isDirectory()) return;
+    private static void syncNixMirrorConf(Context ctx, Instance inst) {
+        if (ctx == null || inst == null) return;
+        File rootfs = inst.rootfsDir();
+        if (!rootfs.isDirectory()) return;
+        String instId = inst.id != null ? inst.id : "";
+        try {
+            if (DistroPrefs.isManualMirror(ctx, inst)) return;
+            MirrorLogic.MirrorSpec m = DistroPrefs.effectiveMirror(ctx, inst);
+            File etc = new File(rootfs, "etc");
+            if (PosixFs.isSymlink(etc) || (etc.exists() && !etc.isDirectory())) {
+                logFsSyncWarn(instId, "Skipped /etc/nix/nix.conf: /etc is not a directory", null);
+                return;
+            }
+            File nixDir = new File(etc, "nix");
+            if (PosixFs.isSymlink(nixDir) || (nixDir.exists() && !nixDir.isDirectory())) {
+                logFsSyncWarn(instId, "Skipped /etc/nix/nix.conf: /etc/nix is not a directory", null);
+                return;
+            }
+            if (!nixDir.exists() && !nixDir.mkdirs() && !nixDir.isDirectory()) {
+                logFsSyncWarn(instId, "Failed to create /etc/nix directory", null);
+                return;
+            }
+            PosixFs.writePrivateTextIfChanged(new File(nixDir, "nix.conf"),
+                MirrorLogic.buildNixConf(m, PrefsStore.getExtraCaches(ctx)), 0644);
+        } catch (Throwable t) {
+            logFsSyncWarn(instId, "Failed to sync /etc/nix/nix.conf", t);
+        }
+    }
+
+    /**
+     * Ensures {@code /etc/profile.d/zz-oronix-nix.sh} (mode {@code 0644}) and {@code /root/.bashrc}
+     * are present independently of {@code nix.conf} and token sync.
+     */
+    public static void syncLoginProfileScript(Context ctx, Instance inst) {
+        if (inst == null) return;
+        File rootfs = inst.rootfsDir();
+        if (!rootfs.isDirectory()) return;
+        String instId = inst.id != null ? inst.id : "";
         try {
             File etc = new File(rootfs, "etc");
-            if (PosixFs.isSymlink(etc) || (etc.exists() && !etc.isDirectory())) return;
+            if (PosixFs.isSymlink(etc) || (etc.exists() && !etc.isDirectory())) {
+                logFsSyncWarn(instId, "Skipped /etc/profile.d/zz-oronix-nix.sh: /etc is not a directory", null);
+            } else if (!etc.exists() && !etc.mkdirs() && !etc.isDirectory()) {
+                logFsSyncWarn(instId, "Failed to create /etc directory", null);
+            } else {
+                try {
+                    StructStat est = Os.lstat(etc.getPath());
+                    if ((est.st_mode & 0555) != 0555) {
+                        Os.chmod(etc.getPath(), 0755);
+                    }
+                } catch (Throwable et) {
+                    logFsSyncWarn(instId, "Failed to chmod 0755 /etc", et);
+                }
+                File profDir = new File(etc, "profile.d");
+                if (PosixFs.isSymlink(profDir) || (profDir.exists() && !profDir.isDirectory())) {
+                    logFsSyncWarn(instId, "Skipped /etc/profile.d/zz-oronix-nix.sh: /etc/profile.d is not a directory", null);
+                } else if (!profDir.exists() && !profDir.mkdirs() && !profDir.isDirectory()) {
+                    logFsSyncWarn(instId, "Failed to create /etc/profile.d directory", null);
+                } else {
+                    try {
+                        StructStat pst = Os.lstat(profDir.getPath());
+                        if ((pst.st_mode & 0777) != 0755) {
+                            Os.chmod(profDir.getPath(), 0755);
+                        }
+                    } catch (Throwable pt) {
+                        logFsSyncWarn(instId, "Failed to chmod 0755 /etc/profile.d", pt);
+                    }
+                    String body;
+                    try {
+                        body = GuestScriptAssets.load("tpl/zz-oronix-nix.sh");
+                    } catch (IllegalStateException notInit) {
+                        if (ctx == null) throw notInit;
+                        GuestScriptSync.init(ctx);
+                        body = GuestScriptAssets.load("tpl/zz-oronix-nix.sh");
+                    }
+                    File zzFile = new File(profDir, "zz-oronix-nix.sh");
+                    try {
+                        StructStat zst = Os.lstat(zzFile.getPath());
+                        if (OsConstants.S_ISREG(zst.st_mode) && (zst.st_mode & 0400) == 0) {
+                            Os.chmod(zzFile.getPath(), 0644);
+                        }
+                    } catch (ErrnoException e) {
+                        if (e.errno != OsConstants.ENOENT) throw e;
+                    }
+                    PosixFs.writePrivateTextIfChanged(zzFile, body, 0644);
+                }
+            }
+        } catch (Throwable t) {
+            logFsSyncWarn(instId, "Failed to sync /etc/profile.d/zz-oronix-nix.sh", t);
+        }
+
+        try {
+            File rootDir = new File(rootfs, "root");
+            if (!PosixFs.isSymlink(rootDir)) {
+                if (!rootDir.exists() && !rootDir.mkdirs() && !rootDir.isDirectory()) {
+                    logFsSyncWarn(instId, "Failed to create /root directory for .bashrc", null);
+                } else if (rootDir.isDirectory()) {
+                    File bashrc = new File(rootDir, ".bashrc");
+                    if (!PosixFs.existsLstat(bashrc)) {
+                        PosixFs.writePrivateTextIfChanged(bashrc,
+                            "[ -f /etc/profile ] && . /etc/profile\nexport PS1='[nix:\\w]# '\n", 0644);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            logFsSyncWarn(instId, "Failed to ensure /root/.bashrc", t);
+        }
+    }
+
+    private static void syncGuestGithubToken(Context ctx, Instance inst) {
+        if (ctx == null || inst == null) return;
+        File rootfs = inst.rootfsDir();
+        if (!rootfs.isDirectory()) return;
+        String instId = inst.id != null ? inst.id : "";
+        try {
+            File etc = new File(rootfs, "etc");
+            if (PosixFs.isSymlink(etc) || (etc.exists() && !etc.isDirectory())) {
+                logFsSyncWarn(instId, "Skipped /etc/nix/oronix-access-tokens.conf: /etc is not a directory", null);
+                return;
+            }
             File nixDir = new File(etc, "nix");
-            if (PosixFs.isSymlink(nixDir) || (nixDir.exists() && !nixDir.isDirectory())) return;
+            if (PosixFs.isSymlink(nixDir) || (nixDir.exists() && !nixDir.isDirectory())) {
+                logFsSyncWarn(instId, "Skipped /etc/nix/oronix-access-tokens.conf: /etc/nix is not a directory", null);
+                return;
+            }
             File tokFile = new File(nixDir, "oronix-access-tokens.conf");
             String body = MirrorLogic.buildNixAccessTokensConf(PrefsStore.getGithubToken(ctx));
             if (body.isEmpty()) {
                 PosixFs.removeIfFileOrSymlink(tokFile);
             } else {
-                if (!etc.exists()) etc.mkdirs();
-                if (!nixDir.exists()) nixDir.mkdirs();
+                if (!etc.exists() && !etc.mkdirs() && !etc.isDirectory()) {
+                    logFsSyncWarn(instId, "Failed to create /etc directory for access-tokens", null);
+                    return;
+                }
+                if (!nixDir.exists() && !nixDir.mkdirs() && !nixDir.isDirectory()) {
+                    logFsSyncWarn(instId, "Failed to create /etc/nix directory for access-tokens", null);
+                    return;
+                }
                 PosixFs.writePrivateTextIfChanged(tokFile, body, 0600);
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            logFsSyncWarn(instId, "Failed to sync /etc/nix/oronix-access-tokens.conf", t);
+        }
     }
 
     private static void syncGuestProxy(String p, File rootfs) {
@@ -844,7 +1142,6 @@ public final class GuestFsSync {
         try {
             File profDir = new File(rootfs, "etc/profile.d");
             profDir.mkdirs();
-            /* Sorts after Alpine's 20locale.sh so LANG overrides the default C.UTF-8. */
             File pf = new File(profDir, "oronix-locale.sh");
             String body = GuestConfigLogic.buildLocaleProfile(lang);
             if (body.isEmpty()) {
@@ -925,45 +1222,53 @@ public final class GuestFsSync {
         } catch (Throwable ignored) {}
     }
 
-    private static void syncGuestGpu(String rawIcd, boolean customIcd, boolean zink, Instance inst, File rootfs) {
-        String normIcd = GuestConfigLogic.normalizeVkIcdSpec(rawIcd);
-        String icd = normIcd != null ? normIcd : "";
-
-        /* 1. Login profile (/etc/profile.d/oronix-gpu.sh) — only layer exporting LD_PRELOAD / Zink. */
-        try {
-            File profDir = new File(rootfs, "etc/profile.d");
-            profDir.mkdirs();
-            File pf = new File(profDir, "oronix-gpu.sh");
-            if (icd.isEmpty()) {
-                PosixFs.removeIfFileOrSymlink(pf);
-            } else {
-                boolean hasEglVendor = false;
-                boolean hasDriDir = false;
-                if (zink) {
+    private static GuestConfigLogic.ResolvedGpuConfig syncGuestGpu(Context ctx, Instance inst, File rootfs) {
+        Instance.EffectiveVkIcd vk = inst.resolveEffectiveVkIcd(ctx);
+        String icd = GuestConfigLogic.normalizeVkIcdSpec(vk.path);
+        GuestConfigLogic.ResolvedGpuConfig gpu = GuestConfigLogic.ResolvedGpuConfig.EMPTY;
+        if (icd != null && !icd.isEmpty()) {
+            boolean zink = inst.effectiveZink(ctx);
+            boolean hasEglVendor = false;
+            boolean hasDriDir = false;
+            if (zink) {
+                try {
                     File eglVendor = GuestPathResolver.resolveGuestPath(rootfs, InstanceProvisioner.EGL_MESA_VENDOR);
                     hasEglVendor = eglVendor != null && eglVendor.isFile();
                     File driDir = GuestPathResolver.resolveGuestPath(rootfs, InstanceProvisioner.DRI_DRIVERS_DIR);
                     hasDriDir = driDir != null && driDir.isDirectory();
-                }
-                String body = GuestConfigLogic.buildGpuProfile(icd, zink, hasEglVendor, hasDriDir, customIcd);
-                if (!body.isEmpty()) {
-                    PosixFs.writeTextIfChanged(pf, body);
-                    try { Os.chmod(pf.getPath(), 0644); } catch (Throwable ignored) {}
-                } else {
-                    PosixFs.removeIfFileOrSymlink(pf);
-                }
+                } catch (Throwable ignored) {}
+            }
+            gpu = new GuestConfigLogic.ResolvedGpuConfig(icd, vk.custom, zink, hasEglVendor, hasDriDir, vk.guestEnv);
+        }
+        /* Sections 3, 4, and 5 cannot check /run/user/0/wl-dmabuf dynamically, so ONLY populate
+         * them for explicit user customIcd; for ALL managed GPU configs pass "" so stale symlinks
+         * and managed sshd/environment blocks are actively removed (eliminates Mate 30 wl-dmabuf leak). */
+        String ungatedIcd = gpu.customIcd ? gpu.icd : "";
+
+        /* 1. oronix-gpu.sh configures GPU, Zink and LD_PRELOAD for login shells. If a parent
+         * strips libzinkkopper.so, oronix_exec_policy.c restores it on glibc Wayland+GPU execve. */
+        try {
+            File profDir = new File(rootfs, "etc/profile.d");
+            profDir.mkdirs();
+            File pf = new File(profDir, "oronix-gpu.sh");
+            String body = GuestConfigLogic.buildGpuProfile(gpu);
+            if (body.isEmpty()) {
+                PosixFs.removeIfFileOrSymlink(pf);
+            } else {
+                PosixFs.writeTextIfChanged(pf, body);
+                try { Os.chmod(pf.getPath(), 0644); } catch (Throwable ignored) {}
             }
         } catch (Throwable ignored) {}
 
         /* 2. Host-side spawn hint (<rootfs>/etc/oronix/vk-icd + optional vk-icd-custom marker)
-         * read by ptybridge before fork(). Managed ICDs are gated on <rtDir>/wl-dmabuf; custom
-         * user vkIcd overrides remain active even without wl-dmabuf. */
+         * read by GuestEnvProbe before launch. Managed hardware ICDs require <rtDir>/wl-dmabuf.
+         * Custom and software ICDs remain active even without wl-dmabuf. */
         try {
             File oronixDir = new File(rootfs, "etc/oronix");
             if (!PosixFs.isSymlink(oronixDir) && (!oronixDir.exists() || oronixDir.isDirectory())) {
                 File vkIcdFile = new File(oronixDir, "vk-icd");
                 File vkIcdCustomFile = new File(oronixDir, "vk-icd-custom");
-                if (icd.isEmpty()) {
+                if (gpu.icd.isEmpty()) {
                     PosixFs.removeIfFileOrSymlink(vkIcdFile);
                     PosixFs.removeIfFileOrSymlink(vkIcdCustomFile);
                 } else {
@@ -972,9 +1277,9 @@ public final class GuestFsSync {
                         try { Os.chmod(oronixDir.getPath(), 0755); } catch (Throwable ignored) {}
                     }
                     if (PosixFs.isSymlink(vkIcdFile)) PosixFs.removeIfFileOrSymlink(vkIcdFile);
-                    PosixFs.writeTextIfChanged(vkIcdFile, icd + "\n");
+                    PosixFs.writeTextIfChanged(vkIcdFile, gpu.icd + "\n");
                     try { Os.chmod(vkIcdFile.getPath(), 0644); } catch (Throwable ignored) {}
-                    if (customIcd) {
+                    if (gpu.customIcd) {
                         if (PosixFs.isSymlink(vkIcdCustomFile)) PosixFs.removeIfFileOrSymlink(vkIcdCustomFile);
                         PosixFs.writeTextIfChanged(vkIcdCustomFile, "1\n");
                         try { Os.chmod(vkIcdCustomFile.getPath(), 0644); } catch (Throwable ignored) {}
@@ -985,14 +1290,14 @@ public final class GuestFsSync {
             }
         } catch (Throwable ignored) {}
 
-        /* 3. System Vulkan ICD symlinks (<rootfs>/etc/vulkan/icd.d/00-oronix-<idx>.json). */
+        /* 3. System Vulkan ICD symlinks (<rootfs>/etc/vulkan/icd.d/00-oronix-<idx>.json): customIcd only. */
         try {
             File vkDir = new File(rootfs, "etc/vulkan");
             File icdDir = new File(vkDir, "icd.d");
             if (!PosixFs.isSymlink(vkDir) && (!vkDir.exists() || vkDir.isDirectory())
                     && !PosixFs.isSymlink(icdDir) && (!icdDir.exists() || icdDir.isDirectory())) {
                 Set<String> keep = new HashSet<>();
-                if (!icd.isEmpty()) {
+                if (!ungatedIcd.isEmpty()) {
                     if (!vkDir.exists()) {
                         vkDir.mkdirs();
                         try { Os.chmod(vkDir.getPath(), 0755); } catch (Throwable ignored) {}
@@ -1001,7 +1306,7 @@ public final class GuestFsSync {
                         icdDir.mkdirs();
                         try { Os.chmod(icdDir.getPath(), 0755); } catch (Throwable ignored) {}
                     }
-                    String[] parts = icd.split(":");
+                    String[] parts = ungatedIcd.split(":");
                     int idx = 0;
                     for (String part : parts) {
                         if (part.isEmpty() || !part.startsWith("/")) continue;
@@ -1031,7 +1336,7 @@ public final class GuestFsSync {
             }
         } catch (Throwable ignored) {}
 
-        /* 4. OpenSSH drop-in (<rootfs>/etc/ssh/sshd_config.d/90-oronix.conf), zero LD_PRELOAD/Zink. */
+        /* 4. OpenSSH drop-in (<rootfs>/etc/ssh/sshd_config.d/90-oronix.conf), zero LD_PRELOAD/Zink; ICD customIcd only. */
         try {
             File sshDir = new File(rootfs, "etc/ssh");
             File sshdDropIn = new File(sshDir, "sshd_config.d");
@@ -1048,8 +1353,7 @@ public final class GuestFsSync {
                     }
                 }
                 if (canCheck) {
-                    String home = inst != null ? inst.effectiveHome() : "/root";
-                    String desired = GuestConfigLogic.buildSshdGpuConf(icd, home);
+                    String desired = GuestConfigLogic.buildSshdGpuConf(ungatedIcd, inst.effectiveHome());
                     if (GuestConfigLogic.shouldWriteManagedFile(existing, desired, GuestConfigLogic.MANAGED_SH_MARKER)) {
                         if (!sshDir.exists()) {
                             sshDir.mkdirs();
@@ -1066,7 +1370,7 @@ public final class GuestFsSync {
             }
         } catch (Throwable ignored) {}
 
-        /* 5. Managed block inside <rootfs>/etc/environment, zero LD_PRELOAD/Zink. */
+        /* 5. Managed block inside <rootfs>/etc/environment, zero LD_PRELOAD/Zink; ICD customIcd only. */
         try {
             File etc = new File(rootfs, "etc");
             File envFile = new File(etc, "environment");
@@ -1075,7 +1379,7 @@ public final class GuestFsSync {
                 if (!exists || (envFile.isFile() && envFile.length() <= 65536)) {
                     String existing = exists
                         ? new String(Files.readAllBytes(envFile.toPath()), StandardCharsets.UTF_8) : "";
-                    String updated = GuestConfigLogic.updateManagedEnvBlock(existing, icd);
+                    String updated = GuestConfigLogic.updateManagedEnvBlock(existing, ungatedIcd);
                     if ((exists && !updated.equals(existing)) || (!exists && !updated.isEmpty())) {
                         etc.mkdirs();
                         PosixFs.writeTextIfChanged(envFile, updated);
@@ -1084,6 +1388,7 @@ public final class GuestFsSync {
                 }
             }
         } catch (Throwable ignored) {}
+        return gpu;
     }
 
     private static void syncResolvConf(Context ctx, File rootfs) {

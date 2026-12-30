@@ -83,48 +83,50 @@ static void push_cmd(struct wl_test_scene_int_array *ia, struct wl_test_scene_fl
     fa->len = (idx + 1) * WLGPU_SCENE_FLOAT_STRIDE;
 }
 
-/* Suite 1: owner_token exclusivity, atomic replaceToken switch & stale token rejection */
+/* Suite 1: owner_token exclusivity, atomic DESKTOP->DESKTOP replaceToken handoff & stale/invalid-mode rejection */
 static void test_suite1_owner_token_arbitration(void) {
     init_sink_env();
     ANativeWindow nw1 = { .dummy = 1 }, nw2 = { .dummy = 2 }, nw3 = { .dummy = 3 };
 
+    /* Invalid mode (0 / removed Atlas mode) rejected */
+    assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
+        &g_wl_jni_env, g_cls, (jobject)&nw1, NULL, 1920, 1080, 60, 0, 0) == 0);
+    assert(g_wl_gpu.live_grefs == 0);
+
     /* Open first Desktop sink -> monotonic token > 0 */
     jlong tok1 = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
         &g_wl_jni_env, g_cls, (jobject)&nw1, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
-    assert(tok1 > 0 && g_wl_gpu.live_grefs == 1);
+    assert(tok1 > 0 && g_wl_gpu.live_grefs == 1 && wlgpu_stream_sink_mode() == WLGPU_SINK_MODE_DESKTOP);
 
     /* replaceToken == 0 rejected while busy */
     assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&nw2, NULL, 1920, 1080, 60, WLGPU_SINK_MODE_ATLAS, 0) == 0);
+        &g_wl_jni_env, g_cls, (jobject)&nw2, NULL, 1920, 1080, 60, WLGPU_SINK_MODE_DESKTOP, 0) == 0);
     /* Wrong replaceToken rejected */
     assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&nw2, NULL, 1920, 1080, 60, WLGPU_SINK_MODE_ATLAS, tok1 + 99) == 0);
+        &g_wl_jni_env, g_cls, (jobject)&nw2, NULL, 1920, 1080, 60, WLGPU_SINK_MODE_DESKTOP, tok1 + 99) == 0);
+    /* Invalid mode rejected even with valid replaceToken */
+    assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
+        &g_wl_jni_env, g_cls, (jobject)&nw2, NULL, 1280, 720, 60, 0, tok1) == 0);
     assert(g_wl_gpu.live_grefs == 1);
 
-    /* Atomic silent replace with matching replaceToken -> monotonic tok2 > tok1 */
+    /* Atomic silent DESKTOP -> DESKTOP replace with matching replaceToken -> monotonic tok2 > tok1 */
     jlong tok2 = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&nw2, NULL, 1280, 720, 60, WLGPU_SINK_MODE_ATLAS, tok1);
-    assert(tok2 > tok1 && g_wl_gpu.live_grefs == 1 && wlgpu_stream_sink_mode() == WLGPU_SINK_MODE_ATLAS);
+        &g_wl_jni_env, g_cls, (jobject)&nw2, NULL, 1280, 720, 60, WLGPU_SINK_MODE_DESKTOP, tok1);
+    assert(tok2 > tok1 && g_wl_gpu.live_grefs == 1 && wlgpu_stream_sink_mode() == WLGPU_SINK_MODE_DESKTOP);
 
     /* Stale tok1 silently rejected across ALL tokenized endpoints */
     assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSinkCloseToken(
         &g_wl_jni_env, g_cls, tok1, JNI_TRUE, 150) == JNI_FALSE);
-    assert(Java_today_honkai_oronix_WaylandServer_nativeStreamResubmitLastToken(
-        &g_wl_jni_env, g_cls, tok1) == JNI_FALSE);
     assert(Java_today_honkai_oronix_WaylandServer_nativeDesktopResizeSink(
         &g_wl_jni_env, g_cls, tok1, 800, 600) == JNI_FALSE);
     assert(Java_today_honkai_oronix_WaylandServer_nativeDesktopSubmitScene(
         &g_wl_jni_env, g_cls, tok1, NULL, NULL, 0, (jint)0xFF000000U, 1) == JNI_FALSE);
-    assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSetLayoutToken(
-        &g_wl_jni_env, g_cls, tok1, 1, NULL, NULL, NULL, NULL) == JNI_FALSE);
-    /* Active tok2 succeeds on Atlas resubmit & layout */
-    assert(Java_today_honkai_oronix_WaylandServer_nativeStreamResubmitLastToken(
-        &g_wl_jni_env, g_cls, tok2) == JNI_TRUE);
-    assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSetLayoutToken(
-        &g_wl_jni_env, g_cls, tok2, 2, NULL, NULL, NULL, NULL) == JNI_TRUE);
-    /* Mode mismatch: Desktop calls rejected on Atlas token */
+    /* Active tok2 succeeds on Desktop resize & scene submit */
     assert(Java_today_honkai_oronix_WaylandServer_nativeDesktopResizeSink(
-        &g_wl_jni_env, g_cls, tok2, 800, 600) == JNI_FALSE);
+        &g_wl_jni_env, g_cls, tok2, 800, 600) == JNI_TRUE);
+    assert(Java_today_honkai_oronix_WaylandServer_nativeDesktopSubmitScene(
+        &g_wl_jni_env, g_cls, tok2, NULL, NULL, 0, (jint)0xFF000000U, 2) == JNI_TRUE);
+    assert(wl_test_wait_desk_frames(1, 500) == 1);
 
     /* Close active tok2 -> idle; can now open tok3 with replaceToken == 0 */
     assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSinkCloseToken(
@@ -136,7 +138,7 @@ static void test_suite1_owner_token_arbitration(void) {
     assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSinkCloseToken(
         &g_wl_jni_env, g_cls, tok3, JNI_TRUE, 150) == JNI_TRUE);
     assert(g_wl_gpu.live_grefs == 0);
-    printf("  [PASS] Suite 1: owner_token mutual exclusion, replaceToken switch & stale rejection\n");
+    printf("  [PASS] Suite 1: owner_token mutual exclusion, DESKTOP replaceToken switch & stale/mode rejection\n");
 }
 
 /* Suite 2: 8i/16f scene decoding, zOrder sorting, NaN/invalid filtering & popup/subsurface expansion */
@@ -518,8 +520,184 @@ static void test_suite7_zero_wakeup_cursor(void) {
     printf("  [PASS] Suite 7: nativeDesktopUpdateCursor HW sibling SC & soft fallback (0 wl-comp wakeups)\n");
 }
 
+/* Suite 8: External projection (WIN_FLAG_EXTERNAL_VSYNC) & mid-attach (attach_pending) non-preemption guard */
+struct mid_attach_race_ctx {
+    struct wl_win *target_win;
+    jlong desk_tok;
+    int wid_other;
+    int wid_target;
+    int expect_ext_vsync;
+    int fired;
+};
+static struct mid_attach_race_ctx g_attach_race;
+
+static void hook_mid_attach_set_desktop_windows(struct wlgpu_win *gw) {
+    (void)gw;
+    wl_test_assert_glock_unlocked("hook_mid_attach_set_desktop_windows");
+    struct wl_win *tw = g_attach_race.target_win;
+    assert(tw != NULL);
+    assert(tw->nw == NULL);
+    assert(tw->attach_pending == 1);
+    assert(tw->external_vsync == g_attach_race.expect_ext_vsync);
+    struct wl_test_int_array w = { .len = 2, .data = { g_attach_race.wid_other, g_attach_race.wid_target } };
+    struct wl_test_int_array l = { .len = 4, .data = { 1248, 688, 1248, 688 } };
+    struct wl_test_int_array s = { .len = 2, .data = { 120, 120 } };
+    struct wl_test_int_array f = { .len = 2, .data = { WL_DESK_STATE_ACTIVATED, 0 } };
+    struct wl_test_int_array c = { .len = 2, .data = { 0, 0 } };
+    Java_today_honkai_oronix_WaylandServer_nativeDesktopSetWindows(
+        &g_wl_jni_env, g_cls, g_attach_race.desk_tok,
+        (jintArray)&w, (jintArray)&l, (jintArray)&s, (jintArray)&f, (jintArray)&c, 2, 60.0f);
+    /* Mid-attach window MUST NOT have been stolen into Desktop! */
+    assert(tw->stream_active == 0 && tw->nw == NULL && tw->attach_pending == 1);
+    g_attach_race.fired++;
+}
+
+static void test_suite8_external_vsync_and_mid_attach_non_preemption(void) {
+    init_sink_env();
+    int peer = -1;
+    int cidx = wl_test_setup_client(0, &peer);
+    bind_client_globals(cidx);
+
+    int wid1 = create_mapped_win(cidx, 20);
+    int wid_ext = create_mapped_win(cidx, 70);
+    struct wl_win *win1 = find_win(wid1);
+    struct wl_win *win_ext = find_win(wid_ext);
+    assert(win1 != NULL && win_ext != NULL);
+
+    ANativeWindow local_nw1 = { .dummy = 90 };
+    ANativeWindow enc_nw = { .dummy = 91 };
+    ANativeWindow ext_nw = { .dummy = 99 };
+    ANativeWindow ext_nw2 = { .dummy = 100 };
+    ANativeWindow local_ext_prev = { .dummy = 101 };
+    ANativeWindow local_ext_reattach = { .dummy = 102 };
+
+    wl_test_create_dmabuf(cidx, 5, 200, 201, 640, 480, 0x34325241, 1, 1);
+
+    assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
+        &g_wl_jni_env, g_cls, wid1, (jobject)&local_nw1,
+        1080, 2400, 1080, 2400, 360, 0) == JNI_TRUE);
+    assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
+        &g_wl_jni_env, g_cls, wid_ext, (jobject)&ext_nw,
+        1920, 1080, 1920, 1080, 120, WIN_FLAG_EXTERNAL_VSYNC) == JNI_TRUE);
+    wl_test_run_pending();
+    wl_test_attach_commit(cidx, 20, 201, 0, 0, 1);
+    wl_test_attach_commit(cidx, 70, 201, 0, 0, 1);
+    assert(win_ext->nw == &ext_nw && win_ext->external_vsync == 1 && win_ext->stream_active == 0);
+
+    jlong tok = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
+        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 2560, 1440, 60, WLGPU_SINK_MODE_DESKTOP, 0);
+    assert(tok > 0);
+
+    /* nativeDesktopSetWindows containing both local win1 and active WaylandPresentation win_ext:
+     * win1 is taken into Desktop, win_ext MUST NOT be preempted (visible OR culled)! */
+    {
+        struct wl_test_int_array w = { .len = 2, .data = { wid1, wid_ext } };
+        struct wl_test_int_array l = { .len = 4, .data = { 1248, 688, 1248, 688 } };
+        struct wl_test_int_array s = { .len = 2, .data = { 120, 120 } };
+        struct wl_test_int_array f = { .len = 2, .data = { WL_DESK_STATE_ACTIVATED, 0 } };
+        struct wl_test_int_array c = { .len = 2, .data = { 0, 0 } };
+        Java_today_honkai_oronix_WaylandServer_nativeDesktopSetWindows(
+            &g_wl_jni_env, g_cls, tok, (jintArray)&w, (jintArray)&l,
+            (jintArray)&s, (jintArray)&f, (jintArray)&c, 2, 60.0f);
+    }
+    assert(win1->stream_active == 1 && win1->nw == &enc_nw && win1->stream_culled == 0);
+    assert(win_ext->nw == &ext_nw && win_ext->external_vsync == 1 &&
+           win_ext->stream_active == 0 && win_ext->stream_culled == 0 &&
+           win_ext->disp_w == 1920 && win_ext->disp_h == 1080);
+
+    {
+        struct wl_test_int_array w = { .len = 2, .data = { wid1, wid_ext } };
+        struct wl_test_int_array l = { .len = 4, .data = { 1248, 688, 1248, 688 } };
+        struct wl_test_int_array s = { .len = 2, .data = { 120, 120 } };
+        struct wl_test_int_array f = { .len = 2, .data = { WL_DESK_STATE_ACTIVATED, WL_DESK_STATE_CULLED } };
+        struct wl_test_int_array c = { .len = 2, .data = { 0, 1 } };
+        Java_today_honkai_oronix_WaylandServer_nativeDesktopSetWindows(
+            &g_wl_jni_env, g_cls, tok, (jintArray)&w, (jintArray)&l,
+            (jintArray)&s, (jintArray)&f, (jintArray)&c, 2, 60.0f);
+    }
+    assert(win_ext->nw == &ext_nw && win_ext->external_vsync == 1 &&
+           win_ext->stream_active == 0 && win_ext->stream_culled == 0);
+
+    /* Submitting a Desktop scene referencing both win1 and win_ext skips non-desktop win_ext */
+    struct wl_test_scene_int_array ia;
+    struct wl_test_scene_float_array fa;
+    memset(&ia, 0, sizeof(ia));
+    memset(&fa, 0, sizeof(fa));
+    push_cmd(&ia, &fa, 0, WLGPU_SCENE_TYPE_WAYLAND_WINDOW, wid1, 0, 1000, 0,
+             0xFFFFFFFFU, 0, 0, 0, 0, 1248, 688, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1.0f, 0, 0);
+    push_cmd(&ia, &fa, 1, WLGPU_SCENE_TYPE_WAYLAND_WINDOW, wid_ext, 0, 1001, 0,
+             0xFFFFFFFFU, 0, 0, 1312, 0, 1248, 688, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1.0f, 0, 0);
+    assert(Java_today_honkai_oronix_WaylandServer_nativeDesktopSubmitScene(
+        &g_wl_jni_env, g_cls, tok, (jintArray)&ia, (jfloatArray)&fa, 2, (jint)0xFF000000U, 1) == JNI_TRUE);
+    assert(wl_test_wait_desk_frames(1, 500) == 1);
+    assert(g_wl_gpu.desk_last_nlayers == 1);
+    assert(g_wl_gpu.desk_last_layers[0].gw != win_ext->gpu);
+
+    assert(Java_today_honkai_oronix_WaylandServer_nativeDetachSurfaceIfMatch(
+        &g_wl_jni_env, g_cls, wid_ext, (jobject)&ext_nw) == JNI_TRUE);
+    assert(win_ext->nw == NULL && win_ext->external_vsync == 0);
+
+    /* Mid-attach race guard: attach_pending > 0 & preserved external_vsync block nativeDesktopSetWindows
+     * during Phase 1 unlock gap (both local->external handoff AND local->local re-attach)! */
+    assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
+        &g_wl_jni_env, g_cls, wid_ext, (jobject)&local_ext_prev,
+        1080, 2400, 1080, 2400, 360, 0) == JNI_TRUE);
+    wl_test_run_pending();
+    wl_test_attach_commit(cidx, 70, 201, 0, 0, 1);
+    assert(win_ext->nw == &local_ext_prev && win_ext->gpu != NULL && win_ext->attach_pending == 0);
+
+    /* Case A: local -> external handoff while nativeDesktopSetWindows races inside Phase 1 unlock gap */
+    memset(&g_attach_race, 0, sizeof(g_attach_race));
+    g_attach_race.target_win = win_ext;
+    g_attach_race.desk_tok = tok;
+    g_attach_race.wid_other = wid1;
+    g_attach_race.wid_target = wid_ext;
+    g_attach_race.expect_ext_vsync = 1;
+    g_wl_gpu.ops.on_pre_detach = hook_mid_attach_set_desktop_windows;
+    assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
+        &g_wl_jni_env, g_cls, wid_ext, (jobject)&ext_nw2,
+        1920, 1080, 1920, 1080, 120, WIN_FLAG_EXTERNAL_VSYNC) == JNI_TRUE);
+    g_wl_gpu.ops.on_pre_detach = NULL;
+    assert(g_attach_race.fired == 1);
+    assert(win_ext->attach_pending == 0 && win_ext->stream_active == 0 &&
+           win_ext->nw == &ext_nw2 && win_ext->external_vsync == 1 &&
+           win_ext->disp_w == 1920 && win_ext->disp_h == 1080);
+
+    /* Case B: local -> local re-attach (external_vsync==0) still blocked solely by attach_pending > 0 */
+    assert(Java_today_honkai_oronix_WaylandServer_nativeDetachSurfaceIfMatch(
+        &g_wl_jni_env, g_cls, wid_ext, (jobject)&ext_nw2) == JNI_TRUE);
+    assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
+        &g_wl_jni_env, g_cls, wid_ext, (jobject)&local_ext_prev,
+        1080, 2400, 1080, 2400, 360, 0) == JNI_TRUE);
+    wl_test_run_pending();
+    wl_test_attach_commit(cidx, 70, 201, 0, 0, 1);
+    memset(&g_attach_race, 0, sizeof(g_attach_race));
+    g_attach_race.target_win = win_ext;
+    g_attach_race.desk_tok = tok;
+    g_attach_race.wid_other = wid1;
+    g_attach_race.wid_target = wid_ext;
+    g_attach_race.expect_ext_vsync = 0;
+    g_wl_gpu.ops.on_pre_detach = hook_mid_attach_set_desktop_windows;
+    assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
+        &g_wl_jni_env, g_cls, wid_ext, (jobject)&local_ext_reattach,
+        1080, 2400, 1080, 2400, 360, 0) == JNI_TRUE);
+    g_wl_gpu.ops.on_pre_detach = NULL;
+    assert(g_attach_race.fired == 1);
+    assert(win_ext->attach_pending == 0 && win_ext->stream_active == 0 &&
+           win_ext->nw == &local_ext_reattach && win_ext->external_vsync == 0);
+    assert(Java_today_honkai_oronix_WaylandServer_nativeDetachSurfaceIfMatch(
+        &g_wl_jni_env, g_cls, wid_ext, (jobject)&local_ext_reattach) == JNI_TRUE);
+    assert(win_ext->nw == NULL && win_ext->attach_pending == 0);
+
+    assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSinkCloseToken(
+        &g_wl_jni_env, g_cls, tok, JNI_TRUE, 150) == JNI_TRUE);
+    wl_test_teardown_client(cidx, peer);
+    assert(g_wl_gpu.live_gws == 0 && g_wl_gpu.live_gbufs == 0 && g_wl_gpu.live_grefs == 0);
+    printf("  [PASS] Suite 8: external_vsync & mid-attach (attach_pending) non-preemption guard\n");
+}
+
 int main(void) {
-    printf("Running wl_desktop_sink_test (7 suites)...\n");
+    printf("Running wl_desktop_sink_test (8 suites)...\n");
     test_suite1_owner_token_arbitration();
     test_suite2_scene_decode_and_validation();
     test_suite3_16_windows_192_layer_cap();
@@ -527,6 +705,7 @@ int main(void) {
     test_suite5_pause_resize_and_idle();
     test_suite6_bounded_close_anti_anr_reaper();
     test_suite7_zero_wakeup_cursor();
-    printf("ALL wl_desktop_sink_test checks passed! (7/7 suites)\n");
+    test_suite8_external_vsync_and_mid_attach_non_preemption();
+    printf("ALL wl_desktop_sink_test checks passed! (8/8 suites)\n");
     return 0;
 }

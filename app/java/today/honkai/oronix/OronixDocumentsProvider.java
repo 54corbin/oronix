@@ -508,19 +508,12 @@ public final class OronixDocumentsProvider extends DocumentsProvider {
      * Verifies a parsed docId against an instance's home directory for PortalBridge's
      * same-instance direct path fast path. Returns the verified host File or null.
      */
-    public static File resolveVerifiedHostFile(Instance inst, DocumentsLogic.ParsedDocId parsed,
-                                        boolean directory, boolean needWrite) {
+    public static File resolveVerifiedHostFile(Instance inst, DocumentsLogic.ParsedDocId parsed) {
         if (inst == null || parsed == null || !inst.id.equals(parsed.instanceId)) return null;
         HomeInfo home = resolveHomeDir(inst);
         if (home == null) return null;
         DocHandle doc = resolveDocInHome(home, parsed.docId());
-        if (doc == null) return null;
-        if (directory) {
-            if (!OsConstants.S_ISDIR(doc.lstat.st_mode) || !doc.file.canRead()) return null;
-            return doc.file;
-        }
-        if (!OsConstants.S_ISREG(doc.lstat.st_mode)) return null;
-        if (needWrite ? !doc.file.canWrite() : !doc.file.canRead()) return null;
+        if (doc == null || !OsConstants.S_ISREG(doc.lstat.st_mode) || !doc.file.canRead()) return null;
         return doc.file;
     }
 

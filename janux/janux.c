@@ -20,10 +20,12 @@
 #include "src/jx_arch.c"
 #include "src/jx_base.c"
 
-/* --- Layer 1: Path cache, virtual input/USB, virtual root & bind mounts --- */
+/* --- Layer 1: Path cache, virtual input/TTY/USB, virtual root & bind mounts --- */
 #include "src/jx_nix_cache.c"
 #include "src/jx_dir_cache.c"
+#include "src/jx_vdev.c"
 #include "src/jx_vinput.c"
+#include "src/jx_vtty.c"
 #include "src/jx_vusb.c"
 #include "src/jx_path.c"
 
@@ -41,8 +43,8 @@
 #include "src/jx_seccomp.c"
 #include "src/jx_execmod.c"
 
-/* --- Layer 4: Binfmt / Chromium hook & in-process ELF64 / #! loader --- */
-#include "src/jx_binfmt.c"
+/* --- Layer 4: Exec policy and in-process ELF64 / #! loader --- */
+#include "include/jx_exec_policy.h"
 #include "src/jx_elf.c"
 
 /* --- Layer 5: SIGSYS syscall dispatcher & CLI entrypoint --- */

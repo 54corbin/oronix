@@ -1,18 +1,17 @@
 /*
- * Shared multi-window AHardwareBuffer -> EGL/GLES2 compositor sink supporting:
- *   1) WLGPU_SINK_MODE_ATLAS   — Aquicast v1.3 4-window encoder atlas (server_loop driven)
- *   2) WLGPU_SINK_MODE_DESKTOP — Stage 1A dumb GLES2 desktop compositor (up to 16 windows,
- *      128 input SPI layers / 192 expanded layers, SDF rounded rects/gradients/borders,
- *      analytic hollow/solid drop shadows, 64-slot / 32 MiB RGBA8888 overlay texture pool,
- *      dedicated wl-comp thread with 0 Hz idle sleep, and 3-layer anti-ANR bounded close
- *      backed by a singleton wl-sink-reaper thread).
+ * Shared multi-window AHardwareBuffer -> EGL/GLES2 desktop compositor sink:
+ *   WLGPU_SINK_MODE_DESKTOP — Stage 1A dumb GLES2 desktop compositor (up to 16 windows,
+ *   128 input SPI layers / 192 expanded layers, SDF rounded rects/gradients/borders,
+ *   analytic hollow/solid drop shadows, 64-slot / 32 MiB RGBA8888 overlay texture pool,
+ *   dedicated wl-comp thread with 0 Hz idle sleep, and 3-layer anti-ANR bounded close
+ *   backed by a singleton wl-sink-reaper thread).
  *
  * Zero-tax when off: libEGL.so and libGLESv2.so are loaded ONLY via dlopen()
  * inside wlgpu_stream_sink_open_ex(). Never linked at build time (zero DT_NEEDED).
  *
  * Lock hierarchy (strictly acyclic per D2 §2.2):
  *   L0 g_lifecycle_lock -> L1 g_stream_ctl_lock -> (L2 ctx->op_lock || L3 g_lock) -> L6 leaf locks
- *   (g_active_ctx_mu, ctx->sched_lock, ctx->overlay_lock, ctx->cursor_lock, ctx->meta_lock, gw->lock).
+ *   (g_active_ctx_mu, ctx->sched_lock, ctx->overlay_lock, ctx->cursor_lock, gw->lock).
  */
 #define WLGPU_NO_VULKAN
 #include "wlgpu_priv.h"
@@ -23,9 +22,6 @@
 #include <GLES2/gl2ext.h>
 #include <sys/prctl.h>
 
-#ifndef EGL_RECORDABLE_ANDROID
-#define EGL_RECORDABLE_ANDROID 0x3142
-#endif
 #ifndef EGL_NATIVE_BUFFER_ANDROID
 #define EGL_NATIVE_BUFFER_ANDROID 0x3140
 #endif
@@ -167,7 +163,6 @@ struct wlgpu_sink_ctx {
     int refcnt; /* atomic */
     int mode;
     pthread_mutex_t op_lock;      /* L2 */
-    pthread_mutex_t meta_lock;    /* L6 leaf */
     pthread_mutex_t sched_lock;   /* L6 leaf */
     pthread_cond_t  comp_cv;
     pthread_cond_t  comp_done_cv;
@@ -175,11 +170,7 @@ struct wlgpu_sink_ctx {
     pthread_mutex_t cursor_lock;  /* L6 leaf */
 
     int open;                     /* atomic */
-    int dirty;                    /* atomic */
     int content_dirty;            /* atomic: desktop client AHB/tree updated since last composite */
-    int force_resubmit;           /* atomic */
-    uint32_t layout_epoch;        /* atomic */
-    int64_t next_submit_ns;       /* atomic */
     uint64_t submitted_count;     /* atomic */
 
     void *host_ref;
@@ -197,7 +188,6 @@ struct wlgpu_sink_ctx {
     int32_t pending_w, pending_h;
     int has_scene;
     int scene_dirty;
-    uint32_t scene_epoch;
     uint32_t scene_clear_argb;
     int scene_ncmds;
     int32_t scene_ints[WLGPU_SCENE_MAX_INPUT_LAYERS * WLGPU_SCENE_INT_STRIDE];
@@ -230,12 +220,7 @@ struct wlgpu_sink_ctx {
     int err_logged;
     uint64_t cache_frame_seq;
     struct stream_img_entry img_cache[STREAM_IMG_CACHE_CAP];
-    struct wlgpu_stream_meta_ring meta;
 
-    GLuint prog_opaque;
-    GLint  uni_tex_opaque;
-    GLuint prog_alpha;
-    GLint  uni_tex_alpha;
     GLuint tex;
 
     struct desk_prog_solid   p_solid;
@@ -282,7 +267,6 @@ static void sink_ctx_unref(struct wlgpu_sink_ctx *ctx) {
     pthread_cond_destroy(&ctx->comp_done_cv);
     pthread_cond_destroy(&ctx->comp_cv);
     pthread_mutex_destroy(&ctx->sched_lock);
-    pthread_mutex_destroy(&ctx->meta_lock);
     pthread_mutex_destroy(&ctx->op_lock);
     free(ctx);
 }
@@ -457,43 +441,6 @@ static GLuint link_program_attribs(const char *vs_src, const char *fs_src,
         g_egl.glDeleteProgram(prog);
         return 0;
     }
-    return prog;
-}
-
-static GLuint build_blit_program(int opaque, GLint *out_uni_tex) {
-    static const char *VS =
-        "attribute vec2 aPos;\n"
-        "attribute vec2 aUv;\n"
-        "varying vec2 vUv;\n"
-        "void main() {\n"
-        "  vUv = aUv;\n"
-        "  gl_Position = vec4(aPos, 0.0, 1.0);\n"
-        "}\n";
-    static const char *FS_OPAQUE =
-        "#extension GL_OES_EGL_image_external : require\n"
-        "precision mediump float;\n"
-        "uniform samplerExternalOES uTex;\n"
-        "varying vec2 vUv;\n"
-        "void main() {\n"
-        "  gl_FragColor = vec4(texture2D(uTex, vUv).rgb, 1.0);\n"
-        "}\n";
-    static const char *FS_ALPHA =
-        "#extension GL_OES_EGL_image_external : require\n"
-        "precision mediump float;\n"
-        "uniform samplerExternalOES uTex;\n"
-        "varying vec2 vUv;\n"
-        "void main() {\n"
-        "  gl_FragColor = texture2D(uTex, vUv);\n"
-        "}\n";
-
-    GLuint prog = link_program_attribs(VS, opaque ? FS_OPAQUE : FS_ALPHA, "aPos", "aUv", NULL);
-    if (!prog) return 0;
-    GLint utex = g_egl.glGetUniformLocation(prog, "uTex");
-    if (utex < 0) {
-        g_egl.glDeleteProgram(prog);
-        return 0;
-    }
-    if (out_uni_tex) *out_uni_tex = utex;
     return prog;
 }
 
@@ -888,8 +835,6 @@ static void sink_destroy_egl_locked(struct wlgpu_sink_ctx *sk, int release_nw) {
                     sk->overlays[i].gl_h = 0;
                 }
             }
-            if (sk->prog_opaque) { g_egl.glDeleteProgram(sk->prog_opaque); sk->prog_opaque = 0; }
-            if (sk->prog_alpha)  { g_egl.glDeleteProgram(sk->prog_alpha);  sk->prog_alpha = 0; }
             if (sk->p_solid.prog)   { g_egl.glDeleteProgram(sk->p_solid.prog);   sk->p_solid.prog = 0; }
             if (sk->p_win.prog)     { g_egl.glDeleteProgram(sk->p_win.prog);     sk->p_win.prog = 0; }
             if (sk->p_overlay.prog) { g_egl.glDeleteProgram(sk->p_overlay.prog); sk->p_overlay.prog = 0; }
@@ -912,10 +857,6 @@ static void sink_destroy_egl_locked(struct wlgpu_sink_ctx *sk, int release_nw) {
         sink_clear_img_cache_locked(sk, 0);
     }
     sk->tex = 0;
-    sk->prog_opaque = 0;
-    sk->prog_alpha = 0;
-    sk->uni_tex_opaque = -1;
-    sk->uni_tex_alpha = -1;
     sk->has_native_fence = 0;
     sk->has_dup_fence = 0;
     sk->last_pts_ns = 0;
@@ -1135,7 +1076,7 @@ static void desktop_apply_clip(int32_t cw, int32_t ch, const struct wlgpu_comp_l
 /* Desktop Phase 2 render pass (called by wl-comp; acquires op_lock -> brief L6 leaf locks). */
 static void desktop_composite_layers(struct wlgpu_sink_ctx *sk,
                                      const struct wlgpu_comp_layer *layers, int nlayers,
-                                     uint32_t clear_argb, uint32_t layout_epoch) {
+                                     uint32_t clear_argb) {
     if (nlayers < 0) nlayers = 0;
     if (nlayers > WLGPU_STREAM_MAX_LAYERS) nlayers = WLGPU_STREAM_MAX_LAYERS;
 
@@ -1450,8 +1391,7 @@ static void desktop_composite_layers(struct wlgpu_sink_ctx *sk,
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     int64_t mono_ns = (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
-    int64_t submit_mono_us = mono_ns / 1000LL;
-    int64_t pts_us = submit_mono_us;
+    int64_t pts_us = mono_ns / 1000LL;
     if (pts_us * 1000LL <= sk->last_pts_ns) {
         pts_us = (sk->last_pts_ns / 1000LL) + 1LL;
     }
@@ -1469,9 +1409,6 @@ static void desktop_composite_layers(struct wlgpu_sink_ctx *sk,
     sink_prune_img_cache_locked(sk);
 
     if (ok) {
-        pthread_mutex_lock(&sk->meta_lock);
-        wlgpu_stream_meta_record(&sk->meta, pts_us, layout_epoch, submit_mono_us);
-        pthread_mutex_unlock(&sk->meta_lock);
         __atomic_fetch_add(&sk->submitted_count, 1ULL, __ATOMIC_RELEASE);
     }
 
@@ -1570,7 +1507,6 @@ static void *desktop_comp_thread_main(void *arg) {
         int do_draw = 0;
         int ncmds = 0;
         uint32_t clear_argb = 0xFF000000U;
-        uint32_t epoch = 0;
 
         pthread_mutex_lock(&sk->sched_lock);
         while (!sk->comp_stop &&
@@ -1592,7 +1528,6 @@ static void *desktop_comp_thread_main(void *arg) {
             do_draw = 1;
             ncmds = sk->scene_ncmds;
             clear_argb = sk->scene_clear_argb;
-            epoch = sk->scene_epoch;
             if (ncmds > 0) {
                 memcpy(local_ints, sk->scene_ints,
                        (size_t)ncmds * WLGPU_SCENE_INT_STRIDE * sizeof(int32_t));
@@ -1618,7 +1553,7 @@ static void *desktop_comp_thread_main(void *arg) {
                                         cw, ch, sk->expand_user);
             }
             /* Phase 2: draw & swap under op_lock. */
-            desktop_composite_layers(sk, expanded, nlayers, clear_argb, epoch);
+            desktop_composite_layers(sk, expanded, nlayers, clear_argb);
             for (int i = 0; i < nlayers; i++) {
                 if (expanded[i].gw) wlgpu_win_unref(expanded[i].gw);
             }
@@ -1698,7 +1633,6 @@ static struct wlgpu_sink_ctx *sink_ctx_alloc(int mode) {
     sk->refcnt = 1;
     sk->mode = mode;
     pthread_mutex_init(&sk->op_lock, NULL);
-    pthread_mutex_init(&sk->meta_lock, NULL);
     pthread_mutex_init(&sk->sched_lock, NULL);
     pthread_mutex_init(&sk->overlay_lock, NULL);
     pthread_mutex_init(&sk->cursor_lock, NULL);
@@ -1713,8 +1647,6 @@ static struct wlgpu_sink_ctx *sink_ctx_alloc(int mode) {
     sk->dpy = EGL_NO_DISPLAY;
     sk->ctx = EGL_NO_CONTEXT;
     sk->surf = EGL_NO_SURFACE;
-    sk->uni_tex_opaque = -1;
-    sk->uni_tex_alpha = -1;
     for (int i = 0; i < STREAM_IMG_CACHE_CAP; i++) sk->img_cache[i].img = EGL_NO_IMAGE_KHR;
     return sk;
 }
@@ -1724,7 +1656,7 @@ int wlgpu_stream_sink_open_ex(ANativeWindow *enc_nw, int32_t width, int32_t heig
                               void *host_ref, void (*retire_host_ref)(void *),
                               wlgpu_desktop_expand_fn expand_fn, void *expand_user) {
     if (!enc_nw || width <= 0 || height <= 0 || fps <= 0) return 0;
-    if (mode != WLGPU_SINK_MODE_ATLAS && mode != WLGPU_SINK_MODE_DESKTOP) return 0;
+    if (mode != WLGPU_SINK_MODE_DESKTOP) return 0;
     if (!ensure_egl_loaded()) return 0;
 
     /* Close any prior sink cleanly before opening a new one. */
@@ -1750,16 +1682,6 @@ int wlgpu_stream_sink_open_ex(ANativeWindow *enc_nw, int32_t width, int32_t heig
         goto fail;
     }
 
-    const EGLint cfg_rec[] = {
-        EGL_RED_SIZE, 8,
-        EGL_GREEN_SIZE, 8,
-        EGL_BLUE_SIZE, 8,
-        EGL_ALPHA_SIZE, 8,
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-        EGL_RECORDABLE_ANDROID, 1,
-        EGL_NONE
-    };
     const EGLint cfg_fb[] = {
         EGL_RED_SIZE, 8,
         EGL_GREEN_SIZE, 8,
@@ -1771,18 +1693,9 @@ int wlgpu_stream_sink_open_ex(ANativeWindow *enc_nw, int32_t width, int32_t heig
     };
     EGLConfig cfg = NULL;
     EGLint ncfg = 0;
-    if (mode == WLGPU_SINK_MODE_ATLAS) {
-        if (!g_egl.chooseConfig(sk->dpy, cfg_rec, &cfg, 1, &ncfg) || ncfg < 1) {
-            if (!g_egl.chooseConfig(sk->dpy, cfg_fb, &cfg, 1, &ncfg) || ncfg < 1) {
-                LOGW("wlgpu_stream: eglChooseConfig failed (err=0x%x)", g_egl.getError());
-                goto fail;
-            }
-        }
-    } else {
-        if (!g_egl.chooseConfig(sk->dpy, cfg_fb, &cfg, 1, &ncfg) || ncfg < 1) {
-            LOGW("wlgpu_stream: desktop eglChooseConfig failed (err=0x%x)", g_egl.getError());
-            goto fail;
-        }
+    if (!g_egl.chooseConfig(sk->dpy, cfg_fb, &cfg, 1, &ncfg) || ncfg < 1) {
+        LOGW("wlgpu_stream: desktop eglChooseConfig failed (err=0x%x)", g_egl.getError());
+        goto fail;
     }
     sk->cfg = cfg;
 
@@ -1811,14 +1724,7 @@ int wlgpu_stream_sink_open_ex(ANativeWindow *enc_nw, int32_t width, int32_t heig
     g_egl.glDisable(GL_SCISSOR_TEST);
     g_egl.glDisable(GL_DITHER);
 
-    sk->prog_opaque = build_blit_program(1, &sk->uni_tex_opaque);
-    sk->prog_alpha = build_blit_program(0, &sk->uni_tex_alpha);
-    if (!sk->prog_opaque || !sk->prog_alpha) {
-        LOGW("wlgpu_stream: GLES2 blit shader compile/link failed");
-        g_egl.makeCurrent(sk->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-        goto fail;
-    }
-    if (mode == WLGPU_SINK_MODE_DESKTOP && !build_desktop_programs_locked(sk)) {
+    if (!build_desktop_programs_locked(sk)) {
         LOGW("wlgpu_stream: Desktop SDF shader compile/link failed");
         g_egl.makeCurrent(sk->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         goto fail;
@@ -1841,34 +1747,31 @@ int wlgpu_stream_sink_open_ex(ANativeWindow *enc_nw, int32_t width, int32_t heig
     sk->has_dup_fence = (has_nf && g_egl.createSyncKHR && g_egl.destroySyncKHR &&
                          g_egl.dupNativeFenceFDANDROID);
 
-    /* Unbind before releasing op_lock so server_loop (ATLAS) or wl-comp (DESKTOP) can bind cleanly. */
+    /* Unbind before releasing op_lock so wl-comp can bind cleanly. */
     g_egl.makeCurrent(sk->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     pthread_mutex_unlock(&sk->op_lock);
 
     __atomic_store_n(&sk->open, 1, __ATOMIC_RELEASE);
     wlgpu_stream_set_sink_nw(enc_nw);
 
-    if (mode == WLGPU_SINK_MODE_DESKTOP) {
-        if (pthread_create(&sk->comp_thread, NULL, desktop_comp_thread_main, sk) != 0) {
-            LOGW("wlgpu_stream: failed to spawn wl-comp thread");
-            __atomic_store_n(&sk->open, 0, __ATOMIC_RELEASE);
-            wlgpu_stream_set_sink_nw(NULL);
-            pthread_mutex_lock(&sk->op_lock);
-            sink_destroy_egl_locked(sk, 1);
-            pthread_mutex_unlock(&sk->op_lock);
-            sk->host_ref = NULL;
-            sink_ctx_unref(sk);
-            return 0;
-        }
-        sk->comp_started = 1;
+    if (pthread_create(&sk->comp_thread, NULL, desktop_comp_thread_main, sk) != 0) {
+        LOGW("wlgpu_stream: failed to spawn wl-comp thread");
+        __atomic_store_n(&sk->open, 0, __ATOMIC_RELEASE);
+        wlgpu_stream_set_sink_nw(NULL);
+        pthread_mutex_lock(&sk->op_lock);
+        sink_destroy_egl_locked(sk, 1);
+        pthread_mutex_unlock(&sk->op_lock);
+        sk->host_ref = NULL;
+        sink_ctx_unref(sk);
+        return 0;
     }
+    sk->comp_started = 1;
 
     pthread_mutex_lock(&g_active_ctx_mu);
     g_active_ctx = sk;
     pthread_mutex_unlock(&g_active_ctx_mu);
 
-    LOGI("wlgpu_stream: opened %s sink %dx%d@%dfps (native_fence=%d dup_fence=%d pts=%d)",
-         mode == WLGPU_SINK_MODE_DESKTOP ? "desktop" : "atlas",
+    LOGI("wlgpu_stream: opened desktop sink %dx%d@%dfps (native_fence=%d dup_fence=%d pts=%d)",
          width, height, fps, sk->has_native_fence, sk->has_dup_fence,
          g_egl.presentationTimeANDROID != NULL);
     return 1;
@@ -1879,11 +1782,6 @@ fail:
     sk->host_ref = NULL; /* caller still owns host_ref on open failure */
     sink_ctx_unref(sk);
     return 0;
-}
-
-int wlgpu_stream_sink_open(ANativeWindow *enc_nw, int32_t width, int32_t height, int32_t fps) {
-    return wlgpu_stream_sink_open_ex(enc_nw, width, height, fps, WLGPU_SINK_MODE_ATLAS,
-                                     NULL, NULL, NULL, NULL);
 }
 
 int wlgpu_stream_sink_close_bounded(int max_wait_ms, void **out_host_ref) {
@@ -1898,12 +1796,9 @@ int wlgpu_stream_sink_close_bounded(int max_wait_ms, void **out_host_ref) {
     if (!sk) return 1;
 
     int was_open = __atomic_exchange_n(&sk->open, 0, __ATOMIC_ACQ_REL);
-    __atomic_store_n(&sk->dirty, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&sk->content_dirty, 0, __ATOMIC_RELEASE);
-    __atomic_store_n(&sk->force_resubmit, 0, __ATOMIC_RELEASE);
-    __atomic_store_n(&sk->next_submit_ns, 0LL, __ATOMIC_RELEASE);
 
-    if (sk->mode == WLGPU_SINK_MODE_DESKTOP && sk->comp_started) {
+    if (sk->comp_started) {
         pthread_mutex_lock(&sk->sched_lock);
         sk->comp_stop = 1;
         pthread_cond_broadcast(&sk->comp_cv);
@@ -2049,12 +1944,11 @@ int wlgpu_desktop_submit_scene(const int32_t *ints, const float *floats, int ncm
         memcpy(sk->scene_ints, ints, (size_t)ncmds * WLGPU_SCENE_INT_STRIDE * sizeof(int32_t));
         memcpy(sk->scene_floats, floats, (size_t)ncmds * WLGPU_SCENE_FLOAT_STRIDE * sizeof(float));
     }
+    (void)layout_epoch;
     sk->scene_ncmds = ncmds;
     sk->scene_clear_argb = clear_argb;
-    sk->scene_epoch = layout_epoch;
     sk->has_scene = 1;
     sk->scene_dirty = 1;
-    __atomic_store_n(&sk->layout_epoch, layout_epoch, __ATOMIC_RELEASE);
     if (!sk->comp_paused) {
         pthread_cond_signal(&sk->comp_cv);
     }
@@ -2236,37 +2130,11 @@ void wlgpu_desktop_set_soft_cursor(float canvas_x, float canvas_y, int32_t hx, i
     sink_ctx_unref(sk);
 }
 
-void wlgpu_stream_sink_set_layout_epoch(uint32_t epoch) {
-    struct wlgpu_sink_ctx *sk = sink_ctx_acquire_active();
-    if (!sk) return;
-    __atomic_store_n(&sk->layout_epoch, epoch, __ATOMIC_RELEASE);
-    __atomic_store_n(&sk->force_resubmit, 1, __ATOMIC_RELEASE);
-    sink_ctx_unref(sk);
-}
-
-int wlgpu_stream_sink_request_resubmit(void) {
-    struct wlgpu_sink_ctx *sk = sink_ctx_acquire_active();
-    if (!sk || !__atomic_load_n(&sk->open, __ATOMIC_ACQUIRE)) {
-        if (sk) sink_ctx_unref(sk);
-        return 0;
-    }
-    int is_atlas = (sk->mode == WLGPU_SINK_MODE_ATLAS);
-    if (is_atlas) {
-        __atomic_store_n(&sk->force_resubmit, 1, __ATOMIC_RELEASE);
-    }
-    sink_ctx_unref(sk);
-    return is_atlas;
-}
-
 void wlgpu_stream_sink_mark_dirty(void) {
     struct wlgpu_sink_ctx *sk = sink_ctx_acquire_active();
     if (!sk) return;
-    if (__atomic_load_n(&sk->open, __ATOMIC_ACQUIRE)) {
-        if (sk->mode == WLGPU_SINK_MODE_ATLAS) {
-            __atomic_store_n(&sk->dirty, 1, __ATOMIC_RELEASE);
-        } else if (sk->mode == WLGPU_SINK_MODE_DESKTOP) {
-            __atomic_store_n(&sk->content_dirty, 1, __ATOMIC_RELEASE);
-        }
+    if (__atomic_load_n(&sk->open, __ATOMIC_ACQUIRE) && sk->mode == WLGPU_SINK_MODE_DESKTOP) {
+        __atomic_store_n(&sk->content_dirty, 1, __ATOMIC_RELEASE);
     }
     sink_ctx_unref(sk);
 }
@@ -2280,307 +2148,4 @@ uint64_t wlgpu_stream_sink_submitted_count(void) {
     uint64_t c = __atomic_load_n(&sk->submitted_count, __ATOMIC_ACQUIRE);
     sink_ctx_unref(sk);
     return c;
-}
-
-int wlgpu_stream_sink_lookup_meta(int64_t pts_us, uint32_t *out_epoch, int64_t *out_submit_mono_us) {
-    struct wlgpu_sink_ctx *sk = sink_ctx_acquire_active();
-    if (!sk || !__atomic_load_n(&sk->open, __ATOMIC_ACQUIRE)) {
-        if (sk) sink_ctx_unref(sk);
-        return 0;
-    }
-    pthread_mutex_lock(&sk->meta_lock);
-    int hit = wlgpu_stream_meta_lookup(&sk->meta, pts_us, out_epoch, out_submit_mono_us);
-    pthread_mutex_unlock(&sk->meta_lock);
-    sink_ctx_unref(sk);
-    return hit;
-}
-
-int wlgpu_stream_sink_poll_timeout_ms(int64_t now_ns) {
-    struct wlgpu_sink_ctx *sk = sink_ctx_acquire_active();
-    if (!sk || sk->mode != WLGPU_SINK_MODE_ATLAS) {
-        if (sk) sink_ctx_unref(sk);
-        return -1;
-    }
-    int open = __atomic_load_n(&sk->open, __ATOMIC_ACQUIRE);
-    int dirty = __atomic_load_n(&sk->dirty, __ATOMIC_ACQUIRE);
-    int forced = __atomic_load_n(&sk->force_resubmit, __ATOMIC_ACQUIRE);
-    int64_t next_ns = __atomic_load_n(&sk->next_submit_ns, __ATOMIC_ACQUIRE);
-    sink_ctx_unref(sk);
-    return wlgpu_stream_pace_poll_ms(open, dirty, forced, next_ns, now_ns);
-}
-
-int wlgpu_stream_sink_take_due(int64_t now_ns, uint32_t *out_epoch, int *out_was_forced) {
-    struct wlgpu_sink_ctx *sk = sink_ctx_acquire_active();
-    if (!sk || sk->mode != WLGPU_SINK_MODE_ATLAS || !__atomic_load_n(&sk->open, __ATOMIC_ACQUIRE)) {
-        if (sk) sink_ctx_unref(sk);
-        return 0;
-    }
-    int dirty = __atomic_load_n(&sk->dirty, __ATOMIC_ACQUIRE);
-    int forced = __atomic_load_n(&sk->force_resubmit, __ATOMIC_ACQUIRE);
-    if (!dirty && !forced) { sink_ctx_unref(sk); return 0; }
-    int64_t next_ns = __atomic_load_n(&sk->next_submit_ns, __ATOMIC_ACQUIRE);
-    if (next_ns > 0 && now_ns < next_ns) { sink_ctx_unref(sk); return 0; }
-
-    int got_d = __atomic_exchange_n(&sk->dirty, 0, __ATOMIC_ACQ_REL);
-    int got_f = __atomic_exchange_n(&sk->force_resubmit, 0, __ATOMIC_ACQ_REL);
-    if (!got_d && !got_f) { sink_ctx_unref(sk); return 0; }
-
-    if (out_epoch) *out_epoch = __atomic_load_n(&sk->layout_epoch, __ATOMIC_ACQUIRE);
-    if (out_was_forced) *out_was_forced = got_f ? 1 : 0;
-    sink_ctx_unref(sk);
-    return 1;
-}
-
-int wlgpu_stream_sink_composite(const struct wlgpu_stream_layer *layers, int nlayers,
-                                uint32_t layout_epoch, int force_resubmit, int64_t now_ns) {
-    struct wlgpu_sink_ctx *sk = sink_ctx_acquire_active();
-    if (!sk || sk->mode != WLGPU_SINK_MODE_ATLAS) {
-        if (sk) sink_ctx_unref(sk);
-        return 0;
-    }
-    if (nlayers < 0) nlayers = 0;
-    if (nlayers > WLGPU_STREAM_MAX_LAYERS) nlayers = WLGPU_STREAM_MAX_LAYERS;
-
-    struct layer_snap snaps[WLGPU_STREAM_MAX_LAYERS];
-    memset(snaps, 0, sizeof(snaps));
-    for (int i = 0; i < nlayers; i++) snaps[i].acq_fd = -1;
-
-    pthread_mutex_lock(&sk->op_lock);
-    if (!__atomic_load_n(&sk->open, __ATOMIC_ACQUIRE) || sk->dpy == EGL_NO_DISPLAY) {
-        pthread_mutex_unlock(&sk->op_lock);
-        sink_ctx_unref(sk);
-        return 0;
-    }
-
-    int nready = 0;
-    for (int i = 0; i < nlayers; i++) {
-        struct wlgpu_win *gw = layers[i].gw;
-        if (!gw) continue;
-        pthread_mutex_lock(&gw->lock);
-        if (!gw->destroyed && gw->last_slot >= 0 && gw->last_slot < GPU_SLOTS) {
-            struct gpu_slot *s = &gw->slots[gw->last_slot];
-            if (s->ahb && s->w > 0 && s->h > 0) {
-                AHardwareBuffer_acquire(s->ahb);
-                s->stream_in_use++;
-                snaps[i].valid = 1;
-                snaps[i].slot_idx = gw->last_slot;
-                snaps[i].ahb = s->ahb;
-                snaps[i].ahb_uid = s->ahb_uid;
-                snaps[i].w = s->w;
-                snaps[i].h = s->h;
-                snaps[i].sr = gw->last_sr;
-                snaps[i].slot_opaque = gw->last_opaque;
-                snaps[i].acq_fd = s->stream_acq_fd;
-                s->stream_acq_fd = -1;
-                nready++;
-            }
-        }
-        pthread_mutex_unlock(&gw->lock);
-    }
-
-    uint64_t submitted = __atomic_load_n(&sk->submitted_count, __ATOMIC_ACQUIRE);
-    if (nready == 0 && (submitted == 0ULL || !force_resubmit)) {
-        pthread_mutex_unlock(&sk->op_lock);
-        sink_ctx_unref(sk);
-        return 0;
-    }
-
-    int64_t prev_next = __atomic_load_n(&sk->next_submit_ns, __ATOMIC_ACQUIRE);
-    int64_t next_ns = wlgpu_stream_pace_next_ns(prev_next, now_ns, sk->fps);
-    __atomic_store_n(&sk->next_submit_ns, next_ns, __ATOMIC_RELEASE);
-
-    int ok = 0;
-    int rel_fd = -1;
-    int ndrawn = 0;
-    int64_t pts_us = 0;
-    int64_t submit_mono_us = 0;
-
-    if (!g_egl.makeCurrent(sk->dpy, sk->surf, sk->surf, sk->ctx)) {
-        if (!sk->err_logged) {
-            sk->err_logged = 1;
-            LOGW("wlgpu_stream: eglMakeCurrent failed on composite (err=0x%x)", g_egl.getError());
-        }
-        goto cleanup;
-    }
-
-    g_egl.glDisable(GL_SCISSOR_TEST);
-    g_egl.glDisable(GL_BLEND);
-    g_egl.glViewport(0, 0, sk->enc_w, sk->enc_h);
-    g_egl.glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    g_egl.glClear(GL_COLOR_BUFFER_BIT);
-
-    if (nready > 0) {
-        sk->cache_frame_seq++;
-        g_egl.glEnable(GL_SCISSOR_TEST);
-        g_egl.glActiveTexture(GL_TEXTURE0);
-        g_egl.glEnableVertexAttribArray(0);
-        g_egl.glEnableVertexAttribArray(1);
-
-        for (int i = 0; i < nlayers; i++) {
-            if (!snaps[i].valid) continue;
-            const struct wlgpu_stream_layer *L = &layers[i];
-            int32_t sc_x, sc_y, sc_w, sc_h, vp_x, vp_y, vp_w, vp_h;
-            if (!wlgpu_stream_calc_gl_rects(sk->enc_w, sk->enc_h,
-                                            L->tile_x, L->tile_y, L->tile_w, L->tile_h,
-                                            L->dst_x, L->dst_y, L->dst_w, L->dst_h,
-                                            &sc_x, &sc_y, &sc_w, &sc_h,
-                                            &vp_x, &vp_y, &vp_w, &vp_h)) {
-                continue;
-            }
-
-            sink_wait_acq_fd(sk, &snaps[i].acq_fd);
-
-            GLuint layer_tex = 0;
-            EGLImageKHR img = sink_get_cached_image_locked(sk, snaps[i].ahb, snaps[i].ahb_uid, &layer_tex);
-            if (img == EGL_NO_IMAGE_KHR || !layer_tex) continue;
-
-            int use_opaque = (L->opaque || snaps[i].slot_opaque);
-            if (use_opaque) {
-                g_egl.glDisable(GL_BLEND);
-                g_egl.glUseProgram(sk->prog_opaque);
-                g_egl.glUniform1i(sk->uni_tex_opaque, 0);
-            } else {
-                g_egl.glEnable(GL_BLEND);
-                g_egl.glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-                g_egl.glUseProgram(sk->prog_alpha);
-                g_egl.glUniform1i(sk->uni_tex_alpha, 0);
-            }
-
-            float aw = snaps[i].w > 0 ? (float)snaps[i].w : 1.0f;
-            float ah = snaps[i].h > 0 ? (float)snaps[i].h : 1.0f;
-            float u0 = (float)snaps[i].sr.left / aw;
-            float v0 = (float)snaps[i].sr.top / ah;
-            float u1 = (float)snaps[i].sr.right / aw;
-            float v1 = (float)snaps[i].sr.bottom / ah;
-            if (u1 <= u0) { u0 = 0.0f; u1 = 1.0f; }
-            if (v1 <= v0) { v0 = 0.0f; v1 = 1.0f; }
-
-            const float verts[16] = {
-                -1.0f, -1.0f, u0, v1,
-                 1.0f, -1.0f, u1, v1,
-                -1.0f,  1.0f, u0, v0,
-                 1.0f,  1.0f, u1, v0,
-            };
-
-            g_egl.glScissor(sc_x, sc_y, sc_w, sc_h);
-            g_egl.glViewport(vp_x, vp_y, vp_w, vp_h);
-            g_egl.glBindTexture(GL_TEXTURE_EXTERNAL_OES, layer_tex);
-            g_egl.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            g_egl.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            g_egl.glEGLImageTargetTexture2DOES(GL_TEXTURE_EXTERNAL_OES, img);
-            g_egl.glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), &verts[0]);
-            g_egl.glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), &verts[2]);
-            g_egl.glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-            snaps[i].drawn = 1;
-            ndrawn++;
-        }
-
-        g_egl.glDisableVertexAttribArray(0);
-        g_egl.glDisableVertexAttribArray(1);
-        g_egl.glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0);
-        g_egl.glDisable(GL_SCISSOR_TEST);
-        g_egl.glDisable(GL_BLEND);
-
-        if (ndrawn > 0) {
-            if (sk->has_dup_fence) {
-                EGLSyncKHR rsync = g_egl.createSyncKHR(sk->dpy, EGL_SYNC_NATIVE_FENCE_ANDROID, NULL);
-                if (rsync != EGL_NO_SYNC_KHR) {
-                    g_egl.glFlush();
-                    int fd = g_egl.dupNativeFenceFDANDROID(sk->dpy, rsync);
-                    g_egl.destroySyncKHR(sk->dpy, rsync);
-                    if (fd >= 0) rel_fd = fd;
-                }
-            }
-            if (rel_fd < 0) {
-                g_egl.glFinish();
-            }
-        }
-    }
-
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    int64_t mono_ns = (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
-    submit_mono_us = mono_ns / 1000LL;
-    pts_us = submit_mono_us;
-    if (pts_us * 1000LL <= sk->last_pts_ns) {
-        pts_us = (sk->last_pts_ns / 1000LL) + 1LL;
-    }
-    int64_t pts_ns = pts_us * 1000LL;
-    sk->last_pts_ns = pts_ns;
-
-    if (g_egl.presentationTimeANDROID) {
-        g_egl.presentationTimeANDROID(sk->dpy, sk->surf, (EGLnsecsANDROID)pts_ns);
-    }
-    ok = (g_egl.swapBuffers(sk->dpy, sk->surf) == EGL_TRUE);
-    if (!ok && !sk->err_logged) {
-        sk->err_logged = 1;
-        LOGW("wlgpu_stream: eglSwapBuffers failed (err=0x%x)", g_egl.getError());
-    }
-
-    sink_prune_img_cache_locked(sk);
-    g_egl.makeCurrent(sk->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-
-    if (ok) {
-        pthread_mutex_lock(&sk->meta_lock);
-        wlgpu_stream_meta_record(&sk->meta, pts_us, layout_epoch, submit_mono_us);
-        pthread_mutex_unlock(&sk->meta_lock);
-        __atomic_fetch_add(&sk->submitted_count, 1ULL, __ATOMIC_RELEASE);
-    }
-
-cleanup:
-    {
-        int do_wake = 0;
-        int rem_drawn = ndrawn;
-        for (int i = 0; i < nlayers; i++) {
-            close_fd_p(&snaps[i].acq_fd);
-            if (!snaps[i].valid) continue;
-            struct wlgpu_win *gw = layers[i].gw;
-            if (gw) {
-                int layer_rel = -1;
-                if (snaps[i].drawn && rel_fd >= 0) {
-                    if (rem_drawn > 1) {
-                        layer_rel = fcntl(rel_fd, F_DUPFD_CLOEXEC, 0);
-                    } else {
-                        layer_rel = rel_fd;
-                        rel_fd = -1;
-                    }
-                    rem_drawn--;
-                }
-                pthread_mutex_lock(&gw->lock);
-                if (snaps[i].slot_idx >= 0 && snaps[i].slot_idx < GPU_SLOTS) {
-                    struct gpu_slot *s = &gw->slots[snaps[i].slot_idx];
-                    if (s->stream_in_use > 0) s->stream_in_use--;
-                    if (!gw->destroyed && s->ahb == snaps[i].ahb && s->ahb_uid == snaps[i].ahb_uid &&
-                        layer_rel >= 0) {
-                        close_fd_p(&s->sf_rel_fd);
-                        s->sf_rel_fd = layer_rel;
-                        layer_rel = -1;
-                    }
-                    if (!gw->destroyed && ok) {
-                        gw->tx_done_us = (uint64_t)pts_us;
-                        gw->tx_done_seq++;
-                        if (gw->ext_wake) { gw->ext_wake = 0; do_wake = 1; }
-                    }
-                    if (!gw->destroyed && s->stream_in_use == 0) {
-                        if (gw->want_wake) { gw->want_wake = 0; do_wake = 1; }
-                        pthread_cond_signal(&gw->cond);
-                    }
-                }
-                pthread_mutex_unlock(&gw->lock);
-                close_fd_p(&layer_rel);
-            }
-            if (snaps[i].ahb) {
-                AHardwareBuffer_release(snaps[i].ahb);
-                snaps[i].ahb = NULL;
-            }
-        }
-        close_fd_p(&rel_fd);
-        pthread_mutex_unlock(&sk->op_lock);
-        sink_ctx_unref(sk);
-        if (do_wake) {
-            void (*cb)(void) = __atomic_load_n(&g_wake_cb, __ATOMIC_ACQUIRE);
-            if (cb) cb();
-        }
-    }
-    return ok ? 1 : 0;
 }

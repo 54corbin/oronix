@@ -16,6 +16,7 @@ JANUX_HDRS := \
 	$(JANUX_DIR)/include/jx_state.h \
 	$(JANUX_DIR)/include/jx_internal.h \
 	$(JANUX_DIR)/include/jx_vinput_proto.h \
+	$(JANUX_DIR)/include/jx_vtty_proto.h \
 	$(JANUX_DIR)/include/jx_vusb_proto.h
 
 JANUX_SRCS := \
@@ -25,7 +26,9 @@ JANUX_SRCS := \
 	$(JANUX_DIR)/src/jx_base.c \
 	$(JANUX_DIR)/src/jx_nix_cache.c \
 	$(JANUX_DIR)/src/jx_dir_cache.c \
+	$(JANUX_DIR)/src/jx_vdev.c \
 	$(JANUX_DIR)/src/jx_vinput.c \
+	$(JANUX_DIR)/src/jx_vtty.c \
 	$(JANUX_DIR)/src/jx_vusb.c \
 	$(JANUX_DIR)/src/jx_path.c \
 	$(JANUX_DIR)/src/jx_net_tcp.c \
@@ -38,7 +41,7 @@ JANUX_SRCS := \
 	$(JANUX_DIR)/src/jx_robust.c \
 	$(JANUX_DIR)/src/jx_seccomp.c \
 	$(JANUX_DIR)/src/jx_execmod.c \
-	$(JANUX_DIR)/src/jx_binfmt.c \
+	$(JANUX_DIR)/include/jx_exec_policy.h \
 	$(JANUX_DIR)/src/jx_elf.c \
 	$(JANUX_DIR)/src/jx_dispatch_fs.c \
 	$(JANUX_DIR)/src/jx_dispatch.c \

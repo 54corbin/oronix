@@ -1,8 +1,5 @@
 package today.honkai.oronix;
 
-import android.app.Notification;
-import android.app.NotificationManager;
-import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
@@ -12,38 +9,33 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.util.Log;
 import android.widget.Toast;
-import java.io.File;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import today.honkai.oronix.api.ApiBridgeClient;
+import today.honkai.oronix.api.ApiServer;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.PrefsStore;
-import today.honkai.oronix.distro.AppCatalog;
+import today.honkai.oronix.core.SystemSettingsIntents;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.platform.AppProcessRunner;
 import today.honkai.oronix.platform.AudioFocusController;
 import today.honkai.oronix.platform.AudioFocusLogic;
-import today.honkai.oronix.platform.CastServer;
-import today.honkai.oronix.platform.ProcInstanceMapper;
+import today.honkai.oronix.platform.PlatformPrefs;
 import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.TerminalSessionManager;
 import today.honkai.oronix.platform.WakeLockController;
 import today.honkai.oronix.portal.PortalBridge;
-import today.honkai.oronix.ui.SettingsSectionActivity;
 import today.honkai.oronix.usb.UsbBridgeClient;
 import today.honkai.oronix.usb.UsbServer;
 import today.honkai.oronix.usb.UsbStorageManager;
 
 /**
- * Thin Android foreground {@link Service} shell coordinating instance commands, worker serialization,
- * and backward-compatible static facades over {@link SessionManager}, {@link AppProcessRunner},
- * {@link TerminalSessionManager}, {@link WakeLockController}, and {@link ProcInstanceMapper}.
+ * Android foreground {@link Service} that serializes instance commands and coordinates
+ * notifications, audio, wake locks and companion bridge policies.
  */
 public final class LinuxService extends Service {
     private static final String TAG = "Oronix";
@@ -56,62 +48,10 @@ public final class LinuxService extends Service {
     private static final String ACTION_RESTORE_AUDIO = "today.honkai.oronix.RESTORE_AUDIO";
     private static final String ACTION_DISABLE_MIC = "today.honkai.oronix.DISABLE_MIC";
     private static final String ACTION_DISABLE_USB = "today.honkai.oronix.DISABLE_USB";
-    private static final String ACTION_CAST_START = "today.honkai.oronix.CAST_START";
-    private static final String ACTION_CAST_STOP = "today.honkai.oronix.CAST_STOP";
-    private static final int NOTIF_ID_CAST = 1003;
-    private static final int REQ_CAST_OPEN = 3;
-    private static final int REQ_CAST_STOP = 4;
+    private static final String ACTION_DISABLE_API = "today.honkai.oronix.DISABLE_API";
     private static final String EXTRA_INSTANCE_ID = "instance_id";
     private static final String EXTRA_APP_KEY = "app_key";
     private static final String EXTRA_LAUNCH_TOKEN = "launch_token";
-    private static final String EXTRA_ALLOW_LAN_HTTP = "allow_lan_http";
-
-    public interface LaunchListener {
-        void onAppExited(int token, int exitCode, String tail);
-        void onLaunchError(int token, String error);
-    }
-
-    public static final class RunningAppInfo {
-        public final int token, pid;
-        public final String instanceId, instanceName, appKey, name, wmClass, execBase;
-        public final long startTimeMs;
-
-        public RunningAppInfo(int token, int pid, String instanceId, String instanceName,
-                       String appKey, String name, String wmClass, String execBase, long startTimeMs) {
-            this.token = token;
-            this.pid = pid;
-            this.instanceId = instanceId != null ? instanceId : "";
-            this.instanceName = instanceName != null ? instanceName : "";
-            this.appKey = appKey != null ? appKey : "";
-            this.name = name != null ? name : "";
-            this.wmClass = wmClass != null ? wmClass : "";
-            this.execBase = execBase != null ? execBase : "";
-            this.startTimeMs = startTimeMs;
-        }
-    }
-
-    public static final class SharedTerminalInfo {
-        public final String instanceId, instanceName;
-        public final int pid;
-
-        public SharedTerminalInfo(String instanceId, String instanceName, int pid) {
-            this.instanceId = instanceId != null ? instanceId : "";
-            this.instanceName = instanceName != null ? instanceName : "";
-            this.pid = pid;
-        }
-    }
-
-    private static final class CommandTask implements Runnable {
-        private final Runnable body, onAbort;
-
-        CommandTask(Runnable body, Runnable onAbort) {
-            this.body = body;
-            this.onAbort = onAbort;
-        }
-
-        @Override public void run() { body.run(); }
-        void abort() { if (onAbort != null) onAbort.run(); }
-    }
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile LinuxService instance;
@@ -119,112 +59,68 @@ public final class LinuxService extends Service {
 
     private final WakeLockController wakeLocks = new WakeLockController();
     private final AudioFocusController audioFocus = new AudioFocusController();
-    private final Runnable castStatusListener = this::onCastStatusChanged;
     private final PulseServer.ActiveStreamsListener recordStreamsListener = this::onRecordStreamsChanged;
     private final UsbServer.StatusListener usbStatusListener = this::onUsbStatusChanged;
+    private final ApiServer.StatusListener apiStatusListener = this::onApiStatusChanged;
     private ExecutorService worker;
     private volatile boolean destroyed;
     private int inFlightCommands;
     private int latestStartId;
 
-    /* ---------------- Backward-compatible static facades ---------------- */
+    /* ---------------- Service runtime controllers ---------------- */
 
-    public static boolean isCpuWakeLockHeld() { return WakeLockController.isCpuWakeLockHeld(); }
-    public static int nextLaunchToken() { return AppProcessRunner.nextLaunchToken(); }
-    public static void addStateListener(Runnable r) { SessionManager.addStateListener(r); }
-    public static void removeStateListener(Runnable r) { SessionManager.removeStateListener(r); }
-    public static void addLaunchListener(LaunchListener l) { AppProcessRunner.addLaunchListener(l); }
-    public static void removeLaunchListener(LaunchListener l) { AppProcessRunner.removeLaunchListener(l); }
-    public static boolean isRunning(String instanceId) { return SessionManager.isRunning(instanceId); }
-    public static int runningCount() { return SessionManager.runningCount(); }
-    static int runningAppCount(String instanceId) { return AppProcessRunner.runningAppCount(instanceId); }
-    public static List<RunningAppInfo> listRunningApps(String instIdFilter) { return AppProcessRunner.listRunningApps(instIdFilter); }
-    public static List<SharedTerminalInfo> listSharedTerminals(String instIdFilter) { return TerminalSessionManager.listSharedTerminals(instIdFilter); }
-    static int runningTerminalPid(String instanceId) { return TerminalSessionManager.runningSharedTerminalPid(instanceId); }
-    public static boolean closeTerminal(String instanceId) { return TerminalSessionManager.closeSharedTerminal(instanceId); }
-    public static int[] protectedPids() { return ProcInstanceMapper.protectedPids(); }
-    public static int[] readProcPgidSid(int pid) { return ProcInstanceMapper.readProcPgidSid(pid); }
-    static boolean isServiceAlive() { return instance != null; }
-    public static String[] sessionBinds(String instanceId) { return SessionManager.sessionBinds(instanceId); }
-    public static File sessionRtDir(String instanceId) { return SessionManager.sessionRtDir(instanceId); }
-    public static SessionManager.LaunchParams sessionLaunchParams(String instanceId) { return SessionManager.getLaunchParams(instanceId); }
-    public static List<String> runningInstanceIds() { return SessionManager.snapshotRunningInstanceIds(); }
-    public static String xwaylandInstanceForPid(int pid) { return ProcInstanceMapper.xwaylandInstanceForPid(pid); }
-    public static String instanceIdForPid(int pid) { return ProcInstanceMapper.instanceIdForPid(pid); }
-    public static List<String> xwaylandSocketPathsForInstance(String instanceId) { return SessionManager.xwaylandSocketPathsForInstance(instanceId); }
-    static List<String> xwaylandSocketPaths(String preferredInstanceId, boolean allowCrossInstanceFallback) {
-        return SessionManager.xwaylandSocketPaths(preferredInstanceId, allowCrossInstanceFallback);
-    }
-    public static String soleRunningInstanceId() { return SessionManager.soleRunningInstanceId(); }
-    static void notifyStateChanged() { SessionManager.notifyStateChanged(); }
-    public static void cancelLaunch(int token) { AppProcessRunner.stopApp(token); }
-    public static boolean stopApp(int token) { return AppProcessRunner.stopApp(token); }
-    static void onWaylandRestarted() { if (instance != null) SessionManager.onWaylandRestarted(); }
-
-    public static void syncAudioFocusPolicy() {
+    public static void setAudioFocusPolicy(Context ctx, String policy) {
+        PlatformPrefs.setAudioFocusPolicy(ctx, policy);
         LinuxService svc = instance;
-        if (svc != null) svc.audioFocus.onPolicyChanged();
+        if (svc != null && !svc.destroyed) svc.audioFocus.onPolicyChanged();
+    }
+
+    public static void setMicEnabled(Context ctx, boolean enabled) {
+        PrefsStore.setMicEnabled(ctx, enabled);
+        syncMicPolicy(ctx);
+    }
+
+    public static void setMicPreset(Context ctx, String preset) {
+        PlatformPrefs.setMicPreset(ctx, preset);
+        syncMicPolicy(ctx);
     }
 
     public static boolean isMicFgsDeferred() {
         return micFgsDeferred;
     }
 
+    /** Serialize permission changes, foreground transitions and Pulse publication on main. */
     public static void syncMicPolicy(Context ctx) {
         Context app = ctx != null ? ctx.getApplicationContext() : instance;
         if (app == null) return;
-        boolean wantMic = PrefsStore.isMicEffectivelyEnabled(app);
-        int preset = AudioFocusLogic.micPresetNativeCode(PrefsStore.getMicPreset(app));
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            MAIN.post(() -> syncMicPolicy(app));
+            return;
+        }
         LinuxService svc = instance;
-
-        if (!wantMic) {
-            /* Disable PulseAudio mic FIRST so AAudio capture stops immediately before demoting FGS. */
-            micFgsDeferred = false;
-            PulseServer.setMicConfig(false, preset);
-            if (svc != null && !svc.destroyed) {
-                Runnable demote = () -> {
-                    try {
-                        if (instance == svc && !svc.destroyed
-                                && (SessionManager.runningCount() > 0 || svc.inFlightCommands > 0)) {
-                            svc.updateForegroundNotif(false);
-                        }
-                    } catch (Throwable t) {
-                        Log.w(TAG, "Failed to demote microphone FGS: " + t.getMessage());
-                    }
-                };
-                if (Looper.myLooper() == Looper.getMainLooper()) demote.run();
-                else MAIN.post(demote);
-            }
+        if (svc == null || svc.destroyed || (SessionManager.runningCount() == 0 && svc.inFlightCommands == 0)) {
+            applyMicPolicy(app, PrefsStore.isMicEnabled(app), SystemSettingsIntents.hasRecordAudioPermission(app),
+                false, false);
             return;
         }
-
-        if (svc == null || svc.destroyed) {
-            micFgsDeferred = false;
-            PulseServer.setMicConfig(true, preset);
-            return;
+        try {
+            svc.updateForegroundNotif(false);
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to update microphone FGS: " + t.getMessage());
         }
-
-        /* Promote FGS BEFORE exposing oronix-source so clients never open AAudio ahead of FGS. */
-        Runnable promote = () -> {
-            try {
-                if (instance != svc || svc.destroyed) return;
-                boolean micOk = true;
-                if (SessionManager.runningCount() > 0 || svc.inFlightCommands > 0) {
-                    micOk = svc.updateForegroundNotif(false);
-                }
-                micFgsDeferred = !micOk;
-                PulseServer.setMicConfig(micOk, preset);
-            } catch (Throwable t) {
-                Log.w(TAG, "Failed to promote microphone FGS: " + t.getMessage());
-                micFgsDeferred = true;
-                PulseServer.setMicConfig(false, preset);
-            }
-        };
-        if (Looper.myLooper() == Looper.getMainLooper()) promote.run();
-        else MAIN.post(promote);
     }
 
-    public static void syncWakeLockState() {
+    private static void applyMicPolicy(Context ctx, boolean userEnabled, boolean hasPermission,
+                                       boolean serviceActive, boolean micFgsGranted) {
+        AudioFocusLogic.EffectiveMicState state = AudioFocusLogic.resolveEffectiveMicState(
+            userEnabled, hasPermission, serviceActive, micFgsGranted);
+        micFgsDeferred = state.fgsDeferred;
+        PulseServer.setMicConfig(state.pulseMicEnabled,
+            AudioFocusLogic.micPresetNativeCode(PlatformPrefs.getMicPreset(ctx)));
+    }
+
+    public static void setKeepCpuAwakeEnabled(Context ctx, boolean enabled) {
+        PrefsStore.setKeepCpuAwakeEnabled(ctx, enabled);
         LinuxService svc = instance;
         if (svc == null) {
             WakeLockController.clearHeldWhenNoService();
@@ -236,7 +132,7 @@ public final class LinuxService extends Service {
             try {
                 if (instance == svc && SessionManager.runningCount() > 0) svc.updateForegroundNotif(false);
             } catch (Throwable t) {
-                Log.w(TAG, "syncWakeLockState notif update failed: " + t.getMessage());
+                Log.w(TAG, "Wake lock notification update failed: " + t.getMessage());
             }
         });
         SessionManager.notifyStateChanged();
@@ -249,17 +145,69 @@ public final class LinuxService extends Service {
         }
     }
 
+    /**
+     * Canonical global USB Bridge ON/OFF transition used by both Global/Instance Settings and the
+     * foreground notification kill-switch, invoking {@link SessionManager#onUsbBridgeDisabled()} or
+     * {@link SessionManager#onUsbBridgeReenabled(Context)} exactly once per transition.
+     */
+    public static void setUsbBridgeEnabled(Context ctx, boolean enabled) {
+        Context app = ctx != null ? ctx.getApplicationContext() : instance;
+        if (app == null) return;
+        PrefsStore.setUsbBridgeEnabled(app, enabled);
+        UsbBridgeClient.getInstance().onConfigChanged(app);
+        if (enabled) {
+            UsbServer.onUsbBridgeEnabledChanged(app, true);
+            SessionManager.onUsbBridgeReenabled(app);
+            if (PrefsStore.isUsbStorageMountEnabled(app) && UsbStorageManager.hasStoragePermission(app)) {
+                UsbStorageManager.reconnectAllSessions(app);
+                UsbStorageManager.refreshAsync(app);
+            }
+            UsbBridgeClient.getInstance().refreshDevices(app);
+        } else {
+            SessionManager.onUsbBridgeDisabled();
+            UsbServer.disconnectAllSessions();
+            UsbStorageManager.disconnectAllSessions();
+        }
+        syncUsbNotifState();
+    }
+
     public static void disableUsbNow(Context ctx) {
         Context app = ctx != null ? ctx.getApplicationContext() : instance;
         if (app == null) return;
-        PrefsStore.setUsbBridgeEnabled(app, false);
-        UsbBridgeClient.getInstance().onConfigChanged(app);
-        UsbServer.disconnectAllSessions();
-        UsbStorageManager.disconnectAllSessions();
-        SessionManager.syncUsbSdlHidMarkerAll(app);
+        setUsbBridgeEnabled(app, false);
         AppLogStore.append("", AppLogStore.CAT_EVENT, "UsbServer",
             "USB Bridge disconnected via notification kill-switch");
-        syncUsbNotifState();
+    }
+
+    public static void syncApiNotifState() {
+        LinuxService svc = instance;
+        if (svc != null && !svc.destroyed) {
+            svc.onApiStatusChanged();
+        }
+    }
+
+    /**
+     * Canonical global API Bridge ON/OFF transition used by both Global/Instance Settings and the
+     * foreground notification kill-switch.
+     */
+    public static void setApiBridgeEnabled(Context ctx, boolean enabled) {
+        Context app = ctx != null ? ctx.getApplicationContext() : instance;
+        if (app == null) return;
+        PrefsStore.setApiBridgeEnabled(app, enabled);
+        ApiBridgeClient.getInstance().onConfigChanged(app);
+        ApiServer.onApiBridgeEnabledChanged(app, enabled);
+        if (enabled) {
+            ApiBridgeClient.getInstance().refreshStatus(app);
+        }
+        syncApiNotifState();
+    }
+
+    public static void disableApiNow(Context ctx) {
+        Context app = ctx != null ? ctx.getApplicationContext() : instance;
+        if (app == null) return;
+        setApiBridgeEnabled(app, false);
+        AppLogStore.append("", AppLogStore.CAT_EVENT, "ApiServer",
+            "API Bridge disconnected via notification kill-switch");
     }
 
     private static void dispatchAction(Context ctx, String action, String instanceId, boolean foreground) {
@@ -273,11 +221,6 @@ public final class LinuxService extends Service {
     public static void stopInstance(Context ctx, String instanceId) { if (instance != null) dispatchAction(ctx, ACTION_STOP, instanceId, false); }
     public static void restartInstance(Context ctx, String instanceId) { dispatchAction(ctx, ACTION_RESTART, instanceId, true); }
     static void stopAll(Context ctx) { if (instance != null) dispatchAction(ctx, ACTION_STOP_ALL, null, false); }
-    public static void startCast(Context ctx) { dispatchAction(ctx, ACTION_CAST_START, null, true); }
-    public static void stopCast(Context ctx) {
-        if (instance != null) dispatchAction(ctx, ACTION_CAST_STOP, null, false);
-        else CastServer.stop();
-    }
 
     public static void launchApp(Context ctx, String instanceId, String appKey, int token) {
         Intent i = new Intent(ctx, LinuxService.class)
@@ -288,68 +231,6 @@ public final class LinuxService extends Service {
         ctx.startForegroundService(i);
     }
 
-    /**
-     * Launches a visible GUI app on {@code OronixSvcWorker} ONLY if {@code instId} is already
-     * running (never cold-starts the instance or forces an uncached catalog rescan).
-     */
-    public static boolean launchAppIfRunning(Context ctx, String instId, String appKey) {
-        if (ctx == null || instId == null || instId.isEmpty() || appKey == null || appKey.isEmpty()) {
-            return false;
-        }
-        LinuxService svc = instance;
-        if (svc == null || svc.destroyed || SessionManager.getRunningSession(instId) == null) {
-            return false;
-        }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            return svc.enqueueWorkerTask(() -> {
-                SessionManager.InstanceSession sess = SessionManager.getRunningSession(instId);
-                if (sess == null) return;
-                Instance inst = InstanceStore.find(svc, instId);
-                AppCatalog.LinuxApp app = AppCatalog.findAppNoRescan(inst, appKey);
-                if (inst == null || app == null || app.terminal || app.desktopWm || !AppCatalog.isVisible(inst, app)) return;
-                AppProcessRunner.launchApp(svc, sess, inst, app, AppProcessRunner.nextLaunchToken());
-            }, null);
-        }
-        CountDownLatch latch = new CountDownLatch(1);
-        AtomicBoolean done = new AtomicBoolean(false);
-        AtomicBoolean ok = new AtomicBoolean(false);
-        MAIN.post(() -> {
-            LinuxService cur = instance;
-            if (cur == null || cur.destroyed) {
-                latch.countDown();
-                return;
-            }
-            boolean queued = cur.enqueueWorkerTask(() -> {
-                SessionManager.InstanceSession sess = SessionManager.getRunningSession(instId);
-                if (sess == null) {
-                    latch.countDown();
-                    return;
-                }
-                Instance inst = InstanceStore.find(cur, instId);
-                AppCatalog.LinuxApp app = AppCatalog.findAppNoRescan(inst, appKey);
-                if (inst == null || app == null || app.terminal || app.desktopWm || !AppCatalog.isVisible(inst, app)) {
-                    latch.countDown();
-                    return;
-                }
-                if (!done.compareAndSet(false, true)) {
-                    latch.countDown();
-                    return;
-                }
-                ok.set(true);
-                latch.countDown();
-                AppProcessRunner.launchApp(cur, sess, inst, app, AppProcessRunner.nextLaunchToken());
-            }, latch::countDown);
-            if (!queued) latch.countDown();
-        });
-        try {
-            latch.await(2500L, TimeUnit.MILLISECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-        done.compareAndSet(false, true);
-        return ok.get();
-    }
-
     public static void ensureTerminal(Context ctx, String instanceId, Consumer<String> onUrl) {
         Context appCtx = ctx.getApplicationContext();
         if (instance != null && SessionManager.isRunning(instanceId)) {
@@ -357,7 +238,7 @@ public final class LinuxService extends Service {
                 LinuxService cur = instance;
                 if (cur != null && !cur.destroyed && SessionManager.isRunning(instanceId)) {
                     boolean queued = cur.enqueueWorkerTask(() -> {
-                        SessionManager.InstanceSession sess = SessionManager.getSession(instanceId);
+                        SessionManager.InstanceSession sess = SessionManager.getRunningSession(instanceId);
                         if (sess != null) {
                             String url = TerminalSessionManager.ensureSharedTerminal(cur, sess);
                             MAIN.post(() -> onUrl.accept(url));
@@ -395,7 +276,6 @@ public final class LinuxService extends Service {
                     if (instance == svc) {
                         svc.updateForegroundNotif(false);
                         svc.audioFocus.refreshLocale();
-                        svc.syncCastNotification();
                     }
                 } catch (Throwable t) {
                     Log.w(TAG, "refreshLocale failed: " + t.getMessage());
@@ -412,8 +292,8 @@ public final class LinuxService extends Service {
         audioFocus.attach(this, ACTION_RESTORE_AUDIO);
         PulseServer.addActiveRecordStreamsListener(recordStreamsListener);
         UsbServer.addStatusListener(usbStatusListener);
+        ApiServer.addStatusListener(apiStatusListener);
         syncMicPolicy(this);
-        CastServer.addStatusListener(castStatusListener);
         worker = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "OronixSvcWorker");
             t.setDaemon(true);
@@ -429,7 +309,7 @@ public final class LinuxService extends Service {
         ExecutorService exec = worker;
         if (destroyed || exec == null || exec.isShutdown()) return false;
         inFlightCommands++;
-        CommandTask wrapped = new CommandTask(() -> {
+        Runnable wrapped = () -> {
             try {
                 if (!destroyed && instance == this) task.run();
                 else if (onAbort != null) onAbort.run();
@@ -439,7 +319,7 @@ public final class LinuxService extends Service {
             } finally {
                 MAIN.post(this::onCommandFinished);
             }
-        }, onAbort);
+        };
         try {
             exec.execute(wrapped);
             return true;
@@ -475,22 +355,30 @@ public final class LinuxService extends Service {
         WakeLockController.syncTelemetrySampler(() -> instance, SessionManager::runningCount);
     }
 
-    private boolean updateForegroundNotif(boolean forceStartForeground) {
-        boolean wantMic = PrefsStore.isMicEffectivelyEnabled(this);
-        boolean recording = wantMic && PulseServer.hasActiveRecordStreams();
-        boolean showUsb = PrefsStore.isUsbBridgeEnabled(this)
-            && SessionManager.runningCount() > 0
-            && UsbServer.activeInstanceCount() > 0;
-        int usbAuthCount = showUsb ? UsbServer.authorizedDeviceCount() : 0;
-        boolean micOk = WakeLockController.updateForegroundNotification(
-            this, SessionManager.snapshotRunningLabels(), ACTION_STOP_ALL,
-            ACTION_DISABLE_MIC, wantMic, recording,
-            ACTION_DISABLE_USB, showUsb, usbAuthCount, forceStartForeground);
-        if (wantMic && !micOk) {
-            micFgsDeferred = true;
-            PulseServer.setMicConfig(false, AudioFocusLogic.micPresetNativeCode(PrefsStore.getMicPreset(this)));
+    private void updateForegroundNotif(boolean forceStartForeground) {
+        if (destroyed || instance != this) return;
+        boolean userEnabled = PrefsStore.isMicEnabled(this);
+        boolean hasPermission = SystemSettingsIntents.hasRecordAudioPermission(this);
+        boolean wantMic = AudioFocusLogic.isEffectiveMicEnabled(userEnabled, hasPermission);
+        // Disable before demotion. Only publish an enabled source after the FGS call succeeds.
+        if (!wantMic) applyMicPolicy(this, userEnabled, hasPermission, true, false);
+        boolean granted = false;
+        try {
+            boolean recording = wantMic && PulseServer.hasActiveRecordStreams();
+            List<String> labels = SessionManager.snapshotRunningLabels();
+            boolean showUsb = !labels.isEmpty() && PrefsStore.isUsbBridgeEnabled(this)
+                && UsbServer.activeInstanceCount() > 0;
+            int usbAuthCount = showUsb ? UsbServer.authorizedDeviceCount() : 0;
+            boolean showApi = !labels.isEmpty() && PrefsStore.isApiBridgeEnabled(this)
+                && ApiServer.activeInstanceCount() > 0;
+            int apiCalls = showApi ? ApiServer.activeCallCount() : 0;
+            granted = WakeLockController.updateForegroundNotification(
+                this, labels, ACTION_STOP_ALL, ACTION_DISABLE_MIC, wantMic, recording,
+                ACTION_DISABLE_USB, showUsb, usbAuthCount,
+                ACTION_DISABLE_API, showApi, apiCalls, forceStartForeground);
+        } finally {
+            if (wantMic) applyMicPolicy(this, userEnabled, hasPermission, true, granted);
         }
-        return micOk;
     }
 
     private void onRecordStreamsChanged(boolean active) {
@@ -517,81 +405,22 @@ public final class LinuxService extends Service {
         });
     }
 
-    private void onCastStatusChanged() {
-        if (destroyed || instance != this) return;
-        syncCastNotification();
-        PortalBridge.syncFileChooserPolicy(this);
-    }
-
-    private void syncCastNotification() {
-        if (destroyed || instance != this) return;
-        try {
-            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm == null) return;
-            if (!CastServer.isRunning()) {
-                nm.cancel(NOTIF_ID_CAST);
-                return;
-            }
-            WakeLockController.refreshChannel(this);
-            Intent openIntent = SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_AQUICAST);
-            openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            PendingIntent openPi = PendingIntent.getActivity(
-                this, REQ_CAST_OPEN, openIntent,
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            Intent stopIntent = new Intent(this, LinuxService.class).setAction(ACTION_CAST_STOP);
-            PendingIntent stopPi = PendingIntent.getService(
-                this, REQ_CAST_STOP, stopIntent,
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            int port = CastServer.activePort();
-            boolean lan = CastServer.isLanHttpActive();
-            int clientCount = CastServer.connectedClientCount();
-            boolean connected = clientCount > 0;
-            String peer = CastServer.connectedPeerAddress();
-            String lanIp = CastServer.cachedLanIp();
-            String lanHost = !lanIp.isEmpty() ? lanIp : "0.0.0.0";
-            String body;
-            if (connected) {
-                String peerDisplay = !peer.isEmpty() ? peer : lanHost;
-                if (clientCount > 1) {
-                    if (lan) {
-                        body = I18n.t(S.svc_notif_cast_connected_remote_multi, clientCount, peerDisplay, port);
-                    } else if (!peer.isEmpty() && CastServer.isRemoteClientConnected()) {
-                        body = I18n.t(S.svc_notif_cast_connected_peer_multi, clientCount, peer, port);
-                    } else {
-                        body = I18n.t(S.svc_notif_cast_connected_multi, port, clientCount);
-                    }
-                } else {
-                    if (lan) {
-                        body = I18n.t(S.svc_notif_cast_connected_remote, peerDisplay, port);
-                    } else if (!peer.isEmpty() && CastServer.isRemoteClientConnected()) {
-                        body = I18n.t(S.svc_notif_cast_connected_peer, peer, port);
-                    } else {
-                        body = I18n.t(S.svc_notif_cast_connected, port);
-                    }
+    private void onApiStatusChanged() {
+        MAIN.post(() -> {
+            try {
+                if (instance == this && !destroyed && SessionManager.runningCount() > 0) {
+                    updateForegroundNotif(false);
                 }
-            } else if (lan) {
-                body = I18n.t(S.svc_notif_cast_listening_lan, lanHost, port);
-            } else {
-                body = I18n.t(S.svc_notif_cast_listening, port);
+            } catch (Throwable t) {
+                Log.w(TAG, "onApiStatusChanged notif update failed: " + t.getMessage());
             }
-            Notification notif = new Notification.Builder(this, WakeLockController.CHANNEL_ID)
-                .setContentTitle(I18n.t(S.svc_notif_cast_title))
-                .setContentText(body)
-                .setSmallIcon(R.drawable.ic_display)
-                .setContentIntent(openPi)
-                .addAction(new Notification.Action.Builder(null, I18n.t(S.svc_notif_cast_stop), stopPi).build())
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .build();
-            nm.notify(NOTIF_ID_CAST, notif);
-        } catch (Throwable t) {
-            Log.w(TAG, "syncCastNotification failed: " + t.getMessage());
-        }
+        });
     }
 
     private SessionManager.InstanceSession startSessionFor(Instance inst) {
         SessionManager.InstanceSession sess =
             SessionManager.startInstance(this, inst, () -> !destroyed && instance == this);
+        if (destroyed || instance != this) return null;
         if (sess != null) syncRuntimeControllers();
         return sess;
     }
@@ -604,16 +433,12 @@ public final class LinuxService extends Service {
         String instId = intent != null ? intent.getStringExtra(EXTRA_INSTANCE_ID) : null;
 
         if (ACTION_START.equals(action) || ACTION_RESTART.equals(action)
-                || ACTION_LAUNCH_APP.equals(action) || ACTION_CAST_START.equals(action)) {
-            boolean micOk = updateForegroundNotif(true);
-            boolean wantMic = PrefsStore.isMicEffectivelyEnabled(this);
-            micFgsDeferred = wantMic && !micOk;
-            PulseServer.setMicConfig(wantMic && micOk,
-                AudioFocusLogic.micPresetNativeCode(PrefsStore.getMicPreset(this)));
+                || ACTION_LAUNCH_APP.equals(action)) {
+            updateForegroundNotif(true);
         }
 
         if (ACTION_DISABLE_MIC.equals(action)) {
-            PrefsStore.setMicEnabled(this, false);
+            setMicEnabled(this, false);
             Toast.makeText(this, I18n.t(S.svc_notif_mic_disabled_toast), Toast.LENGTH_SHORT).show();
             maybeStopOrRefreshNotif();
             return START_NOT_STICKY;
@@ -624,26 +449,19 @@ public final class LinuxService extends Service {
             maybeStopOrRefreshNotif();
             return START_NOT_STICKY;
         }
+        if (ACTION_DISABLE_API.equals(action)) {
+            disableApiNow(this);
+            Toast.makeText(this, I18n.t(S.svc_notif_api_disabled_toast), Toast.LENGTH_SHORT).show();
+            maybeStopOrRefreshNotif();
+            return START_NOT_STICKY;
+        }
         if (ACTION_RESTORE_AUDIO.equals(action)) {
             audioFocus.onUserRestoreAudio();
             maybeStopOrRefreshNotif();
             return START_NOT_STICKY;
         }
-        if (ACTION_CAST_START.equals(action)) {
-            boolean hasLanExtra = intent != null && intent.hasExtra(EXTRA_ALLOW_LAN_HTTP);
-            boolean allowLan = hasLanExtra && intent.getBooleanExtra(EXTRA_ALLOW_LAN_HTTP, false);
-            enqueueOrAbort(() -> {
-                if (hasLanExtra) CastServer.start(this, allowLan);
-                else CastServer.start(this);
-            }, null);
-            return START_NOT_STICKY;
-        }
-        if (ACTION_CAST_STOP.equals(action)) {
-            enqueueOrAbort(CastServer::stop, null);
-            return START_NOT_STICKY;
-        }
         if (ACTION_STOP_ALL.equals(action)) {
-            enqueueOrAbort(() -> { CastServer.stop(); SessionManager.stopAll(); syncRuntimeControllers(); }, null);
+            enqueueOrAbort(() -> { SessionManager.stopAll(); syncRuntimeControllers(); }, null);
             return START_NOT_STICKY;
         }
         if (ACTION_STOP.equals(action)) {
@@ -703,29 +521,24 @@ public final class LinuxService extends Service {
     public void onDestroy() {
         PulseServer.removeActiveRecordStreamsListener(recordStreamsListener);
         UsbServer.removeStatusListener(usbStatusListener);
-        CastServer.removeStatusListener(castStatusListener);
-        CastServer.stop();
-        micFgsDeferred = false;
-        WakeLockController.resetForegroundState();
-        try {
-            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) nm.cancel(NOTIF_ID_CAST);
-        } catch (Throwable ignored) {}
+        ApiServer.removeStatusListener(apiStatusListener);
         List<SessionManager.InstanceSession> leftover = SessionManager.detachAllForDestroy(() -> {
             destroyed = true;
             if (instance == this) { instance = null; return true; }
             return false;
         });
+        if (instance == null) {
+            syncMicPolicy(this);
+            WakeLockController.resetForegroundState();
+        }
+        // Pending commands see destroyed and abort. Drain the active command before cleanup,
+        // including a stop already in progress, without interrupting its process reaping.
         ExecutorService exec = worker;
         worker = null;
         if (exec != null) {
-            for (Runnable r : exec.shutdownNow()) {
-                if (r instanceof CommandTask) {
-                    try { ((CommandTask) r).abort(); } catch (Throwable ignored) {}
-                }
-            }
+            SessionManager.closeLeftoverAsync(leftover, exec);
+            exec.shutdown();
         }
-        SessionManager.closeLeftoverAsync(leftover);
         audioFocus.detach();
         wakeLocks.releaseAndClear();
         WakeLockController.syncTelemetrySampler(() -> instance, SessionManager::runningCount);

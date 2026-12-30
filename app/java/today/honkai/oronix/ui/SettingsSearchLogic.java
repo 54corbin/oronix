@@ -17,7 +17,6 @@ public final class SettingsSearchLogic {
     public static final String TARGET_STATUS_BAR = "status_bar";
     public static final String TARGET_CUTOUT = "cutout";
     public static final String TARGET_EXT_DISPLAY = "ext_display";
-    public static final String TARGET_AQUICAST = "aquicast";
     public static final String TARGET_INPUT_CONTROLS = "input_controls";
     public static final String TARGET_KEYBINDINGS = "keybindings";
     public static final String TARGET_IME_MODE = "ime_mode";
@@ -35,6 +34,7 @@ public final class SettingsSearchLogic {
     public static final String TARGET_GPU_DRIVERS = "gpu_drivers";
     public static final String TARGET_COMPONENTS = "components";
     public static final String TARGET_USB = "usb";
+    public static final String TARGET_API = "api";
     public static final String TARGET_UPDATES = "updates";
     public static final String TARGET_GUEST_TURNIP = "guest_turnip";
     public static final String TARGET_HOST_TURNIP = "host_turnip";
@@ -134,8 +134,8 @@ public final class SettingsSearchLogic {
                     allMatched = false;
                     break;
                 }
-                if (inTitle) tokenScore += 15;
-                if (inSub) tokenScore += 8;
+                if (inTitle) tokenScore += hasWordBoundaryMatch(titleLower, tok) ? 15 : 3;
+                if (inSub) tokenScore += hasWordBoundaryMatch(subLower, tok) ? 8 : 2;
                 if (inKw) tokenScore += containsWholeWord(kwLower, tok) ? 7 : 6;
                 if (inGroup && !inTitle) tokenScore += 4;
             }
@@ -148,7 +148,7 @@ public final class SettingsSearchLogic {
             if (titleLower.startsWith(normQuery)) {
                 score += 60;
             }
-            if (titleLower.contains(normQuery)) {
+            if (titleLower.contains(normQuery) && hasWordBoundaryMatch(titleLower, normQuery)) {
                 score += 40;
             }
             matches.add(new ScoredEntry(e, score, i));
@@ -164,6 +164,30 @@ public final class SettingsSearchLogic {
             out.add(se.entry);
         }
         return Collections.unmodifiableList(out);
+    }
+
+    private static boolean isAsciiLetterOrDigit(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+    }
+
+    /** True unless every occurrence of an ASCII-alphanumeric token sits strictly inside another ASCII word (e.g. "pin" in "remapping"). */
+    private static boolean hasWordBoundaryMatch(String text, String token) {
+        int tLen = token.length();
+        int len = text.length();
+        if (tLen == 0 || tLen > len) return false;
+        if (!isAsciiLetterOrDigit(token.charAt(0)) || !isAsciiLetterOrDigit(token.charAt(tLen - 1))) {
+            return true;
+        }
+        int from = 0;
+        while (true) {
+            int idx = text.indexOf(token, from);
+            if (idx < 0) return false;
+            boolean startBoundary = idx == 0 || !isAsciiLetterOrDigit(text.charAt(idx - 1));
+            int end = idx + tLen;
+            boolean endBoundary = end == len || !isAsciiLetterOrDigit(text.charAt(end));
+            if (startBoundary || endBoundary) return true;
+            from = idx + 1;
+        }
     }
 
     private static boolean containsWholeWord(String text, String token) {
@@ -193,13 +217,13 @@ public final class SettingsSearchLogic {
     }
 
     /**
-     * Builds the default Global Settings catalog covering all 34 primary targets plus deep sub-settings
+     * Builds the default Global Settings catalog covering all 35 primary targets plus deep sub-settings
      * across the 7 Global Settings sections, with bilingual new and legacy aliases.
      * Top-level settings are placed first so ties favor primary destinations, while deep sub-settings
      * rank above parent rows whenever a query directly matches the sub-setting title.
      */
     public static List<Entry> buildDefaultCatalog(boolean api31Plus, boolean api33Plus) {
-        List<Entry> entries = new ArrayList<>(78);
+        List<Entry> entries = new ArrayList<>(84);
 
         String secAppearance = I18n.t(S.main_sec_appearance_only);
         String secWindow = I18n.t(S.main_sec_window_display);
@@ -209,7 +233,7 @@ public final class SettingsSearchLogic {
         String secDefaultsData = I18n.t(S.main_sec_defaults_data);
         String secServiceAbout = I18n.t(S.main_sec_service_about);
 
-        /* ======================== TOP-LEVEL SETTINGS (ALL 34 TARGETS) ======================== */
+        /* ======================== TOP-LEVEL SETTINGS (ALL 35 TARGETS) ======================== */
 
         /* 1. Appearance */
         entries.add(new Entry(
@@ -234,10 +258,6 @@ public final class SettingsSearchLogic {
             TARGET_EXT_DISPLAY, secWindow, I18n.t(S.main_set_ext_display),
             I18n.t(S.main_set_ext_display_short),
             "external display monitor usb-c hdmi dp dex presentation projection oled dim resolution hidpi 1080p 4k stylus pen tablet 外接 显示器 投屏 扩展屏 分辨率 缩放 暗屏 数位板 手写笔"));
-        entries.add(new Entry(
-            TARGET_AQUICAST, secWindow, I18n.t(S.main_set_aquicast),
-            I18n.t(S.main_set_aquicast_short),
-            "aquicast cast stream streaming browser vr xr quest niri webcodecs codec h264 hevc mse 1080p 4k lan tailscale https origin 串流 投屏 浏览器 局域网 编码 分辨率 反代 远程 启动器"));
 
         /* 3. Input & Keyboard */
         entries.add(new Entry(
@@ -265,15 +285,19 @@ public final class SettingsSearchLogic {
         entries.add(new Entry(
             TARGET_GPU_DRIVERS, secComponents, I18n.t(S.main_set_gpu_drivers),
             "Turnip / PanVK / System Vulkan",
-            "gpu driver drivers turnip panvk mesa vulkan system vulkan dmabuf host guest adreno mali freedreno bionic flake 宿主驱动 客体驱动 宿主 客体 驱动 显卡 图形"));
+            "gpu driver drivers turnip panvk mesa vulkan system vulkan dmabuf host guest adreno mali freedreno bionic one-tap default retry load crashed 宿主驱动 客体驱动 宿主 客体 驱动 显卡 图形 默认 一键 重新尝试加载 加载时崩溃"));
         entries.add(new Entry(
             TARGET_COMPONENTS, secComponents, I18n.t(S.main_set_components),
             I18n.t(S.main_set_components_sub),
-            "components extensions hub plugins companion oronix desktop keybridge usbbridge aquicast web client guest base runtime bases app compat rules recipes apk self update 组件 扩展 扩展插件 桌面扩展 伴侣 基础环境 底座 兼容规则 应用兼容 主程序 更新"));
+            "components extensions hub plugins companion oronix desktop keybridge usbbridge api oronix-api guest base runtime bases app compat rules recipes apk self update 组件 扩展 扩展插件 桌面扩展 伴侣 基础环境 底座 兼容规则 应用兼容 主程序 更新"));
         entries.add(new Entry(
             TARGET_USB, secComponents, I18n.t(S.main_set_usb),
-            I18n.t(S.setsec_usb_sub),
-            "usb usbbridge libusb fastboot adb dfu dfu-util openocd stlink jtag esp32 esptool flasher serial otg termux-usb oronix-usb /dev/bus/usb /mnt/usb flash drive external ssd dolphin dualsense switch pro sdl hid hidapi libusb hid 烧录 刷机 串口 外设 透传 调试器 u盘 移动硬盘 usb存储 可移动存储 文件管理器 体感 陀螺仪"));
+            "UsbBridge · OTG · /dev/bus/usb · /mnt/usb",
+            "usb usbbridge libusb fastboot adb dfu dfu-util openocd stlink jtag esp32 esptool espflash arduino-cli avrdude minicom mpremote pyserial flasher serial vtty ttyacm ttyusb /dev/ttyacm0 /dev/ttyusb0 ch340 ch341 ch343 cp210x ftdi pl2303 cdc-acm otg termux-usb oronix-usb oronix-usb-serial oronix-usb-flash oronix-usb-tools /dev/bus/usb /mnt/usb flash drive external ssd dolphin dualsense switch pro sdl hid hidapi libusb hid 烧录 刷机 串口 虚拟串口 串口透传 嵌入式 单片机 外设 透传 调试器 u盘 移动硬盘 usb存储 可移动存储 文件管理器 体感 陀螺仪 实例usb"));
+        entries.add(new Entry(
+            TARGET_API, secComponents, I18n.t(S.main_set_api),
+            "Oronix API \u00b7 oronix-api \u00b7 termux-*",
+            "api android oronix-api termux-api termux-battery-status termux-brightness termux-volume termux-vibrate termux-torch termux-tts-speak termux-sensor termux-toast termux-notification termux-notification-remove termux-notification-list termux-dialog termux-share termux-clipboard-get termux-clipboard-set termux-fingerprint termux-location termux-wifi-connectioninfo termux-wifi-scaninfo termux-camera-info termux-camera-photo termux-infrared-frequencies termux-infrared-transmit termux-open-url /run/oronix/api-tools /run/user/0/api.sock sensor camera gps location wifi bluetooth nfc infrared ir torch vibrate tts toast share 传感器 相机 拍照 定位 位置 手电筒 震动 语音 红外 蓝牙 设备能力 伴侣"));
         entries.add(new Entry(
             TARGET_HUD, secComponents, I18n.t(S.main_set_hud),
             I18n.t(S.main_set_hud_sub),
@@ -284,7 +308,7 @@ public final class SettingsSearchLogic {
             "render rendering compatibility zink opengl gles kopper vgbm drm gbm glycin bwrap browser electron sandbox clipboard data control 渲染 兼容 沙盒 剪贴板"));
         entries.add(new Entry(
             TARGET_VK_ICD, secComponents, I18n.t(S.main_set_vk_icd),
-            I18n.t(S.setsec_vk_sub),
+            "VK_DRIVER_FILES",
             "vulkan icd json vk_driver_files driver path 驱动 配置 路径"));
         entries.add(new Entry(
             TARGET_UPDATES, secComponents, I18n.t(S.main_set_updates),
@@ -294,41 +318,41 @@ public final class SettingsSearchLogic {
         /* 5. Network, Mirrors & Sources */
         entries.add(new Entry(
             TARGET_NETWORK, secNetSources, I18n.t(S.main_set_network),
-            I18n.t(S.setsec_net_sub),
+            I18n.t(S.setsec_net_sec_proxy) + " / " + I18n.t(S.setsec_net_sec_gh_token),
             "network proxy http https vpn github acceleration prefix token pat rate limit api 网络与代理 网络 代理 加速 令牌 限额"));
         entries.add(new Entry(
             TARGET_MIRRORS, secNetSources, I18n.t(S.main_set_mirrors_caches),
             I18n.t(S.main_set_mirrors) + " \u00b7 " + I18n.t(S.mirror_subtitle),
-            "mirrors mirror primary binary cache caches tuna ustc bfsu nju cernet official substituter attic cachix user-agent 镜像源 主镜像源 镜像 二进制缓存 缓存 加速"));
+            "mirrors mirror primary binary cache caches tuna ustc bfsu nju cernet nixos substituter attic cachix user-agent 镜像源 主镜像源 镜像 二进制缓存 缓存 加速"));
         entries.add(new Entry(
             TARGET_SOURCES, secNetSources, I18n.t(S.main_set_pkg_tpl_sources),
             I18n.t(S.source_subtitle),
-            "package template sources source channels channel nixpkgs flake nur store index custom template catalog 软件源 模板源 软件包源 频道 商店 索引 模板目录"));
+            "package sources source channels channel nixpkgs flake nur store index custom templates oronix evaluate 软件源 模板源 软件包源 频道 商店 索引 模板 求值"));
         entries.add(new Entry(
             TARGET_TEMPLATES, secNetSources, I18n.t(S.main_set_presets_templates),
             I18n.t(S.inst_manage_apply_tpl_sub),
-            "template templates preset presets official quick start bundle catalog 预设与模板 官方预设 模板 预设 精选 软件组合"));
+            "template templates preset presets bundle catalog 预设与模板 模板 预设 精选 软件组合"));
 
         /* 6. Instance Defaults & Data */
         entries.add(new Entry(
             TARGET_BINDS, secDefaultsData, I18n.t(S.main_set_binds),
-            I18n.t(S.setsec_binds_global_sub),
+            "host:guest",
             "binds bind mounts mount sdcard downloads fonts folder directory host guest 绑定挂载 绑定 挂载 目录 字体"));
         entries.add(new Entry(
             TARGET_LANG, secDefaultsData, I18n.t(S.main_set_lang),
-            I18n.t(S.setsec_lang_sub),
+            "LANG / UTF-8",
             "locale lang utf-8 zh_cn en_us posix glibc locales 语言环境 区域 编码"));
         entries.add(new Entry(
             TARGET_FILE_DIALOG, secDefaultsData, I18n.t(S.main_set_file_dialog),
-            I18n.t(S.setsec_file_dialog_sub),
+            I18n.t(S.setsec_file_dialog_linux_short) + " / " + I18n.t(S.setsec_file_dialog_android_short),
             "file dialog picker chooser saf portal zenity kdialog open save 文件对话框 文件选择器 文件 对话框 选择器"));
         entries.add(new Entry(
             TARGET_STORAGE, secDefaultsData, I18n.t(S.main_set_storage),
-            I18n.t(S.setsec_stor_sub),
-            "storage cache disk space usage bootstrap shared /nix store gc garbage collect clean rootfs 存储 缓存 空间 占用 引导 共享 清理 垃圾回收"));
+            I18n.t(S.setsec_stor_nix_title),
+            "storage cache disk space usage shared /nix store gc garbage collect clean rootfs 存储 缓存 空间 占用 共享 清理 垃圾回收"));
         entries.add(new Entry(
             TARGET_BACKUP, secDefaultsData, I18n.t(S.setsec_backup_title),
-            I18n.t(S.setsec_backup_main_sub),
+            I18n.t(S.setsec_backup_sec_transfer) + " / " + I18n.t(S.setsec_backup_sec_sync),
             "backup restore export import sync json saf syncthing nextcloud github url migrate 备份 恢复 导出 导入 同步 迁移"));
 
         /* 7. Service, Permissions & About */
@@ -342,7 +366,7 @@ public final class SettingsSearchLogic {
             "audio sound pulseaudio aaudio focus duck mute mic microphone record voice 音频 声音 焦点 静音 麦克风 录音 语音"));
         entries.add(new Entry(
             TARGET_PERMISSIONS, secServiceAbout, I18n.t(S.main_set_permissions),
-            I18n.t(S.setsec_perm_page_sub),
+            I18n.t(S.setsec_perm_sec_android) + " / " + I18n.t(S.setsec_perm_sec_bg),
             "permissions storage all files notifications battery optimization keep alive background shortcut 权限 存储 文件 通知 电池 防杀 后台 保活 快捷方式"));
         entries.add(new Entry(
             TARGET_RELIABILITY, secServiceAbout,
@@ -410,7 +434,7 @@ public final class SettingsSearchLogic {
             "hardware physical keyboard ime window candidate bar floating button xime gboard toggle ime 实体键盘 候选条 候选项 输入法窗口 悬浮键盘 唤起 输入法"));
         entries.add(new Entry(
             TARGET_KEYBINDINGS, grpKbd, I18n.t(S.setsec_kbd_sec_remap),
-            I18n.t(S.setsec_kbd_remap_caps_sub),
+            "CapsLock / Esc / Super",
             "remap capslock esc grave backtick right alt ctrl super win vim 改键 重映射 大写锁定 反引号"));
         entries.add(new Entry(
             TARGET_KEYBINDINGS, grpKbd, I18n.t(S.setsec_kb_companion_title),
@@ -425,10 +449,14 @@ public final class SettingsSearchLogic {
             "host gpu driver android bionic dmabuf turnip panvk system vulkan 宿主驱动 宿主 驱动"));
         entries.add(new Entry(
             TARGET_GPU_DRIVERS, grpGpu, I18n.t(S.main_set_guest_turnip),
-            "Turnip / PanVK · Nix Flake",
-            "guest gpu driver linux glibc mesa turnip panvk flake 客体驱动 客体 驱动"));
+            "Turnip / PanVK · packages channel",
+            "guest gpu driver linux glibc mesa turnip panvk pinned 客体驱动 客体 驱动 固定"));
 
         String grpComp = I18n.t(S.main_set_components);
+        entries.add(new Entry(
+            TARGET_USB, I18n.t(S.main_set_usb), I18n.t(S.setsec_usb_sec_instances),
+            I18n.t(S.inst_set_usb_sub),
+            "instance usb passthrough per-instance vtty ttyacm ttyusb /dev/ttyacm0 /dev/ttyusb0 virtual serial pyserial esptool ch340 cp210x ftdi oronix-usb-serial oronix-usb-tools 实例usb 实例透传 虚拟串口"));
         entries.add(new Entry(
             TARGET_USB, I18n.t(S.main_set_usb), I18n.t(S.setsec_usb_storage_title),
             I18n.t(S.setsec_usb_storage_sec),
@@ -438,17 +466,17 @@ public final class SettingsSearchLogic {
             I18n.t(S.setsec_usb_sdl_hid_sub),
             "dualsense switch pro sdl hid hidapi libusb hid sdl_hint_hidapi_libusb gyro motion 体感 陀螺仪 直通"));
         entries.add(new Entry(
+            TARGET_API, I18n.t(S.main_set_api), I18n.t(S.setsec_api_termux_compat_title),
+            I18n.t(S.setsec_api_termux_compat_sub),
+            "termux-api termux-battery-status termux-brightness termux-volume termux-vibrate termux-torch termux-tts-speak termux-sensor termux-toast termux-notification termux-notification-remove termux-notification-list termux-dialog termux-share termux-clipboard-get termux-clipboard-set termux-fingerprint termux-location termux-wifi-connectioninfo termux-wifi-scaninfo termux-camera-info termux-camera-photo termux-infrared-frequencies termux-infrared-transmit termux-open-url /run/oronix/api-tools 兼容 命令 软链"));
+        entries.add(new Entry(
+            TARGET_API, I18n.t(S.main_set_api), I18n.t(S.setsec_api_sec_instances),
+            I18n.t(S.inst_set_api_sub),
+            "instance api opt-in per-instance oronix-api /run/user/0/api.sock 实例api 实例开关 独立开关"));
+        entries.add(new Entry(
             TARGET_COMPONENTS, grpComp, I18n.t(S.setsec_comp_base_title),
             I18n.t(S.inst_manage_update_base_sub),
             "guest base runtime bases managed base rev update 客体基础环境 基础环境 底座 更新"));
-        entries.add(new Entry(
-            TARGET_COMPONENTS, grpComp, I18n.t(S.setsec_comp_compat_title),
-            "app-recipes.json",
-            "app compatibility rules recipes app-recipes.json refresh 应用兼容规则 兼容规则 兼容 配方"));
-        entries.add(new Entry(
-            TARGET_COMPONENTS, grpComp, I18n.t(S.setsec_cast_web_title),
-            I18n.t(S.setsec_comp_cast_missing_sub),
-            "aquicast web client bundle html download update Web客户端 客户端"));
         entries.add(new Entry(
             TARGET_COMPONENTS, grpComp, I18n.t(S.setsec_comp_oronix_title),
             I18n.t(S.setsec_about_update_title),
@@ -465,15 +493,15 @@ public final class SettingsSearchLogic {
         String grpNet = I18n.t(S.main_set_network);
         entries.add(new Entry(
             TARGET_NETWORK, grpNet, I18n.t(S.setsec_net_sec_proxy),
-            I18n.t(S.setsec_net_proxy_custom_sub),
+            I18n.t(S.setsec_net_proxy_sys_title) + " / " + I18n.t(S.setsec_net_proxy_custom_title),
             "http https proxy host port vpn clash system 网络与代理 代理 代理地址 端口"));
         entries.add(new Entry(
             TARGET_NETWORK, grpNet, I18n.t(S.setsec_net_sec_gh),
-            I18n.t(S.setsec_net_gh_auto_sub),
+            I18n.t(S.setsec_net_gh_auto_title) + " / " + I18n.t(S.setsec_net_gh_direct_title) + " / " + I18n.t(S.setsec_net_gh_custom_title),
             "github mirror prefix acceleration direct 镜像 前缀 加速 直连"));
         entries.add(new Entry(
             TARGET_NETWORK, grpNet, I18n.t(S.setsec_net_sec_gh_token),
-            I18n.t(S.setsec_net_gh_token_custom_sub),
+            "PAT (5,000/h)",
             "github token pat personal access token rate limit 403 api ghp 令牌 配额 限流"));
 
         /* Primary Mirror & Extra Caches sub-settings */
@@ -484,10 +512,6 @@ public final class SettingsSearchLogic {
 
         /* Storage & Cache sub-settings */
         String grpStorage = I18n.t(S.main_set_storage);
-        entries.add(new Entry(
-            TARGET_STORAGE, grpStorage, I18n.t(S.setsec_stor_bs_title),
-            I18n.t(S.setsec_stor_bs_redl),
-            "bootstrap stage-0 alpine tar cache download delete 引导 缓存"));
         entries.add(new Entry(
             TARGET_STORAGE, grpStorage, I18n.t(S.setsec_stor_nix_title),
             I18n.t(S.inst_stor_private_sec),
@@ -509,7 +533,7 @@ public final class SettingsSearchLogic {
             "import restore file url github json 导入 恢复 链接"));
         entries.add(new Entry(
             TARGET_BACKUP, grpBackup, I18n.t(S.setsec_backup_sec_sync),
-            I18n.t(S.setsec_backup_sync_none_sub),
+            I18n.t(S.setsec_backup_sync_pick_file) + " / " + I18n.t(S.setsec_backup_sync_set_url),
             "sync auto push pull saf syncthing nextcloud cloud github 同步 自动同步 推送 拉取 网盘"));
 
         /* Rendering & Compatibility sub-settings */

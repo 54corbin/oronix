@@ -142,27 +142,12 @@ public final class OronixClipProvider extends ContentProvider {
         return cursor;
     }
 
-    public static final class OpenedClipFile {
-        public final ParcelFileDescriptor pfd;
-        public final String fileName;
-        public final String mime;
-        public final long sizeBytes;
-
-        OpenedClipFile(ParcelFileDescriptor pfd, String fileName, String mime, long sizeBytes) {
-            this.pfd = pfd;
-            this.fileName = fileName;
-            this.mime = mime;
-            this.sizeBytes = sizeBytes;
-        }
-    }
-
     /**
      * Validates {@code rawFileName} via {@link ClipboardLogic#parseProviderFileName}, enforces
      * canonical containment inside {@link #clipDir}, checks {@code lstat} + {@code O_NOFOLLOW} +
-     * {@code fstat} {@code S_ISREG} (and optional size bounds when {@code maxBytes > 0}), and
-     * returns a duplicated read-only {@link ParcelFileDescriptor} alongside verified metadata.
+     * {@code fstat} {@code S_ISREG}, and returns a duplicated read-only {@link ParcelFileDescriptor}.
      */
-    public static OpenedClipFile openValidatedFile(Context ctx, String rawFileName, long maxBytes)
+    private static ParcelFileDescriptor openValidatedFile(Context ctx, String rawFileName)
             throws FileNotFoundException {
         String fileName = ClipboardLogic.parseProviderFileName(rawFileName);
         if (fileName == null) {
@@ -211,10 +196,7 @@ public final class OronixClipProvider extends ContentProvider {
             if (!OsConstants.S_ISREG(fst.st_mode)) {
                 throw new SecurityException("Clipboard entry is not a regular file");
             }
-            if (maxBytes > 0L && (fst.st_size <= 0L || fst.st_size > maxBytes)) {
-                throw new FileNotFoundException("Clipboard file size out of range");
-            }
-            return new OpenedClipFile(ParcelFileDescriptor.dup(rawFd), fileName, mime, fst.st_size);
+            return ParcelFileDescriptor.dup(rawFd);
         } catch (ErrnoException e) {
             if (e.errno == OsConstants.ELOOP) {
                 throw new SecurityException("Symlink rejected");
@@ -240,7 +222,7 @@ public final class OronixClipProvider extends ContentProvider {
         if (fileName == null) {
             throw new FileNotFoundException("Invalid clipboard URI");
         }
-        return openValidatedFile(getContext(), fileName, 0L).pfd;
+        return openValidatedFile(getContext(), fileName);
     }
 
     @Override

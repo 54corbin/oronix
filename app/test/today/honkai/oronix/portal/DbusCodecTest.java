@@ -70,7 +70,48 @@ public final class DbusCodecTest {
         return w.toByteArray();
     }
 
+    private static void testStringMap() throws IOException {
+        check(Arrays.equals(new byte[8], DbusCodec.encodeStringMap(null)), "null map is an aligned empty dict");
+        for (Map<String, String> vars : List.of(Map.<String, String>of(),
+                Map.of("WAYLAND_DISPLAY", "wayland-0", "VK_DRIVER_FILES", "", "TEST", "值=a b"))) {
+            byte[] body = DbusCodec.encodeStringMap(vars);
+            byte[] frame = DbusCodec.buildMessage(DbusCodec.TYPE_METHOD_CALL, 0, 2,
+                "/org/freedesktop/DBus", "org.freedesktop.DBus", "UpdateActivationEnvironment",
+                null, 0, "org.freedesktop.DBus", "a{ss}", body);
+            DbusCodec.Message msg = DbusCodec.readMessage(new ByteArrayInputStream(frame));
+            check(msg != null && "a{ss}".equals(msg.signature), "activation environment signature");
+            DbusCodec.Reader reader = msg.bodyReader();
+            check(vars.equals(reader.readValue(msg.signature, 0)), "activation environment round trip");
+            check(reader.pos == body.length, "activation environment consumes the entire body");
+        }
+    }
+
+    private static void checkMapping(String expected, String host, String... binds) {
+        String actual = DbusCodec.mapHostToGuest(host, binds,
+            root -> root.replaceFirst("^/sdcard(?=/|$)", "/storage/emulated/0"));
+        check(expected == null ? actual == null : expected.equals(actual),
+            host + " via " + String.join(", ", binds) + " -> " + actual + ", expected " + expected);
+    }
+
+    private static void testBindMapping() {
+        String all = "/storage/emulated/0:/mnt/sdcard";
+        String dl = "/storage/emulated/0/Download:/dl";
+        checkMapping("/mnt/sdcard/Docs/a.txt", "/storage/emulated/0/Docs/a.txt", all, dl);
+        checkMapping("/dl/x.zip", "/storage/emulated/0/Download/x.zip", all, dl);
+        checkMapping(null, "/storage/emulated/00/x", all, dl);
+        checkMapping("/docs/a", "/storage/emulated/0/Docs/a", "/storage/emulated/0/Docs/:/docs/:ro");
+        checkMapping("/docs/a", "/storage/emulated/0/Docs/a", all + ":rw", "/sdcard/Docs:/docs:ro");
+        checkMapping("/all/a", "/a", "/:/all");
+
+        /* Another bind covers the guest path, so it would open a different file. */
+        checkMapping(null, "/src/docs/a", "/src:/mnt", "/other:/mnt/docs");
+        checkMapping("/mnt/docs2/a", "/src/docs2/a", "/src:/mnt", "/other:/mnt/docs");
+        checkMapping(null, "/src/a", "/src:/mnt", "/other:/mnt");
+        checkMapping("/all/sub/a", "/src/sub/a", "/src:/all", "/src/sub:/mnt/x", "/other:/mnt/x");
+    }
+
     public static void main(String[] args) throws Exception {
+        testStringMap();
         /* 1. Empty array alignment: length=0 followed by padding to 8-byte struct/dict boundary */
         DbusCodec.Writer w = new DbusCodec.Writer();
         w.writeString("p"); // 4 + 1 + 1 = 6
@@ -289,12 +330,7 @@ public final class DbusCodecTest {
         check("report.txt".equals(DbusCodec.sanitizeFileName("../../report.txt", "f")), "sanitize traversal");
         check("f".equals(DbusCodec.sanitizeFileName("..", "f")), "sanitize dotdot");
 
-        String[] binds = { "/storage/emulated/0:/mnt/sdcard", "/storage/emulated/0/Download:/dl" };
-        check("/mnt/sdcard/Docs/a.txt".equals(
-            DbusCodec.mapHostToGuest("/storage/emulated/0/Docs/a.txt", binds)), "bind map");
-        check("/dl/x.zip".equals(
-            DbusCodec.mapHostToGuest("/storage/emulated/0/Download/x.zip", binds)), "longest bind map");
-        check(DbusCodec.mapHostToGuest("/storage/emulated/00/x", binds) == null, "boundary respected");
+        testBindMapping();
 
         /* 6. Clean EOF and malformed frames */
         check(DbusCodec.readMessage(new ByteArrayInputStream(new byte[0])) == null, "clean eof");
@@ -318,6 +354,10 @@ public final class DbusCodecTest {
             && xmlWithFc.contains("SaveFile")
             && xmlWithFc.contains(DbusCodec.IFACE_OPEN_URI)
             && xmlWithFc.contains(DbusCodec.IFACE_SETTINGS)
+            && xmlWithFc.contains(DbusCodec.IFACE_NOTIFICATION)
+            && xmlWithFc.contains("AddNotification")
+            && xmlWithFc.contains("RemoveNotification")
+            && xmlWithFc.contains("ActionInvoked")
             && xmlWithFc.contains(DbusCodec.IFACE_PROPS)
             && xmlWithFc.contains(DbusCodec.IFACE_PEER)
             && xmlWithFc.contains(DbusCodec.IFACE_INTROSPECT)
@@ -329,6 +369,7 @@ public final class DbusCodecTest {
             && xmlNoFc.contains(DbusCodec.IFACE_OPEN_URI)
             && xmlNoFc.contains("<method name=\"OpenFile\"><arg type=\"s\" direction=\"in\"/><arg type=\"h\" direction=\"in\"/>")
             && xmlNoFc.contains(DbusCodec.IFACE_SETTINGS)
+            && xmlNoFc.contains(DbusCodec.IFACE_NOTIFICATION)
             && xmlNoFc.contains(DbusCodec.IFACE_PROPS)
             && xmlNoFc.contains(DbusCodec.IFACE_PEER)
             && xmlNoFc.contains(DbusCodec.IFACE_INTROSPECT)
@@ -337,8 +378,26 @@ public final class DbusCodecTest {
         check(xmlNoFc.startsWith("<!DOCTYPE node ") && xmlNoFc.endsWith("</node>"),
             "desktop XML without FileChooser remains well-formed");
 
+        String xmlFdoParent = DbusCodec.introspectXml("/org/freedesktop");
+        check(xmlFdoParent.contains("<node name=\"portal\"/>")
+            && xmlFdoParent.contains("<node name=\"Notifications\"/>"),
+            "/org/freedesktop advertises both portal and Notifications child nodes");
+        String xmlFdoNotif = DbusCodec.introspectXml(DbusCodec.NOTIFICATIONS_PATH);
+        check(xmlFdoNotif.startsWith("<!DOCTYPE node ") && xmlFdoNotif.endsWith("</node>")
+            && xmlFdoNotif.contains(DbusCodec.IFACE_FDO_NOTIFICATIONS)
+            && xmlFdoNotif.contains(DbusCodec.IFACE_PEER)
+            && xmlFdoNotif.contains(DbusCodec.IFACE_INTROSPECT)
+            && xmlFdoNotif.contains("GetCapabilities")
+            && xmlFdoNotif.contains("GetServerInformation")
+            && xmlFdoNotif.contains("Notify")
+            && xmlFdoNotif.contains("CloseNotification")
+            && xmlFdoNotif.contains("NotificationClosed")
+            && xmlFdoNotif.contains("ActionInvoked"),
+            "/org/freedesktop/Notifications XML advertises full FDO Notifications interface");
+
         String[] nonDesktopPaths = {
             "/", "/org", "/org/freedesktop", "/org/freedesktop/portal",
+            DbusCodec.NOTIFICATIONS_PATH,
             "/org/freedesktop/portal/desktop/request",
             "/org/freedesktop/portal/desktop/request/1_2/tok",
             "/unknown/path", null
@@ -356,6 +415,8 @@ public final class DbusCodecTest {
         check(DbusCodec.portalInterfaceVersion(DbusCodec.IFACE_OPEN_URI, false) == 1, "OpenURI v1 when hidden");
         check(DbusCodec.portalInterfaceVersion(DbusCodec.IFACE_SETTINGS, true) == 2, "Settings v2 when exposed");
         check(DbusCodec.portalInterfaceVersion(DbusCodec.IFACE_SETTINGS, false) == 2, "Settings v2 when hidden");
+        check(DbusCodec.portalInterfaceVersion(DbusCodec.IFACE_NOTIFICATION, true) == 1, "Notification v1 when exposed");
+        check(DbusCodec.portalInterfaceVersion(DbusCodec.IFACE_NOTIFICATION, false) == 1, "Notification v1 when hidden");
         check(DbusCodec.portalInterfaceVersion(DbusCodec.IFACE_PEER, true) == 0, "Peer v0 exposed");
         check(DbusCodec.portalInterfaceVersion(DbusCodec.IFACE_PEER, false) == 0, "Peer v0 hidden");
         check(DbusCodec.portalInterfaceVersion(DbusCodec.IFACE_INTROSPECT, true) == 0, "Introspectable v0 exposed");
@@ -433,6 +494,329 @@ public final class DbusCodecTest {
         badHdr.align(8);
         checkThrows(() -> DbusCodec.readMessage(new MockFdInputStream(badHdr.toByteArray(), 99)),
             "non-uint32 UNIX_FDS header rejected");
+
+        /* 9. Portal Settings (ReadAll, Read, ReadOne, SettingChanged & alignment) */
+        check(DbusCodec.normalizeColorScheme(0) == 0
+            && DbusCodec.normalizeColorScheme(1) == 1
+            && DbusCodec.normalizeColorScheme(2) == 2
+            && DbusCodec.normalizeColorScheme(-1) == 0
+            && DbusCodec.normalizeColorScheme(99) == 0,
+            "normalizeColorScheme clamps unknown values to 0");
+        check("default".equals(DbusCodec.gnomeColorScheme(0))
+            && "prefer-dark".equals(DbusCodec.gnomeColorScheme(1))
+            && "prefer-light".equals(DbusCodec.gnomeColorScheme(2))
+            && "default".equals(DbusCodec.gnomeColorScheme(42)),
+            "gnomeColorScheme mapping");
+
+        /* Double/bool/string variant alignment round-trip (single & double-wrapped) */
+        DbusCodec.Writer dw = new DbusCodec.Writer();
+        dw.writeVariantDouble(1.25);
+        byte[] dSingle = dw.toByteArray();
+        check(dSingle.length == 16, "single-wrapped double variant padded to 8-byte alignment: " + dSingle.length);
+        DbusCodec.Variant dSingleV = new DbusCodec.Reader(dSingle, false).readVariant(1);
+        check("d".equals(dSingleV.sig) && Double.valueOf(1.25).equals(dSingleV.value), "single double variant value");
+
+        DbusCodec.Writer ddw = new DbusCodec.Writer();
+        ddw.writeDoubleWrappedVariant(new DbusCodec.Variant("d", 1.0));
+        byte[] dDouble = ddw.toByteArray();
+        check(dDouble.length == 16, "double-wrapped double variant padded to 8-byte alignment: " + dDouble.length);
+        DbusCodec.Variant dOuter = new DbusCodec.Reader(dDouble, false).readVariant(1);
+        check("v".equals(dOuter.sig) && dOuter.value instanceof DbusCodec.Variant, "double-wrapped outer v");
+        DbusCodec.Variant dInner = (DbusCodec.Variant) dOuter.value;
+        check("d".equals(dInner.sig) && Double.valueOf(1.0).equals(dInner.value), "double-wrapped inner double");
+
+        /* Full ReadAll / ReadOne / Read consistency across dark+24h+animOn, light+12h+animOff, and unknown-clock */
+        DbusCodec.PortalSettings dark24 = new DbusCodec.PortalSettings(
+            DbusCodec.COLOR_SCHEME_PREFER_DARK, Boolean.TRUE, true);
+        DbusCodec.PortalSettings light12NoAnim = new DbusCodec.PortalSettings(
+            DbusCodec.COLOR_SCHEME_PREFER_LIGHT, Boolean.FALSE, false);
+        DbusCodec.PortalSettings unknownClock = new DbusCodec.PortalSettings(
+            DbusCodec.COLOR_SCHEME_NO_PREFERENCE, null, true);
+
+        for (DbusCodec.PortalSettings ps : new DbusCodec.PortalSettings[]{ dark24, light12NoAnim, unknownClock, null }) {
+            byte[] allBody = DbusCodec.encodeSettingsReadAll(ps, Collections.emptyList());
+            byte[] allFrame = DbusCodec.buildMessage(
+                DbusCodec.TYPE_METHOD_RETURN, 0, 100, null, null, null, null, 1, ":1.5", "a{sa{sv}}", allBody);
+            DbusCodec.Message allMsg = DbusCodec.readMessage(new ByteArrayInputStream(allFrame));
+            check(allMsg != null && "a{sa{sv}}".equals(allMsg.signature), "ReadAll reply frame valid");
+            @SuppressWarnings("unchecked")
+            Map<Object, Object> decodedNs = (Map<Object, Object>) allMsg.bodyReader().readValue("a{sa{sv}}", 1);
+            check(decodedNs.size() == 3
+                && decodedNs.containsKey(DbusCodec.NS_APPEARANCE)
+                && decodedNs.containsKey(DbusCodec.NS_GNOME_INTERFACE)
+                && decodedNs.containsKey(DbusCodec.NS_GNOME_A11Y_INTERFACE),
+                "ReadAll returns all 3 namespaces");
+
+            /* Every single key in ReadAll must match ReadOne (v) and Read (v(v)) identically */
+            for (Map.Entry<Object, Object> nsEntry : decodedNs.entrySet()) {
+                String ns = (String) nsEntry.getKey();
+                @SuppressWarnings("unchecked")
+                Map<Object, Object> kvs = (Map<Object, Object>) nsEntry.getValue();
+                for (Map.Entry<Object, Object> kv : kvs.entrySet()) {
+                    String k = (String) kv.getKey();
+                    DbusCodec.Variant fromAll = (DbusCodec.Variant) kv.getValue();
+
+                    byte[] oneBody = DbusCodec.encodeSettingsValue(ps, ns, k, false);
+                    check(oneBody != null, "ReadOne present for " + ns + "/" + k);
+                    DbusCodec.Variant fromOne = new DbusCodec.Reader(oneBody, false).readVariant(1);
+                    check(fromAll.sig.equals(fromOne.sig) && fromAll.value.equals(fromOne.value),
+                        "ReadOne matches ReadAll for " + ns + "/" + k);
+
+                    byte[] readBody = DbusCodec.encodeSettingsValue(ps, ns, k, true);
+                    check(readBody != null, "Read present for " + ns + "/" + k);
+                    DbusCodec.Variant readOuter = new DbusCodec.Reader(readBody, false).readVariant(1);
+                    check("v".equals(readOuter.sig) && readOuter.value instanceof DbusCodec.Variant,
+                        "Read double-wraps variant for " + ns + "/" + k);
+                    DbusCodec.Variant readInner = (DbusCodec.Variant) readOuter.value;
+                    check(fromAll.sig.equals(readInner.sig) && fromAll.value.equals(readInner.value),
+                        "Read inner matches ReadAll for " + ns + "/" + k);
+                }
+            }
+        }
+
+        /* Verify exact expected values for dark24 and light12NoAnim */
+        check(Integer.valueOf(1).equals(DbusCodec.lookupPortalSetting(dark24, DbusCodec.NS_APPEARANCE, DbusCodec.KEY_COLOR_SCHEME).value),
+            "dark24 appearance/color-scheme == 1u");
+        check(Integer.valueOf(0).equals(DbusCodec.lookupPortalSetting(dark24, DbusCodec.NS_APPEARANCE, DbusCodec.KEY_CONTRAST).value),
+            "dark24 appearance/contrast == 0u");
+        check(Integer.valueOf(0).equals(DbusCodec.lookupPortalSetting(dark24, DbusCodec.NS_APPEARANCE, DbusCodec.KEY_REDUCED_MOTION).value),
+            "dark24 appearance/reduced-motion == 0u");
+        check("prefer-dark".equals(DbusCodec.lookupPortalSetting(dark24, DbusCodec.NS_GNOME_INTERFACE, DbusCodec.KEY_COLOR_SCHEME).value),
+            "dark24 gnome/color-scheme == prefer-dark");
+        check("24h".equals(DbusCodec.lookupPortalSetting(dark24, DbusCodec.NS_GNOME_INTERFACE, DbusCodec.KEY_CLOCK_FORMAT).value),
+            "dark24 gnome/clock-format == 24h");
+        check(Boolean.TRUE.equals(DbusCodec.lookupPortalSetting(dark24, DbusCodec.NS_GNOME_INTERFACE, DbusCodec.KEY_ENABLE_ANIMATIONS).value),
+            "dark24 gnome/enable-animations == true");
+        check(Double.valueOf(1.0).equals(DbusCodec.lookupPortalSetting(dark24, DbusCodec.NS_GNOME_INTERFACE, DbusCodec.KEY_TEXT_SCALING_FACTOR).value),
+            "dark24 gnome/text-scaling-factor == 1.0");
+        check(Boolean.FALSE.equals(DbusCodec.lookupPortalSetting(dark24, DbusCodec.NS_GNOME_A11Y_INTERFACE, DbusCodec.KEY_HIGH_CONTRAST).value),
+            "dark24 a11y/high-contrast == false");
+
+        check(Integer.valueOf(2).equals(DbusCodec.lookupPortalSetting(light12NoAnim, DbusCodec.NS_APPEARANCE, DbusCodec.KEY_COLOR_SCHEME).value),
+            "light12NoAnim appearance/color-scheme == 2u");
+        check(Integer.valueOf(1).equals(DbusCodec.lookupPortalSetting(light12NoAnim, DbusCodec.NS_APPEARANCE, DbusCodec.KEY_REDUCED_MOTION).value),
+            "light12NoAnim appearance/reduced-motion == 1u");
+        check("prefer-light".equals(DbusCodec.lookupPortalSetting(light12NoAnim, DbusCodec.NS_GNOME_INTERFACE, DbusCodec.KEY_COLOR_SCHEME).value),
+            "light12NoAnim gnome/color-scheme == prefer-light");
+        check("12h".equals(DbusCodec.lookupPortalSetting(light12NoAnim, DbusCodec.NS_GNOME_INTERFACE, DbusCodec.KEY_CLOCK_FORMAT).value),
+            "light12NoAnim gnome/clock-format == 12h");
+        check(Boolean.FALSE.equals(DbusCodec.lookupPortalSetting(light12NoAnim, DbusCodec.NS_GNOME_INTERFACE, DbusCodec.KEY_ENABLE_ANIMATIONS).value),
+            "light12NoAnim gnome/enable-animations == false");
+
+        /* Unknown clock format omits clock-format rather than fabricating a guess */
+        check(DbusCodec.encodeSettingsValue(unknownClock, DbusCodec.NS_GNOME_INTERFACE, DbusCodec.KEY_CLOCK_FORMAT, false) == null
+            && DbusCodec.encodeSettingsValue(unknownClock, DbusCodec.NS_GNOME_INTERFACE, DbusCodec.KEY_CLOCK_FORMAT, true) == null,
+            "unknown clock format returns null (NotFound)");
+
+        /* Intentionally unsupported/unsafe keys MUST remain NotFound */
+        String[][] omittedKeys = {
+            { DbusCodec.NS_APPEARANCE, "accent-color" },
+            { DbusCodec.NS_GNOME_INTERFACE, "font-name" },
+            { DbusCodec.NS_GNOME_INTERFACE, "document-font-name" },
+            { DbusCodec.NS_GNOME_INTERFACE, "monospace-font-name" },
+            { DbusCodec.NS_GNOME_INTERFACE, "gtk-theme" },
+            { DbusCodec.NS_GNOME_INTERFACE, "icon-theme" },
+            { DbusCodec.NS_GNOME_INTERFACE, "cursor-theme" },
+            { DbusCodec.NS_GNOME_INTERFACE, "cursor-size" },
+            { DbusCodec.NS_GNOME_INTERFACE, "gtk-enable-primary-paste" },
+            { DbusCodec.NS_GNOME_INTERFACE, "overlay-scrolling" },
+            { "org.kde.kdeglobals.General", "ColorScheme" },
+            { null, DbusCodec.KEY_COLOR_SCHEME },
+            { DbusCodec.NS_APPEARANCE, null }
+        };
+        for (String[] pair : omittedKeys) {
+            check(DbusCodec.encodeSettingsValue(dark24, pair[0], pair[1], false) == null
+                && DbusCodec.encodeSettingsValue(dark24, pair[0], pair[1], true) == null,
+                "omitted setting stays NotFound: " + pair[0] + "/" + pair[1]);
+        }
+
+        /* ReadAll namespace pattern filtering */
+        @SuppressWarnings("unchecked")
+        Map<Object, Object> onlyAppearance = (Map<Object, Object>) new DbusCodec.Reader(
+            DbusCodec.encodeSettingsReadAll(dark24, Collections.singletonList("org.freedesktop.*")), false)
+            .readValue("a{sa{sv}}", 1);
+        check(onlyAppearance.size() == 1 && onlyAppearance.containsKey(DbusCodec.NS_APPEARANCE),
+            "ReadAll org.freedesktop.* returns only appearance");
+
+        @SuppressWarnings("unchecked")
+        Map<Object, Object> onlyGnome = (Map<Object, Object>) new DbusCodec.Reader(
+            DbusCodec.encodeSettingsReadAll(dark24, Collections.singletonList("org.gnome.desktop.*")), false)
+            .readValue("a{sa{sv}}", 1);
+        check(onlyGnome.size() == 2
+            && onlyGnome.containsKey(DbusCodec.NS_GNOME_INTERFACE)
+            && onlyGnome.containsKey(DbusCodec.NS_GNOME_A11Y_INTERFACE),
+            "ReadAll org.gnome.desktop.* returns both gnome namespaces");
+
+        @SuppressWarnings("unchecked")
+        Map<Object, Object> noneMatched = (Map<Object, Object>) new DbusCodec.Reader(
+            DbusCodec.encodeSettingsReadAll(dark24, Collections.singletonList("org.kde.*")), false)
+            .readValue("a{sa{sv}}", 1);
+        check(noneMatched.isEmpty(), "ReadAll unmatched namespace returns empty dict");
+
+        /* SettingChanged signal encoding with generic writeVariant (both u and s) */
+        DbusCodec.Writer sigW = new DbusCodec.Writer();
+        sigW.writeString(DbusCodec.NS_GNOME_INTERFACE);
+        sigW.writeString(DbusCodec.KEY_COLOR_SCHEME);
+        sigW.writeVariant(new DbusCodec.Variant("s", DbusCodec.gnomeColorScheme(1)));
+        byte[] sigFrame = DbusCodec.buildMessage(DbusCodec.TYPE_SIGNAL, 0, 101,
+            DbusCodec.PORTAL_PATH, DbusCodec.IFACE_SETTINGS, "SettingChanged",
+            null, 0, null, "ssv", sigW.toByteArray());
+        DbusCodec.Message sigMsg = DbusCodec.readMessage(new ByteArrayInputStream(sigFrame));
+        check(sigMsg != null && sigMsg.type == DbusCodec.TYPE_SIGNAL && "SettingChanged".equals(sigMsg.member),
+            "SettingChanged signal header");
+        DbusCodec.Reader sigR = sigMsg.bodyReader();
+        check(DbusCodec.NS_GNOME_INTERFACE.equals(sigR.readString())
+            && DbusCodec.KEY_COLOR_SCHEME.equals(sigR.readString()),
+            "SettingChanged ns/key");
+        DbusCodec.Variant sigVal = sigR.readVariant(1);
+        check("s".equals(sigVal.sig) && "prefer-dark".equals(sigVal.value),
+            "SettingChanged string variant value");
+
+        /* 10. Desktop Notifications & Portal Notification wire round-trips (ActionInvoked ssav, extended variants, Notify, AddNotification) */
+        /* 10a. ActionInvoked(ssav) with empty av */
+        DbusCodec.Writer aiEmptyW = new DbusCodec.Writer();
+        aiEmptyW.writeString("notif-1");
+        aiEmptyW.writeString("app.open");
+        aiEmptyW.writeVariantArray(Collections.emptyList());
+        byte[] aiEmptyFrame = DbusCodec.buildMessage(DbusCodec.TYPE_SIGNAL, 0, 200,
+            DbusCodec.PORTAL_PATH, DbusCodec.IFACE_NOTIFICATION, "ActionInvoked",
+            null, 0, ":1.77", "ssav", aiEmptyW.toByteArray());
+        DbusCodec.Message aiEmptyMsg = DbusCodec.readMessage(new ByteArrayInputStream(aiEmptyFrame));
+        check(aiEmptyMsg != null && aiEmptyMsg.type == DbusCodec.TYPE_SIGNAL
+            && DbusCodec.IFACE_NOTIFICATION.equals(aiEmptyMsg.iface)
+            && "ActionInvoked".equals(aiEmptyMsg.member)
+            && ":1.77".equals(aiEmptyMsg.destination)
+            && "ssav".equals(aiEmptyMsg.signature), "ActionInvoked empty av header");
+        DbusCodec.Reader aiEmptyR = aiEmptyMsg.bodyReader();
+        check("notif-1".equals(aiEmptyR.readString()) && "app.open".equals(aiEmptyR.readString()), "ActionInvoked empty id/action");
+        @SuppressWarnings("unchecked")
+        List<Object> aiEmptyParams = (List<Object>) aiEmptyR.readValue("av", 1);
+        check(aiEmptyParams.isEmpty(), "ActionInvoked empty av decoded as empty list");
+
+        /* 10b. ActionInvoked(ssav) with 1-element av across y, i, u, x, t, s, as, av, and struct variants */
+        DbusCodec.Variant[] targetVariants = {
+            new DbusCodec.Variant("y", (byte) 2),
+            new DbusCodec.Variant("i", -42),
+            new DbusCodec.Variant("u", 99),
+            new DbusCodec.Variant("x", -0x1122334455667788L),
+            new DbusCodec.Variant("t", 0x0102030405060708L),
+            new DbusCodec.Variant("s", "chat-room-9"),
+            new DbusCodec.Variant("as", Arrays.asList("alpha", "beta")),
+            new DbusCodec.Variant("av", Arrays.asList(
+                new DbusCodec.Variant("s", "nested"),
+                new DbusCodec.Variant("i", 7))),
+            new DbusCodec.Variant("(su)", new Object[]{ "tuple", 123 }),
+        };
+        for (int idx = 0; idx < targetVariants.length; idx++) {
+            DbusCodec.Variant tv = targetVariants[idx];
+            DbusCodec.Writer aiW = new DbusCodec.Writer();
+            aiW.writeString("id-" + idx);
+            aiW.writeString("act-" + idx);
+            aiW.writeVariantArray(Collections.singletonList(tv));
+            byte[] aiFrame = DbusCodec.buildMessage(DbusCodec.TYPE_SIGNAL, 0, 201 + idx,
+                DbusCodec.PORTAL_PATH, DbusCodec.IFACE_NOTIFICATION, "ActionInvoked",
+                null, 0, ":1.88", "ssav", aiW.toByteArray());
+            DbusCodec.Message aiMsg = DbusCodec.readMessage(new ByteArrayInputStream(aiFrame));
+            check(aiMsg != null && "ssav".equals(aiMsg.signature), "ActionInvoked frame " + tv.sig);
+            DbusCodec.Reader aiR = aiMsg.bodyReader();
+            check(("id-" + idx).equals(aiR.readString()) && ("act-" + idx).equals(aiR.readString()),
+                "ActionInvoked strings " + tv.sig);
+            @SuppressWarnings("unchecked")
+            List<Object> params = (List<Object>) aiR.readValue("av", 1);
+            check(params.size() == 1 && params.get(0) instanceof DbusCodec.Variant,
+                "ActionInvoked 1-elem av " + tv.sig);
+            DbusCodec.Variant decoded = (DbusCodec.Variant) params.get(0);
+            check(tv.sig.equals(decoded.sig), "ActionInvoked variant sig " + tv.sig);
+            if ("av".equals(tv.sig)) {
+                @SuppressWarnings("unchecked")
+                List<Object> innerList = (List<Object>) decoded.value;
+                check(innerList.size() == 2
+                    && "nested".equals(((DbusCodec.Variant) innerList.get(0)).value)
+                    && Integer.valueOf(7).equals(((DbusCodec.Variant) innerList.get(1)).value),
+                    "ActionInvoked nested av value");
+            } else if ("(su)".equals(tv.sig)) {
+                Object[] tup = (Object[]) decoded.value;
+                check(tup.length == 2 && "tuple".equals(tup[0]) && Integer.valueOf(123).equals(tup[1]),
+                    "ActionInvoked struct tuple value");
+            } else {
+                check(tv.value.equals(decoded.value), "ActionInvoked value " + tv.sig);
+            }
+        }
+
+        /* 10c. FDO Notify(susssasa{sv}i) with populated hints & empty hints alignment before expire_timeout */
+        DbusCodec.Writer fdoW = new DbusCodec.Writer();
+        fdoW.writeString("Firefox");
+        fdoW.writeUint32(5);
+        fdoW.writeString("firefox");
+        fdoW.writeString("Download complete");
+        fdoW.writeString("<b>archive.tar.gz</b> &amp; ready");
+        fdoW.writeStringArray(Arrays.asList("default", "Open", "show", "Show folder"));
+        int[] fdoHints = fdoW.beginArray(8);
+        fdoW.align(8); fdoW.writeString("urgency"); fdoW.writeVariantByte(2);
+        fdoW.align(8); fdoW.writeString("transient"); fdoW.writeVariantBool(true);
+        fdoW.align(8); fdoW.writeString("resident"); fdoW.writeVariantBool(false);
+        fdoW.align(8); fdoW.writeString("desktop-entry"); fdoW.writeVariantString("firefox");
+        fdoW.align(8); fdoW.writeString("category"); fdoW.writeVariantString("transfer.complete");
+        fdoW.endArray(fdoHints);
+        fdoW.writeInt32(-1);
+        byte[] fdoFrame = DbusCodec.buildMessage(DbusCodec.TYPE_METHOD_CALL, 0, 220,
+            DbusCodec.NOTIFICATIONS_PATH, DbusCodec.IFACE_FDO_NOTIFICATIONS, "Notify",
+            null, 0, DbusCodec.NOTIFICATIONS_BUS_NAME, "susssasa{sv}i", fdoW.toByteArray());
+        DbusCodec.Message fdoMsg = DbusCodec.readMessage(new ByteArrayInputStream(fdoFrame));
+        check(fdoMsg != null && DbusCodec.NOTIFICATIONS_PATH.equals(fdoMsg.path), "FDO Notify frame");
+        DbusCodec.Reader fdoR = fdoMsg.bodyReader();
+        check("Firefox".equals(fdoR.readString())
+            && fdoR.readUint32() == 5
+            && "firefox".equals(fdoR.readString())
+            && "Download complete".equals(fdoR.readString())
+            && "<b>archive.tar.gz</b> &amp; ready".equals(fdoR.readString()), "FDO Notify fields");
+        check(fdoR.readStringArray().size() == 4, "FDO Notify actions");
+        Map<String, DbusCodec.Variant> fdoH = fdoR.readVarDict();
+        check(Byte.valueOf((byte) 2).equals(fdoH.get("urgency").value)
+            && Boolean.TRUE.equals(fdoH.get("transient").value)
+            && "firefox".equals(fdoH.get("desktop-entry").value), "FDO Notify hints");
+        check(fdoR.readUint32() == -1, "FDO Notify expire_timeout -1");
+
+        /* Empty hints dict followed by expire_timeout=5000 */
+        DbusCodec.Writer fdoEmptyW = new DbusCodec.Writer();
+        fdoEmptyW.writeString("notify-send");
+        fdoEmptyW.writeUint32(0);
+        fdoEmptyW.writeString("");
+        fdoEmptyW.writeString("Hi");
+        fdoEmptyW.writeString("");
+        fdoEmptyW.writeStringArray(Collections.emptyList());
+        int[] emptyHints = fdoEmptyW.beginArray(8);
+        fdoEmptyW.endArray(emptyHints);
+        fdoEmptyW.writeInt32(5000);
+        DbusCodec.Reader fdoEmptyR = new DbusCodec.Reader(fdoEmptyW.toByteArray(), false);
+        fdoEmptyR.readString(); fdoEmptyR.readUint32(); fdoEmptyR.readString(); fdoEmptyR.readString(); fdoEmptyR.readString();
+        check(fdoEmptyR.readStringArray().isEmpty() && fdoEmptyR.readVarDict().isEmpty()
+            && fdoEmptyR.readUint32() == 5000, "FDO Notify empty hints + expire_timeout alignment");
+
+        /* 10d. Portal AddNotification(sa{sv}) with buttons aa{sv} */
+        DbusCodec.Writer paW = new DbusCodec.Writer();
+        paW.writeString("msg-7");
+        int[] paDict = paW.beginArray(8);
+        paW.align(8); paW.writeString("title"); paW.writeVariantString("New Message");
+        paW.align(8); paW.writeString("body"); paW.writeVariantString("Hello there");
+        paW.align(8); paW.writeString("priority"); paW.writeVariantString("urgent");
+        paW.align(8); paW.writeString("default-action"); paW.writeVariantString("app.open");
+        paW.align(8); paW.writeString("default-action-target"); paW.writeVariantInt32(77);
+        paW.align(8); paW.writeString("buttons"); paW.writeSignature("aa{sv}");
+        int[] btnsArr = paW.beginArray(4);
+        int[] btn0 = paW.beginArray(8);
+        paW.align(8); paW.writeString("label"); paW.writeVariantString("Reply");
+        paW.align(8); paW.writeString("action"); paW.writeVariantString("app.reply");
+        paW.align(8); paW.writeString("target"); paW.writeVariantString("thread-7");
+        paW.endArray(btn0);
+        paW.endArray(btnsArr);
+        paW.endArray(paDict);
+        DbusCodec.Reader paR = new DbusCodec.Reader(paW.toByteArray(), false);
+        check("msg-7".equals(paR.readString()), "AddNotification id");
+        Map<String, DbusCodec.Variant> paMap = paR.readVarDict();
+        check("New Message".equals(paMap.get("title").value)
+            && Integer.valueOf(77).equals(paMap.get("default-action-target").value)
+            && "aa{sv}".equals(paMap.get("buttons").sig), "AddNotification dict fields");
 
         System.out.println("DBUS_CODEC_TESTS_OK");
     }

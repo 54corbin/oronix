@@ -46,24 +46,6 @@ void surf_local_fixed(struct wl_client *c, struct wl_win *win, int popupId,
     *out_fy = to_fixed(win_d2v_y(win, ry) - oy, eff_s120);
 }
 
-static void unmap_stream_fit(const struct wl_win *win, float *x, float *y) {
-    if (!win || !win->stream_active || !win->stream_fit_active ||
-        win->stream_fit_w <= 0 || win->stream_fit_h <= 0 ||
-        win->stream_fit_src_w <= 0 || win->stream_fit_src_h <= 0) {
-        return;
-    }
-    double ux = ((double)(*x) - (double)win->stream_fit_x) *
-                (double)win->stream_fit_src_w / (double)win->stream_fit_w;
-    double uy = ((double)(*y) - (double)win->stream_fit_y) *
-                (double)win->stream_fit_src_h / (double)win->stream_fit_h;
-    if (!(ux == ux) || ux < 0.0) ux = 0.0;
-    else if (ux > (double)win->stream_fit_src_w) ux = (double)win->stream_fit_src_w;
-    if (!(uy == uy) || uy < 0.0) uy = 0.0;
-    else if (uy > (double)win->stream_fit_src_h) uy = (double)win->stream_fit_src_h;
-    *x = (float)ux;
-    *y = (float)uy;
-}
-
 static void dispatch_pointer_locked(struct wl_win *win, int popupId, int kind,
                              uint32_t timeMs, float x, float y, int arg) {
     int wi = (int)(win - g_wins);
@@ -95,11 +77,6 @@ static void dispatch_pointer_locked(struct wl_win *win, int popupId, int kind,
     struct wl_ptr_constraint *locked = (kind == 0 || kind == 1 || kind == 2)
                                        ? ptr_active_lock_for_win(c, wi) : NULL;
     if (locked) {
-        uint8_t fit_used = 0;
-        if (popupId == 0 && win->stream_active && win->stream_fit_active) {
-            unmap_stream_fit(win, &x, &y);
-            fit_used = 1;
-        }
         if (g_cursor.enabled && g_cursor.win_id == win->win_id &&
             g_cursor.active_src != WL_CURSOR_SRC_POINTER) {
             cursor_switch_to_pointer_locked(win, c);
@@ -107,7 +84,7 @@ static void dispatch_pointer_locked(struct wl_win *win, int popupId, int kind,
         if (kind == 0) {
             /* Locked pointer suppresses wl_pointer.motion; fallback non-captured moves still emit relative_motion. */
             if (c->ptr_view_valid && c->ptr_view_win_id == win->win_id &&
-                c->ptr_view_popup_id == popupId && c->ptr_view_fit == fit_used) {
+                c->ptr_view_popup_id == popupId) {
                 int32_t eff_s120 = win_eff_scale120(c, win);
                 int32_t dfx = to_fixed_delta(win_d2v_x(win, x - c->ptr_view_x), eff_s120);
                 int32_t dfy = to_fixed_delta(win_d2v_y(win, y - c->ptr_view_y), eff_s120);
@@ -122,7 +99,6 @@ static void dispatch_pointer_locked(struct wl_win *win, int popupId, int kind,
             c->ptr_view_y = y;
             c->ptr_view_win_id = win->win_id;
             c->ptr_view_popup_id = popupId;
-            c->ptr_view_fit = fit_used;
         } else {
             if (kind == 1) {
                 c->ptr_view_valid = 1;
@@ -130,7 +106,6 @@ static void dispatch_pointer_locked(struct wl_win *win, int popupId, int kind,
                 c->ptr_view_y = y;
                 c->ptr_view_win_id = win->win_id;
                 c->ptr_view_popup_id = popupId;
-                c->ptr_view_fit = fit_used;
             }
             if (send_ptr_button(c, timeMs, (uint32_t)arg, kind == 1 ? 1U : 0U)) {
                 send_pointer_frame(c);
@@ -141,31 +116,27 @@ static void dispatch_pointer_locked(struct wl_win *win, int popupId, int kind,
     }
 
     float rx = x, ry = y;
-    uint8_t fit_used = 0;
     if (popupId > 0) {
         struct wl_popup *p = find_popup(popupId);
         if (!p || p->win_idx != wi || !p->mapped || p->done_sent) return;
         root_sid = p->surf_id;
         hit_pi = (int)(p - g_popups);
     } else if (kind == 0 || kind == 1 || kind == 2) {
-        /* Hit-test popups in raw tile space before applying root-only stream aspect-fit unmapping. */
-        int pi = find_popup_at(wi, x, y);
-        if (pi < 0 && c->nptr_btns > 0 && c->ptr_grab_popup_id > 0) {
+        /* Hold implicit button grab on the active surface/popup while any button is depressed. */
+        int pi = -1;
+        if (c->nptr_btns > 0 && c->ptr_grab_popup_id > 0) {
             struct wl_popup *gp = find_popup(c->ptr_grab_popup_id);
             if (gp && gp->win_idx == wi && gp->mapped && !gp->done_sent) {
                 pi = (int)(gp - g_popups);
             }
+        } else if (c->nptr_btns == 0) {
+            pi = find_popup_at(wi, x, y);
         }
         if (pi >= 0) {
             hit_pi = pi;
             root_sid = g_popups[pi].surf_id;
             rx = x - (float)g_popups[pi].phys_x;
             ry = y - (float)g_popups[pi].phys_y;
-        } else if (win->stream_active && win->stream_fit_active) {
-            unmap_stream_fit(win, &x, &y);
-            rx = x;
-            ry = y;
-            fit_used = 1;
         }
     }
     if (kind == 4) {
@@ -220,17 +191,23 @@ static void dispatch_pointer_locked(struct wl_win *win, int popupId, int kind,
         int32_t eff_s120 = win_eff_scale120(c, win);
         int32_t dfx = 0, dfy = 0;
         if (kind == 0 && c->ptr_view_valid && c->ptr_view_win_id == win->win_id &&
-            c->ptr_view_popup_id == popupId && c->ptr_view_fit == fit_used) {
+            c->ptr_view_popup_id == popupId) {
             dfx = to_fixed_delta(win_d2v_x(win, x - c->ptr_view_x), eff_s120);
             dfy = to_fixed_delta(win_d2v_y(win, y - c->ptr_view_y), eff_s120);
         }
         struct wl_ptr_constraint *conf = ptr_active_confine_for_win(c, wi);
         uint32_t target;
         int32_t fx, fy;
+        int btn_grabbed = (!conf && c->nptr_btns > 0 && c->focused_ptr_surf != 0 &&
+                           surf_get(c, c->focused_ptr_surf) != NULL &&
+                           find_win_idx_for_surf(c, c->focused_ptr_surf) == wi);
         if (conf) {
             target = conf->surf_id;
             surf_local_fixed(c, win, popupId, target, x, y, eff_s120, &fx, &fy);
             ptr_constraint_clamp_pos(c, conf, &fx, &fy);
+        } else if (btn_grabbed) {
+            target = c->focused_ptr_surf;
+            surf_local_fixed(c, win, popupId, target, x, y, eff_s120, &fx, &fy);
         } else {
             if (kind == 1) {
                 win->ptr_constr_inhibited = 0;
@@ -265,7 +242,6 @@ static void dispatch_pointer_locked(struct wl_win *win, int popupId, int kind,
         c->ptr_view_y = y;
         c->ptr_view_win_id = win->win_id;
         c->ptr_view_popup_id = popupId;
-        c->ptr_view_fit = fit_used;
         if (kind == 0) {
             for (uint32_t i = 1; i < c->objs_hi; i++) {
                 if (c->objs[i].type != OBJ_POINTER) continue;
@@ -273,8 +249,7 @@ static void dispatch_pointer_locked(struct wl_win *win, int popupId, int kind,
                 mb_u32(&m, timeMs); mb_i32(&m, fx); mb_i32(&m, fy);
                 wl_send_raw(c, i, 2, m.b, m.n, -1); /* wl_pointer.motion */
             }
-            if ((dfx != 0 || dfy != 0) &&
-                !(win->stream_active && win->ptr_lock_reported && !win->stream_ptr_locked)) {
+            if (dfx != 0 || dfy != 0) {
                 uint64_t tus = timeMs ? ((uint64_t)timeMs * 1000ULL) : now_us();
                 send_relative_motion(c, tus, dfx, dfy, dfx, dfy);
             }
@@ -287,6 +262,28 @@ static void dispatch_pointer_locked(struct wl_win *win, int popupId, int kind,
             if (c->nptr_btns == 0) c->ptr_grab_popup_id = 0;
         }
         send_pointer_frame(c);
+        if (!conf && kind == 2 && btn_grabbed && c->nptr_btns == 0) {
+            /* Implicit button grab ended: if pointer now rests on another surface inside
+             * the same surface tree, transition focus cleanly without a spurious enter. */
+            struct wl_surf *rs = surf_get(c, root_sid);
+            if (rs) {
+                float vx = win_d2v_x(win, rx), vy = win_d2v_y(win, ry);
+                double sc = eff_s120 > 0 ? (double)eff_s120 : 120.0;
+                double lx = (double)vx * 120.0 / sc;
+                double ly = (double)vy * 120.0 / sc;
+                uint32_t nt = 0;
+                int32_t nox_l = 0, noy_l = 0;
+                if (wl_surf_tree_hit_test(c, rs, -rs->c_gx, -rs->c_gy, lx, ly,
+                                          0, 0, &nt, &nox_l, &noy_l) && nt != c->focused_ptr_surf) {
+                    float nox_px = (float)((double)nox_l * sc / 120.0);
+                    float noy_px = (float)((double)noy_l * sc / 120.0);
+                    int32_t nfx = to_fixed(vx - nox_px, eff_s120);
+                    int32_t nfy = to_fixed(vy - noy_px, eff_s120);
+                    ensure_pointer_at_locked(c, nt, timeMs, nfx, nfy);
+                    target = nt;
+                }
+            }
+        }
         if (!conf) ptr_constraints_maybe_activate_for_surf(c, target);
     }
     flush_or_wake(c);
@@ -396,38 +393,6 @@ Java_today_honkai_oronix_WaylandServer_nativePointer(JNIEnv *env, jclass cls, ji
     drain_cbs(env);
 }
 
-static void stream_ensure_ptr_for_lock_locked(struct wl_client *c, struct wl_win *win,
-                                              struct wl_ptr_constraint *want) {
-    uint32_t target = (want && want->surf_id) ? want->surf_id : win->surf_id;
-    if (!target) return;
-    if (c->focused_ptr_surf != target) {
-        int32_t fx = 0, fy = 0;
-        int32_t lw = 0, lh = 0;
-        struct wl_surf *ws = surf_get(c, target);
-        if (ws && surf_log_size(ws, &lw, &lh) && lw > 0 && lh > 0) {
-            fx = lw * 128;
-            fy = lh * 128;
-        } else if (win->phys_w > 0 && win->phys_h > 0) {
-            int32_t s120 = win_eff_scale120(c, win);
-            lw = phys_to_log(win->phys_w, s120);
-            lh = phys_to_log(win->phys_h, s120);
-            if (lw > 0 && lh > 0) {
-                fx = lw * 128;
-                fy = lh * 128;
-            }
-        }
-        if (want && want->has_region) ptr_constraint_clamp_pos(c, want, &fx, &fy);
-        ensure_pointer_enter(c, target, fx, fy);
-        send_pointer_frame(c);
-    } else if (want && want->has_region && c->ptr_pos_valid) {
-        int32_t fx = c->ptr_fx, fy = c->ptr_fy;
-        ptr_constraint_clamp_pos(c, want, &fx, &fy);
-        if (fx != c->ptr_fx || fy != c->ptr_fy) {
-            ensure_pointer_at_locked(c, target, now_ms(), fx, fy);
-        }
-    }
-}
-
 JNIEXPORT void JNICALL
 Java_today_honkai_oronix_WaylandServer_nativePointerRelative(JNIEnv *env, jclass cls, jint winId,
                                                              jfloat dx, jfloat dy, jlong timeUs) {
@@ -438,13 +403,6 @@ Java_today_honkai_oronix_WaylandServer_nativePointerRelative(JNIEnv *env, jclass
         struct wl_client *c = &g_clients[win->client_idx];
         if (c->in_use && !c->dead) {
             c->ptr_view_valid = 0;
-            int wi = (int)(win - g_wins);
-            if (win->stream_active && win->stream_ptr_locked && win->focused &&
-                (!c->focused_ptr_surf || find_win_idx_for_surf(c, c->focused_ptr_surf) != wi)) {
-                struct wl_ptr_constraint *want = ptr_wanted_lock_for_win(c, wi);
-                stream_ensure_ptr_for_lock_locked(c, win, want);
-                if (want) ptr_constraint_maybe_activate(c, want);
-            }
             if (c->focused_ptr_surf) {
                 /* Raw logical relative counts (1:1 for captured mouse, mm-normalized for captured touchpad):
                  * never attenuate by virtual-resolution ratio or HiDPI fractional scale. */
@@ -475,49 +433,6 @@ Java_today_honkai_oronix_WaylandServer_nativePointerUnlock(JNIEnv *env, jclass c
             ptr_constraints_unlock_win(c, wi, 1, 1);
             flush_or_wake(c);
         }
-    }
-    pthread_mutex_unlock(&g_lock);
-    drain_cbs(env);
-}
-
-JNIEXPORT void JNICALL
-Java_today_honkai_oronix_WaylandServer_nativeStreamSetPointerLock(
-    JNIEnv *env, jclass cls, jint winId, jboolean locked) {
-    (void)cls;
-    pthread_mutex_lock(&g_lock);
-    struct wl_win *win = find_win(winId);
-    if (!win || !win->in_use) {
-        pthread_mutex_unlock(&g_lock);
-        return;
-    }
-    int wi = (int)(win - g_wins);
-    struct wl_client *c = &g_clients[win->client_idx];
-    if (!c->in_use || c->dead) {
-        pthread_mutex_unlock(&g_lock);
-        return;
-    }
-    invalidate_client_ptr_view_locked(c, win->win_id);
-    if (locked) {
-        if (!win->stream_active || win->stream_culled) {
-            pthread_mutex_unlock(&g_lock);
-            return;
-        }
-        win->stream_ptr_locked = 1;
-        win->ptr_constr_inhibited = 0;
-        struct wl_ptr_constraint *want = ptr_wanted_lock_for_win(c, wi);
-        if (want && want->surf_id) {
-            stream_ensure_ptr_for_lock_locked(c, win, want);
-            if (win->focused) {
-                ptr_constraint_maybe_activate(c, want);
-            }
-        }
-        sync_client_ptr_locks(c);
-        flush_or_wake(c);
-    } else {
-        win->stream_ptr_locked = 0;
-        ptr_locks_deactivate_win(c, wi, 1, 1);
-        sync_client_ptr_locks(c);
-        flush_or_wake(c);
     }
     pthread_mutex_unlock(&g_lock);
     drain_cbs(env);
@@ -946,15 +861,12 @@ static int dispatch_touch_locked(struct wl_win *win, int popupId, int kind,
             root_sid = p->surf_id;
             hit_pi = (int)(p - g_popups);
         } else {
-            /* Hit-test popups in raw tile space before applying root-only stream aspect-fit unmapping. */
             int pi = find_popup_at(wi, x, y);
             if (pi >= 0) {
                 hit_pi = pi;
                 root_sid = g_popups[pi].surf_id;
                 base_x = (float)g_popups[pi].phys_x;
                 base_y = (float)g_popups[pi].phys_y;
-            } else {
-                unmap_stream_fit(win, &x, &y);
             }
         }
         dismiss_win_grabbed_popups(wi, hit_pi);
@@ -977,7 +889,6 @@ static int dispatch_touch_locked(struct wl_win *win, int popupId, int kind,
                 .active = 1, .pid = pid, .surf_id = target,
                 .ox = win_d2v_x(win, base_x) + ox, .oy = win_d2v_y(win, base_y) + oy,
                 .popup_id = popupId,
-                .on_popup = (popupId > 0 || hit_pi >= 0) ? 1U : 0U,
             };
         } else {
             emit = 0;
@@ -986,7 +897,6 @@ static int dispatch_touch_locked(struct wl_win *win, int popupId, int kind,
         emit = 0;
         for (int i = 0; i < MAX_TOUCH_PTS; i++) {
             if (win->touches[i].active && win->touches[i].pid == pid && win->touches[i].popup_id == popupId) {
-                if (!win->touches[i].on_popup) unmap_stream_fit(win, &x, &y);
                 lx_px = win_d2v_x(win, x) - win->touches[i].ox;
                 ly_px = win_d2v_y(win, y) - win->touches[i].oy;
                 emit = 1;

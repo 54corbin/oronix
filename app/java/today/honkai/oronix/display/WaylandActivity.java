@@ -44,6 +44,7 @@ import today.honkai.oronix.R;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.input.InputPrefs;
 import today.honkai.oronix.input.WaylandImeController;
 import today.honkai.oronix.input.WaylandImeHost;
 import today.honkai.oronix.input.WaylandInputController;
@@ -133,7 +134,7 @@ public final class WaylandActivity extends Activity
                 boolean willAutoProject = PrefsStore.isExtAutoProjectEnabled(WaylandActivity.this)
                     && !ExternalDisplayController.getInstance().shouldAutoYieldToNativeDesktop(WaylandActivity.this);
                 boolean nativeOnly = ExternalDisplayLogic.EXT_MODE_NATIVE_DESKTOP.equals(
-                    PrefsStore.getExtDisplayMode(WaylandActivity.this));
+                    DisplayPrefs.getExtDisplayMode(WaylandActivity.this));
                 if (display != null && !willAutoProject && !nativeOnly
                         && !ExternalDisplayController.isProjecting()) {
                     showExtQuickPill(display);
@@ -442,10 +443,6 @@ public final class WaylandActivity extends Activity
         viewport.onSurfaceChanged(holder, width, height);
     }
 
-    void reattachSurface() {
-        viewport.reattachSurface();
-    }
-
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
         viewport.cancelPendingReattach();
@@ -483,8 +480,8 @@ public final class WaylandActivity extends Activity
         return viewport.isImeOverlay() ? viewport.getImeInsetBottom() : 0;
     }
     @Override public void setImeButtonExclusionRect(Rect rect) { viewport.setKbdGestureExclusionRect(rect); }
-    @Override public String getHwKbdMode() { return PrefsStore.getLocalHwKbdMode(this); }
-    @Override public String getHwKbdImeWindowMode() { return PrefsStore.getLocalHwKbdImeWindowMode(this); }
+    @Override public String getHwKbdMode() { return DisplayPrefs.getLocalHwKbdMode(this); }
+    @Override public String getHwKbdImeWindowMode() { return InputPrefs.getLocalHwKbdImeWindowMode(this); }
     @Override public int getActiveVirtualModMask() { return input != null ? input.getActiveVirtualModMask() : 0; }
 
     /* --- WaylandInputController.Host --- */

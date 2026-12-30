@@ -3,6 +3,7 @@ package today.honkai.oronix.distro;
 import android.content.Context;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -14,8 +15,7 @@ import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.GuestPathResolver;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.display.ViewportLayoutLogic;
-import today.honkai.oronix.gpu.TurnipLogic;
-import today.honkai.oronix.gpu.TurnipStore;
+import today.honkai.oronix.gpu.GpuDriverStore;
 import today.honkai.oronix.input.ImePolicyLogic;
 
 public final class Instance {
@@ -130,8 +130,10 @@ public final class Instance {
     public boolean fakeRoot = true;
     public String username = ""; /* empty = root; kept empty on legacy JSON load so /root stays intact */
     public boolean sharedSsh;
+    public boolean usbBridgeEnabled = false;
+    public boolean apiBridgeEnabled = false;
     public String baseProfile = GuestConfigLogic.BASE_PROFILE_DESKTOP;
-    public String guestGpuMode = ""; /* "" = legacy/unspecified; "default" | "pinned" | "mesa" */
+    public String guestGpuMode = ""; /* "" = by base profile; "default" | "pinned" | "mesa" */
     public String extraEnv = "";
 
     public volatile long cachedSizeBytes = -1L;
@@ -166,28 +168,33 @@ public final class Instance {
     static final class EffectiveVkIcd {
         final String path;
         final boolean custom;
+        final Map<String, String> guestEnv;
 
         EffectiveVkIcd(String path, boolean custom) {
+            this(path, custom, Collections.emptyMap());
+        }
+
+        EffectiveVkIcd(String path, boolean custom, Map<String, String> guestEnv) {
             this.path = path != null ? path : "";
             this.custom = custom;
+            this.guestEnv = GuestConfigLogic.filterSafeGpuEnv(guestEnv);
         }
     }
 
+    /**
+     * The Vulkan ICD the instance loads: a custom ICD, else its guest driver by guest GPU mode, else lavapipe
+     * from the base's stock Mesa.
+     */
     EffectiveVkIcd resolveEffectiveVkIcd(Context ctx) {
         String custom = (vkIcd != null ? vkIcd : PrefsStore.getVkIcd(ctx)).trim();
         if (!custom.isEmpty()) return new EffectiveVkIcd(custom, true);
         File rf = rootfsDir();
         if (!rf.isDirectory()) return new EffectiveVkIcd("", false);
-        if (!GuestConfigLogic.GUEST_GPU_MODE_MESA.equals(effectiveGuestGpuMode(ctx))) {
-            TurnipLogic.ResolvedGuestIcd builtIn = TurnipStore.resolveBuiltInGuestIcd(ctx, rf);
-            if (builtIn != null && !builtIn.guestPath.isEmpty()) return new EffectiveVkIcd(builtIn.guestPath, false);
-        }
+        GpuDriverStore.Installed driver = GpuDriverStore.instanceGuest(ctx, this);
+        if (driver != null) return new EffectiveVkIcd(driver.guestPath(), false, GpuDriverStore.guestEnv(driver));
         SharedNixStore.sharedNixDir(ctx);
-        File fb = GuestPathResolver.resolveGuestPath(rf, InstanceProvisioner.FALLBACK_VK_ICD);
-        if (fb != null && fb.isFile()) return new EffectiveVkIcd(InstanceProvisioner.FALLBACK_VK_ICD, false);
-        File panFb = GuestPathResolver.resolveGuestPath(rf, InstanceProvisioner.FALLBACK_PANVK_ICD);
-        if (panFb != null && panFb.isFile()) return new EffectiveVkIcd(InstanceProvisioner.FALLBACK_PANVK_ICD, false);
-        return new EffectiveVkIcd("", false);
+        File lvp = GuestPathResolver.resolveGuestPath(rf, GuestConfigLogic.LVP_VK_ICD);
+        return new EffectiveVkIcd(lvp != null && lvp.isFile() ? GuestConfigLogic.LVP_VK_ICD : "", false);
     }
 
     String effectiveVkIcd(Context ctx) {
@@ -269,11 +276,8 @@ public final class Instance {
         return GuestConfigLogic.normalizeBaseProfile(baseProfile);
     }
 
-    public String effectiveGuestGpuMode(Context ctx) {
-        String explicit = GuestConfigLogic.normalizeExplicitGuestGpuMode(guestGpuMode);
-        if (!explicit.isEmpty()) return explicit;
-        return GuestConfigLogic.resolveLegacyGuestGpuMode(
-            guestGpuMode, effectiveBaseProfile(), TurnipStore.hasPerInstanceGuestDriver(ctx, this));
+    public String effectiveGuestGpuMode() {
+        return GuestConfigLogic.normalizeGuestGpuMode(guestGpuMode, effectiveBaseProfile());
     }
 
     JSONObject toJson() throws JSONException {
@@ -296,6 +300,8 @@ public final class Instance {
         o.put("fakeRoot", fakeRoot);
         if (username != null && !username.isEmpty()) o.put("username", username);
         if (sharedSsh) o.put("sharedSsh", true);
+        if (usbBridgeEnabled) o.put("usbBridgeEnabled", true);
+        if (apiBridgeEnabled) o.put("apiBridgeEnabled", true);
         o.put("baseProfile", effectiveBaseProfile());
         String normGpuMode = GuestConfigLogic.normalizeExplicitGuestGpuMode(guestGpuMode);
         if (!normGpuMode.isEmpty()) o.put("guestGpuMode", normGpuMode);
@@ -346,6 +352,8 @@ public final class Instance {
             inst.username = GuestConfigLogic.sanitizeUsername(o.optString("username", ""));
         }
         inst.sharedSsh = o.optBoolean("sharedSsh", false);
+        inst.usbBridgeEnabled = o.optBoolean("usbBridgeEnabled", false);
+        inst.apiBridgeEnabled = o.optBoolean("apiBridgeEnabled", false);
         inst.baseProfile = GuestConfigLogic.normalizeBaseProfile(
             o.optString("baseProfile", GuestConfigLogic.BASE_PROFILE_DESKTOP));
         if (o.has("guestGpuMode") && !o.isNull("guestGpuMode")) {

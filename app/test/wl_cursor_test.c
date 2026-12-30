@@ -230,7 +230,8 @@ static void test_suite1_protocol_and_roles(void) {
     assert(!g_clients[0].dead && find_ev(1, 0) < 0);
     assert(g_clients[0].cursor_mode == WL_CURSOR_UNSET);
 
-    /* 1b. Staging cleanup when unassigned surface with SHM buffer is reassigned to toplevel */
+    /* 1b. Staging cleanup when unassigned surface with SHM buffer is reassigned to subsurface
+     *     (xdg_wm_base.get_xdg_surface forbids surfaces with committed buffers per xdg-shell spec) */
     send_u32_1(0, 3, 0, 101);
     create_shm_buf(0, 200, 201, 16, 16, 0, 0xFF112233U);
     send_attach_commit(0, 101, 201, 0, 0);
@@ -238,11 +239,10 @@ static void test_suite1_protocol_and_roles(void) {
     struct wl_surf *s101 = surf_get(&g_clients[0], 101);
     assert(s101 && s101->cursor_pix != NULL && s101->cursor_has_buf == 1);
     pthread_mutex_unlock(&g_lock);
-    send_u32_2(0, 5, 2, 102, 101); /* get_xdg_surface */
-    send_u32_1(0, 102, 1, 103);    /* get_toplevel -> clears staging cursor_pix! */
+    send_u32_3(0, 6, 1, 102, 101, 20); /* get_subsurface -> clears staging cursor_pix! */
     pthread_mutex_lock(&g_lock);
     s101 = surf_get(&g_clients[0], 101);
-    assert(s101 && s101->cursor_pix == NULL && s101->cursor_has_buf == 0 && s101->win_idx >= 0);
+    assert(s101 && s101->cursor_pix == NULL && s101->cursor_has_buf == 0 && s101->sub != NULL);
     pthread_mutex_unlock(&g_lock);
 
     /* 1c. Permanent cursor role: set_cursor(100), then set_cursor(0), then get_subsurface(100) -> error! */

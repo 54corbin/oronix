@@ -35,8 +35,12 @@ import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.distro.SharedNixStore;
 import today.honkai.oronix.platform.AudioFocusLogic;
+import today.honkai.oronix.platform.PlatformPrefs;
 import today.honkai.oronix.platform.ReliabilityUi;
+import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.store.NixGcHelper;
+import today.honkai.oronix.widget.FormBuilder;
+import today.honkai.oronix.widget.UiKit;
 
 /**
  * System & runtime settings sections: Bind Mounts, Storage & Cache, Audio & Microphone,
@@ -69,10 +73,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
 
     private void onRecordStreamsChanged(boolean active) {
         mainHandler.post(() -> {
-            Activity act = host.activity();
-            if (act != null && !act.isFinishing() && !act.isDestroyed()) {
-                host.render();
-            }
+            if (host.isAlive()) host.scheduleRender();
         });
     }
 
@@ -88,7 +89,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
         if (pendingStorageCheck) {
             pendingStorageCheck = false;
             if (SystemSettingsIntents.hasAllFilesAccess(act)) {
-                String msg = LinuxService.runningCount() > 0
+                String msg = SessionManager.runningCount() > 0
                     ? I18n.t(S.main_storage_granted_restart)
                     : I18n.t(S.main_storage_granted);
                 Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
@@ -118,7 +119,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
             if (pendingMicPermCheck) {
                 pendingMicPermCheck = false;
                 if (SystemSettingsIntents.hasRecordAudioPermission(act)) {
-                    PrefsStore.setMicEnabled(act, true);
+                    LinuxService.setMicEnabled(act, true);
                     Toast.makeText(act, I18n.t(S.setsec_audio_mic_granted), Toast.LENGTH_SHORT).show();
                     host.render();
                     return;
@@ -173,10 +174,10 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
         } else if (req == REQ_MIC) {
             boolean granted = SystemSettingsIntents.hasRecordAudioPermission(act);
             if (granted) {
-                PrefsStore.setMicEnabled(act, true);
+                LinuxService.setMicEnabled(act, true);
                 Toast.makeText(act, I18n.t(S.setsec_audio_mic_granted), Toast.LENGTH_SHORT).show();
             } else {
-                PrefsStore.setMicEnabled(act, false);
+                LinuxService.setMicEnabled(act, false);
                 boolean blocked = !act.shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO);
                 Toast.makeText(act,
                     I18n.t(blocked ? S.setsec_audio_mic_denied_settings : S.setsec_audio_mic_denied),
@@ -206,7 +207,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
                 renderPermissions(form);
                 break;
             case SettingsSectionActivity.SECTION_RELIABILITY:
-                ReliabilityUi.renderReliabilitySection(host.activity(), host.palette(), host.page(), host::render);
+                ReliabilityUi.renderReliabilitySection(host.activity(), host.palette(), host.page(), form, host::render);
                 break;
             default:
                 break;
@@ -250,9 +251,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
             return;
         }
         host.page().setTitle(inst != null ? I18n.t(S.setsec_binds_inst_title) : I18n.t(S.main_set_binds));
-        host.page().setSubtitle(inst != null
-            ? I18n.t(S.setsec_binds_inst_sub, inst.name)
-            : I18n.t(S.setsec_binds_global_sub));
+        host.page().setSubtitle(inst != null ? inst.name : null);
 
         String extRoot = Environment.getExternalStorageDirectory().getAbsolutePath();
         String effectiveRaw = readEffectiveBindsRaw();
@@ -308,7 +307,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
                     persistBindsRaw(next, false);
                     host.render();
                 });
-                card.info(e.host + "  \u2192  " + e.guest, sub, rm).lastRow().setTitleSizeSp(14f);
+                card.info(e.host + "  \u2192  " + e.guest + (e.readOnly ? " (ro)" : ""), sub, rm).lastRow().setTitleSizeSp(14f);
             }
         });
 
@@ -343,7 +342,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
                         Toast.LENGTH_SHORT).show();
                     return;
                 }
-                entries.add(new GuestConfigLogic.BindEntry(hostPath, guestPath));
+                entries.add(new GuestConfigLogic.BindEntry(hostPath, guestPath, false));
                 persistBindsRaw(GuestConfigLogic.formatBindEntries(entries), false);
                 Toast.makeText(act, I18n.t(S.setsec_binds_added_guest, guestPath), Toast.LENGTH_SHORT).show();
                 host.render();
@@ -387,7 +386,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
                         guestField.setError(I18n.t(S.setsec_binds_max_toast, GuestConfigLogic.MAX_USER_BINDS));
                         return;
                     }
-                    entries.add(new GuestConfigLogic.BindEntry(hPath, gPath));
+                    entries.add(new GuestConfigLogic.BindEntry(hPath, gPath, false));
                     bindHostDraft = "";
                     bindGuestDraft = "";
                     persistBindsRaw(GuestConfigLogic.formatBindEntries(entries), false);
@@ -478,18 +477,9 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
         Activity act = host.activity();
         UiKit.Palette p = host.palette();
         host.page().setTitle(I18n.t(S.main_set_storage));
-        host.page().setSubtitle(I18n.t(S.setsec_stor_sub));
+        host.page().setSubtitle(null);
 
-        boolean bsCached = InstanceProvisioner.isBootstrapCached(act);
-        File bsFile = InstanceProvisioner.cachedBootstrapTar(act);
         File nixDir = SharedNixStore.sharedNixDir(act);
-
-        String bsSub = bsCached
-            ? I18n.t(S.setsec_stor_bs_size, InstanceStore.formatBytes(bsFile.length()), bsFile.getName())
-            : I18n.t(S.setsec_stor_bs_none);
-        LinearLayout bsPill = UiKit.pill(act, bsCached ? I18n.t(S.setsec_stor_cached) : I18n.t(S.setsec_stor_uncached),
-            bsCached ? p.greenPill : p.surfaceMuted,
-            bsCached ? p.greenPillText : p.textSecondary, 0, 24, 11.5f, 999f);
 
         long cachedNixBytes = SharedNixStore.getCachedSharedNixSize();
         String nixSub = nixDir.getAbsolutePath() + "\n" + (calculatingNix
@@ -506,7 +496,6 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
         calcBtn.setOnClickListener(v -> calculateStorageSizesAsync());
 
         form.card(6, card -> card
-            .info(I18n.t(S.setsec_stor_bs_title), bsSub, bsPill)
             .info(I18n.t(S.setsec_stor_nix_title), nixSub, calcBtn));
 
         /* Per-instance private storage */
@@ -558,27 +547,9 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
         form.addView(privNote, 0);
 
         form.section(I18n.t(S.setsec_stor_sec_ops), card -> {
-            card.nav(
-                bsCached ? I18n.t(S.setsec_stor_bs_redl) : I18n.t(S.setsec_stor_bs_dl),
-                I18n.t(S.setsec_stor_bs_dl_sub, PrefsStore.mirrorLabel(act)),
-                this::downloadBootstrapCache);
-            if (bsCached) {
-                card.action(I18n.t(S.setsec_stor_bs_del),
-                    I18n.t(S.setsec_stor_bs_del_sub, InstanceStore.formatBytes(bsFile.length())),
-                    true,
-                    () -> UiKit.styledConfirmDialog(act, p, I18n.t(S.setsec_stor_bs_del_title),
-                        I18n.t(S.setsec_stor_bs_del_msg, bsFile.getName(), InstanceStore.formatBytes(bsFile.length())),
-                        I18n.t(S.common_delete), true, () -> {
-                            InstanceProvisioner.deleteBootstrapCache(act);
-                            Toast.makeText(act, I18n.t(S.setsec_stor_bs_del_toast), Toast.LENGTH_SHORT).show();
-                            host.render();
-                        }));
-            }
             card.action(I18n.t(S.setsec_stor_gc_title), I18n.t(S.setsec_stor_gc_sub), true,
                 () -> NixGcHelper.confirmAndRunGc(act, p, host::render));
         });
-
-        form.footer(I18n.t(S.setsec_stor_footer));
     }
 
     /* ======================== AUDIO & MICROPHONE ======================== */
@@ -586,7 +557,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
     private void renderAudio(FormBuilder form) {
         Activity act = host.activity();
         host.page().setTitle(I18n.t(S.main_set_audio));
-        host.page().setSubtitle(I18n.t(S.setsec_audio_sub));
+        host.page().setSubtitle(null);
 
         List<FormBuilder.RadioOption> opts = Arrays.asList(
             FormBuilder.RadioOption.of(AudioFocusLogic.POLICY_STANDARD,
@@ -596,47 +567,33 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
             FormBuilder.RadioOption.of(AudioFocusLogic.POLICY_IGNORE,
                 I18n.t(S.setsec_audio_focus_ignore_title), I18n.t(S.setsec_audio_focus_ignore_sub))
         );
-        form.radioSection(I18n.t(S.main_set_audio_focus), opts, PrefsStore.getAudioFocusPolicy(act), key -> {
-            PrefsStore.setAudioFocusPolicy(act, key);
+        form.radioSection(I18n.t(S.main_set_audio_focus), opts, PlatformPrefs.getAudioFocusPolicy(act), key -> {
+            LinuxService.setAudioFocusPolicy(act, key);
             host.render();
-        }).footer(I18n.t(S.setsec_audio_focus_footer));
+        });
 
         boolean micPerm = SystemSettingsIntents.hasRecordAudioPermission(act);
         boolean micPref = PrefsStore.isMicEnabled(act);
         boolean micEffective = AudioFocusLogic.isEffectiveMicEnabled(micPref, micPerm);
-        String micSub;
-        if (micEffective) {
-            if (LinuxService.isMicFgsDeferred()) {
-                micSub = I18n.t(S.setsec_audio_mic_sub_deferred);
-            } else if (PulseServer.hasActiveRecordStreams()) {
-                micSub = I18n.t(S.setsec_audio_mic_sub_active);
-            } else {
-                micSub = I18n.t(S.setsec_audio_mic_sub_on);
-            }
-        } else if (micPref) {
-            micSub = I18n.t(S.setsec_audio_mic_sub_need_perm);
-        } else {
-            micSub = I18n.t(S.setsec_audio_mic_sub_off);
-        }
 
         form.section(I18n.t(S.setsec_audio_mic_sec), card -> {
-            card.toggle(I18n.t(S.setsec_audio_mic_title), micSub, micEffective, on -> {
+            card.toggle(I18n.t(S.setsec_audio_mic_title), formatMicSubtitle(act), micEffective, (row, on) -> {
                 if (on) {
                     if (SystemSettingsIntents.hasRecordAudioPermission(act)) {
-                        PrefsStore.setMicEnabled(act, true);
-                        host.render();
+                        LinuxService.setMicEnabled(act, true);
+                        row.setSubtitle(formatMicSubtitle(act));
                     } else {
-                        /* Re-render immediately so the switch stays OFF beneath the pending OS dialog. */
-                        host.render();
+                        /* Keep switch visually OFF beneath the pending OS dialog without tearing down the page. */
+                        row.setSwitchCheckedSilent(false);
                         act.requestPermissions(new String[]{ Manifest.permission.RECORD_AUDIO }, REQ_MIC);
                     }
                 } else {
-                    PrefsStore.setMicEnabled(act, false);
-                    host.render();
+                    LinuxService.setMicEnabled(act, false);
+                    row.setSubtitle(formatMicSubtitle(act));
                 }
             });
             if (!micPerm) {
-                card.action(I18n.t(S.setsec_audio_mic_perm_title), I18n.t(S.setsec_audio_mic_perm_sub), false,
+                card.action(I18n.t(S.setsec_audio_mic_perm_title), null, false,
                     () -> {
                         pendingMicPermCheck = true;
                         SystemSettingsIntents.openAppDetailsSettings(act);
@@ -652,10 +609,22 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
             FormBuilder.RadioOption.of(AudioFocusLogic.MIC_PRESET_UNPROCESSED,
                 I18n.t(S.setsec_audio_mic_preset_raw_title), I18n.t(S.setsec_audio_mic_preset_raw_sub))
         );
-        form.radioSection(I18n.t(S.setsec_audio_mic_preset_sec), presetOpts, PrefsStore.getMicPreset(act), key -> {
-            PrefsStore.setMicPreset(act, key);
+        form.radioSection(I18n.t(S.setsec_audio_mic_preset_sec), presetOpts, PlatformPrefs.getMicPreset(act), key -> {
+            LinuxService.setMicPreset(act, key);
             host.render();
         }).footer(I18n.t(S.setsec_audio_mic_footer));
+    }
+
+    private static String formatMicSubtitle(Activity act) {
+        boolean micPerm = SystemSettingsIntents.hasRecordAudioPermission(act);
+        boolean micPref = PrefsStore.isMicEnabled(act);
+        boolean micEffective = AudioFocusLogic.isEffectiveMicEnabled(micPref, micPerm);
+        if (micEffective) {
+            if (LinuxService.isMicFgsDeferred()) return I18n.t(S.setsec_audio_mic_sub_deferred);
+            if (PulseServer.hasActiveRecordStreams()) return I18n.t(S.setsec_audio_mic_sub_active);
+            return null;
+        }
+        return micPref ? I18n.t(S.setsec_audio_mic_sub_need_perm) : null;
     }
 
     /* ======================== RENDERING & COMPATIBILITY ======================== */
@@ -663,7 +632,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
     private void renderCompat(FormBuilder form) {
         Activity act = host.activity();
         host.page().setTitle(I18n.t(S.main_set_compat_render));
-        host.page().setSubtitle(I18n.t(S.setsec_compat_page_sub));
+        host.page().setSubtitle(null);
 
         String icd = PrefsStore.getVkIcd(act);
 
@@ -698,7 +667,7 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
     private void renderPermissions(FormBuilder form) {
         Activity act = host.activity();
         host.page().setTitle(I18n.t(S.main_set_permissions));
-        host.page().setSubtitle(I18n.t(S.setsec_perm_page_sub));
+        host.page().setSubtitle(null);
 
         boolean storageGranted = SystemSettingsIntents.hasAllFilesAccess(act);
         boolean battIgnored = SystemSettingsIntents.isIgnoringBatteryOptimizations(act);
@@ -771,27 +740,6 @@ final class SettingsSystemSection implements SettingsSectionActivity.SectionCont
             err -> {
                 calculatingNix = false;
                 host.render();
-            });
-    }
-
-    private void downloadBootstrapCache() {
-        Activity act = host.activity();
-        UiKit.Palette p = host.palette();
-        Context app = act.getApplicationContext();
-        AsyncActionRunner.runWithProgress(act, p, I18n.t(S.setsec_stor_dl_title),
-            I18n.t(S.common_preparing), false, I18n.t(S.setsec_op_failed),
-            (cancel, progress) -> {
-                InstanceProvisioner.ensureBootstrapTar(app, true, progress);
-                progress.onStage(I18n.t(S.setsec_stor_dl_done), 100);
-            },
-            () -> {
-                Toast.makeText(act, I18n.t(S.setsec_stor_bs_updated), Toast.LENGTH_SHORT).show();
-                host.render();
-            },
-            null,
-            e -> {
-                host.render();
-                AsyncActionRunner.showError(act, p, I18n.t(S.setsec_op_failed), e);
             });
     }
 }

@@ -9,14 +9,15 @@ import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
-import android.text.TextUtils;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
-import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
-import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -33,114 +34,128 @@ import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.SystemSettingsIntents;
 import today.honkai.oronix.core.UpdateManifestLogic;
+import today.honkai.oronix.display.DisplayPrefs;
 import today.honkai.oronix.display.ExternalDisplayController;
 import today.honkai.oronix.display.WindowTaskMatcher;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.distro.SharedNixStore;
+import today.honkai.oronix.distro.SystemRuntime;
+import today.honkai.oronix.gpu.GpuCatalogLogic;
 import today.honkai.oronix.gpu.GpuDeviceProbe;
 import today.honkai.oronix.gpu.TurnipActivity;
 import today.honkai.oronix.gpu.TurnipLogic;
 import today.honkai.oronix.gpu.TurnipStore;
-import today.honkai.oronix.platform.CastServer;
+import today.honkai.oronix.input.InputPrefs;
+import today.honkai.oronix.platform.PlatformPrefs;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.ReliabilityUi;
+import today.honkai.oronix.platform.RuntimeAbiProbe;
+import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.UpdateHubStore;
 import today.honkai.oronix.portal.PortalBridge;
 import today.honkai.oronix.store.NixGcHelper;
 import today.honkai.oronix.store.SourcesActivity;
-import today.honkai.oronix.store.StorePrefs;
+import today.honkai.oronix.core.StorePrefs;
 import today.honkai.oronix.template.ConfigSyncStore;
-import today.honkai.oronix.template.TemplateLogic;
 import today.honkai.oronix.template.TemplateStore;
 import today.honkai.oronix.template.TemplatesActivity;
 import today.honkai.oronix.ui.AsyncActionRunner;
 import today.honkai.oronix.ui.ComponentsActivity;
 import today.honkai.oronix.ui.CreateInstanceActivity;
-import today.honkai.oronix.ui.FormBuilder;
+import today.honkai.oronix.widget.FormBuilder;
 import today.honkai.oronix.ui.GuideBanners;
 import today.honkai.oronix.ui.InstanceDetailActivity;
 import today.honkai.oronix.ui.LogActivity;
 import today.honkai.oronix.ui.MirrorsActivity;
 import today.honkai.oronix.ui.OronixActivity;
 import today.honkai.oronix.ui.RunningTasksDialog;
-import today.honkai.oronix.ui.SelectionDialog;
+import today.honkai.oronix.widget.SelectionDialog;
 import today.honkai.oronix.ui.SettingsSearchLogic;
 import today.honkai.oronix.ui.SettingsSectionActivity;
-import today.honkai.oronix.ui.UiKit;
+import today.honkai.oronix.widget.UiKit;
 
 public final class MainActivity extends OronixActivity {
     private static final int REQ_STORAGE = 303;
+    private static final int NAV_RAIL_WIDTH_DP = 84;
     private static final String STATE_TAB = "active_tab";
     private static final String STATE_SEARCH_QUERY = "settings_search_query";
 
     private int activeTab = 0;
     private int lastCols = 1;
+    private boolean useNavRail;
+    private LinearLayout rootLayout;
+    private LinearLayout navRow;
     private TextView topTitle;
     private ImageView topAddBtn;
     private ScrollView scrollView;
     private FrameLayout scrollHost;
+    private int insetLeft;
+    private int insetRight;
     private String settingsSearchQuery = "";
     private LinearLayout settingsTabRoot;
     private EditText settingsSearchEt;
-    private ImageView settingsSearchClearBtn;
     private LinearLayout settingsListHost;
     private List<SettingsSearchLogic.Entry> settingsSearchCatalog;
     private int settingsCatalogI18nVer = -1;
     private final LinearLayout[] navItems = new LinearLayout[2];
+    private final FrameLayout[] navIconPills = new FrameLayout[2];
     private final ImageView[] navIcons = new ImageView[2];
     private final TextView[] navLabels = new TextView[2];
     private View settingsNavBadge;
-    private final Runnable stateListener = this::renderCurrentTab;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable setupRedraw = () -> renderCurrentTab(true);
+    private boolean renderPending;
+    private final Runnable pendingRenderTask = this::runPendingRender;
+    private int pendingScrollY = -1;
+    private Object backCb;
+
+    private final Runnable stateListener = this::scheduleRenderCurrentTab;
     private final Consumer<ReliabilityMonitor.Incident> incidentListener = inc -> {
-        if (isAlive() && activeTab == 0) renderCurrentTab();
+        if (isAlive() && activeTab == 0) scheduleRenderCurrentTab();
     };
     private final WaylandServer.WindowListener winListener = new WaylandServer.WindowListener() {
         @Override public void onWindowOpened(int winId, String title, String appId, String instanceId) {}
         @Override public void onWindowClosed(int winId) {}
         @Override public void onWindowChanged(int winId) {
-            if (isAlive()) renderCurrentTab();
+            if (isAlive()) scheduleRenderCurrentTab();
         }
     };
     private final ExternalDisplayController.ExternalDisplayListener extDisplayListener = () -> {
-        if (isAlive()) renderCurrentTab();
+        if (isAlive()) scheduleRenderCurrentTab();
     };
     private boolean resumed = false;
     private final Runnable gamepadListener = () -> {
         if (resumed && isAlive() && activeTab == 1) {
-            renderCurrentTab();
-        }
-    };
-    private final Runnable castStatusListener = () -> {
-        if (resumed && isAlive()) {
-            renderCurrentTab();
+            scheduleRenderCurrentTab();
         }
     };
     private final Runnable updateHubListener = () -> {
         if (resumed && isAlive()) {
             refreshSettingsTabBadge();
-            renderCurrentTab();
+            scheduleRenderCurrentTab();
         }
     };
 
-    private TurnipLogic.DeviceRecommendation deviceRec = TurnipLogic.DeviceRecommendation.unknown();
+    private GpuCatalogLogic.GpuId gpuId;
     private boolean gpuProbeStarted;
     private boolean pendingStorageCheck;
     private boolean pendingBatteryCheck;
 
     @Override
     protected boolean needsRecreateOnConfigChange(Configuration newConfig) {
-        return UiKit.gridColumns(this) != lastCols;
+        return UiKit.gridColumns(this, newConfig) != lastCols;
     }
 
     @Override
     protected void onOronixConfigurationChanged(Configuration newConfig) {
-        if (activeTab == 1 && getWindow() != null) {
+        if (getWindow() != null) {
             getWindow().getDecorView().post(() -> {
-                if (isAlive() && activeTab == 1) {
-                    refreshSettingsColumnPadding();
-                    renderCurrentTab();
+                if (!isAlive()) return;
+                refreshActiveColumnPadding();
+                if (activeTab == 1) {
+                    renderCurrentTab(true);
                 }
             });
         }
@@ -155,11 +170,13 @@ public final class MainActivity extends OronixActivity {
             settingsSearchQuery = savedQuery != null ? savedQuery : "";
         }
         lastCols = UiKit.gridColumns(this);
+        useNavRail = lastCols >= 2;
 
         LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        root.setOrientation(useNavRail ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         root.setBackgroundColor(p.bg);
         root.setFocusableInTouchMode(true);
+        rootLayout = root;
 
         /* --- Top Header Bar --- */
         FrameLayout topBar = new FrameLayout(this);
@@ -176,8 +193,6 @@ public final class MainActivity extends OronixActivity {
         topAddBtn.setOnClickListener(v -> openCreateInstance());
         topBar.addView(topAddBtn, alp);
 
-        root.addView(topBar, UiKit.lpMatchWrap(this, 0, 0));
-
         /* --- Scrollable Content --- */
         scrollView = new ScrollView(this);
         scrollView.setClipToPadding(false);
@@ -185,71 +200,126 @@ public final class MainActivity extends OronixActivity {
         scrollHost = new FrameLayout(this);
         scrollView.addView(scrollHost, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(scrollView, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        /* --- Bottom Navigation Bar --- */
-        LinearLayout navWrap = new LinearLayout(this);
-        navWrap.setOrientation(LinearLayout.VERTICAL);
-        navWrap.setBackgroundColor(p.navBg);
-        navWrap.addView(UiKit.hairline(this, p, 0));
-
-        LinearLayout navRow = new LinearLayout(this);
-        navRow.setOrientation(LinearLayout.HORIZONTAL);
-        navRow.setGravity(Gravity.CENTER_VERTICAL);
-        navRow.setMinimumHeight(dp(58));
         String[] labels = { I18n.t(S.main_tab_home), I18n.t(S.main_tab_settings) };
-        for (int i = 0; i < 2; i++) {
-            int idx = i;
-            LinearLayout item = new LinearLayout(this);
-            item.setOrientation(LinearLayout.VERTICAL);
-            item.setGravity(Gravity.CENTER);
-            item.setClickable(true);
-            item.setFocusable(true);
-            item.setBackground(UiKit.rippleRound(this, Color.TRANSPARENT, p.surfacePressed, 12f));
-            item.setPadding(0, dp(7), 0, dp(6));
-            item.setOnClickListener(v -> selectTab(idx));
-
-            FrameLayout iconHost = new FrameLayout(this);
-            ImageView iv = new ImageView(this);
-            iconHost.addView(iv, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
-            if (i == 1) {
-                View dot = new View(this);
-                dot.setBackground(UiKit.roundRect(this, p.accent, 999f));
-                dot.setVisibility(View.GONE);
-                FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(
-                    dp(7), dp(7), Gravity.TOP | Gravity.END);
-                dlp.setMarginEnd(dp(1));
-                iconHost.addView(dot, dlp);
-                settingsNavBadge = dot;
+        final View navWrap;
+        if (useNavRail) {
+            /* --- Left Navigation Rail (Wide Tablets >= 840dp) --- */
+            LinearLayout navRail = new LinearLayout(this);
+            navRail.setOrientation(LinearLayout.VERTICAL);
+            navRail.setGravity(Gravity.CENTER_HORIZONTAL);
+            navRail.setBackgroundColor(p.navBg);
+            for (int i = 0; i < 2; i++) {
+                LinearLayout item = buildNavItem(i, labels[i]);
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                    dp(68), ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (i > 0) ilp.topMargin = dp(8);
+                navRail.addView(item, ilp);
             }
-            item.addView(iconHost, new LinearLayout.LayoutParams(dp(30), dp(22)));
+            root.addView(navRail, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-            TextView tv = UiKit.text(this, labels[i], 11f, p.textTertiary, UiKit.SANS_MED);
-            tv.setGravity(Gravity.CENTER);
-            tv.setPadding(0, dp(3), 0, 0);
-            item.addView(tv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            View vDivider = new View(this);
+            vDivider.setBackgroundColor(p.navDivider);
+            root.addView(vDivider, new LinearLayout.LayoutParams(
+                Math.max(1, dp(0.7f)), ViewGroup.LayoutParams.MATCH_PARENT));
 
-            navItems[i] = item;
-            navIcons[i] = iv;
-            navLabels[i] = tv;
-            navRow.addView(item, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+            LinearLayout contentPane = new LinearLayout(this);
+            contentPane.setOrientation(LinearLayout.VERTICAL);
+            contentPane.addView(topBar, UiKit.lpMatchWrap(this, 0, 0));
+            contentPane.addView(scrollView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            root.addView(contentPane, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+            navWrap = navRail;
+        } else {
+            root.addView(topBar, UiKit.lpMatchWrap(this, 0, 0));
+            root.addView(scrollView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+            /* --- Bottom Navigation Bar --- */
+            LinearLayout bottomWrap = new LinearLayout(this);
+            bottomWrap.setOrientation(LinearLayout.VERTICAL);
+            bottomWrap.setBackgroundColor(p.navBg);
+            bottomWrap.addView(UiKit.hairline(this, p, 0));
+
+            navRow = new LinearLayout(this);
+            navRow.setOrientation(LinearLayout.HORIZONTAL);
+            navRow.setGravity(Gravity.CENTER_VERTICAL);
+            navRow.setMinimumHeight(dp(58));
+            for (int i = 0; i < 2; i++) {
+                navRow.addView(buildNavItem(i, labels[i]), new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+            }
+            LinearLayout.LayoutParams nrlp = new LinearLayout.LayoutParams(
+                Math.min(dp(560), getResources().getDisplayMetrics().widthPixels),
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+            nrlp.gravity = Gravity.CENTER_HORIZONTAL;
+            bottomWrap.addView(navRow, nrlp);
+            root.addView(bottomWrap, UiKit.lpMatchWrap(this, 0, 0));
+            navWrap = bottomWrap;
         }
-        LinearLayout.LayoutParams nrlp = new LinearLayout.LayoutParams(
-            Math.min(dp(560), getResources().getDisplayMetrics().widthPixels), ViewGroup.LayoutParams.WRAP_CONTENT);
-        nrlp.gravity = Gravity.CENTER_HORIZONTAL;
-        navWrap.addView(navRow, nrlp);
-        root.addView(navWrap, UiKit.lpMatchWrap(this, 0, 0));
 
         setContentView(root);
 
         applyMainWindowInsets(root, topBar, navWrap);
 
-        selectTab(activeTab);
+        selectTab(activeTab, false);
         refreshSettingsTabBadge();
         syncRecommendedTurnip(true);
         ReliabilityMonitor.inspectPreviousAppExit(this);
+    }
+
+    private LinearLayout buildNavItem(int idx, String label) {
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(Gravity.CENTER);
+        item.setClickable(true);
+        item.setFocusable(true);
+        item.setBackground(UiKit.rippleRound(this, Color.TRANSPARENT, p.surfacePressed, useNavRail ? 16f : 12f));
+        if (useNavRail) {
+            item.setMinimumHeight(dp(56));
+            item.setPadding(0, dp(6), 0, dp(6));
+        } else {
+            item.setPadding(0, dp(7), 0, dp(6));
+        }
+        item.setOnClickListener(v -> selectTab(idx, true));
+
+        FrameLayout iconHost = new FrameLayout(this);
+        ImageView iv = new ImageView(this);
+        iconHost.addView(iv, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+        if (idx == 1) {
+            View dot = new View(this);
+            dot.setBackground(UiKit.roundRect(this, p.accent, 999f));
+            dot.setVisibility(View.GONE);
+            FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(
+                dp(7), dp(7), Gravity.TOP | Gravity.END);
+            dlp.setMarginEnd(dp(1));
+            iconHost.addView(dot, dlp);
+            settingsNavBadge = dot;
+        }
+
+        if (useNavRail) {
+            FrameLayout pill = new FrameLayout(this);
+            pill.addView(iconHost, new FrameLayout.LayoutParams(dp(30), dp(22), Gravity.CENTER));
+            navIconPills[idx] = pill;
+            item.addView(pill, new LinearLayout.LayoutParams(dp(56), dp(32)));
+        } else {
+            navIconPills[idx] = null;
+            item.addView(iconHost, new LinearLayout.LayoutParams(dp(30), dp(22)));
+        }
+
+        TextView tv = UiKit.text(this, label, useNavRail ? 11.5f : 11f, p.textTertiary, UiKit.SANS_MED);
+        UiKit.ellipsizeSingle(tv);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(2), dp(useNavRail ? 4 : 3), dp(2), 0);
+        item.addView(tv, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        navItems[idx] = item;
+        navIcons[idx] = iv;
+        navLabels[idx] = tv;
+        return item;
     }
 
     @SuppressWarnings("deprecation")
@@ -273,50 +343,52 @@ public final class MainActivity extends OronixActivity {
                 barBottom = Math.min(sysBottom, insets.getStableInsetBottom());
                 imeBottom = sysBottom > barBottom ? sysBottom : 0;
             }
-            int oldNavPadBottom = navWrap.getPaddingBottom();
-            int navContentH = navWrap.getHeight() > 0
-                ? Math.max(0, navWrap.getHeight() - oldNavPadBottom)
-                : dp(58);
-            topBar.setPadding(left + dp(4), top + dp(4), right + dp(4), dp(4));
-            navWrap.setPadding(left, 0, right, barBottom);
-            int navH = navContentH + barBottom;
-            int imeOverlap = Math.max(0, imeBottom - navH);
-            scrollView.setPadding(left, 0, right, dp(8) + imeOverlap);
+            insetLeft = left;
+            insetRight = right;
+            if (useNavRail) {
+                boolean rtl = view.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+                int startInset = rtl ? right : left;
+                int endInset = rtl ? left : right;
+                navWrap.setPaddingRelative(startInset + dp(8), top + dp(14), dp(8), barBottom + dp(14));
+                topBar.setPaddingRelative(dp(4), top + dp(4), endInset + dp(4), dp(4));
+                scrollView.setPaddingRelative(0, 0, endInset, Math.max(barBottom, imeBottom) + dp(8));
+            } else {
+                int oldNavPadBottom = navWrap.getPaddingBottom();
+                int navContentH = navWrap.getHeight() > 0
+                    ? Math.max(0, navWrap.getHeight() - oldNavPadBottom)
+                    : dp(58);
+                topBar.setPadding(left + dp(4), top + dp(4), right + dp(4), dp(4));
+                navWrap.setPadding(left, 0, right, barBottom);
+                int navH = navContentH + barBottom;
+                int imeOverlap = Math.max(0, imeBottom - navH);
+                scrollView.setPadding(left, 0, right, dp(8) + imeOverlap);
+            }
+            refreshActiveColumnPadding();
             return insets;
         });
         root.requestApplyInsets();
     }
 
     private boolean isArm64() {
-        return "arm64-v8a".equals(InstanceProvisioner.deviceAbi());
+        return "arm64-v8a".equals(RuntimeAbiProbe.deviceAbi());
     }
 
     private void syncRecommendedTurnip(boolean allowAsyncProbe) {
-        if (!isArm64()) { deviceRec = TurnipLogic.DeviceRecommendation.unknown(); return; }
-        deviceRec = GpuDeviceProbe.probeRecommendation(this, GpuDeviceProbe.cachedGpuRenderer());
-        List<Instance> instances = InstanceStore.list(this);
-        TurnipLogic.HostGpuState hostState = TurnipStore.probeHostGpuState(this);
-        boolean hostReady = hostState == TurnipLogic.HostGpuState.READY_IDLE
-            || hostState == TurnipLogic.HostGpuState.ACTIVE_DMABUF;
-        boolean guestSatisfied = instances.isEmpty()
-            || TurnipStore.countInstancesWithGuestTurnip(this, instances) > 0
-            || !PrefsStore.getVkIcd(this).isEmpty();
-        if (!allowAsyncProbe || gpuProbeStarted || GpuDeviceProbe.isGpuProbed()
-            || PrefsStore.isTurnipHintDismissed(this)
-            || (hostReady && guestSatisfied)) {
+        if (!isArm64()) { gpuId = null; return; }
+        gpuId = GpuDeviceProbe.cachedGpuId();
+        if (!allowAsyncProbe || gpuProbeStarted
+                || GpuDeviceProbe.isGpuProbed()) {
             return;
         }
         gpuProbeStarted = true;
         Context app = getApplicationContext();
         AsyncActionRunner.runAsync(this, () -> {
-            String gpu = GpuDeviceProbe.probeGpuRenderer();
-            return GpuDeviceProbe.probeRecommendation(app, gpu);
-        }, rec -> {
-            if (rec != null && (rec.status != deviceRec.status
-                    || !rec.family.equals(deviceRec.family)
-                    || !rec.variant.equals(deviceRec.variant))) {
-                deviceRec = rec;
-                if (activeTab == 0) renderCurrentTab();
+            return GpuDeviceProbe.gpuId(GpuDeviceProbe.probeGpuRenderer());
+        }, id -> {
+            UpdateHubStore.refreshSnapshotAsync(app);
+            if (id != null && (gpuId == null || !id.display().equals(gpuId.display()))) {
+                gpuId = id;
+                if (activeTab == 0) scheduleRenderCurrentTab();
             }
         }, null);
     }
@@ -331,13 +403,12 @@ public final class MainActivity extends OronixActivity {
     @Override
     protected void onOronixResume() {
         resumed = true;
-        LinuxService.addStateListener(stateListener);
+        SessionManager.addStateListener(stateListener);
         WaylandServer.addWindowListener(winListener);
         ReliabilityMonitor.addIncidentListener(incidentListener);
         ExternalDisplayController.getInstance().ensureMonitoring(this);
         ExternalDisplayController.getInstance().addListener(extDisplayListener);
         GamepadServer.addDeviceListener(gamepadListener);
-        CastServer.addStatusListener(castStatusListener);
         UpdateHubStore.addListener(updateHubListener);
         UpdateHubStore.refreshSnapshotAsync(this);
         UpdateHubStore.maybeRunPassiveRefreshAsync(this);
@@ -345,7 +416,7 @@ public final class MainActivity extends OronixActivity {
         if (pendingStorageCheck) {
             pendingStorageCheck = false;
             if (SystemSettingsIntents.hasAllFilesAccess(this)) {
-                String msg = LinuxService.runningCount() > 0
+                String msg = SessionManager.runningCount() > 0
                     ? I18n.t(S.main_storage_granted_restart)
                     : I18n.t(S.main_storage_granted);
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
@@ -359,8 +430,8 @@ public final class MainActivity extends OronixActivity {
         }
         syncRecommendedTurnip(false);
         LinuxService.syncMicPolicy(this);
-        renderCurrentTab();
-        NixGcHelper.maybePromptPendingGc(this, p, this::renderCurrentTab);
+        renderCurrentTab(true);
+        NixGcHelper.maybePromptPendingGc(this, p, this::scheduleRenderCurrentTab);
     }
 
     @Override
@@ -370,19 +441,73 @@ public final class MainActivity extends OronixActivity {
 
     @Override
     protected void onDestroy() {
+        unregisterBackCallback();
         unregisterListeners();
         super.onDestroy();
     }
 
     private void unregisterListeners() {
         resumed = false;
-        LinuxService.removeStateListener(stateListener);
+        renderPending = false;
+        mainHandler.removeCallbacks(pendingRenderTask);
+        mainHandler.removeCallbacks(setupRedraw);
+        SessionManager.removeStateListener(stateListener);
         WaylandServer.removeWindowListener(winListener);
         ReliabilityMonitor.removeIncidentListener(incidentListener);
         ExternalDisplayController.getInstance().removeListener(extDisplayListener);
         GamepadServer.removeDeviceListener(gamepadListener);
-        CastServer.removeStatusListener(castStatusListener);
         UpdateHubStore.removeListener(updateHubListener);
+    }
+
+    private boolean shouldInterceptBack() {
+        return activeTab == 1;
+    }
+
+    private void handleBack() {
+        if (activeTab != 1) return;
+        if (!settingsSearchQuery.isEmpty()) {
+            hideKeyboard();
+            if (settingsSearchEt != null) {
+                settingsSearchEt.setText("");
+            } else {
+                settingsSearchQuery = "";
+                renderSettingsList();
+            }
+            return;
+        }
+        selectTab(0, true);
+    }
+
+    private void syncBackCallback() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        if (shouldInterceptBack()) {
+            if (backCb == null && !isDestroyed()) {
+                OnBackInvokedCallback cb = this::handleBack;
+                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb);
+                backCb = cb;
+            }
+        } else {
+            unregisterBackCallback();
+        }
+    }
+
+    private void unregisterBackCallback() {
+        if (Build.VERSION.SDK_INT < 33 || backCb == null) return;
+        try {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((OnBackInvokedCallback) backCb);
+        } catch (Throwable ignored) {}
+        backCb = null;
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    public void onBackPressed() {
+        if (shouldInterceptBack()) {
+            handleBack();
+            return;
+        }
+        super.onBackPressed();
     }
 
     private void refreshSettingsTabBadge() {
@@ -392,21 +517,28 @@ public final class MainActivity extends OronixActivity {
         settingsNavBadge.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
-    private void selectTab(int idx) {
+    private void selectTab(int idx, boolean animate) {
+        boolean tabChanged = idx != activeTab;
         if (activeTab == 1 && idx != 1) {
             hideKeyboard();
             settingsSearchQuery = "";
             detachSettingsTabViews();
         }
         activeTab = idx;
+        syncBackCallback();
         int[] offIcons = { R.drawable.ic_home, R.drawable.ic_settings };
         int[] onIcons = { R.drawable.ic_home_filled, R.drawable.ic_settings_filled };
         for (int i = 0; i < 2; i++) {
             boolean sel = i == idx;
+            navItems[i].setSelected(sel);
             navIcons[i].setImageResource(sel ? onIcons[i] : offIcons[i]);
-            navIcons[i].setImageTintList(ColorStateList.valueOf(sel ? p.textPrimary : p.textTertiary));
+            int iconTint = sel ? (useNavRail ? p.accentText : p.textPrimary) : p.textTertiary;
+            navIcons[i].setImageTintList(ColorStateList.valueOf(iconTint));
             navLabels[i].setTextColor(sel ? p.textPrimary : p.textTertiary);
             navLabels[i].setTypeface(sel ? UiKit.SANS_BOLD : UiKit.SANS_MED);
+            if (navIconPills[i] != null) {
+                navIconPills[i].setBackground(sel ? UiKit.roundRect(this, p.accentSoft, 999f) : null);
+            }
         }
         if (idx == 0) {
             topTitle.setText(I18n.t(S.app_name));
@@ -416,28 +548,73 @@ public final class MainActivity extends OronixActivity {
             topAddBtn.setVisibility(View.GONE);
         }
         scrollView.scrollTo(0, 0);
-        renderCurrentTab();
+        renderCurrentTab(false);
+        if (animate && tabChanged) {
+            UiKit.fadeIn(scrollHost);
+        } else if (scrollHost != null) {
+            scrollHost.animate().cancel();
+            scrollHost.setAlpha(1f);
+        }
     }
 
-    private void renderCurrentTab() {
+    private void scheduleRenderCurrentTab() {
+        if (!isAlive() || scrollHost == null || renderPending) return;
+        renderPending = true;
+        mainHandler.post(pendingRenderTask);
+    }
+
+    private void runPendingRender() {
+        renderPending = false;
+        if (!isAlive() || scrollHost == null) return;
+        /* Avoid rebuilding static Settings search results on unrelated background service/window events. */
+        if (activeTab == 1 && !SettingsSearchLogic.normalizeQuery(settingsSearchQuery).isEmpty()) {
+            return;
+        }
+        renderCurrentTab(true);
+    }
+
+    private void renderCurrentTab(boolean preserveScroll) {
+        if (!isAlive() || scrollHost == null || scrollView == null) return;
+        renderPending = false;
+        mainHandler.removeCallbacks(pendingRenderTask);
+        final int savedScrollY;
+        if (preserveScroll) {
+            savedScrollY = pendingScrollY >= 0 ? pendingScrollY : scrollView.getScrollY();
+            pendingScrollY = savedScrollY;
+        } else {
+            savedScrollY = 0;
+            pendingScrollY = -1;
+        }
+
         if (activeTab == 0) {
             detachSettingsTabViews();
             scrollHost.removeAllViews();
             scrollHost.addView(buildHomeTab());
-            return;
+        } else {
+            if (settingsTabRoot == null || settingsTabRoot.getParent() != scrollHost) {
+                scrollHost.removeAllViews();
+                buildSettingsTabRoot();
+                scrollHost.addView(settingsTabRoot);
+            }
+            renderSettingsList();
         }
-        if (settingsTabRoot == null || settingsTabRoot.getParent() != scrollHost) {
-            scrollHost.removeAllViews();
-            buildSettingsTabRoot();
-            scrollHost.addView(settingsTabRoot);
+
+        if (preserveScroll && savedScrollY > 0) {
+            scrollView.post(() -> {
+                int targetY = pendingScrollY;
+                pendingScrollY = -1;
+                if (targetY > 0 && isAlive() && scrollView != null) {
+                    scrollView.scrollTo(0, targetY);
+                }
+            });
+        } else {
+            pendingScrollY = -1;
         }
-        renderSettingsList();
     }
 
     private void detachSettingsTabViews() {
         settingsTabRoot = null;
         settingsSearchEt = null;
-        settingsSearchClearBtn = null;
         settingsListHost = null;
     }
 
@@ -453,18 +630,36 @@ public final class MainActivity extends OronixActivity {
         }
     }
 
-    private void refreshSettingsColumnPadding() {
-        if (settingsTabRoot == null) return;
-        int swPx = getResources().getDisplayMetrics().widthPixels;
-        int maxPx = UiKit.maxContentWidthPx(this, false);
-        int side = dp(16) + Math.max(0, (swPx - maxPx) / 2);
-        settingsTabRoot.setPadding(side, 0, side, dp(24));
+    private int availableContentWidthPx() {
+        int hostW = (rootLayout != null && rootLayout.getWidth() > 0)
+            ? rootLayout.getWidth()
+            : getResources().getDisplayMetrics().widthPixels;
+        int railPx = useNavRail ? (dp(NAV_RAIL_WIDTH_DP) + Math.max(1, dp(0.7f))) : 0;
+        return Math.max(0, hostW - railPx - insetLeft - insetRight);
+    }
+
+    private void refreshActiveColumnPadding() {
+        if (scrollHost == null) return;
+        int availPx = availableContentWidthPx();
+        if (activeTab == 1 && settingsTabRoot != null) {
+            UiKit.applyCenteredPadding(this, settingsTabRoot, availPx, false);
+        } else if (activeTab == 0 && scrollHost.getChildCount() > 0) {
+            UiKit.applyCenteredPadding(this, scrollHost.getChildAt(0), availPx, true);
+        }
+        if (!useNavRail && navRow != null && navRow.getLayoutParams() != null) {
+            int targetW = Math.min(dp(560), availPx);
+            if (targetW > 0 && navRow.getLayoutParams().width != targetW) {
+                navRow.getLayoutParams().width = targetW;
+                navRow.requestLayout();
+            }
+        }
     }
 
     /* ======================== TAB 0: HOME ======================== */
 
     private View buildHomeTab() {
         LinearLayout col = UiKit.centeredColumn(this, true);
+        UiKit.applyCenteredPadding(this, col, availableContentWidthPx(), true);
 
         List<Instance> instances = InstanceStore.list(this);
 
@@ -476,12 +671,12 @@ public final class MainActivity extends OronixActivity {
         bannerInner.setPadding(dp(16), dp(14), dp(16), dp(14));
 
         TurnipLogic.GpuState globalGpu = TurnipStore.classifyGlobalGpu(this, instances);
-        String globalFam = TurnipStore.detectGlobalDriverFamily(this, instances);
+        String globalKind = TurnipStore.detectGlobalDriverKind(this);
         String gpuLabel = TurnipLogic.globalGpuBannerLabel(
-            globalGpu, WaylandServer.isGpuAvailable(), WaylandServer.gpuShortLabel(this), globalFam);
+            globalGpu, WaylandServer.isGpuAvailable(), WaylandServer.gpuShortLabel(this), globalKind);
         String chipText = "Janux · " + I18n.t(S.main_rootless) + " · " + gpuLabel;
         bannerInner.addView(UiKit.metaChip(this, p, chipText, R.drawable.ic_chip, true));
-        int running = LinuxService.runningCount();
+        int running = SessionManager.runningCount();
         int totalItems = RunningTasksDialog.activeItemCount(null);
         String bannerLabel = WindowTaskMatcher.formatBannerRunningLabel(running, totalItems);
         if (!bannerLabel.isEmpty()) {
@@ -492,22 +687,28 @@ public final class MainActivity extends OronixActivity {
         banner.addView(bannerInner, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
         banner.setClickable(true);
-        banner.setOnClickListener(v -> selectTab(1));
+        banner.setOnClickListener(v -> selectTab(1, true));
         col.addView(banner, UiKit.lpMatchWrap(this, 4, 0));
 
         GuideBanners.maybeAddUnsupportedAbiBanner(this, p, col);
         GuideBanners.maybeAddExternalDisplayBanner(this, p, col);
-        GuideBanners.maybeAddAquicastBanner(this, p, col);
         maybeAddHomeUpdateBanner(col);
-        ReliabilityUi.maybeAddIncidentCard(this, p, col, this::renderCurrentTab);
+        Runnable rerenderPreservingScroll = () -> renderCurrentTab(true);
+        ReliabilityUi.maybeAddIncidentCard(this, p, col, rerenderPreservingScroll);
         boolean hasStorageGuide = GuideBanners.maybeAddStorageGuide(
-            this, p, col, null, this::openStoragePermissionSettings, this::renderCurrentTab);
+            this, p, col, null, this::openStoragePermissionSettings, rerenderPreservingScroll);
         boolean hasTurnipGuide = GuideBanners.maybeAddTurnipGuide(
-            this, p, col, deviceRec, instances, this::renderCurrentTab);
+            this, p, col, gpuId, instances, rerenderPreservingScroll);
         ReliabilityUi.maybeAddBatteryGuide(this, p, col, instances.size(), running,
-            hasStorageGuide, hasTurnipGuide, this::openBatterySettings, this::renderCurrentTab);
+            hasStorageGuide, hasTurnipGuide, this::openBatterySettings, rerenderPreservingScroll);
+        if (!SystemRuntime.isReady(this)) {
+            addSetupCard(col);
+            return col;
+        }
         if (instances.isEmpty()) {
-            addFirstRunEmptyState(col);
+            col.addView(UiKit.emptyStateCard(this, p, R.drawable.ic_box, I18n.t(S.main_empty_title),
+                I18n.t(S.main_empty_sub), I18n.t(S.main_create_instance), R.drawable.ic_add,
+                this::openCreateInstance), UiKit.lpMatchWrap(this, 12, 0));
             return col;
         }
 
@@ -519,105 +720,47 @@ public final class MainActivity extends OronixActivity {
         return col;
     }
 
+    /**
+     * The device's one-time setup: a start button, the running stage, or the failure with retry and the
+     * mirror setting. While it runs the tab redraws itself to follow the stage.
+     */
+    private void addSetupCard(LinearLayout col) {
+        SystemRuntime.Setup setup = SystemRuntime.setup();
+        if (setup != null && setup.running) {
+            String stage = setup.stage.isEmpty() ? I18n.t(S.common_preparing) : setup.stage;
+            col.addView(UiKit.emptyStateCard(this, p, R.drawable.ic_download, I18n.t(S.main_init_running), stage,
+                I18n.t(S.common_cancel), 0, setup.cancel::cancel), UiKit.lpMatchWrap(this, 12, 0));
+            mainHandler.removeCallbacks(setupRedraw);
+            if (resumed) mainHandler.postDelayed(setupRedraw, 500L);
+            return;
+        }
+        if (setup != null && setup.failure != null) {
+            String why = setup.failure.getMessage() != null ? setup.failure.getMessage() : setup.failure.toString();
+            col.addView(UiKit.emptyStateCard(this, p, R.drawable.ic_download, I18n.t(S.main_init_failed), why,
+                I18n.t(S.main_init_retry), R.drawable.ic_refresh, this::startSetup), UiKit.lpMatchWrap(this, 12, 0));
+            LinearLayout mirrorCard = UiKit.groupedCard(this, p);
+            new FormBuilder.CardBuilder(this, p, mirrorCard).nav(I18n.t(S.mirror_title),
+                MirrorLogic.displayName(PrefsStore.activeMirror(this)),
+                () -> startActivity(new Intent(this, MirrorsActivity.class)));
+            col.addView(mirrorCard, UiKit.lpMatchWrap(this, 12, 0));
+            return;
+        }
+        col.addView(UiKit.emptyStateCard(this, p, R.drawable.ic_download, I18n.t(S.main_init_title),
+            I18n.t(S.main_init_sub), I18n.t(S.main_init_start), 0, this::startSetup), UiKit.lpMatchWrap(this, 12, 0));
+    }
+
+    private void startSetup() {
+        SystemRuntime.startSetup(this);
+        renderCurrentTab(true);
+    }
+
     private void maybeAddHomeUpdateBanner(LinearLayout col) {
         View banner = ComponentsActivity.buildHomeUpdateBanner(this, p, UpdateHubStore.getCachedSnapshot());
         if (banner != null) col.addView(banner, UiKit.lpMatchWrap(this, 10, 0));
     }
 
-    private void addFirstRunEmptyState(LinearLayout col) {
-        List<TemplateLogic.TemplateSpec> quickPresets = TemplateStore.listQuickStartPresets(this, 4);
-        if (quickPresets.isEmpty()) {
-            col.addView(UiKit.sectionHeader(this, p, I18n.t(S.main_instances_header)));
-            col.addView(UiKit.emptyStateCard(this, p, R.drawable.ic_box,
-                I18n.t(S.main_empty_title), I18n.t(S.main_empty_sub),
-                I18n.t(S.main_create_instance), R.drawable.ic_add, this::openCreateInstance),
-                UiKit.lpMatchWrap(this, 0, 0));
-            return;
-        }
-
-        LinearLayout hero = new LinearLayout(this);
-        hero.setOrientation(LinearLayout.HORIZONTAL);
-        hero.setGravity(Gravity.CENTER_VERTICAL);
-        hero.setPadding(dp(4), dp(18), dp(4), dp(12));
-        hero.addView(UiKit.nixBadge(this, p, 42), new LinearLayout.LayoutParams(dp(42), dp(42)));
-
-        LinearLayout heroText = new LinearLayout(this);
-        heroText.setOrientation(LinearLayout.VERTICAL);
-        heroText.addView(UiKit.text(this, I18n.t(S.main_empty_hero_title), 18f, p.textPrimary, UiKit.SANS_BOLD));
-        TextView heroSub = UiKit.text(this, I18n.t(S.main_empty_hero_sub), 13f, p.textSecondary, UiKit.SANS);
-        heroSub.setLineSpacing(dp(2), 1f);
-        heroSub.setPadding(0, dp(2), 0, 0);
-        heroText.addView(heroSub);
-        LinearLayout.LayoutParams htlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        htlp.setMarginStart(dp(12));
-        hero.addView(heroText, htlp);
-        col.addView(hero, UiKit.lpMatchWrap(this, 0, 0));
-
-        List<View> cards = new ArrayList<>(quickPresets.size());
-        for (TemplateLogic.TemplateSpec spec : quickPresets) {
-            cards.add(buildQuickStartCard(spec));
-        }
-        UiKit.addToGrid(this, col, cards, UiKit.gridColumns(this), 10);
-
-        LinearLayout moreCard = UiKit.groupedCard(this, p);
-        new FormBuilder.CardBuilder(this, p, moreCard)
-            .nav(I18n.t(S.main_empty_more_title), I18n.t(S.main_empty_more_sub), this::openCreateInstance);
-        col.addView(moreCard, UiKit.lpMatchWrap(this, 12, 0));
-    }
-
-    private View buildQuickStartCard(TemplateLogic.TemplateSpec spec) {
-        boolean recommended = TemplateLogic.PRESET_ID_STARTER.equals(spec.id);
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(UiKit.rippleRound(this, p.surface, p.surfacePressed, 20f));
-        card.setClickable(true);
-        card.setFocusable(true);
-        card.setPadding(dp(16), dp(14), dp(14), dp(14));
-        card.setOnClickListener(v -> openCreateInstance(spec.id));
-
-        LinearLayout topRow = new LinearLayout(this);
-        topRow.setOrientation(LinearLayout.HORIZONTAL);
-        topRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView titleTv = UiKit.text(this, spec.name, 15.5f, p.textPrimary, UiKit.SANS_BOLD);
-        titleTv.setMaxLines(2);
-        titleTv.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.setMarginEnd(dp(8));
-        topRow.addView(titleTv, tlp);
-        topRow.addView(UiKit.chevron(this, p));
-        card.addView(topRow, UiKit.lpMatchWrap(this, 0, 0));
-
-        String tierLabel = TemplateLogic.formatSizeTierLabel(spec.sizeTier);
-        if (recommended || !tierLabel.isEmpty()) {
-            LinearLayout badges = UiKit.buttonRow(this);
-            if (recommended) {
-                badges.addView(UiKit.pill(this, I18n.t(S.main_quickstart_recommended),
-                    p.accentSoft, p.accentText, 0, 22, 11f, 999f));
-            }
-            if (!tierLabel.isEmpty()) {
-                boolean isLight = TemplateLogic.SIZE_TIER_LIGHT.equals(spec.sizeTier);
-                badges.addView(UiKit.pill(this, tierLabel,
-                    isLight ? p.greenPill : p.surfaceMuted,
-                    isLight ? p.greenPillText : p.textSecondary,
-                    0, 22, 11f, 999f),
-                    UiKit.lpWrap(this, recommended ? 6 : 0, 0, 0, 0));
-            }
-            card.addView(badges, UiKit.lpMatchWrap(this, 6, 0));
-        }
-
-        if (!spec.description.isEmpty()) {
-            TextView descTv = UiKit.text(this, spec.description, 12.5f, p.textSecondary, UiKit.SANS);
-            descTv.setMaxLines(3);
-            descTv.setEllipsize(TextUtils.TruncateAt.END);
-            descTv.setLineSpacing(dp(2), 1f);
-            descTv.setPadding(0, dp(8), 0, 0);
-            card.addView(descTv);
-        }
-        return card;
-    }
-
     private View buildInstanceCard(Instance inst) {
-        boolean running = LinuxService.isRunning(inst.id);
+        boolean running = SessionManager.isRunning(inst.id);
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(UiKit.rippleRound(this, p.surface, p.surfacePressed, 20f));
@@ -661,9 +804,9 @@ public final class MainActivity extends OronixActivity {
 
         UiKit.FlowLayout chips = UiKit.flowRow(this, 6, 6);
         TurnipLogic.GpuState gpuState = TurnipStore.classifyInstanceGpu(this, inst);
-        String instFam = TurnipStore.detectInstanceDriverFamily(this, inst);
+        String instKind = TurnipStore.detectInstanceDriverKind(this, inst);
         chips.addView(UiKit.clickableGpuChip(
-            this, p, TurnipLogic.gpuBadgeLabel(gpuState, instFam), false,
+            this, p, TurnipLogic.gpuBadgeLabel(gpuState, instKind), false,
             TurnipLogic.isGpuStateActionNeeded(gpuState),
             gpuState == TurnipLogic.GpuState.HOST_FAILED,
             v -> openInstanceGpuDriver(inst, gpuState)));
@@ -680,7 +823,7 @@ public final class MainActivity extends OronixActivity {
             chips.addView(UiKit.metaChip(this, p,
                 I18n.p(S.main_app_count_one, S.main_app_count_other, inst.cachedAppCount), R.drawable.ic_apps, false));
         } else {
-            chips.addView(UiKit.metaChip(this, p, InstanceProvisioner.deviceAbi(), R.drawable.ic_chip, false));
+            chips.addView(UiKit.metaChip(this, p, RuntimeAbiProbe.deviceAbi(), R.drawable.ic_chip, false));
         }
         bottom.addView(chips, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -695,21 +838,6 @@ public final class MainActivity extends OronixActivity {
         bottom.addView(cta, UiKit.lpWrap(this, 8, 0, 0, 0));
         card.addView(bottom, UiKit.lpMatchWrap(this, 14, 0));
         return card;
-    }
-
-    private String extDisplaySummary() {
-        if (ExternalDisplayController.isProjecting()) return I18n.t(S.ext_status_projecting);
-        if (ExternalDisplayController.getInstance().hasAvailableDisplay()) return I18n.t(S.ext_status_connected);
-        return SettingsSectionActivity.extResolutionShortLabel(PrefsStore.getExtResolution(this));
-    }
-
-    private String aquicastSummary() {
-        if (!CastServer.isRunning()) return I18n.t(S.common_disabled);
-        int count = CastServer.connectedClientCount();
-        if (count > 1) return I18n.t(S.setsec_cast_state_connected_multi, count);
-        return count > 0
-            ? I18n.t(S.setsec_cast_state_connected)
-            : I18n.t(S.setsec_cast_state_listening, CastServer.activePort());
     }
 
     private void openStoragePermissionSettings() {
@@ -737,23 +865,19 @@ public final class MainActivity extends OronixActivity {
     }
 
     private void openCreateInstance() {
-        openCreateInstance(null);
-    }
-
-    private void openCreateInstance(String presetId) {
-        MirrorLogic.RuntimeAbiStatus abi = InstanceProvisioner.runtimeAbiStatus(this);
+        MirrorLogic.RuntimeAbiStatus abi = RuntimeAbiProbe.runtimeAbiStatus(this);
         if (!abi.isSupported()) {
             InstanceProvisioner.logDistroEvent("", "Blocked createInstance UI on unsupported runtime ABI: "
                 + abi.diagnosticWarning());
             UiKit.styledConfirmDialog(this, p, I18n.t(S.main_abi_unsupported_title),
-                InstanceProvisioner.unsupportedAbiMessage(this), I18n.t(S.common_ok), false, null);
+                RuntimeAbiProbe.unsupportedAbiMessage(this), I18n.t(S.common_ok), false, null);
             return;
         }
-        if (presetId != null && !presetId.isEmpty()) {
-            startActivity(CreateInstanceActivity.intentWithPreset(this, presetId));
-        } else {
-            startActivity(new Intent(this, CreateInstanceActivity.class));
+        if (!SystemRuntime.isReady(this)) {
+            startSetup();
+            return;
         }
+        startActivity(new Intent(this, CreateInstanceActivity.class));
     }
 
     private void openSettingsSection(String section) {
@@ -775,73 +899,19 @@ public final class MainActivity extends OronixActivity {
     private void buildSettingsTabRoot() {
         ensureSettingsSearchCatalog();
         LinearLayout col = UiKit.centeredColumn(this, false);
+        UiKit.applyCenteredPadding(this, col, availableContentWidthPx(), false);
 
-        /* Top Search Pill */
-        LinearLayout searchBar = new LinearLayout(this);
-        searchBar.setOrientation(LinearLayout.HORIZONTAL);
-        searchBar.setGravity(Gravity.CENTER_VERTICAL);
-        searchBar.setBackground(UiKit.roundRect(this, p.surfaceMuted, 16f));
-        searchBar.setMinimumHeight(dp(46));
-        searchBar.setPadding(dp(14), dp(4), dp(8), dp(4));
-        searchBar.setClickable(true);
-        searchBar.setOnClickListener(v -> {
-            if (settingsSearchEt == null) return;
-            settingsSearchEt.requestFocus();
-            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (imm != null) imm.showSoftInput(settingsSearchEt, 0);
-        });
-
-        ImageView sIcon = new ImageView(this);
-        sIcon.setImageResource(R.drawable.ic_search);
-        sIcon.setImageTintList(ColorStateList.valueOf(p.textTertiary));
-        searchBar.addView(sIcon, new LinearLayout.LayoutParams(dp(18), dp(18)));
-
-        settingsSearchEt = new EditText(this);
-        settingsSearchEt.setBackground(null);
-        settingsSearchEt.setSingleLine(true);
-        settingsSearchEt.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        settingsSearchEt.setHint(I18n.t(S.main_set_search_hint));
-        settingsSearchEt.setHintTextColor(p.textTertiary);
-        settingsSearchEt.setTextColor(p.textPrimary);
-        settingsSearchEt.setTextSize(14.5f);
-        settingsSearchEt.setTypeface(UiKit.SANS);
-        settingsSearchEt.setPadding(dp(10), dp(6), dp(6), dp(6));
-        if (!settingsSearchQuery.isEmpty()) {
-            settingsSearchEt.setText(settingsSearchQuery);
-            settingsSearchEt.setSelection(settingsSearchQuery.length());
-        }
-        settingsSearchEt.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEARCH
-                    || actionId == EditorInfo.IME_ACTION_DONE
-                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
-                        && event.getAction() == KeyEvent.ACTION_DOWN)) {
-                hideKeyboard();
-                return true;
-            }
-            return false;
-        });
-        UiKit.watchText(settingsSearchEt, s -> {
+        UiKit.SearchField searchField = new UiKit.SearchField(
+                this, p, I18n.t(S.main_set_search_hint), settingsSearchQuery, s -> {
             settingsSearchQuery = s;
-            if (settingsSearchClearBtn != null) {
-                settingsSearchClearBtn.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE);
-            }
+            pendingScrollY = -1;
             if (scrollView != null && scrollView.getScrollY() != 0) {
                 scrollView.scrollTo(0, 0);
             }
             renderSettingsList();
         });
-        searchBar.addView(settingsSearchEt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        settingsSearchClearBtn = UiKit.iconButton(
-            this, p, R.drawable.ic_close, p.textTertiary, I18n.t(S.inst_cd_clear_search));
-        settingsSearchClearBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(34), dp(34)));
-        settingsSearchClearBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
-        settingsSearchClearBtn.setVisibility(settingsSearchQuery.isEmpty() ? View.GONE : View.VISIBLE);
-        settingsSearchClearBtn.setOnClickListener(v -> {
-            if (settingsSearchEt != null) settingsSearchEt.setText("");
-        });
-        searchBar.addView(settingsSearchClearBtn);
-        col.addView(searchBar, UiKit.lpMatchWrap(this, 4, 10));
+        settingsSearchEt = searchField.edit;
+        col.addView(searchField.root, UiKit.lpMatchWrap(this, 4, 10));
 
         settingsListHost = new LinearLayout(this);
         settingsListHost.setOrientation(LinearLayout.VERTICAL);
@@ -910,10 +980,10 @@ public final class MainActivity extends OronixActivity {
         }
         UiKit.styledConfirmDialog(this, p, I18n.t(S.main_restart_wl_title),
             I18n.t(S.main_restart_wl_msg),
-            I18n.t(S.main_restart_btn), true, () -> {
-                WaylandServer.restart(this);
-                renderCurrentTab();
-            });
+            I18n.t(S.main_restart_btn), true, () -> AsyncActionRunner.runAsync(this,
+                () -> WaylandServer.restart(getApplicationContext()),
+                ok -> renderCurrentTab(true),
+                error -> AsyncActionRunner.showError(this, p, null, error)));
     }
 
     private void openSettingsSearchTarget(String targetId) {
@@ -934,9 +1004,6 @@ public final class MainActivity extends OronixActivity {
                 break;
             case SettingsSearchLogic.TARGET_EXT_DISPLAY:
                 openSettingsSection(SettingsSectionActivity.SECTION_EXT_DISPLAY);
-                break;
-            case SettingsSearchLogic.TARGET_AQUICAST:
-                openSettingsSection(SettingsSectionActivity.SECTION_AQUICAST);
                 break;
             case SettingsSearchLogic.TARGET_INPUT_CONTROLS:
                 openSettingsSection(SettingsSectionActivity.SECTION_INPUT_CONTROLS);
@@ -991,6 +1058,9 @@ public final class MainActivity extends OronixActivity {
             case SettingsSearchLogic.TARGET_USB:
                 openSettingsSection(SettingsSectionActivity.SECTION_USB);
                 break;
+            case SettingsSearchLogic.TARGET_API:
+                openSettingsSection(SettingsSectionActivity.SECTION_API);
+                break;
             case SettingsSearchLogic.TARGET_UPDATES:
                 openSettingsSection(SettingsSectionActivity.SECTION_UPDATES);
                 break;
@@ -1005,7 +1075,7 @@ public final class MainActivity extends OronixActivity {
                 break;
             case SettingsSearchLogic.TARGET_TASKS: {
                 RunningTasksDialog.Snapshot snap = RunningTasksDialog.collectSnapshot(null);
-                if (LinuxService.runningCount() > 0 || snap.totalCount() > 0) {
+                if (SessionManager.runningCount() > 0 || snap.totalCount() > 0) {
                     RunningTasksDialog.show(this, null);
                 } else {
                     Toast.makeText(this, I18n.t(S.desktop_status_idle), Toast.LENGTH_SHORT).show();
@@ -1051,10 +1121,10 @@ public final class MainActivity extends OronixActivity {
         boolean storageGranted = SystemSettingsIntents.hasAllFilesAccess(this);
         boolean defUsesExt = GuestConfigLogic.usesExternalStorageBind(
             defBinds, Environment.getExternalStorageDirectory().getAbsolutePath());
-        String bindSub = bindCount == 0 ? I18n.t(S.common_none)
-            : (defUsesExt && !storageGranted
-                ? I18n.t(S.main_set_binds_need_perm, bindCount)
-                : I18n.t(S.main_set_binds_count, bindCount));
+        boolean bindNeedsPerm = bindCount > 0 && defUsesExt && !storageGranted;
+        String bindSub = bindNeedsPerm ? I18n.t(S.main_set_binds_need_perm, bindCount) : null;
+        String bindVal = bindCount == 0 ? I18n.t(S.common_none)
+            : (bindNeedsPerm ? I18n.t(S.main_not_granted) : I18n.t(S.main_set_binds_count, bindCount));
         String lang = PrefsStore.getLang(this);
         String proxy = PrefsStore.getProxy(this);
         String netSub = I18n.t(S.main_set_network_sub,
@@ -1062,13 +1132,8 @@ public final class MainActivity extends OronixActivity {
             PrefsStore.githubMirrorSummaryLabel(this, proxy));
         int tplCount = TemplateStore.listAll(this).size();
 
-        boolean bsCached = InstanceProvisioner.isBootstrapCached(this);
         long nixBytes = SharedNixStore.getCachedSharedNixSize();
-        String storageSub = (bsCached
-            ? I18n.t(S.main_storage_bs_cached, InstanceStore.formatBytes(InstanceProvisioner.cachedBootstrapTar(this).length()))
-            : I18n.t(S.main_storage_bs_uncached))
-            + " · "
-            + (nixBytes >= 0 ? I18n.t(S.main_storage_nix_size, InstanceStore.formatBytes(nixBytes)) : I18n.t(S.main_storage_nix_gc));
+        String storageSub = (nixBytes >= 0 ? I18n.t(S.main_storage_nix_size, InstanceStore.formatBytes(nixBytes)) : I18n.t(S.main_storage_nix_gc));
 
         UpdateHubStore.HubSnapshot hubSnap = UpdateHubStore.getCachedSnapshot();
         int actionableUpd = hubSnap != null ? hubSnap.summary.actionableUpdateCount : 0;
@@ -1085,14 +1150,14 @@ public final class MainActivity extends OronixActivity {
             componentsSub = I18n.p(S.main_set_components_upd_one, S.main_set_components_upd_other, actionableUpd);
             componentsVal = I18n.p(S.main_set_components_upd_short_one, S.main_set_components_upd_short_other, actionableUpd);
         } else {
-            componentsSub = I18n.t(S.main_set_components_sub);
+            componentsSub = null;
             int extInstalled = countInstalledExtensions(hubSnap);
             componentsVal = extInstalled > 0
                 ? I18n.p(S.main_set_components_ext_one, S.main_set_components_ext_other, extInstalled)
                 : I18n.t(S.main_set_components_up_to_date);
         }
 
-        int runCnt = LinuxService.runningCount();
+        int runCnt = SessionManager.runningCount();
         RunningTasksDialog.Snapshot snap = RunningTasksDialog.collectSnapshot(null);
         boolean canOpenTasks = runCnt > 0 || snap.totalCount() > 0;
         String connSub = WindowTaskMatcher.formatConnectionStatusSubtitle(
@@ -1113,33 +1178,30 @@ public final class MainActivity extends OronixActivity {
             /* 2. Window & Display */
             .section(I18n.t(S.main_sec_window_display), card -> card
                 .nav(I18n.t(S.main_set_status_bar), null,
-                    PrefsStore.statusBarModeLabel(PrefsStore.getStatusBarMode(this)),
+                    DisplayPrefs.statusBarModeLabel(DisplayPrefs.getStatusBarMode(this)),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_STATUS_BAR))
                 .nav(I18n.t(S.main_set_cutout), cutSub,
-                    PrefsStore.cutoutMaxDpLabel(PrefsStore.getCutoutMaxDp(this)),
+                    DisplayPrefs.cutoutMaxDpLabel(DisplayPrefs.getCutoutMaxDp(this)),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_CUTOUT))
-                .nav(I18n.t(S.main_set_ext_display), I18n.t(S.main_set_ext_display_short),
-                    extDisplaySummary(),
-                    () -> openSettingsSection(SettingsSectionActivity.SECTION_EXT_DISPLAY))
-                .nav(I18n.t(S.main_set_aquicast), I18n.t(S.main_set_aquicast_short),
-                    aquicastSummary(),
-                    () -> openSettingsSection(SettingsSectionActivity.SECTION_AQUICAST)))
+                .nav(I18n.t(S.main_set_ext_display), null,
+                    SettingsSectionActivity.extDisplaySummary(this),
+                    () -> openSettingsSection(SettingsSectionActivity.SECTION_EXT_DISPLAY)))
             /* 3. Input & Keyboard */
             .section(I18n.t(S.main_sec_input_keyboard), card -> card
                 .nav(I18n.t(S.main_set_input_controls), null,
                     PrefsStore.inputControlsSummary(this),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_INPUT_CONTROLS))
-                .nav(I18n.t(S.main_set_keybindings), I18n.t(S.main_set_keybindings_short),
+                .nav(I18n.t(S.main_set_keybindings), null,
                     SettingsSectionActivity.keybindingsSummary(this),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_KEYBINDINGS))
                 .nav(I18n.t(S.main_set_ime_mode), null,
-                    PrefsStore.imeModeLabel(PrefsStore.getImeMode(this)),
+                    InputPrefs.imeModeLabel(InputPrefs.getImeMode(this)),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_IME_MODE))
                 .nav(I18n.t(S.main_set_back_mode), null,
-                    PrefsStore.backModeLabel(PrefsStore.getBackMode(this)),
+                    DisplayPrefs.backModeLabel(DisplayPrefs.getBackMode(this)),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_BACK_MODE))
                 .nav(I18n.t(S.main_set_gamepad), null,
-                    PrefsStore.gamepadSummary(this),
+                    SettingsSectionActivity.gamepadSummary(this),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_GAMEPAD)))
             /* 4. Components, Drivers & Extensions */
             .section(I18n.t(S.main_sec_components_ext), card -> card
@@ -1147,15 +1209,18 @@ public final class MainActivity extends OronixActivity {
                     () -> startActivity(TurnipActivity.intent(this, false, null)))
                 .nav(I18n.t(S.main_set_components), componentsSub, componentsVal,
                     () -> startActivity(ComponentsActivity.intent(this)))
-                .nav(I18n.t(S.main_set_usb), I18n.t(S.main_set_usb_sub),
+                .nav(I18n.t(S.main_set_usb), null,
                     SettingsSectionActivity.usbBridgeSummary(this),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_USB))
+                .nav(I18n.t(S.main_set_api), null,
+                    SettingsSectionActivity.apiBridgeSummary(this),
+                    () -> openSettingsSection(SettingsSectionActivity.SECTION_API))
                 .nav(I18n.t(S.main_set_hud), null,
                     PrefsStore.isHudEnabled(this)
-                        ? PrefsStore.hudPositionLabel(PrefsStore.getHudPosition(this))
+                        ? DisplayPrefs.hudPositionLabel(DisplayPrefs.getHudPosition(this))
                         : I18n.t(S.common_disabled),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_HUD))
-                .nav(I18n.t(S.main_set_compat_render), I18n.t(S.main_set_compat_render_sub),
+                .nav(I18n.t(S.main_set_compat_render), null,
                     SettingsSectionActivity.compatSummary(this),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_COMPAT))
                 .nav(I18n.t(S.main_set_updates), null,
@@ -1171,18 +1236,18 @@ public final class MainActivity extends OronixActivity {
                 .nav(I18n.t(S.main_set_pkg_tpl_sources), null,
                     StorePrefs.sourcesSummary(this),
                     () -> startActivity(new Intent(this, SourcesActivity.class)))
-                .nav(I18n.t(S.main_set_presets_templates),
+                .nav(I18n.t(S.main_set_presets_templates), null,
                     I18n.p(S.main_set_templates_sub_one, S.main_set_templates_sub_other, tplCount),
                     () -> startActivity(new Intent(this, TemplatesActivity.class))))
             /* 6. Instance Defaults & Data */
             .section(I18n.t(S.main_sec_defaults_data), card -> card
-                .nav(I18n.t(S.main_set_binds), bindSub,
+                .nav(I18n.t(S.main_set_binds), bindSub, bindVal,
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_BINDS))
                 .nav(I18n.t(S.main_set_lang), null,
                     lang.isEmpty() ? GuestConfigLogic.DEFAULT_LANG : lang,
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_LANG))
                 .nav(I18n.t(S.main_set_file_dialog), null,
-                    PrefsStore.fileDialogModeLabel(PrefsStore.getFileDialogMode(this)),
+                    DisplayPrefs.fileDialogModeLabel(DisplayPrefs.getFileDialogMode(this)),
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_FILE_DIALOG))
                 .nav(I18n.t(S.main_set_storage), storageSub,
                     () -> openSettingsSection(SettingsSectionActivity.SECTION_STORAGE))
@@ -1199,18 +1264,16 @@ public final class MainActivity extends OronixActivity {
                         UiKit.text(this, WaylandServer.gpuShortLabel(this), 13.5f, p.textSecondary, UiKit.SANS_MED));
                 }
                 card.nav(I18n.t(S.main_set_audio), null,
-                        PrefsStore.audioSettingsSummary(this),
+                        PlatformPrefs.audioSettingsSummary(this),
                         () -> openSettingsSection(SettingsSectionActivity.SECTION_AUDIO))
                     .nav(I18n.t(S.main_set_permissions),
-                        pendingPerms > 0
-                            ? I18n.t(S.main_set_permissions_sub_pending, pendingPerms)
-                            : I18n.t(S.main_set_permissions_sub_ok),
+                        pendingPerms > 0 ? I18n.t(S.main_set_permissions_sub_pending, pendingPerms) : null,
                         SettingsSectionActivity.permissionsSummary(this),
                         () -> openSettingsSection(SettingsSectionActivity.SECTION_PERMISSIONS))
-                    .nav(I18n.t(S.main_set_all_logs), I18n.t(S.main_set_all_logs_short), this::openAllLogs)
-                    .action(I18n.t(S.main_set_restart_wl), I18n.t(S.main_set_restart_wl_short), false,
+                    .nav(I18n.t(S.main_set_all_logs), null, this::openAllLogs)
+                    .action(I18n.t(S.main_set_restart_wl), null, false,
                         this::confirmRestartWayland)
-                    .nav(I18n.t(S.main_set_about), I18n.t(S.main_set_about_short),
+                    .nav(I18n.t(S.main_set_about), null,
                         "v" + appVersionName(),
                         () -> openSettingsSection(SettingsSectionActivity.SECTION_ABOUT));
             });
@@ -1222,7 +1285,7 @@ public final class MainActivity extends OronixActivity {
         String[] extIds = {
             UpdateManifestLogic.ID_KEYBRIDGE,
             UpdateManifestLogic.ID_USBBRIDGE,
-            UpdateManifestLogic.ID_AQUICAST
+            UpdateManifestLogic.ID_API
         };
         for (String id : extIds) {
             ComponentHubLogic.ComponentStatus st = snap.byId(id);
@@ -1243,7 +1306,7 @@ public final class MainActivity extends OronixActivity {
                     Toast.makeText(this, I18n.t(S.main_storage_denied_legacy), Toast.LENGTH_LONG).show();
                 }
             }
-            renderCurrentTab();
+            renderCurrentTab(true);
         }
     }
 }

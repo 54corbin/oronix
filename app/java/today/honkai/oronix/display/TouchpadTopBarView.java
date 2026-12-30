@@ -187,7 +187,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
         });
         row.addView(gamepadBtn, new LinearLayout.LayoutParams(kblp));
 
-        touchpadBtn = buildPill(ctx, I18n.t(S.ext_gamepad_touchpad), 0xFF103047, 0xFF4589AC, 0xFFA2EAFF);
+        touchpadBtn = buildPill(ctx, I18n.t(S.ext_btn_open_touchpad), 0xFF103047, 0xFF4589AC, 0xFFA2EAFF);
         touchpadBtn.setVisibility(View.GONE);
         touchpadBtn.setOnClickListener(v -> host.onToggleGamepad());
         row.addView(touchpadBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 30)));

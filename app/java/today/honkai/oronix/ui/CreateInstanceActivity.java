@@ -18,18 +18,23 @@ import today.honkai.oronix.I18n;
 import today.honkai.oronix.R;
 import today.honkai.oronix.S;
 import today.honkai.oronix.core.GuestConfigLogic;
+import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
+import today.honkai.oronix.gpu.GpuCatalogLogic;
 import today.honkai.oronix.gpu.GpuDeviceProbe;
+import today.honkai.oronix.gpu.GpuDriverStore;
 import today.honkai.oronix.gpu.TurnipLogic;
 import today.honkai.oronix.gpu.TurnipStore;
-import today.honkai.oronix.store.NixStoreRepo;
+import today.honkai.oronix.platform.RuntimeAbiProbe;
 import today.honkai.oronix.template.BuiltinTemplates;
 import today.honkai.oronix.template.TemplateApplyHelper;
 import today.honkai.oronix.template.TemplateLogic;
 import today.honkai.oronix.template.TemplateStore;
 import today.honkai.oronix.template.TemplatesActivity;
+import today.honkai.oronix.widget.FormBuilder;
+import today.honkai.oronix.widget.UiKit;
 
 /** Dedicated sub-page wizard for creating a new Nix instance. */
 public final class CreateInstanceActivity extends OronixActivity {
@@ -84,7 +89,7 @@ public final class CreateInstanceActivity extends OronixActivity {
     private boolean baseAppliedFromTemplate;
     private String selectedTemplateId = TemplateLogic.BUILTIN_ID_MINIMAL;
     private List<TemplateLogic.TemplateSpec> templates = Collections.emptyList();
-    private TurnipLogic.DeviceRecommendation deviceRec = TurnipLogic.DeviceRecommendation.unknown();
+    private GpuCatalogLogic.GpuId gpuId;
     private boolean gpuProbeStarted;
     private boolean creating;
 
@@ -96,10 +101,10 @@ public final class CreateInstanceActivity extends OronixActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if (!InstanceProvisioner.isSupportedAbi(this)) {
+        if (!RuntimeAbiProbe.isSupportedAbi(this)) {
             InstanceProvisioner.logDistroEvent("", "Closed CreateInstanceActivity on unsupported runtime ABI: "
-                + InstanceProvisioner.runtimeAbiStatus(this).diagnosticWarning());
-            Toast.makeText(this, InstanceProvisioner.unsupportedAbiMessage(this), Toast.LENGTH_LONG).show();
+                + RuntimeAbiProbe.runtimeAbiStatus(this).diagnosticWarning());
+            Toast.makeText(this, RuntimeAbiProbe.unsupportedAbiMessage(this), Toast.LENGTH_LONG).show();
             finish();
             return;
         }
@@ -141,7 +146,7 @@ public final class CreateInstanceActivity extends OronixActivity {
         turnipGuideHost.setOrientation(LinearLayout.VERTICAL);
         page.col.addView(turnipGuideHost, UiKit.lpMatchWrap(this, 0, 0));
 
-        /* Section 1 (Top): Official Presets */
+        /* Section 1 (Top): Presets */
         buildTemplateSection();
 
         /* Section 2: Instance Name */
@@ -285,9 +290,11 @@ public final class CreateInstanceActivity extends OronixActivity {
     }
 
     private void setAdvancedExpanded(boolean expanded) {
+        if (advancedExpanded == expanded) return;
         advancedExpanded = expanded;
+        if (page != null) UiKit.beginSmoothTransition(page.col);
         if (advancedBody != null) advancedBody.setVisibility(expanded ? View.VISIBLE : View.GONE);
-        if (advancedChevron != null) advancedChevron.setRotation(expanded ? 90f : 0f);
+        if (advancedChevron != null) UiKit.rotateTo(advancedChevron, expanded ? 90f : 0f, true);
     }
 
     private String formatAdvancedSummary() {
@@ -318,6 +325,7 @@ public final class CreateInstanceActivity extends OronixActivity {
                 if (isCli) {
                     baseProfile = GuestConfigLogic.BASE_PROFILE_DESKTOP;
                     renderBaseProfileOptions();
+                    refreshTurnipGuide();
                 }
             })
             .option(I18n.t(S.create_base_cli), I18n.t(S.create_base_cli_sub), isCli, () -> {
@@ -325,6 +333,7 @@ public final class CreateInstanceActivity extends OronixActivity {
                 if (!isCli) {
                     baseProfile = GuestConfigLogic.BASE_PROFILE_CLI;
                     renderBaseProfileOptions();
+                    refreshTurnipGuide();
                 }
             });
         updateAdvancedSummary();
@@ -386,28 +395,29 @@ public final class CreateInstanceActivity extends OronixActivity {
     }
 
     private boolean isArm64() {
-        return "arm64-v8a".equals(InstanceProvisioner.deviceAbi());
+        return "arm64-v8a".equals(RuntimeAbiProbe.deviceAbi());
     }
 
     private void syncRecommendedTurnip(boolean allowAsyncProbe) {
-        if (!isArm64()) { deviceRec = TurnipLogic.DeviceRecommendation.unknown(); return; }
-        deviceRec = GpuDeviceProbe.probeRecommendation(this, GpuDeviceProbe.cachedGpuRenderer());
+        if (!isArm64()) { gpuId = null; return; }
+        gpuId = GpuDeviceProbe.cachedGpuId();
         TurnipLogic.HostGpuState hostState = TurnipStore.probeHostGpuState(this);
         boolean hostReady = hostState == TurnipLogic.HostGpuState.READY_IDLE
             || hostState == TurnipLogic.HostGpuState.ACTIVE_DMABUF;
-        if (!allowAsyncProbe || gpuProbeStarted || GpuDeviceProbe.isGpuProbed() || hostReady) {
+        boolean guestReady = GpuDriverStore.globalGuest(this) != null
+            || !PrefsStore.getVkIcd(this).isEmpty();
+        if (!allowAsyncProbe || gpuProbeStarted
+                || GpuDeviceProbe.isGpuProbed()
+                || (hostReady && guestReady)) {
             return;
         }
         gpuProbeStarted = true;
         Context app = getApplicationContext();
         AsyncActionRunner.runAsync(this, () -> {
-            String gpu = GpuDeviceProbe.probeGpuRenderer();
-            return GpuDeviceProbe.probeRecommendation(app, gpu);
-        }, rec -> {
-            if (rec != null && (rec.status != deviceRec.status
-                    || !rec.family.equals(deviceRec.family)
-                    || !rec.variant.equals(deviceRec.variant))) {
-                deviceRec = rec;
+            return GpuDeviceProbe.gpuId(GpuDeviceProbe.probeGpuRenderer());
+        }, id -> {
+            if (id != null && (gpuId == null || !id.display().equals(gpuId.display()))) {
+                gpuId = id;
                 refreshTurnipGuide();
             }
         }, null);
@@ -415,13 +425,20 @@ public final class CreateInstanceActivity extends OronixActivity {
 
     private void refreshTurnipGuide() {
         turnipGuideHost.removeAllViews();
+        GpuCatalogLogic.GpuCatalog catalog = GpuDriverStore.catalog();
+        List<GpuCatalogLogic.Driver> matching = isArm64() && gpuId != null && catalog != null
+            ? catalog.matching(gpuId) : Collections.<GpuCatalogLogic.Driver>emptyList();
+        if (matching.isEmpty()) return;
         TurnipLogic.HostGpuState hostState = TurnipStore.probeHostGpuState(this);
         boolean hostReady = hostState == TurnipLogic.HostGpuState.READY_IDLE
             || hostState == TurnipLogic.HostGpuState.ACTIVE_DMABUF;
-        if (!isArm64() || !deviceRec.isSupported() || hostReady) {
+        boolean guestReady = GpuDriverStore.globalGuest(this) != null
+            || !PrefsStore.getVkIcd(this).isEmpty();
+        if (hostReady && (guestReady || GuestConfigLogic.BASE_PROFILE_CLI.equals(baseProfile))) {
             return;
         }
-        turnipGuideHost.addView(GuideBanners.turnipGuideCard(this, p, deviceRec.variant, false, null),
+        turnipGuideHost.addView(
+            GuideBanners.turnipGuideCard(this, p, matching.get(0).name, hostReady, null),
             UiKit.lpMatchWrap(this, 6, 0));
     }
 
@@ -482,12 +499,10 @@ public final class CreateInstanceActivity extends OronixActivity {
     }
 
     private View buildTemplateOptionRow(TemplateLogic.TemplateSpec spec, boolean selected) {
-        String tier = TemplateLogic.formatSizeTierLabel(spec.sizeTier);
-        String sourceTag = !spec.official
+        String sourceTag = spec.thirdParty
             ? ((spec.sourceName != null && !spec.sourceName.isEmpty()) ? spec.sourceName : I18n.t(S.tpl_badge_third_party))
             : "";
         String meta = (!sourceTag.isEmpty() ? (sourceTag + " · ") : "")
-            + (!tier.isEmpty() ? (tier + " · ") : "")
             + TemplateLogic.formatPackageSummary(spec);
         String sub = meta + (!spec.description.isEmpty() ? ("\n" + spec.description) : "");
         Runnable onPick = () -> {
@@ -522,28 +537,13 @@ public final class CreateInstanceActivity extends OronixActivity {
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         titleLp.setMarginEnd(dp(8));
         titleRow.addView(titleTv, titleLp);
-        String currentSys = NixStoreRepo.currentSystem();
-        boolean arm64Only = spec.systems.size() == 1 && "aarch64-linux".equals(spec.systems.get(0));
-        if (!spec.official) {
+        if (spec.thirdParty) {
             int amberBg = p.dark ? 0xFF3B2A12 : 0xFFFEF3C7;
             int amberFg = p.dark ? 0xFFFBBF24 : 0xFFB45309;
             titleRow.addView(UiKit.pill(this, I18n.t(S.tpl_badge_third_party),
                 amberBg, amberFg, 0, 20, 10.5f, 999f));
-            if (!spec.supportsSystem(currentSys)) {
-                titleRow.addView(UiKit.pill(this, I18n.t(S.tpl_badge_unsupported_arch),
-                    p.dangerSoft, p.danger, 0, 20, 10.5f, 999f), UiKit.lpWrap(this, 4, 0, 0, 0));
-            }
-        } else if (!spec.supportsSystem(currentSys)) {
-            titleRow.addView(UiKit.pill(this, I18n.t(S.tpl_badge_unsupported_arch),
-                p.dangerSoft, p.danger, 0, 20, 10.5f, 999f));
-        } else if (arm64Only) {
-            titleRow.addView(UiKit.pill(this, I18n.t(S.tpl_badge_arm64_only),
-                p.surfaceMuted, p.textSecondary, 0, 20, 10.5f, 999f));
         } else if (TemplateLogic.PRESET_ID_STARTER.equals(spec.id)) {
             titleRow.addView(UiKit.pill(this, I18n.t(S.tpl_badge_recommended),
-                selected ? p.accentPressed : p.accentSoft, p.accentText, 0, 20, 10.5f, 999f));
-        } else {
-            titleRow.addView(UiKit.pill(this, I18n.t(S.tpl_badge_official),
                 selected ? p.accentPressed : p.accentSoft, p.accentText, 0, 20, 10.5f, 999f));
         }
         texts.addView(titleRow, UiKit.lpMatchWrap(this, 0, 0));
@@ -649,6 +649,7 @@ public final class CreateInstanceActivity extends OronixActivity {
         baseProfile = norm;
         baseAppliedFromTemplate = true;
         renderBaseProfileOptions();
+        refreshTurnipGuide();
         if (showToast && changed) {
             Toast.makeText(this,
                 GuestConfigLogic.BASE_PROFILE_CLI.equals(norm)

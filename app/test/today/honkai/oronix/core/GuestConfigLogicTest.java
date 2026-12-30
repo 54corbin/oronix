@@ -2,14 +2,18 @@ package today.honkai.oronix.core;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import today.honkai.oronix.I18n;
+import today.honkai.oronix.core.GuestConfigLogic.ResolvedGpuConfig;
 
 public final class GuestConfigLogicTest {
     private static int passed = 0;
@@ -68,12 +72,12 @@ public final class GuestConfigLogicTest {
             "resolves multi-hop /bin/sh symlink into /nix/store");
         check("/nix/store/ccc-glibc-bin/bin/ldd".equals(GuestConfigLogic.resolveVirtualPath("/usr/bin/ldd", guestLinks::get)),
             "resolves multi-hop /usr/bin/ldd symlink into /nix/store");
-        guestLinks.put("/bin/sh", "busybox");
-        guestLinks.put("/usr/bin/ldd", "../../lib/ld-musl-aarch64.so.1");
-        check("/bin/busybox".equals(GuestConfigLogic.resolveVirtualPath("/bin/sh", guestLinks::get)),
-            "resolves relative Stage-0 /bin/sh -> busybox");
-        check("/lib/ld-musl-aarch64.so.1".equals(GuestConfigLogic.resolveVirtualPath("/usr/bin/ldd", guestLinks::get)),
-            "resolves relative Stage-0 /usr/bin/ldd -> musl loader");
+        guestLinks.put("/bin/sh", "dash");
+        guestLinks.put("/usr/bin/ldd", "../../lib/ld-linux-aarch64.so.1");
+        check("/bin/dash".equals(GuestConfigLogic.resolveVirtualPath("/bin/sh", guestLinks::get)),
+            "resolves sibling-relative /bin/sh symlink");
+        check("/lib/ld-linux-aarch64.so.1".equals(GuestConfigLogic.resolveVirtualPath("/usr/bin/ldd", guestLinks::get)),
+            "resolves parent-relative /usr/bin/ldd symlink");
 
         /* 3. Locale (LANG) sanitization and profile builder */
         check(GuestConfigLogic.sanitizeLang("zh_CN.UTF-8").equals("zh_CN.UTF-8"), "valid zh_CN.UTF-8");
@@ -227,6 +231,10 @@ public final class GuestConfigLogicTest {
             GuestConfigLogic.formatBindEntries(binds)), "format binds");
         check(GuestConfigLogic.containsBind(binds, "/storage/emulated/0/", "/mnt/sdcard/"), "containsBind ignores trailing slash");
         check(!GuestConfigLogic.containsBind(binds, "/storage/emulated/0/Download", "/mnt/downloads"), "containsBind false");
+        List<GuestConfigLogic.BindEntry> modes = GuestConfigLogic.parseBindEntries("/a/:/b/:ro\n/c:/d:rw\n/e:/f:bad\n/g:/\n");
+        check(modes.size() == 2 && "/b".equals(modes.get(0).guest) && modes.get(0).readOnly && !modes.get(1).readOnly,
+            "access mode parsed apart from guest path; specs Janux refuses are dropped");
+        check("/a:/b:ro\n/c:/d".equals(GuestConfigLogic.formatBindEntries(modes)), "read-only mode survives formatting");
         check(GuestConfigLogic.validateBindPair("/storage/emulated/0/Download", "/mnt/downloads") == null, "valid bind pair");
         check(GuestConfigLogic.validateBindPair("", "/mnt/a") != null, "empty host rejected");
         check(GuestConfigLogic.validateBindPair("relative", "/mnt/a") != null, "relative host rejected");
@@ -237,8 +245,8 @@ public final class GuestConfigLogicTest {
         check(hostErr != null && hostErr.hostField, "host error sets hostField=true");
         GuestConfigLogic.BindValidationError guestErr = GuestConfigLogic.validateBindPairDetailed("/a", "/");
         check(guestErr != null && !guestErr.hostField, "guest error sets hostField=false");
-        check(GuestConfigLogic.MAX_BINDS == 128 && GuestConfigLogic.RESERVED_SYSTEM_BINDS == 14
-            && GuestConfigLogic.MAX_USER_BINDS == 114, "bind limits 128/14/114");
+        check(GuestConfigLogic.MAX_BINDS == 128 && GuestConfigLogic.RESERVED_SYSTEM_BINDS == 23
+            && GuestConfigLogic.MAX_USER_BINDS == 105, "bind limits 128/23/105");
 
         List<String> sysBinds = Arrays.asList(
             "/data/nix:/nix",
@@ -297,10 +305,40 @@ public final class GuestConfigLogicTest {
             "/in/sci:/sys/class/input",
             "/in/sdi:/sys/devices/virtual/input",
             "/in/sdc:/sys/dev/char",
-            "/in/ud:/run/udev/data"
+            "/in/ud:/run/udev/data",
+            "/usb/dev:/dev/bus/usb",
+            "/usb/sdu:/sys/devices/virtual/usb",
+            "/usb/sbu:/sys/bus/usb/devices",
+            "/usb/ctl:/run/user/0/usb.sock",
+            "/nb/usb-tools/1-2:/run/oronix/usb-tools:ro",
+            "/nb/vtty/nix:/run/oronix/vtty",
+            "/storage:/mnt/.android-storage",
+            "/usb-storage/rt:/mnt/usb",
+            "/vapi/ctl:/run/user/0/api.sock",
+            "/nb/api-tools/1-2-t1:/run/oronix/api-tools:ro"
         );
-        check(fullSysBinds.size() == 12 && fullSysBinds.size() <= GuestConfigLogic.RESERVED_SYSTEM_BINDS,
-            "full system bind set (12 incl. libvgbm.so & shared ~/.ssh) fits within RESERVED_SYSTEM_BINDS (14)");
+        check(fullSysBinds.size() == 22 && fullSysBinds.size() <= GuestConfigLogic.RESERVED_SYSTEM_BINDS,
+            "full system bind set (22 incl. vinput, vusb, usb-tools, vtty, usb-storage, vapi, api-tools, libvgbm.so & shared ~/.ssh) fits within RESERVED_SYSTEM_BINDS (23)");
+
+        /* :ro system bind deduplicates user binds attempting to shadow the same guest path */
+        String[] roMerged = GuestConfigLogic.mergeBinds(
+            Arrays.asList(
+                "/nb/usb-tools/1-2:/run/oronix/usb-tools:ro",
+                "/nb/api-tools/1-2-t1:/run/oronix/api-tools:ro"),
+            new String[]{
+                "/evil/usb:/run/oronix/usb-tools",
+                "/evil/usb2:/run/oronix/usb-tools/",
+                "/evil/usb3:/run/oronix/usb-tools:rw",
+                "/evil/api:/run/oronix/api-tools",
+                "/evil/api2:/run/oronix/api-tools/",
+                "/evil/api3:/run/oronix/api-tools:rw",
+                "/storage/emulated/0:/mnt/sdcard"
+            });
+        check(roMerged.length == 3
+            && "/nb/usb-tools/1-2:/run/oronix/usb-tools:ro".equals(roMerged[0])
+            && "/nb/api-tools/1-2-t1:/run/oronix/api-tools:ro".equals(roMerged[1])
+            && "/storage/emulated/0:/mnt/sdcard".equals(roMerged[2]),
+            ":ro system binds prevent user binds from shadowing /run/oronix/usb-tools and /run/oronix/api-tools");
 
         check("".equals(GuestConfigLogic.normalizeProxySpec("")) && "".equals(GuestConfigLogic.normalizeProxySpec("   ")), "empty proxy");
         check("127.0.0.1:7890".equals(GuestConfigLogic.normalizeProxySpec(" 127.0.0.1:7890 ")), "bare host:port proxy");
@@ -325,11 +363,15 @@ public final class GuestConfigLogicTest {
 
         /* 9. GPU environment parity builders (profile.d, sshd_config.d, /etc/environment) */
         String sampleIcd = "/run/opengl-driver/share/vulkan/icd.d/freedreno_icd.aarch64.json";
-        check(GuestConfigLogic.buildGpuProfile("", true, true, true).isEmpty()
-            && GuestConfigLogic.buildGpuProfile(null, true, true, true).isEmpty()
-            && GuestConfigLogic.buildGpuProfile("", true, true, true, true).isEmpty(),
+        check(GuestConfigLogic.buildGpuProfile(null).isEmpty()
+            && GuestConfigLogic.buildGpuProfile(ResolvedGpuConfig.EMPTY).isEmpty()
+            && GuestConfigLogic.buildGpuProfile(
+                new ResolvedGpuConfig(null, false, true, true, true, null)).isEmpty()
+            && GuestConfigLogic.buildGpuProfile(
+                new ResolvedGpuConfig("", true, true, true, true, null)).isEmpty(),
             "empty icd -> empty gpu profile");
-        String gpFull = GuestConfigLogic.buildGpuProfile(sampleIcd, true, true, true);
+        String gpFull = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig(sampleIcd, false, true, true, true, null));
         check(gpFull.contains("if [ -e /run/user/0/" + GuestConfigLogic.WL_DMABUF_MARKER + " ]; then\n")
             && gpFull.contains("export VK_DRIVER_FILES='" + sampleIcd + "'\n")
             && gpFull.contains("export VK_ICD_FILENAMES='" + sampleIcd + "'\n")
@@ -342,7 +384,8 @@ public final class GuestConfigLogicTest {
             && gpFull.contains("if [ -r " + GuestConfigLogic.ZINK_SHIM_GUEST + " ]; then")
             && gpFull.contains("export LD_PRELOAD=\"" + GuestConfigLogic.ZINK_SHIM_GUEST),
             "buildGpuProfile managed zink gates VK vars and zink on wl-dmabuf + gated LD_PRELOAD");
-        String gpNoZink = GuestConfigLogic.buildGpuProfile(sampleIcd, false, true, true);
+        String gpNoZink = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig(sampleIcd, false, false, true, true, null));
         check(gpNoZink.contains("if [ -e /run/user/0/" + GuestConfigLogic.WL_DMABUF_MARKER + " ]; then\n")
             && gpNoZink.contains("export VK_DRIVER_FILES='" + sampleIcd + "'\n")
             && gpNoZink.contains("export VK_ICD_FILENAMES='" + sampleIcd + "'\n")
@@ -353,20 +396,23 @@ public final class GuestConfigLogicTest {
             && !gpNoZink.contains("LIBGL_DRIVERS_PATH")
             && gpNoZink.contains("if [ -r " + GuestConfigLogic.ZINK_SHIM_GUEST + " ]; then"),
             "buildGpuProfile zink=false omits zink/EGL/DRI while gating managed VK vars on wl-dmabuf");
-        String gpZinkNoDirs = GuestConfigLogic.buildGpuProfile(sampleIcd, true, false, false);
+        String gpZinkNoDirs = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig(sampleIcd, false, true, false, false, null));
         check(!gpZinkNoDirs.contains("__EGL_VENDOR_LIBRARY_FILENAMES")
             && !gpZinkNoDirs.contains("LIBGL_DRIVERS_PATH")
             && gpZinkNoDirs.contains("export MESA_LOADER_DRIVER_OVERRIDE=zink\n")
             && !gpZinkNoDirs.contains("PANVK_KBASE_DRI3"),
             "buildGpuProfile gates EGL/DRI exports on existence flags and omits PANVK_KBASE_DRI3 for Turnip");
-        String gpCustomZink = GuestConfigLogic.buildGpuProfile("/opt/custom/icd.json", true, true, true, true);
+        String gpCustomZink = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig("/opt/custom/icd.json", true, true, true, true, null));
         check(gpCustomZink.indexOf("export VK_DRIVER_FILES='/opt/custom/icd.json'\n") >= 0
             && gpCustomZink.indexOf("export VK_DRIVER_FILES='/opt/custom/icd.json'\n")
                 < gpCustomZink.indexOf("if [ -e /run/user/0/" + GuestConfigLogic.WL_DMABUF_MARKER + " ]; then\n")
             && !gpCustomZink.contains("unset VK_DRIVER_FILES")
             && gpCustomZink.contains("unset MESA_LOADER_DRIVER_OVERRIDE GALLIUM_DRIVER\n"),
             "buildGpuProfile customIcd keeps VK vars unconditional while gating zink on wl-dmabuf");
-        String gpCustomNoZink = GuestConfigLogic.buildGpuProfile("/opt/custom/icd.json", false, true, true, true);
+        String gpCustomNoZink = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig("/opt/custom/icd.json", true, false, true, true, null));
         check(gpCustomNoZink.contains("export VK_DRIVER_FILES='/opt/custom/icd.json'\n")
             && gpCustomNoZink.contains("export VK_ICD_FILENAMES='/opt/custom/icd.json'\n")
             && !gpCustomNoZink.contains(GuestConfigLogic.WL_DMABUF_MARKER)
@@ -430,8 +476,11 @@ public final class GuestConfigLogicTest {
                 check(pState.waitFor() == 0 && "LP=/opt/a.so:/opt/b.so|IFS=UNSET|NG=0|TMP=".equals(stateOut),
                     "buildGpuProfile restores unset IFS, globbing, and cleans temp vars: " + stateOut);
 
-                /* 9b-2. With libzinkkopper.so readable, libvgbm.so is stripped and libzinkkopper.so is preserved/added */
+                /* 9b-2. Managed hardware needs both the readable shim and wl-dmabuf. */
                 java.nio.file.Files.write(new File(zinkPath).toPath(), new byte[] { 0x7f, 'E', 'L', 'F' });
+                check("UNSET".equals(evalGpuProfilePreload(vgbmPath, rewrittenNoZink)),
+                    "without wl-dmabuf the profile still strips vGBM and leaves the readable shim disabled");
+                Files.createFile(tmpRt.toPath().resolve(GuestConfigLogic.WL_DMABUF_MARKER));
                 check(zinkPath.equals(evalGpuProfilePreload(vgbmPath + ":" + zinkPath, rewrittenNoZink)),
                     "libvgbm.so stripped while preserving libzinkkopper.so");
                 check((zinkPath + ":/opt/user.so").equals(
@@ -471,8 +520,7 @@ public final class GuestConfigLogicTest {
                 check(pUsage.waitFor() == 2 && usageErr.contains("Usage: oronix-vgbm"),
                     "vgbm wrapper exits 2 with usage on empty args: " + usageErr);
 
-                /* Populate all readiness markers + KGSL + dma_heap + libvgbm.so */
-                java.nio.file.Files.write(new File(tmpRt, GuestConfigLogic.WL_DMABUF_MARKER).toPath(), "1\n".getBytes(StandardCharsets.UTF_8));
+                /* Populate the remaining readiness marker + KGSL + dma_heap + libvgbm.so */
                 java.nio.file.Files.write(new File(tmpRt, GuestConfigLogic.WL_DMABUF_HEAP_MARKER).toPath(), "1\n".getBytes(StandardCharsets.UTF_8));
                 java.nio.file.Files.write(new File(fakeDev, "kgsl-3d0").toPath(), new byte[0]);
                 java.nio.file.Files.write(new File(fakeHeapDir, "system").toPath(), new byte[0]);
@@ -509,6 +557,35 @@ public final class GuestConfigLogicTest {
                         + "|ARGS=[--use-gl=angle][--use-angle=vulkan][--render-node-override=/dev/dri/renderD191][--ozone-platform=wayland]"),
                     "vgbm wrapper avoids duplicating user --ozone-platform: " + explicitOzoneOut);
 
+                /* Software Lavapipe / swrast ICDs must keep vGBM inert even when all markers exist */
+                String lvpWrapOut = runVgbmWrapper(wrapFile, fakeBin, zinkPath, GuestConfigLogic.LVP_VK_ICD, null, "--lvp");
+                check(("LD=" + zinkPath + "|ARGS=[--lvp]").equals(lvpWrapOut),
+                    "vgbm wrapper stays inert for software Lavapipe ICD: " + lvpWrapOut);
+                String multiSwWrapOut = runVgbmWrapper(wrapFile, fakeBin, zinkPath,
+                    GuestConfigLogic.LVP_VK_ICD + ":/usr/share/vulkan/icd.d/swrast_icd.json", null, "--sw");
+                check(("LD=" + zinkPath + "|ARGS=[--sw]").equals(multiSwWrapOut),
+                    "vgbm wrapper stays inert for colon-separated software ICDs: " + multiSwWrapOut);
+                String mixedWrapOut = runVgbmWrapper(wrapFile, fakeBin, zinkPath,
+                    GuestConfigLogic.LVP_VK_ICD + ":" + sampleIcd, null, "--mix");
+                check(mixedWrapOut.startsWith("LD=" + vgbmPath + ":" + zinkPath + "|")
+                        && mixedWrapOut.contains("[--render-node-override=/dev/dri/renderD191]"),
+                    "vgbm wrapper still activates when hardware ICD accompanies Lavapipe: " + mixedWrapOut);
+
+                // Exercise both shell checks with the same legacy hardware ICD and a ready vGBM fixture.
+                for (boolean empty : new boolean[] { false, true }) {
+                    ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-eu", "-c",
+                        GuestConfigLogic.buildHwVkIcdCheckSnippet()
+                            + "\nprintf '%s|' \"$_oronix_hw_vk\"\nexec /bin/sh \"$@\"",
+                        "icd-check", wrapFile.getAbsolutePath(), fakeBin.getAbsolutePath());
+                    pb.environment().clear();
+                    pb.environment().put("VK_ICD_FILENAMES", sampleIcd);
+                    if (empty) pb.environment().put("VK_DRIVER_FILES", "");
+                    Process p = pb.start();
+                    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                    check(p.waitFor() == 0 && (empty ? out.equals("0|LD=|ARGS=") : out.startsWith("1|LD=" + vgbmPath + "|")),
+                        "hardware check and vGBM with VK_DRIVER_FILES " + (empty ? "empty" : "unset") + ": " + out);
+                }
+
                 /* Missing wl-dmabuf-heap marker suppresses injection */
                 new File(tmpRt, GuestConfigLogic.WL_DMABUF_HEAP_MARKER).delete();
                 String noHeapOut = runVgbmWrapper(wrapFile, fakeBin, zinkPath, sampleIcd, null, "--bar");
@@ -535,7 +612,8 @@ public final class GuestConfigLogicTest {
         check(GuestConfigLogic.isPanvkIcdSpec(panvkIcd)
             && GuestConfigLogic.isPanvkIcdSpec("/opt/panvk/custom.json")
             && !GuestConfigLogic.isPanvkIcdSpec(sampleIcd), "isPanvkIcdSpec detects PanVK ICDs");
-        String gpPanvk = GuestConfigLogic.buildGpuProfile(panvkIcd, true, true, true);
+        String gpPanvk = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig(panvkIcd, false, true, true, true, null));
         check(gpPanvk.contains("/run/user/0/" + GuestConfigLogic.WL_DMABUF_MARKER)
             && gpPanvk.contains("export PANVK_KBASE_DRI3=\"${PANVK_KBASE_DRI3:-1}\"")
             && gpPanvk.contains("unset PANVK_KBASE_DRI3")
@@ -548,7 +626,8 @@ public final class GuestConfigLogicTest {
                 String rwManaged = gpFull.replace("/run/user/0", tmpRt.getAbsolutePath());
                 String rwManagedNoZink = gpNoZink.replace("/run/user/0", tmpRt.getAbsolutePath());
                 String rwCustomZink = gpCustomZink.replace("/run/user/0", tmpRt.getAbsolutePath());
-                String rwCustomPanvkNoZink = GuestConfigLogic.buildGpuProfile(panvkIcd, false, true, true, true)
+                String rwCustomPanvkNoZink = GuestConfigLogic.buildGpuProfile(
+                    new ResolvedGpuConfig(panvkIcd, true, false, true, true, null))
                     .replace("/run/user/0", tmpRt.getAbsolutePath());
 
                 /* Absent wl-dmabuf marker: managed ICD + Zink + PANVK_KBASE_DRI3 are all unset */
@@ -741,22 +820,38 @@ public final class GuestConfigLogicTest {
         check(GuestConfigLogic.renderInstanceEnvScript(null).isEmpty()
             && GuestConfigLogic.renderInstanceEnvScript("   \n# comment only\n1BAD=x\n!2BAD\nunset 3BAD\n").isEmpty(),
             "renderInstanceEnvScript returns empty for empty/comment/invalid input");
-        String renderedEnv = GuestConfigLogic.renderInstanceEnvScript(
+        String directives =
             "# comment\n"
             + "EDITOR=nvim\n"
             + "MSG=it's a=b\n"
             + "!GTK_A11Y\n"
             + "unset NO_AT_BRIDGE\n"
             + "1INVALID=nope\n"
-            + "BAD-KEY=nope\n");
+            + "BAD-KEY=nope\n"
+            + "BAD_NUL=a\0b\nTRAILING_NUL=x\0\n";
+        String renderedEnv = GuestConfigLogic.renderInstanceEnvScript(directives);
         check(renderedEnv.startsWith(GuestConfigLogic.MANAGED_SH_MARKER + "\n")
             && renderedEnv.contains("export EDITOR='nvim'\n")
             && renderedEnv.contains("export MSG='it'\\''s a=b'\n")
             && renderedEnv.contains("unset GTK_A11Y\n")
             && renderedEnv.contains("unset NO_AT_BRIDGE\n")
             && !renderedEnv.contains("1INVALID")
-            && !renderedEnv.contains("BAD-KEY"),
+            && !renderedEnv.contains("BAD-KEY") && !renderedEnv.contains("NUL"),
             "renderInstanceEnvScript renders exports, unsets, quotes safely, and drops invalid keys");
+        Map<String, String> applied = new HashMap<>(Map.of("GTK_A11Y", "none", "NO_AT_BRIDGE", "1", "EDITOR", "vi"));
+        GuestConfigLogic.applyInstanceEnvDirectives(applied, directives);
+        check(applied.equals(Map.of("EDITOR", "nvim", "MSG", "it's a=b")),
+            "instance environment applies literal values and both unset forms, rejecting invalid directives");
+        GuestConfigLogic.applyInstanceEnvDirectives(applied, "ORONIX_DISABLE_ZINK_SHIM=1\r\nEMPTY=\r\n");
+        check("1".equals(applied.get("ORONIX_DISABLE_ZINK_SHIM")) && "".equals(applied.get("EMPTY")),
+            "explicit instance overrides allow ORONIX keys and empty values");
+        GuestConfigLogic.applyInstanceEnvDirectives(applied,
+            "ORONIX_DISABLE_ZINK_SHIM=1\nunset ORONIX_DISABLE_ZINK_SHIM\n!EDITOR\nEDITOR=vim\nunset\tMSG\n");
+        GuestConfigLogic.applyInstanceEnvDirectives(null, "FOO=bar");
+        GuestConfigLogic.applyInstanceEnvDirectives(applied, null);
+        GuestConfigLogic.applyInstanceEnvDirectives(applied, "  \t\n");
+        check(applied.equals(Map.of("EDITOR", "vim", "EMPTY", "")),
+            "instance overrides run in order and ignore absent or blank input");
         if (new File("/bin/sh").canExecute()) {
             ProcessBuilder pbEnv = new ProcessBuilder("/bin/sh", "-c",
                 renderedEnv + "printf 'E=%s|M=%s|G=%s|N=%s' \"$EDITOR\" \"$MSG\" \"${GTK_A11Y-UNSET}\" \"${NO_AT_BRIDGE-UNSET}\"");
@@ -777,6 +872,20 @@ public final class GuestConfigLogicTest {
             && "/root".equals(GuestConfigLogic.normalizeHomePath("relative"))
             && "/home/dev".equals(GuestConfigLogic.normalizeHomePath("/home/dev/")),
             "normalizeHomePath normalizes guest home paths");
+        String rootPath = "/root/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/root/.local/state/oronix/runtime/bin";
+        String rootData = "/root/.local/share:/root/.nix-profile/share:/root/.local/state/oronix/runtime/share:"
+            + "/nix/var/nix/profiles/default/share:/usr/local/share:/usr/share";
+        for (String home : new String[] { "/root", null, "/", "relative", "/bad home" }) {
+            check(rootPath.equals(GuestConfigLogic.buildNixPathPrefix(home))
+                && rootData.equals(GuestConfigLogic.buildGuestXdgDataDirs(home)),
+                "root discovery paths for home " + home);
+        }
+        check(("/home/alice/.local/bin:" + rootPath).equals(GuestConfigLogic.buildNixPathPrefix("/home/alice"))
+            && ("/home/alice/.local/share:" + rootData).equals(GuestConfigLogic.buildGuestXdgDataDirs("/home/alice/")),
+            "non-root discovery prepends the normalized user's local paths");
+        check(("/root/.nix-profile/etc/xdg:/root/.local/state/oronix/runtime/etc/xdg:"
+            + "/nix/var/nix/profiles/default/etc/xdg:/etc/xdg").equals(GuestConfigLogic.buildGuestXdgConfigDirs()),
+            "guest XDG config discovery follows the login profile order");
 
         /* 10. 3-state per-instance guest GPU mode helpers */
         check("default".equals(GuestConfigLogic.GUEST_GPU_MODE_DEFAULT)
@@ -839,43 +948,474 @@ public final class GuestConfigLogicTest {
             check(tc[1].equals(got), "normalizeBundleGuestGpuMode(" + tc[0] + ") -> " + tc[1] + " (got " + got + ")");
         }
 
-        Object[][] legacyCases = {
-            { "default", "desktop", Boolean.TRUE, "default" },
-            { "mesa", "desktop", Boolean.TRUE, "mesa" },
-            { "pinned", "cli", Boolean.FALSE, "pinned" },
-            { "", "desktop", Boolean.TRUE, "pinned" },
-            { null, "cli", Boolean.TRUE, "pinned" },
-            { "unknown", "desktop", Boolean.TRUE, "pinned" },
-            { "", "desktop", Boolean.FALSE, "default" },
-            { null, "desktop", Boolean.FALSE, "default" },
-            { "", "cli", Boolean.FALSE, "mesa" },
-            { null, "cli", Boolean.FALSE, "mesa" }
-        };
-        for (Object[] tc : legacyCases) {
-            String got = GuestConfigLogic.resolveLegacyGuestGpuMode(
-                (String) tc[0], (String) tc[1], (Boolean) tc[2]);
-            check(tc[3].equals(got),
-                "resolveLegacyGuestGpuMode(" + tc[0] + ", " + tc[1] + ", " + tc[2] + ") -> " + tc[3] + " (got " + got + ")");
+        /* 14. 6-arg buildGpuProfile with closed safe GPU quirk env allowlist & wl-dmabuf gating */
+        check(GuestConfigLogic.isSafeGpuEnvKey("TU_DEBUG")
+            && GuestConfigLogic.isSafeGpuEnvKey("PANVK_KBASE_DRI3")
+            && GuestConfigLogic.isSafeGpuEnvKey("MESA_VK_WSI_PRESENT_MODE")
+            && GuestConfigLogic.isSafeGpuEnvKey("VK_LOADER_DEBUG")
+            && GuestConfigLogic.isSafeGpuEnvKey("DRI_PRIME"),
+            "isSafeGpuEnvKey accepts closed GPU quirk allowlist keys");
+        check(!GuestConfigLogic.isSafeGpuEnvKey("LD_PRELOAD")
+            && !GuestConfigLogic.isSafeGpuEnvKey("PATH")
+            && !GuestConfigLogic.isSafeGpuEnvKey("ORONIX_DISABLE_VGBM")
+            && !GuestConfigLogic.isSafeGpuEnvKey("VK_DRIVER_FILES")
+            && !GuestConfigLogic.isSafeGpuEnvKey("tu_debug")
+            && !GuestConfigLogic.isSafeGpuEnvKey(null),
+            "isSafeGpuEnvKey rejects dangerous/non-allowlisted keys");
+        check(GuestConfigLogic.isSafeGpuEnvValue("1")
+            && GuestConfigLogic.isSafeGpuEnvValue("sysmem,noconform")
+            && !GuestConfigLogic.isSafeGpuEnvValue("1;id")
+            && !GuestConfigLogic.isSafeGpuEnvValue("$(whoami)")
+            && !GuestConfigLogic.isSafeGpuEnvValue("a b")
+            && !GuestConfigLogic.isSafeGpuEnvValue("a'b")
+            && !GuestConfigLogic.isSafeGpuEnvValue("a\nb")
+            && !GuestConfigLogic.isSafeGpuEnvValue(""),
+            "isSafeGpuEnvValue rejects shell metacharacters and whitespace");
+
+        Map<String, String> mixedQuirkEnv = new java.util.LinkedHashMap<>();
+        mixedQuirkEnv.put("PANVK_KBASE_DRI3", "1");
+        mixedQuirkEnv.put("TU_DEBUG", "sysmem,noconform");
+        mixedQuirkEnv.put("LD_PRELOAD", "/evil.so");
+        mixedQuirkEnv.put("PATH", "/evil/bin");
+        mixedQuirkEnv.put("ORONIX_TOKEN", "leak");
+        mixedQuirkEnv.put("TU_INJECT", "1;rm -rf /");
+        mixedQuirkEnv.put("MESA_VK_BAD", "$(id)");
+
+        String packIcd = "/nix/store/0123456789abcdef0123456789abcdef-oronix-gpu-guest-turnip/share/vulkan/icd.d/freedreno_icd.aarch64.json";
+        String gpPackQuirks = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig(packIcd, false, true, true, true, mixedQuirkEnv));
+        int gateIdx = gpPackQuirks.indexOf("if [ -e /run/user/0/" + GuestConfigLogic.WL_DMABUF_MARKER + " ]; then\n");
+        int elseIdx = gpPackQuirks.indexOf("else\n");
+        int panvkExpIdx = gpPackQuirks.indexOf("  export PANVK_KBASE_DRI3='1'\n");
+        int tuExpIdx = gpPackQuirks.indexOf("  export TU_DEBUG='sysmem,noconform'\n");
+        check(gateIdx >= 0 && elseIdx > gateIdx
+            && panvkExpIdx > gateIdx && panvkExpIdx < elseIdx
+            && tuExpIdx > gateIdx && tuExpIdx < elseIdx
+            && gpPackQuirks.contains("  unset PANVK_KBASE_DRI3 TU_DEBUG\n")
+            && !gpPackQuirks.contains("/evil.so")
+            && !gpPackQuirks.contains("/evil/bin")
+            && !gpPackQuirks.contains("ORONIX_TOKEN")
+            && !gpPackQuirks.contains("TU_INJECT")
+            && !gpPackQuirks.contains("MESA_VK_BAD"),
+            "buildGpuProfile exports only safe GPU quirk vars inside wl-dmabuf gate and unsets in else");
+
+        String gpCustomQuirks = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig("/opt/custom/icd.json", true, false, false, false, mixedQuirkEnv));
+        check(gpCustomQuirks.contains("export PANVK_KBASE_DRI3='1'\n")
+            && gpCustomQuirks.contains("export TU_DEBUG='sysmem,noconform'\n")
+            && !gpCustomQuirks.contains(GuestConfigLogic.WL_DMABUF_MARKER)
+            && !gpCustomQuirks.contains("/evil.so")
+            && !gpCustomQuirks.contains("TU_INJECT"),
+            "buildGpuProfile customIcd exports safe quirk vars unconditionally and drops unsafe entries");
+
+        String gpLegacyPanvkDedup = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig(panvkIcd, false, false, false, false, Collections.singletonMap("PANVK_KBASE_DRI3", "1")));
+        check(countSubstr(gpLegacyPanvkDedup, "PANVK_KBASE_DRI3=") == 1
+            && countSubstr(gpLegacyPanvkDedup, "unset PANVK_KBASE_DRI3") == 1,
+            "buildGpuProfile does not duplicate PANVK_KBASE_DRI3 for legacy PanVK ICD");
+
+        if (new File("/bin/sh").canExecute()) {
+            File tmpRt = java.nio.file.Files.createTempDirectory("oronix-pack-quirk-").toFile();
+            try {
+                String rwPack = gpPackQuirks.replace("/run/user/0", tmpRt.getAbsolutePath());
+                ProcessBuilder pbOff = new ProcessBuilder("/bin/sh", "-c",
+                    rwPack + "printf 'VK=%s|DRI3=%s|TU=%s' \"${VK_DRIVER_FILES:-unset}\" \"${PANVK_KBASE_DRI3:-unset}\" \"${TU_DEBUG:-unset}\"");
+                pbOff.environment().put("VK_DRIVER_FILES", "/stale");
+                pbOff.environment().put("PANVK_KBASE_DRI3", "stale");
+                pbOff.environment().put("TU_DEBUG", "stale");
+                Process pOff = pbOff.start();
+                String outOff = new String(pOff.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                check(pOff.waitFor() == 0 && "VK=unset|DRI3=unset|TU=unset".equals(outOff),
+                    "absent wl-dmabuf unsets managed pack ICD and quirk vars: " + outOff);
+
+                java.nio.file.Files.write(new File(tmpRt, GuestConfigLogic.WL_DMABUF_MARKER).toPath(),
+                    "1\n".getBytes(StandardCharsets.UTF_8));
+                ProcessBuilder pbOn = new ProcessBuilder("/bin/sh", "-c",
+                    rwPack + "printf 'VK=%s|DRI3=%s|TU=%s' \"${VK_DRIVER_FILES:-unset}\" \"${PANVK_KBASE_DRI3:-unset}\" \"${TU_DEBUG:-unset}\"");
+                pbOn.environment().remove("VK_DRIVER_FILES");
+                pbOn.environment().remove("PANVK_KBASE_DRI3");
+                pbOn.environment().remove("TU_DEBUG");
+                Process pOn = pbOn.start();
+                String outOn = new String(pOn.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                check(pOn.waitFor() == 0 && ("VK=" + packIcd + "|DRI3=1|TU=sysmem,noconform").equals(outOn),
+                    "present wl-dmabuf exports managed pack ICD and safe quirk vars: " + outOn);
+            } finally {
+                deleteRec(tmpRt);
+            }
         }
 
-        /* 13. Multi-hop /run/opengl-driver resolution through shared default-opengl-driver GC root */
-        final String glBuildEnv = "/nix/store/0123456789abcdef0123456789abcdef-oronix-opengl-driver-turnip-standard-v27.0.0";
-        final String glPkgIcd = "/nix/store/fedcba9876543210fedcba9876543210-turnip-oronix-standard-v27.0.0/share/vulkan/icd.d/freedreno_icd.aarch64.json";
-        java.util.function.Function<String, String> glLinks = vp -> {
-            if ("/run/opengl-driver".equals(vp)) return "/root/.local/state/oronix/opengl-driver";
-            if ("/root/.local/state/oronix/opengl-driver".equals(vp)) {
-                return "/nix/var/nix/gcroots/oronix/default-opengl-driver";
+        /* 15. Software Lavapipe Vulkan ICD detection & profile isolation (never Zink / zinkkopper / vGBM) */
+        check(GuestConfigLogic.isSoftwareVkIcdSpec(GuestConfigLogic.LVP_VK_ICD)
+            && GuestConfigLogic.isSoftwareVkIcdSpec("/etc/vulkan/LVP_icd.json")
+            && GuestConfigLogic.isSoftwareVkIcdSpec("/etc/vulkan/lvp.json")
+            && GuestConfigLogic.isSoftwareVkIcdSpec("/usr/share/vulkan/icd.d/swrast_icd.json")
+            && GuestConfigLogic.isSoftwareVkIcdSpec(GuestConfigLogic.LVP_VK_ICD + ":/tmp/swrast_icd.json")
+            && !GuestConfigLogic.isSoftwareVkIcdSpec(sampleIcd)
+            && !GuestConfigLogic.isSoftwareVkIcdSpec(GuestConfigLogic.LVP_VK_ICD + ":" + sampleIcd)
+            && !GuestConfigLogic.isSoftwareVkIcdSpec(sampleIcd + ":" + GuestConfigLogic.LVP_VK_ICD)
+            && !GuestConfigLogic.isSoftwareVkIcdSpec(null)
+            && !GuestConfigLogic.isSoftwareVkIcdSpec("")
+            && !GuestConfigLogic.isSoftwareVkIcdSpec(":"),
+            "isSoftwareVkIcdSpec accurately distinguishes software-only vs hardware/mixed ICD specs");
+
+        String gpLvp = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig(GuestConfigLogic.LVP_VK_ICD, false, true, true, true, mixedQuirkEnv));
+        check(!gpLvp.contains(GuestConfigLogic.WL_DMABUF_MARKER)
+            && !gpLvp.contains("MESA_LOADER_DRIVER_OVERRIDE=zink")
+            && !gpLvp.contains("GALLIUM_DRIVER=zink")
+            && !gpLvp.contains(GuestConfigLogic.ZINK_SHIM_GUEST)
+            && gpLvp.contains("unset MESA_LOADER_DRIVER_OVERRIDE GALLIUM_DRIVER")
+            && gpLvp.contains(GuestConfigLogic.VGBM_SHIM_GUEST)
+            && !gpLvp.contains("TU_DEBUG"),
+            "managed software Lavapipe profile omits wl-dmabuf gate, Zink, zinkkopper, and HW quirks while stripping vGBM");
+
+        String gpCustomLvp = GuestConfigLogic.buildGpuProfile(
+            new ResolvedGpuConfig(GuestConfigLogic.LVP_VK_ICD, true, true, true, true, mixedQuirkEnv));
+        check(gpCustomLvp.contains("export VK_DRIVER_FILES=")
+            && !gpCustomLvp.contains("if [ -r ") && !gpCustomLvp.contains(GuestConfigLogic.WL_DMABUF_MARKER)
+            && !gpCustomLvp.contains(GuestConfigLogic.ZINK_SHIM_GUEST)
+            && !gpCustomLvp.contains("PANVK_KBASE_DRI3") && !gpCustomLvp.contains("TU_DEBUG"),
+            "custom software ICDs bypass file checks and all hardware settings");
+
+        testGpuPolicy(sampleIcd, panvkIcd);
+
+        if (new File("/bin/sh").canExecute()) {
+            File tmpLvp = java.nio.file.Files.createTempDirectory("oronix-lvp-prof-").toFile();
+            try {
+                File fakeLvp = new File(tmpLvp, "lvp_icd.aarch64.json");
+                String vgbmPath = tmpLvp.getAbsolutePath() + "/libvgbm.so";
+                String rwLvp = GuestConfigLogic.buildGpuProfile(
+                    new ResolvedGpuConfig(fakeLvp.getAbsolutePath(), false, true, true, true, null))
+                    .replace(GuestConfigLogic.VGBM_SHIM_GUEST, vgbmPath);
+
+                /* Missing lvp_icd file: unsets VK vars and stale Zink vars */
+                check("VK=unset|ICD=unset|DRI3=stale|MESA=unset|GAL=unset".equals(evalGpuEnv(rwLvp, true)),
+                    "managed Lavapipe profile unsets VK/Zink when lvp_icd file is missing: " + evalGpuEnv(rwLvp, true));
+
+                /* Readable lvp_icd file: exports VK vars even without wl-dmabuf, unsets Zink, strips libvgbm.so */
+                java.nio.file.Files.write(fakeLvp.toPath(), "{}\n".getBytes(StandardCharsets.UTF_8));
+                check(("VK=" + fakeLvp.getAbsolutePath() + "|ICD=" + fakeLvp.getAbsolutePath()
+                        + "|DRI3=stale|MESA=unset|GAL=unset").equals(evalGpuEnv(rwLvp, true)),
+                    "managed Lavapipe profile exports VK vars and clears Zink when readable: " + evalGpuEnv(rwLvp, true));
+                check("/opt/keep.so".equals(evalGpuProfilePreload(vgbmPath + ":/opt/keep.so", rwLvp)),
+                    "managed Lavapipe profile strips inherited libvgbm.so without injecting zinkkopper");
+            } finally {
+                deleteRec(tmpLvp);
             }
-            if ("/nix/var/nix/gcroots/oronix/default-opengl-driver".equals(vp)) return glBuildEnv;
-            if ((glBuildEnv + "/share/vulkan/icd.d/freedreno_icd.aarch64.json").equals(vp)) return glPkgIcd;
-            return null;
+
+            /* 16. Fallback user-dirs.dirs initialization snippet (pre-v0.5.7 instances) */
+            String fallbackUserDirs = GuestConfigLogic.buildFallbackUserDirsProfile();
+            File tmpHome = java.nio.file.Files.createTempDirectory("oronix-udirs-").toFile();
+            try {
+                File homeDir = new File(tmpHome, "home");
+                check(homeDir.mkdirs(), "created temp home");
+
+                /* First run under set -eu creates standard XDG folders and user-dirs.dirs */
+                ProcessBuilder pbUd1 = new ProcessBuilder("/bin/sh", "-eu", "-c", fallbackUserDirs);
+                pbUd1.environment().put("HOME", homeDir.getAbsolutePath());
+                pbUd1.environment().remove("XDG_CONFIG_HOME");
+                check(pbUd1.start().waitFor() == 0, "fallback user-dirs exits 0 on fresh HOME under set -eu");
+                File udFile = new File(homeDir, ".config/user-dirs.dirs");
+                check(udFile.isFile() && new File(homeDir, "Downloads").isDirectory()
+                    && new File(homeDir, "Documents").isDirectory(),
+                    "fallback user-dirs creates user-dirs.dirs and XDG directories");
+                String udContent = new String(java.nio.file.Files.readAllBytes(udFile.toPath()), StandardCharsets.UTF_8);
+                check(udContent.contains("XDG_DOWNLOAD_DIR=\"$HOME/Downloads\"\n")
+                    && udContent.contains("XDG_DOCUMENTS_DIR=\"$HOME/Documents\"\n")
+                    && udContent.contains("XDG_DESKTOP_DIR=\"$HOME/Desktop\"\n"),
+                    "fallback user-dirs writes literal $HOME XDG entries");
+
+                /* Second run preserves existing customized user-dirs.dirs */
+                String customUd = "XDG_DOWNLOAD_DIR=\"$HOME/CustomDl\"\n";
+                java.nio.file.Files.write(udFile.toPath(), customUd.getBytes(StandardCharsets.UTF_8));
+                ProcessBuilder pbUd2 = new ProcessBuilder("/bin/sh", "-eu", "-c", fallbackUserDirs);
+                pbUd2.environment().put("HOME", homeDir.getAbsolutePath());
+                pbUd2.environment().remove("XDG_CONFIG_HOME");
+                check(pbUd2.start().waitFor() == 0, "fallback user-dirs idempotent under set -eu");
+                check(customUd.equals(new String(java.nio.file.Files.readAllBytes(udFile.toPath()), StandardCharsets.UTF_8)),
+                    "fallback user-dirs never overwrites existing user-dirs.dirs");
+
+                /* Missing/unset HOME exits 0 cleanly under set -eu */
+                ProcessBuilder pbUdMissing = new ProcessBuilder("/bin/sh", "-eu", "-c", fallbackUserDirs);
+                pbUdMissing.environment().put("HOME", new File(tmpHome, "nonexistent").getAbsolutePath());
+                check(pbUdMissing.start().waitFor() == 0, "fallback user-dirs handles missing HOME under set -eu");
+                ProcessBuilder pbUdUnset = new ProcessBuilder("/bin/sh", "-eu", "-c", fallbackUserDirs);
+                pbUdUnset.environment().remove("HOME");
+                check(pbUdUnset.start().waitFor() == 0, "fallback user-dirs handles unset HOME under set -eu");
+            } finally {
+                deleteRec(tmpHome);
+            }
+        }
+
+        /* 17. Extracted standalone template assets under app/assets/scripts/tpl/ */
+        String[] stage3Tpls = {
+            "tpl/oronix-hw-vk-check.sh",
+            "tpl/oronix-vgbm-strip.sh",
+            "tpl/oronix-vgbm.sh",
+            "tpl/oronix-portal.sh",
+            "tpl/oronix-fallback-user-dirs.sh",
+            "tpl/zz-oronix-nix.sh",
+            "tpl/xdg-open.sh"
         };
-        check((glBuildEnv + "/share/vulkan/icd.d").equals(
-                GuestConfigLogic.resolveVirtualPath("/run/opengl-driver/share/vulkan/icd.d", glLinks)),
-            "resolves /run/opengl-driver/share/vulkan/icd.d through shared default-opengl-driver GC root");
-        check(glPkgIcd.equals(
-                GuestConfigLogic.resolveVirtualPath("/run/opengl-driver/share/vulkan/icd.d/freedreno_icd.aarch64.json", glLinks)),
-            "resolves ICD JSON leaf through 4-hop default-opengl-driver + buildEnv symlink chain");
+        for (String rel : stage3Tpls) {
+            String text = GuestScriptAssets.load(rel);
+            check(text != null && !text.isEmpty(), "template asset loads non-empty: " + rel);
+            check(text.indexOf('\r') < 0 && text.endsWith("\n"), "template asset is LF-only with trailing LF: " + rel);
+        }
+        check(GuestConfigLogic.buildHwVkIcdCheckSnippet().equals(GuestScriptAssets.load("tpl/oronix-hw-vk-check.sh")),
+            "buildHwVkIcdCheckSnippet delegates to tpl/oronix-hw-vk-check.sh");
+        check(GuestConfigLogic.buildVgbmWrapperScript().equals(GuestScriptAssets.load("tpl/oronix-vgbm.sh")),
+            "buildVgbmWrapperScript delegates to tpl/oronix-vgbm.sh");
+        check(GuestConfigLogic.buildPortalProfile().equals(GuestScriptAssets.load("tpl/oronix-portal.sh")),
+            "buildPortalProfile delegates to tpl/oronix-portal.sh");
+        check(GuestConfigLogic.buildFallbackUserDirsProfile().equals(GuestScriptAssets.load("tpl/oronix-fallback-user-dirs.sh")),
+            "buildFallbackUserDirsProfile delegates to tpl/oronix-fallback-user-dirs.sh");
+
+        String nixProfTpl = GuestScriptAssets.load("tpl/zz-oronix-nix.sh");
+        check(nixProfTpl.indexOf("$HOME/.local/state/oronix/fonts.conf") >= 0
+            && nixProfTpl.indexOf("$HOME/.local/state/oronix/fonts.conf") < nixProfTpl.indexOf("/root/.local/state/oronix/fonts.conf"),
+            "tpl/zz-oronix-nix.sh checks $HOME/.local/state/oronix/fonts.conf before /root");
+        check(nixProfTpl.contains("export APPIMAGE_EXTRACT_AND_RUN=\"${APPIMAGE_EXTRACT_AND_RUN:-1}\"\n")
+            && nixProfTpl.contains("ORONIX_CONFIG_DIR")
+            && nixProfTpl.contains("/profile.d/*.sh")
+            && nixProfTpl.contains("GSETTINGS_BACKEND")
+            && nixProfTpl.contains("GTK_A11Y")
+            && nixProfTpl.contains(GuestConfigLogic.INSTANCE_ENV_PATH)
+            && nixProfTpl.contains(GuestConfigLogic.USER_PROFILE_REL_PATH),
+            "tpl/zz-oronix-nix.sh sources managed config profile.d, instance env and user profile");
+
+        String xdgOpenTpl = GuestScriptAssets.load("tpl/xdg-open.sh");
+        check(xdgOpenTpl.startsWith("#!/bin/sh\n")
+            && xdgOpenTpl.contains("_ORONIX_XDG_OPEN_ACTIVE")
+            && xdgOpenTpl.contains("org.freedesktop.portal.OpenURI.OpenURI"),
+            "tpl/xdg-open.sh has POSIX shebang, recursion guard, and OpenURI portal call");
+
+        if (new File("/bin/sh").canExecute()) {
+            File tmpTpl = java.nio.file.Files.createTempDirectory("oronix-tpl-test-").toFile();
+            try {
+                for (String rel : stage3Tpls) {
+                    File f = new File("app/assets/scripts", rel);
+                    check(f.isFile(), "template file exists on disk: " + rel);
+                    Process pSyn = new ProcessBuilder("/bin/sh", "-n", f.getAbsolutePath()).start();
+                    String synErr = new String(pSyn.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+                    check(pSyn.waitFor() == 0, "/bin/sh -n passed for " + rel + ": " + synErr);
+                }
+
+                /* 17a. zz-oronix-nix.sh under set -eu in managed ORONIX_CONFIG_DIR/profile.d mode */
+                File managedHome = new File(tmpTpl, "managed-home");
+                File managedCfg = new File(managedHome, ".local/state/oronix/config");
+                File managedProfD = new File(managedCfg, "profile.d");
+                File managedXdg = new File(managedCfg, "xdg");
+                check(managedProfD.mkdirs() && managedXdg.mkdirs(), "created managed config dirs");
+                File managedFonts = new File(managedHome, ".local/state/oronix/fonts.conf");
+                java.nio.file.Files.write(managedFonts.toPath(), "<fontconfig/>\n".getBytes(StandardCharsets.UTF_8));
+                java.nio.file.Files.write(new File(managedProfD, "10-managed.sh").toPath(),
+                    "export ORONIX_TEST_MANAGED=from-profile-d\n".getBytes(StandardCharsets.UTF_8));
+
+                File absentRoot = new File(tmpTpl, "absent-root");
+                String sandboxNixProf = nixProfTpl
+                    .replace("/root/.local/state/oronix", new File(absentRoot, "state").getAbsolutePath())
+                    .replace("/etc/fonts/oronix-fonts.conf", new File(absentRoot, "oronix-fonts.conf").getAbsolutePath())
+                    .replace("/etc/oronix/instance-env.sh", new File(tmpTpl, "instance-env.sh").getAbsolutePath());
+
+                String hostPath = System.getenv("PATH");
+                if (hostPath == null || hostPath.isEmpty()) hostPath = "/usr/bin:/bin";
+
+                ProcessBuilder pbManaged = new ProcessBuilder("/bin/sh", "-eu", "-c",
+                    sandboxNixProf
+                        + "printf 'CFG=%s|XCD=%s|FC=%s|M=%s|GS=%s|A11Y=%s|AI=%s|TMP=%s%s%s%s%s%s' "
+                        + "\"${ORONIX_CONFIG_DIR-UNSET}\" \"${XDG_CONFIG_DIRS-UNSET}\" "
+                        + "\"${FONTCONFIG_FILE-UNSET}\" \"${ORONIX_TEST_MANAGED-UNSET}\" "
+                        + "\"${GSETTINGS_BACKEND-UNSET}\" \"${GTK_A11Y-UNSET}\" "
+                        + "\"${APPIMAGE_EXTRACT_AND_RUN-UNSET}\" "
+                        + "\"${_oronix_cfg_dir-}\" \"${_oronix_has_cfg_prof-}\" \"${_oronix_cf-}\" "
+                        + "\"${_oronix_cd-}\" \"${_oronix_gs-}\" \"${_oronix_gd-}\"");
+                pbManaged.environment().put("HOME", managedHome.getAbsolutePath());
+                pbManaged.environment().put("PATH", hostPath);
+                pbManaged.environment().remove("ORONIX_CONFIG_DIR");
+                pbManaged.environment().remove("XDG_DATA_DIRS");
+                pbManaged.environment().remove("XDG_CONFIG_DIRS");
+                pbManaged.environment().remove("FONTCONFIG_FILE");
+                pbManaged.environment().remove("GSETTINGS_BACKEND");
+                pbManaged.environment().remove("GTK_A11Y");
+                pbManaged.environment().remove("APPIMAGE_EXTRACT_AND_RUN");
+                Process pManaged = pbManaged.start();
+                String managedOut = new String(pManaged.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                String managedErr = new String(pManaged.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+                check(pManaged.waitFor() == 0,
+                    "zz-oronix-nix.sh managed mode exits 0 under set -eu: err=" + managedErr);
+                check(managedOut.contains("CFG=" + managedCfg.getAbsolutePath() + "|")
+                    && managedOut.contains("|XCD=" + managedXdg.getAbsolutePath() + ":")
+                    && managedOut.contains("|FC=" + managedFonts.getAbsolutePath() + "|")
+                    && managedOut.contains("|M=from-profile-d|")
+                    && managedOut.contains("|GS=UNSET|A11Y=UNSET|AI=1|TMP="),
+                    "zz-oronix-nix.sh managed mode sources profile.d, skips fallback, and cleans temp vars: " + managedOut);
+                check(!new File(managedHome, ".config/user-dirs.dirs").exists(),
+                    "zz-oronix-nix.sh managed mode does not run fallback user-dirs creation");
+
+                /* 17b. zz-oronix-nix.sh under set -eu in pre-v0.5.7 fallback mode */
+                File fbHome = new File(tmpTpl, "fallback-home");
+                File fbUserProfDir = new File(fbHome, ".config/oronix");
+                check(fbUserProfDir.mkdirs(), "created fallback user profile dir");
+                java.nio.file.Files.write(new File(tmpTpl, "instance-env.sh").toPath(),
+                    "export ORONIX_TEST_INST=inst-ok\n".getBytes(StandardCharsets.UTF_8));
+                java.nio.file.Files.write(new File(fbUserProfDir, "profile.sh").toPath(),
+                    "export ORONIX_TEST_USER=user-ok\n".getBytes(StandardCharsets.UTF_8));
+
+                ProcessBuilder pbFb = new ProcessBuilder("/bin/sh", "-eu", "-c",
+                    sandboxNixProf
+                        + "printf 'CFG=%s|GS=%s|A11Y=%s|AI=%s|INST=%s|USR=%s|TMP=%s%s' "
+                        + "\"${ORONIX_CONFIG_DIR-UNSET}\" \"${GSETTINGS_BACKEND-UNSET}\" "
+                        + "\"${GTK_A11Y-UNSET}\" \"${APPIMAGE_EXTRACT_AND_RUN-UNSET}\" "
+                        + "\"${ORONIX_TEST_INST-UNSET}\" \"${ORONIX_TEST_USER-UNSET}\" "
+                        + "\"${_oronix_cfg_dir-}\" \"${_oronix_has_cfg_prof-}\"");
+                pbFb.environment().put("HOME", fbHome.getAbsolutePath());
+                pbFb.environment().put("PATH", hostPath);
+                pbFb.environment().remove("ORONIX_CONFIG_DIR");
+                pbFb.environment().remove("XDG_CONFIG_HOME");
+                pbFb.environment().remove("XDG_DATA_DIRS");
+                pbFb.environment().remove("XDG_CONFIG_DIRS");
+                pbFb.environment().remove("FONTCONFIG_FILE");
+                pbFb.environment().remove("GSETTINGS_BACKEND");
+                pbFb.environment().remove("GTK_A11Y");
+                pbFb.environment().remove("APPIMAGE_EXTRACT_AND_RUN");
+                Process pFb = pbFb.start();
+                String fbOut = new String(pFb.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                String fbErr = new String(pFb.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+                check(pFb.waitFor() == 0,
+                    "zz-oronix-nix.sh fallback mode exits 0 under set -eu: err=" + fbErr);
+                check("CFG=UNSET|GS=keyfile|A11Y=none|AI=1|INST=inst-ok|USR=user-ok|TMP=".equals(fbOut),
+                    "zz-oronix-nix.sh fallback mode sets defaults and sources instance-env + user profile: " + fbOut);
+                check(new File(fbHome, ".config/user-dirs.dirs").isFile()
+                    && new File(fbHome, "Downloads").isDirectory(),
+                    "zz-oronix-nix.sh fallback mode initializes user-dirs.dirs and XDG dirs");
+
+                /* 17c. xdg-open.sh recursion guard, D-Bus OpenURI dispatch, and fallback delegation */
+                File xdgScript = new File("app/assets/scripts/tpl/xdg-open.sh");
+                ProcessBuilder pbRec = new ProcessBuilder("/bin/sh", xdgScript.getAbsolutePath(), "https://example.com");
+                pbRec.environment().put("_ORONIX_XDG_OPEN_ACTIVE", "1");
+                Process pRec = pbRec.start();
+                String recErr = new String(pRec.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+                check(pRec.waitFor() == 3 && recErr.contains("xdg-open: unsupported or unavailable: https://example.com"),
+                    "xdg-open.sh recursion guard exits 3 with diagnostic stderr: " + recErr);
+
+                /* Stub gdbus on PATH verifies OpenURI call for https URL and spaced local file */
+                File stubBin = new File(tmpTpl, "stub-bin");
+                check(stubBin.mkdirs(), "created stub bin dir");
+                File gdbusLog = new File(tmpTpl, "gdbus.log");
+                File stubGdbus = new File(stubBin, "gdbus");
+                java.nio.file.Files.write(stubGdbus.toPath(),
+                    ("#!/bin/sh\nprintf '%s\\n' \"$@\" > " + GuestConfigLogic.shQuote(gdbusLog.getAbsolutePath()) + "\n")
+                        .getBytes(StandardCharsets.UTF_8));
+                check(stubGdbus.setExecutable(true), "stub gdbus executable");
+
+                ProcessBuilder pbUrl = new ProcessBuilder("/bin/sh", xdgScript.getAbsolutePath(), "https://example.com/a");
+                pbUrl.environment().remove("_ORONIX_XDG_OPEN_ACTIVE");
+                pbUrl.environment().put("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/fake-dbus");
+                pbUrl.environment().put("PATH", stubBin.getAbsolutePath() + ":" + hostPath);
+                Process pUrl = pbUrl.start();
+                check(pUrl.waitFor() == 0, "xdg-open.sh dispatches https URL through gdbus");
+                String urlLog = new String(java.nio.file.Files.readAllBytes(gdbusLog.toPath()), StandardCharsets.UTF_8);
+                check(urlLog.contains("org.freedesktop.portal.OpenURI.OpenURI\n")
+                    && urlLog.contains("https://example.com/a\n"),
+                    "xdg-open.sh passes URL to OpenURI.OpenURI: " + urlLog);
+
+                File spacedFile = new File(tmpTpl, "hello world.txt");
+                java.nio.file.Files.write(spacedFile.toPath(), "hi\n".getBytes(StandardCharsets.UTF_8));
+                ProcessBuilder pbFile = new ProcessBuilder("/bin/sh", xdgScript.getAbsolutePath(), spacedFile.getAbsolutePath());
+                pbFile.environment().remove("_ORONIX_XDG_OPEN_ACTIVE");
+                pbFile.environment().put("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/fake-dbus");
+                pbFile.environment().put("PATH", stubBin.getAbsolutePath() + ":" + hostPath);
+                Process pFile = pbFile.start();
+                check(pFile.waitFor() == 0, "xdg-open.sh dispatches local file through gdbus");
+                String fileLog = new String(java.nio.file.Files.readAllBytes(gdbusLog.toPath()), StandardCharsets.UTF_8);
+                check(fileLog.contains("file:///") && fileLog.contains("/%68%65%6c%6c%6f%20%77%6f%72%6c%64%2e%74%78%74\n"),
+                    "xdg-open.sh percent-encodes spaced local file into file:// URI: " + fileLog);
+
+                /* Fallback delegation without D-Bus strips /run/user/0/bin from PATH and unsets BROWSER */
+                File fbXdgOpen = new File(tmpTpl, "fallback-xdg-open");
+                java.nio.file.Files.write(fbXdgOpen.toPath(),
+                    "#!/bin/sh\nprintf 'ACT=%s|BR=%s|PATH=%s|ARG=%s' \"${_ORONIX_XDG_OPEN_ACTIVE:-}\" \"${BROWSER-UNSET}\" \"${PATH:-}\" \"${1:-}\"\n"
+                        .getBytes(StandardCharsets.UTF_8));
+                check(fbXdgOpen.setExecutable(true), "fallback xdg-open executable");
+                File sandboxXdg = new File(tmpTpl, "sandbox-xdg-open.sh");
+                java.nio.file.Files.write(sandboxXdg.toPath(),
+                    xdgOpenTpl
+                        .replace("/usr/bin/xdg-open", fbXdgOpen.getAbsolutePath())
+                        .replace("/root/.nix-profile/bin/xdg-open", new File(absentRoot, "np-xdg-open").getAbsolutePath())
+                        .replace("/root/.local/state/oronix/runtime/bin/xdg-open", new File(absentRoot, "rt-xdg-open").getAbsolutePath())
+                        .getBytes(StandardCharsets.UTF_8));
+
+                ProcessBuilder pbXdgFb = new ProcessBuilder("/bin/sh", sandboxXdg.getAbsolutePath(), "custom:uri");
+                pbXdgFb.environment().remove("_ORONIX_XDG_OPEN_ACTIVE");
+                pbXdgFb.environment().remove("DBUS_SESSION_BUS_ADDRESS");
+                pbXdgFb.environment().put("BROWSER", "/run/user/0/bin/xdg-open");
+                pbXdgFb.environment().put("PATH", "/run/user/0/bin:/usr/bin:/bin");
+                Process pXdgFb = pbXdgFb.start();
+                String xdgFbOut = new String(pXdgFb.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                check(pXdgFb.waitFor() == 0
+                    && "ACT=1|BR=UNSET|PATH=/usr/bin:/bin|ARG=custom:uri".equals(xdgFbOut),
+                    "xdg-open.sh fallback strips /run/user/0/bin, unsets BROWSER, and sets recursion guard: " + xdgFbOut);
+            } finally {
+                deleteRec(tmpTpl);
+            }
+        }
+
+        /* Conditional /run/oronix/usb-tools PATH profile */
+        String usbToolsProf = GuestConfigLogic.buildUsbToolsProfile();
+        check(usbToolsProf.contains("if [ -d /run/oronix/usb-tools ]; then")
+                && usbToolsProf.contains("export PATH=\"${PATH:-/usr/bin:/bin}:/run/oronix/usb-tools\""),
+            "buildUsbToolsProfile checks /run/oronix/usb-tools directory before appending to PATH");
+        if (new File("/bin/sh").canExecute()) {
+            File tmpUsb = java.nio.file.Files.createTempDirectory("oronix-usb-tools-prof-").toFile();
+            try {
+                File toolsDir = new File(tmpUsb, "usb-tools");
+                String rewritten = usbToolsProf.replace(GuestConfigLogic.USB_TOOLS_GUEST_DIR, toolsDir.getAbsolutePath());
+                /* Absent directory -> PATH untouched */
+                check("/usr/bin:/bin".equals(evalPathSnippet("/usr/bin:/bin", rewritten)),
+                    "usb-tools profile leaves PATH untouched when dir absent");
+                /* Present directory -> appended, deduplicated, and handles unset PATH */
+                check(toolsDir.mkdirs(), "mkdir temp usb-tools");
+                String expected = "/usr/bin:/bin:" + toolsDir.getAbsolutePath();
+                check(expected.equals(evalPathSnippet("/usr/bin:/bin", rewritten)),
+                    "usb-tools profile appends tools dir when present");
+                check(expected.equals(evalPathSnippet(expected, rewritten)),
+                    "usb-tools profile does not duplicate existing tools dir");
+                check(expected.equals(evalPathSnippet(null, rewritten)),
+                    "usb-tools profile handles unset PATH cleanly");
+            } finally {
+                deleteRec(tmpUsb);
+            }
+        }
+
+        /* Conditional /run/oronix/api-tools PATH profile */
+        check("/run/oronix/api-tools".equals(GuestConfigLogic.API_TOOLS_GUEST_DIR),
+            "API_TOOLS_GUEST_DIR constant matches /run/oronix/api-tools");
+        String apiToolsProf = GuestConfigLogic.buildApiToolsProfile();
+        check(apiToolsProf.contains("if [ -d /run/oronix/api-tools ]; then")
+                && apiToolsProf.contains("export PATH=\"${PATH:-/usr/bin:/bin}:/run/oronix/api-tools\""),
+            "buildApiToolsProfile checks /run/oronix/api-tools directory before appending to PATH");
+        if (new File("/bin/sh").canExecute()) {
+            File tmpApi = java.nio.file.Files.createTempDirectory("oronix-api-tools-prof-").toFile();
+            try {
+                File toolsDir = new File(tmpApi, "api-tools");
+                String rewritten = apiToolsProf.replace(GuestConfigLogic.API_TOOLS_GUEST_DIR, toolsDir.getAbsolutePath());
+                /* Absent directory -> PATH untouched */
+                check("/usr/bin:/bin".equals(evalPathSnippet("/usr/bin:/bin", rewritten)),
+                    "api-tools profile leaves PATH untouched when dir absent");
+                /* Present directory -> appended, deduplicated, and handles unset PATH */
+                check(toolsDir.mkdirs(), "mkdir temp api-tools");
+                String expected = "/usr/bin:/bin:" + toolsDir.getAbsolutePath();
+                check(expected.equals(evalPathSnippet("/usr/bin:/bin", rewritten)),
+                    "api-tools profile appends tools dir when present");
+                check(expected.equals(evalPathSnippet(expected, rewritten)),
+                    "api-tools profile does not duplicate existing tools dir");
+                check(expected.equals(evalPathSnippet(null, rewritten)),
+                    "api-tools profile handles unset PATH cleanly");
+            } finally {
+                deleteRec(tmpApi);
+            }
+        }
 
         System.out.println("GuestConfigLogicTest: " + passed + " checks passed");
     }
@@ -933,6 +1473,93 @@ public final class GuestConfigLogicTest {
             for (File k : kids) deleteRec(k);
         }
         f.delete();
+    }
+
+    private static void testGpuPolicy(String turnip, String panvk) throws Exception {
+        Path runtime = Files.createTempDirectory("oronix-gpu-policy-");
+        try {
+            Files.createFile(runtime.resolve("libzinkkopper.so"));
+            String lvp = Files.createFile(runtime.resolve("lvp_icd.json")).toString();
+            String software = lvp + ":" + Files.createFile(runtime.resolve("swrast_icd.json"));
+            String mixed = lvp + ":" + panvk;
+            Map<String, String> quirks = Map.of("TU_DEBUG", "sysmem", "LD_PRELOAD", "/evil.so",
+                "PATH", "/evil", "MESA_VK_BAD", "$(id)");
+            ResolvedGpuConfig managedHw = new ResolvedGpuConfig("  " + panvk + " ", false, true, true, true, quirks);
+            ResolvedGpuConfig customHw = new ResolvedGpuConfig(mixed, true, true, true, false, quirks);
+            ResolvedGpuConfig managedSw = new ResolvedGpuConfig(lvp, false, true, true, true, quirks);
+            ResolvedGpuConfig customSw = new ResolvedGpuConfig(software, true, true, true, true, quirks);
+            ResolvedGpuConfig noZink = new ResolvedGpuConfig(turnip, false, false, true, true, null);
+            Map<String, String> turnipEnv = Map.of("VK_DRIVER_FILES", turnip, "VK_ICD_FILENAMES", turnip);
+            check(managedHw.icd.equals(panvk) && managedHw.safeGpuEnv.equals(Map.of("TU_DEBUG", "sysmem")),
+                "resolved GPU configuration trims the ICD and filters unsafe quirks");
+            check(GuestConfigLogic.buildGpuActivationEnv(null, true).isEmpty()
+                && GuestConfigLogic.buildGpuActivationEnv(ResolvedGpuConfig.EMPTY, false).isEmpty()
+                && GuestConfigLogic.buildGpuActivationEnv(
+                    new ResolvedGpuConfig(null, true, true, true, true, quirks), true).isEmpty(),
+                "missing GPU configuration or ICD yields no activation variables");
+
+            for (boolean dmabuf : new boolean[] { false, true }) {
+                if (dmabuf) Files.createFile(runtime.resolve(GuestConfigLogic.WL_DMABUF_MARKER));
+                checkGpuPolicy(runtime, managedSw, false, Map.of(
+                    "VK_DRIVER_FILES", lvp, "VK_ICD_FILENAMES", lvp));
+                checkGpuPolicy(runtime, customSw, false, Map.of(
+                    "VK_DRIVER_FILES", software, "VK_ICD_FILENAMES", software));
+                checkGpuPolicy(runtime, noZink, dmabuf, dmabuf ? turnipEnv : Map.of());
+                checkGpuPolicy(runtime, managedHw, dmabuf, dmabuf ? Map.of(
+                    "VK_DRIVER_FILES", panvk, "VK_ICD_FILENAMES", panvk, "TU_DEBUG", "sysmem",
+                    "PANVK_KBASE_DRI3", "1", "__EGL_VENDOR_LIBRARY_FILENAMES", GuestConfigLogic.EGL_MESA_VENDOR,
+                    "LIBGL_DRIVERS_PATH", GuestConfigLogic.DRI_DRIVERS_DIR,
+                    "MESA_LOADER_DRIVER_OVERRIDE", "zink", "GALLIUM_DRIVER", "zink") : Map.of());
+                checkGpuPolicy(runtime, customHw, true, dmabuf ? Map.of(
+                    "VK_DRIVER_FILES", mixed, "VK_ICD_FILENAMES", mixed, "TU_DEBUG", "sysmem",
+                    "PANVK_KBASE_DRI3", "1", "__EGL_VENDOR_LIBRARY_FILENAMES", GuestConfigLogic.EGL_MESA_VENDOR,
+                    "MESA_LOADER_DRIVER_OVERRIDE", "zink", "GALLIUM_DRIVER", "zink") : Map.of(
+                    "VK_DRIVER_FILES", mixed, "VK_ICD_FILENAMES", mixed, "TU_DEBUG", "sysmem"));
+            }
+
+            checkGpuPolicy(runtime, new ResolvedGpuConfig(panvk, false, true, false, true,
+                Map.of("PANVK_KBASE_DRI3", "0")), true, Map.of(
+                    "VK_DRIVER_FILES", panvk, "VK_ICD_FILENAMES", panvk, "PANVK_KBASE_DRI3", "0",
+                    "LIBGL_DRIVERS_PATH", GuestConfigLogic.DRI_DRIVERS_DIR,
+                    "MESA_LOADER_DRIVER_OVERRIDE", "zink", "GALLIUM_DRIVER", "zink"));
+            Files.delete(runtime.resolve("libzinkkopper.so"));
+            checkGpuPolicy(runtime, noZink, false, turnipEnv);
+        } finally {
+            deleteRec(runtime.toFile());
+        }
+    }
+
+    private static void checkGpuPolicy(Path runtime, ResolvedGpuConfig cfg, boolean preload,
+                                       Map<String, String> expected) throws Exception {
+        boolean dmabuf = Files.exists(runtime.resolve(GuestConfigLogic.WL_DMABUF_MARKER));
+        String name = cfg.icd + " custom=" + cfg.customIcd + " dmabuf=" + dmabuf + " zink=" + cfg.zink;
+        Map<String, String> active = GuestConfigLogic.buildGpuActivationEnv(cfg, dmabuf);
+        check(active instanceof LinkedHashMap && !active.containsKey("LD_PRELOAD") && active.equals(expected),
+            "GPU activation for " + name + " got " + active);
+
+        // Check what a child actually inherits, including removal of stale Zink and vGBM settings.
+        String profile = GuestConfigLogic.buildGpuProfile(cfg).replace("/run/user/0", runtime.toString());
+        ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-eu", "-c",
+            "export LD_PRELOAD=" + GuestConfigLogic.shQuote(runtime.resolve("libvgbm.so").toString()) + "\n"
+            + profile + "exec env");
+        pb.environment().clear();
+        pb.environment().put("PATH", System.getenv("PATH"));
+        if (cfg.zink) {
+            pb.environment().put("MESA_LOADER_DRIVER_OVERRIDE", "stale");
+            pb.environment().put("GALLIUM_DRIVER", "stale");
+        }
+        Process p = pb.start();
+        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        check(p.waitFor() == 0, "GPU profile shell failed for " + name);
+        Map<String, String> exported = new HashMap<>();
+        for (String line : out.split("\n")) {
+            int eq = line.indexOf('=');
+            if (eq > 0) exported.put(line.substring(0, eq), line.substring(eq + 1));
+        }
+        exported.keySet().removeAll(List.of("PATH", "PWD", "OLDPWD", "SHLVL", "_"));
+        Map<String, String> login = new HashMap<>(expected);
+        if (preload) login.put("LD_PRELOAD", runtime.resolve("libzinkkopper.so").toString());
+        check(exported.equals(login), "GPU login for " + name + " got " + exported);
     }
 
     private static String evalGpuEnv(String snippet) {
@@ -1023,6 +1650,23 @@ public final class GuestConfigLogicTest {
             return new String(out, StandardCharsets.UTF_8);
         } catch (Exception e) {
             throw new AssertionError("sh eval failed: " + e.getMessage(), e);
+        }
+    }
+
+    private static String evalPathSnippet(String initialPath, String snippet) {
+        try {
+            String cmd = (initialPath == null ? "unset PATH; " : "")
+                + snippet + "printf '%s' \"${PATH:-}\"";
+            ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-c", cmd);
+            if (initialPath == null) pb.environment().remove("PATH");
+            else pb.environment().put("PATH", initialPath);
+            Process p = pb.start();
+            byte[] out = p.getInputStream().readAllBytes();
+            int rc = p.waitFor();
+            check(rc == 0, "usb-tools sh exit " + rc);
+            return new String(out, StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            throw new AssertionError("usb-tools sh eval failed: " + e.getMessage(), e);
         }
     }
 }

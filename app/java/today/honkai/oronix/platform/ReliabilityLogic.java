@@ -4,10 +4,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import today.honkai.oronix.core.ChannelLogic;
+import today.honkai.oronix.core.MirrorLogic;
 
 /**
  * Pure-JVM reliability heuristics for rc=137 (SIGKILL) diagnosis, battery-whitelist gating,
- * /proc/meminfo & nix-collect-garbage output parsing, and post-delete GC reclaim mode selection.
+ * /proc/meminfo & Nix garbage collection output parsing, and post-delete GC reclaim mode selection.
  *
  * Intentionally has zero android.* or org.json.* imports so it runs directly under `make test`.
  */
@@ -50,13 +52,16 @@ public final class ReliabilityLogic {
         final long timestamp;
         final int reason;
         final int status;
+        final int importance;
         final String description;
 
-        AppExitRecord(String processName, long timestamp, int reason, int status, String description) {
+        AppExitRecord(String processName, long timestamp, int reason, int status,
+                      int importance, String description) {
             this.processName = processName != null ? processName.trim() : "";
             this.timestamp = timestamp;
             this.reason = reason;
             this.status = status;
+            this.importance = importance > 0 ? importance : IMPORTANCE_UNKNOWN;
             this.description = description != null ? description.trim() : "";
         }
     }
@@ -135,6 +140,23 @@ public final class ReliabilityLogic {
     static final int EXIT_REASON_USER_STOPPED = 11;
     static final int EXIT_REASON_OTHER = 13;
     static final int EXIT_REASON_FREEZER = 14;
+
+    /* Android ActivityManager.RunningAppProcessInfo.IMPORTANCE_* numeric values (kept pure-JVM). */
+    static final int IMPORTANCE_UNKNOWN = -1;
+    static final int IMPORTANCE_FOREGROUND = 100;
+    static final int IMPORTANCE_FOREGROUND_SERVICE = 125;
+    static final int IMPORTANCE_VISIBLE = 200;
+    static final int IMPORTANCE_PERCEPTIBLE = 230;
+    static final int IMPORTANCE_SERVICE = 300;
+    static final int IMPORTANCE_TOP_SLEEPING = 325;
+    static final int IMPORTANCE_CACHED = 400;
+    static final int IMPORTANCE_GONE = 1000;
+
+    static final int BG_UNKNOWN = -1;
+    static final int BG_NO = 0;
+    static final int BG_YES = 1;
+
+    private static final int MAX_TELEMETRY_DESC_LEN = 120;
 
     private static final long MIB = 1024L * 1024L;
     private static final long LOW_MEM_256_MIB = 256L * MIB;
@@ -466,6 +488,15 @@ public final class ReliabilityLogic {
         return v;
     }
 
+    /**
+     * Garbage collection keeping each Oronix profile's current and previous generation (instances and channels),
+     * so every profile can still roll back once; older generations and paths nothing references are deleted.
+     */
+    public static final String NIX_GC_CMD = "for p in " + MirrorLogic.NIX_PROFILES_ROOT + "/*/profile "
+        + ChannelLogic.PROFILES_DIR + "/*; do case \"$p\" in *-link) continue ;; esac; "
+        + "[ -L \"$p\" ] || continue; nix-env -p \"$p\" --delete-generations +2 || exit 1; done; "
+        + "exec nix-store --gc";
+
     public static NixGcSummary parseNixGcSummary(String raw) {
         if (raw == null || raw.isEmpty()) return new NixGcSummary(false, 0, -1L);
         String clean = stripAnsi(raw);
@@ -560,20 +591,78 @@ public final class ReliabilityLogic {
         return "adb shell settings put global settings_enable_monitor_phantom_procs false";
     }
 
+    static int bgStateFromImportance(int importance) {
+        if (importance <= 0) {
+            return BG_UNKNOWN;
+        }
+        return importance > IMPORTANCE_VISIBLE ? BG_YES : BG_NO;
+    }
+
+    static String sanitizeExitDescription(String description, int maxLen) {
+        if (description == null || description.isEmpty() || maxLen <= 0) {
+            return "";
+        }
+        String clean = stripAnsi(description);
+        StringBuilder sb = new StringBuilder(Math.min(clean.length(), maxLen));
+        boolean prevSpace = true;
+        for (int i = 0; i < clean.length(); i++) {
+            char ch = clean.charAt(i);
+            if (ch <= ' ' || ch == 0x7F) {
+                if (!prevSpace) {
+                    sb.append(' ');
+                    prevSpace = true;
+                }
+            } else {
+                sb.append(ch);
+                prevSpace = false;
+            }
+        }
+        int end = sb.length();
+        while (end > 0 && sb.charAt(end - 1) == ' ') {
+            end--;
+        }
+        if (end == 0) {
+            return "";
+        }
+        if (end <= maxLen) {
+            return sb.substring(0, end);
+        }
+        if (maxLen <= 3) {
+            return sb.substring(0, maxLen);
+        }
+        int cut = maxLen - 3;
+        while (cut > 0 && sb.charAt(cut - 1) == ' ') {
+            cut--;
+        }
+        return sb.substring(0, cut) + "...";
+    }
+
     static String formatTelemetryLine(int sdkInt, int peakProcs, long effAvailBytes,
                                       long totalMemBytes, int phantomMonitorSetting,
                                       boolean appInBackground, boolean batteryOptIgnored,
                                       boolean amLowMemory, boolean recentTrimCritical) {
-        StringBuilder sb = new StringBuilder(96);
+        return formatTelemetryCore(
+            sdkInt, peakProcs, effAvailBytes, totalMemBytes, false, phantomMonitorSetting,
+            appInBackground ? BG_YES : BG_NO, IMPORTANCE_UNKNOWN,
+            batteryOptIgnored, amLowMemory, recentTrimCritical);
+    }
+
+    private static String formatTelemetryCore(int sdkInt, int peakProcs, long effAvailBytes,
+                                              long totalMemBytes, boolean postRestartMem,
+                                              int phantomMonitorSetting, int bgState,
+                                              int importance, boolean batteryOptIgnored,
+                                              boolean amLowMemory, boolean recentTrimCritical) {
+        StringBuilder sb = new StringBuilder(128);
         sb.append("API ").append(sdkInt);
         sb.append(" · procs=").append(peakProcs >= 0 ? Integer.toString(peakProcs) : "?");
         if (effAvailBytes > 0L) {
             long availMib = effAvailBytes / MIB;
+            String memKey = postRestartMem ? " · postRestartMem=" : " · mem=";
             if (totalMemBytes > 0L) {
                 long totalMib = totalMemBytes / MIB;
-                sb.append(" · mem=").append(availMib).append('/').append(totalMib).append(" MiB");
+                sb.append(memKey).append(availMib).append('/').append(totalMib).append(" MiB");
             } else {
-                sb.append(" · mem=").append(availMib).append(" MiB");
+                sb.append(memKey).append(availMib).append(" MiB");
             }
         }
         if (sdkInt >= 31) {
@@ -581,7 +670,11 @@ public final class ReliabilityLogic {
                 : (phantomMonitorSetting == PHANTOM_SETTING_ENABLED_OR_DEFAULT ? "on" : "?");
             sb.append(" · phantom=").append(ph);
         }
-        sb.append(" · bg=").append(appInBackground ? "yes" : "no");
+        String bgLabel = bgState == BG_YES ? "yes" : (bgState == BG_NO ? "no" : "?");
+        sb.append(" · bg=").append(bgLabel);
+        if (importance > 0) {
+            sb.append(" · imp=").append(importance);
+        }
         sb.append(" · battery=").append(batteryOptIgnored ? "unrestricted" : "optimized");
         if (amLowMemory) sb.append(" · lowMem=yes");
         if (recentTrimCritical) sb.append(" · trimCrit=yes");
@@ -639,25 +732,37 @@ public final class ReliabilityLogic {
         return lower.contains("[isolated not needed]") || lower.contains("isolated not needed");
     }
 
-    static AppExitHint classifyAppExitReason(int reason, int status) {
-        return classifyAppExitReason(reason, status, "");
-    }
-
     static AppExitHint classifyAppExitReason(int reason, int status, String description) {
         if (reason == EXIT_REASON_LOW_MEMORY) {
             return AppExitHint.OOM;
         }
-        if (reason == EXIT_REASON_FREEZER
-                || reason == EXIT_REASON_EXCESSIVE_RESOURCE_USAGE
-                || (reason == EXIT_REASON_SIGNALED && (status == 9 || status == 137))) {
-            AppExitHint oem = classifyXiaomiOemExit(description);
+        String lower = description != null ? description.toLowerCase(Locale.ROOT) : "";
+        if (reason == EXIT_REASON_FREEZER || reason == EXIT_REASON_EXCESSIVE_RESOURCE_USAGE) {
+            if (!lower.isEmpty() && isBenignExitDescription(lower)) {
+                return AppExitHint.NONE;
+            }
+            AppExitHint oem = classifyOemExitLower(lower);
             return oem != AppExitHint.NONE ? oem : AppExitHint.BATTERY_OR_FREEZER;
         }
-        if (reason == EXIT_REASON_USER_REQUESTED) {
-            return classifyUserRequestedExit(description);
+        if (reason == EXIT_REASON_SIGNALED && (status == 9 || status == 137)) {
+            if (!lower.isEmpty() && isBenignExitDescription(lower)) {
+                return AppExitHint.NONE;
+            }
+            AppExitHint oem = classifyOemExitLower(lower);
+            if (oem != AppExitHint.NONE) {
+                return oem;
+            }
+            if (!lower.isEmpty() && isRemoveTaskDescription(lower)) {
+                return AppExitHint.NONE;
+            }
+            return AppExitHint.BATTERY_OR_FREEZER;
         }
-        if (reason == EXIT_REASON_OTHER) {
-            return classifyXiaomiOemExit(description);
+        if (reason == EXIT_REASON_USER_REQUESTED || reason == EXIT_REASON_OTHER) {
+            if (lower.isEmpty() || isBenignExitDescription(lower)) {
+                return AppExitHint.NONE;
+            }
+            /* Explicit OEM tags win; benign user exits (including "remove task" & Settings force-stop) stay NONE. */
+            return classifyOemExitLower(lower);
         }
         return AppExitHint.NONE;
     }
@@ -674,12 +779,14 @@ public final class ReliabilityLogic {
             || lower.contains("killduetopackageupdate");
     }
 
-    private static AppExitHint classifyUserRequestedExit(String description) {
-        if (description == null || description.isEmpty()) {
-            return AppExitHint.NONE;
-        }
-        String lower = description.toLowerCase(Locale.ROOT);
-        if (isBenignExitDescription(lower)) {
+    private static boolean isRemoveTaskDescription(String lower) {
+        return lower.contains("remove task")
+            || lower.contains("remove_task")
+            || lower.contains("removetask");
+    }
+
+    private static AppExitHint classifyOemExitLower(String lower) {
+        if (lower.isEmpty()) {
             return AppExitHint.NONE;
         }
         int iaIdx = lower.indexOf("iawaref[");
@@ -687,32 +794,22 @@ public final class ReliabilityLogic {
             int start = iaIdx + "iawaref[".length();
             int end = lower.indexOf(']', start);
             String tag = (end > start) ? lower.substring(start, end).trim() : "";
-            if (tag.isEmpty()) {
+            if (tag.isEmpty() || tag.contains("update")) {
                 return AppExitHint.NONE;
             }
             if (tag.contains("swipeup") || tag.contains("swipe_up") || tag.contains("onekeyclean")) {
                 return AppExitHint.OEM_SWIPE_FORCE_STOP;
             }
-            if (tag.contains("update")) {
-                return AppExitHint.NONE;
-            }
             return AppExitHint.OEM_BG_KILL;
         }
-        return classifyXiaomiOemExitLower(lower);
-    }
-
-    private static AppExitHint classifyXiaomiOemExit(String description) {
-        if (description == null || description.isEmpty()) {
-            return AppExitHint.NONE;
+        if (lower.contains("swipeupclean")
+                || lower.contains("swipe_up_clean")
+                || lower.contains("swipe-up-clean")
+                || lower.contains("single-cleaner")
+                || lower.contains("single_cleaner")
+                || lower.contains("singlecleaner")) {
+            return AppExitHint.OEM_SWIPE_FORCE_STOP;
         }
-        String lower = description.toLowerCase(Locale.ROOT);
-        if (isBenignExitDescription(lower)) {
-            return AppExitHint.NONE;
-        }
-        return classifyXiaomiOemExitLower(lower);
-    }
-
-    private static AppExitHint classifyXiaomiOemExitLower(String lower) {
         boolean isXiaomiOem = lower.contains("miresmonitor")
             || lower.contains("mi_res_monitor")
             || lower.contains("mi-res-monitor")
@@ -779,11 +876,16 @@ public final class ReliabilityLogic {
         return new AppExitSelection(newestMainExitTs, null, AppExitHint.NONE);
     }
 
-    static Diagnosis buildAppExitDiagnosis(AppExitHint hint, int reason, int status,
+    static Diagnosis buildAppExitDiagnosis(AppExitHint hint, AppExitRecord record,
                                            int sdkInt, int phantomMonitorSetting,
-                                           boolean batteryOptIgnored, long availMemBytes,
+                                           boolean batteryOptIgnored, long postRestartAvailMemBytes,
                                            long totalMemBytes) {
         AppExitHint effHint = hint != null ? hint : AppExitHint.NONE;
+        int reason = record != null ? record.reason : EXIT_REASON_UNKNOWN;
+        int status = record != null ? record.status : 0;
+        int importance = record != null ? record.importance : IMPORTANCE_UNKNOWN;
+        String desc = record != null ? record.description : "";
+
         boolean isOom = effHint == AppExitHint.OOM;
         boolean isOemForceStop = effHint == AppExitHint.OEM_BG_KILL
             || effHint == AppExitHint.OEM_WAKELOCK_KILL
@@ -810,7 +912,9 @@ public final class ReliabilityLogic {
                 break;
             case BATTERY_OR_FREEZER:
                 verdict = Verdict.SIGKILL_UNKNOWN;
-                confidence = Confidence.HIGH;
+                confidence = (reason == EXIT_REASON_FREEZER || reason == EXIT_REASON_EXCESSIVE_RESOURCE_USAGE)
+                    ? Confidence.HIGH
+                    : Confidence.LOW;
                 break;
             default:
                 verdict = Verdict.SIGKILL_UNKNOWN;
@@ -818,10 +922,13 @@ public final class ReliabilityLogic {
                 break;
         }
 
-        String telemetry = formatTelemetryLine(
-            sdkInt, -1, availMemBytes, totalMemBytes,
-            phantomMonitorSetting, true, batteryOptIgnored, isOom, false)
-            + " · exitReason=" + reason + " status=" + status;
+        int bgState = bgStateFromImportance(importance);
+        String sanitizedDesc = sanitizeExitDescription(desc, MAX_TELEMETRY_DESC_LEN);
+        String telemetry = formatTelemetryCore(
+            sdkInt, -1, postRestartAvailMemBytes, totalMemBytes, true,
+            phantomMonitorSetting, bgState, importance, batteryOptIgnored, isOom, false)
+            + " · exitReason=" + reason + " status=" + status
+            + (sanitizedDesc.isEmpty() ? "" : (" · exitDesc=" + sanitizedDesc));
 
         boolean showPhantomFix = !isOemForceStop && effHint != AppExitHint.NONE
             && sdkInt >= 31 && phantomMonitorSetting != PHANTOM_SETTING_DISABLED;
@@ -830,6 +937,6 @@ public final class ReliabilityLogic {
         boolean showOomTips = isOom;
 
         return new Diagnosis(verdict, confidence, showPhantomFix, useLegacyApi31Adb,
-            showBatteryOptFix, showOomTips, -1, availMemBytes, totalMemBytes, telemetry);
+            showBatteryOptFix, showOomTips, -1, postRestartAvailMemBytes, totalMemBytes, telemetry);
     }
 }

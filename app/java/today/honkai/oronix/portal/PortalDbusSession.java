@@ -21,6 +21,8 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayDeque;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -34,8 +36,11 @@ import today.honkai.oronix.S;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.GuestPathResolver;
+import today.honkai.oronix.core.GuestScriptAssets;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
+import today.honkai.oronix.platform.GuestLaunchSpec;
+import today.honkai.oronix.platform.GuestProcessLauncher;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 
 /**
@@ -46,9 +51,10 @@ final class PortalDbusSession {
     private static final String TAG = "Oronix";
     static final String CHANNEL_ID = "oronix_portal";
     static final String BUS_NAME = "org.freedesktop.portal.Desktop";
+    static final String NOTIFICATIONS_BUS_NAME = DbusCodec.NOTIFICATIONS_BUS_NAME;
     static final String IFACE_REQUEST = "org.freedesktop.portal.Request";
-    static final String NS_APPEARANCE = "org.freedesktop.appearance";
-    static final String KEY_COLOR_SCHEME = "color-scheme";
+    static final String NS_APPEARANCE = DbusCodec.NS_APPEARANCE;
+    static final String KEY_COLOR_SCHEME = DbusCodec.KEY_COLOR_SCHEME;
     static final String USE_ANDROID_FILECHOOSER_MARKER = GuestConfigLogic.PORTAL_USE_ANDROID_MARKER;
     static final String LEGACY_NO_FILECHOOSER_MARKER = "portal-no-filechooser";
 
@@ -63,72 +69,6 @@ final class PortalDbusSession {
         "/nix/var/nix/profiles/default/bin/dbus-daemon"
     };
 
-    private static final String XDG_OPEN_SCRIPT =
-        "#!/bin/sh\n"
-        + "u=\"${1:-}\"\n"
-        + "if [ -n \"${_ORONIX_XDG_OPEN_ACTIVE:-}\" ]; then\n"
-        + "  echo \"xdg-open: unsupported or unavailable: $u\" >&2\n"
-        + "  exit 3\n"
-        + "fi\n"
-        + "if [ -n \"${DBUS_SESSION_BUS_ADDRESS:-}\" ]; then\n"
-        + "  case \"$u\" in\n"
-        + "    http://*|https://*|mailto:*|tel:*)\n"
-        + "      if command -v gdbus >/dev/null 2>&1; then\n"
-        + "        exec gdbus call --session --dest org.freedesktop.portal.Desktop \\\n"
-        + "          --object-path /org/freedesktop/portal/desktop \\\n"
-        + "          --method org.freedesktop.portal.OpenURI.OpenURI \"\" \"$u\" \"{}\" >/dev/null\n"
-        + "      elif command -v dbus-send >/dev/null 2>&1; then\n"
-        + "        exec dbus-send --session --print-reply --dest=org.freedesktop.portal.Desktop \\\n"
-        + "          /org/freedesktop/portal/desktop org.freedesktop.portal.OpenURI.OpenURI \\\n"
-        + "          string:\"\" \"string:$u\" dict:string:variant: >/dev/null\n"
-        + "      fi ;;\n"
-        + "    file://*)\n"
-        + "      if command -v gdbus >/dev/null 2>&1; then\n"
-        + "        gdbus call --session --dest org.freedesktop.portal.Desktop \\\n"
-        + "          --object-path /org/freedesktop/portal/desktop \\\n"
-        + "          --method org.freedesktop.portal.OpenURI.OpenURI \"\" \"$u\" \"{}\" >/dev/null 2>&1 && exit 0\n"
-        + "      elif command -v dbus-send >/dev/null 2>&1; then\n"
-        + "        dbus-send --session --print-reply --dest=org.freedesktop.portal.Desktop \\\n"
-        + "          /org/freedesktop/portal/desktop org.freedesktop.portal.OpenURI.OpenURI \\\n"
-        + "          string:\"\" \"string:$u\" dict:string:variant: >/dev/null 2>&1 && exit 0\n"
-        + "      fi ;;\n"
-        + "    *)\n"
-        + "      if [ -n \"$u\" ] && { [ -e \"$u\" ] || [ -L \"$u\" ]; }; then\n"
-        + "        case \"$u\" in\n"
-        + "          /*) _p=\"$u\" ;;\n"
-        + "          *) _p=\"$(pwd)/$u\" ;;\n"
-        + "        esac\n"
-        + "        _enc=\"$({ printf '%s' \"$_p\" | od -An -v -tx1 | tr -s ' \\n\\t' '%'; echo; } | sed 's/^%//; s/%$//; s/^/%/; s/%2[fF]/\\//g')\"\n"
-        + "        if [ -n \"$_enc\" ]; then\n"
-        + "          _fu=\"file://$_enc\"\n"
-        + "          if command -v gdbus >/dev/null 2>&1; then\n"
-        + "            gdbus call --session --dest org.freedesktop.portal.Desktop \\\n"
-        + "              --object-path /org/freedesktop/portal/desktop \\\n"
-        + "              --method org.freedesktop.portal.OpenURI.OpenURI \"\" \"$_fu\" \"{}\" >/dev/null 2>&1 && exit 0\n"
-        + "          elif command -v dbus-send >/dev/null 2>&1; then\n"
-        + "            dbus-send --session --print-reply --dest=org.freedesktop.portal.Desktop \\\n"
-        + "              /org/freedesktop/portal/desktop org.freedesktop.portal.OpenURI.OpenURI \\\n"
-        + "              string:\"\" \"string:$_fu\" dict:string:variant: >/dev/null 2>&1 && exit 0\n"
-        + "          fi\n"
-        + "        fi\n"
-        + "      fi ;;\n"
-        + "  esac\n"
-        + "fi\n"
-        + "export _ORONIX_XDG_OPEN_ACTIVE=1\n"
-        + "case \"${BROWSER:-}\" in /run/user/0/bin/xdg-open) unset BROWSER ;; esac\n"
-        + "_np=\"\"; _op=\"${PATH:-}\"\n"
-        + "while [ -n \"$_op\" ]; do\n"
-        + "  _seg=\"${_op%%:*}\"\n"
-        + "  if [ \"$_seg\" = \"$_op\" ]; then _op=\"\"; else _op=\"${_op#*:}\"; fi\n"
-        + "  if [ -n \"$_seg\" ] && [ \"$_seg\" != \"/run/user/0/bin\" ]; then _np=\"${_np:+$_np:}$_seg\"; fi\n"
-        + "done\n"
-        + "[ -n \"$_np\" ] && export PATH=\"$_np\"\n"
-        + "for _xo in /usr/bin/xdg-open /root/.nix-profile/bin/xdg-open " + InstanceProvisioner.RUNTIME_STATE + "/bin/xdg-open; do\n"
-        + "  if [ -x \"$_xo\" ]; then exec \"$_xo\" \"$@\"; fi\n"
-        + "done\n"
-        + "echo \"xdg-open: unsupported or unavailable: $u\" >&2\n"
-        + "exit 3\n";
-
     interface Listener {
         void onMethodCall(DbusCodec.Message m);
         void onDisconnected();
@@ -137,7 +77,6 @@ final class PortalDbusSession {
 
     final Context ctx;
     final String instanceId;
-    final String januxPath;
     final String rootfsPath;
     final String username;
     final String homeDir;
@@ -151,6 +90,7 @@ final class PortalDbusSession {
     final boolean fakeRoot;
     final String machineId;
     final int dbusPid;
+    private final Map<String, String> initialActivationEnv;
 
     private final AtomicBoolean dbusReaped = new AtomicBoolean(false);
     private final AtomicBoolean closed = new AtomicBoolean(false);
@@ -167,12 +107,11 @@ final class PortalDbusSession {
     private volatile OutputStream out;
     volatile int lastColorScheme;
 
-    PortalDbusSession(Context ctx, Instance inst, String januxPath, String nixProfileDir,
+    PortalDbusSession(Context ctx, Instance inst, String nixProfileDir,
                       File rtDir, File busFile, File xdgOpenFile,
-                      String[] binds, int dbusPid, String machineId) {
+                      String[] binds, int dbusPid, String machineId, Map<String, String> initialActivationEnv) {
         this.ctx = ctx;
         this.instanceId = inst.id;
-        this.januxPath = januxPath != null ? januxPath : "";
         this.rootfsPath = inst.rootfsPath;
         this.username = inst.effectiveUsername();
         this.homeDir = inst.effectiveHome();
@@ -186,6 +125,8 @@ final class PortalDbusSession {
         this.fakeRoot = inst.fakeRoot;
         this.dbusPid = dbusPid;
         this.machineId = machineId;
+        this.initialActivationEnv = initialActivationEnv == null ? Collections.emptyMap()
+            : Collections.unmodifiableMap(new LinkedHashMap<>(initialActivationEnv));
         this.lastColorScheme = PortalBridge.currentColorScheme(ctx, null);
     }
 
@@ -209,11 +150,19 @@ final class PortalDbusSession {
         return "00000000000000000000000000000000";
     }
 
-    static int[] spawnDaemon(Instance inst, String dbusBin, String janux, String[] binds) {
-        String cmd = "unset LD_PRELOAD; exec " + GuestConfigLogic.shQuote(dbusBin)
-            + " --session --address=unix:path=/run/user/0/bus --nofork --nopidfile --print-address=1";
-        return PtyBridge.spawnPipe(
-            janux, inst.rootfsPath, inst.shell, cmd, binds, inst.fakeRoot, inst.effectiveUsername());
+    static GuestProcessLauncher.SpawnedProcess spawnDaemon(
+            Context ctx, Instance inst, String dbusBin, String[] binds) {
+        String home = inst.effectiveHome();
+        String prependPath = GuestConfigLogic.buildNixPathPrefix(home);
+        Map<String, String> daemonEnv = Collections.singletonMap(
+            "XDG_DATA_DIRS", GuestConfigLogic.buildGuestXdgDataDirs(home));
+        GuestLaunchSpec spec = GuestLaunchSpec.forDirect(
+            inst.rootfsPath, binds, inst.fakeRoot, inst.effectiveUsername());
+        String[] argv = {
+            dbusBin, "--session", "--address=unix:path=/run/user/0/bus",
+            "--nofork", "--nopidfile", "--print-address=1"
+        };
+        return GuestProcessLauncher.spawnDirectPipe(ctx, spec, argv, prependPath, daemonEnv);
     }
 
     static void refreshNotificationChannel(Context ctx) {
@@ -478,6 +427,8 @@ final class PortalDbusSession {
                 "org.freedesktop.DBus", "Hello", null, null);
             closeMessageFds(waitReply(is, helloSerial));
 
+            updateActivationEnvironment(is);
+
             DbusCodec.Writer rn = new DbusCodec.Writer();
             rn.writeString(BUS_NAME);
             rn.writeUint32(6); /* REPLACE_EXISTING | DO_NOT_QUEUE */
@@ -493,6 +444,8 @@ final class PortalDbusSession {
             if (ownCode != 1 && ownCode != 4) {
                 throw new IOException("RequestName failed: " + ownCode);
             }
+
+            requestOptionalBusName(is, NOTIFICATIONS_BUS_NAME);
 
             installXdgOpenShim();
             syncGtkPortalMarker(PortalBridge.shouldExportGtkUsePortal(ctx));
@@ -572,12 +525,53 @@ final class PortalDbusSession {
         try {
             File dir = xdgOpenFile.getParentFile();
             if (dir != null) dir.mkdirs();
+            byte[] scriptBytes = GuestScriptAssets.load("tpl/xdg-open.sh").getBytes(StandardCharsets.UTF_8);
             try (FileOutputStream fos = new FileOutputStream(xdgOpenFile)) {
-                fos.write(XDG_OPEN_SCRIPT.getBytes(StandardCharsets.UTF_8));
+                fos.write(scriptBytes);
             }
             Os.chmod(xdgOpenFile.getPath(), 0755);
         } catch (Throwable t) {
             Log.w(TAG, "Failed to write xdg-open shim: " + t.getMessage());
+        }
+    }
+
+    private void updateActivationEnvironment(InputStream is) {
+        if (initialActivationEnv.isEmpty()) return;
+        try {
+            int serial = sendCall("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                "org.freedesktop.DBus", "UpdateActivationEnvironment", "a{ss}",
+                DbusCodec.encodeStringMap(initialActivationEnv));
+            closeMessageFds(waitReply(is, serial));
+        } catch (IOException e) {
+            Log.w(TAG, "UpdateActivationEnvironment failed for " + instanceId + ": " + e.getMessage());
+            AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "portal",
+                "UpdateActivationEnvironment failed: " + e.getMessage());
+        }
+    }
+
+    private void requestOptionalBusName(InputStream is, String name) {
+        try {
+            DbusCodec.Writer rn = new DbusCodec.Writer();
+            rn.writeString(name);
+            rn.writeUint32(6); /* REPLACE_EXISTING | DO_NOT_QUEUE */
+            int serial = sendCall("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                "org.freedesktop.DBus", "RequestName", "su", rn.toByteArray());
+            DbusCodec.Message reply = waitReply(is, serial);
+            int ownCode;
+            try {
+                ownCode = reply.bodyReader().readUint32();
+            } finally {
+                closeMessageFds(reply);
+            }
+            if (ownCode != 1 && ownCode != 4) {
+                Log.w(TAG, "Optional RequestName(" + name + ") not granted (code=" + ownCode + ") for " + instanceId);
+                AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "portal",
+                    "Optional bus name " + name + " unavailable (code=" + ownCode + ")");
+            }
+        } catch (IOException e) {
+            Log.w(TAG, "Optional RequestName(" + name + ") failed for " + instanceId + ": " + e.getMessage());
+            AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "portal",
+                "Optional bus name " + name + " failed: " + e.getMessage());
         }
     }
 
@@ -598,19 +592,27 @@ final class PortalDbusSession {
     }
 
     void maybeEmitColorScheme(int scheme) {
-        if (!ready || closed.get() || scheme == lastColorScheme) return;
-        lastColorScheme = scheme;
+        int norm = DbusCodec.normalizeColorScheme(scheme);
+        if (!ready || closed.get() || norm == lastColorScheme) return;
+        lastColorScheme = norm;
         Thread t = new Thread(() -> {
-            DbusCodec.Writer w = new DbusCodec.Writer();
-            w.writeString(NS_APPEARANCE);
-            w.writeString(KEY_COLOR_SCHEME);
-            w.writeVariantUint32(scheme);
-            sendRaw(DbusCodec.buildMessage(DbusCodec.TYPE_SIGNAL, 0, serialGen.getAndIncrement(),
-                DbusCodec.PORTAL_PATH, DbusCodec.IFACE_SETTINGS, "SettingChanged",
-                null, 0, null, "ssv", w.toByteArray()));
+            emitSettingChanged(DbusCodec.NS_APPEARANCE, DbusCodec.KEY_COLOR_SCHEME,
+                new DbusCodec.Variant("u", norm));
+            emitSettingChanged(DbusCodec.NS_GNOME_INTERFACE, DbusCodec.KEY_COLOR_SCHEME,
+                new DbusCodec.Variant("s", DbusCodec.gnomeColorScheme(norm)));
         }, "PortalTheme");
         t.setDaemon(true);
         t.start();
+    }
+
+    private void emitSettingChanged(String ns, String key, DbusCodec.Variant value) {
+        DbusCodec.Writer w = new DbusCodec.Writer();
+        w.writeString(ns);
+        w.writeString(key);
+        w.writeVariant(value);
+        sendRaw(DbusCodec.buildMessage(DbusCodec.TYPE_SIGNAL, 0, serialGen.getAndIncrement(),
+            DbusCodec.PORTAL_PATH, DbusCodec.IFACE_SETTINGS, "SettingChanged",
+            null, 0, null, "ssv", w.toByteArray()));
     }
 
     void postPortalNotif(int notifId, String title, String text, Intent intent) {
@@ -621,14 +623,13 @@ final class PortalDbusSession {
                 CHANNEL_ID, I18n.t(S.portal_notif_channel), NotificationManager.IMPORTANCE_HIGH));
             PendingIntent pi = PendingIntent.getActivity(
                 ctx, notifId, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            Notification n = new Notification.Builder(ctx, CHANNEL_ID)
+            Notification.Builder nb = new Notification.Builder(ctx, CHANNEL_ID)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setSmallIcon(R.drawable.ic_terminal)
                 .setContentIntent(pi)
-                .setAutoCancel(true)
-                .build();
-            nm.notify(notifId, n);
+                .setAutoCancel(true);
+            nm.notify(notifId, nb.build());
         } catch (Throwable t) {
             Log.w(TAG, "Portal notification failed: " + t.getMessage());
         }
@@ -642,9 +643,9 @@ final class PortalDbusSession {
         } catch (Throwable ignored) {}
     }
 
-    private int sendCall(String dest, String path, String iface, String member, String sig, byte[] body) {
+    private int sendCall(String dest, String path, String iface, String member, String sig, byte[] body) throws IOException {
         int serial = serialGen.getAndIncrement();
-        sendRaw(DbusCodec.buildMessage(DbusCodec.TYPE_METHOD_CALL, 0, serial,
+        writeFrame(DbusCodec.buildMessage(DbusCodec.TYPE_METHOD_CALL, 0, serial,
             path, iface, member, null, 0, dest, sig, body));
         return serial;
     }
@@ -661,10 +662,21 @@ final class PortalDbusSession {
         sendReply(req, "s", w.toByteArray());
     }
 
+    void sendReplyUint32(DbusCodec.Message req, int val) {
+        DbusCodec.Writer w = new DbusCodec.Writer(8);
+        w.writeUint32(val);
+        sendReply(req, "u", w.toByteArray());
+    }
+
     void sendReplyObjectPath(DbusCodec.Message req, String path) {
         DbusCodec.Writer w = new DbusCodec.Writer();
         w.writeString(path);
         sendReply(req, "o", w.toByteArray());
+    }
+
+    void sendSignal(String path, String iface, String member, String dest, String sig, byte[] body) {
+        sendRaw(DbusCodec.buildMessage(DbusCodec.TYPE_SIGNAL, 0, serialGen.getAndIncrement(),
+            path, iface, member, null, 0, dest, sig, body));
     }
 
     void sendError(DbusCodec.Message req, String errName, String msg) {
@@ -699,14 +711,19 @@ final class PortalDbusSession {
     }
 
     private void sendRaw(byte[] frame) {
+        try {
+            writeFrame(frame);
+        } catch (IOException e) {
+            if (!closed.get()) Log.w(TAG, "D-Bus write failed: " + e.getMessage());
+        }
+    }
+
+    // A synchronous call must not wait for a reply if the write failed.
+    private void writeFrame(byte[] frame) throws IOException {
         synchronized (writeLock) {
-            if (out == null || closed.get()) return;
-            try {
-                out.write(frame);
-                out.flush();
-            } catch (IOException e) {
-                Log.w(TAG, "D-Bus write failed: " + e.getMessage());
-            }
+            if (out == null || closed.get()) throw new IOException("Portal closed");
+            out.write(frame);
+            out.flush();
         }
     }
 }

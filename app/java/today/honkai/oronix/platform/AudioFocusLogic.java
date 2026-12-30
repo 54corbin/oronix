@@ -126,6 +126,22 @@ public final class AudioFocusLogic {
         return prefEnabled && permissionGranted;
     }
 
+    public static final class EffectiveMicState {
+        public final boolean pulseMicEnabled;
+        public final boolean fgsDeferred;
+
+        private EffectiveMicState(boolean pulseMicEnabled, boolean fgsDeferred) {
+            this.pulseMicEnabled = pulseMicEnabled;
+            this.fgsDeferred = fgsDeferred;
+        }
+    }
+
+    public static EffectiveMicState resolveEffectiveMicState(boolean userEnabled, boolean hasRecordPermission,
+                                                              boolean serviceActive, boolean micFgsGranted) {
+        boolean requested = serviceActive && isEffectiveMicEnabled(userEnabled, hasRecordPermission);
+        return new EffectiveMicState(requested && micFgsGranted, requested && !micFgsGranted);
+    }
+
     public static float focusGainFor(String policy, FocusChange state) {
         String p = normalizePolicy(policy);
         if (POLICY_IGNORE.equals(p) || state == null || state == FocusChange.GAIN) {

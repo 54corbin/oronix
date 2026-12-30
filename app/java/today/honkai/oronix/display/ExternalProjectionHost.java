@@ -14,7 +14,6 @@ import java.util.Iterator;
 import java.util.List;
 import today.honkai.oronix.ShortcutLaunchActivity;
 import today.honkai.oronix.WaylandServer;
-import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.x11.WaylandClipboardBridge;
 
 /**
@@ -258,22 +257,12 @@ final class ExternalProjectionHost {
         }
     }
 
-    void reattachProjectedSurface(Context appCtx, Activity controllerAct, int winId) {
-        if (presentation == null || winId <= 0) return;
-        Surface s = presentation.getCurrentSurface();
-        int w = presentation.getSurfaceWidth();
-        int h = presentation.getSurfaceHeight();
-        if (s != null && s.isValid() && w > 0 && h > 0) {
-            attachProjectedWindowToSurface(appCtx, controllerAct, winId, s, w, h);
-        }
-    }
-
     void attachProjectedWindowToSurface(Context appCtx, Activity controllerAct,
                                         int winId, Surface surface, int width, int height) {
         if (winId <= 0 || surface == null || !surface.isValid() || width <= 0 || height <= 0) return;
         ExternalDisplayLogic.ExternalViewport vp = activeViewport;
         if (vp == null) {
-            String mode = appCtx != null ? PrefsStore.getExtResolution(appCtx) : ExternalDisplayLogic.DEFAULT_MODE;
+            String mode = appCtx != null ? DisplayPrefs.getExtResolution(appCtx) : ExternalDisplayLogic.DEFAULT_MODE;
             vp = ExternalDisplayLogic.computeExternalViewport(mode, width, height);
             activeViewport = vp;
         }
@@ -388,7 +377,7 @@ final class ExternalProjectionHost {
             ? presentation.getSurfaceWidth() : spec.physW;
         int surfH = (presentation != null && presentation.getSurfaceHeight() > 0)
             ? presentation.getSurfaceHeight() : spec.physH;
-        String mode = appCtx != null ? PrefsStore.getExtResolution(appCtx) : ExternalDisplayLogic.DEFAULT_MODE;
+        String mode = appCtx != null ? DisplayPrefs.getExtResolution(appCtx) : ExternalDisplayLogic.DEFAULT_MODE;
         ExternalDisplayLogic.ExternalViewport newVp =
             ExternalDisplayLogic.computeExternalViewport(mode, surfW, surfH);
 
@@ -429,7 +418,7 @@ final class ExternalProjectionHost {
             ? presentation.getSurfaceWidth() : activeDisplay.physW;
         int surfH = (presentation != null && presentation.getSurfaceHeight() > 0)
             ? presentation.getSurfaceHeight() : activeDisplay.physH;
-        String resMode = PrefsStore.getExtResolution(appCtx);
+        String resMode = DisplayPrefs.getExtResolution(appCtx);
         ExternalDisplayLogic.ExternalViewport newVp =
             ExternalDisplayLogic.computeExternalViewport(resMode, surfW, surfH);
         boolean changed = viewportDiffers(activeViewport, newVp);
@@ -455,7 +444,7 @@ final class ExternalProjectionHost {
                 || surface == null || !surface.isValid() || width <= 0 || height <= 0) {
             return;
         }
-        String mode = appCtx != null ? PrefsStore.getExtResolution(appCtx) : ExternalDisplayLogic.DEFAULT_MODE;
+        String mode = appCtx != null ? DisplayPrefs.getExtResolution(appCtx) : ExternalDisplayLogic.DEFAULT_MODE;
         ExternalDisplayLogic.ExternalViewport vp =
             ExternalDisplayLogic.computeExternalViewport(mode, width, height);
         float hz = pres.getTargetRefreshHz() > 0f ? pres.getTargetRefreshHz() : activeRefreshHz;
@@ -481,7 +470,7 @@ final class ExternalProjectionHost {
     }
 
     void dispatchDockSettingsChanged(Context appCtx, ExternalDisplayController.TouchpadHostCallback cb) {
-        String pos = appCtx != null ? PrefsStore.getExtDockPos(appCtx) : ExternalDisplayLogic.DEFAULT_DOCK_POS;
+        String pos = appCtx != null ? DisplayPrefs.getExtDockPos(appCtx) : ExternalDisplayLogic.DEFAULT_DOCK_POS;
         if (cb != null) cb.onDockPositionChanged(pos);
     }
 

@@ -15,7 +15,6 @@ import java.util.Map;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
-import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.WaylandServer;
 
 /**
@@ -432,7 +431,7 @@ public final class X11ImeBridge {
     public static List<String> candidateSocketsForWindow(int winId) {
         if (winId <= 0) return Collections.emptyList();
         String instId = WaylandServer.resolveInstanceIdForWindow(winId);
-        return LinuxService.xwaylandSocketPathsForInstance(instId);
+        return X11SessionAccess.current().xwaylandSocketPathsForInstance(instId);
     }
 
     public static boolean hasSocketForWindow(int winId) {

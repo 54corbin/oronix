@@ -4,8 +4,11 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import today.honkai.oronix.core.GuestConfigLogic;
+import today.honkai.oronix.core.GuestScriptAssets;
+import today.honkai.oronix.core.MirrorLogic;
 
 /** Pure-JVM .desktop parsing, app compatibility recipe matching, and launch script generation. */
 public final class DesktopEntryLogic {
@@ -27,16 +30,17 @@ public final class DesktopEntryLogic {
 
     private static final Pattern ELECTRON_WRAPPER_HINT = Pattern.compile(
         "(?<![A-Za-z0-9_])NIXOS_OZONE_WL(?![A-Za-z0-9_])|/libexec/electron(?:/|[\\s\"';|&]|$)|/bin/electron(?:[\\s\"';|&]|$)");
-    private static volatile AppCompatLogic.Rules activeRules = AppCompatLogic.defaultRules();
+    private static final int MAX_SANITIZED_LINK_TARGET_LEN = 80;
+    private static final Pattern HOME_USER_SEGMENT = Pattern.compile("(/home/)([^/]+)");
+    private static final Pattern HOST_ANDROID_PATH = Pattern.compile(
+        "^(?:/data/(?:user/\\d+|data|media/\\d+|local|misc|app)(?:/|$)|/storage(?:/|$)|/(?:mnt/)?sdcard(?:/|$)|/mnt/user(?:/|$)|/(?:apex|vendor|system)(?:/|$))"
+        + "|(?:/data/(?:user/\\d+|data|media/\\d+)/|/storage/emulated/\\d+/|/storage/[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}/|(?:/mnt)?/sdcard/)");
+    private static volatile AppCompatLogic.Rules activeRules = AppCompatLogic.EMPTY;
 
     private DesktopEntryLogic() {}
 
-    public static AppCompatLogic.Rules getActiveRules() {
-        return activeRules;
-    }
-
     public static void setActiveRules(AppCompatLogic.Rules rules) {
-        activeRules = rules != null ? rules : AppCompatLogic.defaultRules();
+        activeRules = rules;
     }
 
     static class ParsedEntry {
@@ -283,18 +287,18 @@ public final class DesktopEntryLogic {
             key != null ? key.toLowerCase(Locale.US).replace(".desktop", "") : ""
         };
         for (String c : cands) {
-            if (!c.isEmpty() && rules.paseoApps.contains(c)) return true;
+            if (!c.isEmpty() && rules.has(AppCompatLogic.PASEO, c)) return true;
         }
         return false;
     }
 
     private static int matchAppSet(AppCompatLogic.Rules rules, String c) {
         if (c == null || c.isEmpty()) return RECIPE_NONE;
-        if (rules.firefoxApps.contains(c)) return RECIPE_FIREFOX;
-        if (rules.electronApps.contains(c)) return RECIPE_ELECTRON;
-        if (rules.zedApps.contains(c)) return RECIPE_ZED;
-        if (rules.x11Apps.contains(c)) return RECIPE_X11;
-        if (rules.wineApps.contains(c) || (c.length() > 4 && c.endsWith(".exe"))) return RECIPE_WINE;
+        if (rules.has(AppCompatLogic.FIREFOX, c)) return RECIPE_FIREFOX;
+        if (rules.has(AppCompatLogic.ELECTRON, c)) return RECIPE_ELECTRON;
+        if (rules.has(AppCompatLogic.ZED, c)) return RECIPE_ZED;
+        if (rules.has(AppCompatLogic.X11, c)) return RECIPE_X11;
+        if (rules.has(AppCompatLogic.WINE, c) || (c.length() > 4 && c.endsWith(".exe"))) return RECIPE_WINE;
         return RECIPE_NONE;
     }
 
@@ -350,21 +354,172 @@ public final class DesktopEntryLogic {
             compatGlycin, compatSandbox, extraArgs, extraEnv, false);
     }
 
+    /**
+     * Compact, {@code set -eu}-safe, POSIX-compatible idempotent {@code PATH} fallback emitted at
+     * the top of launch scripts so Nix profile and runtime bins remain resolvable even if
+     * {@code /etc/profile.d/zz-oronix-nix.sh} did not populate {@code PATH}.
+     */
+    public static String buildPathFallbackSnippet() {
+        return "_oronix_home=\"${HOME:-/root}\"\n"
+            + "PATH=\"${PATH:-/usr/bin:/bin}\"\n"
+            + "_oronix_prof=\"$_oronix_home/.nix-profile/bin\"\n"
+            + "_oronix_add=\"\"\n"
+            + "for _oronix_pd in \"$_oronix_home/.local/state/oronix/runtime/bin\" /nix/var/nix/profiles/default/bin; do\n"
+            + "  case \":$PATH:\" in\n"
+            + "    *:\"$_oronix_pd\":*) ;;\n"
+            + "    *) _oronix_add=\"${_oronix_add:+$_oronix_add:}$_oronix_pd\" ;;\n"
+            + "  esac\n"
+            + "done\n"
+            + "case \":$PATH:\" in\n"
+            + "  *:\"$_oronix_prof\":*)\n"
+            + "    if [ -n \"$_oronix_add\" ]; then\n"
+            + "      _oronix_p=\":$PATH:\"\n"
+            + "      _oronix_pre=${_oronix_p%%:\"$_oronix_prof\":*}\n"
+            + "      _oronix_post=${_oronix_p#*:\"$_oronix_prof\":}\n"
+            + "      PATH=\"${_oronix_pre:+${_oronix_pre#:}:}$_oronix_prof:$_oronix_add${_oronix_post:+:${_oronix_post%:}}\"\n"
+            + "    fi\n"
+            + "    ;;\n"
+            + "  *) PATH=\"$_oronix_prof${_oronix_add:+:$_oronix_add}:$PATH\" ;;\n"
+            + "esac\n"
+            + "export PATH\n"
+            + "unset _oronix_home _oronix_prof _oronix_add _oronix_pd _oronix_p _oronix_pre _oronix_post\n";
+    }
+
+    /** Returns {@code true} when a managed guest symlink is missing, not a symlink, unreadable, or mismatched. */
+    public static boolean needsSymlinkRepair(boolean exists, boolean isSymlink,
+                                             String actualTarget, String expectedTarget) {
+        if (expectedTarget == null || expectedTarget.isEmpty()) return false;
+        return !exists || !isSymlink || actualTarget == null || !expectedTarget.equals(actualTarget);
+    }
+
+    /**
+     * Sanitizes a guest symlink target for diagnostics so raw host paths, usernames, instance IDs,
+     * tokens, control characters, and delimiter characters cannot leak into reports.
+     */
+    public static String sanitizeGuestLinkTarget(String rawTarget) {
+        if (rawTarget == null) return "<empty>";
+        String trimmed = rawTarget.trim();
+        if (trimmed.isEmpty()) return "<empty>";
+        StringBuilder cleaned = new StringBuilder(Math.min(trimmed.length(), 160));
+        for (int i = 0; i < trimmed.length() && cleaned.length() < 160; i++) {
+            char c = trimmed.charAt(i);
+            if (c <= 0x20 || c >= 0x7f || c == '(' || c == ')' || c == ',') {
+                cleaned.append('_');
+            } else {
+                cleaned.append(c);
+            }
+        }
+        String s = cleaned.toString();
+        if (HOST_ANDROID_PATH.matcher(s).find()) {
+            return "<host-path>";
+        }
+        String lower = s.toLowerCase(Locale.US);
+        if (lower.contains("ghp_") || lower.contains("gho_") || lower.contains("ghu_")
+                || lower.contains("ghs_") || lower.contains("ghr_") || lower.contains("github_pat_")
+                || lower.contains("token=") || lower.contains("password=") || lower.contains("secret=")) {
+            return "<redacted>";
+        }
+        Matcher hm = HOME_USER_SEGMENT.matcher(s);
+        if (hm.find()) {
+            s = hm.replaceAll("$1<redacted>");
+        }
+        s = redactInstanceScopedNixRoot(s, MirrorLogic.NIX_PROFILES_ROOT + "/");
+        s = redactInstanceScopedNixRoot(s, MirrorLogic.NIX_GCROOTS_ROOT + "/");
+        if (s.length() > MAX_SANITIZED_LINK_TARGET_LEN) {
+            return s.substring(0, MAX_SANITIZED_LINK_TARGET_LEN - 3) + "...";
+        }
+        return s;
+    }
+
+    private static String redactInstanceScopedNixRoot(String path, String rootPrefix) {
+        if (!path.startsWith(rootPrefix)) return path;
+        int start = rootPrefix.length();
+        int slash = path.indexOf('/', start);
+        if (slash < 0) {
+            return start < path.length() ? (rootPrefix + "<id>") : path;
+        }
+        return rootPrefix + "<id>" + path.substring(slash);
+    }
+
+    /** Classifies a managed guest symlink as {@code ok}, {@code missing}, {@code not-symlink}, or {@code mismatch[...]}. */
+    public static String classifySymlinkState(boolean exists, boolean isSymlink,
+                                              String actualTarget, String expectedTarget,
+                                              boolean includeMismatchTarget) {
+        if (!exists) return "missing";
+        if (!isSymlink) return "not-symlink";
+        if (actualTarget == null || actualTarget.isEmpty()) {
+            return includeMismatchTarget ? "mismatch(<unreadable>)" : "mismatch";
+        }
+        if (expectedTarget != null && !expectedTarget.isEmpty() && expectedTarget.equals(actualTarget)) {
+            return "ok";
+        }
+        return includeMismatchTarget
+            ? ("mismatch(" + sanitizeGuestLinkTarget(actualTarget) + ")")
+            : "mismatch";
+    }
+
+    /** Classifies {@code /etc/profile.d/zz-oronix-nix.sh} presence, type, and permissions. */
+    public static String classifyProfileScriptState(boolean exists, boolean isRegularFile, boolean isSymlink,
+                                                    int fileModeBits, long fileSizeBytes, int parentDirModeBits) {
+        if (!exists) {
+            if (fileModeBits < 0) {
+                if (parentDirModeBits >= 0 && (parentDirModeBits & 0555) != 0555) {
+                    return "unreadable(dir=" + String.format(Locale.US, "0%03o", parentDirModeBits & 0777) + ")";
+                }
+                return "unreadable";
+            }
+            return "missing";
+        }
+        if (!isRegularFile) return isSymlink ? "symlink" : "not-file";
+        int perm = fileModeBits & 0777;
+        String oct = String.format(Locale.US, "0%03o", perm);
+        if ((perm & 0444) != 0444) {
+            return "unreadable(" + oct + ")";
+        }
+        if (parentDirModeBits >= 0 && (parentDirModeBits & 0555) != 0555) {
+            return "unreadable(dir=" + String.format(Locale.US, "0%03o", parentDirModeBits & 0777) + ")";
+        }
+        if (fileSizeBytes <= 0L) {
+            return "empty(" + oct + ")";
+        }
+        return "ok(" + oct + ")";
+    }
+
+    /** Formats the redacted single-line guest environment health summary for diagnostics. */
+    public static String formatGuestEnvHealth(String rootNixProfileState, String homeNixProfileState,
+                                              String zzNixState, String rootRuntimeState,
+                                              String homeRuntimeState) {
+        StringBuilder sb = new StringBuilder(96);
+        sb.append("nixProfile=").append(rootNixProfileState != null && !rootNixProfileState.isEmpty()
+            ? rootNixProfileState : "unknown");
+        if (homeNixProfileState != null && !homeNixProfileState.isEmpty() && !"ok".equals(homeNixProfileState)) {
+            sb.append(", homeNixProfile=").append(homeNixProfileState);
+        }
+        sb.append(", zzNix=").append(zzNixState != null && !zzNixState.isEmpty() ? zzNixState : "unknown");
+        sb.append(", runtime=").append(rootRuntimeState != null && !rootRuntimeState.isEmpty()
+            ? rootRuntimeState : "unknown");
+        if (homeRuntimeState != null && !homeRuntimeState.isEmpty() && !"ok".equals(homeRuntimeState)) {
+            sb.append(", homeRuntime=").append(homeRuntimeState);
+        }
+        return sb.toString();
+    }
+
     public static String buildLaunchScript(String execClean, String execBase, String wmClass,
                                     String key, int recipe, String workDir, boolean fakeRoot,
                                     boolean compatGlycin, boolean compatSandbox,
                                     String extraArgs, String extraEnv, boolean experimentalVgbm) {
         AppCompatLogic.Rules rules = activeRules;
-        Map<String, String> appDefaults = rules.resolveAppEnvDefaults(execBase, key);
+        Map<String, String> appDefaults = rules.envFor(execBase, key);
         StringBuilder sb = new StringBuilder();
-        /* Safe per-app defaults from compat/app-recipes.json run BEFORE generic fallbacks and user extraEnv,
+        sb.append(buildPathFallbackSnippet());
+        /* Per-app defaults from the channel's compat.json run BEFORE generic fallbacks and user extraEnv,
          * preserving instance-level env vars via ${KEY+x} while letting recipe X11 and per-app extraEnv win. */
         if (!appDefaults.isEmpty()) {
             for (Map.Entry<String, String> e : appDefaults.entrySet()) {
                 String k = e.getKey();
                 String v = e.getValue();
                 if (!GuestConfigLogic.isValidEnvKey(k) || GuestConfigLogic.isDangerousEnvKey(k)
-                        || v == null || v.indexOf('\0') >= 0 || v.indexOf('\n') >= 0 || v.indexOf('\r') >= 0) {
+                        || v.indexOf('\0') >= 0 || v.indexOf('\n') >= 0 || v.indexOf('\r') >= 0) {
                     continue;
                 }
                 sb.append("[ -n \"${").append(k).append("+x}\" ] || export ")
@@ -456,7 +611,7 @@ public final class DesktopEntryLogic {
             if (compatSandbox && !containsFlag(execClean, "--no-sandbox") && !containsFlag(extraArgs, "--no-sandbox")) {
                 recipeArgs.append(" --no-sandbox");
             }
-            if (fakeRoot && execBase != null && rules.vscodeApps.contains(execBase.toLowerCase(Locale.US))
+            if (fakeRoot && execBase != null && rules.has(AppCompatLogic.VSCODE, execBase.toLowerCase(Locale.US))
                 && !containsFlag(execClean, "--user-data-dir") && !containsFlag(extraArgs, "--user-data-dir")) {
                 recipeArgs.append(" --user-data-dir=/root/.config/Code");
             }
@@ -489,21 +644,7 @@ public final class DesktopEntryLogic {
              * zinkkopper's KGSL VK_KHR_display filter stays active while EGL hooks go inert.
              * Also append Mesa Lavapipe fallback when VK_DRIVER_FILES/VK_ICD_FILENAMES pins a
              * hardware ICD, since xwayland-satellite -glamor none lacks DRI3 for hardware WSI. */
-            sb.append("unset MESA_LOADER_DRIVER_OVERRIDE GALLIUM_DRIVER\n");
-            sb.append("if [ -r ").append(GuestConfigLogic.LVP_VK_ICD).append(" ]; then\n")
-                .append("  if [ -n \"${VK_DRIVER_FILES:-}\" ]; then\n")
-                .append("    case \":${VK_DRIVER_FILES}:\" in\n")
-                .append("      *:").append(GuestConfigLogic.LVP_VK_ICD).append(":*) ;;\n")
-                .append("      *) export VK_DRIVER_FILES=\"${VK_DRIVER_FILES}:").append(GuestConfigLogic.LVP_VK_ICD).append("\" ;;\n")
-                .append("    esac\n")
-                .append("  fi\n")
-                .append("  if [ -n \"${VK_ICD_FILENAMES:-}\" ]; then\n")
-                .append("    case \":${VK_ICD_FILENAMES}:\" in\n")
-                .append("      *:").append(GuestConfigLogic.LVP_VK_ICD).append(":*) ;;\n")
-                .append("      *) export VK_ICD_FILENAMES=\"${VK_ICD_FILENAMES}:").append(GuestConfigLogic.LVP_VK_ICD).append("\" ;;\n")
-                .append("    esac\n")
-                .append("  fi\n")
-                .append("fi\n");
+            sb.append(GuestScriptAssets.load("tpl/x11-lvp-fallback.sh"));
         }
 
         if (extraEnv != null && !extraEnv.trim().isEmpty()) {
@@ -534,52 +675,29 @@ public final class DesktopEntryLogic {
          * AFTER extraEnv so per-app VK_DRIVER_FILES, ORONIX_ENABLE_VGBM, ORONIX_DISABLE_VGBM,
          * and PASEO_ELECTRON_FLAGS overrides take effect cleanly. */
         if (recipe == RECIPE_ELECTRON) {
+            boolean needHwVkCheck = electronWantRenderNode
+                || (electronPaseo
+                    ? (electronPaseoEnv == null && electronWantAngle)
+                    : electronWantAngle);
+            if (needHwVkCheck) {
+                sb.append(GuestConfigLogic.buildHwVkIcdCheckSnippet());
+            }
             if (electronPaseo) {
                 if (electronPaseoEnv == null && (!electronPaseoBaseFlags.isEmpty() || electronWantAngle)) {
                     sb.append("ORONIX_PASEO_FLAGS=").append(GuestConfigLogic.shQuote(electronPaseoBaseFlags)).append('\n');
                     if (electronWantAngle) {
-                        sb.append("if [ -n \"${VK_DRIVER_FILES:-${VK_ICD_FILENAMES:-}}\" ]; then ORONIX_PASEO_FLAGS=\"${ORONIX_PASEO_FLAGS:+$ORONIX_PASEO_FLAGS }--use-gl=angle --use-angle=vulkan\"; fi\n");
+                        sb.append("if [ \"$_oronix_hw_vk\" -eq 1 ]; then ORONIX_PASEO_FLAGS=\"${ORONIX_PASEO_FLAGS:+$ORONIX_PASEO_FLAGS }--use-gl=angle --use-angle=vulkan\"; fi\n");
                     }
                     sb.append("if [ -n \"$ORONIX_PASEO_FLAGS\" ]; then export PASEO_ELECTRON_FLAGS=\"${PASEO_ELECTRON_FLAGS:-$ORONIX_PASEO_FLAGS}\"; fi\n");
                 }
             } else if (electronWantAngle) {
                 sb.append("ORONIX_GPU_ARGS=''\n");
-                sb.append("if [ -n \"${VK_DRIVER_FILES:-${VK_ICD_FILENAMES:-}}\" ]; then ORONIX_GPU_ARGS='--use-gl=angle --use-angle=vulkan'; fi\n");
+                sb.append("if [ \"$_oronix_hw_vk\" -eq 1 ]; then ORONIX_GPU_ARGS='--use-gl=angle --use-angle=vulkan'; fi\n");
             }
             if (electronWantRenderNode) {
-                if (!electronPaseo) {
-                    sb.append("ORONIX_VGBM_ARGS=''\n");
-                }
-                String enableCond = experimentalVgbm
-                    ? "[ \"${ORONIX_DISABLE_VGBM:-0}\" != 1 ]"
-                    : "[ \"${ORONIX_ENABLE_VGBM:-0}\" = 1 ] && [ \"${ORONIX_DISABLE_VGBM:-0}\" != 1 ]";
-                sb.append("if ").append(enableCond)
-                    .append(" && [ -n \"${VK_DRIVER_FILES:-${VK_ICD_FILENAMES:-}}\" ]")
-                    .append(" && [ ! -r /dev/dri/renderD128 ]")
-                    .append(" && [ -e /run/user/0/").append(GuestConfigLogic.WL_DMABUF_MARKER).append(" ]")
-                    .append(" && [ -e /run/user/0/").append(GuestConfigLogic.WL_DMABUF_HEAP_MARKER).append(" ]")
-                    .append(" && { [ -r /dev/kgsl-3d0 ] || [ -r /dev/mali0 ]; }")
-                    .append(" && [ -r /dev/dma_heap/system ]")
-                    .append(" && [ -r ").append(GuestConfigLogic.VGBM_SHIM_GUEST).append(" ]; then\n");
-                if (electronPaseo) {
-                    sb.append("  case \" ${PASEO_ELECTRON_FLAGS:-} \" in\n")
-                        .append("    *\" --render-node-override \"*|*\" --render-node-override=\"*|*\" --disable-gpu \"*|*\" --ozone-platform=x11 \"*|*\" --ozone-platform x11 \"*) ;;\n")
-                        .append("    *\" --use-angle=vulkan \"*|*\" --use-angle vulkan \"*)\n")
-                        .append("      case \":${LD_PRELOAD:-}:\" in\n")
-                        .append("        *:").append(GuestConfigLogic.VGBM_SHIM_GUEST).append(":*) ;;\n")
-                        .append("        *) export LD_PRELOAD=\"").append(GuestConfigLogic.VGBM_SHIM_GUEST).append("${LD_PRELOAD:+:$LD_PRELOAD}\" ;;\n")
-                        .append("      esac\n")
-                        .append("      export PASEO_ELECTRON_FLAGS=\"${PASEO_ELECTRON_FLAGS:+$PASEO_ELECTRON_FLAGS }--render-node-override=").append(GuestConfigLogic.VGBM_RENDER_NODE).append("\"\n")
-                        .append("      ;;\n")
-                        .append("  esac\n");
-                } else {
-                    sb.append("  case \":${LD_PRELOAD:-}:\" in\n")
-                        .append("    *:").append(GuestConfigLogic.VGBM_SHIM_GUEST).append(":*) ;;\n")
-                        .append("    *) export LD_PRELOAD=\"").append(GuestConfigLogic.VGBM_SHIM_GUEST).append("${LD_PRELOAD:+:$LD_PRELOAD}\" ;;\n")
-                        .append("  esac\n")
-                        .append("  ORONIX_VGBM_ARGS='--render-node-override=").append(GuestConfigLogic.VGBM_RENDER_NODE).append("'\n");
-                }
-                sb.append("fi\n");
+                sb.append("_oronix_vgbm_default=").append(experimentalVgbm ? '1' : '0').append('\n');
+                sb.append(GuestScriptAssets.load(
+                    electronPaseo ? "tpl/electron-paseo-vgbm.sh" : "tpl/electron-vgbm.sh"));
             }
         }
 

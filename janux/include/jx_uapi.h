@@ -16,6 +16,7 @@
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <asm/statfs.h>
 #include <sys/un.h>
 #include <sys/ucontext.h>
 
@@ -212,6 +213,13 @@ _Static_assert(offsetof(struct stat, st_uid) == 24 && offsetof(struct stat, st_g
 #define __NR_ptrace 101
 #endif
 #endif
+#ifndef __NR_flock
+#if defined(__aarch64__)
+#define __NR_flock 32
+#else
+#define __NR_flock 73
+#endif
+#endif
 
 #ifndef K_MFD_CLOEXEC
 #define K_MFD_CLOEXEC         1U
@@ -405,8 +413,11 @@ _Static_assert(offsetof(struct stat, st_uid) == 24 && offsetof(struct stat, st_g
 #define K_MSG_CTRUNC             0x08U
 #define K_MSG_TRUNC              0x20U
 #define K_MSG_DONTWAIT           0x40U
+#define K_MSG_WAITALL            0x100U
 #define K_MSG_CMSG_CLOEXEC       0x40000000L
 #define K_SYSFS_MAGIC            0x62656572L
+#define K_ST_RDONLY              0x0001UL
+#define K_ST_VALID               0x0020UL
 #define K_SIOCGIFNAME            0x8910U
 #define K_SIOCGIFFLAGS           0x8913U
 #define K_SIOCGIFINDEX           0x8933U
@@ -566,6 +577,21 @@ struct k_utimbuf {
     long modtime;
 };
 
+struct k_statfs {
+    long f_type;
+    long f_bsize;
+    long f_blocks;
+    long f_bfree;
+    long f_bavail;
+    long f_files;
+    long f_ffree;
+    int  f_fsid[2];
+    long f_namelen;
+    long f_frsize;
+    long f_flags;
+    long f_spare[4];
+};
+
 struct k_sigaction {
     void (*sa_handler_fn)(int);
     unsigned long sa_flags;
@@ -604,8 +630,13 @@ _Static_assert(sizeof(struct robust_list_head) == 24 &&
                "struct robust_list_head ABI layout mismatch");
 _Static_assert(sizeof(struct k_mount_attr) == 32 &&
                sizeof(struct k_cap_user_header) == 8 &&
-               sizeof(struct k_cap_user_data) == 12,
-               "mount_setattr/cap ABI layout mismatch");
+               sizeof(struct k_cap_user_data) == 12 &&
+               sizeof(struct k_statfs) == 120 &&
+               offsetof(struct k_statfs, f_flags) == 80,
+               "mount_setattr/cap/statfs ABI layout mismatch");
+_Static_assert(offsetof(struct statfs, f_flags) == 80 &&
+               sizeof(((struct statfs *)0)->f_flags) == sizeof(long),
+               "struct statfs.f_flags ABI layout mismatch");
 #if defined(__aarch64__)
 _Static_assert(sizeof(struct semid64_ds) == 88 && offsetof(struct semid64_ds, sem_nsems) == 64,
                "aarch64 semid64_ds layout mismatch");

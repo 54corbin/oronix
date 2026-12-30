@@ -32,7 +32,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import today.honkai.oronix.I18n;
-import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
@@ -164,7 +163,7 @@ public final class DndBridge {
         if (stageDir != null) ACTIVE_BATCH_DIRS.remove(stageDir.getAbsolutePath());
     }
 
-    public static String sanitizeCastFileName(String decodedName, String rawMime, String fallbackStem) {
+    public static String sanitizeDropFileName(String decodedName, String rawMime, String fallbackStem) {
         return DndLogic.ensureFileExtension(
             decodedName, rawMime, MimeTypeMap.getSingleton()::getExtensionFromMimeType, fallbackStem);
     }
@@ -174,12 +173,12 @@ public final class DndBridge {
      * (including dual {@code text/uri-list} + {@code image/*} offer for single image drops),
      * and delivers synchronously to a Wayland or X11 window.
      */
-    public static boolean deliverCastDrop(String instId, int winId, boolean isX11,
-                                          String title, String appId,
-                                          float waylandPx, float waylandPy,
-                                          float logicalX, float logicalY, int logicalW, int logicalH,
-                                          File dndRoot, File stageDir,
-                                          List<File> hostFiles, List<String> guestPaths, List<String> rawMimes) {
+    public static boolean deliverStagedDrop(String instId, int winId, boolean isX11,
+                                            String title, String appId,
+                                            float waylandPx, float waylandPy,
+                                            float logicalX, float logicalY, int logicalW, int logicalH,
+                                            File dndRoot, File stageDir,
+                                            List<File> hostFiles, List<String> guestPaths, List<String> rawMimes) {
         if (winId <= 0 || hostFiles == null || guestPaths == null || guestPaths.isEmpty()) return false;
         if (dndRoot != null && stageDir != null) {
             pruneStagedBatches(dndRoot, stageDir);
@@ -205,7 +204,7 @@ public final class DndBridge {
             guestPaths, singleImageHostFile, singleImageMime);
         if (entries.isEmpty()) return false;
         if (isX11) {
-            List<String> socks = LinuxService.xwaylandSocketPathsForInstance(instId);
+            List<String> socks = X11SessionAccess.current().xwaylandSocketPathsForInstance(instId);
             int lw = logicalW > 0 ? logicalW : 1280;
             int lh = logicalH > 0 ? logicalH : 720;
             return X11DndBridge.performDrop(socks, title, appId, logicalX, logicalY, lw, lh, entries);
@@ -330,16 +329,17 @@ public final class DndBridge {
         File stageDir = null;
         String stageKey = null;
         boolean delivered = false;
+        X11SessionAccess sessions = X11SessionAccess.current();
         String instId = snap.instId;
         try {
             if ((instId == null || instId.isEmpty()) && snap.clientPid > 0) {
-                instId = LinuxService.instanceIdForPid(snap.clientPid);
+                instId = sessions.instanceIdForPid(snap.clientPid);
             }
             if (instId == null || instId.isEmpty()) {
-                instId = LinuxService.soleRunningInstanceId();
+                instId = sessions.soleRunningInstanceId();
             }
-            File rtDir = LinuxService.sessionRtDir(instId);
-            String[] binds = LinuxService.sessionBinds(instId);
+            File rtDir = sessions.sessionRtDir(instId);
+            String[] binds = sessions.sessionBinds(instId);
             List<DndLogic.PayloadEntry> entries;
             boolean usedStagedCopy = false;
             boolean hasNonImageStaged = false;
@@ -437,7 +437,7 @@ public final class DndBridge {
 
             boolean ok;
             if (snap.isX11) {
-                List<String> socks = LinuxService.xwaylandSocketPathsForInstance(instId);
+                List<String> socks = sessions.xwaylandSocketPathsForInstance(instId);
                 ok = X11DndBridge.performDrop(socks, snap.title, snap.appId,
                     snap.x, snap.y, snap.viewW, snap.viewH, entries);
             } else {

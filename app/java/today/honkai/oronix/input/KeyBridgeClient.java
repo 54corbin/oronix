@@ -18,7 +18,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import today.honkai.oronix.core.AppLogStore;
-import today.honkai.oronix.core.PrefsStore;
 
 /**
  * Main-app client managing bound Binder IPC sessions with the standalone zero-network
@@ -269,7 +268,7 @@ public final class KeyBridgeClient {
 
     public StatusSnapshot getStatusSnapshot(Context ctx) {
         Context c = ctx != null ? ctx.getApplicationContext() : appCtx;
-        String scope = c != null ? PrefsStore.getKeyBridgeScope(c) : KeyBridgeLogic.DEFAULT_SCOPE;
+        String scope = c != null ? InputPrefs.getKeyBridgeScope(c) : KeyBridgeLogic.DEFAULT_SCOPE;
         int requestedScope = KeyBridgeLogic.scopeToId(scope);
         if (c == null) {
             return new StatusSnapshot(
@@ -340,7 +339,7 @@ public final class KeyBridgeClient {
             appCtx = app;
             if (activeHost != host) return;
             if (serviceProxy != null && sessionToken > 0) {
-                if (KeyBridgeLogic.SCOPE_KEY_OFF.equals(PrefsStore.getKeyBridgeScope(app))) {
+                if (KeyBridgeLogic.SCOPE_KEY_OFF.equals(InputPrefs.getKeyBridgeScope(app))) {
                     unbindNowMain(true);
                 } else {
                     pushHostStateMain();
@@ -401,7 +400,7 @@ public final class KeyBridgeClient {
 
     private boolean shouldBindToCompanion(Context ctx) {
         if (ctx == null) return false;
-        if (KeyBridgeLogic.SCOPE_KEY_OFF.equals(PrefsStore.getKeyBridgeScope(ctx))) {
+        if (KeyBridgeLogic.SCOPE_KEY_OFF.equals(InputPrefs.getKeyBridgeScope(ctx))) {
             return false;
         }
         int uid = KeyBridgeVerifier.getVerifiedPackageUid(ctx, KeyBridgeLogic.COMPANION_PACKAGE);
@@ -460,10 +459,10 @@ public final class KeyBridgeClient {
         final int expectedUid = boundCompanionUid;
         verifiedCallbackUid = -1;
         final int gen = ++bindGen;
-        final int scopeId = KeyBridgeLogic.scopeToId(PrefsStore.getKeyBridgeScope(ctx));
+        final int scopeId = KeyBridgeLogic.scopeToId(InputPrefs.getKeyBridgeScope(ctx));
         final int role = activeHost != null ? activeHost.getKeyBridgeRole() : KeyBridgeLogic.HOST_ROLE_NONE;
         final int flags = activeHost != null ? activeHost.getKeyBridgeHostFlags() : 0;
-        final int[] rules = KeybindingLogic.packCustomRules(PrefsStore.getKeybindings(ctx));
+        final int[] rules = KeybindingLogic.packCustomRules(InputPrefs.getKeybindings(ctx));
 
         ipcExec.execute(() -> {
             if (gen != bindGen) return;
@@ -613,10 +612,10 @@ public final class KeyBridgeClient {
 
     private void pushHostStateMain() {
         if (appCtx == null || serviceProxy == null || sessionToken <= 0) return;
-        int scopeId = KeyBridgeLogic.scopeToId(PrefsStore.getKeyBridgeScope(appCtx));
+        int scopeId = KeyBridgeLogic.scopeToId(InputPrefs.getKeyBridgeScope(appCtx));
         int role = activeHost != null ? activeHost.getKeyBridgeRole() : KeyBridgeLogic.HOST_ROLE_NONE;
         int flags = activeHost != null ? activeHost.getKeyBridgeHostFlags() : 0;
-        int[] rules = KeybindingLogic.packCustomRules(PrefsStore.getKeybindings(appCtx));
+        int[] rules = KeybindingLogic.packCustomRules(InputPrefs.getKeybindings(appCtx));
         try {
             serviceProxy.updateHostState(sessionToken, scopeId, role, flags, rules, rules.length);
         } catch (RemoteException | RuntimeException e) {

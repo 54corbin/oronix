@@ -4,8 +4,8 @@
  *   Suite 2: xdg_toplevel ops 4..13 (show_window_menu phys px, move/resize guards, limits, max/fs/min + configure ack)
  *   Suite 3: send_win_configure states[10] (MAX/FS/RESIZING/ACT/TILED_*) & nativeSetFocus sync
  *   Suite 4: place_popup cross-parent Desktop canvas bounds & negative desk_x signed rounding
- *   Suite 5: A2 fixes (Desktop skips stream_fit_active, root never hardcoded opaque=1, CSD_CROP UV, 0x0 exit restore)
- *   Suite 6: Local Desktop pointer lock (no stream_ptr_locked wait), VSYNC(0x1U) flag, coalesced CB_DESKTOP_VSYNC
+ *   Suite 5: A2 fixes (root never hardcoded opaque=1, CSD_CROP UV, 0x0 exit restore)
+ *   Suite 6: Local Desktop pointer lock, VSYNC(0x1U) flag, coalesced CB_DESKTOP_VSYNC
  */
 #include "wl_test_harness.h"
 #include <assert.h>
@@ -208,8 +208,9 @@ static void test_suite1_deco_lifecycle_and_safe_lookup(void) {
     assert(ev >= 0 && g_wl_evs[ev].args[0] == WL_DECO_MODE_SERVER);
     assert(w1->deco_client_req == WL_DECO_MODE_UNSET && w1->deco_mode_sent == WL_DECO_MODE_SERVER);
 
-    /* Slot-reuse anti-UAF: destroy w1 while keeping OBJ_DECO(23) alive; create w2 reusing g_wins[0] */
-    wl_test_send_req(cidx, 22, 0, NULL); /* xdg_toplevel.destroy */
+    /* Slot-reuse anti-UAF: destroy w1 via wl_surface.destroy while keeping OBJ_DECO(23) alive;
+     * create w2 reusing g_wins[0] (destroying xdg_toplevel before OBJ_DECO raises orphaned). */
+    wl_test_send_req(cidx, 20, 0, NULL); /* wl_surface.destroy */
     struct wl_win *w2 = create_win(cidx, 30, 31, 32, 1);
     assert(w2 == w1 && w2->win_id != wid1); /* same slot reused, new win_id */
     wl_test_send_u32_2(cidx, 5, 1, 33, 32); /* valid deco on w2 */
@@ -446,7 +447,7 @@ static void test_suite4_popup_desktop_bounds(void) {
     printf("  [PASS] Suite 4: place_popup cross-parent desktop canvas bounds & signed rounding\n");
 }
 
-/* Suite 5: A2 fixes (root opaque=0, CSD_CROP UV, Desktop skips stream_fit_active, 0x0 exit restore) */
+/* Suite 5: A2 fixes (root opaque=0, CSD_CROP UV, 0x0 exit restore) */
 static void test_suite5_a2_fixes_and_0x0_restore(void) {
     init_proto_env();
     int peer = -1;
@@ -488,7 +489,6 @@ static void test_suite5_a2_fixes_and_0x0_restore(void) {
         wl_test_send_req(cidx, 21, 3, &gm);
     }
     wl_test_attach_commit(cidx, 20, 101, 0, 0, 1);
-    assert(w_pre->stream_fit_active == 0); /* Desktop NEVER uses stream_fit_active */
 
     /* Expand Desktop scene and verify: root opaque == 0 AND CSD_CROP computed exact normalized UVs */
     int32_t ints[WLGPU_SCENE_INT_STRIDE] = {
@@ -527,7 +527,7 @@ static void test_suite5_a2_fixes_and_0x0_restore(void) {
 
     wl_test_teardown_client(cidx, peer);
     assert(g_wl_gpu.live_gws == 0 && g_wl_gpu.live_gbufs == 0 && g_wl_gpu.live_grefs == 0);
-    printf("  [PASS] Suite 5: A2 fixes (root alpha, CSD_CROP UV, no stream_fit, 0x0 exit restore)\n");
+    printf("  [PASS] Suite 5: A2 fixes (root alpha, CSD_CROP UV, 0x0 exit restore)\n");
 }
 
 /* Suite 6: Local Desktop pointer lock, VSYNC(0x1U) presentation flag & coalesced CB_DESKTOP_VSYNC */
@@ -545,7 +545,7 @@ static void test_suite6_ptr_lock_vsync_and_coalesced_cb(void) {
     assert(tok > 0);
     set_desk_win(tok, wid, 800, 600, 120, WL_DESK_STATE_ACTIVATED, 0);
 
-    /* Enter pointer on surface 20, then request lock_pointer -> activates IMMEDIATELY without stream_ptr_locked! */
+    /* Enter pointer on surface 20, then request lock_pointer -> activates IMMEDIATELY */
     Java_today_honkai_oronix_WaylandServer_nativePointer(&g_wl_jni_env, g_cls, wid, 0, 0, 1, 100.0f, 100.0f, 0);
     wl_test_drain_client_out(cidx, peer);
     wl_test_clear_evs();
@@ -555,7 +555,7 @@ static void test_suite6_ptr_lock_vsync_and_coalesced_cb(void) {
         wl_test_send_req(cidx, 10, 1, &m); /* zwp_pointer_constraints_v1.lock_pointer */
     }
     wl_test_drain_client_out(cidx, peer);
-    assert(w->ptr_locked == 1 && w->stream_ptr_locked == 0);
+    assert(w->ptr_locked == 1);
     assert(wl_test_find_ev(50, 0, 0) >= 0); /* zwp_locked_pointer_v1.locked sent immediately! */
 
     /* Rapid commits with frame callbacks coalesce into a SINGLE CB_DESKTOP_VSYNC until nativeDesktopVsync acks */

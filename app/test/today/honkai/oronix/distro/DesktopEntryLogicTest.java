@@ -1,9 +1,15 @@
 package today.honkai.oronix.distro;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Locale;
 import today.honkai.oronix.core.GuestConfigLogic;
+import today.honkai.oronix.core.GuestScriptAssets;
+import today.honkai.oronix.core.MirrorLogic;
 
 public final class DesktopEntryLogicTest {
     private static int passed = 0;
@@ -13,7 +19,27 @@ public final class DesktopEntryLogicTest {
         passed++;
     }
 
+    /** The packages channel compat.json the launch-script checks run against. */
+    private static final String CHANNEL_COMPAT = "{\"env\":{"
+        + "\"mscore\":{\"MU_QT_QPA_PLATFORM\":\"wayland;xcb\"},\"wordcraft\":{\"WORDCRAFT_WAYLAND\":\"1\"}},\"recipes\":{"
+        + "\"electron\":[\"code\",\"code-oss\",\"code-insiders\",\"codium\",\"vscodium\",\"cursor\",\"windsurf\",\"electron\",\"chromium\",\"google-chrome\",\"google-chrome-stable\",\"brave\",\"brave-browser\",\"obsidian\",\"discord\",\"slack\",\"element-desktop\",\"signal-desktop\",\"spotify\",\"vesktop\",\"paseo-desktop\"],"
+        + "\"firefox\":[\"firefox\",\"firefox-esr\",\"firefox-developer-edition\",\"firefox-nightly\",\"librewolf\",\"waterfox\",\"thunderbird\",\"zen\",\"zen-bin\",\"floorp\"],"
+        + "\"paseo\":[\"paseo\",\"paseo-desktop\"],"
+        + "\"vscode\":[\"code\",\"code-oss\",\"code-insiders\",\"codium\",\"vscodium\",\"cursor\",\"windsurf\"],"
+        + "\"wine\":[\"wine\",\"wine64\",\"oronix-wine\",\"winecfg\",\"wineboot\",\"wineconsole\",\"box64\",\"oronix-box64\",\"explorer.exe\",\"regedit\",\"msiexec\",\"winefile\",\"notepad\"],"
+        + "\"x11\":[\"wps\",\"et\",\"wpp\",\"wpspdf\",\"wpsoffice\",\"wps-office-wps\",\"wps-office-et\",\"wps-office-wpp\",\"wps-office-pdf\",\"wps-office-prometheus\"],"
+        + "\"zed\":[\"zed\",\"zeditor\",\"zed-editor\",\"zed-preview\",\"dev.zed.zed\",\"dev.zed.zed-preview\"]}}";
+
+    private static AppCompatLogic.Rules channelRules() {
+        try {
+            return AppCompatLogic.parse(new ByteArrayInputStream(CHANNEL_COMPAT.getBytes(StandardCharsets.UTF_8)));
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
+    }
+
     public static void main(String[] args) {
+        DesktopEntryLogic.setActiveRules(channelRules());
         /* 1. Multi-section .desktop must stop at [Desktop Action ...] and prefer zh_CN */
         String ff = "[Desktop Entry]\n"
             + "Type=Application\n"
@@ -112,7 +138,7 @@ public final class DesktopEntryLogicTest {
         check(vsScript.contains("--ozone-platform=wayland"), "electron wayland");
         check(vsScript.contains("--wayland-text-input-version=3"), "electron text-input v3");
         check(vsScript.contains("--use-gl=angle --use-angle=vulkan"), "electron angle vulkan");
-        check(vsScript.contains("${VK_DRIVER_FILES:-${VK_ICD_FILENAMES:-}}"), "electron checks both VK_DRIVER_FILES and VK_ICD_FILENAMES");
+        check(vsScript.contains("${VK_DRIVER_FILES-${VK_ICD_FILENAMES:-}}"), "electron checks VK_DRIVER_FILES with unset-only fallback to VK_ICD_FILENAMES");
         check(!vsScript.contains("ORONIX_EGL_HIDE_SW_DEVICE"), "electron keeps EGLDevice for ANGLE");
         String vsSw = DesktopEntryLogic.buildLaunchScript(
             "/usr/bin/code", "code", "Code", "code.desktop", "", true, true, true, "--disable-gpu", "");
@@ -176,7 +202,7 @@ public final class DesktopEntryLogicTest {
         check(paseoScript.contains("export PASEO_ELECTRON_FLAGS=\"${PASEO_ELECTRON_FLAGS:-$ORONIX_PASEO_FLAGS}\"")
             && paseoScript.contains("--ozone-platform=wayland --enable-wayland-ime --wayland-text-input-version=3")
             && paseoScript.contains("--use-gl=angle --use-angle=vulkan")
-            && paseoScript.contains("${VK_DRIVER_FILES:-${VK_ICD_FILENAMES:-}}"),
+            && paseoScript.contains("${VK_DRIVER_FILES-${VK_ICD_FILENAMES:-}}"),
             "paseo exports Wayland/IME/ANGLE flags via PASEO_ELECTRON_FLAGS and checks both VK env vars");
         String paseoNoSb = DesktopEntryLogic.buildLaunchScript(
             "paseo", "paseo", "Paseo", "Paseo.desktop", DesktopEntryLogic.RECIPE_ELECTRON, "", false, true, false, "", "");
@@ -440,6 +466,164 @@ public final class DesktopEntryLogicTest {
         check(termWmPe != null && termWmPe.terminal && !termWmPe.desktopWm,
             "Terminal=true takes precedence over X-Oronix-Desktop-WM=true");
 
+        /* 11. Packaged DesktopEntryLogic templates align with GuestConfigLogic constants */
+        String tplX11 = GuestScriptAssets.load("tpl/x11-lvp-fallback.sh");
+        check(tplX11.contains(GuestConfigLogic.LVP_VK_ICD)
+                && !tplX11.contains("LD_PRELOAD")
+                && !tplX11.contains(GuestConfigLogic.ZINK_SHIM_GUEST),
+            "tpl/x11-lvp-fallback.sh references GuestConfigLogic.LVP_VK_ICD and never touches LD_PRELOAD");
+        for (String tplName : new String[]{ "tpl/electron-vgbm.sh", "tpl/electron-paseo-vgbm.sh" }) {
+            String tpl = GuestScriptAssets.load(tplName);
+            check(tpl.contains("/run/user/0/" + GuestConfigLogic.WL_DMABUF_MARKER)
+                    && tpl.contains("/run/user/0/" + GuestConfigLogic.WL_DMABUF_HEAP_MARKER)
+                    && tpl.contains(GuestConfigLogic.VGBM_SHIM_GUEST)
+                    && tpl.contains(GuestConfigLogic.VGBM_RENDER_NODE),
+                tplName + " aligns with GuestConfigLogic vGBM constants");
+        }
+
+        /* 12. Idempotent set -eu-safe PATH fallback in launch scripts (root & non-root) */
+        String pathSnippet = DesktopEntryLogic.buildPathFallbackSnippet();
+        check(pathSnippet.contains("${HOME:-/root}")
+                && pathSnippet.contains("/.nix-profile/bin")
+                && pathSnippet.contains("/.local/state/oronix/runtime/bin")
+                && pathSnippet.contains("/nix/var/nix/profiles/default/bin"),
+            "buildPathFallbackSnippet uses ${HOME:-/root} and includes all 3 critical Nix bin dirs");
+        String plainScript = DesktopEntryLogic.buildLaunchScript(
+            "demo", "demo", "Demo", "demo.desktop", "", false, true, true, "", "PATH=/custom/override\n");
+        check(plainScript.startsWith(pathSnippet),
+            "buildLaunchScript emits PATH fallback at the top of generated script");
+        check(plainScript.indexOf(pathSnippet) < plainScript.indexOf("export XDG_SESSION_TYPE="),
+            "PATH fallback runs before generic Wayland/X11 env exports");
+        check(plainScript.indexOf(pathSnippet) < plainScript.indexOf("export PATH='/custom/override'\n"),
+            "per-app extraEnv PATH override runs after PATH fallback");
+        check("demo".equals(DesktopEntryLogic.extractExecLine(plainScript, "fallback")),
+            "extractExecLine stays clean with PATH fallback prepended");
+        if (new File("/bin/sh").canExecute()) {
+            try {
+                testPathFallbackInShell();
+            } catch (Exception ex) {
+                throw new AssertionError("PATH fallback shell tests failed: " + ex.getMessage(), ex);
+            }
+        }
+
+        /* 13. Symlink repair decision, target sanitization, and guest env health formatting */
+        String expectedProf = MirrorLogic.nixInstanceProfilePath("demo");
+        check(DesktopEntryLogic.needsSymlinkRepair(false, false, null, expectedProf),
+            "needsSymlinkRepair triggers when missing");
+        check(DesktopEntryLogic.needsSymlinkRepair(true, false, null, expectedProf),
+            "needsSymlinkRepair triggers when not a symlink");
+        check(DesktopEntryLogic.needsSymlinkRepair(true, true, null, expectedProf),
+            "needsSymlinkRepair triggers when readlink returns null");
+        check(DesktopEntryLogic.needsSymlinkRepair(true, true, MirrorLogic.LEGACY_NIX_PROFILE, expectedProf),
+            "needsSymlinkRepair triggers for legacy profile target");
+        check(DesktopEntryLogic.needsSymlinkRepair(true, true, "/nix/var/nix/profiles/default", expectedProf),
+            "needsSymlinkRepair triggers for unexpected default profile target");
+        check(DesktopEntryLogic.needsSymlinkRepair(true, true, "/home/alice/.local/state/nix/profiles/profile", expectedProf),
+            "needsSymlinkRepair triggers for XDG nix profile hijack");
+        check(DesktopEntryLogic.needsSymlinkRepair(true, true, MirrorLogic.nixInstanceProfilePath("other"), expectedProf),
+            "needsSymlinkRepair triggers for another instance profile target");
+        check(!DesktopEntryLogic.needsSymlinkRepair(true, true, expectedProf, expectedProf),
+            "needsSymlinkRepair is false for exact expected target");
+        check(!DesktopEntryLogic.needsSymlinkRepair(false, false, null, ""),
+            "needsSymlinkRepair is false when expected target is empty");
+
+        check("/nix/var/nix/profiles/per-user/root/profile".equals(
+                DesktopEntryLogic.sanitizeGuestLinkTarget("/nix/var/nix/profiles/per-user/root/profile")),
+            "sanitizeGuestLinkTarget preserves safe legacy guest profile path");
+        check("/nix/var/nix/profiles/oronix/<id>/profile".equals(
+                DesktopEntryLogic.sanitizeGuestLinkTarget("/nix/var/nix/profiles/oronix/my-secret-box/profile")),
+            "sanitizeGuestLinkTarget redacts instance ID under profiles root");
+        check("/nix/var/nix/gcroots/oronix/<id>/runtime".equals(
+                DesktopEntryLogic.sanitizeGuestLinkTarget("/nix/var/nix/gcroots/oronix/my-secret-box/runtime")),
+            "sanitizeGuestLinkTarget redacts instance ID under gcroots root");
+        check("/home/<redacted>/.local/state/nix/profiles/profile".equals(
+                DesktopEntryLogic.sanitizeGuestLinkTarget("/home/alice/.local/state/nix/profiles/profile")),
+            "sanitizeGuestLinkTarget redacts guest username");
+        check("<host-path>".equals(
+                DesktopEntryLogic.sanitizeGuestLinkTarget("/data/user/0/today.honkai.oronix/files/nix/profile")),
+            "sanitizeGuestLinkTarget strips /data/user/0 host path");
+        check("<host-path>".equals(
+                DesktopEntryLogic.sanitizeGuestLinkTarget("/storage/emulated/0/Download/link")),
+            "sanitizeGuestLinkTarget strips /storage/emulated host path");
+        check("<host-path>".equals(
+                DesktopEntryLogic.sanitizeGuestLinkTarget("/sdcard/foo")),
+            "sanitizeGuestLinkTarget strips /sdcard host path");
+        check("<redacted>".equals(
+                DesktopEntryLogic.sanitizeGuestLinkTarget("/tmp/ghp_1234567890abcdef123456")),
+            "sanitizeGuestLinkTarget redacts literal GitHub token");
+        String delimSanitized = DesktopEntryLogic.sanitizeGuestLinkTarget("/tmp/a(b),c\nd");
+        check(!delimSanitized.contains("(") && !delimSanitized.contains(")")
+                && !delimSanitized.contains(",") && !delimSanitized.contains("\n"),
+            "sanitizeGuestLinkTarget removes parens, commas, and newlines: " + delimSanitized);
+        String longSanitized = DesktopEntryLogic.sanitizeGuestLinkTarget(
+            "/nix/store/" + "a".repeat(120) + "-demo");
+        check(longSanitized.length() == 80 && longSanitized.endsWith("..."),
+            "sanitizeGuestLinkTarget caps length at 80 chars: " + longSanitized);
+
+        check("ok".equals(DesktopEntryLogic.classifySymlinkState(true, true, expectedProf, expectedProf, true)),
+            "classifySymlinkState ok");
+        check("missing".equals(DesktopEntryLogic.classifySymlinkState(false, false, null, expectedProf, true)),
+            "classifySymlinkState missing");
+        check("not-symlink".equals(DesktopEntryLogic.classifySymlinkState(true, false, null, expectedProf, true)),
+            "classifySymlinkState not-symlink");
+        check("mismatch(<unreadable>)".equals(DesktopEntryLogic.classifySymlinkState(true, true, null, expectedProf, true)),
+            "classifySymlinkState unreadable symlink target");
+        check("mismatch(/nix/var/nix/profiles/per-user/root/profile)".equals(
+                DesktopEntryLogic.classifySymlinkState(true, true, MirrorLogic.LEGACY_NIX_PROFILE, expectedProf, true)),
+            "classifySymlinkState mismatch includes sanitized target");
+        check("mismatch(<host-path>)".equals(
+                DesktopEntryLogic.classifySymlinkState(true, true, "/data/user/0/today.honkai.oronix/x", expectedProf, true)),
+            "classifySymlinkState mismatch redacts host path");
+        check("mismatch".equals(DesktopEntryLogic.classifySymlinkState(true, true, "/nix/store/old", "/nix/var/nix/gcroots/oronix/a/runtime", false)),
+            "classifySymlinkState compact mismatch for runtime link");
+
+        check("ok(0644)".equals(DesktopEntryLogic.classifyProfileScriptState(true, true, false, 0644, 1024L, 0755)),
+            "classifyProfileScriptState ok(0644)");
+        check("missing".equals(DesktopEntryLogic.classifyProfileScriptState(false, false, false, 0, 0L, 0755)),
+            "classifyProfileScriptState missing");
+        check("unreadable(0600)".equals(DesktopEntryLogic.classifyProfileScriptState(true, true, false, 0600, 1024L, 0755)),
+            "classifyProfileScriptState unreadable(0600)");
+        check("unreadable(0000)".equals(DesktopEntryLogic.classifyProfileScriptState(true, true, false, 0000, 1024L, 0755)),
+            "classifyProfileScriptState unreadable(0000)");
+        check("unreadable(dir=0700)".equals(DesktopEntryLogic.classifyProfileScriptState(true, true, false, 0644, 1024L, 0700)),
+            "classifyProfileScriptState unreadable parent dir 0700");
+        check("unreadable(dir=0000)".equals(DesktopEntryLogic.classifyProfileScriptState(false, false, false, -1, 0L, 0000)),
+            "classifyProfileScriptState unreadable parent dir on EACCES");
+        check("empty(0644)".equals(DesktopEntryLogic.classifyProfileScriptState(true, true, false, 0644, 0L, 0755)),
+            "classifyProfileScriptState empty(0644)");
+        check("symlink".equals(DesktopEntryLogic.classifyProfileScriptState(true, false, true, 0777, 10L, 0755)),
+            "classifyProfileScriptState symlink");
+        check("not-file".equals(DesktopEntryLogic.classifyProfileScriptState(true, false, false, 0755, 4096L, 0755)),
+            "classifyProfileScriptState not-file");
+
+        check("nixProfile=ok, zzNix=ok(0644), runtime=ok".equals(
+                DesktopEntryLogic.formatGuestEnvHealth("ok", null, "ok(0644)", "ok", null)),
+            "formatGuestEnvHealth healthy fake-root");
+        check("nixProfile=ok, zzNix=ok(0644), runtime=ok".equals(
+                DesktopEntryLogic.formatGuestEnvHealth("ok", "ok", "ok(0644)", "ok", "ok")),
+            "formatGuestEnvHealth healthy non-root stays concise");
+        check("nixProfile=ok, homeNixProfile=missing, zzNix=ok(0644), runtime=ok, homeRuntime=mismatch".equals(
+                DesktopEntryLogic.formatGuestEnvHealth("ok", "missing", "ok(0644)", "ok", "mismatch")),
+            "formatGuestEnvHealth surfaces non-root home link problems without username");
+        check("nixProfile=mismatch(/nix/var/nix/profiles/per-user/root/profile), zzNix=unreadable(0600), runtime=missing".equals(
+                DesktopEntryLogic.formatGuestEnvHealth(
+                    "mismatch(/nix/var/nix/profiles/per-user/root/profile)", null, "unreadable(0600)", "missing", null)),
+            "formatGuestEnvHealth degraded summary");
+
+        /* 14. GuestFsSync split-sync, symlink repair, and health-probe source contract */
+        try {
+            File gfsFile = new File("app/java/today/honkai/oronix/distro/GuestFsSync.java");
+            String gfsSrc = new String(Files.readAllBytes(gfsFile.toPath()), StandardCharsets.UTF_8);
+            check(gfsSrc.contains("public static void syncLoginProfileScript(Context ctx, Instance inst)")
+                    && gfsSrc.contains("public static String summarizeGuestEnvHealth(Instance inst)")
+                    && gfsSrc.contains("DesktopEntryLogic.needsSymlinkRepair(")
+                    && gfsSrc.contains("AppLogStore.CAT_EVENT")
+                    && gfsSrc.contains("\"fs-sync\""),
+                "GuestFsSync exposes split login profile sync, symlink repair, fs-sync logging, and health summary");
+        } catch (Exception ex) {
+            throw new AssertionError("GuestFsSync source check failed: " + ex.getMessage(), ex);
+        }
+
         System.out.println("DesktopEntryLogicTest: " + passed + " checks passed");
     }
 
@@ -506,6 +690,15 @@ public final class DesktopEntryLogicTest {
                 && !rPerAppOff.contains("--render-node-override"),
                 "per-app ORONIX_DISABLE_VGBM=1 suppresses both LD_PRELOAD and render-node-override: " + rPerAppOff);
 
+            /* 4b. experimentalVgbm=true stays active even if ORONIX_ENABLE_VGBM=0 (only ORONIX_DISABLE_VGBM=1 disables it) */
+            String perAppEnableZero = DesktopEntryLogic.buildLaunchScript(
+                probeCmd, "chromium", "Chromium", "chromium.desktop",
+                DesktopEntryLogic.RECIPE_ELECTRON, "", false, true, true, "", "ORONIX_ENABLE_VGBM=0\n", true);
+            String rEnableZero = runSandboxedLaunch(tmp, fakeDev, fakeDri, fakeHeap, perAppEnableZero, zinkPath, icd);
+            check(rEnableZero.startsWith("LD=" + vgbmPath + ":" + zinkPath + "|")
+                && rEnableZero.contains("[--render-node-override=/dev/dri/renderD191]"),
+                "experimentalVgbm=true ignores ORONIX_ENABLE_VGBM=0 unless ORONIX_DISABLE_VGBM=1: " + rEnableZero);
+
             /* 5. Per-app extraEnv VK_DRIVER_FILES works even when inherited VK_DRIVER_FILES is unset */
             String perAppVk = DesktopEntryLogic.buildLaunchScript(
                 probeCmd, "chromium", "Chromium", "chromium.desktop",
@@ -558,11 +751,43 @@ public final class DesktopEntryLogicTest {
             check(rNoHeap.startsWith("LD=" + zinkPath + "|") && !rNoHeap.contains("libvgbm.so")
                 && !rNoHeap.contains("--render-node-override"),
                 "missing wl-dmabuf-heap marker keeps vGBM atomically inert: " + rNoHeap);
+
+            /* 8b. Software Lavapipe / swrast ICDs never enable ANGLE-Vulkan or vGBM for Chromium or Paseo */
+            java.nio.file.Files.write(new File(tmp, GuestConfigLogic.WL_DMABUF_HEAP_MARKER).toPath(),
+                "1\n".getBytes(StandardCharsets.UTF_8));
+            String rLvpChrom = runSandboxedLaunch(tmp, fakeDev, fakeDri, fakeHeap, globOn, zinkPath, GuestConfigLogic.LVP_VK_ICD);
+            check(rLvpChrom.startsWith("LD=" + zinkPath + "|")
+                && !rLvpChrom.contains("libvgbm.so")
+                && !rLvpChrom.contains("--use-gl=angle")
+                && !rLvpChrom.contains("--use-angle=vulkan")
+                && !rLvpChrom.contains("--render-node-override"),
+                "Chromium stays off ANGLE-Vulkan and vGBM when VK_DRIVER_FILES is software Lavapipe: " + rLvpChrom);
+
+            String rSwColonChrom = runSandboxedLaunch(tmp, fakeDev, fakeDri, fakeHeap, globOn, zinkPath,
+                GuestConfigLogic.LVP_VK_ICD + ":/usr/share/vulkan/icd.d/swrast_icd.json");
+            check(rSwColonChrom.startsWith("LD=" + zinkPath + "|")
+                && !rSwColonChrom.contains("--use-angle=vulkan")
+                && !rSwColonChrom.contains("--render-node-override"),
+                "Chromium stays off ANGLE-Vulkan and vGBM for colon-separated software ICDs: " + rSwColonChrom);
+
+            String rLvpPaseo = runSandboxedLaunch(tmp, fakeDev, fakeDri, fakeHeap, paseoOn, zinkPath, GuestConfigLogic.LVP_VK_ICD);
+            check(rLvpPaseo.startsWith("LD=" + zinkPath + "|")
+                && !rLvpPaseo.contains("libvgbm.so")
+                && !rLvpPaseo.contains("--use-angle=vulkan")
+                && !rLvpPaseo.contains("--render-node-override"),
+                "Paseo stays off ANGLE-Vulkan and vGBM when VK_DRIVER_FILES is software Lavapipe: " + rLvpPaseo);
+
+            String rMixedChrom = runSandboxedLaunch(tmp, fakeDev, fakeDri, fakeHeap, globOn, zinkPath,
+                GuestConfigLogic.LVP_VK_ICD + ":" + icd);
+            check(rMixedChrom.startsWith("LD=" + vgbmPath + ":" + zinkPath + "|")
+                && rMixedChrom.contains("[--use-gl=angle][--use-angle=vulkan]")
+                && rMixedChrom.contains("[--render-node-override=/dev/dri/renderD191]"),
+                "Chromium enables ANGLE-Vulkan and vGBM when hardware ICD accompanies Lavapipe: " + rMixedChrom);
         } finally {
             deleteRec(tmp);
         }
 
-        /* 9. !KEY / unset KEY in AppOverride.extraEnv & appEnvDefaults precedence over generics, under user extraEnv */
+        /* 9. !KEY / unset KEY in AppOverride.extraEnv & compat env precedence over generics, under user extraEnv */
         String unsetScript = DesktopEntryLogic.buildLaunchScript(
             "demo", "demo", "", "demo.desktop", DesktopEntryLogic.RECIPE_NONE,
             "", true, true, true, "", "GDK_BACKEND=x11\n!GDK_BACKEND\nunset QT_QPA_PLATFORM\nFOO=bar\n!1BAD\n");
@@ -575,9 +800,10 @@ public final class DesktopEntryLogicTest {
             "!KEY and unset KEY emit unset and clear earlier forced-X11 line in extraEnv");
 
         try {
-            AppCompatLogic.Rules customRules = AppCompatLogic.parseJson(
-                "{\"schemaVersion\":1,\"recipes\":{},\"appEnvDefaults\":{"
-                + "\"demoapp\":{\"DEMO_DEFAULT\":\"from-recipe\",\"QT_QPA_PLATFORM\":\"xcb\"}}}");
+            AppCompatLogic.Rules customRules = AppCompatLogic.parse(new ByteArrayInputStream((
+                "{\"recipes\":{},\"env\":{"
+                + "\"demoapp\":{\"DEMO_DEFAULT\":\"from-recipe\",\"QT_QPA_PLATFORM\":\"xcb\"}}}")
+                .getBytes(StandardCharsets.UTF_8)));
             DesktopEntryLogic.setActiveRules(customRules);
 
             String defScript = DesktopEntryLogic.buildLaunchScript(
@@ -586,7 +812,7 @@ public final class DesktopEntryLogicTest {
             check(defScript.contains("[ -n \"${DEMO_DEFAULT+x}\" ] || export DEMO_DEFAULT='from-recipe'\n")
                 && defScript.contains("[ -n \"${QT_QPA_PLATFORM+x}\" ] || export QT_QPA_PLATFORM='xcb'\n")
                 && defScript.contains("unset MESA_LOADER_DRIVER_OVERRIDE GALLIUM_DRIVER"),
-                "appEnvDefaults injects safe defaults and triggers X11 Zink strip when QT_QPA_PLATFORM=xcb");
+                "compat env injects safe defaults and triggers X11 Zink strip when QT_QPA_PLATFORM=xcb");
 
             String ovScript = DesktopEntryLogic.buildLaunchScript(
                 "demoapp", "demoapp", "", "demoapp.desktop", DesktopEntryLogic.RECIPE_NONE,
@@ -596,7 +822,7 @@ public final class DesktopEntryLogicTest {
             check(idxDef >= 0 && idxUsr > idxDef
                 && ovScript.contains("unset QT_QPA_PLATFORM\n")
                 && !ovScript.contains("unset MESA_LOADER_DRIVER_OVERRIDE GALLIUM_DRIVER"),
-                "user extraEnv runs AFTER appEnvDefaults and !QT_QPA_PLATFORM clears appEnvDefaults X11 trigger");
+                "user extraEnv runs AFTER compat env and !QT_QPA_PLATFORM clears its X11 trigger");
 
             if (new File("/bin/sh").canExecute()) {
                 String probe = ovScript.replace("exec demoapp",
@@ -607,10 +833,10 @@ public final class DesktopEntryLogicTest {
                 Process pOv = pbOv.start();
                 String outOv = new String(pOv.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
                 check(pOv.waitFor() == 0 && "D=user-win|Q=UNSET".equals(outOv),
-                    "user extraEnv export and !KEY override appEnvDefaults at runtime: " + outOv);
+                    "user extraEnv export and !KEY override compat env at runtime: " + outOv);
             }
         } finally {
-            DesktopEntryLogic.setActiveRules(null);
+            DesktopEntryLogic.setActiveRules(channelRules());
         }
     }
 
@@ -742,5 +968,97 @@ public final class DesktopEntryLogicTest {
         } catch (Exception e) {
             throw new AssertionError("sh eval failed: " + e.getMessage(), e);
         }
+    }
+
+    private static void testPathFallbackInShell() throws Exception {
+        String launchRoot = DesktopEntryLogic.buildLaunchScript(
+            "demo", "demo", "Demo", "demo.desktop", "", true, true, true, "", "");
+        String launchUser = DesktopEntryLogic.buildLaunchScript(
+            "demo", "demo", "Demo", "demo.desktop", "", false, true, true, "", "");
+        String probeRoot = launchRoot.replace("exec demo", "printf '%s' \"$PATH\"");
+        String probeUser = launchUser.replace("exec demo", "printf '%s' \"$PATH\"");
+
+        /* 1. Unset HOME & unset PATH under set -eu */
+        String rUnset = evalPathStrict(null, null, probeRoot);
+        check("/root/.nix-profile/bin:/root/.local/state/oronix/runtime/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin".equals(rUnset),
+            "unset HOME+PATH under set -eu populates root fallback with profile before runtime: " + rUnset);
+
+        /* 2. Empty HOME & empty PATH under set -eu */
+        String rEmpty = evalPathStrict("", "", probeRoot);
+        check("/root/.nix-profile/bin:/root/.local/state/oronix/runtime/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin".equals(rEmpty),
+            "empty HOME+PATH under set -eu populates root fallback: " + rEmpty);
+
+        /* 3. Root HOME with bare Alpine PATH (zz-oronix-nix.sh missing/skipped) */
+        String rRootBare = evalPathStrict("/root", "/usr/bin:/bin", probeRoot);
+        check("/root/.nix-profile/bin:/root/.local/state/oronix/runtime/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin".equals(rRootBare),
+            "root bare PATH gets profile before runtime before default: " + rRootBare);
+
+        /* 4. Non-root HOME with bare PATH uses $HOME (never hardcoded /root) */
+        String rUserBare = evalPathStrict("/home/alice", "/usr/bin:/bin", probeUser);
+        check("/home/alice/.nix-profile/bin:/home/alice/.local/state/oronix/runtime/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin".equals(rUserBare),
+            "non-root bare PATH uses $HOME without hardcoding /root: " + rUserBare);
+
+        /* 5. Already populated zz-oronix-nix.sh PATH stays verbatim with zero duplicates */
+        String zzPath = "/root/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/root/.local/state/oronix/runtime/bin:/usr/bin:/bin";
+        String rZz = evalPathStrict("/root", zzPath, probeRoot);
+        check(zzPath.equals(rZz),
+            "already-populated zz-oronix-nix.sh PATH is unchanged with no duplicates: " + rZz);
+
+        /* 6. Idempotent on second execution for both root and non-root */
+        String doubleSnippet = DesktopEntryLogic.buildPathFallbackSnippet()
+            + DesktopEntryLogic.buildPathFallbackSnippet()
+            + "printf '%s' \"$PATH\"";
+        check(rRootBare.equals(evalPathStrict("/root", "/usr/bin:/bin", doubleSnippet)),
+            "double execution for root is idempotent");
+        check(rUserBare.equals(evalPathStrict("/home/alice", "/usr/bin:/bin", doubleSnippet)),
+            "double execution for non-root is idempotent");
+
+        /* 7. Partial PATH: profile present, runtime & default missing -> keeps profile before runtime & no dupes */
+        String rProfOnly = evalPathStrict("/root", "/custom:/root/.nix-profile/bin:/usr/bin:/bin", probeRoot);
+        check("/custom:/root/.nix-profile/bin:/root/.local/state/oronix/runtime/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin".equals(rProfOnly),
+            "partial PATH with profile keeps /custom first and profile before runtime: " + rProfOnly);
+
+        /* 8. Partial PATH: profile alone with no trailing entries -> no trailing colon */
+        String rProfAlone = evalPathStrict("/home/bob", "/home/bob/.nix-profile/bin", probeUser);
+        check("/home/bob/.nix-profile/bin:/home/bob/.local/state/oronix/runtime/bin:/nix/var/nix/profiles/default/bin".equals(rProfAlone),
+            "partial PATH with sole profile adds runtime/default cleanly without trailing colon: " + rProfAlone);
+
+        /* 9. Partial PATH: runtime present, profile & default missing -> prepends profile before runtime */
+        String rRtOnly = evalPathStrict("/root", "/root/.local/state/oronix/runtime/bin:/usr/bin:/bin", probeRoot);
+        check("/root/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/root/.local/state/oronix/runtime/bin:/usr/bin:/bin".equals(rRtOnly),
+            "partial PATH with runtime prepends profile before runtime without duplicating runtime: " + rRtOnly);
+
+        /* 10. HOME with spaces stays quoted and set -eu safe */
+        String rSpace = evalPathStrict("/tmp/my home", "/usr/bin:/bin", probeUser);
+        check("/tmp/my home/.nix-profile/bin:/tmp/my home/.local/state/oronix/runtime/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin".equals(rSpace),
+            "HOME containing spaces works safely under set -eu: " + rSpace);
+
+        /* 11. Temporary shell variables are cleaned up */
+        String leakProbe = DesktopEntryLogic.buildPathFallbackSnippet()
+            + "printf '%s|%s|%s|%s|%s|%s|%s' "
+            + "\"${_oronix_home-U}\" \"${_oronix_prof-U}\" \"${_oronix_add-U}\" "
+            + "\"${_oronix_pd-U}\" \"${_oronix_p-U}\" \"${_oronix_pre-U}\" \"${_oronix_post-U}\"";
+        check("U|U|U|U|U|U|U".equals(evalPathStrict("/root", "/usr/bin:/bin", leakProbe)),
+            "PATH fallback unsets all temporary variables (missing-profile branch)");
+        check("U|U|U|U|U|U|U".equals(evalPathStrict("/root", "/root/.nix-profile/bin:/usr/bin:/bin", leakProbe)),
+            "PATH fallback unsets all temporary variables (present-profile branch)");
+    }
+
+    private static String evalPathStrict(String home, String initPath, String script) throws Exception {
+        StringBuilder full = new StringBuilder();
+        if (home == null) full.append("unset HOME\n");
+        if (initPath == null) full.append("unset PATH\n");
+        full.append(script);
+        ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-eu", "-c", full.toString());
+        if (home == null) pb.environment().remove("HOME");
+        else pb.environment().put("HOME", home);
+        if (initPath == null) pb.environment().remove("PATH");
+        else pb.environment().put("PATH", initPath);
+        Process p = pb.start();
+        byte[] out = p.getInputStream().readAllBytes();
+        byte[] err = p.getErrorStream().readAllBytes();
+        int rc = p.waitFor();
+        check(rc == 0, "strict /bin/sh -eu exit " + rc + " stderr=" + new String(err, StandardCharsets.UTF_8));
+        return new String(out, StandardCharsets.UTF_8);
     }
 }

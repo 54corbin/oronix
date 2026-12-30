@@ -38,9 +38,10 @@ import today.honkai.oronix.R;
 import today.honkai.oronix.S;
 import today.honkai.oronix.core.GuestPathResolver;
 import today.honkai.oronix.core.MirrorLogic;
-import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.distro.DistroPrefs;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
+import today.honkai.oronix.widget.UiKit;
 
 /** Direct text editor for an instance's config files (nix.local.conf, nix.conf, profile.sh, etc.). */
 public final class ConfigEditorActivity extends OronixActivity {
@@ -105,30 +106,10 @@ public final class ConfigEditorActivity extends OronixActivity {
             root.setFitsSystemWindows(true);
         }
 
-        LinearLayout topBar = new LinearLayout(this);
-        topBar.setOrientation(LinearLayout.HORIZONTAL);
-        topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(10), dp(6), dp(10), dp(4));
-        ImageView back = UiKit.iconButton(this, p, R.drawable.ic_back, p.textPrimary, I18n.t(S.common_back));
-        back.setOnClickListener(v -> confirmDiscard(this::finish));
-        topBar.addView(back);
-
-        LinearLayout titleBox = new LinearLayout(this);
-        titleBox.setOrientation(LinearLayout.VERTICAL);
-        TextView title = UiKit.text(this, I18n.t(S.cfg_title), 17f, p.textPrimary, UiKit.SANS_BOLD);
-        UiKit.ellipsizeSingle(title);
-        TextView sub = UiKit.text(this, inst.name, 12f, p.textSecondary, UiKit.SANS);
-        UiKit.ellipsizeSingle(sub);
-        titleBox.addView(title);
-        titleBox.addView(sub);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.setMarginStart(dp(6));
-        tlp.setMarginEnd(dp(4));
-        topBar.addView(titleBox, tlp);
-
         ImageView more = UiKit.iconButton(this, p, R.drawable.ic_more, p.textPrimary, I18n.t(S.cfg_more));
         more.setOnClickListener(this::showMenu);
-        topBar.addView(more);
+        LinearLayout topBar = UiKit.titleBar(this, p, I18n.t(S.cfg_title), inst.name,
+            () -> confirmDiscard(this::finish), more);
         root.addView(topBar, UiKit.lpMatchWrap(this, 0, 0));
 
         HorizontalScrollView chipScroll = new HorizontalScrollView(this);
@@ -382,7 +363,7 @@ public final class ConfigEditorActivity extends OronixActivity {
         }
 
         boolean switchedManual = false;
-        if (MirrorLogic.isManagedMirrorPath(currentPath) && !PrefsStore.isManualMirror(this, inst)) {
+        if (MirrorLogic.isManagedMirrorPath(currentPath) && !DistroPrefs.isManualMirror(this, inst)) {
             inst.mirrorId = MirrorLogic.MIRROR_MANUAL;
             InstanceStore.save(this);
             switchedManual = true;
@@ -417,7 +398,7 @@ public final class ConfigEditorActivity extends OronixActivity {
         pathTv.setText(fileExists ? currentPath : I18n.t(S.cfg_path_new, currentPath));
         String note = "";
         if (inst != null && MirrorLogic.isManagedMirrorPath(currentPath)
-                && !PrefsStore.isManualMirror(this, inst)) {
+                && !DistroPrefs.isManualMirror(this, inst)) {
             note = I18n.t(S.cfg_note_managed);
         } else if (MirrorLogic.NIX_LOCAL_CONF_PATH.equals(currentPath)) {
             note = I18n.t(S.cfg_note_nix_local);

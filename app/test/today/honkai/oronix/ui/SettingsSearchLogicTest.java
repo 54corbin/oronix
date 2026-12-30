@@ -87,7 +87,7 @@ public final class SettingsSearchLogicTest {
         check(multiNarrow.size() == 1 && "kw".equals(multiNarrow.get(0).targetId), "multi-token AND narrows to single entry");
         check(SettingsSearchLogic.search("zink nonexistent", synthetic).isEmpty(), "unmatched token rejects entry");
 
-        /* 8. Default catalog coverage (all 34 active targets + legacy constants + api31Plus/api33Plus gating) */
+        /* 8. Default catalog coverage (all 35 active targets + legacy constants + api31Plus/api33Plus gating) */
         File i18nDir = new File("build/i18n-assets/i18n");
         check(i18nDir.isDirectory(), "compiled i18n assets exist");
         I18n.initFromDirectory(i18nDir, "zh-CN", Locale.SIMPLIFIED_CHINESE);
@@ -107,7 +107,6 @@ public final class SettingsSearchLogicTest {
             SettingsSearchLogic.TARGET_STATUS_BAR,
             SettingsSearchLogic.TARGET_CUTOUT,
             SettingsSearchLogic.TARGET_EXT_DISPLAY,
-            SettingsSearchLogic.TARGET_AQUICAST,
             SettingsSearchLogic.TARGET_INPUT_CONTROLS,
             SettingsSearchLogic.TARGET_KEYBINDINGS,
             SettingsSearchLogic.TARGET_IME_MODE,
@@ -116,6 +115,7 @@ public final class SettingsSearchLogicTest {
             SettingsSearchLogic.TARGET_GPU_DRIVERS,
             SettingsSearchLogic.TARGET_COMPONENTS,
             SettingsSearchLogic.TARGET_USB,
+            SettingsSearchLogic.TARGET_API,
             SettingsSearchLogic.TARGET_HUD,
             SettingsSearchLogic.TARGET_COMPAT,
             SettingsSearchLogic.TARGET_VK_ICD,
@@ -170,9 +170,6 @@ public final class SettingsSearchLogicTest {
             { "宿主驱动", SettingsSearchLogic.TARGET_GPU_DRIVERS },
             { "客体驱动", SettingsSearchLogic.TARGET_GPU_DRIVERS },
             { "gpu drivers", SettingsSearchLogic.TARGET_GPU_DRIVERS },
-            { "aquicast web", SettingsSearchLogic.TARGET_COMPONENTS },
-            { "应用兼容规则", SettingsSearchLogic.TARGET_COMPONENTS },
-            { "兼容规则", SettingsSearchLogic.TARGET_COMPONENTS },
             { "基础环境", SettingsSearchLogic.TARGET_COMPONENTS },
             { "extensions", SettingsSearchLogic.TARGET_COMPONENTS },
             { "扩展", SettingsSearchLogic.TARGET_COMPONENTS },
@@ -201,6 +198,8 @@ public final class SettingsSearchLogicTest {
             { "mirror", SettingsSearchLogic.TARGET_MIRRORS },
             { "镜像", SettingsSearchLogic.TARGET_MIRRORS },
             { "镜像源", SettingsSearchLogic.TARGET_MIRRORS },
+            { "substituter", SettingsSearchLogic.TARGET_MIRRORS },
+            { "二进制缓存", SettingsSearchLogic.TARGET_MIRRORS },
             { "cachix", SettingsSearchLogic.TARGET_MIRRORS },
             { "sources", SettingsSearchLogic.TARGET_SOURCES },
             { "软件源", SettingsSearchLogic.TARGET_SOURCES },
@@ -211,12 +210,9 @@ public final class SettingsSearchLogicTest {
             { "存储", SettingsSearchLogic.TARGET_STORAGE },
             { "gc", SettingsSearchLogic.TARGET_STORAGE },
             { "垃圾回收", SettingsSearchLogic.TARGET_STORAGE },
-            { "引导", SettingsSearchLogic.TARGET_STORAGE },
             { "麦克风", SettingsSearchLogic.TARGET_AUDIO },
             { "mic", SettingsSearchLogic.TARGET_AUDIO },
             { "音频焦点", SettingsSearchLogic.TARGET_AUDIO },
-            { "aquicast", SettingsSearchLogic.TARGET_AQUICAST },
-            { "串流", SettingsSearchLogic.TARGET_AQUICAST },
             { "外接", SettingsSearchLogic.TARGET_EXT_DISPLAY },
             { "hdmi", SettingsSearchLogic.TARGET_EXT_DISPLAY },
             { "数位板", SettingsSearchLogic.TARGET_EXT_DISPLAY },
@@ -243,6 +239,14 @@ public final class SettingsSearchLogicTest {
             { "libusb", SettingsSearchLogic.TARGET_USB },
             { "烧录", SettingsSearchLogic.TARGET_USB },
             { "串口", SettingsSearchLogic.TARGET_USB },
+            { "虚拟串口", SettingsSearchLogic.TARGET_USB },
+            { "ttyACM0", SettingsSearchLogic.TARGET_USB },
+            { "ttyUSB0", SettingsSearchLogic.TARGET_USB },
+            { "vtty", SettingsSearchLogic.TARGET_USB },
+            { "esptool", SettingsSearchLogic.TARGET_USB },
+            { "pyserial", SettingsSearchLogic.TARGET_USB },
+            { "CH340", SettingsSearchLogic.TARGET_USB },
+            { "oronix-usb-serial", SettingsSearchLogic.TARGET_USB },
             { "otg", SettingsSearchLogic.TARGET_USB },
             { "/mnt/usb", SettingsSearchLogic.TARGET_USB },
             { "U盘", SettingsSearchLogic.TARGET_USB },
@@ -254,7 +258,17 @@ public final class SettingsSearchLogicTest {
             { "Switch Pro", SettingsSearchLogic.TARGET_USB },
             { "SDL HID", SettingsSearchLogic.TARGET_USB },
             { "hidapi", SettingsSearchLogic.TARGET_USB },
-            { "libusb HID", SettingsSearchLogic.TARGET_USB }
+            { "libusb HID", SettingsSearchLogic.TARGET_USB },
+            { "api", SettingsSearchLogic.TARGET_API },
+            { "oronix-api", SettingsSearchLogic.TARGET_API },
+            { "android api", SettingsSearchLogic.TARGET_API },
+            { "termux-api", SettingsSearchLogic.TARGET_API },
+            { "termux-battery-status", SettingsSearchLogic.TARGET_API },
+            { "termux-notification", SettingsSearchLogic.TARGET_API },
+            { "termux-location", SettingsSearchLogic.TARGET_API },
+            { "termux-sensor", SettingsSearchLogic.TARGET_API },
+            { "termux-camera-photo", SettingsSearchLogic.TARGET_API },
+            { "传感器", SettingsSearchLogic.TARGET_API }
         };
 
         for (String tag : new String[]{ "zh-CN", "en" }) {

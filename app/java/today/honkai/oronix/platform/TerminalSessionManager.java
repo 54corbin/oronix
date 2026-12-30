@@ -3,6 +3,7 @@ package today.honkai.oronix.platform;
 import android.app.Activity;
 import android.content.Context;
 import android.net.Uri;
+import android.os.SystemClock;
 import android.util.Log;
 import java.io.File;
 import java.lang.ref.WeakReference;
@@ -20,6 +21,7 @@ import today.honkai.oronix.S;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.distro.AppCatalog;
+import today.honkai.oronix.distro.DesktopEntryLogic;
 import today.honkai.oronix.distro.GuestFsSync;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
@@ -35,6 +37,17 @@ import today.honkai.oronix.distro.SharedNixStore;
  */
 public final class TerminalSessionManager {
     private static final String TAG = "Oronix";
+
+    public static final class SharedTerminalInfo {
+        public final String instanceId, instanceName;
+        public final int pid;
+
+        private SharedTerminalInfo(String instanceId, String instanceName, int pid) {
+            this.instanceId = instanceId != null ? instanceId : "";
+            this.instanceName = instanceName != null ? instanceName : "";
+            this.pid = pid;
+        }
+    }
 
     interface SharedTerminalUi {
         String instanceId();
@@ -270,13 +283,13 @@ public final class TerminalSessionManager {
 
                 Context appCtx = ctx.getApplicationContext();
                 sess.ensureRuntimeHealthy(appCtx, 1500);
-                GuestFsSync.syncGuestTimezone(appCtx, new File(sess.rootfs));
-                String janux = appCtx.getApplicationInfo().nativeLibraryDir + "/libjanux.so";
-                int[] res = PtyBridge.spawn(
-                    janux, sess.rootfs, sess.shell, null, sess.binds, sess.fakeRoot, sess.username, 80, 24);
-                if (res == null || res.length < 2 || res[0] < 0) return null;
-                s.ptyFd = res[0];
-                s.ptyPid = res[1];
+                GuestLaunchSpec spec = sess.captureLaunchSpec(appCtx);
+                if (spec == null) return null;
+                GuestFsSync.syncGuestTimezone(appCtx, new File(spec.rootfsPath));
+                GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPty(appCtx, spec, null, 80, 24);
+                if (proc == null) return null;
+                s.ptyFd = proc.fd;
+                s.ptyPid = proc.pid;
                 final AtomicBoolean termStop = new AtomicBoolean(false);
                 final TermServer ts = new TermServer(appCtx.getAssets(), s.ptyFd);
                 ts.setOnExit(() -> {
@@ -322,29 +335,19 @@ public final class TerminalSessionManager {
         }
     }
 
-    public static List<LinuxService.SharedTerminalInfo> listSharedTerminals(String instIdFilter) {
+    public static List<SharedTerminalInfo> listSharedTerminals(String instIdFilter) {
         List<SharedSession> copy;
         synchronized (SHARED_SESSIONS) { copy = new ArrayList<>(SHARED_SESSIONS.values()); }
-        List<LinuxService.SharedTerminalInfo> out = new ArrayList<>();
+        List<SharedTerminalInfo> out = new ArrayList<>();
         for (SharedSession s : copy) {
             if (instIdFilter != null && !instIdFilter.isEmpty() && !instIdFilter.equals(s.instanceId)) continue;
             synchronized (s.lock) {
                 if (s.termServer != null && s.termServer.isRunning()) {
-                    out.add(new LinuxService.SharedTerminalInfo(s.instanceId, s.instanceLabel, s.ptyPid));
+                    out.add(new SharedTerminalInfo(s.instanceId, s.instanceLabel, s.ptyPid));
                 }
             }
         }
         return out;
-    }
-
-    public static int runningSharedTerminalPid(String instanceId) {
-        if (instanceId == null || instanceId.isEmpty()) return -1;
-        SharedSession s;
-        synchronized (SHARED_SESSIONS) { s = SHARED_SESSIONS.get(instanceId); }
-        if (s == null) return -1;
-        synchronized (s.lock) {
-            return (s.termServer != null && s.termServer.isRunning()) ? s.ptyPid : -1;
-        }
     }
 
     static int[] sharedTerminalPids() {
@@ -489,13 +492,26 @@ public final class TerminalSessionManager {
         }
 
         SessionManager.notifyStateChanged();
-        ReliabilityMonitor.maybeWarnHeavyWorkload(ctx);
-        // A null app starts an independent interactive shell for a terminal tab.
+        ReliabilityUi.maybeWarnHeavyWorkload(ctx);
+        // A null script starts an independent interactive shell for a terminal tab.
         String script = app != null ? AppCatalog.buildLaunchScript(ctx, inst, app) : null;
-        startDedicatedScript(ctx.getApplicationContext(), created, inst, script);
+        String launchCmd = app != null ? DesktopEntryLogic.extractExecLine(script, app.execClean) : inst.shell;
+        startDedicatedScript(ctx.getApplicationContext(), created, inst, script, launchCmd);
     }
 
-    private static void startDedicatedScript(Context appCtx, DedicatedSession sess, Instance inst, String script) {
+    private static GuestLaunchSpec buildStandaloneSpec(Context appCtx, Instance inst) {
+        List<String> sysBinds = new ArrayList<>(2);
+        String nixBind = SharedNixStore.sharedNixBindSpec(appCtx, inst.rootfsDir());
+        if (nixBind != null) sysBinds.add(nixBind);
+        String sshBind = InstanceProvisioner.sharedSshBindSpec(appCtx, inst);
+        if (sshBind != null) sysBinds.add(sshBind);
+        String[] fallbackBinds = GuestConfigLogic.mergeBinds(sysBinds, inst.effectiveBinds(appCtx));
+        return new GuestLaunchSpec(inst.rootfsPath, inst.shell, fallbackBinds,
+            inst.fakeRoot, inst.effectiveUsername(), false, null);
+    }
+
+    private static void startDedicatedScript(Context appCtx, DedicatedSession sess, Instance inst,
+                                             String script, String launchCmd) {
         final String srcLabel = (sess.title != null && !sess.title.isEmpty())
             ? sess.title
             : ((sess.appKey != null && !sess.appKey.isEmpty()) ? sess.appKey : I18n.t(S.rel_src_terminal));
@@ -524,20 +540,11 @@ public final class TerminalSessionManager {
                         runningSess.ensureRuntimeHealthy(appCtx, 1500);
                     }
                     if (sess.cleaned.get()) return;
-                    GuestFsSync.syncGuestTimezone(appCtx, new File(inst.rootfsPath));
-                    String[] binds = SessionManager.sessionBinds(inst.id);
-                    if (binds == null) {
-                        List<String> sysBinds = new ArrayList<>(2);
-                        String nixBind = SharedNixStore.sharedNixBindSpec(appCtx, inst.rootfsDir());
-                        if (nixBind != null) sysBinds.add(nixBind);
-                        String sshBind = InstanceProvisioner.sharedSshBindSpec(appCtx, inst);
-                        if (sshBind != null) sysBinds.add(sshBind);
-                        binds = GuestConfigLogic.mergeBinds(sysBinds, inst.effectiveBinds(appCtx));
-                    }
-                    String janux = appCtx.getApplicationInfo().nativeLibraryDir + "/libjanux.so";
-                    int[] res = PtyBridge.spawn(
-                        janux, inst.rootfsPath, inst.shell, script, binds, inst.fakeRoot, inst.effectiveUsername(), 80, 24);
-                    if (res == null || res.length < 2 || res[0] < 0) {
+                    GuestLaunchSpec spec = runningSess != null ? runningSess.captureLaunchSpec(appCtx) : null;
+                    if (spec == null) spec = buildStandaloneSpec(appCtx, inst);
+                    GuestFsSync.syncGuestTimezone(appCtx, new File(spec.rootfsPath));
+                    GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPty(appCtx, spec, script, 80, 24);
+                    if (proc == null) {
                         String status = I18n.t(S.term_start_failed);
                         synchronized (sess.lock) {
                             sess.exited = true;
@@ -551,8 +558,9 @@ public final class TerminalSessionManager {
                         return;
                     }
 
-                    int fd = res[0];
-                    int pid = res[1];
+                    int fd = proc.fd;
+                    int pid = proc.pid;
+                    final long startElapsedMs = SystemClock.elapsedRealtime();
                     final TermServer ts;
                     synchronized (sess.lock) {
                         if (sess.cleaned.get()) {
@@ -587,16 +595,23 @@ public final class TerminalSessionManager {
                         long detailed = (sess.reaped.compareAndSet(false, true) && pid > 0)
                             ? PtyBridge.waitPidDetailed(pid) : 0L;
                         if (fdToClose >= 0) PtyBridge.closeFd(fdToClose);
+                        long uptimeMs = Math.max(0L, SystemClock.elapsedRealtime() - startElapsedMs);
                         int rc = PtyBridge.exitCodeOf(detailed);
+                        boolean wasSignaled = PtyBridge.wasSignaled(detailed);
+                        int sig = AppLogStore.signalNumberOf(rc, wasSignaled);
                         boolean userStop = sess.userStopped || ReliabilityMonitor.wasRecentlyUserKilled(pid);
                         AppLogStore.append(inst.id, AppLogStore.CAT_EVENT, "terminal",
-                            "Dedicated terminal exited: " + srcLabel + " (code=" + rc
-                            + (userStop ? ", userStopped" : "") + ")");
+                            "Dedicated terminal exited: " + srcLabel + " ("
+                            + AppLogStore.formatExitDetails(pid, rc, wasSignaled, sig, uptimeMs, userStop) + ")");
                         if (rc != 0 && !userStop) {
                             List<String> tailLines = DiagnosticsLogic.extractBoundedTailLines(
-                                ts.recentTextTail(1024), 15, 240);
-                            for (String line : tailLines) {
-                                AppLogStore.append(inst.id, AppLogStore.CAT_APP, srcLabel, line);
+                                ts.recentTextTail(4096), AppLogStore.MAX_ABNORMAL_EXIT_TAIL_LINES,
+                                AppLogStore.MAX_ABNORMAL_EXIT_LINE_CHARS);
+                            AppLogStore.recordAbnormalExit(
+                                inst.id, srcLabel, pid, rc, wasSignaled, sig, uptimeMs, launchCmd, tailLines);
+                            int appLogStart = Math.max(0, tailLines.size() - 15);
+                            for (int i = appLogStart; i < tailLines.size(); i++) {
+                                AppLogStore.append(inst.id, AppLogStore.CAT_APP, srcLabel, tailLines.get(i));
                             }
                         }
                         ReliabilityMonitor.Incident inc = null;

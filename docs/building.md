@@ -17,7 +17,7 @@ Toolchain requirements depend on which targets you want to build or test:
 | **Android APK** (`make android-bins`, `make apk`) | **JDK 21** (or JDK 11+, compiled with `--release 11`), **Android SDK** (`build-tools`: `aapt2`, `d8`/`R8` via `d8.jar`, `dexdump`, `zipalign`, `apksigner`; `platforms/android-*/android.jar`), **Android NDK Clang** (`aarch64-linux-android29-clang` + `llvm-strip`), and `python3` |
 
 > [!NOTE]
-> In [`Makefile`](../Makefile), `make test` unconditionally runs `test-janux`, `test-jni`, and `test-java`, so **JDK 11+ is required for `make test`**. To run only the C suites without a JDK, invoke `make test-janux` (or `make -C janux test`) and `make test-jni` directly.
+> The default `make test` requires **JDK 11+**. For C tests without a JDK, run `make test-janux` and `make test-jni` from the repository root. Use `make -C janux test` for standalone Janux.
 
 ---
 
@@ -75,29 +75,43 @@ If signing variables are omitted, `tools/sign-apk.sh` reads `./keystore.properti
 
 ```bash
 make -C janux && make -C janux test
-./janux/janux [--no-fake-root] [--user <name>] [-b host[:guest]]... <rootfs_dir> <guest_cmd> [args...]
+./janux/janux [--fake-root] [--try-cwd <guest_dir>] [--state-dir <host_dir>] [--ro-root] [-w <guest_path>]... [-b host[:guest[:ro|:rw]]]... [--binfmt <arch>=<interp>]... [--] <rootfs_dir> <guest_cmd> [args...]
 ```
 
-Example with bind mounts:
+Janux uses the caller’s real UID and GID by default. Pass `--fake-root` for virtual root. `--try-cwd` takes an absolute guest path and `--state-dir` takes an absolute host path other than `/`. Without `--state-dir`, Janux stores shared state in `<rootfs>/dev/shm/.sysv` or, when `dev/shm` is absent, `<rootfs>/tmp/.janux-sysv`. Unknown options exit with status 2.
+
+Repeat `--binfmt` for `x86_64` or `i386` in search order. For example, `--binfmt x86_64=box64 --binfmt x86_64=/usr/bin/box64` searches absolute directories in the current guest `PATH` before trying the fixed guest path. Oronix’s `JanuxArgvBuilder` supplies Box64 candidates for `x86_64` only (`i386` remains unmapped and returns `ENOEXEC` because channel Box64 is built without `BOX32`). The `ORONIX_BINFMT_*` overrides have been removed.
+
+This example starts a virtual root shell with two binds and an explicit state directory.
 
 ```bash
-./janux/janux -b "$HOME/nix:/nix" -b "$HOME/work:/mnt/work" ./work/nix-rootfs /bin/bash -l
+./janux/janux --fake-root --state-dir "$HOME/.janux-state" \
+  -b "$HOME/nix:/nix" -b "$HOME/work:/mnt/work" -- ./work/nix-rootfs /bin/bash -l
 ```
 
 ---
 
 ## Running Tests & Architecture Checks
 
+The standalone targets use `janux/janux` with no-op hooks. The root targets still compile `oronix_exec_policy.c` into `build/janux` for Chromium/Electron arguments and Zink preload restoration. Both builds check for zero relocations and no `PT_INTERP`.
+
+When invoked directly, `./janux/test/run.sh` prefers an executable `build/janux` unless `JANUX_BIN` is set. This applies to both `--suite <name>` and `--bench` (with optional `--markdown` or `--json`). The script runs the generic suites or benchmark. The root `make test-janux` target also runs the policy tests.
+
 | Command | Toolchain | What It Verifies |
 | :--- | :--- | :--- |
-| `make test` | C toolchain + JDK 11+ | Full suite: runs `test-janux`, `test-jni`, and `test-java` |
+| `make test` | C toolchain + JDK 11+ | Runs `test-janux`, `test-jni`, `test-java` and `test-ptybridge-jni` in order |
 | `make test-terminal` | Node.js 18+ and `make`, no npm dependencies | Optional frontend transport/configuration, failure-fallback and vendor-integrity mock regressions. Not included in default `make test`; does not verify rendered pixels |
 | `make test-terminal-browser` | Node.js 22+ and Brave/Chromium | Optional real SIXEL/IIP image-pixel and terminal-reply checks using a separate test profile. Set `TERMINAL_BROWSER` to a browser executable if needed. This is not an Android WebView device test |
-| `make test-janux` / `make -C janux test` | `gcc`, `readelf`, `make` | Builds `janux` (0 relocations, 0 `PT_INTERP`) and runs all C regression suites (`fs`, `proc`, `sig`, `sysv`, `execmod`, `android`, `vinput`, `vusb`, `mount`) |
-| `make -C janux test SUITE=<name>` | `gcc`, `readelf`, `make` | Runs a single `janux` suite (equivalent to `./janux/test/run.sh --suite <name>`) |
-| `make bench-janux` / `make -C janux bench` | `gcc`, `readelf`, `make` | Runs the `janux` microbenchmark (`./janux/test/run.sh --bench`, supports `--markdown` / `--json`; see [Benchmarks](./benchmarks.md)) |
-| `make test-jni` | `gcc`, `readelf`, `make` | Builds and runs all 22 host-side C bridge test suites (15 Wayland incl. `wl_log_test`, `wl_desktop_proto_test`, `wl_desktop_sink_test` & `wl_wm_ipc_test`, `wlgpu_sc`, `wlgpu_vk_mode`, `zinkkopper`, `vgbm`, `pabridge_latency`, `ptybridge`, `gpbridge`) and verifies host `libzinkkopper_host.so` & `libvgbm_host.so` have 0 `DT_NEEDED` and 0 Android/RELR relocations |
-| `make test-java` | JDK 11+ | Runs `./tools/check-arch.sh`, compiles i18n tables (`make i18n`), and executes all 48 pure-JVM Java unit tests (including `platform/TerminalTabsLogicTest` for tab restoration, selection, capacity, and main-tab protection and `input/PhoneGamepadLogicTest` for phone controller input) under `--release 11 -Xlint:deprecation` |
-| `./tools/check-arch.sh` | `bash`, `awk`, `python3` | Static architecture boundary gate covering 52 pure-JVM classes (including `platform/TerminalTabsLogic` and `input/PhoneGamepadLogic`) and enforcing all 7 package, anchor, isolation, pure-JVM, zero-AndroidX, and manifest/accessibility hygiene invariants |
+| `make -C janux test` | `gcc`, `readelf`, `make` | Runs all generic regression suites on standalone Janux. Add `SUITE=<name>` to select `fs`, `proc`, `sig`, `sysv`, `execmod`, `android`, `vinput`, `vusb`, `vtty`, `mount` or `robind` |
+| `make test-janux` | `gcc`, `readelf`, `make` | Runs the generic suites on `build/janux`, then [`app/test/run_exec_policy_test.sh`](../app/test/run_exec_policy_test.sh) checks pure Janux and the Oronix builds with and without foreign ELF dispatch (`JANUX_ENABLE_BINFMT=0`) |
+| `make -C janux bench` | `gcc`, `readelf`, `make` | Benchmarks standalone Janux. Pass `BENCH_ARGS=--markdown` or `BENCH_ARGS=--json` to select the output format |
+| `make bench-janux` | `gcc`, `readelf`, `make` | Runs the same [microbenchmark](./benchmarks.md) on the Oronix build |
+| `make test-jni` | `gcc`, `readelf`, `make` | Builds and runs all host-side C bridge test suites registered in [`Makefile`](../Makefile) (Wayland compositor suites incl. `wl_protocol_conformance_test`, `wl_log_test`, `wl_opaque_region_test`, `wl_desktop_proto_test`, `wl_desktop_sink_test` & `wl_wm_ipc_test`, plus `wlgpu_sc`, `wlgpu_vk_mode`, `zinkkopper`, `vgbm`, `pabridge_latency`, `ptybridge`, `gpbridge`) and verifies host `libzinkkopper_host.so` & `libvgbm_host.so` have 0 `DT_NEEDED` and 0 Android/RELR relocations |
+| `make test-java` | JDK 11+ | Runs the architecture gates, script checks and Python tests, compiles i18n tables, and compiles Java tests with `--release 11 -Xlint:deprecation`. Register pure-JVM production classes once in [`tools/pure-jvm-classes.txt`](../tools/pure-jvm-classes.txt). [`PureJvmTestRunner`](../app/test/today/honkai/oronix/PureJvmTestRunner.java) auto-discovers `*Test` suites and runs each in an isolated class loader within one JVM |
+| `./tools/check-arch.sh` | `bash`, `awk`, `python3` | Runs 6 checks covering package layout, root anchors, pure-JVM boundaries, AndroidX and legacy widget bans, Manifest and accessibility declarations, and agent docs ([`tools/check-agents.py`](../tools/check-agents.py)). |
+| `make test-wlcs` | `gcc`, `pkg-config`, `wlcs`, `libwayland-dev`, `python3` | Optional upstream Canonical WLCS conformance suite against `libwlbridge.so` (`app/test/wlcs/wlcs_oronix.c` + `tools/run-wlcs.py` + `expectations.txt`, zero APK impact; runs in `.github/workflows/wayland-conformance.yml`) |
+| `make test-janux-ltp` | `gcc`, `make`, `xz`, `python3` | Optional curated upstream LTP differential conformance suite (`native` vs `build/janux` across `nofakeroot`/`fakeroot`/`overlay`/`robind`/`ro-root`; supports `CASE=` & `MODE=` single-case reproduction; runs in `.github/workflows/janux-conformance.yml`) |
+| `python3 -m unittest tools/test_check_agents.py tools/test_gen_release_manifest.py tools/test_run_wlcs.py tools/test_ltp_diff.py -v` | `python3` | Verifies agent-doc checks, decentralized `release-meta` manifest generation, WLCS runner gating, and LTP differential verdict logic |
+| `make sync-assets` | Nix and `CHANNEL_PACKAGES_FLAKE` (default `../oronix-channel-packages`) | Evaluates the packages channel's `mirrors.json` into `app/assets/mirrors/mirrors.json` |
 
-Before opening a pull request, see [`CONTRIBUTING.md`](../CONTRIBUTING.md) for contribution guidelines and dual-licensing terms, [`AGENTS.md`](../AGENTS.md) for engineering invariants, and [`app/i18n/README.md`](../app/i18n/README.md) for translation validation.
+Before opening a pull request, see [`CONTRIBUTING.md`](../CONTRIBUTING.md) for contribution guidelines and dual-licensing terms, [`AGENTS.md`](../AGENTS.md) (and its on-demand `.agents/maps/` domain maps) for engineering invariants, and [`app/i18n/README.md`](../app/i18n/README.md) for translation validation.

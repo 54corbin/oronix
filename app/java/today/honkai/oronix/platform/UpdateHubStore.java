@@ -6,44 +6,46 @@ import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import java.io.File;
 import java.io.IOException;
-import java.net.Proxy;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
+import today.honkai.oronix.core.ChannelLogic;
 import today.honkai.oronix.core.CompanionPackageVerifier;
 import today.honkai.oronix.core.ComponentHubLogic;
-import today.honkai.oronix.core.GithubMirrorPolicy;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.HttpClient;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.UpdateManifestLogic;
-import today.honkai.oronix.distro.AppCompatStore;
+import today.honkai.oronix.core.VerifiedFetch;
+import today.honkai.oronix.distro.ChannelStore;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
+import today.honkai.oronix.distro.SharedNixStore;
+import today.honkai.oronix.distro.SystemRuntime;
+import today.honkai.oronix.gpu.GpuCatalogLogic;
 import today.honkai.oronix.gpu.GpuDeviceProbe;
-import today.honkai.oronix.gpu.TurnipLogic;
-import today.honkai.oronix.gpu.TurnipRepo;
+import today.honkai.oronix.gpu.GpuDriverStore;
 import today.honkai.oronix.gpu.TurnipStore;
-import today.honkai.oronix.template.TemplateStore;
 
 /**
  * Unified Components & Updates Hub storage, local snapshot aggregator, passive throttled
@@ -53,14 +55,16 @@ import today.honkai.oronix.template.TemplateStore;
  * Tier 3 manual-only).
  */
 public final class UpdateHubStore {
-    private static final String MANIFEST_FILE = "updates-v1.json";
-    private static final String ETAG_FILE = "updates-v1.etag";
+    private static final String DIRECT_MANIFEST_PREFIX = "release-meta-";
+    private static final String[] DIRECT_PACKAGE_IDS = {
+        UpdateManifestLogic.ID_ORONIX,
+        UpdateManifestLogic.ID_KEYBRIDGE,
+        UpdateManifestLogic.ID_USBBRIDGE,
+        UpdateManifestLogic.ID_API
+    };
 
     public static final String STAGE_MANIFEST = "manifest";
-    public static final String STAGE_APP_COMPAT = "app_compat";
-    public static final String STAGE_GPU_CATALOG = "gpu_catalog";
-    public static final String STAGE_PRESETS = "presets";
-    public static final String STAGE_AQUICAST = "aquicast";
+    public static final String STAGE_CHANNEL = "channel";
 
     private static final Object MANIFEST_LOCK = new Object();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -83,16 +87,16 @@ public final class UpdateHubStore {
         FAILED
     }
 
-    public static final class ManifestFetchResult {
+    public static final class PackageFetchResult {
         public final ManifestFetchStatus status;
-        public final UpdateManifestLogic.UpdateManifest manifest;
+        public final UpdateManifestLogic.PackageRelease pkg;
         public final String error;
 
-        public ManifestFetchResult(ManifestFetchStatus status,
-                                   UpdateManifestLogic.UpdateManifest manifest,
-                                   String error) {
+        public PackageFetchResult(ManifestFetchStatus status,
+                                  UpdateManifestLogic.PackageRelease pkg,
+                                  String error) {
             this.status = status != null ? status : ManifestFetchStatus.FAILED;
-            this.manifest = manifest;
+            this.pkg = pkg;
             this.error = error != null ? error : "";
         }
     }
@@ -100,32 +104,26 @@ public final class UpdateHubStore {
     public static final class GpuSummaryInfo {
         public final String hostGpuMode;
         public final boolean hasHostFile;
-        public final boolean hostTripped;
-        public final boolean sysVkEligible;
-        public final boolean sysVkTripped;
-        public final int guestTurnipCount;
+        /** The installed host driver failed to load and is not loaded until the user retries. */
+        public final boolean hostLoadStopped;
+        public final boolean hasSystemVulkan;
+        public final boolean sysVkLoadStopped;
+        public final int guestDriverCount;
         public final int totalInstanceCount;
-        public final TurnipLogic.InstalledGuestInfo globalDefaultGuest;
+        /** Display name of the global default guest driver, or {@code ""} when none is set. */
+        public final String globalGuestName;
 
-        public GpuSummaryInfo(String hostGpuMode, boolean hasHostFile, boolean hostTripped,
-                              boolean sysVkEligible, boolean sysVkTripped,
-                              int guestTurnipCount, int totalInstanceCount) {
-            this(hostGpuMode, hasHostFile, hostTripped, sysVkEligible, sysVkTripped,
-                guestTurnipCount, totalInstanceCount, null);
-        }
-
-        public GpuSummaryInfo(String hostGpuMode, boolean hasHostFile, boolean hostTripped,
-                              boolean sysVkEligible, boolean sysVkTripped,
-                              int guestTurnipCount, int totalInstanceCount,
-                              TurnipLogic.InstalledGuestInfo globalDefaultGuest) {
-            this.hostGpuMode = hostGpuMode != null ? hostGpuMode : GuestConfigLogic.HOST_GPU_MODE_AUTO;
+        public GpuSummaryInfo(String hostGpuMode, boolean hasHostFile, boolean hostLoadStopped,
+                              boolean hasSystemVulkan, boolean sysVkLoadStopped,
+                              int guestDriverCount, int totalInstanceCount, String globalGuestName) {
+            this.hostGpuMode = hostGpuMode;
             this.hasHostFile = hasHostFile;
-            this.hostTripped = hostTripped;
-            this.sysVkEligible = sysVkEligible;
-            this.sysVkTripped = sysVkTripped;
-            this.guestTurnipCount = Math.max(0, guestTurnipCount);
-            this.totalInstanceCount = Math.max(0, totalInstanceCount);
-            this.globalDefaultGuest = globalDefaultGuest;
+            this.hostLoadStopped = hostLoadStopped;
+            this.hasSystemVulkan = hasSystemVulkan;
+            this.sysVkLoadStopped = sysVkLoadStopped;
+            this.guestDriverCount = guestDriverCount;
+            this.totalInstanceCount = totalInstanceCount;
+            this.globalGuestName = globalGuestName;
         }
     }
 
@@ -133,39 +131,33 @@ public final class UpdateHubStore {
         public final String id;
         public final String name;
         public final String baseProfile;
-        public final String baseRev;
+        public final boolean outdated;
 
-        public BaseInstanceEntry(String id, String name, String baseProfile, String baseRev) {
+        public BaseInstanceEntry(String id, String name, String baseProfile, boolean outdated) {
             this.id = id != null ? id : "";
             this.name = name != null ? name : "";
             this.baseProfile = baseProfile != null ? baseProfile : GuestConfigLogic.BASE_PROFILE_DESKTOP;
-            this.baseRev = baseRev != null ? baseRev : "";
+            this.outdated = outdated;
         }
     }
 
     public static final class HubSnapshot {
         public final List<ComponentHubLogic.ComponentStatus> components;
         public final ComponentHubLogic.HubSummary summary;
-        public final UpdateManifestLogic.UpdateManifest manifest;
         public final long lastCheckMs;
         public final int nixInstanceCount;
         public final List<String> outdatedBaseInstanceIds;
-        public final List<String> unknownBaseInstanceIds;
         public final boolean manifestPublished;
-        public final TurnipLogic.OneTapGpuPlan gpuPlan;
         public final GpuSummaryInfo gpuSummary;
         public final List<BaseInstanceEntry> nixBaseInstances;
         private final Map<String, ComponentHubLogic.ComponentStatus> byIdMap;
 
         public HubSnapshot(List<ComponentHubLogic.ComponentStatus> components,
                            ComponentHubLogic.HubSummary summary,
-                           UpdateManifestLogic.UpdateManifest manifest,
                            long lastCheckMs,
                            int nixInstanceCount,
                            List<String> outdatedBaseInstanceIds,
-                           List<String> unknownBaseInstanceIds,
                            boolean manifestPublished,
-                           TurnipLogic.OneTapGpuPlan gpuPlan,
                            GpuSummaryInfo gpuSummary,
                            List<BaseInstanceEntry> nixBaseInstances) {
             List<ComponentHubLogic.ComponentStatus> list = components != null
@@ -179,17 +171,12 @@ public final class UpdateHubStore {
             this.summary = summary != null
                 ? summary
                 : ComponentHubLogic.summarize(this.components, "");
-            this.manifest = manifest;
             this.lastCheckMs = Math.max(0L, lastCheckMs);
             this.nixInstanceCount = Math.max(0, nixInstanceCount);
             this.outdatedBaseInstanceIds = outdatedBaseInstanceIds != null
                 ? Collections.unmodifiableList(new ArrayList<>(outdatedBaseInstanceIds))
                 : Collections.emptyList();
-            this.unknownBaseInstanceIds = unknownBaseInstanceIds != null
-                ? Collections.unmodifiableList(new ArrayList<>(unknownBaseInstanceIds))
-                : Collections.emptyList();
             this.manifestPublished = manifestPublished;
-            this.gpuPlan = gpuPlan;
             this.gpuSummary = gpuSummary;
             this.nixBaseInstances = nixBaseInstances != null
                 ? Collections.unmodifiableList(new ArrayList<>(nixBaseInstances))
@@ -283,44 +270,35 @@ public final class UpdateHubStore {
 
     /* ======================== MANIFEST STORAGE & FETCH ======================== */
 
-    private static File manifestFile(Context app) {
-        return new File(app.getFilesDir(), MANIFEST_FILE);
+    private interface ManifestParser<T> {
+        T parse(String json);
     }
 
-    private static File etagFile(Context app) {
-        return new File(app.getFilesDir(), ETAG_FILE);
-    }
+    private static final class FetchedManifestEntry<T> {
+        final ManifestFetchStatus status;
+        final T parsed;
+        final String body;
+        final String etag;
+        final String error;
 
-    /** Reads and validates the cached {@code <filesDir>/updates-v1.json} manifest, or {@code null} if absent/invalid. */
-    public static UpdateManifestLogic.UpdateManifest readCachedManifest(Context ctx) {
-        if (ctx == null) return null;
-        File f = manifestFile(ctx.getApplicationContext());
-        synchronized (MANIFEST_LOCK) {
-            if (!f.isFile() || PosixFs.isSymlink(f)) return null;
-            long len = f.length();
-            if (len <= 0L || len > UpdateManifestLogic.MAX_MANIFEST_BYTES) return null;
-            try {
-                String raw = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
-                return UpdateManifestLogic.parse(raw);
-            } catch (Throwable ignored) {
-                return null;
-            }
+        FetchedManifestEntry(ManifestFetchStatus status, T parsed, String body, String etag, String error) {
+            this.status = status;
+            this.parsed = parsed;
+            this.body = body;
+            this.etag = etag != null ? etag : "";
+            this.error = error != null ? error : "";
         }
     }
 
-    private static String readCachedEtag(Context app) {
-        File ef = etagFile(app);
+    private static String readCachedEtagFile(File ef) {
+        String raw;
         synchronized (MANIFEST_LOCK) {
-            if (!ef.isFile() || PosixFs.isSymlink(ef) || ef.length() <= 0L || ef.length() > 4096L) {
-                return "";
-            }
-            return MirrorLogic.sanitizeHeaderValue(PosixFs.readTrimmed(ef));
+            raw = PosixFs.readPrivateTextNoFollow(ef, 4096);
         }
+        return raw != null ? MirrorLogic.sanitizeHeaderValue(raw.trim()) : "";
     }
 
-    private static void saveManifestAtomic(Context app, String body, String etag) throws IOException {
-        File mf = manifestFile(app);
-        File ef = etagFile(app);
+    private static void saveJsonAndEtagAtomic(File mf, File ef, String body, String etag) throws IOException {
         String cleanEtag = MirrorLogic.sanitizeHeaderValue(etag);
         synchronized (MANIFEST_LOCK) {
             PosixFs.writePrivateTextIfChanged(mf, body, 0600);
@@ -332,89 +310,164 @@ public final class UpdateHubStore {
         }
     }
 
-    private static void saveEtagOnlyBestEffort(Context app, String etag) {
+    private static void saveEtagOnlyBestEffort(File ef, String etag) {
         String cleanEtag = MirrorLogic.sanitizeHeaderValue(etag);
         if (cleanEtag.isEmpty()) return;
         synchronized (MANIFEST_LOCK) {
             try {
-                PosixFs.writePrivateTextIfChanged(etagFile(app), cleanEtag + "\n", 0600);
+                PosixFs.writePrivateTextIfChanged(ef, cleanEtag + "\n", 0600);
             } catch (Throwable ignored) {}
         }
     }
 
+    private static <T> FetchedManifestEntry<T> fetchManifestEntryOnline(
+            Context app,
+            String url,
+            int maxBytes,
+            File dataFile,
+            File etagFile,
+            T cached,
+            String defaultErrorMsg,
+            ManifestParser<T> parser,
+            HttpClient.CancelToken cancel) {
+        if (cancel != null && cancel.isCancelled()) {
+            return new FetchedManifestEntry<>(ManifestFetchStatus.FAILED, cached, null, "", I18n.t(S.distro_err_cancelled));
+        }
+        String savedEtag = cached != null ? readCachedEtagFile(etagFile) : "";
+        boolean[] sawMirror404 = { false };
+        FetchedManifestEntry<T> entry;
+        try {
+            entry = VerifiedFetch.runWithMirrors(
+                app,
+                url,
+                new VerifiedFetch.MirrorOptions()
+                    .requireHttpsCandidate(true)
+                    .skipCooldownOnError(e -> e instanceof HttpClient.HttpStatusException
+                        && ((HttpClient.HttpStatusException) e).statusCode == 404)
+                    .emptyCandidatesMessage("No candidate URL")
+                    .allFailedMessage(defaultErrorMsg),
+                cancel,
+                (cand, proxy, timeout) -> {
+                    try {
+                        VerifiedFetch.FetchResult res = VerifiedFetch.fetchConditionalBytes(
+                            app, cand.url, proxy,
+                            new VerifiedFetch.FetchOptions(maxBytes)
+                                .accept("application/json, */*;q=0.8")
+                                .ifNoneMatch(savedEtag.isEmpty() ? null : savedEtag)
+                                .connectTimeoutMs(timeout)
+                                .requirePublicDns(cand.isMirrored() && proxy == null),
+                            cancel);
+                        if (res.notModified && cached != null) {
+                            return new FetchedManifestEntry<>(ManifestFetchStatus.NOT_MODIFIED, cached, null, res.etag, "");
+                        }
+                        String body = res.utf8();
+                        T parsed;
+                        try {
+                            parsed = parser.parse(body);
+                        } catch (IllegalArgumentException iae) {
+                            throw new IOException(safeErr(iae), iae);
+                        }
+                        return new FetchedManifestEntry<>(ManifestFetchStatus.UPDATED, parsed, body, res.etag, "");
+                    } catch (HttpClient.HttpStatusException hse) {
+                        if (hse.statusCode == 404) {
+                            if (!cand.isMirrored()) {
+                                return new FetchedManifestEntry<>(ManifestFetchStatus.NOT_PUBLISHED_404, cached, null, "", "");
+                            }
+                            sawMirror404[0] = true;
+                        }
+                        throw hse;
+                    }
+                });
+        } catch (HttpClient.CancelledException ce) {
+            return new FetchedManifestEntry<>(ManifestFetchStatus.FAILED, cached, null, "", I18n.t(S.distro_err_cancelled));
+        } catch (Throwable t) {
+            if (cancel != null && cancel.isCancelled()) {
+                return new FetchedManifestEntry<>(ManifestFetchStatus.FAILED, cached, null, "", I18n.t(S.distro_err_cancelled));
+            }
+            if (sawMirror404[0]) {
+                return new FetchedManifestEntry<>(ManifestFetchStatus.NOT_PUBLISHED_404, cached, null, "", "");
+            }
+            String msg = safeErr(t);
+            return new FetchedManifestEntry<>(ManifestFetchStatus.FAILED, cached, null, "",
+                msg.isEmpty() ? defaultErrorMsg : msg);
+        }
+        if (entry.status == ManifestFetchStatus.NOT_MODIFIED) {
+            saveEtagOnlyBestEffort(etagFile, entry.etag);
+            return entry;
+        }
+        if (entry.status == ManifestFetchStatus.NOT_PUBLISHED_404) {
+            return entry;
+        }
+        try {
+            saveJsonAndEtagAtomic(dataFile, etagFile, entry.body, entry.etag);
+            return entry;
+        } catch (Throwable t) {
+            String msg = safeErr(t);
+            return new FetchedManifestEntry<>(ManifestFetchStatus.FAILED, cached, null, "",
+                msg.isEmpty() ? defaultErrorMsg : msg);
+        }
+    }
+
+
+    private static File directManifestFile(Context app, String id) {
+        return new File(app.getFilesDir(), DIRECT_MANIFEST_PREFIX + id + ".json");
+    }
+
+    private static File directEtagFile(Context app, String id) {
+        return new File(app.getFilesDir(), DIRECT_MANIFEST_PREFIX + id + ".etag");
+    }
+
     /**
-     * Fetches {@link UpdateManifestLogic#UPDATES_MANIFEST_URL} with proxy, GitHub mirror failover,
-     * PAT, conditional {@code If-None-Match} ETag, and strict size/schema validation.
-     * HTTP 404 is treated gracefully as {@link ManifestFetchStatus#NOT_PUBLISHED_404} without throwing.
+     * Reads and validates the cached per-component {@code <filesDir>/release-meta-<id>.json}
+     * manifest via {@code O_NOFOLLOW}, or {@code null} if absent, unsupported, or invalid.
      */
-    public static ManifestFetchResult fetchManifestOnline(Context ctx, HttpClient.CancelToken cancel) {
+    public static UpdateManifestLogic.PackageRelease readCachedDirectPackage(Context ctx, String id) {
+        if (ctx == null || id == null) return null;
+        String url = UpdateManifestLogic.releaseMetaUrlForId(id);
+        String expectedPkg = UpdateManifestLogic.expectedPackageNameForId(id);
+        if (url.isEmpty() || expectedPkg.isEmpty()) return null;
+        File f = directManifestFile(ctx.getApplicationContext(), id);
+        String raw;
+        synchronized (MANIFEST_LOCK) {
+            raw = PosixFs.readPrivateTextNoFollow(f, UpdateManifestLogic.MAX_SINGLE_MANIFEST_BYTES);
+        }
+        if (raw == null) return null;
+        try {
+            return UpdateManifestLogic.parseSinglePackageManifest(raw, id, expectedPkg);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Fetches a single component's per-repository {@code release-meta/release-manifest.json}
+     * with proxy, GitHub mirror failover, PAT, conditional {@code If-None-Match} ETag, and strict
+     * size/schema/id/packageName validation. HTTP 404 is treated gracefully as
+     * {@link ManifestFetchStatus#NOT_PUBLISHED_404}.
+     */
+    public static PackageFetchResult fetchDirectPackageOnline(Context ctx, String id,
+                                                              HttpClient.CancelToken cancel) {
         if (ctx == null) {
-            return new ManifestFetchResult(ManifestFetchStatus.FAILED, null, "Context is null");
+            return new PackageFetchResult(ManifestFetchStatus.FAILED, null, "Context is null");
+        }
+        String url = UpdateManifestLogic.releaseMetaUrlForId(id);
+        String expectedPkg = UpdateManifestLogic.expectedPackageNameForId(id);
+        if (url.isEmpty() || expectedPkg.isEmpty()) {
+            return new PackageFetchResult(ManifestFetchStatus.FAILED, null, "Unsupported component id: " + id);
         }
         Context app = ctx.getApplicationContext();
-        UpdateManifestLogic.UpdateManifest cached = readCachedManifest(app);
-        if (cancel != null && cancel.isCancelled()) {
-            return new ManifestFetchResult(ManifestFetchStatus.FAILED, cached, I18n.t(S.distro_err_cancelled));
-        }
-
-        String savedEtag = cached != null ? readCachedEtag(app) : "";
-        String effProxy = PrefsStore.getProxy(app);
-        Proxy proxy = HttpClient.parseProxy(effProxy);
-        List<GithubMirrorPolicy.CandidateUrl> candidates = PrefsStore.githubCandidateUrls(
-            app, UpdateManifestLogic.UPDATES_MANIFEST_URL, effProxy);
-        if (candidates.isEmpty()) {
-            return new ManifestFetchResult(ManifestFetchStatus.FAILED, cached, "No candidate URL");
-        }
-
-        boolean sawMirror404 = false;
-        String lastErr = "";
-        for (GithubMirrorPolicy.CandidateUrl cand : candidates) {
-            if (cancel != null && cancel.isCancelled()) {
-                return new ManifestFetchResult(ManifestFetchStatus.FAILED, cached, I18n.t(S.distro_err_cancelled));
-            }
-            if (MirrorLogic.validateHttpRedirect("https://github.com/", "https://github.com/", cand.url) != null) {
-                continue;
-            }
-            int timeout = cand.isMirrored() ? GithubMirrorPolicy.MIRROR_CONNECT_TIMEOUT_MS : 15000;
-            try {
-                HttpClient.FetchTextResult res = HttpClient.fetchSmallTextConditional(
-                    app, cand.url, proxy, "application/json, */*;q=0.8",
-                    savedEtag.isEmpty() ? null : savedEtag,
-                    UpdateManifestLogic.MAX_MANIFEST_BYTES, timeout, cancel);
-                if (res.notModified && cached != null) {
-                    recordMirrorOk(cand);
-                    saveEtagOnlyBestEffort(app, res.etag);
-                    return new ManifestFetchResult(ManifestFetchStatus.NOT_MODIFIED, cached, "");
-                }
-                UpdateManifestLogic.UpdateManifest parsed = UpdateManifestLogic.parse(res.body);
-                saveManifestAtomic(app, res.body, res.etag);
-                recordMirrorOk(cand);
-                return new ManifestFetchResult(ManifestFetchStatus.UPDATED, parsed, "");
-            } catch (HttpClient.CancelledException ce) {
-                return new ManifestFetchResult(ManifestFetchStatus.FAILED, cached, I18n.t(S.distro_err_cancelled));
-            } catch (HttpClient.HttpStatusException hse) {
-                if (hse.statusCode == 404) {
-                    if (!cand.isMirrored()) {
-                        return new ManifestFetchResult(ManifestFetchStatus.NOT_PUBLISHED_404, cached, "");
-                    }
-                    sawMirror404 = true;
-                    continue;
-                }
-                lastErr = safeErr(hse);
-                recordMirrorFail(cand);
-            } catch (Throwable t) {
-                if (cancel != null && cancel.isCancelled()) {
-                    return new ManifestFetchResult(ManifestFetchStatus.FAILED, cached, I18n.t(S.distro_err_cancelled));
-                }
-                lastErr = safeErr(t);
-                recordMirrorFail(cand);
-            }
-        }
-        if (sawMirror404) {
-            return new ManifestFetchResult(ManifestFetchStatus.NOT_PUBLISHED_404, cached, "");
-        }
-        return new ManifestFetchResult(
-            ManifestFetchStatus.FAILED, cached, lastErr.isEmpty() ? "Failed to fetch updates manifest" : lastErr);
+        UpdateManifestLogic.PackageRelease cached = readCachedDirectPackage(app, id);
+        FetchedManifestEntry<UpdateManifestLogic.PackageRelease> res = fetchManifestEntryOnline(
+            app,
+            url,
+            UpdateManifestLogic.MAX_SINGLE_MANIFEST_BYTES,
+            directManifestFile(app, id),
+            directEtagFile(app, id),
+            cached,
+            "Failed to fetch release-meta for " + id,
+            body -> UpdateManifestLogic.parseSinglePackageManifest(body, id, expectedPkg),
+            cancel);
+        return new PackageFetchResult(res.status, res.parsed, res.error);
     }
 
     /* ======================== LOCAL SNAPSHOT BUILDER ======================== */
@@ -426,8 +479,8 @@ public final class UpdateHubStore {
      */
     public static HubSnapshot buildSnapshot(Context ctx) {
         if (ctx == null) {
-            return new HubSnapshot(Collections.emptyList(), null, null, 0L, 0,
-                Collections.emptyList(), Collections.emptyList(), false, null, null, Collections.emptyList());
+            return new HubSnapshot(Collections.emptyList(), null, 0L, 0,
+                Collections.emptyList(), false, null, Collections.emptyList());
         }
         final long mySeq = SNAPSHOT_SEQ.incrementAndGet();
         Context app = ctx.getApplicationContext();
@@ -435,7 +488,11 @@ public final class UpdateHubStore {
         boolean zh = I18n.isChinese();
         Map<String, String> skipped = PrefsStore.getSkippedUpdateVersions(app);
         String dismissedFp = PrefsStore.getDismissedHomeUpdateFingerprint(app);
-        UpdateManifestLogic.UpdateManifest manifest = readCachedManifest(app);
+        UpdateManifestLogic.PackageRelease effOronix = readCachedDirectPackage(app, UpdateManifestLogic.ID_ORONIX);
+        UpdateManifestLogic.PackageRelease effKb = readCachedDirectPackage(app, UpdateManifestLogic.ID_KEYBRIDGE);
+        UpdateManifestLogic.PackageRelease effUsb = readCachedDirectPackage(app, UpdateManifestLogic.ID_USBBRIDGE);
+        UpdateManifestLogic.PackageRelease effApi = readCachedDirectPackage(app, UpdateManifestLogic.ID_API);
+        boolean manifestPublished = effOronix != null || effKb != null || effUsb != null || effApi != null;
         long lastCheckMs = PrefsStore.getLastUpdateCheckMs(app);
 
         /* 1. Oronix Host App */
@@ -444,7 +501,7 @@ public final class UpdateHubStore {
         String hostVersionName = (selfPi != null && selfPi.versionName != null) ? selfPi.versionName : "";
         ComponentHubLogic.ComponentStatus selfStatus = ComponentHubLogic.evaluateSelfApp(
             hostVersionCode, hostVersionName,
-            manifest != null ? manifest.packageRelease(UpdateManifestLogic.ID_ORONIX) : null,
+            effOronix,
             skipped, zh);
 
         /* 2. Oronix KeyBridge Companion */
@@ -461,10 +518,9 @@ public final class UpdateHubStore {
             UpdateManifestLogic.ID_KEYBRIDGE, kbLoc,
             kbCode, kbName,
             kbProtoVer,
-            false,
             hostVersionCode,
             UpdateManifestLogic.HOST_KEYBRIDGE_PROTOCOL_VERSION,
-            manifest != null ? manifest.packageRelease(UpdateManifestLogic.ID_KEYBRIDGE) : null,
+            effKb,
             skipped, zh);
 
         /* 2b. Oronix UsbBridge Companion */
@@ -481,170 +537,154 @@ public final class UpdateHubStore {
             UpdateManifestLogic.ID_USBBRIDGE, usbLoc,
             usbCode, usbName,
             usbProtoVer,
-            false,
             hostVersionCode,
             UpdateManifestLogic.HOST_USBBRIDGE_PROTOCOL_VERSION,
-            manifest != null ? manifest.packageRelease(UpdateManifestLogic.ID_USBBRIDGE) : null,
+            effUsb,
             skipped, zh);
 
-        /* 3. Aquicast Web Client */
-        CastWebLogic.InstalledWebMeta castInstalled = CastWebStore.readInstalledMeta(app);
-        CastWebStore.RemoteManifestMeta castRemote = CastWebStore.readCachedRemoteManifestMeta(app);
-        ComponentHubLogic.ComponentStatus aquicastStatus = ComponentHubLogic.evaluateAquicastBundle(
-            castInstalled != null,
-            castInstalled != null ? castInstalled.version : "",
-            castInstalled != null ? castInstalled.sha256 : "",
-            castRemote != null ? castRemote.version : "",
-            castRemote != null ? castRemote.sha256 : "",
-            castRemote != null ? castRemote.date : "",
-            "",
-            skipped);
+        /* 2c. Oronix API Companion */
+        CompanionPackageVerifier.VerifiedPackage apiVp =
+            CompanionPackageVerifier.verifySameSignaturePackage(
+                app, UpdateManifestLogic.API_PACKAGE, PackageManager.GET_META_DATA, false);
+        ComponentHubLogic.LocalPackageStatus apiLoc = mapCompanionStatus(pm, apiVp);
+        int apiCode = safeVersionCode(apiVp.packageInfo);
+        String apiName = (apiVp.packageInfo != null && apiVp.packageInfo.versionName != null)
+            ? apiVp.packageInfo.versionName : "";
+        int apiProtoVer = readMetaPositiveInt(
+            apiVp.packageInfo, "today.honkai.oronix.api.PROTOCOL_VERSION");
+        ComponentHubLogic.ComponentStatus apiStatus = ComponentHubLogic.evaluateCompanionApk(
+            UpdateManifestLogic.ID_API, apiLoc,
+            apiCode, apiName,
+            apiProtoVer,
+            hostVersionCode,
+            UpdateManifestLogic.HOST_API_PROTOCOL_VERSION,
+            effApi,
+            skipped, zh);
 
         /* Collect Nix instances once for GPU drivers + Managed Base evaluations. */
         List<Instance> allInstances = InstanceStore.list(app);
         List<Instance> nixInstances = new ArrayList<>();
         for (Instance inst : allInstances) {
-            if (inst != null && new File(inst.rootfsDir(), "usr/bin/nix").exists()) {
+            if (inst != null && SharedNixStore.hasNix(app, inst.rootfsDir())) {
                 nixInstances.add(inst);
             }
         }
 
-        /* 5. GPU Drivers */
-        TurnipRepo.CachedCatalog cachedGpuCat = TurnipRepo.readCachedCatalog(app);
-        TurnipLogic.DriverCatalog gpuCatalog = cachedGpuCat != null ? cachedGpuCat.catalog : null;
-        TurnipLogic.DeviceRecommendation gpuRec = GpuDeviceProbe.probeRecommendation(
-            app, GpuDeviceProbe.cachedGpuRenderer());
+        /* 5. GPU Drivers (the packages channel's gpu.json and the driver GC roots) */
+        GpuCatalogLogic.GpuCatalog gpuCatalog = GpuDriverStore.catalog();
+        GpuCatalogLogic.GpuId gpuId = GpuDeviceProbe.cachedGpuId();
+        int sdkInt = Build.VERSION.SDK_INT;
         String hostGpuMode = PrefsStore.getHostGpuMode(app);
-        File hostDriverFile = TurnipStore.hostTurnipFile(app);
-        boolean hasHostFile = hostDriverFile != null && hostDriverFile.isFile()
-            && !PosixFs.isSymlink(hostDriverFile) && hostDriverFile.length() > 0L;
-        TurnipStore.InstalledHostInfo hostInfo = hasHostFile ? TurnipStore.readInstalledHostDriver(app) : null;
-        boolean hostTripped = hasHostFile && !TurnipStore.hostTurnipBlockedError(app).isEmpty();
+        GpuDriverStore.Installed host = GpuDriverStore.host(app);
+        boolean hostLoadStopped = host != null && !TurnipStore.hostTurnipBlockedError(app).isEmpty();
         boolean hostCustomMode = GuestConfigLogic.HOST_GPU_MODE_AUTO.equals(hostGpuMode)
             || GuestConfigLogic.HOST_GPU_MODE_CUSTOM.equals(hostGpuMode);
-        boolean sysVkFeature = TurnipStore.isAutoSysVkEligible(app)
-            && TurnipStore.hasSystemVulkanFeature(app);
-        boolean sysVkTripped = !TurnipStore.hostSysVkBlockedError(app).isEmpty();
-        boolean sysVkEligible = sysVkFeature && !sysVkTripped;
-        boolean preferSysVkOverCustom = TurnipStore.shouldPreferSysVkBeforeCustomHost(app, hostGpuMode);
+        boolean hasSystemVulkan = TurnipStore.hasSystemVulkanFeature(app);
+        boolean sysVkLoadStopped = !TurnipStore.hostSysVkBlockedError(app).isEmpty();
 
         boolean hostNeedsUpdate = false;
         String hostAvailableTag = "";
-        if (hostCustomMode && hasHostFile && !preferSysVkOverCustom && hostInfo != null && gpuCatalog != null) {
-            TurnipLogic.DriverAsset hostUpd = gpuCatalog.findHostUpdateAcrossFamilies(
-                hostInfo.family, hostInfo.repo, hostInfo.tag, hostInfo.variant);
-            if (hostUpd != null) {
+        if (hostCustomMode && host != null) {
+            GpuCatalogLogic.Version upd = GpuCatalogLogic.update(gpuCatalog, host.state,
+                GpuCatalogLogic.Side.HOST, sdkInt);
+            if (upd != null) {
                 hostNeedsUpdate = true;
-                hostAvailableTag = hostUpd.tag;
+                hostAvailableTag = upd.version;
             }
         }
 
-        TurnipLogic.InstalledGuestInfo globalDefaultGuest = TurnipStore.readGlobalDefaultGuestDriver(app);
-
+        GpuDriverStore.Installed globalGuest = GpuDriverStore.globalGuest(app);
         int guestInstalledCount = 0;
         int guestOutdatedCount = 0;
+        boolean hasAnyGuestConsumer = false;
         String guestAvailableTag = "";
-        if (!nixInstances.isEmpty() && globalDefaultGuest != null && gpuCatalog != null) {
-            TurnipLogic.VariantRelease globalUpd = gpuCatalog.findGuestUpdateAcrossFamilies(globalDefaultGuest);
-            if (globalUpd != null) {
-                guestOutdatedCount++;
-                String latestTag = !globalUpd.tag.isEmpty() ? globalUpd.tag
-                    : (globalUpd.guest != null ? globalUpd.guest.tag : "");
-                if (!latestTag.isEmpty()) guestAvailableTag = latestTag;
-            }
-        }
+        Set<String> checkedGuestOuts = new HashSet<>();
+        List<GpuDriverStore.Installed> guests = new ArrayList<>();
+        if (globalGuest != null) guests.add(globalGuest);
+
         String globalVkIcd = PrefsStore.getVkIcd(app);
-        List<TurnipLogic.InstanceGpuCandidate> gpuCandidates = new ArrayList<>(nixInstances.size());
         for (Instance inst : nixInstances) {
             String customIcd = (inst.vkIcd != null ? inst.vkIcd : globalVkIcd).trim();
-            boolean hasCustomIcd = !customIcd.isEmpty();
-            String instGpuMode = inst.effectiveGuestGpuMode(app);
-            TurnipLogic.InstalledGuestInfo gi = TurnipStore.readInstalledGuestTurnip(app, inst);
-            if (gi != null) guestInstalledCount++;
-            gpuCandidates.add(new TurnipLogic.InstanceGpuCandidate(
-                inst.id, inst.name, true, inst.effectiveBaseProfile(),
-                hasCustomIcd, SessionManager.isRunning(inst.id), gi, instGpuMode));
-            if (!hasCustomIcd && GuestConfigLogic.GUEST_GPU_MODE_PINNED.equals(instGpuMode)
-                    && gpuCatalog != null) {
-                TurnipLogic.InstalledGuestInfo perInst = TurnipStore.readPerInstanceGuestDriver(app, inst);
-                TurnipLogic.VariantRelease vr = gpuCatalog.findGuestUpdateAcrossFamilies(perInst);
-                if (vr != null) {
-                    guestOutdatedCount++;
-                    if (guestAvailableTag.isEmpty()) {
-                        String latestTag = !vr.tag.isEmpty() ? vr.tag
-                            : (vr.guest != null ? vr.guest.tag : "");
-                        if (!latestTag.isEmpty()) guestAvailableTag = latestTag;
-                    }
-                }
+            if (!customIcd.isEmpty()) continue;
+            String mode = inst.effectiveGuestGpuMode();
+            if (GuestConfigLogic.GUEST_GPU_MODE_MESA.equals(mode)) continue;
+            GpuDriverStore.Installed guest;
+            if (GuestConfigLogic.GUEST_GPU_MODE_PINNED.equals(mode)) {
+                guest = GpuDriverStore.pinnedGuest(app, inst);
+                if (guest != null) guests.add(guest);
+            } else {
+                hasAnyGuestConsumer = true;
+                guest = globalGuest;
+            }
+            if (guest != null) guestInstalledCount++;
+        }
+        for (GpuDriverStore.Installed guest : guests) {
+            if (!checkedGuestOuts.add(guest.out)) continue;
+            GpuCatalogLogic.Version upd = GpuCatalogLogic.update(gpuCatalog, guest.state,
+                GpuCatalogLogic.Side.GUEST, sdkInt);
+            if (upd != null) {
+                guestOutdatedCount++;
+                if (guestAvailableTag.isEmpty()) guestAvailableTag = upd.version;
             }
         }
+
         GpuSummaryInfo gpuSummary = new GpuSummaryInfo(
-            hostGpuMode, hasHostFile, hostTripped, sysVkFeature, sysVkTripped,
-            guestInstalledCount, allInstances.size(), globalDefaultGuest);
+            hostGpuMode, host != null, hostLoadStopped, hasSystemVulkan, sysVkLoadStopped,
+            guestInstalledCount, allInstances.size(), globalGuest != null ? globalGuest.displayName(gpuCatalog) : "");
 
-        TurnipLogic.OneTapGpuPlan gpuPlan = TurnipLogic.planOneTapGpu(
-            gpuRec, gpuCatalog, hostGpuMode, hasHostFile,
-            hostInfo != null ? hostInfo.family : "",
-            hostInfo != null ? hostInfo.variant : "",
-            hostInfo != null ? hostInfo.tag : "",
-            hostTripped, sysVkEligible, gpuCandidates, globalDefaultGuest);
+        GpuCatalogLogic.OneTapGpuPlan gpuPlan = GpuCatalogLogic.planOneTapGpu(
+            gpuCatalog,
+            new GpuCatalogLogic.OneTapGpuInput(
+                gpuId, hostGpuMode, sdkInt, hostLoadStopped,
+                GpuDriverStore.state(host), GpuDriverStore.state(globalGuest), hasAnyGuestConsumer));
 
-        if (hostAvailableTag.isEmpty() && gpuPlan.targetHostAsset != null) {
-            hostAvailableTag = gpuPlan.targetHostAsset.tag;
-        }
-        if (guestAvailableTag.isEmpty() && gpuPlan.targetGuestRelease != null) {
-            guestAvailableTag = gpuPlan.targetGuestRelease.tag;
-        }
+        if (hostAvailableTag.isEmpty() && gpuPlan.host != null) hostAvailableTag = gpuPlan.host.version.version;
+        if (guestAvailableTag.isEmpty() && gpuPlan.guest != null) guestAvailableTag = gpuPlan.guest.version.version;
         String hostInstalledTag;
-        if (hostInfo != null) {
-            hostInstalledTag = !hostInfo.tag.isEmpty() ? hostInfo.tag
-                : (!hostInfo.variant.isEmpty() ? hostInfo.variant : "custom");
-        } else if (gpuPlan.hostAlreadySysVk) {
+        if (host != null) {
+            hostInstalledTag = !host.state.version.isEmpty() ? host.state.version : "custom";
+        } else if (gpuPlan.hostUsesSystem) {
             hostInstalledTag = "System Vulkan";
         } else {
             hostInstalledTag = "";
         }
-        boolean hasSetupGap = gpuPlan.hasAnyMissing
-            || (gpuPlan.actionType == TurnipLogic.OneTapActionType.NO_CATALOG
-                && gpuRec.isSupported()
-                && !hasHostFile
-                && !sysVkEligible
-                && !GuestConfigLogic.HOST_GPU_MODE_OFF.equals(hostGpuMode));
+        boolean hasMissingHost = gpuPlan.needsHostAction && host == null;
+        boolean hasMissingGuest = gpuPlan.needsGuestAction && globalGuest == null;
+        boolean hasNoCatalogGap = gpuPlan.actionType == GpuCatalogLogic.OneTapActionType.NO_CATALOG
+            && !GuestConfigLogic.HOST_GPU_MODE_OFF.equals(hostGpuMode)
+            && (host == null || (hasAnyGuestConsumer && globalGuest == null));
+        boolean hasSetupGap = hasMissingHost || hasMissingGuest || hasNoCatalogGap;
         ComponentHubLogic.ComponentStatus gpuStatus = ComponentHubLogic.evaluateGpuDriverSummary(
             hostNeedsUpdate, hostInstalledTag, hostAvailableTag,
             guestOutdatedCount, guestAvailableTag, hasSetupGap, skipped);
 
         /* 6. Managed Base */
-        UpdateManifestLogic.BaseRelease remoteBase = manifest != null ? manifest.base : null;
-        String remoteBaseRev = (remoteBase != null && remoteBase.isValid()) ? remoteBase.rev : "";
-        List<String> installedBaseRevs = new ArrayList<>(nixInstances.size());
+        ChannelStore packages = SharedNixStore.channel(app, ChannelLogic.PACKAGES);
+        String availableRoot = packages.cachedPointer();
+        ChannelStore.Channel channel = null;
+        try {
+            channel = packages.current();
+        } catch (IOException ignored) {}
+        boolean channelBehind = channel == null || (!availableRoot.isEmpty() && !availableRoot.equals(channel.root));
+        if (availableRoot.isEmpty() && channel != null) availableRoot = channel.root;
         List<String> outdatedBaseIds = new ArrayList<>();
-        List<String> unknownBaseIds = new ArrayList<>();
         List<BaseInstanceEntry> baseEntries = new ArrayList<>(nixInstances.size());
         for (Instance inst : nixInstances) {
-            String rev = InstanceProvisioner.readInstanceBaseRev(inst);
-            installedBaseRevs.add(rev);
-            baseEntries.add(new BaseInstanceEntry(inst.id, inst.name, inst.effectiveBaseProfile(), rev));
-            if (!UpdateManifestLogic.isValidCommitRev(rev)) {
-                unknownBaseIds.add(inst.id);
-            } else if (!remoteBaseRev.isEmpty() && !remoteBaseRev.equals(rev)) {
-                outdatedBaseIds.add(inst.id);
-            }
+            boolean outdated = channelBehind || InstanceProvisioner.isBaseOutdated(app, inst, channel);
+            baseEntries.add(new BaseInstanceEntry(inst.id, inst.name, inst.effectiveBaseProfile(), outdated));
+            if (outdated) outdatedBaseIds.add(inst.id);
         }
+        String installedTag = channel != null ? ChannelLogic.seqDate(channel.seq) : "";
         ComponentHubLogic.ComponentStatus baseStatus = ComponentHubLogic.evaluateManagedBase(
-            nixInstances.size(), installedBaseRevs, remoteBase, skipped, zh);
-
-        /* 7. App Compat Rules (Tier 1 silent) */
-        ComponentHubLogic.ComponentStatus compatStatus = ComponentHubLogic.evaluateAppCompatRules(
-            AppCompatStore.lastUpdatedAtMs(app), AppCompatStore.isUsingCachedCopy(app));
+            nixInstances.size(), outdatedBaseIds.size(), installedTag, availableRoot, skipped);
 
         List<ComponentHubLogic.ComponentStatus> components = Arrays.asList(
-            selfStatus, kbStatus, usbStatus, aquicastStatus, gpuStatus, baseStatus, compatStatus);
+            selfStatus, kbStatus, usbStatus, apiStatus, gpuStatus, baseStatus);
         ComponentHubLogic.HubSummary summary = ComponentHubLogic.summarize(components, dismissedFp);
 
         HubSnapshot snap = new HubSnapshot(
-            components, summary, manifest, lastCheckMs, nixInstances.size(),
-            outdatedBaseIds, unknownBaseIds, manifest != null, gpuPlan, gpuSummary, baseEntries);
+            components, summary, lastCheckMs, nixInstances.size(),
+            outdatedBaseIds, manifestPublished, gpuSummary, baseEntries);
         /* Prevent an older concurrent buildSnapshot() from clobbering a newer cached snapshot. */
         while (true) {
             long prevSeq = CACHED_SEQ.get();
@@ -719,29 +759,25 @@ public final class UpdateHubStore {
                     return;
                 }
 
-                /* Tier 1 silent data refreshes (official ETag-validated only). */
-                try {
-                    AppCompatStore.refreshWithStatus(app, null);
-                } catch (Throwable ignored) {}
-                try {
-                    TurnipRepo.CachedCatalog cc = TurnipRepo.readCachedCatalog(app);
-                    if (cc == null || !cc.fresh) {
-                        TurnipRepo.fetchCatalogOnline(app, PrefsStore.getProxy(app), cc, null);
-                    }
-                } catch (Throwable ignored) {}
-                try {
-                    TemplateStore.refreshCatalog(app, null);
-                } catch (Throwable ignored) {}
+                /* Tier 1 silent data refresh: the packages channel root (templates, Store, GPU drivers, mirrors). */
+                if (SystemRuntime.isReady(app)) {
+                    try {
+                        SharedNixStore.refreshPackages(app, null, null);
+                    } catch (Throwable ignored) {}
+                }
 
                 /* Tier 2 update metadata refreshes (zero binary downloads). */
-                try {
-                    fetchManifestOnline(app, null);
-                } catch (Throwable ignored) {}
-                try {
-                    if (CastWebStore.readInstalledMeta(app) != null) {
-                        CastWebStore.checkLatestManifestMeta(app, null);
-                    }
-                } catch (Throwable ignored) {}
+                fetchDirectPackageOnline(app, UpdateManifestLogic.ID_ORONIX, null);
+                PackageManager pm = app.getPackageManager();
+                if (CompanionPackageVerifier.getPackageInfoCompat(pm, UpdateManifestLogic.KEYBRIDGE_PACKAGE, 0) != null) {
+                    fetchDirectPackageOnline(app, UpdateManifestLogic.ID_KEYBRIDGE, null);
+                }
+                if (CompanionPackageVerifier.getPackageInfoCompat(pm, UpdateManifestLogic.USBBRIDGE_PACKAGE, 0) != null) {
+                    fetchDirectPackageOnline(app, UpdateManifestLogic.ID_USBBRIDGE, null);
+                }
+                if (CompanionPackageVerifier.getPackageInfoCompat(pm, UpdateManifestLogic.API_PACKAGE, 0) != null) {
+                    fetchDirectPackageOnline(app, UpdateManifestLogic.ID_API, null);
+                }
 
                 PrefsStore.setLastUpdateCheckMs(app, System.currentTimeMillis());
                 buildSnapshot(app);
@@ -756,8 +792,8 @@ public final class UpdateHubStore {
     }
 
     /**
-     * Manual "Check All Now" runner covering all Tier 1 & Tier 2 sources (including Aquicast manifest
-     * even when not yet installed). Collects per-source errors without aborting remaining checks.
+     * Manual "Check All Now" runner covering all Tier 1 & Tier 2 sources.
+     * Collects per-source errors without aborting remaining checks.
      */
     public static ManualCheckReport checkAllNow(Context ctx, HttpClient.CancelToken cancel,
                                                 Consumer<String> onStage) {
@@ -772,117 +808,54 @@ public final class UpdateHubStore {
         boolean anyUpdated = false;
         boolean cancelled = false;
 
-        /* 1. Unified update manifest (404 handled gracefully as NOT_PUBLISHED_404). */
-        if (isCancelled(cancel)) {
-            cancelled = true;
-        } else {
-            notifyStage(onStage, STAGE_MANIFEST);
-            ManifestFetchResult mr = fetchManifestOnline(app, cancel);
-            if (isCancelled(cancel)) {
-                cancelled = true;
-            } else if (mr.status == ManifestFetchStatus.UPDATED) {
-                anyUpdated = true;
-            } else if (mr.status == ManifestFetchStatus.FAILED) {
-                String msg = !mr.error.isEmpty() ? mr.error : "manifest fetch failed";
-                errors.put(STAGE_MANIFEST, msg);
-                failureSummaries.add("updates-v1.json: " + msg);
-            }
-        }
-
-        /* 2. App compat rules */
+        /* 1. Per-component single-hop release-meta. */
         if (!cancelled) {
             if (isCancelled(cancel)) {
                 cancelled = true;
             } else {
-                notifyStage(onStage, STAGE_APP_COMPAT);
-                AppCompatStore.RefreshOutcome co = AppCompatStore.refreshWithStatus(app, cancel);
-                if (isCancelled(cancel)) {
-                    cancelled = true;
-                } else if (co == AppCompatStore.RefreshOutcome.UPDATED) {
-                    anyUpdated = true;
-                } else if (co == AppCompatStore.RefreshOutcome.FAILED) {
-                    String msg = "refresh failed";
-                    errors.put(STAGE_APP_COMPAT, msg);
-                    failureSummaries.add("app-recipes.json: " + msg);
-                }
-            }
-        }
-
-        /* 3. GPU driver catalog */
-        if (!cancelled) {
-            if (isCancelled(cancel)) {
-                cancelled = true;
-            } else {
-                notifyStage(onStage, STAGE_GPU_CATALOG);
-                try {
-                    TurnipRepo.CachedCatalog prev = TurnipRepo.readCachedCatalog(app);
-                    String prevGen = prev != null && prev.catalog != null ? prev.catalog.generatedAt : "";
-                    TurnipLogic.DriverCatalog online = TurnipRepo.fetchCatalogOnline(
-                        app, PrefsStore.getProxy(app), prev, cancel);
-                    if (online != null && (prev == null || !online.generatedAt.equals(prevGen))) {
-                        anyUpdated = true;
-                    }
-                } catch (HttpClient.CancelledException ce) {
-                    cancelled = true;
-                } catch (Throwable t) {
+                notifyStage(onStage, STAGE_MANIFEST);
+                Map<String, PackageFetchResult> directResults = new LinkedHashMap<>();
+                for (String id : DIRECT_PACKAGE_IDS) {
                     if (isCancelled(cancel)) {
                         cancelled = true;
-                    } else {
-                        String msg = safeErr(t);
-                        errors.put(STAGE_GPU_CATALOG, msg);
-                        failureSummaries.add("drivers.json: " + msg);
+                        break;
+                    }
+                    PackageFetchResult pr = fetchDirectPackageOnline(app, id, cancel);
+                    if (isCancelled(cancel)) {
+                        cancelled = true;
+                        break;
+                    }
+                    directResults.put(id, pr);
+                    if (pr.status == ManifestFetchStatus.UPDATED) anyUpdated = true;
+                }
+                if (!cancelled) {
+                    for (Map.Entry<String, PackageFetchResult> e : directResults.entrySet()) {
+                        PackageFetchResult pr = e.getValue();
+                        if (pr.status != ManifestFetchStatus.FAILED) continue;
+                        String msg = !pr.error.isEmpty() ? pr.error : "release-meta fetch failed";
+                        errors.put(STAGE_MANIFEST + ":" + e.getKey(), msg);
+                        failureSummaries.add(e.getKey() + " release-meta: " + msg);
                     }
                 }
             }
         }
 
-        /* 4. Official presets index */
-        if (!cancelled) {
+        /* 2. Packages channel pointer (base updates); the one-time setup fetches the first root. */
+        if (!cancelled && SystemRuntime.isReady(app)) {
             if (isCancelled(cancel)) {
                 cancelled = true;
             } else {
-                notifyStage(onStage, STAGE_PRESETS);
+                notifyStage(onStage, STAGE_CHANNEL);
+                String before = SharedNixStore.channel(app, ChannelLogic.PACKAGES).cachedPointer();
                 try {
-                    TemplateStore.RefreshResult tr = TemplateStore.refreshCatalog(app, cancel);
-                    if (tr != null && !tr.notModified) anyUpdated = true;
+                    String root = SharedNixStore.refreshPackages(app, cancel, null).root;
+                    if (!root.equals(before)) anyUpdated = true;
                 } catch (HttpClient.CancelledException ce) {
                     cancelled = true;
-                } catch (Throwable t) {
-                    if (isCancelled(cancel)) {
-                        cancelled = true;
-                    } else {
-                        String msg = safeErr(t);
-                        errors.put(STAGE_PRESETS, msg);
-                        failureSummaries.add("presets-index.json: " + msg);
-                    }
-                }
-            }
-        }
-
-        /* 5. Aquicast Web Client manifest (always checked on manual refresh so latest version is visible). */
-        if (!cancelled) {
-            if (isCancelled(cancel)) {
-                cancelled = true;
-            } else {
-                notifyStage(onStage, STAGE_AQUICAST);
-                try {
-                    CastWebStore.RemoteManifestMeta prev = CastWebStore.readCachedRemoteManifestMeta(app);
-                    CastWebStore.RemoteManifestMeta cur = CastWebStore.checkLatestManifestMeta(app, cancel);
-                    if (cur != null && (prev == null
-                            || !cur.sha256.equals(prev.sha256)
-                            || !cur.version.equals(prev.version))) {
-                        anyUpdated = true;
-                    }
-                } catch (HttpClient.CancelledException ce) {
-                    cancelled = true;
-                } catch (Throwable t) {
-                    if (isCancelled(cancel)) {
-                        cancelled = true;
-                    } else {
-                        String msg = safeErr(t);
-                        errors.put(STAGE_AQUICAST, msg);
-                        failureSummaries.add("aquicast web-v1.json: " + msg);
-                    }
+                } catch (IOException e) {
+                    String msg = e.getMessage() != null ? e.getMessage() : "pointer fetch failed";
+                    errors.put(STAGE_CHANNEL, msg);
+                    failureSummaries.add("packages channel: " + msg);
                 }
             }
         }
@@ -949,18 +922,6 @@ public final class UpdateHubStore {
     private static void notifyStage(Consumer<String> onStage, String stage) {
         if (onStage != null && stage != null) {
             try { onStage.accept(stage); } catch (Throwable ignored) {}
-        }
-    }
-
-    private static void recordMirrorOk(GithubMirrorPolicy.CandidateUrl cand) {
-        if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
-            GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordSuccess(cand.mirrorPrefix);
-        }
-    }
-
-    private static void recordMirrorFail(GithubMirrorPolicy.CandidateUrl cand) {
-        if (cand.isMirrored() && GithubMirrorPolicy.isPublicGithubMirror(cand.mirrorPrefix)) {
-            GithubMirrorPolicy.SHARED_MIRROR_COOLDOWN.recordFailure(cand.mirrorPrefix, System.currentTimeMillis());
         }
     }
 

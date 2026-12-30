@@ -22,6 +22,7 @@ import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.core.SharedServiceLease;
 import today.honkai.oronix.display.ViewportLayoutLogic;
 import today.honkai.oronix.display.WaylandActivity;
 import today.honkai.oronix.display.WaylandTaskController;
@@ -30,13 +31,14 @@ import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.gpu.TurnipLogic;
 import today.honkai.oronix.gpu.TurnipStore;
 import today.honkai.oronix.input.GraphicsTabletLogic;
-import today.honkai.oronix.platform.CastServer;
+import today.honkai.oronix.input.InputPrefs;
+import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.x11.DndLogic;
 import today.honkai.oronix.x11.WaylandClipboardBridge;
 
 /**
  * Rootless Wayland bridge coordinating libwlbridge.so with one WaylandActivity per xdg_toplevel.
- * Shared across concurrently running Linux instances via reference counting.
+ * Shared across concurrently running Linux instances via per-instance leases.
  */
 public final class WaylandServer {
     public static final String TAG = "OronixWL";
@@ -53,7 +55,6 @@ public final class WaylandServer {
     public static final int WLGPU_TARGET_SYSVK = 2;
     public static final int GPU_FLAG_NEEDS_GUEST_SYNC = 1 << 9;
     public static final int GPU_FLAG_DMAHEAP_IMPORT = 1 << 10;
-    public static final int SINK_MODE_ATLAS = 0;
     public static final int SINK_MODE_DESKTOP = 1;
 
     public interface DesktopCallbackListener {
@@ -142,9 +143,9 @@ public final class WaylandServer {
     private static Context appCtx;
     private static volatile int dispScale120 = 120;
     private static volatile float targetRefreshHz = 60f;
-    private static volatile boolean started = false;
+    private static volatile long startGeneration = 0L;
     private static volatile int lastGpuFlags = -1;
-    private static int refCount = 0;
+    private static final SharedServiceLease LEASE = new SharedServiceLease();
     private static volatile String lastSocketPath;
 
     private static volatile boolean nativeLoaded = false;
@@ -183,7 +184,8 @@ public final class WaylandServer {
     }
 
     static float targetRefreshHz() { return targetRefreshHz; }
-    public static boolean isRunning() { return started; }
+    public static boolean isRunning() { return LEASE.isRunning(); }
+    public static long startGeneration() { return startGeneration; }
     public static String socketPath() { return lastSocketPath; }
 
     private static boolean isUnixSocketPresent(File f) {
@@ -233,38 +235,42 @@ public final class WaylandServer {
     }
     public static int windowCount() { return WaylandWindowRegistry.windowCount(); }
 
-    static boolean hasImportedTurnip(Context ctx) {
-        File f = TurnipStore.hostTurnipFile(ctx);
-        return f.isFile() && f.length() > 0;
+    static boolean hasHostDriver(Context ctx) {
+        return TurnipStore.hostTurnipFile(ctx) != null;
     }
 
     public static synchronized void clearCachedGpuFlags() {
-        if (!started) lastGpuFlags = -1;
+        if (!isRunning()) lastGpuFlags = -1;
     }
 
     public static boolean isGpuAvailable() {
-        return started && (nativeGpuStatus() & 1) != 0;
+        return isRunning() && (nativeGpuStatus() & 1) != 0;
     }
 
     public static boolean needsGuestPresentSync() {
-        return started && (nativeGpuStatus() & GPU_FLAG_NEEDS_GUEST_SYNC) != 0;
+        return isRunning() && (nativeGpuStatus() & GPU_FLAG_NEEDS_GUEST_SYNC) != 0;
     }
 
     public static boolean hasDmaheapImport() {
-        return started && (nativeGpuStatus() & GPU_FLAG_DMAHEAP_IMPORT) != 0;
+        return isRunning() && (nativeGpuStatus() & GPU_FLAG_DMAHEAP_IMPORT) != 0;
     }
 
-    /**
-     * Read-only probe of Android {@code /system/lib64/libvulkan.so}.
-     * Must be called off the UI thread (loads libwlbridge.so on demand; never alters compositor GPU state).
-     */
+    /** Read-only OEM probe, exclusively on a Binder thread in the probe process. */
     public static String probeSystemVulkan() {
+        Native.ensureLoaded();
+        return nativeProbeSystemVulkan();
+    }
+
+    /** Empty on success, otherwise the native initialization error. Never starts a compositor. */
+    public static String preflightHostGpuForProbe(String driverPath, int targetMode) {
+        Native.ensureLoaded();
         try {
-            Native.ensureLoaded();
-            String s = nativeProbeSystemVulkan();
-            return s != null ? s.trim() : "";
-        } catch (Throwable ignored) {
-            return "";
+            if (nativeInitGpu(driverPath, targetMode)) return "";
+            String error = nativeGpuError();
+            return error == null || error.isEmpty() ? "__LOAD__" : error;
+        } finally {
+            // With g_running == 0 this returns before wlgpu_shutdown. Process exit releases the HAL.
+            nativeStop();
         }
     }
 
@@ -290,7 +296,7 @@ public final class WaylandServer {
     }
 
     static String gpuShortLabel(Context ctx) {
-        int f = started ? nativeGpuStatus() : lastGpuFlags;
+        int f = isRunning() ? nativeGpuStatus() : lastGpuFlags;
         if (f >= 0) {
             if ((f & 1) == 0) return "wl_shm";
             String backend = TurnipLogic.hostGpuBackendName(f);
@@ -304,17 +310,14 @@ public final class WaylandServer {
         boolean customAllowed = GuestConfigLogic.HOST_GPU_MODE_AUTO.equals(mode)
             || GuestConfigLogic.HOST_GPU_MODE_CUSTOM.equals(mode);
         boolean sysAllowed = GuestConfigLogic.HOST_GPU_MODE_SYSTEM.equals(mode)
-            || (GuestConfigLogic.HOST_GPU_MODE_AUTO.equals(mode) && TurnipStore.isAutoSysVkEligible(ctx));
-        boolean customReady = customAllowed && hasImportedTurnip(ctx)
+            || GuestConfigLogic.HOST_GPU_MODE_AUTO.equals(mode);
+        boolean customReady = customAllowed && hasHostDriver(ctx)
             && TurnipStore.hostTurnipBlockedError(ctx).isEmpty();
         boolean sysReady = sysAllowed && TurnipStore.hasSystemVulkanFeature(ctx)
             && TurnipStore.hostSysVkBlockedError(ctx).isEmpty();
-        if (sysReady && TurnipStore.shouldPreferSysVkBeforeCustomHost(ctx, mode)) {
-            return I18n.t(S.wl_gpu_ready, "Vulkan");
-        }
         if (customReady) {
-            String fam = TurnipStore.activeHostDriverFamily(ctx);
-            return TurnipLogic.FAMILY_PANVK.equals(fam)
+            String kind = TurnipStore.activeHostDriverKind(ctx);
+            return TurnipLogic.KIND_PANVK.equals(kind)
                 ? I18n.t(S.wl_gpu_ready, "PanVK")
                 : I18n.t(S.wl_gpu_turnip_ready);
         }
@@ -326,23 +329,16 @@ public final class WaylandServer {
 
     public static String gpuStatusLabel(Context ctx) {
         String mode = PrefsStore.getHostGpuMode(ctx);
-        if (!started) {
+        if (!isRunning()) {
             if (GuestConfigLogic.HOST_GPU_MODE_OFF.equals(mode)) return I18n.t(S.wl_gpu_idle_off);
             boolean customAllowed = GuestConfigLogic.HOST_GPU_MODE_AUTO.equals(mode)
                 || GuestConfigLogic.HOST_GPU_MODE_CUSTOM.equals(mode);
             boolean sysAllowed = GuestConfigLogic.HOST_GPU_MODE_SYSTEM.equals(mode)
-                || (GuestConfigLogic.HOST_GPU_MODE_AUTO.equals(mode) && TurnipStore.isAutoSysVkEligible(ctx));
+                || GuestConfigLogic.HOST_GPU_MODE_AUTO.equals(mode);
             String customErr = customAllowed ? TurnipStore.hostTurnipBlockedError(ctx) : "";
             String sysErr = sysAllowed ? TurnipStore.hostSysVkBlockedError(ctx) : "";
-            boolean customReady = customAllowed && hasImportedTurnip(ctx) && customErr.isEmpty();
+            boolean customReady = customAllowed && hasHostDriver(ctx) && customErr.isEmpty();
             boolean sysReady = sysAllowed && TurnipStore.hasSystemVulkanFeature(ctx) && sysErr.isEmpty();
-            if (sysAllowed && TurnipStore.shouldPreferSysVkBeforeCustomHost(ctx, mode)) {
-                if (sysReady) return I18n.t(S.wl_gpu_idle_sysvk);
-                if (customReady) return I18n.t(S.wl_gpu_idle_installed);
-                if (!sysErr.isEmpty()) return I18n.t(S.wl_gpu_idle_blocked, sysErr);
-                if (!customErr.isEmpty()) return I18n.t(S.wl_gpu_idle_blocked, customErr);
-                return I18n.t(S.wl_gpu_idle_shm);
-            }
             if (customReady) {
                 return I18n.t(S.wl_gpu_idle_installed);
             }
@@ -375,66 +371,65 @@ public final class WaylandServer {
         return backend + " dmabuf (" + tiling + ", " + sync + ")";
     }
 
-    public static synchronized boolean acquire(Context ctx, String socketPath) {
+    public static synchronized boolean acquire(String holderId, Context ctx, String socketPath) {
         lastSocketPath = socketPath;
-        if (started) {
-            refCount++;
-            return true;
-        }
-        if (startInternal(ctx, socketPath)) {
-            refCount = 1;
+        return LEASE.acquire(holderId, () -> {
+            if (!startInternal(ctx, socketPath)) return false;
             AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland",
                 "Wayland compositor started (" + gpuStatusLabel(ctx) + ")");
             return true;
-        }
-        return false;
+        });
     }
 
-    public static synchronized void release() {
-        if (refCount > 0) refCount--;
-        if (refCount == 0 && started) {
+    public static synchronized void release(String holderId) {
+        LEASE.release(holderId, () -> {
             stopInternal();
             AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland", "Wayland compositor stopped");
+        });
+    }
+
+    private static boolean restartLocked(Context ctx) {
+        SessionManager.onBeforeWaylandRestart();
+        if (isRunning()) {
+            LEASE.markStopped();
+            stopInternal();
         }
+        return startInternal(ctx, lastSocketPath);
     }
 
     public static boolean restart(Context ctx) {
         boolean ok;
         synchronized (WaylandServer.class) {
-            if (refCount <= 0 || lastSocketPath == null) return false;
-            stopInternal();
-            ok = startInternal(ctx, lastSocketPath);
+            if (!LEASE.hasHolders() || lastSocketPath == null) return false;
+            ok = restartLocked(ctx);
             AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland",
                 ok ? "Wayland compositor restarted" : "Wayland compositor restart failed");
         }
-        if (ok) LinuxService.onWaylandRestarted();
+        if (ok) SessionManager.onWaylandRestarted();
         return ok;
     }
 
     /**
      * Atomically checks under {@code WaylandServer.class} whether the compositor is stopped or its
-     * host Unix socket file is missing while {@code refCount > 0}; restarts at most once if unhealthy.
+     * host Unix socket file is missing while instances hold leases; restarts at most once if unhealthy.
      */
     public static boolean restartIfUnhealthy(Context ctx, String instId) {
-        boolean didRestart = false;
-        boolean ok = false;
+        boolean ok;
         synchronized (WaylandServer.class) {
-            if (refCount <= 0 || lastSocketPath == null || lastSocketPath.isEmpty()) return false;
+            if (!LEASE.hasHolders() || lastSocketPath == null || lastSocketPath.isEmpty()) return false;
             boolean socketMissing = !isUnixSocketPresent(new File(lastSocketPath));
-            if (started && !socketMissing) return false;
-            didRestart = true;
-            String reason = !started
+            if (isRunning() && !socketMissing) return false;
+            String reason = !isRunning()
                 ? "Wayland compositor stopped unexpectedly; restarting"
                 : "Wayland socket missing on host; restarting Wayland compositor";
             Log.w(TAG, reason + " (" + lastSocketPath + ")");
             AppLogStore.append(instId != null ? instId : "", AppLogStore.CAT_EVENT, "wayland", reason);
-            stopInternal();
-            ok = startInternal(ctx, lastSocketPath);
+            ok = restartLocked(ctx);
             AppLogStore.append(instId != null ? instId : "", AppLogStore.CAT_EVENT, "wayland",
                 ok ? "Wayland compositor restarted" : "Wayland compositor restart failed");
         }
-        if (didRestart && ok) LinuxService.onWaylandRestarted();
-        return didRestart && ok;
+        if (ok) SessionManager.onWaylandRestarted();
+        return ok;
     }
 
     public static Activity foregroundActivity() {
@@ -479,19 +474,8 @@ public final class WaylandServer {
         } else if (GuestConfigLogic.HOST_GPU_MODE_SYSTEM.equals(hostMode)) {
             gpuReady = initSystemVulkanHostGpu(appCtx);
         } else if (GuestConfigLogic.HOST_GPU_MODE_AUTO.equals(hostMode)) {
-            if (TurnipStore.shouldPreferSysVkBeforeCustomHostForStart(appCtx, hostMode)) {
-                gpuReady = initSystemVulkanHostGpu(appCtx);
-                if (!gpuReady) {
-                    AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland",
-                        "System Vulkan unavailable in auto mode; falling back to installed custom host GPU driver");
-                    gpuReady = initCustomHostGpu(appCtx);
-                }
-            } else {
-                gpuReady = initCustomHostGpu(appCtx);
-                if (!gpuReady && TurnipStore.isAutoSysVkEligibleForStart(appCtx)) {
-                    gpuReady = initSystemVulkanHostGpu(appCtx);
-                }
-            }
+            // The installed host driver, else Android System Vulkan.
+            gpuReady = initCustomHostGpu(appCtx) || initSystemVulkanHostGpu(appCtx);
         }
 
         /* Step 3: Ensure socket parent dir exists (0700) and start Wayland compositor */
@@ -501,89 +485,69 @@ public final class WaylandServer {
         } finally {
             if (!ok) nativeSetAllowDataControl(false);
         }
-        started = ok;
-        if (started) {
-            lastGpuFlags = nativeGpuStatus();
-            nativeSetTabletCursorMode(
-                GraphicsTabletLogic.cursorStyleToNativeInt(PrefsStore.getExtTabletCursorStyle(appCtx)));
-            boolean wantHud;
-            synchronized (HUD_LOCK) { wantHud = hudActiveCount > 0; }
-            if (wantHud) nativeSetHudEnabled(true);
-            WaylandClipboardBridge.onServerStarted(appCtx);
-            WaylandClipboardBridge.registerListener();
-            WaylandWindowRegistry.onServerStarted();
+        if (ok) {
+            startGeneration++;
+            LEASE.markStarted();
+            try {
+                lastGpuFlags = nativeGpuStatus();
+                nativeSetTabletCursorMode(
+                    GraphicsTabletLogic.cursorStyleToNativeInt(InputPrefs.getExtTabletCursorStyle(appCtx)));
+                boolean wantHud;
+                synchronized (HUD_LOCK) { wantHud = hudActiveCount > 0; }
+                if (wantHud) nativeSetHudEnabled(true);
+                WaylandClipboardBridge.onServerStarted(appCtx);
+                WaylandClipboardBridge.registerListener();
+                WaylandWindowRegistry.onServerStarted();
+            } catch (Throwable failure) {
+                LEASE.markStopped();
+                stopInternal();
+                throw failure;
+            }
         }
-        return started;
+        return ok;
     }
 
-    /** Loads custom Host Vulkan ICD (Turnip / PanVK) under host_turnip_* circuit breaker. */
+    /** Loads the installed host driver unless it crashed the app while loading before. */
     private static boolean initCustomHostGpu(Context ctx) {
-        TurnipStore.HostTurnipAttempt attempt = TurnipStore.beginHostTurnipLoad(ctx);
-        if (attempt != null && attempt.justTripped) {
-            AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland",
-                "Imported host GPU driver crashed on last load; circuit breaker tripped and fell back");
-        }
-        if (attempt == null || attempt.path == null) return false;
+        TurnipStore.HostGpuAttempt attempt = TurnipStore.prepareHostTurnipLoad(ctx);
+        if (attempt.event != null) AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland", attempt.event);
+        if (attempt.key == null) return false;
         boolean loaded = false;
         String err = "";
         try {
             loaded = nativeInitGpu(attempt.path, WLGPU_TARGET_CUSTOM_ICD);
-            err = loaded ? "" : nativeGpuError();
+            if (!loaded) err = nativeGpuError();
         } finally {
-            TurnipStore.finishHostTurnipLoad(ctx, attempt.sha, loaded, err);
+            TurnipStore.finishHostTurnipLoad(ctx, attempt.key, loaded, err);
         }
-        if (!loaded) {
-            AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland",
-                "Imported host GPU driver failed to load; circuit breaker tripped: "
-                + (err != null && !err.isEmpty() ? err : "unknown"));
-        }
+        if (!loaded) AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland",
+            "Host GPU driver failed to load; it is not loaded again until retried");
         return loaded;
     }
 
-    /** Loads Android System Vulkan (Mode 2A) under independent host_sysvk_* breaker (WaylandServer.class -> HOST_SYSVK_LOCK). */
+    /** Loads Android System Vulkan unless this build's driver crashed while loading before (WaylandServer.class -> HOST_SYSVK_LOCK). */
     private static boolean initSystemVulkanHostGpu(Context ctx) {
+        boolean loaded = false;
+        String event;
         synchronized (TurnipStore.HOST_SYSVK_LOCK) {
-            TurnipStore.HostSysVkAttempt probeGuard = TurnipStore.beginHostSysVkProbe(ctx);
-            if (probeGuard.justTripped) {
-                AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland",
-                    "System Vulkan crashed on last load; circuit breaker tripped and fell back");
+            TurnipStore.HostGpuAttempt attempt = TurnipStore.prepareHostSysVkLoad(ctx);
+            event = attempt.event;
+            if (attempt.key != null) {
+                String err = "";
+                try {
+                    loaded = nativeInitGpu(null, WLGPU_TARGET_SYSVK);
+                    if (!loaded) err = nativeGpuError();
+                } finally {
+                    TurnipStore.finishHostSysVkLoad(ctx, attempt.key, loaded, err);
+                }
+                if (!loaded) event = "System Vulkan failed to initialize; it is not loaded again until retried";
             }
-            if (!probeGuard.allowed) return false;
-            String probeSummary;
-            try {
-                probeSummary = probeSystemVulkan();
-            } catch (Throwable t) {
-                TurnipStore.finishHostSysVkProbe(ctx);
-                throw t;
-            }
-            String fp = TurnipStore.sysVkFingerprint(probeSummary);
-            TurnipStore.HostSysVkAttempt loadAttempt = TurnipStore.beginHostSysVkLoad(ctx, fp);
-            if (loadAttempt.justTripped) {
-                AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland",
-                    "System Vulkan crashed on last load; circuit breaker tripped and fell back");
-            }
-            if (!loadAttempt.allowed) return false;
-            boolean loaded = false;
-            String err = "";
-            try {
-                loaded = nativeInitGpu(null, WLGPU_TARGET_SYSVK);
-                err = loaded ? "" : nativeGpuError();
-            } finally {
-                TurnipStore.finishHostSysVkLoad(ctx, loadAttempt.fingerprint, loaded, err);
-            }
-            if (!loaded) {
-                AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland",
-                    "System Vulkan failed to initialize; circuit breaker tripped: "
-                    + (err != null && !err.isEmpty() ? err : "unknown"));
-            }
-            return loaded;
         }
+        if (event != null) AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland", event);
+        return loaded;
     }
 
     private static void stopInternal() {
-        if (!started) return;
-        CastServer.stop();
-        started = false;
         synchronized (HUD_LOCK) { hudActiveCount = 0; }
         nativeStop();
         WaylandWindowRegistry.resetWindowCount();
@@ -630,7 +594,7 @@ public final class WaylandServer {
 
     public static void attachSurfaceNative(int winId, Surface surface, int dispW, int dispH,
                                     int virtW, int virtH, int scale120, int flags) {
-        if (started) nativeAttachSurface(winId, surface, dispW, dispH, virtW, virtH, scale120, flags);
+        if (isRunning()) nativeAttachSurface(winId, surface, dispW, dispH, virtW, virtH, scale120, flags);
     }
 
     public static void applyOrientation(Activity act, String orient, boolean allowReset) {
@@ -666,11 +630,11 @@ public final class WaylandServer {
     }
 
     public static void detachSurface(int winId) {
-        if (started) nativeDetachSurface(winId);
+        if (isRunning()) nativeDetachSurface(winId);
     }
 
     public static boolean detachSurfaceIfMatch(int winId, Surface expectedSurface) {
-        return started && winId > 0 && expectedSurface != null && nativeDetachSurfaceIfMatch(winId, expectedSurface);
+        return isRunning() && winId > 0 && expectedSurface != null && nativeDetachSurfaceIfMatch(winId, expectedSurface);
     }
 
     public static boolean isWindowImeActive(int winId) {
@@ -681,33 +645,9 @@ public final class WaylandServer {
         return WaylandWindowRegistry.isWindowPointerLocked(winId);
     }
 
-    public static boolean openStreamSink(Surface encSurface, int width, int height, int fps) {
-        return started && encSurface != null && encSurface.isValid() && width > 0 && height > 0 && fps > 0
-            && nativeStreamSinkOpen(encSurface, width, height, fps);
-    }
-    public static void closeStreamSink() {
-        if (started) nativeStreamSinkClose();
-    }
-    public static boolean setStreamLayout(int layoutEpoch, int[] winIds, int[] tileRects, int[] logicalSizes, int[] scales120) {
-        return started && winIds != null && tileRects != null && logicalSizes != null && scales120 != null
-            && nativeStreamSetLayout(layoutEpoch, winIds, tileRects, logicalSizes, scales120);
-    }
-    public static void streamResubmitLast() {
-        if (started) nativeStreamResubmitLast();
-    }
-    public static long streamSubmittedCount() {
-        return started ? nativeStreamSubmittedCount() : 0L;
-    }
-    public static boolean lookupStreamFrameMeta(long ptsUs, long[] outMeta) {
-        return started && outMeta != null && outMeta.length >= 2 && nativeStreamLookupMeta(ptsUs, outMeta);
-    }
-    public static void setStreamPointerLock(int winId, boolean locked) {
-        if (started && winId > 0) nativeStreamSetPointerLock(winId, locked);
-    }
-
     public static long openStreamSinkEx(Surface encSurface, Surface cursorParentSurface,
                                         int width, int height, int fps, int mode, long replaceToken) {
-        if (!started || encSurface == null || !encSurface.isValid()
+        if (!isRunning() || encSurface == null || !encSurface.isValid()
                 || width <= 0 || height <= 0 || fps <= 0) {
             return 0L;
         }
@@ -715,50 +655,25 @@ public final class WaylandServer {
             encSurface, cursorParentSurface, width, height, fps, mode, replaceToken);
     }
 
-    public static boolean closeStreamSinkToken(long ownerToken, boolean notifyRestore) {
-        return closeStreamSinkTokenBounded(ownerToken, notifyRestore, 0);
-    }
-
     public static boolean closeStreamSinkTokenBounded(
             long ownerToken, boolean notifyRestore, int maxWaitMs) {
-        if (!started || ownerToken <= 0L) return true;
+        if (!isRunning() || ownerToken <= 0L) return true;
         return nativeStreamSinkCloseToken(ownerToken, notifyRestore, Math.max(0, maxWaitMs));
     }
 
-    public static boolean setStreamLayoutToken(long ownerToken, int layoutEpoch, int[] winIds,
-                                               int[] tileRects, int[] logicalSizes, int[] scales120) {
-        return started && ownerToken > 0L
-            && winIds != null && tileRects != null && logicalSizes != null && scales120 != null
-            && nativeStreamSetLayoutToken(
-                ownerToken, layoutEpoch, winIds, tileRects, logicalSizes, scales120);
-    }
-
-    public static boolean streamResubmitLastToken(long ownerToken) {
-        return started && ownerToken > 0L && nativeStreamResubmitLastToken(ownerToken);
-    }
-
-    public static long streamSubmittedCountToken(long ownerToken) {
-        return started && ownerToken > 0L ? nativeStreamSubmittedCountToken(ownerToken) : 0L;
-    }
-
-    public static boolean lookupStreamFrameMetaToken(long ownerToken, long ptsUs, long[] outMeta) {
-        return started && ownerToken > 0L && outMeta != null && outMeta.length >= 2
-            && nativeStreamLookupMetaToken(ownerToken, ptsUs, outMeta);
-    }
-
     public static boolean desktopResizeSink(long ownerToken, int width, int height) {
-        return started && ownerToken > 0L && width > 0 && height > 0
+        return isRunning() && ownerToken > 0L && width > 0 && height > 0
             && nativeDesktopResizeSink(ownerToken, width, height);
     }
 
     public static void desktopSetPaused(long ownerToken, boolean paused) {
-        if (started && ownerToken > 0L) nativeDesktopSetPaused(ownerToken, paused);
+        if (isRunning() && ownerToken > 0L) nativeDesktopSetPaused(ownerToken, paused);
     }
 
     public static void desktopSetWindows(long ownerToken, int[] winIds, int[] logicalSizes,
                                          int[] scales120, int[] wmStateFlags, int[] culled,
                                          int count, float refreshHz) {
-        if (!started || ownerToken <= 0L || count < 0) return;
+        if (!isRunning() || ownerToken <= 0L || count < 0) return;
         if (count > 0 && (winIds == null || logicalSizes == null || scales120 == null
                 || wmStateFlags == null || culled == null)) {
             return;
@@ -769,7 +684,7 @@ public final class WaylandServer {
 
     public static boolean desktopSubmitScene(long ownerToken, int[] intData, float[] floatData,
                                              int layerCount, int clearColorArgb, int layoutEpoch) {
-        if (!started || ownerToken <= 0L || layerCount < 0) return false;
+        if (!isRunning() || ownerToken <= 0L || layerCount < 0) return false;
         if (layerCount > 0 && (intData == null || floatData == null)) return false;
         return nativeDesktopSubmitScene(
             ownerToken, intData, floatData, layerCount, clearColorArgb, layoutEpoch);
@@ -779,7 +694,7 @@ public final class WaylandServer {
                                                int dirtyX, int dirtyY, int dirtyW, int dirtyH,
                                                ByteBuffer rgbaDirectBuf, int byteOffset,
                                                int strideBytes) {
-        if (!started || ownerToken <= 0L || texId <= 0 || width <= 0 || height <= 0
+        if (!isRunning() || ownerToken <= 0L || texId <= 0 || width <= 0 || height <= 0
                 || rgbaDirectBuf == null || !rgbaDirectBuf.isDirect()
                 || byteOffset < 0 || strideBytes <= 0) {
             return false;
@@ -790,17 +705,17 @@ public final class WaylandServer {
     }
 
     public static void desktopFreeOverlay(long ownerToken, int texId) {
-        if (started && ownerToken > 0L && texId >= 0) nativeDesktopFreeOverlay(ownerToken, texId);
+        if (isRunning() && ownerToken > 0L && texId >= 0) nativeDesktopFreeOverlay(ownerToken, texId);
     }
 
     public static void desktopVsync(long ownerToken, long frameTimeNanos) {
-        if (started && ownerToken > 0L) nativeDesktopVsync(ownerToken, frameTimeNanos);
+        if (isRunning() && ownerToken > 0L) nativeDesktopVsync(ownerToken, frameTimeNanos);
     }
 
     public static void desktopUpdateCursor(long ownerToken, int targetWinId,
                                            float canvasXPx, float canvasYPx,
                                            int cursorShape, boolean visible) {
-        if (started && ownerToken > 0L) {
+        if (isRunning() && ownerToken > 0L) {
             nativeDesktopUpdateCursor(
                 ownerToken, targetWinId, canvasXPx, canvasYPx, cursorShape, visible);
         }
@@ -810,7 +725,7 @@ public final class WaylandServer {
                                      int canvasW, int canvasH, int densityDpi, int refreshMhz,
                                      int safeL, int safeT, int safeR, int safeB,
                                      int imeBottom, int flags) {
-        return started && ownerToken > 0L && sockPath != null && !sockPath.isEmpty()
+        return isRunning() && ownerToken > 0L && sockPath != null && !sockPath.isEmpty()
             && nativeWmIpcStart(ownerToken, sockPath, canvasW, canvasH, densityDpi, refreshMhz,
                                 safeL, safeT, safeR, safeB, imeBottom, flags);
     }
@@ -820,17 +735,17 @@ public final class WaylandServer {
     }
 
     public static boolean wmIpcIsConnected() {
-        return started && nativeWmIpcIsConnected();
+        return isRunning() && nativeWmIpcIsConnected();
     }
 
     public static boolean wmIpcWantsVsync() {
-        return started && nativeWmIpcWantsVsync();
+        return isRunning() && nativeWmIpcWantsVsync();
     }
 
     public static void wmIpcSendOutput(int canvasW, int canvasH, int densityDpi, int refreshMhz,
                                        int safeL, int safeT, int safeR, int safeB,
                                        int imeBottom, int flags) {
-        if (started) {
+        if (isRunning()) {
             nativeWmIpcSendOutput(canvasW, canvasH, densityDpi, refreshMhz,
                                   safeL, safeT, safeR, safeB, imeBottom, flags);
         }
@@ -839,44 +754,44 @@ public final class WaylandServer {
     public static void wmIpcSendWinMeta(boolean isUpdate, int winId, int parentId,
                                         int clientW, int clientH, int flags,
                                         String title, String appId) {
-        if (started && winId > 0) {
+        if (isRunning() && winId > 0) {
             nativeWmIpcSendWinMeta(isUpdate, winId, parentId, clientW, clientH, flags,
                                    title != null ? title : "", appId != null ? appId : "");
         }
     }
 
     public static void wmIpcSendWinClose(int winId) {
-        if (started && winId > 0) nativeWmIpcSendWinClose(winId);
+        if (isRunning() && winId > 0) nativeWmIpcSendWinClose(winId);
     }
 
     public static void wmIpcSendWinReq(int winId, int reqKind, int arg0, int arg1) {
-        if (started && winId > 0) nativeWmIpcSendWinReq(winId, reqKind, arg0, arg1);
+        if (isRunning() && winId > 0) nativeWmIpcSendWinReq(winId, reqKind, arg0, arg1);
     }
 
     public static void wmIpcSendVsync(long nowNs) {
-        if (started) nativeWmIpcSendVsync(nowNs);
+        if (isRunning()) nativeWmIpcSendVsync(nowNs);
     }
 
     public static void wmIpcSendKey(int timeMs, int evdevKey, int state,
                                     int modsDepressed, int modsLocked) {
-        if (started) nativeWmIpcSendKey(timeMs, evdevKey, state, modsDepressed, modsLocked);
+        if (isRunning()) nativeWmIpcSendKey(timeMs, evdevKey, state, modsDepressed, modsLocked);
     }
 
     public static void wmIpcSendBack() {
-        if (started) nativeWmIpcSendBack();
+        if (isRunning()) nativeWmIpcSendBack();
     }
 
     public static boolean wmIpcDispatchTouch(int action, int timeMs, int activeId, int count,
                                              int[] pointerIds, float[] xs, float[] ys) {
-        return started && nativeWmIpcDispatchTouch(action, timeMs, activeId, count, pointerIds, xs, ys);
+        return isRunning() && nativeWmIpcDispatchTouch(action, timeMs, activeId, count, pointerIds, xs, ys);
     }
 
     public static boolean wmIpcDispatchPointer(int kind, int timeMs, float x, float y, int arg) {
-        return started && nativeWmIpcDispatchPointer(kind, timeMs, x, y, arg);
+        return isRunning() && nativeWmIpcDispatchPointer(kind, timeMs, x, y, arg);
     }
 
     public static void updateDisplayInfo(int w, int h, int mmW, int mmH, int scale120, int refreshMhz) {
-        if (started && w > 0 && h > 0) {
+        if (isRunning() && w > 0 && h > 0) {
             nativeUpdateDisplayInfo(w, h, mmW, mmH, scale120, refreshMhz);
         }
     }
@@ -884,7 +799,7 @@ public final class WaylandServer {
     @SuppressWarnings("deprecation")
     public static void restoreDefaultDisplayInfo() {
         Context ctx = appCtx;
-        if (!started || ctx == null) return;
+        if (!isRunning() || ctx == null) return;
         Display d = null;
         DisplayManager dm = (DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
         if (dm != null) d = dm.getDisplay(Display.DEFAULT_DISPLAY);
@@ -913,14 +828,14 @@ public final class WaylandServer {
     }
 
     public static void setFocus(int winId, boolean focused) {
-        if (started) nativeSetFocus(winId, focused);
+        if (isRunning()) nativeSetFocus(winId, focused);
     }
     public static void setWindowRefreshRate(int winId, float refreshHz) {
-        if (started && winId > 0) nativeSetWindowRefreshRate(winId, refreshHz);
+        if (isRunning() && winId > 0) nativeSetWindowRefreshRate(winId, refreshHz);
     }
 
     public static void requestClose(int winId) {
-        if (started) nativeRequestClose(winId);
+        if (isRunning()) nativeRequestClose(winId);
         if (Looper.myLooper() == Looper.getMainLooper()) {
             if (WaylandWindowRegistry.markCloseRequested(winId)) {
                 WaylandWindowRegistry.notifyWindowChanged(winId);
@@ -935,92 +850,92 @@ public final class WaylandServer {
     }
 
     public static void onVsync(int winId, long frameTimeNanos) {
-        if (started) nativeVsync(winId, frameTimeNanos);
+        if (isRunning()) nativeVsync(winId, frameTimeNanos);
     }
 
     public static void pointer(int winId, int popupId, int kind, int timeMs, float x, float y, int arg) {
-        if (!started) return;
+        if (!isRunning()) return;
         if (kind == 1 || kind == 5) WaylandWindowRegistry.markInteracted(winId);
         nativePointer(winId, popupId, kind, timeMs, x, y, arg);
     }
 
     public static void pointerRelative(int winId, float dx, float dy, long timeUs) {
-        if (started && winId > 0) nativePointerRelative(winId, dx, dy, timeUs);
+        if (isRunning() && winId > 0) nativePointerRelative(winId, dx, dy, timeUs);
     }
 
     public static void unlockPointer(int winId) {
-        if (started && winId > 0) nativePointerUnlock(winId);
+        if (isRunning() && winId > 0) nativePointerUnlock(winId);
     }
 
     public static boolean hasActivePointerConstraint(int winId) {
-        return started && winId > 0 && nativeHasActivePointerConstraint(winId);
+        return isRunning() && winId > 0 && nativeHasActivePointerConstraint(winId);
     }
 
     public static boolean hasPointerPinch(int winId) {
-        return started && winId > 0 && nativeHasPointerPinch(winId);
+        return isRunning() && winId > 0 && nativeHasPointerPinch(winId);
     }
 
     public static void pointerGesture(int winId, int popupId, int kind, int phase, int timeMs, int fingers,
                                float x, float y, float dx, float dy, float scale, float rotation) {
-        if (!started || winId <= 0) return;
+        if (!isRunning() || winId <= 0) return;
         if (phase == 0) WaylandWindowRegistry.markInteracted(winId);
         nativePointerGesture(winId, popupId, kind, phase, timeMs, fingers, x, y, dx, dy, scale, rotation);
     }
 
     public static void setSoftCursor(int winId, boolean enabled) {
-        if (started && winId > 0) nativeSetSoftCursor(winId, enabled);
+        if (isRunning() && winId > 0) nativeSetSoftCursor(winId, enabled);
     }
 
     public static void setTabletCursorMode(int mode) {
-        if (started) nativeSetTabletCursorMode(mode);
+        if (isRunning()) nativeSetTabletCursorMode(mode);
     }
 
     public static void pointerMoveDelta(int winId, int timeMs, float dxLog, float dyLog) {
-        if (started && winId > 0) nativePointerMoveDelta(winId, timeMs, dxLog, dyLog);
+        if (isRunning() && winId > 0) nativePointerMoveDelta(winId, timeMs, dxLog, dyLog);
     }
 
     public static void pointerButtonAtCursor(int winId, int timeMs, int button, boolean down) {
-        if (!started || winId <= 0) return;
+        if (!isRunning() || winId <= 0) return;
         if (down) WaylandWindowRegistry.markInteracted(winId);
         nativePointerButtonAtCursor(winId, timeMs, button, down);
     }
 
     public static void pointerAxisAtCursor(int winId, int timeMs, float vAxisLog, float hAxisLog, int axisFlags) {
-        if (started && winId > 0) nativePointerAxisAtCursor(winId, timeMs, vAxisLog, hAxisLog, axisFlags);
+        if (isRunning() && winId > 0) nativePointerAxisAtCursor(winId, timeMs, vAxisLog, hAxisLog, axisFlags);
     }
 
     public static void pointerCtrlWheelAtCursor(int winId, int timeMs, int discreteSteps) {
-        if (!started || winId <= 0 || discreteSteps == 0) return;
+        if (!isRunning() || winId <= 0 || discreteSteps == 0) return;
         WaylandWindowRegistry.markInteracted(winId);
         nativePointerCtrlWheelAtCursor(winId, timeMs, discreteSteps);
     }
 
     public static void pointerGestureAtCursor(int winId, int kind, int phase, int timeMs, int fingers,
                                        float dxLog, float dyLog, float scale, float rotation) {
-        if (!started || winId <= 0) return;
+        if (!isRunning() || winId <= 0) return;
         if (phase == 0) WaylandWindowRegistry.markInteracted(winId);
         nativePointerGestureAtCursor(winId, kind, phase, timeMs, fingers, dxLog, dyLog, scale, rotation);
     }
 
     public static boolean getSoftCursorPos(int winId, float[] outXY) {
-        if (!started || winId <= 0) {
+        if (!isRunning() || winId <= 0) {
             if (outXY != null && outXY.length >= 2) { outXY[0] = -1f; outXY[1] = -1f; }
             return false;
         }
         return nativeGetSoftCursorPos(winId, outXY);
     }
 
-    public static boolean hasTouch(int winId) { return started && winId > 0 && nativeHasTouch(winId); }
-    public static boolean hasTextInput(int winId) { return started && winId > 0 && nativeHasTextInput(winId); }
-    public static boolean hasActiveTextInput(int winId) { return started && winId > 0 && nativeHasActiveTextInput(winId); }
-    public static boolean hasTablet(int winId) { return started && winId > 0 && nativeHasTablet(winId); }
+    public static boolean hasTouch(int winId) { return isRunning() && winId > 0 && nativeHasTouch(winId); }
+    public static boolean hasTextInput(int winId) { return isRunning() && winId > 0 && nativeHasTextInput(winId); }
+    public static boolean hasActiveTextInput(int winId) { return isRunning() && winId > 0 && nativeHasActiveTextInput(winId); }
+    public static boolean hasTablet(int winId) { return isRunning() && winId > 0 && nativeHasTablet(winId); }
 
     public static int clientPid(int winId) {
-        return started && winId > 0 ? nativeClientPid(winId) : 0;
+        return isRunning() && winId > 0 ? nativeClientPid(winId) : 0;
     }
 
     public static boolean isWindowOpen(int winId) {
-        return started && WaylandWindowRegistry.isWindowOpen(winId);
+        return isRunning() && WaylandWindowRegistry.isWindowOpen(winId);
     }
 
     public static boolean isX11Window(int winId) {
@@ -1040,19 +955,19 @@ public final class WaylandServer {
     }
 
     public static boolean dndEnter(int winId, float x, float y, String[] mimes) {
-        return started && winId > 0 && nativeDndEnter(winId, x, y, mimes);
+        return isRunning() && winId > 0 && nativeDndEnter(winId, x, y, mimes);
     }
 
     public static boolean dndMotion(int winId, int timeMs, float x, float y) {
-        return started && winId > 0 && nativeDndMotion(winId, timeMs, x, y);
+        return isRunning() && winId > 0 && nativeDndMotion(winId, timeMs, x, y);
     }
 
     public static void dndLeave(int winId) {
-        if (started && winId > 0) nativeDndLeave(winId);
+        if (isRunning() && winId > 0) nativeDndLeave(winId);
     }
 
     public static boolean dndDrop(int winId, float x, float y, List<DndLogic.PayloadEntry> entries) {
-        if (!started || winId <= 0 || entries == null || entries.isEmpty()) return false;
+        if (!isRunning() || winId <= 0 || entries == null || entries.isEmpty()) return false;
         int n = Math.min(entries.size(), DndLogic.MAX_OFFER_MIMES);
         String[] mimes = new String[n];
         byte[][] payloads = new byte[n][];
@@ -1068,7 +983,7 @@ public final class WaylandServer {
     }
 
     public static void touch(int winId, int popupId, int kind, int timeMs, int pid, float x, float y) {
-        if (!started) return;
+        if (!isRunning()) return;
         if (kind == 0) WaylandWindowRegistry.markInteracted(winId);
         nativeTouch(winId, popupId, kind, timeMs, pid, x, y);
     }
@@ -1076,47 +991,47 @@ public final class WaylandServer {
     public static void tablet(int winId, int popupId, int kind, int toolKind, int timeMs,
                        float x, float y, float pressure, float distance,
                        float tiltXDeg, float tiltYDeg, int buttons) {
-        if (!started) return;
+        if (!isRunning()) return;
         if (kind == 1 || buttons != 0) WaylandWindowRegistry.markInteracted(winId);
         nativeTablet(winId, popupId, kind, toolKind, timeMs, x, y, pressure, distance, tiltXDeg, tiltYDeg, buttons);
     }
 
     public static void key(int winId, int timeMs, int evdevKey, int state, int modsDepressed, int modsLocked) {
-        if (!started) return;
+        if (!isRunning()) return;
         if (state == 1) WaylandWindowRegistry.markInteracted(winId);
         nativeKey(winId, timeMs, evdevKey, state, modsDepressed, modsLocked);
     }
 
     public static void setVirtualModifiers(int winId, int virtMask) {
-        if (!started || winId <= 0) return;
+        if (!isRunning() || winId <= 0) return;
         if (virtMask != 0) WaylandWindowRegistry.markInteracted(winId);
         nativeSetVirtualModifiers(winId, virtMask);
     }
 
-    public static boolean dismissPopups(int winId) { return started && nativeDismissPopups(winId); }
+    public static boolean dismissPopups(int winId) { return isRunning() && nativeDismissPopups(winId); }
 
     public static void imeUpdate(int winId, int delBefore, int delAfter,
                           byte[] commitUtf8, byte[] preeditUtf8, int preeditCursor) {
-        if (!started) return;
+        if (!isRunning()) return;
         WaylandWindowRegistry.markInteracted(winId);
         nativeImeUpdate(winId, delBefore, delAfter, commitUtf8, preeditUtf8, preeditCursor);
     }
 
     public static void setHostClipboardNative(byte[] utf8) {
-        if (started) nativeSetHostClipboard(utf8);
+        if (isRunning()) nativeSetHostClipboard(utf8);
     }
 
     public static void setClipboardDirNative(String dir) {
-        if (started) nativeSetClipboardDir(dir);
+        if (isRunning()) nativeSetClipboardDir(dir);
     }
 
     public static int selectionGen() {
-        return started ? nativeSelectionGen() : 0;
+        return isRunning() ? nativeSelectionGen() : 0;
     }
 
     public static boolean setHostClipboardRichNative(int expectedGen, byte[] utf8,
                                               String[] mimes, String[] filePaths) {
-        return started && nativeSetHostClipboardRich(expectedGen, utf8, mimes, filePaths);
+        return isRunning() && nativeSetHostClipboardRich(expectedGen, utf8, mimes, filePaths);
     }
 
     public static void syncClipboardFromAndroid(Context ctx) {
@@ -1124,7 +1039,7 @@ public final class WaylandServer {
     }
 
     public static void setAllowDataControl(boolean allow) {
-        if (started) nativeSetAllowDataControl(allow);
+        if (isRunning()) nativeSetAllowDataControl(allow);
     }
 
     /** Must be called on the main thread while fg is in the foreground. */
@@ -1280,23 +1195,11 @@ public final class WaylandServer {
         int virtW, int virtH, int scale120, int flags);
     private static native void nativeDetachSurface(int winId);
     private static native boolean nativeDetachSurfaceIfMatch(int winId, Surface expectedSurface);
-    private static native boolean nativeStreamSinkOpen(Surface encSurface, int width, int height, int fps);
-    private static native void nativeStreamSinkClose();
-    private static native boolean nativeStreamSetLayout(int layoutEpoch, int[] winIds, int[] tileRects, int[] logicalSizes, int[] scales120);
-    private static native void nativeStreamResubmitLast();
-    private static native long nativeStreamSubmittedCount();
-    private static native boolean nativeStreamLookupMeta(long ptsUs, long[] outMeta);
-    private static native void nativeStreamSetPointerLock(int winId, boolean locked);
     private static native long nativeStreamSinkOpenEx(
         Surface encSurface, Surface cursorParentSurface,
         int width, int height, int fps, int mode, long replaceToken);
     private static native boolean nativeStreamSinkCloseToken(
         long ownerToken, boolean notifyRestore, int maxWaitMs);
-    private static native boolean nativeStreamSetLayoutToken(
-        long ownerToken, int layoutEpoch, int[] winIds, int[] tileRects, int[] logicalSizes, int[] scales120);
-    private static native boolean nativeStreamResubmitLastToken(long ownerToken);
-    private static native long nativeStreamSubmittedCountToken(long ownerToken);
-    private static native boolean nativeStreamLookupMetaToken(long ownerToken, long ptsUs, long[] outMeta);
     private static native boolean nativeDesktopResizeSink(long ownerToken, int width, int height);
     private static native void nativeDesktopSetPaused(long ownerToken, boolean paused);
     private static native void nativeDesktopSetWindows(
@@ -1393,7 +1296,7 @@ public final class WaylandServer {
         synchronized (HUD_LOCK) {
             c = ++hudActiveCount;
         }
-        if (c == 1 && started) nativeSetHudEnabled(true);
+        if (c == 1 && isRunning()) nativeSetHudEnabled(true);
     }
 
     public static void releaseHud() {
@@ -1402,11 +1305,11 @@ public final class WaylandServer {
             if (hudActiveCount <= 0) return;
             c = --hudActiveCount;
         }
-        if (c == 0 && started) nativeSetHudEnabled(false);
+        if (c == 0 && isRunning()) nativeSetHudEnabled(false);
     }
 
     public static long windowHudStats(int winId) {
-        return started && winId > 0 ? nativeWindowHudStats(winId) : 0L;
+        return isRunning() && winId > 0 ? nativeWindowHudStats(winId) : 0L;
     }
 
     private static native void nativeSetAllowDataControl(boolean allow);

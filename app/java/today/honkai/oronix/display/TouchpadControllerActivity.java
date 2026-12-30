@@ -39,6 +39,7 @@ import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.input.CapturedMouseController;
 import today.honkai.oronix.input.ExternalStylusController;
 import today.honkai.oronix.input.GraphicsTabletLogic;
+import today.honkai.oronix.input.InputPrefs;
 import today.honkai.oronix.input.KeyBridgeClient;
 import today.honkai.oronix.input.KeyBridgeHost;
 import today.honkai.oronix.input.KeyBridgeLogic;
@@ -49,8 +50,10 @@ import today.honkai.oronix.input.WaylandImeController;
 import today.honkai.oronix.input.WaylandImeHost;
 import today.honkai.oronix.input.WaylandKeyHost;
 import today.honkai.oronix.input.WaylandKeyboardController;
+import today.honkai.oronix.platform.AppProcessRunner;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.ReliabilityUi;
+import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.TerminalActivity;
 import today.honkai.oronix.ui.SettingsSectionActivity;
 
@@ -146,7 +149,7 @@ public final class TouchpadControllerActivity extends Activity
         if (isAlive() && isStartMenuOpen()) startMenu.onInstanceStateChanged();
     };
 
-    private final LinuxService.LaunchListener startMenuLaunchListener = new LinuxService.LaunchListener() {
+    private final AppProcessRunner.LaunchListener startMenuLaunchListener = new AppProcessRunner.LaunchListener() {
         @Override public void onAppExited(int token, int exitCode, String tail) {
             PendingStartLaunch psl = pendingStartLaunches.get(token);
             if (psl == null) return;
@@ -183,7 +186,7 @@ public final class TouchpadControllerActivity extends Activity
         new ExternalDisplayController.ExternalDisplayListener() {
             @Override public void onExternalStateChanged() {
                 if (!isAlive()) return;
-                String curMode = PrefsStore.getExtHwKbdMode(TouchpadControllerActivity.this);
+                String curMode = DisplayPrefs.getExtHwKbdMode(TouchpadControllerActivity.this);
                 if (!curMode.equals(lastObservedHwKbdMode)) {
                     lastObservedHwKbdMode = curMode;
                     if (ime != null) ime.syncHardwareKeyboardPolicy();
@@ -216,8 +219,8 @@ public final class TouchpadControllerActivity extends Activity
         wideLandscape = ExternalDisplayLogic.isWideLandscapeLayout(initCfg.screenWidthDp, isLandscape);
         modBarRight = PrefsStore.isExtModBarRight(this);
         oledDimmed = PrefsStore.isExtOledDimEnabled(this);
-        String initDockPos = PrefsStore.getExtDockPos(this);
-        lastObservedHwKbdMode = PrefsStore.getExtHwKbdMode(this);
+        String initDockPos = DisplayPrefs.getExtDockPos(this);
+        lastObservedHwKbdMode = DisplayPrefs.getExtHwKbdMode(this);
 
         railLogic = new ModifierRailLogic(railListener);
         railLogic.setEnabled(true);
@@ -239,7 +242,7 @@ public final class TouchpadControllerActivity extends Activity
         if (!attachedToController) { finish(); return; }
 
         WaylandServer.addWindowListener(winListener);
-        LinuxService.addLaunchListener(startMenuLaunchListener);
+        AppProcessRunner.addLaunchListener(startMenuLaunchListener);
         registerBackCallback();
         syncModifierBarVisuals();
         syncCaptureChip();
@@ -347,19 +350,19 @@ public final class TouchpadControllerActivity extends Activity
         ExternalDisplayController ext = ExternalDisplayController.getInstance();
         ext.onControllerResumed(this);
         ext.addListener(extSettingsListener);
-        LinuxService.addStateListener(linuxStateListener);
+        SessionManager.addStateListener(linuxStateListener);
         if (activeWinId > 0) {
             WaylandServer.setSoftCursor(activeWinId, true);
             if (hasWindowFocus() && !isStartMenuOpen()) WaylandServer.setFocus(activeWinId, true);
         }
-        String curHwKbd = PrefsStore.getExtHwKbdMode(this);
+        String curHwKbd = DisplayPrefs.getExtHwKbdMode(this);
         boolean hwKbdChanged = !curHwKbd.equals(lastObservedHwKbdMode);
         lastObservedHwKbdMode = curHwKbd;
         ime.onResume();
         if (hwKbdChanged) ime.syncHardwareKeyboardPolicy();
         ime.syncHwX11Ime(getResources().getConfiguration());
         ime.syncManualImeButton();
-        dockView.applyPosition(PrefsStore.getExtDockPos(this), false, attachedToController, activeWinId);
+        dockView.applyPosition(DisplayPrefs.getExtDockPos(this), false, attachedToController, activeWinId);
         if (stylusController != null) stylusController.onResume();
         syncHudState(false);
         applyOledDimState();
@@ -379,7 +382,7 @@ public final class TouchpadControllerActivity extends Activity
         resumed = false;
         KeyBridgeClient.getInstance().detachHost(this);
         dismissDockMenu(); dismissStartMenu();
-        LinuxService.removeStateListener(linuxStateListener);
+        SessionManager.removeStateListener(linuxStateListener);
         ExternalDisplayController.getInstance().removeListener(extSettingsListener);
         DimWakeContainer.applyOledWindowBrightness(getWindow(), false);
         keyboard.resetEscapeState();
@@ -463,8 +466,8 @@ public final class TouchpadControllerActivity extends Activity
         dismissDockMenu(); dismissStartMenu();
         pendingStartLaunches.clear();
         if (mouseController != null) mouseController.clearRestoreFlags();
-        LinuxService.removeStateListener(linuxStateListener);
-        LinuxService.removeLaunchListener(startMenuLaunchListener);
+        SessionManager.removeStateListener(linuxStateListener);
+        AppProcessRunner.removeLaunchListener(startMenuLaunchListener);
         ExternalDisplayController.getInstance().removeListener(extSettingsListener);
         DimWakeContainer.applyOledWindowBrightness(getWindow(), false);
         WaylandServer.removeWindowListener(winListener);
@@ -897,14 +900,18 @@ public final class TouchpadControllerActivity extends Activity
 
     private void launchAppFromStartMenu(Instance inst, AppCatalog.LinuxApp app) {
         if (inst == null || app == null || app.desktopWm || !isAlive()) return;
-        if (app.terminal) { startActivity(TerminalActivity.buildDedicatedIntent(this, inst.id, app.key)); return; }
+        if (app.terminal) {
+            WaylandTaskController.startActivityOnCallerDisplay(
+                this, TerminalActivity.buildDedicatedIntent(this, inst.id, app.key));
+            return;
+        }
         if (WaylandServer.launchPendingBalWindow(this, inst.id, app.key, app.wmClass, app.execBase)) return;
         long now = SystemClock.uptimeMillis();
         for (int i = pendingStartLaunches.size() - 1; i >= 0; i--) {
             PendingStartLaunch stale = pendingStartLaunches.valueAt(i);
             if (stale == null || (now - stale.launchedAtMs) > 30_000L) pendingStartLaunches.removeAt(i);
         }
-        int token = LinuxService.nextLaunchToken();
+        int token = AppProcessRunner.nextLaunchToken();
         pendingStartLaunches.put(token, new PendingStartLaunch(inst.id, app, now));
         LinuxService.launchApp(this, inst.id, app.key, token);
         Toast.makeText(this, I18n.t(S.launch_starting, app.name), Toast.LENGTH_SHORT).show();
@@ -968,7 +975,7 @@ public final class TouchpadControllerActivity extends Activity
     }
     @Override public float getImeCursorDensity() { return ExternalDisplayController.getInstance().externalDispPxPerLogicalPx(); }
     @Override public void onImeButtonStateChanged(boolean s, boolean active, boolean en, boolean ad) { imeBtnActive = active; syncKbdButton(); }
-    @Override public String getHwKbdMode() { return PrefsStore.getExtHwKbdMode(this); }
+    @Override public String getHwKbdMode() { return DisplayPrefs.getExtHwKbdMode(this); }
     @Override public int getActiveVirtualModMask() { return railLogic != null ? railLogic.getActiveVirtualModMask() : 0; }
 
     @Override public int getKeyWinId() { return activeWinId; }
@@ -981,7 +988,7 @@ public final class TouchpadControllerActivity extends Activity
     @Override public boolean shouldSuppressMouseNavKey(int keyCode, long nowMs) { return mouseController != null && mouseController.shouldSuppressMouseNavKey(keyCode, nowMs); }
     @Override public void onStylusEraserToggle() { if (stylusController != null) stylusController.toggleStylusEraser(); }
     @Override public boolean onExternalAltTab(boolean reverse) { return ExternalDisplayController.getInstance().cycleWindow(reverse); }
-    @Override public KeybindingLogic.Config getKeybindingConfig() { return PrefsStore.getKeybindings(this); }
+    @Override public KeybindingLogic.Config getKeybindingConfig() { return InputPrefs.getKeybindings(this); }
     @Override public int getKeyContextFlags() {
         return KeybindingLogic.CTX_EXTERNAL_DISPLAY
             | (isPointerLockedOrCaptured() ? KeybindingLogic.CTX_POINTER_LOCKED : 0)

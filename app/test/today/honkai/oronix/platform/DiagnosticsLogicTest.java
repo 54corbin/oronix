@@ -1,8 +1,10 @@
 package today.honkai.oronix.platform;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import today.honkai.oronix.core.AppLogStore;
 
 public final class DiagnosticsLogicTest {
     private static int passed = 0;
@@ -17,6 +19,18 @@ public final class DiagnosticsLogicTest {
             throw new AssertionError("FAIL: " + msg + " (expected=" + expected + ", actual=" + actual + ")");
         }
         passed++;
+    }
+
+    private static DiagnosticsLogic.InstanceSummary instSummary(
+            String distroLabel, String backend, boolean fakeRoot, boolean zinkEnabled,
+            boolean running, String gpuState, String guestTurnip,
+            int appCount, long cachedSizeBytes, int bindCount,
+            boolean sharedSsh, boolean customProxy, String mirrorMode,
+            DiagnosticsLogic.RuntimeProbe runtimeProbe) {
+        return new DiagnosticsLogic.InstanceSummary(
+            distroLabel, backend, fakeRoot, zinkEnabled, running, gpuState, guestTurnip,
+            appCount, cachedSizeBytes, bindCount, sharedSsh, customProxy, mirrorMode,
+            runtimeProbe, "", Collections.emptyList(), "");
     }
 
     private static void testTermWsOriginValidation() {
@@ -160,7 +174,7 @@ public final class DiagnosticsLogicTest {
 
     private static void testReportBuildingAndHelpers() {
         checkEq("tuna", DiagnosticsLogic.sanitizeMirrorId("TUNA"), "builtin mirror kept");
-        checkEq("official", DiagnosticsLogic.sanitizeMirrorId("official"), "official kept");
+        checkEq("official", DiagnosticsLogic.sanitizeMirrorId("official"), "cache.nixos.org id kept");
         checkEq("manual", DiagnosticsLogic.sanitizeMirrorId("manual"), "manual kept");
         checkEq("custom", DiagnosticsLogic.sanitizeMirrorId("my-private-corp-mirror"), "custom mirror collapsed");
         checkEq("default", DiagnosticsLogic.sanitizeMirrorId(""), "blank mirror -> default");
@@ -195,11 +209,11 @@ public final class DiagnosticsLogicTest {
             .computeHealthLevel("OK")
             .thermalStatus(ReliabilityLogic.THERMAL_NONE)
             .gpuRenderer("Adreno (TM) 830")
-            .recommendedTurnipVariant("A8xx")
+            .matchingGpuDrivers("turnip-a8xx")
             .globalGpuStateLabel("TURNIP_ZINK (Turnip + Zink)")
             .waylandGpuStatusDetail("Turnip dmabuf (UBWC, async sync_fd)")
             .hostTurnipVersion("v27.0.0-A8xx · 4.2 MB · SHA-256 1234abcd")
-            .hostTurnipBreakerError("")
+            .hostDriverLoadError("")
             .globalZinkEnabled(true)
             .customVkIcdSet(false)
             .compatGlycinDisabled(true)
@@ -228,6 +242,7 @@ public final class DiagnosticsLogicTest {
             .connectedGamepadCount(2)
             .usbBridgeSummary("on · state=connected · sig=ok · proto=v1 · policy=ask · devices=1 · server=running")
             .usbStorageSummary("enabled, 2 volume(s)")
+            .apiBridgeSummary("on · state=connected · sig=ok · bound=yes · proto=v1 · server=running · instances=1 · calls=2 · termuxCompat=on")
             .activePortalCount(1)
             .runningInstanceCount(1)
             .openWindowCount(2)
@@ -235,8 +250,8 @@ public final class DiagnosticsLogicTest {
             .runningTerminalCount(1)
             .sharedNixSizeBytes(2L * 1024 * 1024 * 1024)
             .instances(Collections.singletonList(
-                new DiagnosticsLogic.InstanceSummary("Nix", "janux", false, true, true,
-                    "TURNIP_ZINK", "v27.0.0 · A8xx", 12, 512L * 1024 * 1024, 2, false, true, "global")))
+                instSummary("Nix", "janux", false, true, true,
+                    "TURNIP_ZINK", "v27.0.0 · A8xx", 12, 512L * 1024 * 1024, 2, false, true, "global", null)))
             .eventLogs(Collections.singletonList("[17:59:00] [net] proxy http://alice:pass123@10.0.0.1:7890"))
             .appLogs(Collections.singletonList("[17:59:01] [app] loading /nix/store/abc-mesa/lib from /home/alice/work"))
             .nativeLogcat(Arrays.asList(
@@ -249,7 +264,7 @@ public final class DiagnosticsLogicTest {
         check(report.contains("Oronix Diagnostics Report (Redacted)"), "header present");
         check(report.contains("SM8750P") && report.contains("API 35") && report.contains("6.6.118-android15"), "device/kernel present");
         check(report.contains("TURNIP_ZINK") && report.contains("Turnip dmabuf (UBWC, async sync_fd)"), "GPU state present");
-        check(report.contains("Host Circuit Breaker: ok"), "breaker ok");
+        check(report.contains("Host Driver Load: ok"), "host driver load ok");
         check(report.contains("Chromium/Electron vGBM: disabled (experimental; host dma-heap import: no)\n"),
             "vGBM default disabled telemetry present");
         check(report.contains("Guest Present Sync: not needed\n"),
@@ -272,6 +287,8 @@ public final class DiagnosticsLogicTest {
             "UsbBridge summary line present in report");
         check(report.contains("USB Storage (/mnt/usb): enabled, 2 volume(s)\n"),
             "USB Storage summary line present in report");
+        check(report.contains("ApiBridge: on · state=connected · sig=ok · bound=yes · proto=v1 · server=running · instances=1 · calls=2 · termuxCompat=on\n"),
+            "ApiBridge summary line present in report");
         String sdlHidReport = DiagnosticsLogic.buildReport(DiagnosticsLogic.Snapshot.builder()
             .usbBridgeSummary("on · state=connected · server=running")
             .usbSdlHidLibusb(true)
@@ -307,6 +324,8 @@ public final class DiagnosticsLogicTest {
             "default GitHub token reported as none");
         check(idleReport.contains("Services: Wayland=stopped · PulseAudio=stopped · Gamepad=stopped (0 connected) · Portal=0 active"),
             "stopped services report formats Gamepad & Portal cleanly");
+        check(!idleReport.contains("ApiBridge:"),
+            "empty apiBridgeSummary omits ApiBridge line cleanly");
 
         /* Active phantom cap includes (Android cap: 32); API 30 omits it */
         String activeCapReport = DiagnosticsLogic.buildReport(DiagnosticsLogic.Snapshot.builder()
@@ -331,9 +350,9 @@ public final class DiagnosticsLogicTest {
             .generatedAtUtc("2026-12-24T12:00:00Z")
             .appVersion("0.5.4")
             .gpuRenderer("Immortalis-G925 MC12")
-            .recommendedTurnipVariant("panvk/PanVK-Universal")
+            .matchingGpuDrivers("panvk")
             .hostGpuMode("auto")
-            .hostSysVkBreakerError("vk_missing_drm_mod")
+            .sysVkLoadError("vk_missing_drm_mod")
             .systemVulkanProbe("dev=Immortalis-G925 api=1.3.296 drv=0x5200 dmabuf=1 drm_mod=1 ahb=1 sync_fd=1")
             .deviceNodeProbes(Arrays.asList(
                 "/dev/kgsl-3d0: missing (ENOENT)",
@@ -346,7 +365,8 @@ public final class DiagnosticsLogicTest {
         String gpuReport = DiagnosticsLogic.buildReport(gpuSnap);
         check(gpuReport.startsWith(DiagnosticsLogic.REPORT_HEADER_PREFIX), "report starts with CONTRACT_DIAG header");
         check(gpuReport.contains("Host GPU Mode: auto"), "hostGpuMode present");
-        check(gpuReport.contains("Host SysVk Circuit Breaker: TRIPPED (vk_missing_drm_mod)"), "sysvk breaker present");
+        check(gpuReport.contains("System Vulkan Load: not loaded (vk_missing_drm_mod)"), "System Vulkan load error present");
+        check(gpuReport.contains("GPU Renderer: Immortalis-G925 MC12 (matching drivers: panvk)\n"), "matching drivers present");
         check(gpuReport.contains("System Vulkan Probe: dev=Immortalis-G925 api=1.3.296"), "sysvk probe present");
         check(gpuReport.contains("GPU Device Nodes:") && gpuReport.contains("/dev/mali0: mode=0666 open(O_RDONLY)=ok"),
             "device nodes section present");
@@ -516,30 +536,20 @@ public final class DiagnosticsLogicTest {
         check(DiagnosticsLogic.extractBoundedTailLines("  \r\n\t ", 15, 240).isEmpty(), "blank tail -> empty");
         check(DiagnosticsLogic.extractBoundedTailLines("abc", 0, 240).isEmpty(), "zero maxLines -> empty");
 
-        /* GPU variant mismatch + isolated process exit tag rendering */
-        DiagnosticsLogic.Snapshot mismatchSnap = DiagnosticsLogic.Snapshot.builder()
+        /* Isolated process exit tag rendering */
+        DiagnosticsLogic.Snapshot exitSnap = DiagnosticsLogic.Snapshot.builder()
             .gpuRenderer("Adreno (TM) 720")
-            .recommendedTurnipVariant("turnip/710-720-Test")
-            .gpuVariantWarning("HOST_GUEST_AND_RECOMMENDED_MISMATCH (host=710-720-Test, guest=Standard, rec=710-720-Test)")
             .recentAppExits(Arrays.asList(
                 new DiagnosticsLogic.ExitSummary("2026-12-24T23:59:15Z", 13, 0, "[ISOLATED NOT NEEDED]", "isolated"),
                 new DiagnosticsLogic.ExitSummary("2026-12-24T23:59:15Z", 10, 0, "iAwareF[SystemManagerSwipeUp]")))
-            .instances(Collections.singletonList(new DiagnosticsLogic.InstanceSummary(
-                "Nix", "janux", false, true, true, "TURNIP_ZINK", "v27.0.0 · Standard",
-                4, -1L, 2, false, false, "global",
-                "HOST_GUEST_AND_RECOMMENDED_MISMATCH (host=710-720-Test, guest=Standard, rec=710-720-Test)")))
             .build();
-        String mismatchReport = DiagnosticsLogic.buildReport(mismatchSnap);
-        check(mismatchReport.contains("GPU Variant Warning: HOST_GUEST_AND_RECOMMENDED_MISMATCH (host=710-720-Test, guest=Standard, rec=710-720-Test)\n"),
-            "top-level GPU Variant Warning line rendered");
-        check(mismatchReport.contains(" · variantWarn=HOST_GUEST_AND_RECOMMENDED_MISMATCH (host=710-720-Test, guest=Standard, rec=710-720-Test) · apps=4"),
-            "per-instance variantWarn rendered");
-        check(mismatchReport.contains("[2026-12-24T23:59:15Z] [isolated] OTHER (reason=13, status=0): [ISOLATED NOT NEEDED]"),
+        String exitReport = DiagnosticsLogic.buildReport(exitSnap);
+        check(exitReport.contains("[2026-12-24T23:59:15Z] [isolated] OTHER (reason=13, status=0): [ISOLATED NOT NEEDED]"),
             "isolated exit tag rendered");
-        check(mismatchReport.contains("[2026-12-24T23:59:15Z] USER_REQUESTED (reason=10, status=0): iAwareF[SystemManagerSwipeUp]"),
+        check(exitReport.contains("[2026-12-24T23:59:15Z] USER_REQUESTED (reason=10, status=0): iAwareF[SystemManagerSwipeUp]"),
             "main process exit omits tag");
 
-        /* Runtime ABI mismatch & bootstrap cache telemetry */
+        /* Runtime ABI mismatch & core environment telemetry */
         DiagnosticsLogic.Snapshot abiSnap = DiagnosticsLogic.Snapshot.builder()
             .socModel("Tensor G3")
             .abi("x86_64")
@@ -548,13 +558,13 @@ public final class DiagnosticsLogicTest {
             .abiWarning("TRANSLATED_MISMATCH (kernel=x86_64, janux=arm64-v8a)")
             .kernelRelease("5.15.41-android13")
             .kernelMachine("x86_64")
-            .bootstrapCacheLabel("not cached")
+            .coreEnvLabel("missing")
             .build();
         String abiReport = DiagnosticsLogic.buildReport(abiSnap);
         check(abiReport.contains("Runtime ABI: janux=arm64-v8a · 64-bit ABIs=x86_64, arm64-v8a · WARN: TRANSLATED_MISMATCH (kernel=x86_64, janux=arm64-v8a)\n"),
             "Runtime ABI mismatch line rendered: " + abiReport);
-        check(abiReport.contains("Bootstrap Cache: not cached\n"),
-            "Bootstrap Cache line rendered");
+        check(abiReport.contains("Core Environment: missing\n"),
+            "Core Environment line rendered");
     }
 
     private static void testRuntimeProbeDiagnostics() {
@@ -597,15 +607,15 @@ public final class DiagnosticsLogicTest {
             DiagnosticsLogic.formatInstanceRuntimeProbe(
                 new DiagnosticsLogic.RuntimeProbe(true, true, false, false, false, false, false, false)),
             "healthy minimal CLI instance");
-        checkEq("MISSING(xwayland-display)",
+        checkEq("MISSING(xwayland-socket)",
             DiagnosticsLogic.formatInstanceRuntimeProbe(
                 new DiagnosticsLogic.RuntimeProbe(true, true, true, false, true, true, true, true)),
-            "missing xwayland-display surfaced");
+            "missing xwayland-socket surfaced");
         checkEq("MISSING(bus,wl-dmabuf)",
             DiagnosticsLogic.formatInstanceRuntimeProbe(
                 new DiagnosticsLogic.RuntimeProbe(true, true, true, true, true, false, true, false)),
             "missing bus and wl-dmabuf surfaced");
-        checkEq("MISSING(xwayland-display,bus,wl-dmabuf)",
+        checkEq("MISSING(xwayland-socket,bus,wl-dmabuf)",
             DiagnosticsLogic.formatInstanceRuntimeProbe(
                 new DiagnosticsLogic.RuntimeProbe(true, true, true, false, true, false, true, false)),
             "all three missing markers surfaced");
@@ -616,10 +626,9 @@ public final class DiagnosticsLogicTest {
             .waylandSocketState(DiagnosticsLogic.PROBE_OK)
             .pulseRunning(true)
             .runningInstanceCount(1)
-            .instances(Collections.singletonList(new DiagnosticsLogic.InstanceSummary(
+            .instances(Collections.singletonList(instSummary(
                 "Nix", "janux", false, true, true, "TURNIP_ZINK", "v27.0.0 · Standard",
-                5, 1024L * 1024L, 2, false, false, "global", "",
-                new DiagnosticsLogic.RuntimeProbe(true, true, true, true, true, true, true, true))))
+                5, 1024L * 1024L, 2, false, false, "global", new DiagnosticsLogic.RuntimeProbe(true, true, true, true, true, true, true, true))))
             .build();
         String healthyReport = DiagnosticsLogic.buildReport(healthySnap);
         check(healthyReport.contains("Services: Wayland=running (socket ok) · PulseAudio=running"),
@@ -633,28 +642,150 @@ public final class DiagnosticsLogicTest {
             .pulseRunning(true)
             .runningInstanceCount(2)
             .instances(Arrays.asList(
-                new DiagnosticsLogic.InstanceSummary(
+                instSummary(
                     "Nix", "janux", false, true, true, "TURNIP_ZINK", "v27.0.0 · Standard",
-                    5, -1L, 2, false, false, "global", "",
-                    new DiagnosticsLogic.RuntimeProbe(true, false, true, false, true, false, true, false)),
-                new DiagnosticsLogic.InstanceSummary(
+                    5, -1L, 2, false, false, "global", new DiagnosticsLogic.RuntimeProbe(true, false, true, false, true, false, true, false)),
+                instSummary(
                     "Nix", "janux", true, false, true, "SW_SHM", "none",
-                    2, -1L, 1, false, false, "global", "",
-                    new DiagnosticsLogic.RuntimeProbe(true, true, true, false, true, true, true, false)),
-                new DiagnosticsLogic.InstanceSummary(
+                    2, -1L, 1, false, false, "global", new DiagnosticsLogic.RuntimeProbe(true, true, true, false, true, true, true, false)),
+                instSummary(
                     "Nix", "janux", true, false, false, "SW_SHM", "none",
-                    0, -1L, 0, false, false, "global", "",
-                    new DiagnosticsLogic.RuntimeProbe(true, false, true, false, false, false, false, false))))
+                    0, -1L, 0, false, false, "global", new DiagnosticsLogic.RuntimeProbe(true, false, true, false, false, false, false, false))))
             .build();
         String brokenReport = DiagnosticsLogic.buildReport(brokenSnap);
         check(brokenReport.contains("Services: Wayland=running (SOCKET MISSING!) · PulseAudio=running"),
             "broken report flags SOCKET MISSING!");
         check(brokenReport.contains("#1 [Nix · janux] running=yes · rt=MISSING(rtDir) · user=non-root"),
             "broken #1 flags MISSING(rtDir)");
-        check(brokenReport.contains("#2 [Nix · janux] running=yes · rt=MISSING(xwayland-display,wl-dmabuf) · user=fake-root"),
-            "broken #2 flags MISSING(xwayland-display,wl-dmabuf)");
+        check(brokenReport.contains("#2 [Nix · janux] running=yes · rt=MISSING(xwayland-socket,wl-dmabuf) · user=fake-root"),
+            "broken #2 flags MISSING(xwayland-socket,wl-dmabuf)");
         check(brokenReport.contains("#3 [Nix · janux] running=no · user=fake-root"),
             "stopped #3 omits rt probe field cleanly");
+    }
+
+    private static void testGpuDriverDiagnostics() {
+        checkEq("kind=turnip \u00b7 driver=turnip-a7xx \u00b7 ver=26.1.0 \u00b7 out=/nix/store/abc-oronix-gpu-host-turnip-a7xx-26.1.0",
+            DiagnosticsLogic.formatGpuDriver("turnip", "turnip-a7xx", "26.1.0",
+                "/nix/store/abc-oronix-gpu-host-turnip-a7xx-26.1.0"),
+            "catalog driver format");
+        checkEq("kind=panvk \u00b7 driver=local \u00b7 out=/nix/store/abc-oronix-gpu-guest-local",
+            DiagnosticsLogic.formatGpuDriver("panvk", "", "", "/nix/store/abc-oronix-gpu-guest-local"),
+            "local import has no driver id or version");
+        checkEq("not installed", DiagnosticsLogic.formatGpuDriver("", "", "", ""), "no driver");
+
+        DiagnosticsLogic.Snapshot snap = DiagnosticsLogic.Snapshot.builder()
+            .gpuRenderer("Mali-G76")
+            .matchingGpuDrivers("panvk")
+            .gpuCatalogStatus("4 drivers")
+            .hostDriver("kind=panvk \u00b7 driver=panvk \u00b7 ver=26.1.0 \u00b7 out=/nix/store/h")
+            .globalGuestDriver("kind=panvk \u00b7 driver=panvk \u00b7 ver=26.1.0 \u00b7 out=/nix/store/g")
+            .gpuDriverEnvKeys(Arrays.asList("PAN_MESA_DEBUG"))
+            .hostDriverLoadError("dlopen failed")
+            .instances(Collections.singletonList(new DiagnosticsLogic.InstanceSummary(
+                "Nix", "janux", false, true, false, "TURNIP_ZINK", "panvk 26.1.0",
+                3, -1L, 1, false, false, "global", null,
+                "pinned", Collections.singletonList("PAN_MESA_DEBUG"),
+                "nixProfile=missing, zzNix=unreadable(0000), runtime=ok")))
+            .build();
+        String report = DiagnosticsLogic.buildReport(snap);
+        check(report.contains("GPU Renderer: Mali-G76 (matching drivers: panvk)\n"), "renderer and matching drivers");
+        check(report.contains("GPU Catalog: 4 drivers\n"), "catalog line");
+        check(report.contains("Host Driver: kind=panvk \u00b7 driver=panvk \u00b7 ver=26.1.0 \u00b7 out=/nix/store/h\n"),
+            "host driver line");
+        check(report.contains("Global Guest Driver: kind=panvk"), "global guest driver line");
+        check(report.contains("GPU Driver Env Keys: PAN_MESA_DEBUG\n"), "driver env keys line");
+        check(report.contains("Host Driver Load: not loaded (dlopen failed)\n"), "host driver load error line");
+        check(report.contains("env=nixProfile=missing, zzNix=unreadable(0000), runtime=ok"), "guest env summary");
+        check(report.contains(" \u00b7 gpuMode=pinned \u00b7 gpuEnv=PAN_MESA_DEBUG \u00b7 apps=3"), "per-instance GPU mode and env");
+    }
+
+    private static void testAbnormalAppExitsSectionAndRedaction() {
+        /* 1. Empty abnormal exits */
+        String emptyReport = DiagnosticsLogic.buildReport(DiagnosticsLogic.Snapshot.builder().build());
+        check(emptyReport.contains("[Recent Abnormal App Exits]\n(none)\n"),
+            "empty abnormal exits renders (none)");
+
+        /* 2. Populated abnormal exits: signaled vs explicit non-zero exit code + redaction */
+        long ts1 = 1766834400000L; /* 2025-12-27T11:20:00Z */
+        long ts2 = 1766834460000L; /* 2025-12-27T11:21:00Z */
+        long ts3 = 1766834520000L; /* 2025-12-27T11:22:00Z */
+        List<AppLogStore.AbnormalExitRecord> exits = Arrays.asList(
+            new AppLogStore.AbnormalExitRecord(
+                ts1, "dev", "kitty", 3421, 139, true, 11, 670L,
+                "/nix/store/abc-kitty/bin/kitty",
+                Arrays.asList("[glfw] EGL init failed", "Segmentation fault")),
+            new AppLogStore.AbnormalExitRecord(
+                ts2, "dev", "WorkBuddy", 3383, 134, false, 0, 19_200L,
+                "/home/alice/.local/bin/workbuddy --token=ghp_0123456789abcdef0123456789abcdef0123 https://alice:hunter2@corp.example.com/api",
+                Arrays.asList(
+                    "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secretpayload.sig",
+                    "open /storage/emulated/0/Documents/private-tax.pdf failed",
+                    "config /home/bob/.config/wb.json api_key=mysecretkey999",
+                    "/nix/store/xyz-mesa/lib/libEGL.so.1: cannot open shared object file")),
+            new AppLogStore.AbnormalExitRecord(
+                ts3, "dev", "VLC /home/charlie/vid", 3500, 1, false, 0, 44L,
+                "/nix/store/hw52qlk-vlc/bin/vlc --started-from-file /mnt/sdcard/Private/movie.mkv",
+                Collections.emptyList())
+        );
+
+        DiagnosticsLogic.Snapshot snap = DiagnosticsLogic.Snapshot.builder()
+            .generatedAtUtc("2025-12-27T11:25:00Z")
+            .appVersion("0.6.0")
+            .recentAbnormalExits(exits)
+            .build();
+        String report = DiagnosticsLogic.buildReport(snap);
+
+        check(report.contains("[Recent Abnormal App Exits]\n"), "section header present");
+        check(report.contains("- #1 [2025-12-27T11:20:00Z] inst=dev \u00b7 app=kitty \u00b7 pid=3421 \u00b7 rc=139 (signal=SIGSEGV(11)) \u00b7 uptime=670ms\n"),
+            "signaled SIGSEGV entry formatted accurately: " + report);
+        check(report.contains("  cmd: /nix/store/abc-kitty/bin/kitty\n"), "kitty cmd rendered");
+        check(report.contains("  tail (2 lines):\n    [glfw] EGL init failed\n    Segmentation fault\n"),
+            "kitty indented tail lines rendered");
+
+        check(report.contains("- #2 [2025-12-27T11:21:00Z] inst=dev \u00b7 app=WorkBuddy \u00b7 pid=3383 \u00b7 rc=134 (exit) \u00b7 uptime=19.2s\n"),
+            "explicit non-signaled exit 134 is distinguished from signal");
+        check(!report.contains("SIGABRT"), "explicit exit 134 does not claim SIGABRT");
+
+        check(report.contains("- #3 [2025-12-27T11:22:00Z] inst=dev \u00b7 app=VLC /home/<redacted>/vid \u00b7 pid=3500 \u00b7 rc=1 (exit) \u00b7 uptime=44ms\n"),
+            "fast non-zero exit and appName redaction rendered");
+        check(report.contains("  tail: (empty)\n"), "empty tail rendered cleanly");
+
+        /* Technical /nix/store paths preserved */
+        check(report.contains("/nix/store/xyz-mesa/lib/libEGL.so.1: cannot open shared object file"),
+            "nix store library error preserved in tail");
+        check(report.contains("/nix/store/hw52qlk-vlc/bin/vlc --started-from-file /mnt/sdcard/<redacted>"),
+            "vlc nix store cmd preserved while sdcard subpath redacted");
+
+        /* Sensitive secrets/tokens/paths MUST NOT appear anywhere */
+        check(!report.contains("alice"), "launchCmd /home/alice and URL user redacted");
+        check(!report.contains("bob"), "tail /home/bob redacted");
+        check(!report.contains("charlie"), "appName /home/charlie redacted");
+        check(!report.contains("hunter2"), "URL password redacted");
+        check(!report.contains("ghp_0123456789abcdef"), "GitHub PAT redacted");
+        check(!report.contains("eyJhbGciOiJIUzI1NiJ9"), "Bearer token redacted");
+        check(!report.contains("private-tax.pdf"), "external storage subpath redacted");
+        check(!report.contains("mysecretkey999"), "api_key redacted");
+        check(!report.contains("movie.mkv"), "sdcard filename redacted");
+        check(report.contains("https://<redacted>@corp.example.com/api"), "URL host preserved after userinfo redaction");
+        check(report.contains("/storage/emulated/0/<redacted>"), "emulated storage prefix preserved");
+
+        /* 3. Preserved in upload head even when event logs exceed 64 KiB */
+        List<String> hugeEvents = new ArrayList<>(1200);
+        for (int i = 0; i < 1200; i++) {
+            hugeEvents.add("[11:24:00.000] [event] noisy log line number " + i + " padding padding padding padding");
+        }
+        String truncated = DiagnosticsLogic.truncateForUpload(
+            DiagnosticsLogic.buildReport(DiagnosticsLogic.Snapshot.builder()
+                .appVersion("0.6.0")
+                .recentAbnormalExits(exits)
+                .eventLogs(hugeEvents)
+                .build()),
+            DiagnosticsLogic.MAX_UPLOAD_BYTES);
+        check(truncated.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= DiagnosticsLogic.MAX_UPLOAD_BYTES,
+            "truncated report with abnormal exits fits 64 KiB");
+        check(truncated.contains("[Recent Abnormal App Exits]")
+            && truncated.contains("rc=139 (signal=SIGSEGV(11))"),
+            "abnormal exits preserved in upload head when logs are truncated");
     }
 
     public static void main(String[] args) {
@@ -664,6 +795,8 @@ public final class DiagnosticsLogicTest {
         testDiagUploadContract();
         testDedicatedTerminalsNativeRingAndTailExtraction();
         testRuntimeProbeDiagnostics();
+        testGpuDriverDiagnostics();
+        testAbnormalAppExitsSectionAndRedaction();
         System.out.println("DiagnosticsLogicTest: " + passed + " checks passed");
     }
 }

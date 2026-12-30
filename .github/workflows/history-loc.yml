@@ -1,0 +1,19 @@
+# .github/workflows/history-loc.yml
+#
+# Language history chart for this repository, provided by the Era-Nova fork of
+# tokie-history. The fork is used rather than yzqzss/tokie-history because this
+# organization only permits reusable workflows from repositories it owns.
+name: history
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  history:
+    permissions:
+      pages: write           # needed by deploy-pages: true
+      id-token: write        # needed by deploy-pages: true
+    uses: Era-Nova/tokie-history/.github/workflows/tokei-history.yml@main
+    with:
+      deploy-pages: true     # publish the page with GitHub Pages

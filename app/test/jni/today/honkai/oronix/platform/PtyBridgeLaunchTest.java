@@ -1,0 +1,567 @@
+package today.honkai.oronix.platform;
+
+import android.content.Context;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicReference;
+import today.honkai.oronix.PtyBridge;
+import today.honkai.oronix.PulseServer;
+import today.honkai.oronix.platform.GuestProcessLauncher.SpawnedProcess;
+
+public final class PtyBridgeLaunchTest {
+    private static final Context ctx = new Context();
+    private static final Path tmp = Path.of(System.getProperty("oronix.test.dir"));
+    private static final String root = tmp.resolve("root").toString();
+    private static final Path rt = tmp.resolve("rt");
+    private static final String[] binds = {rt + ":/run/user/0"};
+    private static final Path bus = rt.resolve("bus");
+    private static final Path usb = rt.resolve("usb-sdl-hid");
+    private static final Path dma = rt.resolve("wl-dmabuf");
+    private static final Path icd = Path.of(root, "etc/oronix/vk-icd");
+    private static final Path custom = icd.resolveSibling("vk-icd-custom");
+    private static final String hw = "/gpu/freedreno_icd.json";
+    private static final String address = "unix:path=/run/user/0/bus";
+    private static final String shell = "/bin/bash";
+
+    private static void check(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+
+    private static Map<String, String> env(String[] lines) {
+        Map<String, String> result = new HashMap<>();
+        for (String line : lines) {
+            int eq = line.indexOf('=');
+            if (eq > 0) result.put(line.substring(0, eq), line.substring(eq + 1));
+        }
+        return result;
+    }
+
+    private static void expect(Map<String, String> values, String key, String expected) {
+        check(Objects.equals(expected, values.get(key)), key + " expected " + expected + ", got " + values.get(key));
+    }
+
+    private static Map<String, String> probe() {
+        return probe(root, binds);
+    }
+
+    private static Map<String, String> probe(String rootfs, String[] mounts) {
+        GuestLaunchSpec spec = new GuestLaunchSpec(rootfs, shell, mounts, true, null, false, null);
+        return env(GuestEnvProbe.buildLaunchEnv(spec));
+    }
+
+    // Make each symlink point at a valid input so following it would change the result.
+    private static void rejectLinkAndDir(Path path, Path target, String key, String fallback) throws Exception {
+        Files.createSymbolicLink(path, target);
+        expect(probe(), key, fallback);
+        Files.delete(path);
+        Files.createDirectory(path);
+        expect(probe(), key, fallback);
+        Files.delete(path);
+    }
+
+    private static int listen() {
+        int fd = PtyBridge.listenUnixSeqpacket(bus.toString());
+        check(fd >= 0, "AF_UNIX listen failed " + fd);
+        return fd;
+    }
+
+    private static void testFiles() throws Exception {
+        // Enable hardware ICDs so the gate cannot mask a read of the writerless vk-icd FIFO.
+        Files.createFile(dma);
+        long start = System.nanoTime();
+        Map<String, String> result = probe();
+        long elapsed = (System.nanoTime() - start) / 1_000_000;
+        check(elapsed < 1000, "writerless FIFO probe took " + elapsed + " ms");
+        expect(result, "VK_DRIVER_FILES", null);
+        expect(result, "VK_ICD_FILENAMES", null);
+        Files.delete(icd);
+
+        int socket = listen();
+        try {
+            expect(probe(), "DBUS_SESSION_BUS_ADDRESS", address);
+            Path target = Files.move(bus, tmp.resolve("socket"));
+            Files.createFile(bus);
+            expect(probe(), "DBUS_SESSION_BUS_ADDRESS", null);
+            Files.delete(bus);
+            rejectLinkAndDir(bus, target, "DBUS_SESSION_BUS_ADDRESS", null);
+        } finally {
+            PtyBridge.closeFd(socket);
+        }
+
+        Path vkTarget = Files.writeString(tmp.resolve("vk"), hw + "\n");
+        rejectLinkAndDir(icd, vkTarget, "VK_DRIVER_FILES", null);
+
+        // The oversized file would parse successfully if the reader silently truncated it.
+        Files.writeString(icd, hw + "\n".repeat(1025 - hw.length()));
+        expect(probe(), "VK_DRIVER_FILES", null);
+        Files.writeString(icd, hw + "\n".repeat(1024 - hw.length()));
+        expect(probe(), "VK_DRIVER_FILES", hw);
+        Files.delete(dma);
+        rejectLinkAndDir(dma, vkTarget, "VK_DRIVER_FILES", null);
+        rejectLinkAndDir(custom, vkTarget, "VK_DRIVER_FILES", null);
+        Files.createFile(custom);
+        expect(probe(root, new String[0]), "VK_DRIVER_FILES", hw);
+        expect(probe("root", binds), "VK_DRIVER_FILES", null);
+        GuestLaunchSpec missingRoot = new GuestLaunchSpec(null, shell, binds, true, null, false, null);
+        check(GuestEnvProbe.buildLaunchEnv(missingRoot) == null, "probed an invalid spec");
+        Files.delete(custom);
+        Files.delete(icd);
+        System.out.println("PASS Layer 2: AF_UNIX, marker types, vk-icd size limit and writerless FIFO (" + elapsed + " ms)");
+    }
+
+    private static String output(SpawnedProcess proc, String input, int exit) {
+        check(proc != null, "launch failed");
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        int status;
+        try {
+            if (input != null) {
+                byte[] data = input.getBytes(StandardCharsets.UTF_8);
+                check(PtyBridge.writeFd(proc.fd, data, data.length) == data.length, "short PTY write");
+            }
+            byte[] buffer = new byte[4096];
+            int n;
+            while ((n = PtyBridge.readFd(proc.fd, buffer)) > 0) bytes.write(buffer, 0, n);
+        } finally {
+            PtyBridge.closeFd(proc.fd);
+            status = PtyBridge.waitPid(proc.pid);
+        }
+        String text = bytes.toString(StandardCharsets.UTF_8).replace("\r", "");
+        check(status == exit, "expected exit " + exit + ", got " + status + "\n" + text);
+        return text;
+    }
+
+    private static Map<String, String> pipeEnv(GuestLaunchSpec spec) {
+        SpawnedProcess proc = GuestProcessLauncher.spawnPipe(ctx, spec,
+            "printf 'UID=%s\\nCWD=' \"$UID\" && pwd -P && exec /bin/env");
+        return env(output(proc, null, 0).split("\n"));
+    }
+
+    private static void checkIdentity(Map<String, String> values, String uid, String user, String home, String cwd) {
+        expect(values, "UID", uid);
+        expect(values, "USER", user);
+        expect(values, "LOGNAME", user);
+        expect(values, "HOME", home);
+        expect(values, "CWD", cwd);
+        expect(values, "TMPDIR", "/tmp");
+        for (String key : List.of("ANDROID_ROOT", "LD_LIBRARY_PATH", "NIX_PATH", "BOOTCLASSPATH")) {
+            expect(values, key, null);
+        }
+    }
+
+    private static void checkDisplay(Map<String, String> values, String display) {
+        expect(values, "DISPLAY", display);
+        expect(values, "_JAVA_AWT_WM_NONREPARENTING", display == null ? null : "1");
+    }
+
+    private static Map<String, String> checkSession(GuestLaunchSpec spec, boolean full) {
+        Map<String, String> values = pipeEnv(spec);
+        expect(values, "TERM", "xterm-256color");
+        expect(values, "XDG_RUNTIME_DIR", "/run/user/0");
+        expect(values, "WAYLAND_DISPLAY", spec.runtimeHostDir == null ? null : "wayland-0");
+        expect(values, "MESA_LOADER_DRIVER_OVERRIDE", null);
+        expect(values, "GALLIUM_DRIVER", null);
+        expect(values, "SDL_JOYSTICK_DISABLE_UDEV", "1");
+        expect(values, "SDL_HINT_HIDAPI_LIBUSB", full ? "1" : "0");
+        expect(values, "APPIMAGE_EXTRACT_AND_RUN", "0");
+        expect(values, "PULSE_SERVER", full ? "tcp:127.0.0.1:4713" : null);
+        expect(values, "PULSE_COOKIE", full ? "/run/user/0/pulse-cookie" : null);
+        expect(values, "ALSOFT_DRIVERS", full ? "pulse,null" : null);
+        expect(values, "DBUS_SESSION_BUS_ADDRESS", full ? address : null);
+        expect(values, "NO_AT_BRIDGE", full ? "1" : null);
+        expect(values, "GTK_A11Y", full ? "none" : null);
+        checkDisplay(values, full ? ":7" : null);
+        expect(values, "VK_DRIVER_FILES", full ? hw : null);
+        expect(values, "VK_ICD_FILENAMES", full ? hw : null);
+        return values;
+    }
+
+    private static void testSessions() throws Exception {
+        Field port = PulseServer.class.getDeclaredField("listenPort");
+        port.setAccessible(true);
+        port.setInt(null, 0);
+        GuestLaunchSpec maintenance = new GuestLaunchSpec(root, shell, null, true, null, false, null);
+        Map<String, String> initial = checkSession(maintenance, false);
+        checkIdentity(initial, "0", "root", "/root", "/");
+        check(Files.isRegularFile(Path.of(root, "tmp/.janux-sysv/dirgen")), "missing state fallback without /dev/shm");
+        System.out.println("PASS 3A: maintenance pipe, fake root identity and host environment filtering");
+
+        GuestLaunchSpec noHid = new GuestLaunchSpec(root, shell, binds, true, null, false, null);
+        Path legacy = Files.writeString(rt.resolve("xwayland-display"), ":98\n");
+        int socket = listen();
+        try {
+            port.setInt(null, 4713);
+            Files.writeString(icd, hw + "\n");
+            Files.createFile(dma);
+            AtomicReference<String> display = new AtomicReference<>(":7");
+            String rwRuntime = rt + ":/run/user/0:rw";
+            Path first = tmp.resolve("bind");
+            String[] roFirst = {first + ":/run/user/0:ro", rwRuntime};
+            checkSession(new GuestLaunchSpec(root, shell, roFirst, true, null, true, display::get), false);
+            check(Files.notExists(first.resolve(".sysv")), "state written into read-only runtime");
+            check(Files.notExists(rt.resolve(".sysv")), "state written into shadowed runtime");
+
+            GuestLaunchSpec live = new GuestLaunchSpec(root, shell, new String[] {rwRuntime},
+                true, null, true, display::get);
+            checkSession(live, true);
+            check(Files.isRegularFile(rt.resolve(".sysv/dirgen")), "missing state in writable runtime");
+            Files.createFile(usb);
+            try {
+                Map<String, String> values = pipeEnv(noHid);
+                expect(values, "SDL_HINT_HIDAPI_LIBUSB", "0");
+                checkDisplay(values, null);
+            } finally {
+                Files.delete(usb);
+            }
+            display.set(":8");
+            checkDisplay(pipeEnv(live), ":8");
+            for (String invalid : new String[] {null, "", ":12345", "bad"}) {
+                display.set(invalid);
+                checkDisplay(pipeEnv(live), null);
+            }
+            System.out.println("PASS 3B.1: :rw runtime state, :ro precedence, dynamic displaySource, legacy file ignored");
+
+            for (int slot : new int[] {128, 129}) {
+                String[] mounts = new String[slot];
+                for (int i = 0; i < slot - 1; i++) mounts[i] = tmp.resolve("bind") + ":/tmp/d" + i;
+                mounts[slot - 1] = binds[0];
+                GuestLaunchSpec spec = new GuestLaunchSpec(root, shell, mounts, true, null, true, () -> ":7");
+                checkSession(spec, slot == 128);
+                SpawnedProcess pty = GuestProcessLauncher.spawnPty(ctx, spec,
+                    "printf '%s %s\\n' \"${DISPLAY-<unset>}\" \"${_JAVA_AWT_WM_NONREPARENTING-<unset>}\"", 80, 24);
+                String expected = slot == 128 ? ":7 1\n" : "<unset> <unset>\n";
+                String actual = output(pty, null, 0);
+                check(expected.equals(actual), "PTY display at slot " + slot + " expected " + expected + "got " + actual);
+            }
+            expect(pipeEnv(noHid), "SDL_HINT_HIDAPI_LIBUSB", "0");
+            System.out.println("PASS 3B.2: stale USB marker ignored, SDL HID toggled, PTY and pipe runtime bind slots 128/129");
+        } finally {
+            PtyBridge.closeFd(socket);
+            port.setInt(null, 0);
+        }
+        for (Path path : List.of(bus, legacy, dma)) Files.delete(path);
+        // Keep the managed hardware ICD to exercise the live dmabuf gate.
+        checkSession(noHid, false);
+        Files.delete(icd);
+        System.out.println("PASS 3C: same instance after marker removal and port reset");
+    }
+
+    private static void checkDirect(GuestLaunchSpec spec, String prependPath, Map<String, String> extra) {
+        SpawnedProcess dump = GuestProcessLauncher.spawnDirectPipe(ctx, spec, new String[] {"/bin/env"}, prependPath, extra);
+        Map<String, String> values = env(output(dump, null, 0).split("\n"));
+        if (prependPath != null) check(values.get("PATH").startsWith(prependPath + ":"), "missing PATH prefix");
+        extra.forEach((key, value) -> expect(values, key, value));
+        expect(values, "XDG_RUNTIME_DIR", "/run/user/0");
+        expect(values, "WAYLAND_DISPLAY", extra.get("WAYLAND_DISPLAY"));
+        for (String key : List.of("DISPLAY", "VK_DRIVER_FILES", "VK_ICD_FILENAMES", "MESA_LOADER_DRIVER_OVERRIDE",
+                "GALLIUM_DRIVER", "ORONIX_DISABLE_ZINK_SHIM", "LD_PRELOAD", "APPIMAGE_EXTRACT_AND_RUN")) {
+            expect(values, key, null);
+        }
+        String text = output(GuestProcessLauncher.spawnDirectPipe(ctx, spec,
+            new String[] {"/bin/policy", "--zink-child"}, prependPath, extra), null, 0);
+        check(text.startsWith("PRELOAD=<unset>|ZINK=0x0|"), "direct launch ran a profile or loaded Zink\n" + text);
+    }
+
+    private static void testDirectDaemonAndShim() throws IOException {
+        Path poison = Files.createDirectories(Path.of(root, "etc/profile.d")).resolve("poison.sh");
+        Files.writeString(poison, "echo login-profile\n");
+        Path profile = Files.writeString(Path.of(root, "etc/profile"), ". /etc/profile.d/poison.sh\n");
+        Files.createFile(dma);
+        Files.writeString(icd, hw + "\n");
+        try {
+            GuestLaunchSpec direct = GuestLaunchSpec.forDirect(root, binds, true, null);
+            checkDirect(direct, "/opt/custom", Map.of("XDG_DATA_DIRS", "/custom/share"));
+            checkDirect(direct, null, Map.of("WAYLAND_DISPLAY", "wayland-0", "RUST_LOG", "info"));
+
+            GuestLaunchSpec login = new GuestLaunchSpec(root, shell, binds, true, null, false, null);
+            String text = output(GuestProcessLauncher.spawnPipe(ctx, login,
+                "unset LD_PRELOAD; exec /bin/policy --zink-child"), null, 0);
+            check(text.startsWith("login-profile\nPRELOAD=/run/user/0/libzinkkopper.so|ZINK=0x5a1c|"),
+                "graphical login missed profile or Zink constructor\n" + text);
+        } finally {
+            for (Path path : List.of(profile, poison, dma, icd)) Files.delete(path);
+        }
+        System.out.println("PASS 3J: direct daemons skip login profiles and Zink, graphical login restores Zink");
+    }
+
+    private static void testNonRootHome() throws IOException {
+        String uid = Files.getAttribute(tmp, "unix:uid").toString();
+        GuestLaunchSpec unnamed = new GuestLaunchSpec(root, shell, null, false, "", false, null);
+        checkIdentity(pipeEnv(unnamed), uid, null, "/root", "/");
+
+        GuestLaunchSpec alice = new GuestLaunchSpec(root, shell, null, false, "alice", false, null);
+        String home = "/home/alice";
+        checkIdentity(pipeEnv(alice), uid, "alice", home, "/");
+        Path dir = Files.createDirectories(Path.of(root, home));
+        checkIdentity(pipeEnv(alice), uid, "alice", home, home);
+        if (!uid.equals("0")) {
+            var original = Files.getPosixFilePermissions(dir);
+            try {
+                Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rw-------"));
+                checkIdentity(pipeEnv(alice), uid, "alice", home, "/");
+            } finally {
+                Files.setPosixFilePermissions(dir, original);
+            }
+        }
+        System.out.println("PASS 3G: non-root identity, home directory and cwd fallback");
+    }
+
+    private static void testShellAndMounts() throws Exception {
+        GuestLaunchSpec spec = new GuestLaunchSpec(root, shell, binds, true, null, true, null);
+        SpawnedProcess login = GuestProcessLauncher.spawnPty(ctx, spec, null, 80, 24);
+        String text = output(login, "shopt login_shell\nexit\n", 0);
+        check(text.matches("(?s).*login_shell\\s+on\\b.*"), "PTY -l failed\n" + text);
+        SpawnedProcess command = GuestProcessLauncher.spawnPty(ctx, spec,
+            "shopt -q login_shell && [[ -t 1 ]] && echo PTY-$TERM-$WAYLAND_DISPLAY-$XDG_RUNTIME_DIR"
+                + "-$APPIMAGE_EXTRACT_AND_RUN-$SDL_HINT_HIDAPI_LIBUSB", 80, 24);
+        check(output(command, null, 0).contains("PTY-xterm-256color-wayland-0-/run/user/0-0-1\n"), "PTY -lc env failed");
+        SpawnedProcess pipe = GuestProcessLauncher.spawnPipe(ctx, spec,
+            "shopt -q login_shell && [[ ! -t 1 ]] && exit 37");
+        output(pipe, null, 37);
+
+        Path host = tmp.resolve("bind");
+        Path file = host.resolve("written");
+        Path marker = Files.writeString(host.resolve("source-marker"), "expected-bind-source\n");
+        String read = "read -r marker < %s/source-marker && echo \"$marker\" && ";
+        String write = "echo payload > /mnt/check/written";
+        GuestLaunchSpec ro = new GuestLaunchSpec(root, shell, new String[] {host + ":/mnt/check:ro"}, true, null, false, null);
+        text = output(GuestProcessLauncher.spawnPipe(ctx, ro, String.format(read, "/mnt/check") + write), null, 1);
+        check(text.startsWith("expected-bind-source\n"), "wrong :ro bind source\n" + text);
+        check(Files.notExists(file), ":ro bind allowed a write");
+        GuestLaunchSpec rw = new GuestLaunchSpec(root, shell, new String[] {host + ":/mnt/check:rw"}, true, null, false, null);
+        output(GuestProcessLauncher.spawnPipe(ctx, rw, write), null, 0);
+        check(Files.readString(file).equals("payload\n"), "writable bind failed");
+        Files.delete(file);
+
+        GuestLaunchSpec work = new GuestLaunchSpec(root, shell, new String[] {host + ":/work:rw"}, false, null, false, null);
+        write = "echo payload > /work/written";
+        text = output(GuestProcessLauncher.spawnPipe(ctx, work, String.format(read, "/work") + write), null, 0);
+        check(text.startsWith("expected-bind-source\n"), "wrong /work bind source\n" + text);
+        Files.delete(marker);
+        check(Files.readString(file).equals("payload\n"), "/work:rw failed");
+        Files.delete(file);
+
+        // Change only the generated -w /work pair for the negative control.
+        String exe = JanuxBinary.path(ctx);
+        List<String> argv = new ArrayList<>(Arrays.asList(JanuxArgvBuilder.build(exe, work, write)));
+        int index = argv.indexOf("/work");
+        check(index > 0 && argv.get(index - 1).equals("-w"), "missing generated -w /work");
+        argv.subList(index - 1, index + 1).clear();
+        int[] pair = PtyBridge.spawnPipe(exe, argv.toArray(new String[0]), GuestEnvProbe.buildLaunchEnv(work));
+        check(pair != null, "negative control launch failed");
+        output(new SpawnedProcess(pair[0], pair[1]), null, 1);
+        check(Files.notExists(file), "write succeeded without -w /work");
+        System.out.println("PASS 3D: PTY -l/-lc, pipe exit 37, :ro/:rw and -w controls");
+    }
+
+    private static void testToolPath() throws IOException {
+        String base = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+        GuestLaunchSpec unbound = new GuestLaunchSpec(root, shell, null, false, null, false, null);
+        String text = output(GuestProcessLauncher.spawnPipe(ctx, unbound,
+            "exec /bin/bash -c '! shopt -q login_shell && echo \"$PATH\"'"), null, 0);
+        check(text.equals(base + "\n"), "unexpected unbound PATH\n" + text);
+
+        for (String name : List.of("api", "usb")) {
+            Path dir = Files.createDirectory(tmp.resolve(name + "-tools"));
+            Path tool = Files.writeString(dir.resolve(name + "-probe"), "#!/bin/bash\necho " + name + "-ok\n");
+            check(tool.toFile().setExecutable(true), "chmod failed for " + tool);
+        }
+        String[] mounts = {tmp.resolve("api-tools") + ":/run/oronix/api-tools/:ro",
+                           tmp.resolve("usb-tools") + ":/run/oronix/usb-tools:ro"};
+        GuestLaunchSpec bound = new GuestLaunchSpec(root, shell, mounts, false, null, false, null);
+        text = output(GuestProcessLauncher.spawnPipe(ctx, bound,
+            "exec /bin/bash -c '! shopt -q login_shell && echo \"$PATH\" && usb-probe && api-probe'"), null, 0);
+        check(text.equals(base + ":/run/oronix/usb-tools:/run/oronix/api-tools\nusb-ok\napi-ok\n"),
+            "unexpected tool PATH or probe output\n" + text);
+        System.out.println("PASS 3F: non-login PATH and USB/API tool execution");
+    }
+
+    private static void testBinfmt() throws IOException {
+        Path nixBin = Files.createDirectories(Path.of(root, "run/current-system/sw/bin"));
+        String probe = "#!/bin/bash\nprintf '<%s>\\n' \"$0\" \"$@\"\n";
+        Path pathBox64 = Files.writeString(Path.of(root, "tmp/box64"), probe);
+        Path nixBox64 = Files.writeString(nixBin.resolve("box64"), probe);
+        check(pathBox64.toFile().setExecutable(true) && nixBox64.toFile().setExecutable(true), "binfmt chmod failed");
+
+        GuestLaunchSpec spec = new GuestLaunchSpec(root, shell, null, true, null, false, null);
+        output(GuestProcessLauncher.spawnPipe(ctx, spec,
+            "/bin/policy --emit-foreign /tmp/i386 /tmp/x86_64"), null, 0);
+
+        String i386Out = output(GuestProcessLauncher.spawnPipe(ctx, spec,
+            "export PATH=/tmp && exec /bin/policy --exec-foreign /tmp/i386 'two words' ''"), null, 0);
+        check("ENOEXEC_OK\n".equals(i386Out), "expected ENOEXEC for unmapped i386, got\n" + i386Out);
+
+        String arch = System.getProperty("os.arch", "");
+        if ("aarch64".equals(arch) || "arm64".equals(arch)) {
+            String pathOut = output(GuestProcessLauncher.spawnPipe(ctx, spec,
+                "export PATH=/tmp && exec /bin/policy --exec-foreign /tmp/x86_64 'two words' ''"), null, 0);
+            check("</tmp/box64>\n</tmp/x86_64>\n<two words>\n<>\n".equals(pathOut),
+                "unexpected x86_64 PATH binfmt argv\n" + pathOut);
+            String fallbackOut = output(GuestProcessLauncher.spawnPipe(ctx, spec,
+                "export PATH=/bin && exec /bin/policy --exec-foreign /tmp/x86_64 'two words' ''"), null, 0);
+            check("</run/current-system/sw/bin/box64>\n</tmp/x86_64>\n<two words>\n<>\n".equals(fallbackOut),
+                "unexpected x86_64 fallback binfmt argv\n" + fallbackOut);
+            System.out.println("PASS 3I: x86_64 Box64 PATH/fallback dispatch and i386 ENOEXEC");
+        } else {
+            String nativeOut = output(GuestProcessLauncher.spawnPipe(ctx, spec,
+                "export PATH=/tmp && exec /bin/policy --print-args native"), null, 0);
+            check("--print-args|native\n".equals(nativeOut), "native x86_64 hijacked\n" + nativeOut);
+            System.out.println("PASS 3I: unmapped i386 ENOEXEC and native x86_64 bypass");
+        }
+    }
+
+    private static Map<String, String> launchFds() throws IOException {
+        Map<String, String> fds = new TreeMap<>();
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(Path.of("/proc/self/fd"))) {
+            for (Path entry : entries) {
+                String target;
+                try {
+                    target = Files.readSymbolicLink(entry).toString();
+                } catch (IOException ignored) {
+                    continue;
+                }
+                if (target.equals("/dev/ptmx") || target.startsWith("/dev/pts/") || target.startsWith("pipe:[")) {
+                    fds.put(entry.getFileName().toString(), target);
+                }
+            }
+        }
+        return fds;
+    }
+
+    private static void checkLaunchFds(Map<String, String> before, String context) throws IOException {
+        Map<String, String> after = launchFds();
+        check(after.equals(before), context + ": before=" + before + " after=" + after);
+    }
+
+    private static void reject(String label, String exe, String[] argv, String[] envp) throws IOException {
+        Map<String, String> before = launchFds();
+        check(PtyBridge.spawn(exe, argv, envp, 80, 24) == null, "PTY accepted " + label);
+        checkLaunchFds(before, "PTY launch fds changed for " + label);
+        check(PtyBridge.spawnPipe(exe, argv, envp) == null, "pipe accepted " + label);
+        checkLaunchFds(before, "pipe launch fds changed for " + label);
+    }
+
+    private static void testJni() throws IOException {
+        String exe = JanuxBinary.path(ctx);
+        String[] argv = {exe};
+        String[] envp = {"KEY=value"};
+        String[] manyArgs = new String[1025];
+        String[] manyVars = new String[4097];
+        Arrays.fill(manyArgs, "arg");
+        Arrays.fill(manyVars, "K=V");
+        Map<String, String> before = launchFds();
+        GuestLaunchSpec nulBind = new GuestLaunchSpec(root, shell, new String[] {"/bad\0bind"}, true, null, false, null);
+        GuestLaunchSpec reserved = new GuestLaunchSpec(root, shell, binds, false, "guest", false,
+            () -> { throw new AssertionError("display read for invalid user"); });
+        GuestLaunchSpec direct = GuestLaunchSpec.forDirect(root, binds, true, null);
+        for (GuestLaunchSpec spec : new GuestLaunchSpec[] {null, nulBind, reserved, direct}) {
+            check(GuestProcessLauncher.spawnPty(ctx, spec, null, 80, 24) == null, "PTY accepted invalid spec");
+            checkLaunchFds(before, "PTY launch fds changed for invalid spec");
+            check(GuestProcessLauncher.spawnPipe(ctx, spec, "true") == null, "pipe accepted invalid spec");
+            checkLaunchFds(before, "pipe launch fds changed for invalid spec");
+        }
+        check(GuestProcessLauncher.spawnDirectPipe(ctx, direct, new String[0], null, null) == null,
+            "direct pipe accepted empty argv");
+        check(GuestProcessLauncher.spawnDirectPipe(ctx, direct, new String[] {"/bin/env"}, null,
+            Map.of("bad=key", "value")) == null, "direct pipe accepted invalid environment");
+        checkLaunchFds(before, "direct pipe launch fds changed for invalid inputs");
+        reject("null exe", null, argv, envp);
+        reject("empty exe", "", argv, envp);
+        reject("null argv", exe, null, envp);
+        reject("empty argv", exe, new String[0], envp);
+        reject("1025 args", exe, manyArgs, envp);
+        reject("null arg", exe, new String[] {exe, null, "arg"}, envp);
+        reject("empty argv[0]", exe, new String[] {"", "arg"}, envp);
+        reject("null envp", exe, argv, null);
+        reject("4097 variables", exe, argv, manyVars);
+        reject("null variable", exe, argv, new String[] {"A=1", null, "B=2"});
+        reject("empty entry", exe, argv, new String[] {""});
+        reject("missing equals", exe, argv, new String[] {"A=1", "bad"});
+        reject("empty key", exe, argv, new String[] {"=val"});
+        checkLaunchFds(before, "launch fds changed across negative JNI calls");
+        System.out.println("PASS 3E: 10 invalid launches and 26 invalid JNI calls returned null, 0 launch fd leaks");
+    }
+
+    private static void testRuntimePathAndPrecedence() throws IOException {
+        Path relDir = Files.createDirectory(tmp.resolve("rel-rt"));
+        Files.writeString(relDir.resolve("tag"), "rel-ok\n");
+        Files.createFile(relDir.resolve("wl-dmabuf"));
+        Files.writeString(icd, hw + "\n");
+        try {
+            String relSpec = Path.of("").toAbsolutePath().relativize(relDir) + ":/run/user/0:rw";
+            check(!relSpec.startsWith("/"), "expected relative runtime spec: " + relSpec);
+            for (boolean fakeRoot : new boolean[] {true, false}) {
+                GuestLaunchSpec spec = new GuestLaunchSpec(root, shell, new String[] {relSpec},
+                    fakeRoot, fakeRoot ? null : "alice", false, null);
+                String text = output(GuestProcessLauncher.spawnPipe(ctx, spec,
+                    "read -r t < /run/user/0/tag && printf '%s|%s\\n' \"$t\" \"${VK_DRIVER_FILES-<unset>}\""), null, 0);
+                check(("rel-ok|" + hw + "\n").equals(text),
+                    "relative runtime failed (fakeRoot=" + fakeRoot + "): " + text);
+                check(Files.isRegularFile(relDir.resolve(".sysv/dirgen")),
+                    "relative runtime state missing (fakeRoot=" + fakeRoot + ")");
+            }
+
+            Path first = Files.createDirectory(tmp.resolve("dup-first"));
+            Path second = Files.createDirectory(tmp.resolve("dup-second"));
+            Path sub = Files.createDirectory(tmp.resolve("dup-sub"));
+            Files.writeString(first.resolve("tag"), "first\n");
+            Files.createFile(first.resolve("wl-dmabuf"));
+            Files.writeString(second.resolve("tag"), "second\n");
+            Files.writeString(sub.resolve("child"), "child\n");
+            String[] dupMounts = {
+                first + ":/run/user/0:rw",
+                second + ":/run/user/0:rw",
+                sub + ":/run/user/0/sub:ro"
+            };
+            GuestLaunchSpec nonRootDup = new GuestLaunchSpec(root, shell, dupMounts, false, "alice", false, null);
+            String dupOut = output(GuestProcessLauncher.spawnPipe(ctx, nonRootDup,
+                "read -r a < /run/user/0/tag && cd /run/user/0 && read -r b < tag"
+                    + " && read -r c < /run/user/0/sub/child"
+                    + " && printf '%s|%s|%s|%s\\n' \"$a\" \"$b\" \"$c\" \"${VK_DRIVER_FILES-<unset>}\""), null, 0);
+            check(("first|first|child|" + hw + "\n").equals(dupOut),
+                "non-root duplicate runtime diverged: " + dupOut);
+            check(Files.isRegularFile(first.resolve(".sysv/dirgen")), "missing state in winning non-root runtime");
+            check(Files.notExists(second.resolve(".sysv")), "shadowed non-root runtime received state");
+
+            Path roFirst = Files.createDirectory(tmp.resolve("dup-ro-first"));
+            Files.writeString(roFirst.resolve("tag"), "ro-first\n");
+            Files.createFile(roFirst.resolve("wl-dmabuf"));
+            String[] roDupMounts = {roFirst + ":/run/user/0:ro", second + ":/run/user/0:rw"};
+            GuestLaunchSpec nonRootRoDup = new GuestLaunchSpec(root, shell, roDupMounts, false, "alice", false, null);
+            String roOut = output(GuestProcessLauncher.spawnPipe(ctx, nonRootRoDup,
+                "read -r a < /run/user/0/tag && ! (echo x > /run/user/0/blocked) 2>/dev/null"
+                    + " && printf '%s|%s\\n' \"$a\" \"${VK_DRIVER_FILES-<unset>}\""), null, 0);
+            check("ro-first|<unset>\n".equals(roOut), "non-root :ro duplicate runtime diverged: " + roOut);
+            check(Files.notExists(roFirst.resolve(".sysv")), "state written into non-root :ro runtime");
+            check(Files.notExists(second.resolve(".sysv")), "state written into shadowed runtime after :ro");
+        } finally {
+            Files.deleteIfExists(icd);
+        }
+        System.out.println("PASS 3H: relative runtime bind and non-root duplicate runtime precedence");
+    }
+
+    public static void main(String[] args) throws Exception {
+        ctx.getApplicationInfo().nativeLibraryDir = System.getProperty("oronix.test.libdir");
+        testFiles();
+        testSessions();
+        testShellAndMounts();
+        testJni();
+        testToolPath();
+        testNonRootHome();
+        testRuntimePathAndPrecedence();
+        testBinfmt();
+        testDirectDaemonAndShim();
+    }
+}

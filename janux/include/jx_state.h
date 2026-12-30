@@ -24,9 +24,11 @@
 #define RP_DEFER_LEAF      4
 #define RP_CHECK_RO        8
 #define RP_CHECK_RO_CREATE 16
+#define RP_CHECK_RO_DIRENT 32
 
 #define SCRATCH_SLOTS    32U
 #define MAX_BINDS        128
+#define MAX_RO_WRITABLES 128
 #define MAX_VGROUPS      64
 #define MAX_HOST_SEGS    8
 #define MAX_VDSO_SEGS    4
@@ -54,6 +56,7 @@ struct bind_mount {
     size_t guest_len;
     uint8_t host_canon;
     uint8_t guest_depth;
+    uint8_t rdonly;
 };
 
 struct addr_range {
@@ -98,16 +101,28 @@ static size_t g_rootfs_len;
 static int g_rootfs_canon;
 static struct bind_mount g_binds[MAX_BINDS];
 static int g_nbinds;
+static int g_has_ro_binds = 0;
 static size_t g_max_bind_guest_len;
 static char g_guest_exe[PATH_MAX_LEN];
 static char g_ipc_dir[PATH_MAX_LEN];
 static size_t g_ipc_dir_len;
+#if JANUX_ENABLE_BINFMT
+#define MAX_BINFMT_RULES 32
+#define BINFMT_POOL_CAP  16384
+static struct binfmt_rule {
+    uint16_t machine;
+    uint16_t interp_off;
+} g_binfmt_rules[MAX_BINFMT_RULES];
+static int g_nbinfmt_rules;
+static char g_binfmt_pool[BINFMT_POOL_CAP];
+static size_t g_binfmt_used;
+#endif
 #if JANUX_ENABLE_DIR_CACHE
 static uint64_t *g_shared_dir_gen;
 static size_t g_shared_dir_gen_sz;
 #endif
 
-static int g_fake_root = 1;
+static int g_fake_root = 0;
 static int g_allow_ptrace_attach;
 static int g_tcgets2_denied;
 static int g_nl_bind_denied;
@@ -159,17 +174,25 @@ static int g_vinput_enabled;
 #if JANUX_ENABLE_VUSB
 static int g_vusb_enabled;
 #endif
+#if JANUX_ENABLE_VTTY
+static int g_vtty_enabled;
+#endif
 #if JANUX_ENABLE_DYN_MOUNT
 static int g_dyn_mnt_active;
+static int g_dyn_mnt_topo_dirty;
 static int g_dmnt_ovl_active;
 static inline int dyn_mnt_active(void) {
     return __atomic_load_n(&g_dyn_mnt_active, __ATOMIC_ACQUIRE);
+}
+static inline int dyn_mnt_topo_dirty(void) {
+    return __atomic_load_n(&g_dyn_mnt_topo_dirty, __ATOMIC_ACQUIRE);
 }
 static inline int dyn_mnt_has_overlay(void) {
     return __atomic_load_n(&g_dmnt_ovl_active, __ATOMIC_ACQUIRE);
 }
 #else
 static inline int dyn_mnt_active(void) { return 0; }
+static inline int dyn_mnt_topo_dirty(void) { return 0; }
 static inline int dyn_mnt_has_overlay(void) { return 0; }
 #endif
 

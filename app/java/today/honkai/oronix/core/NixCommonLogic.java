@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -21,47 +22,72 @@ import today.honkai.oronix.S;
 public final class NixCommonLogic {
     private NixCommonLogic() {}
 
-    public static final String ORONIX_PACKAGES_FLAKE_URL = "github:Era-Nova/oronix-packages";
-    public static final String LEGACY_ORONIX_PACKAGES_FLAKE_URL = "github:qrzbing/oronix-packages";
-    public static final String ORONIX_PACKAGES_RAW_BASE =
-        "https://raw.githubusercontent.com/Era-Nova/oronix-packages/master";
-
-    /** Accepts both the current {@code Era-Nova/oronix-packages} and legacy {@code qrzbing/oronix-packages} flake refs. */
-    public static boolean isOfficialOronixPackagesFlakeUrl(String flakeUrl) {
-        String norm = normalizeFlakeUrl(flakeUrl);
-        return ORONIX_PACKAGES_FLAKE_URL.equalsIgnoreCase(norm)
-            || LEGACY_ORONIX_PACKAGES_FLAKE_URL.equalsIgnoreCase(norm);
-    }
     public static final String NIXPKGS_GCROOT_PREFIX = "nixpkgs-";
-    public static final String GPU_ORONIX_PACKAGES_GCROOT_NAME = "gpu-oronix-packages";
-    public static final String BASE_ORONIX_PACKAGES_GCROOT_NAME = "base-oronix-packages";
-    public static final String DEFAULT_OPENGL_DRIVER_GCROOT_NAME = "default-opengl-driver";
-    public static final String DEFAULT_OPENGL_DRIVER_GCROOT_PATH =
-        MirrorLogic.NIX_GCROOTS_ROOT + "/" + DEFAULT_OPENGL_DRIVER_GCROOT_NAME;
-    public static final String NIX_ENV_PREFIX =
-        "export NIX_REMOTE= SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"
-        + " NIX_SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt";
     public static final long MAX_FLAKE_TARBALL_BYTES = 64L * 1024L * 1024L;
     public static final int FLAKE_FETCH_CONNECT_TIMEOUT_SEC = 15;
     public static final int FLAKE_FETCH_STALLED_TIMEOUT_SEC = 30;
+    public static final int DEFAULT_PROFILE_PRIORITY = 5;
+    public static final int MIN_PROFILE_PRIORITY = -1_000_000;
+    public static final int MAX_PROFILE_PRIORITY = 1_000_000;
 
-    /** Relaxed remote binary-cache / flake timeout flags (overrides {@code nix.conf}'s 5s default). */
-    public static String relaxedFetchTimeoutOpts() {
-        return " --option connect-timeout " + FLAKE_FETCH_CONNECT_TIMEOUT_SEC
-            + " --option stalled-download-timeout " + FLAKE_FETCH_STALLED_TIMEOUT_SEC;
-    }
+    /** Structured details parsed from a {@code nix profile install/add} file-collision error. */
+    public static final class ProfileConflict {
+        public final String existingFilePath;
+        public final String newFilePath;
+        public final String relativePath;
+        public final String existingStorePath;
+        public final String existingPkgName;
+        public final String newStorePath;
+        public final String newPkgName;
+        public final String existingProfileKey;
+        public final int conflictPriority;
+        public final boolean hasConflictPriority;
+        public final int prioritizeNewPriority;
+        public final int prioritizeExistingPriority;
 
-    /**
-     * POSIX {@code sh} snippet emitting up to 6 {@code warning:}/{@code error:} lines from {@code $DRY}
-     * to stderr (safe under {@code set -eu} and {@code set -f}) so cache timeouts remain visible on refusal.
-     */
-    public static String dryDiagStderrSnippet() {
-        return "W_CNT=0; IFS=$NL; for WLINE in $DRY; do "
-            + "case \"$WLINE\" in "
-            + "warning:*|error:*|Warning:*|Error:*|*\"warning:\"*|*\"error:\"*) "
-            + "printf '%s\\n' \"$WLINE\" >&2; W_CNT=$((W_CNT + 1)); "
-            + "if [ \"$W_CNT\" -ge 6 ]; then break; fi ;; "
-            + "esac; done; IFS=$OLD_IFS";
+        public ProfileConflict(String existingFilePath, String newFilePath, String relativePath,
+                               String existingStorePath, String existingPkgName,
+                               String newStorePath, String newPkgName,
+                               String existingProfileKey, int conflictPriority,
+                               boolean hasConflictPriority, int prioritizeNewPriority,
+                               int prioritizeExistingPriority) {
+            this.existingFilePath = existingFilePath != null ? existingFilePath : "";
+            this.newFilePath = newFilePath != null ? newFilePath : "";
+            this.relativePath = relativePath != null ? relativePath : "";
+            this.existingStorePath = existingStorePath != null ? existingStorePath : "";
+            this.existingPkgName = existingPkgName != null ? existingPkgName : "";
+            this.newStorePath = newStorePath != null ? newStorePath : "";
+            this.newPkgName = newPkgName != null ? newPkgName : "";
+            this.existingProfileKey = existingProfileKey != null ? existingProfileKey : "";
+            this.conflictPriority = conflictPriority;
+            this.hasConflictPriority = hasConflictPriority;
+            this.prioritizeNewPriority = prioritizeNewPriority;
+            this.prioritizeExistingPriority = prioritizeExistingPriority;
+        }
+
+        public String displayFile() {
+            if (!relativePath.isEmpty()) return relativePath;
+            if (!existingFilePath.isEmpty()) return existingFilePath;
+            return newFilePath;
+        }
+
+        public String formatSummary() {
+            StringBuilder sb = new StringBuilder();
+            sb.append("An existing package already provides the following file");
+            String file = displayFile();
+            if (!file.isEmpty()) sb.append(": ").append(file);
+            String existingLabel = !existingPkgName.isEmpty() ? existingPkgName
+                : (!existingProfileKey.isEmpty() ? existingProfileKey : existingStorePath);
+            if (!existingLabel.isEmpty()) {
+                sb.append("\nExisting: ").append(existingLabel);
+                if (hasConflictPriority) sb.append(" (priority ").append(conflictPriority).append(')');
+            }
+            String newLabel = !newPkgName.isEmpty() ? newPkgName : newStorePath;
+            if (!newLabel.isEmpty()) {
+                sb.append("\nNew: ").append(newLabel);
+            }
+            return sb.toString();
+        }
     }
 
     private static final String NIX32_ALPHABET = "0123456789abcdfghijklmnpqrsvwxyz";
@@ -383,34 +409,21 @@ public final class NixCommonLogic {
                 || name.indexOf('\0') >= 0 || name.indexOf('\n') >= 0 || name.indexOf('/') >= 0) {
             throw new IllegalArgumentException("invalid prefetch name");
         }
-        return "set -eu\n"
-            + NIX_ENV_PREFIX + "\n"
-            + "nix store prefetch-file --unpack --json --name " + GuestConfigLogic.shQuote(name)
-            + " " + GuestConfigLogic.shQuote("file://" + guestTarPath) + "\n";
+        return GuestScriptAssets.buildExecCmd("nix-query.sh",
+            Arrays.asList("prefetch-tarball", name, "file://" + guestTarPath));
     }
 
     /** Opportunistically substitutes locked flake inputs from binary caches before evaluating a local flake. */
     public static String buildPrefetchStorePathsCmd(List<String> storePaths, String substitutersOrNull) {
         if (storePaths == null || storePaths.isEmpty()) return "";
-        StringBuilder paths = new StringBuilder();
+        List<String> args = new ArrayList<>(storePaths.size() + 2);
+        args.add("prefetch-store-paths");
+        args.add(substitutersOrNull != null ? substitutersOrNull : "");
         for (String p : storePaths) {
-            if (!isValidStorePath(p)) continue;
-            paths.append(' ').append(GuestConfigLogic.shQuote(p));
+            if (isValidStorePath(p)) args.add(p);
         }
-        if (paths.length() == 0) return "";
-        StringBuilder sb = new StringBuilder();
-        sb.append(NIX_ENV_PREFIX).append('\n');
-        sb.append("rc=0\n");
-        sb.append("nix-store -r --ignore-unknown --option max-jobs 0 --option fallback true"
-            + " --option connect-timeout 3 --option download-attempts 1");
-        if (substitutersOrNull != null && !substitutersOrNull.isEmpty()) {
-            sb.append(" --option substituters ").append(GuestConfigLogic.shQuote(substitutersOrNull))
-                .append(" --option extra-substituters ''");
-        }
-        sb.append(paths).append(" >/dev/null || rc=$?\n");
-        sb.append("[ \"$rc\" -eq 137 ] && exit 137\n");
-        sb.append("exit 0\n");
-        return sb.toString();
+        if (args.size() <= 2) return "";
+        return GuestScriptAssets.buildExecCmd("nix-query.sh", args);
     }
 
     /** Extracts hash and storePath from {@code nix store prefetch-file --json} (ignoring stderr warning lines). */
@@ -485,12 +498,13 @@ public final class NixCommonLogic {
     public static String buildFlakeMetadataCmd(String flakeUrl) {
         String norm = normalizeFlakeUrl(flakeUrl);
         if (norm.isEmpty()) throw new IllegalArgumentException("invalid flakeUrl");
-        return "set -eu\n"
-            + NIX_ENV_PREFIX + "\n"
-            + "nix flake metadata --refresh --json --option flake-registry ''"
-            + " --option connect-timeout " + FLAKE_FETCH_CONNECT_TIMEOUT_SEC
-            + " --option stalled-download-timeout " + FLAKE_FETCH_STALLED_TIMEOUT_SEC
-            + " " + GuestConfigLogic.shQuote(norm) + "\n";
+        return GuestScriptAssets.buildExecCmd("nix-query.sh", Arrays.asList(
+            "flake-metadata",
+            "refresh",
+            "0",
+            Integer.toString(FLAKE_FETCH_CONNECT_TIMEOUT_SEC),
+            Integer.toString(FLAKE_FETCH_STALLED_TIMEOUT_SEC),
+            norm));
     }
 
     /** Extracts a validated {@code /nix/store/...} {@code path} from {@code nix flake metadata --json} output. */
@@ -707,17 +721,218 @@ public final class NixCommonLogic {
         return s.replace("\r", "");
     }
 
-    public static String extractError(int exitCode, String rawOutput) {
+    public static int clampProfilePriority(long raw) {
+        if (raw < MIN_PROFILE_PRIORITY) return MIN_PROFILE_PRIORITY;
+        if (raw > MAX_PROFILE_PRIORITY) return MAX_PROFILE_PRIORITY;
+        return (int) raw;
+    }
+
+    /**
+     * Parses Nix's multi-line {@code nix profile install/add} file-collision error output,
+     * returning {@code null} when the output does not describe a profile file conflict.
+     */
+    public static ProfileConflict parseProfileConflict(String rawOutput) {
         String clean = stripAnsi(rawOutput);
-        String lastErr = "";
-        for (String line : clean.split("\n", -1)) {
-            String t = line.trim();
-            if (t.startsWith("error:")) {
-                String m = t.substring(6).trim();
-                if (!m.isEmpty()) lastErr = m;
+        if (clean.isEmpty()) return null;
+        String[] lines = clean.split("\n", -1);
+        final String header = "An existing package already provides the following file:";
+        int startIdx = -1;
+        for (int i = lines.length - 1; i >= 0; i--) {
+            if (lines[i].contains(header)) {
+                startIdx = i;
+                break;
             }
         }
-        String base = !lastErr.isEmpty() ? lastErr : tailNonEmpty(clean, 320);
+        if (startIdx < 0) return null;
+
+        String existingFile = "";
+        String newFile = "";
+        String existingKey = "";
+        int conflictPrio = DEFAULT_PROFILE_PRIORITY;
+        boolean hasConflictPrio = false;
+        Integer parsedNewPrio = null;
+        Integer parsedExistingPrio = null;
+        int sec = 1; /* 1=existingFile, 2=newFile, 3=removeCmd, 4=prioNew, 5=prioExisting */
+
+        for (int i = startIdx + 1; i < lines.length; i++) {
+            String t = lines[i].trim();
+            if (t.isEmpty()) continue;
+            if (t.startsWith("error:")) break;
+            if (t.equals("This is the conflicting file from the new package:")) {
+                sec = 2;
+                continue;
+            }
+            if (t.equals("To remove the existing package:")) {
+                sec = 3;
+                continue;
+            }
+            if (t.startsWith("The conflicting packages have a priority of ")) {
+                Integer p = parseLeadingInt(t.substring("The conflicting packages have a priority of ".length()));
+                if (p != null) {
+                    conflictPrio = p;
+                    hasConflictPrio = true;
+                }
+                sec = 0;
+                continue;
+            }
+            if (t.equals("To prioritise the new package:") || t.equals("To prioritize the new package:")) {
+                sec = 4;
+                continue;
+            }
+            if (t.equals("To prioritise the existing package:") || t.equals("To prioritize the existing package:")) {
+                sec = 5;
+                continue;
+            }
+            if (sec == 1 && existingFile.isEmpty() && t.startsWith("/")) {
+                existingFile = t;
+                sec = 0;
+            } else if (sec == 2 && newFile.isEmpty() && t.startsWith("/")) {
+                newFile = t;
+                sec = 0;
+            } else if (sec == 3 && existingKey.isEmpty() && t.startsWith("nix profile remove ")) {
+                existingKey = extractLastProfileArg(t.substring("nix profile remove ".length()));
+                sec = 0;
+            } else if (sec == 4 && parsedNewPrio == null) {
+                Integer p = extractPriorityFlag(t);
+                if (p != null) parsedNewPrio = p;
+                sec = 0;
+            } else if (sec == 5 && parsedExistingPrio == null) {
+                Integer p = extractPriorityFlag(t);
+                if (p != null) parsedExistingPrio = p;
+                sec = 0;
+            }
+        }
+
+        if (existingFile.isEmpty() && newFile.isEmpty()) return null;
+        String[] existingParts = splitStoreFilePath(existingFile);
+        String[] newParts = splitStoreFilePath(newFile);
+        String relPath = !existingParts[2].isEmpty() ? existingParts[2] : newParts[2];
+        int prioNew = parsedNewPrio != null ? parsedNewPrio : clampProfilePriority((long) conflictPrio - 1L);
+        int prioExisting = parsedExistingPrio != null ? parsedExistingPrio : clampProfilePriority((long) conflictPrio + 1L);
+        return new ProfileConflict(
+            existingFile, newFile, relPath,
+            existingParts[0], existingParts[1],
+            newParts[0], newParts[1],
+            existingKey, conflictPrio, hasConflictPrio, prioNew, prioExisting);
+    }
+
+    private static String[] splitStoreFilePath(String path) {
+        if (path == null || !path.startsWith("/nix/store/")) return new String[]{ "", "", "" };
+        int slash = path.indexOf('/', 11);
+        String storePath = slash > 0 ? path.substring(0, slash) : path;
+        String rel = (slash > 0 && slash + 1 < path.length()) ? path.substring(slash + 1) : "";
+        if (!isValidStorePath(storePath)) return new String[]{ "", "", "" };
+        return new String[]{ storePath, storePath.substring(44), rel };
+    }
+
+    private static String extractLastProfileArg(String rest) {
+        if (rest == null) return "";
+        String s = rest.trim();
+        if (s.isEmpty()) return "";
+        int lastWs = s.lastIndexOf(' ');
+        String tok = lastWs >= 0 ? s.substring(lastWs + 1).trim() : s;
+        if (tok.length() >= 2 && ((tok.startsWith("'") && tok.endsWith("'"))
+                || (tok.startsWith("\"") && tok.endsWith("\"")))) {
+            tok = tok.substring(1, tok.length() - 1);
+        }
+        return tok;
+    }
+
+    private static Integer extractPriorityFlag(String line) {
+        if (line == null) return null;
+        int idx = line.indexOf("--priority");
+        if (idx < 0) return null;
+        int after = idx + "--priority".length();
+        if (after >= line.length()) return null;
+        char sep = line.charAt(after);
+        if (sep != ' ' && sep != '\t' && sep != '=') return null;
+        return parseLeadingInt(line.substring(after + 1).trim());
+    }
+
+    private static Integer parseLeadingInt(String s) {
+        if (s == null || s.isEmpty()) return null;
+        int i = 0;
+        int len = s.length();
+        boolean neg = false;
+        if (s.charAt(0) == '-') {
+            neg = true;
+            i = 1;
+        } else if (s.charAt(0) == '+') {
+            i = 1;
+        }
+        int startDigits = i;
+        while (i < len && s.charAt(i) >= '0' && s.charAt(i) <= '9' && (i - startDigits) < 12) i++;
+        if (i == startDigits) return null;
+        try {
+            long val = Long.parseLong(s.substring(0, i));
+            return clampProfilePriority(val);
+        } catch (NumberFormatException e) {
+            return neg ? MIN_PROFILE_PRIORITY : MAX_PROFILE_PRIORITY;
+        }
+    }
+
+    private static int leadingIndent(String line) {
+        int n = 0;
+        while (n < line.length()) {
+            char c = line.charAt(n);
+            if (c == ' ') n++;
+            else if (c == '\t') n += 2;
+            else break;
+        }
+        return n;
+    }
+
+    public static String extractError(int exitCode, String rawOutput) {
+        String clean = stripAnsi(rawOutput);
+        ProfileConflict conflict = parseProfileConflict(clean);
+        String base;
+        if (conflict != null) {
+            base = conflict.formatSummary();
+        } else {
+            String[] lines = clean.split("\n", -1);
+            int lastErrIdx = -1;
+            int lastErrIndent = 0;
+            String lastErr = "";
+            for (int i = 0; i < lines.length; i++) {
+                String t = lines[i].trim();
+                if (t.startsWith("error:")) {
+                    String m = t.substring(6).trim();
+                    if (!m.isEmpty()) {
+                        lastErrIdx = i;
+                        lastErrIndent = leadingIndent(lines[i]);
+                        lastErr = m;
+                    }
+                }
+            }
+            if (lastErrIdx >= 0) {
+                if (lastErr.endsWith(":") || lastErr.endsWith(";")) {
+                    StringBuilder sb = new StringBuilder(lastErr);
+                    int added = 0;
+                    for (int i = lastErrIdx + 1; i < lines.length && added < 5; i++) {
+                        String t = lines[i].trim();
+                        if (t.isEmpty()) continue;
+                        if (leadingIndent(lines[i]) <= lastErrIndent
+                                || t.startsWith("error:") || t.startsWith("warning:")) {
+                            break;
+                        }
+                        if (sb.length() + 1 + t.length() > 480) {
+                            if (added == 0) {
+                                int avail = Math.max(0, 479 - sb.length());
+                                if (avail > 8) sb.append('\n').append(t, 0, Math.min(t.length(), avail)).append('…');
+                            }
+                            break;
+                        }
+                        sb.append('\n').append(t);
+                        added++;
+                    }
+                    base = sb.toString();
+                } else {
+                    base = lastErr;
+                }
+            } else {
+                base = tailNonEmpty(clean, 320);
+            }
+        }
         if (exitCode == 137) {
             String marker = "exit 137 (SIGKILL)";
             if (base.isEmpty()) return marker;

@@ -1,0 +1,17 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "📚 Docs & Known Limitations / 使用文档与已知限制"
+    url: https://github.com/Era-Nova/oronix#documentation
+    about: "Getting Started, GPU guide, Android 12+ limits & FAQ / 快速上手、GPU 指南、Android 12+ 限制与已知问题"
+  - name: "⚡ GPU Drivers & Matrix / GPU 驱动与兼容矩阵 (oronix-gpu)"
+    url: https://github.com/Era-Nova/oronix-gpu
+    about: "Turnip / PanVK packs, SoC matrix & Catalog v2 rules / 驱动构建、机型兼容矩阵与匹配规则"
+  - name: "📦 Bases, Presets & Recipes / 托管底座、预设与配方 (oronix-packages)"
+    url: https://github.com/Era-Nova/oronix-packages
+    about: "Desktop/CLI bases, presets, Store & compat rules / 底座、预设、精选商店与兼容配方"
+  - name: "🧩 Companion Repositories / 伴生插件与配套仓库"
+    url: https://github.com/Era-Nova/oronix/blob/master/docs/getting-started.md#companion-repositories
+    about: "KeyBridge, UsbBridge, Mirrors & NUR packages / KeyBridge、UsbBridge、镜像与 NUR 独立仓库"
+  - name: "🔒 Security Vulnerability / 安全漏洞私密反馈"
+    url: https://github.com/Era-Nova/oronix/security
+    about: "Report security issues privately via GitHub Security / 安全漏洞请勿公开提交，请走私密渠道"

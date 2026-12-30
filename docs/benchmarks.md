@@ -102,8 +102,11 @@ make -C janux test
 make -C janux bench
 make -C janux bench BENCH_ARGS="--markdown"
 
-# Or invoke the runner script directly after building janux
-./janux/test/run.sh --bench
+# Or invoke the runner script directly against standalone janux (without JANUX_BIN it prefers build/janux)
+JANUX_BIN=./janux/janux ./janux/test/run.sh --bench
+
+# Or benchmark the Oronix build from the repository root
+make bench-janux
 ```
 
 See [`janux/README.md`](../janux/README.md) for compile-time feature flags and benchmark options, and [Building from Source & Testing](./building.md) for full test commands.

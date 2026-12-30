@@ -1,6 +1,6 @@
 # `oronix-wm-niri`
 
-Official minimal reference external desktop window manager for Oronix (`oronix-wm-v1`).
+Minimal reference external desktop window manager for Oronix (`oronix-wm-v1`).
 Implements a Niri-inspired horizontal scrolling column workbench in a single pure C99 file (`libc` + `libm` only, zero external dependencies, zero `recvmsg`/`sendmsg` on the hot path).
 
 ## Build & Test

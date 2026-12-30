@@ -35,7 +35,7 @@
 
 | 维度 | **Oronix**（`v0.5.6`） | **TAWC**（`v8` / `dbbb002`） |
 | :--- | :--- | :--- |
-| **发行版与装软件** | Stage-0 Alpine + **共享 `/nix`** + 一键预设 + 中文商店 + 国内镜像 + 按包回滚 | 原生 **Arch ARM / Debian sid**（`pacman`/`apt`）+ 整机 Zstd 导出/导入 |
+| **发行版与装软件** | Nix 种子 → core + **共享 `/nix`** + 一键预设 + 中文商店 + 国内镜像 + 按包回滚 | 原生 **Arch ARM / Debian sid**（`pacman`/`apt`）+ 整机 Zstd 导出/导入 |
 | **GPU 驱动路线** | 开源 **Mesa Turnip（Adreno）** + 实验性 **PanVK / Mode 2A（Mali v6–v14）** + Zink | 魔改 **`libhybris`** 加载手机原厂 Android 驱动（`gfxstream`/`zink` 仅 Debug，未进 Release） |
 | **支持的图形 API** | **OpenGL 4.6 + Vulkan 1.4 + GLES 3.2** | **GLES 3.2 + 原厂 Vulkan（无 Desktop OpenGL）** |
 | **芯片加速覆盖** | Adreno 稳定；Mali v6–v14 实验；PowerVR/Xclipse/玄戒 O3 退回 CPU | 理论覆盖全厂商 ARM64（已实测 Adreno、Mali、**Pixel 10 PowerVR**） |
@@ -139,7 +139,7 @@
 | **阻塞系统调用与信号** | 多数阻塞调用在 `SIGSYS` handler 内同步执行 | **PC Rewind + 256 槽位无锁 Handoff Trampoline + 静态阻塞审计**，阻塞期间完全不丢 `SIGINT`/`SIGTERM` |
 | **容器与嵌套安全** | **4,244 LOC 动态 Mount NS + 用户态 OverlayFS**（可运行真实 `bwrap` / `buildFHSEnv`）+ **真·用户态嵌套 `seccomp` cBPF VM** | 拒绝 `mount`/`unshare`（`-EPERM`）；guest `seccomp()` 校验后假成功 |
 | **路径与硬链接** | 零常驻隐藏 FD；3 级缓存 + `/nix/store` 缓存；`..` 词法折叠；硬链接被 SELinux 拒绝时退化为整文件拷贝 | 96 槽位高位保留 dirfd；严格 `fs/namei.c` 语义（36,000 次 `openat2` Fuzz 零偏差）；原生 `:ro` 绑定；**崩溃可恢复日志化硬链接存储 `linkstore`** + 虚拟 `CAP_DAC_OVERRIDE` (`rescue.c`) |
-| **IPC / `/dev/shm` / `/proc`** | 无守护进程（共享内存映射仿真 SysV `shm`/`sem`，无 `msg`）；独有跨进程真实 `/proc/net/tcp[6]` 与虚拟手柄 `jx_vinput`；支持 `--no-fake-root`/`--user` | 按需单线程 `ipc_broker` 完整支持 **SysV `msg`/`sem`/`shm` + 纯内存 `/dev/shm` + `/proc/sysvipc/*`**（断连即 `SEM_UNDO`）；重写 `/proc/self/maps`；`AF_UNIX` 零 `recvmsg`-trap `rtnetlink`；所有文件硬编码属主为 `0`（影响 PostgreSQL 等） |
+| **IPC / `/dev/shm` / `/proc`** | 无守护进程（共享内存映射仿真 SysV `shm`/`sem`，无 `msg`），支持跨进程 `/proc/net/tcp[6]` 与虚拟手柄 `jx_vinput`。默认使用真实凭据，支持 `--fake-root`、`--try-cwd` 和 `--state-dir` | 按需单线程 `ipc_broker` 完整支持 **SysV `msg`/`sem`/`shm` + 纯内存 `/dev/shm` + `/proc/sysvipc/*`**（断连即 `SEM_UNDO`）；重写 `/proc/self/maps`；`AF_UNIX` 零 `recvmsg`-trap `rtnetlink`；所有文件硬编码属主为 `0`（影响 PostgreSQL 等） |
 | **Firefox ≥155 SELinux 兼容** | 作用域 `F_DUPFD` + 内核 `F_SEAL_FUTURE_WRITE`（零拷贝纯内存，`<5.1` 自动降级） | 未映射 memfd 迁移至 `O_TMPFILE` + mode 位模拟 Seal（真 `O_RDONLY` 但有落盘拷贝） |
 
 </details>

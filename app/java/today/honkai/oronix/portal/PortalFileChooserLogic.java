@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import today.honkai.oronix.core.GuestConfigLogic;
+import today.honkai.oronix.core.GuestScriptAssets;
 import today.honkai.oronix.display.ExternalDisplayLogic;
 
 /**
@@ -18,7 +18,6 @@ import today.honkai.oronix.display.ExternalDisplayLogic;
  * cancel/reap coordination (zero Android deps).
  */
 public final class PortalFileChooserLogic {
-    static final String RUNTIME_STATE_DIR = "/root/.local/state/oronix/runtime";
     static final String GUEST_PORTAL_PREFIX = "/run/user/0/portal/";
     static final int EXIT_NOT_FOUND = 127;
     static final int MAX_FILTERS = DbusCodec.MAX_FILE_FILTERS;
@@ -149,6 +148,11 @@ public final class PortalFileChooserLogic {
             }
         }
 
+        /** Saving and folder selection need a real guest path, which Android SAF cannot provide. */
+        public boolean requiresLinuxDialog() {
+            return save || directory;
+        }
+
         static ChooserRequest fromDbusCall(boolean save, String title, Map<String, DbusCodec.Variant> opts) {
             String acceptLabel = optString(opts, "accept_label");
             boolean multiple = !save && optBool(opts, "multiple");
@@ -180,21 +184,21 @@ public final class PortalFileChooserLogic {
     }
 
     /**
-     * Returns true when a {@code FileChooser} portal request should try the in-container native
+     * Returns true when an open-file portal request should try the in-container native
      * Wayland backend ({@code zenity}/{@code kdialog}) first rather than Android SAF directly.
      */
-    public static boolean shouldUseNativeChooser(String mode, boolean projecting, boolean casting) {
-        return projecting || casting
+    public static boolean shouldUseNativeChooser(String mode, boolean projecting) {
+        return projecting
             || !ExternalDisplayLogic.FILE_DIALOG_ANDROID_SAF.equals(
                 ExternalDisplayLogic.normalizeFileDialogMode(mode));
     }
 
     /**
      * Returns true only when GTK apps should receive {@code GTK_USE_PORTAL=1} / {@code GDK_DEBUG=portals}
-     * (explicit Android SAF opt-in while neither projecting to an external display nor streaming via Aquicast).
+     * (explicit Android SAF opt-in while not projecting to an external display).
      */
-    public static boolean shouldExportGtkUsePortal(String mode, boolean projecting, boolean casting) {
-        return !shouldUseNativeChooser(mode, projecting, casting);
+    public static boolean shouldExportGtkUsePortal(String mode, boolean projecting) {
+        return !shouldUseNativeChooser(mode, projecting);
     }
 
     /** Returns true when {@code runNativeChooser} should proceed to the next backend after {@code kind}. */
@@ -354,7 +358,8 @@ public final class PortalFileChooserLogic {
     }
 
     /**
-     * Generates a shell-injection-free POSIX {@code /bin/sh} script for a single backend
+     * Generates a shell-injection-free POSIX {@code /bin/sh} command invoking
+     * {@code /etc/oronix/scripts/portal-filechooser.sh} for a single backend
      * ({@code zenity} or {@code kdialog}): sets Wayland (with X11 fallback) &amp; anti-portal-recursion
      * env vars, ensures Nix/XDG search paths with instance Nix profile highest in {@code PATH},
      * redirects dialog stdout to {@code outGuestPath} (keeping stderr cleanly on the pipe), and
@@ -377,96 +382,16 @@ public final class PortalFileChooserLogic {
             ? buildZenityArgv(req, home)
             : buildKdialogArgv(req, home);
 
-        /* Highest-priority first; loop below iterates in reverse so highest-priority ends up FIRST in PATH. */
-        List<String> binDirs = new ArrayList<>();
-        if (!prof.isEmpty()) binDirs.add(prof + "/bin");
-        if (!"/root".equals(home)) {
-            binDirs.add(home + "/.nix-profile/bin");
-            binDirs.add(home + "/.local/bin");
-        }
-        binDirs.add("/root/.nix-profile/bin");
-        binDirs.add(RUNTIME_STATE_DIR + "/bin");
-        binDirs.add("/nix/var/nix/profiles/default/bin");
-
-        List<String> dataDirs = new ArrayList<>();
-        if (!"/root".equals(home)) {
-            dataDirs.add(home + "/.local/share");
-            dataDirs.add(home + "/.nix-profile/share");
-        }
-        if (!prof.isEmpty()) dataDirs.add(prof + "/share");
-        dataDirs.add("/root/.local/share");
-        dataDirs.add("/root/.nix-profile/share");
-        dataDirs.add(RUNTIME_STATE_DIR + "/share");
-        dataDirs.add("/nix/var/nix/profiles/default/share");
-        dataDirs.add("/usr/local/share");
-        dataDirs.add("/usr/share");
-
-        /* Reversed on prepend so instance Nix profile schemas take priority over runtime schemas. */
-        List<String> schemaRoots = new ArrayList<>();
-        schemaRoots.add(RUNTIME_STATE_DIR + "/share/gsettings-schemas");
-        schemaRoots.add("/root/.nix-profile/share/gsettings-schemas");
-        if (!prof.isEmpty()) schemaRoots.add(prof + "/share/gsettings-schemas");
-
-        StringBuilder sb = new StringBuilder(1024);
-        sb.append("export WAYLAND_DISPLAY=\"${WAYLAND_DISPLAY:-wayland-0}\"\n");
-        sb.append("export XDG_RUNTIME_DIR=\"${XDG_RUNTIME_DIR:-/run/user/0}\"\n");
-        sb.append("if [ -z \"${HOME:-}\" ]; then export HOME=").append(GuestConfigLogic.shQuote(home)).append("; fi\n");
-        sb.append("export XDG_SESSION_TYPE='wayland'\n");
-        sb.append("export XDG_CURRENT_DESKTOP=\"${XDG_CURRENT_DESKTOP:-Oronix}\"\n");
-        sb.append("export GDK_BACKEND='wayland,x11'\n");
-        sb.append("export QT_QPA_PLATFORM='wayland;xcb'\n");
-        sb.append("export GTK_USE_PORTAL='0'\n");
-        sb.append("export GDK_DEBUG='no-portals'\n");
-        sb.append("unset QT_QPA_PLATFORMTHEME\n");
-
-        sb.append("for _d in");
-        for (int i = binDirs.size() - 1; i >= 0; i--) {
-            sb.append(' ').append(GuestConfigLogic.shQuote(binDirs.get(i)));
-        }
-        sb.append("; do\n")
-            .append("  if [ -d \"$_d\" ]; then\n")
-            .append("    case \":${PATH:-}:\" in\n")
-            .append("      *\":$_d:\"*) ;;\n")
-            .append("      *) export PATH=\"$_d:${PATH:-/usr/bin:/bin}\" ;;\n")
-            .append("    esac\n")
-            .append("  fi\n")
-            .append("done\n");
-
-        sb.append("for _s in");
-        for (String s : dataDirs) sb.append(' ').append(GuestConfigLogic.shQuote(s));
-        sb.append("; do\n")
-            .append("  if [ -d \"$_s\" ]; then\n")
-            .append("    case \":${XDG_DATA_DIRS:-}:\" in\n")
-            .append("      *\":$_s:\"*) ;;\n")
-            .append("      *) export XDG_DATA_DIRS=\"${XDG_DATA_DIRS:+$XDG_DATA_DIRS:}$_s\" ;;\n")
-            .append("    esac\n")
-            .append("  fi\n")
-            .append("done\n");
-
-        sb.append("for _gs in");
-        for (String sr : schemaRoots) {
-            sb.append(' ').append(GuestConfigLogic.shQuote(sr)).append("/*/glib-2.0/schemas");
-        }
-        sb.append("; do\n")
-            .append("  if [ -d \"$_gs\" ]; then\n")
-            .append("    _gd=\"${_gs%/glib-2.0/schemas}\"\n")
-            .append("    case \":${XDG_DATA_DIRS:-}:\" in\n")
-            .append("      *\":$_gd:\"*) ;;\n")
-            .append("      *) export XDG_DATA_DIRS=\"$_gd:${XDG_DATA_DIRS:-/usr/share}\" ;;\n")
-            .append("    esac\n")
-            .append("  fi\n")
-            .append("done\n");
-        sb.append("unset _d _s _gs _gd\n");
-
-        sb.append("if ! command -v ").append(backend.cmdName).append(" >/dev/null 2>&1; then exit 127; fi\n");
-        sb.append("_out=").append(GuestConfigLogic.shQuote(outGuestPath)).append('\n');
-        sb.append("set --");
+        List<String> args = new ArrayList<>(argv.size() + 4);
+        args.add(home);
+        args.add(prof);
+        args.add(outGuestPath);
+        args.add(backend.cmdName);
+        args.add("--");
         for (int i = 1; i < argv.size(); i++) {
-            sb.append(' ').append(GuestConfigLogic.shQuote(stripNul(argv.get(i))));
+            args.add(stripNul(argv.get(i)));
         }
-        sb.append('\n');
-        sb.append("exec ").append(backend.cmdName).append(" \"$@\" > \"$_out\"\n");
-        return sb.toString();
+        return GuestScriptAssets.buildExecCmd("portal-filechooser.sh", args);
     }
 
     /**

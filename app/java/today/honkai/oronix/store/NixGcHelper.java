@@ -10,15 +10,16 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import today.honkai.oronix.I18n;
-import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.S;
 import today.honkai.oronix.core.HttpClient;
 import today.honkai.oronix.distro.InstanceStore;
+import today.honkai.oronix.distro.NixStoreRepo;
 import today.honkai.oronix.distro.SharedNixStore;
 import today.honkai.oronix.platform.ReliabilityLogic;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.ReliabilityUi;
-import today.honkai.oronix.ui.UiKit;
+import today.honkai.oronix.platform.SessionManager;
+import today.honkai.oronix.widget.UiKit;
 
 /**
  * Shared UI flows for shared /nix/store garbage collection, empty-store cache wiping,
@@ -43,7 +44,7 @@ public final class NixGcHelper {
             return;
         }
         String msg = I18n.t(S.setsec_stor_gc_confirm_msg);
-        int running = LinuxService.runningCount();
+        int running = SessionManager.runningCount();
         if (running > 0) msg += I18n.t(S.rel_gc_running_note, running);
         UiKit.styledConfirmDialog(act, p, I18n.t(S.setsec_stor_gc_confirm_title),
             msg, I18n.t(S.setsec_stor_gc_btn), true, () -> runGcNow(act, p, onDone));
@@ -73,7 +74,7 @@ public final class NixGcHelper {
 
         if (mode == ReliabilityLogic.GcMode.NIX_GC) {
             String msg = I18n.t(S.rel_gc_post_delete_msg, deletedName);
-            int running = LinuxService.runningCount();
+            int running = SessionManager.runningCount();
             if (running > 0) msg += I18n.t(S.rel_gc_running_note, running);
 
             TextView tv = UiKit.text(act, msg, 14f, p.textSecondary, UiKit.SANS);

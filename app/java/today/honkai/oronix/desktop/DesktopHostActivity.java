@@ -67,7 +67,7 @@ import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.PosixFs;
-import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.display.DisplayPrefs;
 import today.honkai.oronix.display.ExternalDisplayLogic;
 import today.honkai.oronix.display.ViewportLayoutLogic;
 import today.honkai.oronix.display.WaylandTaskController;
@@ -76,11 +76,13 @@ import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.input.ImePolicyLogic;
+import today.honkai.oronix.input.InputPrefs;
 import today.honkai.oronix.input.WaylandImeController;
 import today.honkai.oronix.input.WaylandImeHost;
 import today.honkai.oronix.input.WaylandInputController;
+import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.portal.SafPathResolver;
-import today.honkai.oronix.ui.UiKit;
+import today.honkai.oronix.widget.UiKit;
 import today.honkai.oronix.x11.DndBridge;
 import today.honkai.oronix.x11.DndLogic;
 
@@ -239,7 +241,7 @@ public final class DesktopHostActivity extends Activity implements
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb);
             backCb = cb;
         }
-        LinuxService.addStateListener(instanceStateListener);
+        SessionManager.addStateListener(instanceStateListener);
     }
 
     @Override
@@ -269,7 +271,7 @@ public final class DesktopHostActivity extends Activity implements
         if (intent == null) return null;
         String reqId = intent.getStringExtra(EXTRA_INSTANCE_ID);
         String reqWm = DesktopWmLogic.normalizeDesktopWm(intent.getStringExtra(EXTRA_WM_CMD));
-        if (reqId == null || reqId.isEmpty() || !DesktopWmLogic.isEnabled(reqWm) || !LinuxService.isRunning(reqId)) {
+        if (reqId == null || reqId.isEmpty() || !DesktopWmLogic.isEnabled(reqWm) || !SessionManager.isRunning(reqId)) {
             return null;
         }
         Instance inst = InstanceStore.find(this, reqId);
@@ -419,7 +421,7 @@ public final class DesktopHostActivity extends Activity implements
 
     private void onInstanceStateChanged() {
         if (startMenu != null) startMenu.onInstanceStateChanged();
-        if (!exiting && sessionHost != null && !LinuxService.isRunning(sessionHost.instanceId)) {
+        if (!exiting && sessionHost != null && !SessionManager.isRunning(sessionHost.instanceId)) {
             exitDesktop(false, "instance_stopped");
         }
     }
@@ -428,7 +430,7 @@ public final class DesktopHostActivity extends Activity implements
     protected void onResume() {
         super.onResume();
         if (exiting || sessionHost == null) return;
-        if (!LinuxService.isRunning(sessionHost.instanceId)) {
+        if (!SessionManager.isRunning(sessionHost.instanceId)) {
             exitDesktop(false, "instance_stopped");
             return;
         }
@@ -472,7 +474,7 @@ public final class DesktopHostActivity extends Activity implements
 
     @Override
     protected void onDestroy() {
-        LinuxService.removeStateListener(instanceStateListener);
+        SessionManager.removeStateListener(instanceStateListener);
         if (displayListenerRegistered && displayManager != null) {
             displayListenerRegistered = false;
             try { displayManager.unregisterDisplayListener(this); } catch (Throwable ignored) {}
@@ -571,7 +573,7 @@ public final class DesktopHostActivity extends Activity implements
     }
 
     private void openDualSiblingSink(SurfaceHolder holder, int width, int height) {
-        if (sv == null || sessionHost == null || sessionHost.sinkSuspended) return;
+        if (sv == null || sessionHost == null) return;
         SurfaceControl rootSc = sv.getSurfaceControl();
         Surface cursorParentSurface = holder != null ? holder.getSurface() : null;
         if (rootSc == null || !rootSc.isValid() || cursorParentSurface == null || !cursorParentSurface.isValid()) return;
@@ -613,23 +615,6 @@ public final class DesktopHostActivity extends Activity implements
         if (sessionHost != null) sessionHost.stopWmAndIpc();
         boolean drained = sessionHost == null || sessionHost.closeSinkBounded(notifyRestore, 150);
         if (drained) releaseChildSurface(surf, sc);
-    }
-
-    void onSinkSuspended(boolean drained) {
-        SurfaceControl sc = desktopSc;
-        Surface surf = desktopSurface;
-        detachChildSurfaceRefs(sc);
-        if (sessionHost != null) sessionHost.onSurfaceSinkClosed();
-        if (drained) releaseChildSurface(surf, sc);
-    }
-
-    void onSinkResumed() {
-        if (!isHostAlive() || exiting || sv == null) return;
-        SurfaceHolder h = sv.getHolder();
-        int w = sv.getWidth(), hPx = sv.getHeight();
-        if (h != null && h.getSurface() != null && h.getSurface().isValid() && w > 0 && hPx > 0) {
-            openDualSiblingSink(h, w, hPx);
-        }
     }
 
     private void detachChildSurfaceRefs(SurfaceControl sc) {
@@ -720,7 +705,7 @@ public final class DesktopHostActivity extends Activity implements
         Window win = getWindow();
         if (win == null) return;
         boolean hideStatus = WaylandTaskController.shouldHideStatusBar(
-            PrefsStore.getStatusBarMode(this), cfg != null && cfg.orientation == Configuration.ORIENTATION_LANDSCAPE, isInMultiWindowMode());
+            DisplayPrefs.getStatusBarMode(this), cfg != null && cfg.orientation == Configuration.ORIENTATION_LANDSCAPE, isInMultiWindowMode());
         WindowManager.LayoutParams lp = win.getAttributes();
         if (Build.VERSION.SDK_INT >= 30) {
             win.setDecorFitsSystemWindows(false);
@@ -735,7 +720,7 @@ public final class DesktopHostActivity extends Activity implements
                 else c.show(WindowInsets.Type.statusBars());
             }
         } else {
-            int want = PrefsStore.getCutoutMaxDp(this) != 0
+            int want = DisplayPrefs.getCutoutMaxDp(this) != 0
                 ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
             if (lp.layoutInDisplayCutoutMode != want) { lp.layoutInDisplayCutoutMode = want; win.setAttributes(lp); }
@@ -756,7 +741,7 @@ public final class DesktopHostActivity extends Activity implements
                 Insets imeIns = insets.getInsets(WindowInsets.Type.ime());
                 Insets gest = insets.getInsets(WindowInsets.Type.systemGestures());
                 Insets cut = insets.getInsets(WindowInsets.Type.displayCutout());
-                int maxCutDp = PrefsStore.getCutoutMaxDp(this);
+                int maxCutDp = DisplayPrefs.getCutoutMaxDp(this);
                 float d = getResources().getDisplayMetrics().density;
                 safeLeftPx = Math.max(sys.left, WaylandTaskController.effectiveCutoutInset(cut.left, maxCutDp, d));
                 safeTopPx = Math.max(sys.top, WaylandTaskController.effectiveCutoutInset(cut.top, maxCutDp, d));
@@ -964,10 +949,10 @@ public final class DesktopHostActivity extends Activity implements
             boolean ok = false;
             try {
                 if (!uris.isEmpty()) {
-                    String inst = (instId != null && !instId.isEmpty()) ? instId : LinuxService.soleRunningInstanceId();
-                    File rtDir = LinuxService.sessionRtDir(inst);
+                    String inst = (instId != null && !instId.isEmpty()) ? instId : SessionManager.soleRunningInstanceId();
+                    File rtDir = SessionManager.sessionRtDir(inst);
                     File dndRoot = rtDir != null ? new File(rtDir, "dnd") : null;
-                    String[] binds = LinuxService.sessionBinds(inst);
+                    String[] binds = SessionManager.sessionBinds(inst);
                     ContentResolver cr = app.getContentResolver();
                     List<File> files = new ArrayList<>(uris.size());
                     List<String> gPaths = new ArrayList<>(uris.size()), mimes = new ArrayList<>(uris.size());
@@ -988,14 +973,14 @@ public final class DesktopHostActivity extends Activity implements
                                 if (!stageDir.mkdirs() && !stageDir.isDirectory()) break;
                             }
                             File dest = SafPathResolver.uniqueChild(stageDir,
-                                DndBridge.sanitizeCastFileName(SafPathResolver.queryDisplayName(cr, uri), mime, "drop-" + idx));
+                                DndBridge.sanitizeDropFileName(SafPathResolver.queryDisplayName(cr, uri), mime, "drop-" + idx));
                             if (copyUriBounded(cr, uri, dest)) {
                                 files.add(dest); gPaths.add(DndBridge.GUEST_DND_DIR + "/" + batchId + "/" + dest.getName());
                                 mimes.add(mime != null ? mime : "");
                             }
                         }
                     }
-                    ok = DndBridge.deliverCastDrop(inst, winId, isX11, title, appId, lx, ly, lx, ly, cw, ch, dndRoot, stageDir, files, gPaths, mimes);
+                    ok = DndBridge.deliverStagedDrop(inst, winId, isX11, title, appId, lx, ly, lx, ly, cw, ch, dndRoot, stageDir, files, gPaths, mimes);
                     if (!ok && stageDir != null) PosixFs.deleteRecursive(stageDir);
                 } else {
                     List<DndLogic.PayloadEntry> entries = new ArrayList<>(5);
@@ -1138,12 +1123,12 @@ public final class DesktopHostActivity extends Activity implements
     @Override public String getHwKbdMode() {
         Display d = resolveActivityDisplay();
         return (d != null && d.getDisplayId() != Display.DEFAULT_DISPLAY)
-            ? PrefsStore.getExtHwKbdMode(this) : ExternalDisplayLogic.HW_KBD_ANDROID_IME;
+            ? DisplayPrefs.getExtHwKbdMode(this) : ExternalDisplayLogic.HW_KBD_ANDROID_IME;
     }
     @Override public String getHwKbdImeWindowMode() {
         Display d = resolveActivityDisplay();
         return (d != null && d.getDisplayId() != Display.DEFAULT_DISPLAY)
-            ? ImePolicyLogic.HW_KBD_IME_WIN_OFF : PrefsStore.getLocalHwKbdImeWindowMode(this);
+            ? ImePolicyLogic.HW_KBD_IME_WIN_OFF : InputPrefs.getLocalHwKbdImeWindowMode(this);
     }
 
     @Override public Context getHostContext() { return this; }

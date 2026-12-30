@@ -71,13 +71,15 @@ uint32_t wlgpu_win_tx_done_seq(const struct wlgpu_win *w, uint64_t *out_us);
 
 /* Blit imported dmabuf (optional src crop when sw>0 && sh>0) into a pooled AHardwareBuffer
  * and present via child ASurfaceControl at (dx,dy,dw,dh) with relative z_order.
+ * opaque_override marks the presented layer opaque (e.g. full-surface wl_surface.set_opaque_region)
+ * without mutating the shared struct wlgpu_buf.
  * Must be called without holding g_lock. Returns 1 on present, WLGPU_PRESENT_ABORTED (-2)
  * if detach_gen != expected_gen or destroyed, or 0 on error.
  * When async sync_fd is active and the blit is still in flight, *out_done_fd receives a
  * sync_file fd (caller closes) signaling read completion; otherwise *out_done_fd is -1. */
 int wlgpu_present_rect(struct wlgpu_win *w, uint32_t expected_gen, ANativeWindow *nw,
                        int32_t dx, int32_t dy, int32_t dw, int32_t dh,
-                       int32_t z_order, float target_hz,
+                       int32_t z_order, float target_hz, int opaque_override,
                        int32_t sx, int32_t sy, int32_t sw, int32_t sh,
                        struct wlgpu_buf *b, int *out_done_fd);
 
@@ -86,7 +88,7 @@ int wlgpu_present_rect(struct wlgpu_win *w, uint32_t expected_gen, ANativeWindow
  * slot is ready, WLGPU_PRESENT_ABORTED (-2) if cancelled/destroyed, or 0 on error. */
 int wlgpu_present_rect_try(struct wlgpu_win *w, uint32_t expected_gen, ANativeWindow *nw,
                            int32_t dx, int32_t dy, int32_t dw, int32_t dh,
-                           int32_t z_order, float target_hz,
+                           int32_t z_order, float target_hz, int opaque_override,
                            int32_t sx, int32_t sy, int32_t sw, int32_t sh,
                            struct wlgpu_buf *b, int max_busy, int *out_done_fd);
 
@@ -133,10 +135,8 @@ void wlgpu_win_detach(struct wlgpu_win *w);
 /* Detach and release all GPU slots under op_lock, then drop owner ref. Must be called without holding g_lock. */
 void wlgpu_win_destroy(struct wlgpu_win **winp);
 
-#define WLGPU_STREAM_MAX_WINS          4
 #define WLGPU_DESKTOP_MAX_WINS         16
 #define WLGPU_STREAM_MAX_LAYERS        192
-#define WLGPU_STREAM_META_CAP          64
 
 #define WLGPU_OVERLAY_MAX_SLOTS        64
 #define WLGPU_OVERLAY_MAX_DIM_PX       4096
@@ -202,7 +202,6 @@ enum {
 #define WLGPU_SCENE_FLAG_CSD_CROP       (1U << 9)
 
 enum wlgpu_sink_mode {
-    WLGPU_SINK_MODE_ATLAS   = 0,
     WLGPU_SINK_MODE_DESKTOP = 1,
 };
 
@@ -243,20 +242,12 @@ struct wlgpu_comp_layer {
     float    shadow_spread;
 };
 
-struct wlgpu_stream_layer {
-    struct wlgpu_win *gw;
-    int32_t tile_x, tile_y, tile_w, tile_h;
-    int32_t dst_x, dst_y, dst_w, dst_h;
-    int opaque;
-};
-
 typedef int (*wlgpu_desktop_expand_fn)(const int32_t *ints, const float *floats, int ncmds,
                                        struct wlgpu_comp_layer *out_layers, int cap,
                                        int32_t canvas_w, int32_t canvas_h, void *user);
 
-/* Shared multi-window atlas & desktop hardware sink (lazy dlopen EGL/GLES2 -> generic ANativeWindow*).
- * open/close/composite MUST be called without holding g_lock. */
-int wlgpu_stream_sink_open(ANativeWindow *enc_nw, int32_t width, int32_t height, int32_t fps);
+/* Shared multi-window desktop hardware sink (lazy dlopen EGL/GLES2 -> generic ANativeWindow*).
+ * open/close MUST be called without holding g_lock. */
 int wlgpu_stream_sink_open_ex(ANativeWindow *enc_nw, int32_t width, int32_t height,
                               int32_t fps, int mode,
                               void *host_ref, void (*retire_host_ref)(void *),
@@ -283,25 +274,10 @@ void wlgpu_desktop_set_soft_cursor(float canvas_x, float canvas_y, int32_t hx, i
                                    const uint32_t *rgba, uint32_t w_px, uint32_t h_px, int visible);
 
 /* Lock-free atomic / leaf-lock sink state helpers safe under g_lock or any JNI thread. */
-void wlgpu_stream_sink_set_layout_epoch(uint32_t epoch);
-int wlgpu_stream_sink_request_resubmit(void);
 void wlgpu_stream_sink_mark_dirty(void);
 uint64_t wlgpu_stream_sink_submitted_count(void);
-int wlgpu_stream_sink_lookup_meta(int64_t pts_us, uint32_t *out_epoch, int64_t *out_submit_mono_us);
-
-/* Tail-frame coalescing timer helpers for server_loop(). */
-int wlgpu_stream_sink_poll_timeout_ms(int64_t now_ns);
-int wlgpu_stream_sink_take_due(int64_t now_ns, uint32_t *out_epoch, int *out_was_forced);
-
-/* Phase 2 composite for ATLAS mode (MUST be called without holding g_lock). */
-int wlgpu_stream_sink_composite(const struct wlgpu_stream_layer *layers, int nlayers,
-                                uint32_t layout_epoch, int force_resubmit, int64_t now_ns);
 
 /* Pure math & validation helpers in wlgpu_sc.c (unit-tested on host). */
-void wlgpu_stream_calc_aspect_fit(int32_t src_w, int32_t src_h,
-                                  int32_t dst_w, int32_t dst_h,
-                                  int32_t *out_x, int32_t *out_y,
-                                  int32_t *out_w, int32_t *out_h);
 int wlgpu_overlay_validate_upload(int32_t tex_id, int32_t width, int32_t height,
                                   int32_t dirty_x, int32_t dirty_y, int32_t dirty_w, int32_t dirty_h,
                                   size_t buf_cap, size_t byte_offset, int32_t stride_bytes,

@@ -30,9 +30,11 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TimeZone;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -42,22 +44,26 @@ import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.PulseServer;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
+import today.honkai.oronix.api.ApiBridgeClient;
+import today.honkai.oronix.api.ApiServer;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.HttpClient;
 import today.honkai.oronix.core.MirrorLogic;
-import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.SystemSettingsIntents;
+import today.honkai.oronix.distro.CoreEnvLogic;
+import today.honkai.oronix.distro.GuestFsSync;
 import today.honkai.oronix.distro.Instance;
-import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.distro.SharedNixStore;
+import today.honkai.oronix.gpu.GpuCatalogLogic;
 import today.honkai.oronix.gpu.GpuDeviceProbe;
+import today.honkai.oronix.gpu.GpuDriverStore;
 import today.honkai.oronix.gpu.TurnipLogic;
 import today.honkai.oronix.gpu.TurnipStore;
 import today.honkai.oronix.portal.PortalBridge;
 import today.honkai.oronix.ui.AsyncActionRunner;
-import today.honkai.oronix.ui.UiKit;
+import today.honkai.oronix.widget.UiKit;
 import today.honkai.oronix.usb.UsbBridgeClient;
 import today.honkai.oronix.usb.UsbBridgeLogic;
 import today.honkai.oronix.usb.UsbServer;
@@ -256,7 +262,7 @@ public final class DiagnosticsCollector {
                 kMach = uts.machine != null ? uts.machine : "";
             }
         } catch (Throwable ignored) {}
-        MirrorLogic.RuntimeAbiStatus runtimeAbi = InstanceProvisioner.runtimeAbiStatus(app);
+        MirrorLogic.RuntimeAbiStatus runtimeAbi = RuntimeAbiProbe.runtimeAbiStatus(app);
         String supported64 = Build.SUPPORTED_64_BIT_ABIS != null && Build.SUPPORTED_64_BIT_ABIS.length > 0
             ? String.join(", ", Build.SUPPORTED_64_BIT_ABIS) : "none";
         String januxAbiLabel = !runtimeAbi.packagedJanuxAbi.isEmpty()
@@ -287,40 +293,38 @@ public final class DiagnosticsCollector {
         List<Instance> instances = InstanceStore.list(app);
         Map<String, Long> cachedSizes = readInstanceCachedSizes(app);
 
-        /* GPU, System Vulkan & read-only device-node probes */
+        /* GPU drivers, the packages channel's gpu.json, System Vulkan & read-only device-node probes */
         String gpuRenderer = "";
         try { gpuRenderer = GpuDeviceProbe.probeGpuRenderer(); } catch (Throwable ignored) {}
-        TurnipLogic.DeviceRecommendation rec = null;
-        String recSummary = "";
-        try {
-            rec = GpuDeviceProbe.probeRecommendation(app, gpuRenderer);
-            if (rec != null && rec.isSupported()) recSummary = rec.family + "/" + rec.variant;
-            else if (rec != null && rec.isUnsupportedKnown()) recSummary = "unsupported:" + rec.unsupportedId;
-        } catch (Throwable ignored) {}
-        TurnipLogic.DriverCatalog cachedCatalog = null;
-        try { cachedCatalog = TurnipStore.readCachedCatalog(app); } catch (Throwable ignored) {}
-        String topVariantWarn = "";
-        try {
-            TurnipLogic.VariantMismatch hostMismatch = TurnipStore.evaluateInstanceVariantMismatch(
-                app, null, rec, cachedCatalog);
-            if (hostMismatch != null && hostMismatch.hasMismatch()) {
-                topVariantWarn = TurnipLogic.formatMismatchDiagnostic(hostMismatch);
-            }
-        } catch (Throwable ignored) {}
+        GpuCatalogLogic.GpuCatalog gpuCatalog = GpuDriverStore.catalog();
+        GpuCatalogLogic.GpuId gpuId = GpuDeviceProbe.gpuId(gpuRenderer);
+        List<String> matchingIds = new ArrayList<>();
+        if (gpuCatalog != null) {
+            for (GpuCatalogLogic.Driver d : gpuCatalog.matching(gpuId)) matchingIds.add(d.id);
+        }
+
+        String hostGpuMode = PrefsStore.getHostGpuMode(app);
+        GpuDriverStore.Installed host = GpuDriverStore.host(app);
+        GpuDriverStore.Installed globalGuest = GpuDriverStore.globalGuest(app);
+        Set<String> globalEnvKeys = new LinkedHashSet<>(GpuDriverStore.guestEnv(globalGuest).keySet());
+
         TurnipLogic.GpuState globalGpu = TurnipStore.classifyGlobalGpu(app, instances);
-        String globalFam = TurnipStore.detectGlobalDriverFamily(app, instances);
-        TurnipLogic.InstalledGuestInfo globalGuest = TurnipStore.readGlobalDefaultGuestDriver(app);
-        String globalGuestLabel = globalGuest != null ? globalGuest.displayName(cachedCatalog) : "none";
+        String globalKind = TurnipStore.detectGlobalDriverKind(app);
+        String globalGuestLabel = globalGuest != null ? globalGuest.displayName(gpuCatalog) : "none";
         String sysVkProbe = TurnipStore.probeSystemVulkanGuarded(app);
         b.gpuRenderer(gpuRenderer)
-            .recommendedTurnipVariant(recSummary)
-            .globalGpuStateLabel(globalGpu.name() + " (" + TurnipLogic.gpuBadgeLabel(globalGpu, globalFam) + ")"
+            .matchingGpuDrivers(gpuId.display() + (matchingIds.isEmpty() ? "" : ": " + String.join(",", matchingIds)))
+            .gpuCatalogStatus(gpuCatalog != null ? "packages channel gpu.json" : "none (packages channel not fetched)")
+            .hostDriver(formatDriver(host))
+            .globalGuestDriver(formatDriver(globalGuest))
+            .gpuDriverEnvKeys(new ArrayList<>(globalEnvKeys))
+            .globalGpuStateLabel(globalGpu.name() + " (" + TurnipLogic.gpuBadgeLabel(globalGpu, globalKind) + ")"
                 + "\nGlobal Guest GPU: " + globalGuestLabel)
-            .hostGpuMode(PrefsStore.getHostGpuMode(app))
+            .hostGpuMode(hostGpuMode)
             .waylandGpuStatusDetail(WaylandServer.gpuStatusLabel(app))
-            .hostTurnipVersion(TurnipStore.hostTurnipSummaryWithMeta(app))
-            .hostTurnipBreakerError(TurnipStore.hostTurnipBlockedError(app))
-            .hostSysVkBreakerError(TurnipStore.hostSysVkBlockedError(app))
+            .hostTurnipVersion(host != null ? host.displayName(gpuCatalog) : "")
+            .hostDriverLoadError(TurnipStore.hostTurnipBlockedError(app))
+            .sysVkLoadError(TurnipStore.hostSysVkBlockedError(app))
             .systemVulkanProbe(sysVkProbe)
             .deviceNodeProbes(probeGpuDeviceNodes())
             .globalZinkEnabled(PrefsStore.isZinkEnabled(app))
@@ -348,7 +352,7 @@ public final class DiagnosticsCollector {
             .peakChildProcs(peakProcs)
             .batteryOptIgnored(SystemSettingsIntents.isIgnoringBatteryOptimizations(app))
             .keepCpuAwake(PrefsStore.isKeepCpuAwakeEnabled(app))
-            .wakeLockHeld(LinuxService.isCpuWakeLockHeld())
+            .wakeLockHeld(WakeLockController.isCpuWakeLockHeld())
             .allFilesAccessGranted(SystemSettingsIntents.hasAllFilesAccess(app))
             .latestIncidentSummary(incSummary)
             .recentAppExits(collectRecentAppExits(app));
@@ -366,25 +370,18 @@ public final class DiagnosticsCollector {
         for (Instance inst : instances) {
             if (inst == null) continue;
             TurnipLogic.GpuState igpu = TurnipStore.classifyInstanceGpu(app, inst);
-            TurnipLogic.InstalledGuestInfo guestInfo = TurnipStore.readInstalledGuestTurnip(app, inst);
-            String gpuMode = inst.effectiveGuestGpuMode(app);
-            String guestLabel = (guestInfo != null ? guestInfo.displayName(cachedCatalog) : "none")
-                + " · gpuMode=" + gpuMode;
-            String instVariantWarn = "";
-            try {
-                TurnipLogic.VariantMismatch instMismatch = TurnipStore.evaluateInstanceVariantMismatch(
-                    app, inst, rec, cachedCatalog);
-                if (instMismatch != null && instMismatch.hasMismatch()) {
-                    instVariantWarn = TurnipLogic.formatMismatchDiagnostic(instMismatch);
-                    if (topVariantWarn.isEmpty()) topVariantWarn = instVariantWarn;
-                }
-            } catch (Throwable ignored) {}
+            String gpuMode = inst.effectiveGuestGpuMode();
+            GpuDriverStore.Installed guest = GpuDriverStore.instanceGuest(app, inst);
+            List<String> instEnvKeys = new ArrayList<>(GpuDriverStore.guestEnv(guest).keySet());
+            String guestLabel = guest != null ? guest.displayName(gpuCatalog) : "none";
             long sz = cachedSizes.containsKey(inst.id) ? cachedSizes.get(inst.id) : -1L;
             String mirrorMode = (inst.mirrorId == null || inst.mirrorId.isEmpty())
                 ? "global" : DiagnosticsLogic.sanitizeMirrorId(inst.mirrorId);
-            boolean instRunning = LinuxService.isRunning(inst.id);
+            boolean instRunning = SessionManager.isRunning(inst.id);
             DiagnosticsLogic.RuntimeProbe rtProbe = instRunning
                 ? SessionManager.probeInstanceRuntime(inst.id) : null;
+            String envHealth = "";
+            try { envHealth = GuestFsSync.summarizeGuestEnvHealth(inst); } catch (Throwable ignored) {}
             instSummaries.add(new DiagnosticsLogic.InstanceSummary(
                 inst.distroLabel(),
                 "janux",
@@ -399,20 +396,16 @@ public final class DiagnosticsCollector {
                 inst.sharedSsh,
                 inst.proxy != null && !inst.proxy.trim().isEmpty(),
                 mirrorMode,
-                instVariantWarn,
-                rtProbe));
-        }
-        if (!topVariantWarn.isEmpty()) {
-            b.gpuVariantWarning(topVariantWarn);
+                rtProbe,
+                gpuMode,
+                instEnvKeys,
+                envHealth));
         }
 
-        int sharedTerms = LinuxService.listSharedTerminals(null).size();
+        int sharedTerms = TerminalSessionManager.listSharedTerminals(null).size();
         int dedicatedTerms = TerminalActivity.listDedicatedTerminals(null).size();
-        File bootstrapTar = InstanceProvisioner.cachedBootstrapTar(app);
-        String bootstrapLabel = bootstrapTar.isFile()
-            ? ("cached (" + DiagnosticsLogic.formatBytes(bootstrapTar.length())
-                + (PosixFs.isValidGzipFile(bootstrapTar) ? ", valid gzip)" : ", invalid)"))
-            : "not cached";
+        String coreEnvLabel = SharedNixStore.isCoreInstalled(app)
+            ? SharedNixStore.readSharedGcRoot(app, CoreEnvLogic.GCROOT_NAME) : "missing";
         boolean wlRunning = WaylandServer.isRunning();
         int wlSocketState = wlRunning
             ? (SessionManager.isWaylandSocketPresent(app)
@@ -423,7 +416,7 @@ public final class DiagnosticsCollector {
             .pulseRunning(PulseServer.isRunning())
             .micPrefEnabled(PrefsStore.isMicEnabled(app))
             .recordAudioGranted(SystemSettingsIntents.hasRecordAudioPermission(app))
-            .micPreset(PrefsStore.getMicPreset(app))
+            .micPreset(PlatformPrefs.getMicPreset(app))
             .micFgsDeferred(LinuxService.isMicFgsDeferred())
             .activeRecordStreams(PulseServer.hasActiveRecordStreams())
             .gamepadRunning(GamepadServer.isRunning())
@@ -431,18 +424,20 @@ public final class DiagnosticsCollector {
             .usbBridgeSummary(formatUsbBridgeSummary(app))
             .usbSdlHidLibusb(PrefsStore.isUsbSdlHidLibusbEnabled(app))
             .usbStorageSummary(formatUsbStorageSummary(app))
+            .apiBridgeSummary(formatApiBridgeSummary(app))
             .activePortalCount(PortalBridge.activeInstanceCount())
-            .runningInstanceCount(LinuxService.runningCount())
+            .runningInstanceCount(SessionManager.runningCount())
             .openWindowCount(WaylandServer.windowCount())
-            .runningAppCount(LinuxService.listRunningApps(null).size())
+            .runningAppCount(AppProcessRunner.listRunningApps(null).size())
             .runningTerminalCount(sharedTerms)
             .runningDedicatedTerminalCount(dedicatedTerms)
             .sharedNixSizeBytes(SharedNixStore.getCachedSharedNixSize())
-            .bootstrapCacheLabel(bootstrapLabel)
+            .coreEnvLabel(coreEnvLabel)
             .instances(instSummaries);
 
         /* Recent bounded logs */
-        b.eventLogs(AppLogStore.recentLines("", AppLogStore.CAT_EVENT, MAX_EVENT_LOG_LINES))
+        b.recentAbnormalExits(AppLogStore.recentAbnormalExits(AppLogStore.MAX_ABNORMAL_EXITS))
+            .eventLogs(AppLogStore.recentLines("", AppLogStore.CAT_EVENT, MAX_EVENT_LOG_LINES))
             .appLogs(AppLogStore.recentLines("", AppLogStore.CAT_APP, MAX_APP_LOG_LINES))
             .nativeLogcat(AppLogStore.recentLogcatLines(MAX_LOGCAT_LINES))
             .waylandNativeLogs(WaylandServer.recentNativeLogs(MAX_LOGCAT_LINES));
@@ -488,6 +483,40 @@ public final class DiagnosticsCollector {
         } catch (Throwable ignored) {
             return "unknown";
         }
+    }
+
+    private static String formatApiBridgeSummary(Context app) {
+        try {
+            ApiBridgeClient.StatusSnapshot snap = ApiBridgeClient.getInstance().getStatusSnapshot(app);
+            StringBuilder sb = new StringBuilder(128);
+            sb.append(snap.enabledInOronix ? "on" : "off");
+            sb.append(" · state=").append(snap.state.name().toLowerCase(Locale.ROOT));
+            if (snap.installed) {
+                sb.append(" · sig=").append(snap.signatureValid ? "ok" : "mismatch");
+                if (snap.packageDisabled) sb.append(" (disabled)");
+            }
+            sb.append(" · bound=").append(snap.bound ? "yes" : "no");
+            if (snap.bound && snap.protocolVersion > 0) {
+                sb.append(" · proto=v").append(snap.protocolVersion);
+            }
+            int activeInst = ApiServer.activeInstanceCount();
+            int activeCalls = ApiServer.activeCallCount();
+            if (activeInst > 0 || activeCalls > 0) {
+                sb.append(" · server=running");
+            }
+            sb.append(" · instances=").append(activeInst);
+            sb.append(" · calls=").append(activeCalls);
+            sb.append(" · termuxCompat=")
+                .append(PrefsStore.isApiTermuxCompatEnabled(app) ? "on" : "off");
+            return sb.toString();
+        } catch (Throwable ignored) {
+            return "unknown";
+        }
+    }
+
+    private static String formatDriver(GpuDriverStore.Installed d) {
+        if (d == null) return DiagnosticsLogic.formatGpuDriver("", "", "", "");
+        return DiagnosticsLogic.formatGpuDriver(d.kind, d.driverId(), d.state.version, d.out);
     }
 
     private static List<String> probeGpuDeviceNodes() {
@@ -542,7 +571,8 @@ public final class DiagnosticsCollector {
                 String rawDesc = info.getDescription() != null ? info.getDescription().trim() : "";
                 String desc = rawDesc.length() > 160 ? (rawDesc.substring(0, 160) + "...") : rawDesc;
                 ReliabilityLogic.AppExitRecord rec = new ReliabilityLogic.AppExitRecord(
-                    info.getProcessName(), info.getTimestamp(), info.getReason(), info.getStatus(), rawDesc);
+                    info.getProcessName(), info.getTimestamp(), info.getReason(), info.getStatus(),
+                    info.getImportance(), rawDesc);
                 String procTag = ReliabilityLogic.isMainAppProcess(pkg, rec) ? "" : "isolated";
                 out.add(new DiagnosticsLogic.ExitSummary(
                     info.getTimestamp() > 0L ? formatUtcIso(info.getTimestamp()) : "",

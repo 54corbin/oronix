@@ -3,8 +3,9 @@ package today.honkai.oronix;
 import java.io.File;
 import java.util.concurrent.CopyOnWriteArrayList;
 import today.honkai.oronix.core.AppLogStore;
+import today.honkai.oronix.core.SharedServiceLease;
 
-/** Reference-counted loopback PulseAudio native TCP bridge shared across running Linux instances. */
+/** Per-instance leases on a loopback PulseAudio native TCP bridge shared across running Linux instances. */
 public final class PulseServer {
     public static final String COOKIE_NAME = "pulse-cookie";
 
@@ -20,7 +21,7 @@ public final class PulseServer {
     /** Leaf lock guarding cached mic config & live JNI updates without contending with nativeStop(). */
     private static final Object MIC_CFG_LOCK = new Object();
 
-    private static int refCount = 0;
+    private static final SharedServiceLease LEASE = new SharedServiceLease();
     private static volatile int listenPort = 0;
     private static volatile boolean activeStreams = false;
     private static volatile boolean activeRecordStreams = false;
@@ -30,52 +31,48 @@ public final class PulseServer {
     private static boolean micEnabled = false;
     private static int micPreset = 0;
 
-    public static synchronized int acquire(File runtimeDir) {
-        if (listenPort > 0) {
-            refCount++;
-            return listenPort;
-        }
-        if (runtimeDir == null) return 0;
+    public static synchronized int acquire(String holderId, File runtimeDir) {
+        return LEASE.acquire(holderId, () -> startInternal(runtimeDir)) ? listenPort : 0;
+    }
+
+    private static boolean startInternal(File runtimeDir) {
+        if (runtimeDir == null) return false;
         Native.ensureLoaded();
         String cookiePath = new File(runtimeDir, COOKIE_NAME).getAbsolutePath();
-        boolean initMic;
-        int initPreset;
-        synchronized (MIC_CFG_LOCK) {
-            initMic = micEnabled;
-            initPreset = micPreset;
-        }
-        nativeSetMicPreset(initPreset);
-        nativeSetMicEnabled(initMic);
+        // Keep capture off until we can publish the latest policy after nativeStart.
+        nativeSetMicEnabled(false);
         int port = nativeStart(cookiePath);
-        if (port > 0) {
-            listenPort = port;
-            refCount = 1;
-            /* Re-sync under MIC_CFG_LOCK in case setMicConfig() raced with nativeStart(). */
+        if (port <= 0) {
+            AppLogStore.append("", AppLogStore.CAT_EVENT, "audio", "PulseAudio bridge failed to start");
+            return false;
+        }
+        try {
             synchronized (MIC_CFG_LOCK) {
+                listenPort = port;
                 nativeSetMicPreset(micPreset);
                 nativeSetMicEnabled(micEnabled);
             }
-            PtyBridge.setPulsePort(port);
             AppLogStore.append("", AppLogStore.CAT_EVENT, "audio",
                 "PulseAudio bridge started (tcp:127.0.0.1:" + port + ", AAudio)");
-        } else {
-            AppLogStore.append("", AppLogStore.CAT_EVENT, "audio", "PulseAudio bridge failed to start");
+            return true;
+        } catch (Throwable failure) {
+            stopInternal();
+            throw failure;
         }
-        return port;
     }
 
-    public static synchronized void release() {
-        if (refCount > 0) refCount--;
-        if (refCount == 0 && listenPort > 0) {
-            listenPort = 0;
-            PtyBridge.setPulsePort(0);
-            nativeStop();
-            activeStreams = false;
-            boolean wasRec = activeRecordStreams;
-            activeRecordStreams = false;
-            if (wasRec) notifyActiveRecordListeners(false);
-            AppLogStore.append("", AppLogStore.CAT_EVENT, "audio", "PulseAudio bridge stopped");
-        }
+    public static synchronized void release(String holderId) {
+        LEASE.release(holderId, PulseServer::stopInternal);
+    }
+
+    private static void stopInternal() {
+        listenPort = 0;
+        nativeStop();
+        activeStreams = false;
+        boolean wasRec = activeRecordStreams;
+        activeRecordStreams = false;
+        if (wasRec) notifyActiveRecordListeners(false);
+        AppLogStore.append("", AppLogStore.CAT_EVENT, "audio", "PulseAudio bridge stopped");
     }
 
     public static void setActiveStreamsListener(ActiveStreamsListener listener) {
@@ -96,7 +93,7 @@ public final class PulseServer {
         if (listenPort > 0) nativeSetHostGain(gain);
     }
 
-    public static void setMicConfig(boolean enabled, int preset) {
+    static void setMicConfig(boolean enabled, int preset) {
         boolean changed;
         synchronized (MIC_CFG_LOCK) {
             changed = (micEnabled != enabled);
@@ -143,8 +140,8 @@ public final class PulseServer {
         }
     }
 
-    static int port() { return listenPort; }
-    public static boolean isRunning() { return listenPort > 0; }
+    public static int port() { return listenPort; }
+    public static boolean isRunning() { return LEASE.isRunning(); }
 
     private static native int nativeStart(String cookiePath);
     private static native void nativeStop();

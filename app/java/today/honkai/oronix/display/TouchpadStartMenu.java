@@ -36,16 +36,16 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import today.honkai.oronix.I18n;
-import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.R;
 import today.honkai.oronix.S;
-import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
+import today.honkai.oronix.input.InputPrefs;
 import today.honkai.oronix.input.KeybindingLogic;
 import today.honkai.oronix.input.WaylandKeyboardController;
-import today.honkai.oronix.ui.UiKit;
+import today.honkai.oronix.platform.SessionManager;
+import today.honkai.oronix.widget.UiKit;
 
 /**
  * Dark OLED Start-Menu style app launcher overlay mounted inside TouchpadControllerActivity.
@@ -280,7 +280,7 @@ final class TouchpadStartMenu {
         searchEt.setOnKeyListener((v, keyCode, event) -> handleEnterLaunchKeyEvent(event));
         searchBox.addView(searchEt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        clearSearchBtn = buildHeaderIconBtn(R.drawable.ic_close, I18n.t(S.inst_cd_clear_search));
+        clearSearchBtn = buildHeaderIconBtn(R.drawable.ic_close, I18n.t(S.common_clear_search));
         clearSearchBtn.setPadding(dp(6), dp(6), dp(6), dp(6));
         clearSearchBtn.setVisibility(View.GONE);
         clearSearchBtn.setOnClickListener(v -> searchEt.setText(""));
@@ -457,7 +457,7 @@ final class TouchpadStartMenu {
         int action = ev.getAction();
         boolean isVirtual = ev.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD;
         int rawEvdev = isVirtual ? 0 : WaylandKeyboardController.resolveRawEvdev(ev);
-        KeybindingLogic.Config cfg = PrefsStore.getKeybindings(act);
+        KeybindingLogic.Config cfg = InputPrefs.getKeybindings(act);
         boolean isEffectiveEsc = (isVirtual || rawEvdev <= 0)
             ? (kc == KeyEvent.KEYCODE_ESCAPE)
             : (cfg.remapFor(rawEvdev) == KeybindingLogic.EVDEV_ESC);
@@ -606,7 +606,7 @@ final class TouchpadStartMenu {
         for (Instance inst : all) {
             if (inst == null || inst.id == null || inst.id.isEmpty()) continue;
             raw.add(new ExternalDisplayLogic.LauncherInstanceInfo(
-                inst.id, inst.name != null ? inst.name : inst.id, LinuxService.isRunning(inst.id)));
+                inst.id, inst.name != null ? inst.name : inst.id, SessionManager.isRunning(inst.id)));
         }
         orderedInstances = ExternalDisplayLogic.orderLauncherInstances(raw);
 

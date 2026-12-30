@@ -3,11 +3,16 @@ package today.honkai.oronix.core;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import today.honkai.oronix.I18n;
@@ -26,7 +31,8 @@ public final class GuestConfigLogic {
     public static final String WL_DMABUF_MARKER = "wl-dmabuf";
     public static final String WL_DMABUF_NOSYNC_MARKER = "wl-dmabuf-nosync";
     public static final String WL_DMABUF_HEAP_MARKER = "wl-dmabuf-heap";
-    public static final String USB_SDL_HID_MARKER = "usb-sdl-hid";
+    public static final String USB_TOOLS_GUEST_DIR = "/run/oronix/usb-tools";
+    public static final String API_TOOLS_GUEST_DIR = "/run/oronix/api-tools";
     public static final String HOST_GPU_MODE_AUTO = "auto";
     public static final String HOST_GPU_MODE_SYSTEM = "system";
     public static final String HOST_GPU_MODE_CUSTOM = "custom";
@@ -64,8 +70,8 @@ public final class GuestConfigLogic {
     public static final String FALLBACK_LANG = "C.UTF-8";
     public static final String DEFAULT_USERNAME = "user";
 
-    static final int MAX_BINDS = 128;
-    static final int RESERVED_SYSTEM_BINDS = 14;
+    public static final int MAX_BINDS = 128;
+    static final int RESERVED_SYSTEM_BINDS = 23;
     public static final int MAX_USER_BINDS = MAX_BINDS - RESERVED_SYSTEM_BINDS;
 
     public static final String MANAGED_MENU_MARKER = "<!-- Managed by Oronix -->";
@@ -128,6 +134,24 @@ public final class GuestConfigLogic {
     private static final Pattern TIMEZONE_ID = Pattern.compile("^[A-Za-z0-9_+.-]+(/[A-Za-z0-9_+.-]+)*$");
     private static final Pattern USERNAME = Pattern.compile("^[a-z_][a-z0-9_-]{0,31}$");
     private static final Pattern ENV_KEY = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]*$");
+    private static final Pattern SAFE_GPU_ENV_KEY_RE = Pattern.compile("^[A-Z][A-Z0-9_]{1,63}$");
+    private static final Pattern SAFE_GPU_ENV_VAL_RE = Pattern.compile("^[A-Za-z0-9_.,:/=+-]{1,256}$");
+    private static final List<String> SAFE_GPU_ENV_PREFIXES = Collections.unmodifiableList(
+        Arrays.asList(
+            "TU_",
+            "FD_",
+            "IR3_",
+            "PAN_",
+            "PANVK_",
+            "PANFROST_",
+            "RADV_",
+            "MESA_VK_",
+            "MESA_SHADER_",
+            "ZINK_",
+            "DRI_"
+        ));
+    private static final Set<String> SAFE_GPU_ENV_EXACT = Collections.unmodifiableSet(
+        new LinkedHashSet<>(Collections.singletonList("VK_LOADER_DEBUG")));
     private static final Set<String> DANGEROUS_ENV_KEYS = new HashSet<>(Arrays.asList(
         "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "LD_DEBUG",
         "PATH", "IFS", "SHELL", "ENV", "BASH_ENV", "PROMPT_COMMAND", "ZDOTDIR",
@@ -205,18 +229,6 @@ public final class GuestConfigLogic {
         return "";
     }
 
-    /**
-     * Migrates a legacy instance without an explicit {@code guestGpuMode}: preserves explicit mode if set,
-     * marks instances with an existing per-instance driver as {@code "pinned"}, and otherwise defaults by baseProfile.
-     */
-    public static String resolveLegacyGuestGpuMode(String explicitMode, String baseProfile,
-                                                   boolean hasPerInstanceDriver) {
-        String explicit = normalizeExplicitGuestGpuMode(explicitMode);
-        if (!explicit.isEmpty()) return explicit;
-        if (hasPerInstanceDriver) return GUEST_GPU_MODE_PINNED;
-        return normalizeGuestGpuMode("", baseProfile);
-    }
-
     /** Validates a POSIX environment variable name ({@code [A-Za-z_][A-Za-z0-9_]*}). */
     public static boolean isValidEnvKey(String key) {
         return key != null && !key.isEmpty() && key.length() <= 128 && ENV_KEY.matcher(key).matches();
@@ -238,66 +250,55 @@ public final class GuestConfigLogic {
      * ignoring blank lines, {@code #} comments, and invalid keys. Returns {@code ""} if no valid directives remain.
      */
     public static String renderInstanceEnvScript(String extraEnv) {
-        if (extraEnv == null || extraEnv.trim().isEmpty()) return "";
         StringBuilder body = new StringBuilder();
-        for (String raw : extraEnv.split("\\r?\\n")) {
-            String s = raw.trim();
-            if (s.isEmpty() || s.startsWith("#")) continue;
-            if (s.startsWith("!")) {
-                String k = s.substring(1).trim();
-                if (isValidEnvKey(k)) body.append("unset ").append(k).append('\n');
-                continue;
-            }
-            if (s.startsWith("unset ") || s.startsWith("unset\t")) {
-                String k = s.substring(5).trim();
-                if (isValidEnvKey(k)) body.append("unset ").append(k).append('\n');
-                continue;
-            }
-            int eq = s.indexOf('=');
-            if (eq <= 0) continue;
-            String k = s.substring(0, eq).trim();
-            String v = s.substring(eq + 1);
-            if (!isValidEnvKey(k) || v.indexOf('\0') >= 0) continue;
-            body.append("export ").append(k).append('=').append(shQuote(v)).append('\n');
-        }
-        if (body.length() == 0) return "";
-        return MANAGED_SH_MARKER + "\n" + body;
+        forEachInstanceEnvDirective(extraEnv, (key, value) -> {
+            if (value == null) body.append("unset ").append(key).append('\n');
+            else body.append("export ").append(key).append('=').append(shQuote(value)).append('\n');
+        });
+        return body.length() == 0 ? "" : MANAGED_SH_MARKER + "\n" + body;
     }
 
-    /**
-     * Filters multi-line {@code extraEnv} text from external sources (e.g. remote presets), keeping only
-     * syntactically valid non-dangerous {@code KEY=VALUE}, {@code !KEY}, and {@code unset KEY} lines.
-     */
-    public static String filterSafeExtraEnv(String extraEnv) {
-        if (extraEnv == null || extraEnv.trim().isEmpty()) return "";
-        StringBuilder out = new StringBuilder();
+    /** Applies the instance's exports and unsets in the same order as the login script. */
+    public static void applyInstanceEnvDirectives(Map<String, String> target, String extraEnv) {
+        if (target == null) return;
+        forEachInstanceEnvDirective(extraEnv, (key, value) -> {
+            if (value == null) target.remove(key);
+            else target.put(key, value);
+        });
+    }
+
+    /** A null value means unset. An empty string is a valid assignment. */
+    private static void forEachInstanceEnvDirective(String extraEnv, BiConsumer<String, String> accept) {
+        if (extraEnv == null || extraEnv.trim().isEmpty()) return;
         for (String raw : extraEnv.split("\\r?\\n")) {
+            if (raw.indexOf('\0') >= 0) continue;
             String s = raw.trim();
             if (s.isEmpty() || s.startsWith("#")) continue;
+            String key;
+            String value = null;
             if (s.startsWith("!")) {
-                String k = s.substring(1).trim();
-                if (isValidEnvKey(k) && !isDangerousEnvKey(k)) {
-                    if (out.length() > 0) out.append('\n');
-                    out.append('!').append(k);
-                }
-                continue;
+                key = s.substring(1).trim();
+            } else if (s.startsWith("unset ") || s.startsWith("unset\t")) {
+                key = s.substring(5).trim();
+            } else {
+                int eq = s.indexOf('=');
+                if (eq <= 0) continue;
+                key = s.substring(0, eq).trim();
+                value = s.substring(eq + 1);
             }
-            if (s.startsWith("unset ") || s.startsWith("unset\t")) {
-                String k = s.substring(5).trim();
-                if (isValidEnvKey(k) && !isDangerousEnvKey(k)) {
-                    if (out.length() > 0) out.append('\n');
-                    out.append("!").append(k);
-                }
-                continue;
-            }
-            int eq = s.indexOf('=');
-            if (eq <= 0) continue;
-            String k = s.substring(0, eq).trim();
-            String v = s.substring(eq + 1);
-            if (!isValidEnvKey(k) || isDangerousEnvKey(k) || v.indexOf('\0') >= 0) continue;
-            if (out.length() > 0) out.append('\n');
-            out.append(k).append('=').append(v);
+            if (isValidEnvKey(key)) accept.accept(key, value);
         }
+    }
+
+    /** Keeps only syntactically valid, non-dangerous directives from external sources. */
+    public static String filterSafeExtraEnv(String extraEnv) {
+        StringBuilder out = new StringBuilder();
+        forEachInstanceEnvDirective(extraEnv, (key, value) -> {
+            if (isDangerousEnvKey(key)) return;
+            if (out.length() > 0) out.append('\n');
+            if (value == null) out.append('!').append(key);
+            else out.append(key).append('=').append(value);
+        });
         return out.toString();
     }
 
@@ -313,44 +314,169 @@ public final class GuestConfigLogic {
         return "/".equals(home) ? "/root" : home;
     }
 
+    /** Guest discovery paths in zz-oronix-nix.sh order, using the stable profile links. */
+    public static String buildNixPathPrefix(String effectiveHome) {
+        String home = normalizeHomePath(effectiveHome);
+        String base = "/root/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/root/.local/state/oronix/runtime/bin";
+        return "/root".equals(home) ? base : home + "/.local/bin:" + base;
+    }
+
+    public static String buildGuestXdgDataDirs(String effectiveHome) {
+        String home = normalizeHomePath(effectiveHome);
+        String base = "/root/.local/share:/root/.nix-profile/share:/root/.local/state/oronix/runtime/share:"
+            + "/nix/var/nix/profiles/default/share:/usr/local/share:/usr/share";
+        return "/root".equals(home) ? base : home + "/.local/share:" + base;
+    }
+
+    public static String buildGuestXdgConfigDirs() {
+        return "/root/.nix-profile/etc/xdg:/root/.local/state/oronix/runtime/etc/xdg:"
+            + "/nix/var/nix/profiles/default/etc/xdg:/etc/xdg";
+    }
+
     public static boolean isPanvkIcdSpec(String icd) {
         if (icd == null || icd.isEmpty()) return false;
         String lower = icd.toLowerCase(Locale.US);
         return lower.contains("panfrost") || lower.contains("panvk");
     }
 
-    public static String buildGpuProfile(String icd, boolean zink, boolean hasEglVendor, boolean hasDriDir) {
-        return buildGpuProfile(icd, zink, hasEglVendor, hasDriDir, false);
+    /**
+     * Returns true when {@code icd} is non-empty and every colon-separated entry names a
+     * Mesa software Vulkan ICD ({@code lvp_*} / {@code lvp.*} / {@code swrast*}).
+     */
+    public static boolean isSoftwareVkIcdSpec(String icd) {
+        if (icd == null) return false;
+        String s = icd.trim();
+        if (s.isEmpty()) return false;
+        boolean sawAny = false;
+        for (String part : s.split(":")) {
+            String t = part.trim();
+            if (t.isEmpty()) continue;
+            sawAny = true;
+            int sl = t.lastIndexOf('/');
+            String base = (sl >= 0 ? t.substring(sl + 1) : t).toLowerCase(Locale.US);
+            if (!base.startsWith("lvp_") && !base.startsWith("lvp.") && !base.startsWith("swrast")) {
+                return false;
+            }
+        }
+        return sawAny;
     }
 
-    public static String buildGpuProfile(String icd, boolean zink, boolean hasEglVendor, boolean hasDriDir,
-                                         boolean customIcd) {
-        String clean = icd != null ? icd.trim() : "";
-        if (clean.isEmpty()) return "";
-        String quoted = shQuote(clean);
-        boolean isPanvk = isPanvkIcdSpec(clean);
-        StringBuilder sb = new StringBuilder();
-        if (customIcd) {
-            /* Explicit user custom VK_DRIVER_FILES stays exported even without wl-dmabuf
-             * (e.g. headless Vulkan compute or custom ICD testing). */
-            sb.append("export VK_DRIVER_FILES=").append(quoted).append('\n');
-            sb.append("export VK_ICD_FILENAMES=").append(quoted).append('\n');
+    /**
+     * POSIX shell snippet setting {@code _oronix_hw_vk=1} iff {@code VK_DRIVER_FILES} /
+     * {@code VK_ICD_FILENAMES} contains at least one non-software (non-Lavapipe / non-swrast)
+     * Vulkan ICD entry.
+     */
+    public static String buildHwVkIcdCheckSnippet() {
+        return GuestScriptAssets.load("tpl/oronix-hw-vk-check.sh");
+    }
+
+    /** Closed safe GPU driver environment variable key allowlist. */
+    public static boolean isSafeGpuEnvKey(String key) {
+        if (key == null || !SAFE_GPU_ENV_KEY_RE.matcher(key).matches()) return false;
+        if (SAFE_GPU_ENV_EXACT.contains(key)) return true;
+        for (String prefix : SAFE_GPU_ENV_PREFIXES) {
+            if (key.startsWith(prefix)) return true;
         }
-        if (!customIcd || isPanvk || zink) {
-            sb.append("if [ -e /run/user/0/").append(WL_DMABUF_MARKER).append(" ]; then\n");
-            if (!customIcd) {
-                sb.append("  export VK_DRIVER_FILES=").append(quoted).append('\n');
-                sb.append("  export VK_ICD_FILENAMES=").append(quoted).append('\n');
+        return false;
+    }
+
+    /** Closed safe GPU driver environment variable value validation (zero shell metacharacters). */
+    public static boolean isSafeGpuEnvValue(String value) {
+        return value != null && SAFE_GPU_ENV_VAL_RE.matcher(value).matches();
+    }
+
+    /** Filters an environment map through the closed safe GPU driver env-var allowlist. */
+    public static Map<String, String> filterSafeGpuEnv(Map<String, String> raw) {
+        if (raw == null || raw.isEmpty()) return Collections.emptyMap();
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : raw.entrySet()) {
+            String k = e.getKey();
+            String v = e.getValue();
+            if (isSafeGpuEnvKey(k) && isSafeGpuEnvValue(v)) {
+                out.put(k, v);
             }
-            if (isPanvk) {
+        }
+        return out.isEmpty() ? Collections.emptyMap() : Collections.unmodifiableMap(out);
+    }
+
+    /** Instance GPU settings and guest file probes, independent of the current Wayland session. */
+    public static final class ResolvedGpuConfig {
+        public static final ResolvedGpuConfig EMPTY =
+            new ResolvedGpuConfig("", false, false, false, false, Collections.emptyMap());
+
+        public final String icd;
+        public final boolean customIcd;
+        public final boolean zink;
+        public final boolean hasEglVendor;
+        public final boolean hasDriDir;
+        public final Map<String, String> safeGpuEnv;
+        private final boolean software;
+        private final boolean emitLegacyPanvkDri3;
+
+        public ResolvedGpuConfig(String icd, boolean customIcd, boolean zink, boolean hasEglVendor,
+                                 boolean hasDriDir, Map<String, String> safeGpuEnv) {
+            this.icd = icd != null ? icd.trim() : "";
+            this.customIcd = customIcd;
+            this.zink = zink;
+            this.hasEglVendor = hasEglVendor;
+            this.hasDriDir = hasDriDir;
+            this.safeGpuEnv = filterSafeGpuEnv(safeGpuEnv);
+            software = isSoftwareVkIcdSpec(this.icd);
+            emitLegacyPanvkDri3 = !software && isPanvkIcdSpec(this.icd)
+                && !this.safeGpuEnv.containsKey("PANVK_KBASE_DRI3");
+        }
+    }
+
+    /** Activation gets the current GPU variables. The execve hook handles LD_PRELOAD for children. */
+    public static Map<String, String> buildGpuActivationEnv(ResolvedGpuConfig cfg, boolean hasWlDmabuf) {
+        Map<String, String> env = new LinkedHashMap<>();
+        if (cfg == null || cfg.icd.isEmpty()) return env;
+        if (!cfg.customIcd && !cfg.software && !hasWlDmabuf) return env;
+
+        env.put("VK_DRIVER_FILES", cfg.icd);
+        env.put("VK_ICD_FILENAMES", cfg.icd);
+        if (cfg.software) return env;
+
+        if (hasWlDmabuf && cfg.emitLegacyPanvkDri3) env.put("PANVK_KBASE_DRI3", "1");
+        env.putAll(cfg.safeGpuEnv);
+        if (hasWlDmabuf && cfg.zink) {
+            if (cfg.hasEglVendor) env.put("__EGL_VENDOR_LIBRARY_FILENAMES", EGL_MESA_VENDOR);
+            if (cfg.hasDriDir) env.put("LIBGL_DRIVERS_PATH", DRI_DRIVERS_DIR);
+            env.put("MESA_LOADER_DRIVER_OVERRIDE", "zink");
+            env.put("GALLIUM_DRIVER", "zink");
+        }
+        return env;
+    }
+
+    /** Login shells evaluate the wl-dmabuf marker each time they source the profile. */
+    public static String buildGpuProfile(ResolvedGpuConfig cfg) {
+        if (cfg == null || cfg.icd.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        if (cfg.software) {
+            // Only the managed fallback is a single file. A custom spec can list multiple ICDs.
+            String quoted = shQuote(cfg.icd);
+            if (!cfg.customIcd) sb.append("if [ -r ").append(quoted).append(" ]; then\n");
+            appendIcdExports(sb, quoted, cfg.customIcd ? "" : "  ");
+            if (!cfg.customIcd) sb.append("else\n  unset VK_DRIVER_FILES VK_ICD_FILENAMES\nfi\n");
+            sb.append("unset MESA_LOADER_DRIVER_OVERRIDE GALLIUM_DRIVER\n");
+            appendVgbmPreloadStrip(sb);
+            return sb.toString();
+        }
+
+        appendVgbmPreloadStrip(sb);
+        if (cfg.customIcd) appendHardwareIcd(sb, cfg, "");
+        if (!cfg.customIcd || cfg.emitLegacyPanvkDri3 || cfg.zink) {
+            sb.append("if [ -e /run/user/0/").append(WL_DMABUF_MARKER).append(" ]; then\n");
+            if (!cfg.customIcd) appendHardwareIcd(sb, cfg, "  ");
+            if (cfg.emitLegacyPanvkDri3) {
                 sb.append("  export PANVK_KBASE_DRI3=\"${PANVK_KBASE_DRI3:-1}\"\n");
             }
-            if (zink) {
-                if (hasEglVendor) {
+            if (cfg.zink) {
+                if (cfg.hasEglVendor) {
                     sb.append("  export __EGL_VENDOR_LIBRARY_FILENAMES=\"${__EGL_VENDOR_LIBRARY_FILENAMES:-")
                         .append(EGL_MESA_VENDOR).append("}\"\n");
                 }
-                if (hasDriDir) {
+                if (cfg.hasDriDir) {
                     sb.append("  export LIBGL_DRIVERS_PATH=\"${LIBGL_DRIVERS_PATH:-")
                         .append(DRI_DRIVERS_DIR).append("}\"\n");
                 }
@@ -358,96 +484,51 @@ public final class GuestConfigLogic {
                 sb.append("  export GALLIUM_DRIVER=zink\n");
             }
             sb.append("else\n");
-            if (!customIcd) {
+            if (!cfg.customIcd) {
                 sb.append("  unset VK_DRIVER_FILES VK_ICD_FILENAMES\n");
+                if (!cfg.safeGpuEnv.isEmpty()) {
+                    sb.append("  unset ").append(String.join(" ", cfg.safeGpuEnv.keySet())).append('\n');
+                }
             }
-            if (isPanvk) {
-                sb.append("  unset PANVK_KBASE_DRI3\n");
-            }
-            if (zink) {
-                sb.append("  unset MESA_LOADER_DRIVER_OVERRIDE GALLIUM_DRIVER\n");
-            }
+            if (cfg.emitLegacyPanvkDri3) sb.append("  unset PANVK_KBASE_DRI3\n");
+            if (cfg.zink) sb.append("  unset MESA_LOADER_DRIVER_OVERRIDE GALLIUM_DRIVER\n");
             sb.append("fi\n");
         }
+        return sb.toString();
+    }
+
+    private static void appendIcdExports(StringBuilder sb, String quoted, String indent) {
+        sb.append(indent).append("export VK_DRIVER_FILES=").append(quoted).append('\n');
+        sb.append(indent).append("export VK_ICD_FILENAMES=").append(quoted).append('\n');
+    }
+
+    private static void appendHardwareIcd(StringBuilder sb, ResolvedGpuConfig cfg, String indent) {
+        appendIcdExports(sb, shQuote(cfg.icd), indent);
+        for (Map.Entry<String, String> e : cfg.safeGpuEnv.entrySet()) {
+            sb.append(indent).append("export ").append(e.getKey()).append('=').append(shQuote(e.getValue())).append('\n');
+        }
+        /* Interactive login shells preload libzinkkopper.so for VK_KHR_display filtering and present
+         * sync even without Zink. If a parent strips it, oronix_exec_policy.c restores it at execve
+         * for glibc programs with Wayland and an active GPU environment. */
+        sb.append(indent).append("if [ -r ").append(ZINK_SHIM_GUEST).append(" ]; then\n")
+            .append(indent).append("  case \":${LD_PRELOAD:-}:\" in\n")
+            .append(indent).append("    *:").append(ZINK_SHIM_GUEST).append(":*) ;;\n")
+            .append(indent).append("    *) export LD_PRELOAD=\"").append(ZINK_SHIM_GUEST)
+            .append("${LD_PRELOAD:+:$LD_PRELOAD}\" ;;\n")
+            .append(indent).append("  esac\n")
+            .append(indent).append("fi\n");
+    }
+
+    private static void appendVgbmPreloadStrip(StringBuilder sb) {
         /* Layer 1 defense: strip libvgbm.so if inherited from a parent Electron/VS Code process into
          * an integrated login shell (never add libvgbm.so globally here), tokenizing on both ':' and
          * space while preserving glob state, IFS, and all other entries. */
-        sb.append("case \":${LD_PRELOAD:-}:\" in\n")
-            .append("  *:").append(VGBM_SHIM_GUEST).append(":*|*\" ").append(VGBM_SHIM_GUEST)
-            .append(":\"*|*\":").append(VGBM_SHIM_GUEST).append(" \"*|*\" ").append(VGBM_SHIM_GUEST).append(" \"*)\n")
-            .append("    case \"$-\" in *f*) _oronix_noglob=1 ;; *) _oronix_noglob=0; set -f ;; esac\n")
-            .append("    if [ \"${IFS+x}\" = x ]; then _oronix_has_ifs=1; _oronix_ifs=\"$IFS\"; else _oronix_has_ifs=0; fi\n")
-            .append("    _oronix_lp=\"\"\n")
-            .append("    IFS=': '\n")
-            .append("    for _oronix_e in $LD_PRELOAD; do\n")
-            .append("      if [ -n \"$_oronix_e\" ] && [ \"$_oronix_e\" != \"").append(VGBM_SHIM_GUEST).append("\" ]; then\n")
-            .append("        _oronix_lp=\"${_oronix_lp:+$_oronix_lp:}$_oronix_e\"\n")
-            .append("      fi\n")
-            .append("    done\n")
-            .append("    if [ \"$_oronix_has_ifs\" -eq 1 ]; then IFS=\"$_oronix_ifs\"; else unset IFS; fi\n")
-            .append("    if [ \"$_oronix_noglob\" -eq 0 ]; then set +f; fi\n")
-            .append("    if [ -n \"$_oronix_lp\" ]; then export LD_PRELOAD=\"$_oronix_lp\"; else unset LD_PRELOAD; fi\n")
-            .append("    unset _oronix_lp _oronix_e _oronix_ifs _oronix_has_ifs _oronix_noglob\n")
-            .append("    ;;\n")
-            .append("esac\n");
-        /* libzinkkopper.so handles both Zink/Kopper EGL and KGSL Turnip VK_KHR_display filtering,
-         * and passes through transparently on musl; keep LD_PRELOAD strictly inside login profile. */
-        sb.append("if [ -r ").append(ZINK_SHIM_GUEST).append(" ]; then\n")
-            .append("  case \":${LD_PRELOAD:-}:\" in\n")
-            .append("    *:").append(ZINK_SHIM_GUEST).append(":*) ;;\n")
-            .append("    *) export LD_PRELOAD=\"").append(ZINK_SHIM_GUEST).append("${LD_PRELOAD:+:$LD_PRELOAD}\" ;;\n")
-            .append("  esac\n")
-            .append("fi\n");
-        return sb.toString();
+        sb.append(GuestScriptAssets.load("tpl/oronix-vgbm-strip.sh"));
     }
 
     /** Generates the opt-in {@code /run/user/0/bin/oronix-vgbm} CLI wrapper for Chromium/Electron apps. */
     public static String buildVgbmWrapperScript() {
-        return "#!/bin/sh\n"
-            + MANAGED_SH_MARKER + "\n"
-            + "if [ \"$#\" -eq 0 ]; then\n"
-            + "  echo \"Usage: oronix-vgbm <chromium|code|obsidian|...> [args...]\" >&2\n"
-            + "  exit 2\n"
-            + "fi\n"
-            + "cmd=\"$1\"\n"
-            + "shift\n"
-            + "_skip=0 _ozone=0 _gl=0 _angle=0 _prev=\"\"\n"
-            + "for _a in \"$@\"; do\n"
-            + "  case \"$_prev\" in\n"
-            + "    --ozone-platform) _ozone=1; [ \"$_a\" = x11 ] && _skip=1; _prev=\"\"; continue ;;\n"
-            + "    --use-gl) _gl=1; [ \"$_a\" != angle ] && _skip=1; _prev=\"\"; continue ;;\n"
-            + "    --use-angle) _angle=1; [ \"$_a\" != vulkan ] && _skip=1; _prev=\"\"; continue ;;\n"
-            + "  esac\n"
-            + "  case \"$_a\" in\n"
-            + "    --) break ;;\n"
-            + "    --disable-gpu|--render-node-override|--render-node-override=*|--ozone-platform=x11) _skip=1 ;;\n"
-            + "    --ozone-platform) _ozone=1; _prev=\"$_a\" ;;\n"
-            + "    --ozone-platform=*) _ozone=1 ;;\n"
-            + "    --use-gl) _gl=1; _prev=\"$_a\" ;;\n"
-            + "    --use-gl=angle) _gl=1 ;;\n"
-            + "    --use-gl=*) _gl=1; _skip=1 ;;\n"
-            + "    --use-angle) _angle=1; _prev=\"$_a\" ;;\n"
-            + "    --use-angle=vulkan) _angle=1 ;;\n"
-            + "    --use-angle=*) _angle=1; _skip=1 ;;\n"
-            + "  esac\n"
-            + "done\n"
-            + "[ -n \"$_prev\" ] && _skip=1\n"
-            + "if [ \"$_skip\" -eq 0 ] && [ \"${ORONIX_DISABLE_VGBM:-0}\" != 1 ] \\\n"
-            + "  && [ -n \"${VK_DRIVER_FILES:-${VK_ICD_FILENAMES:-}}\" ] \\\n"
-            + "  && [ ! -r /dev/dri/renderD128 ] \\\n"
-            + "  && [ -e /run/user/0/" + WL_DMABUF_MARKER + " ] && [ -e /run/user/0/" + WL_DMABUF_HEAP_MARKER + " ] \\\n"
-            + "  && { [ -r /dev/kgsl-3d0 ] || [ -r /dev/mali0 ]; } \\\n"
-            + "  && [ -r /dev/dma_heap/system ] && [ -r " + VGBM_SHIM_GUEST + " ]; then\n"
-            + "  case \":${LD_PRELOAD:-}:\" in\n"
-            + "    *:" + VGBM_SHIM_GUEST + ":*) ;;\n"
-            + "    *) export LD_PRELOAD=\"" + VGBM_SHIM_GUEST + "${LD_PRELOAD:+:$LD_PRELOAD}\" ;;\n"
-            + "  esac\n"
-            + "  set -- --render-node-override=" + VGBM_RENDER_NODE + " \"$@\"\n"
-            + "  [ \"$_angle\" -eq 0 ] && set -- --use-angle=vulkan \"$@\"\n"
-            + "  [ \"$_gl\" -eq 0 ] && set -- --use-gl=angle \"$@\"\n"
-            + "  [ \"$_ozone\" -eq 0 ] && set -- --ozone-platform=wayland \"$@\"\n"
-            + "fi\n"
-            + "exec \"$cmd\" \"$@\"\n";
+        return GuestScriptAssets.load("tpl/oronix-vgbm.sh");
     }
 
     public static String buildSshdGpuConf(String icd, String effectiveHome) {
@@ -681,11 +762,8 @@ public final class GuestConfigLogic {
     }
 
     private static String bindGuestPath(String spec) {
-        if (spec == null) return null;
-        int c = spec.indexOf(':');
-        if (c <= 0 || c >= spec.length() - 1) return null;
-        String guest = stripTrailingSlash(spec.substring(c + 1).trim());
-        return guest.startsWith("/") && !"/".equals(guest) ? guest : null;
+        BindEntry e = BindEntry.parse(spec);
+        return e != null ? e.guest : null;
     }
 
     /** Places system binds first so user binds cannot crowd them out, deduplicating system guest paths. */
@@ -732,13 +810,34 @@ public final class GuestConfigLogic {
         return false;
     }
 
-    public static class BindEntry {
+    /** One {@code host:guest[:ro|:rw]} bind, parsed with the same rules as Janux {@code -b}. */
+    public static final class BindEntry {
         public final String host;
         public final String guest;
+        public final boolean readOnly;
 
-        public BindEntry(String host, String guest) {
+        public BindEntry(String host, String guest, boolean readOnly) {
             this.host = host;
             this.guest = guest;
+            this.readOnly = readOnly;
+        }
+
+        /** Returns null for a spec that Janux would refuse to mount. */
+        public static BindEntry parse(String spec) {
+            if (spec == null) return null;
+            int c = spec.indexOf(':');
+            if (c <= 0) return null;
+            int option = spec.indexOf(':', c + 1);
+            String mode = option < 0 ? "rw" : spec.substring(option + 1).trim();
+            if (!mode.equals("ro") && !mode.equals("rw")) return null;
+            String host = stripTrailingSlash(spec.substring(0, c).trim());
+            String guest = stripTrailingSlash(spec.substring(c + 1, option < 0 ? spec.length() : option).trim());
+            if (host.isEmpty() || !guest.startsWith("/") || guest.equals("/")) return null;
+            return new BindEntry(host, guest, mode.equals("ro"));
+        }
+
+        public String spec() {
+            return host + ":" + guest + (readOnly ? ":ro" : "");
         }
     }
 
@@ -748,23 +847,19 @@ public final class GuestConfigLogic {
         for (String line : raw.split("\\r?\\n")) {
             String s = line.trim();
             if (s.isEmpty() || s.startsWith("#")) continue;
-            int c = s.indexOf(':');
-            if (c <= 0 || c >= s.length() - 1) continue;
-            String host = s.substring(0, c).trim();
-            String guest = s.substring(c + 1).trim();
-            if (host.isEmpty() || !guest.startsWith("/")) continue;
-            out.add(new BindEntry(host, guest));
+            BindEntry e = BindEntry.parse(s);
+            if (e != null) out.add(e);
         }
         return out;
     }
 
-    public static String formatBindEntries(List<? extends BindEntry> entries) {
+    public static String formatBindEntries(List<BindEntry> entries) {
         if (entries == null || entries.isEmpty()) return "";
         StringBuilder sb = new StringBuilder();
         for (BindEntry e : entries) {
-            if (e == null || e.host == null || e.guest == null) continue;
+            if (e == null) continue;
             if (sb.length() > 0) sb.append('\n');
-            sb.append(e.host).append(':').append(e.guest);
+            sb.append(e.spec());
         }
         return sb.toString();
     }
@@ -801,7 +896,7 @@ public final class GuestConfigLogic {
         return err != null ? err.message : null;
     }
 
-    public static boolean containsBind(List<? extends BindEntry> entries, String host, String guest) {
+    public static boolean containsBind(List<BindEntry> entries, String host, String guest) {
         if (entries == null || host == null || guest == null) return false;
         String nh = stripTrailingSlash(host.trim());
         String ng = stripTrailingSlash(guest.trim());
@@ -885,21 +980,32 @@ public final class GuestConfigLogic {
      * only when xdg-open and the positive opt-in marker are present.
      */
     public static String buildPortalProfile() {
-        return "if [ -x /run/user/0/bin/xdg-open ] || [ -x /run/user/0/bin/" + VGBM_WRAPPER_NAME + " ]; then\n"
+        return GuestScriptAssets.load("tpl/oronix-portal.sh");
+    }
+
+    /**
+     * Generates {@code /etc/profile.d/oronix-usb-tools.sh}: appends {@code /run/oronix/usb-tools}
+     * to {@code PATH} only when the companion USB tools read-only bind mount is present.
+     */
+    public static String buildUsbToolsProfile() {
+        return "if [ -d " + USB_TOOLS_GUEST_DIR + " ]; then\n"
             + "  case \":${PATH:-}:\" in\n"
-            + "    *:/run/user/0/bin:*) ;;\n"
-            + "    *) export PATH=\"/run/user/0/bin:${PATH:-/usr/bin:/bin}\" ;;\n"
+            + "    *:" + USB_TOOLS_GUEST_DIR + ":*) ;;\n"
+            + "    *) export PATH=\"${PATH:-/usr/bin:/bin}:" + USB_TOOLS_GUEST_DIR + "\" ;;\n"
             + "  esac\n"
-            + "fi\n"
-            + "if [ -x /run/user/0/bin/xdg-open ]; then\n"
-            + "  export BROWSER=\"${BROWSER:-/run/user/0/bin/xdg-open}\"\n"
-            + "  if [ -e /run/user/0/" + PORTAL_USE_ANDROID_MARKER + " ]; then\n"
-            + "    export GTK_USE_PORTAL=\"${GTK_USE_PORTAL:-1}\"\n"
-            + "    case \",${GDK_DEBUG:-},\" in\n"
-            + "      *,portals,*|*,no-portals,*|*:portals,*|*,portals:*|*:portals:*|*:no-portals,*|*,no-portals:*|*:no-portals:*) ;;\n"
-            + "      *) export GDK_DEBUG=\"${GDK_DEBUG:+${GDK_DEBUG},}portals\" ;;\n"
-            + "    esac\n"
-            + "  fi\n"
+            + "fi\n";
+    }
+
+    /**
+     * Generates {@code /etc/profile.d/oronix-api-tools.sh}: appends {@code /run/oronix/api-tools}
+     * to {@code PATH} only when the companion API tools read-only bind mount is present.
+     */
+    public static String buildApiToolsProfile() {
+        return "if [ -d " + API_TOOLS_GUEST_DIR + " ]; then\n"
+            + "  case \":${PATH:-}:\" in\n"
+            + "    *:" + API_TOOLS_GUEST_DIR + ":*) ;;\n"
+            + "    *) export PATH=\"${PATH:-/usr/bin:/bin}:" + API_TOOLS_GUEST_DIR + "\" ;;\n"
+            + "  esac\n"
             + "fi\n";
     }
 
@@ -914,6 +1020,16 @@ public final class GuestConfigLogic {
             + "  esac\n"
             + "done\n"
             + "unset _oronix_cd\n";
+    }
+
+    /**
+     * Generates an idempotent, {@code set -eu}-safe POSIX sh snippet that initializes
+     * {@code ${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs} and standard XDG user folders
+     * when missing (fallback for pre-v0.5.7 instances whose managed {@code config/profile.d}
+     * predates {@code user-dirs.dirs} initialization).
+     */
+    public static String buildFallbackUserDirsProfile() {
+        return GuestScriptAssets.load("tpl/oronix-fallback-user-dirs.sh");
     }
 
     private static String stripTrailingSlash(String path) {

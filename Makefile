@@ -5,6 +5,7 @@ HOST_ARCH := $(shell uname -m)
 HOST_ZINK_ARCH_FLAGS := $(if $(filter aarch64 arm64,$(HOST_ARCH)),-mno-outline-atomics,)
 
 include janux/janux.mk
+ORONIX_EXEC_FLAGS := -Iapp/jni/janux -DJANUX_EXEC_POLICY_INC="\"oronix_exec_policy.c\""
 
 ANDROID_SDK_ROOT ?= $(if $(ANDROID_HOME),$(ANDROID_HOME),$(shell ls -d /nix/store/*-androidsdk/libexec/android-sdk 2>/dev/null | head -n 1))
 JAVA_HOME ?= $(shell ls -d /nix/store/*-openjdk-21*/bin/javac 2>/dev/null | grep -v 'minimal\|headless' | head -n 1 | sed 's|/bin/javac$$||')
@@ -13,6 +14,7 @@ NDK_BIN ?= $(NDK_DIR)/toolchains/llvm/prebuilt/linux-x86_64/bin
 BUILD_TOOLS ?= $(shell ls -d $(ANDROID_SDK_ROOT)/build-tools/* 2>/dev/null | sort -V | tail -n 1)
 D8_JAR ?= $(if $(wildcard $(BUILD_TOOLS)/lib/d8.jar),$(BUILD_TOOLS)/lib/d8.jar,$(BUILD_TOOLS)/d8.jar)
 ANDROID_JAR ?= $(shell ls -d $(ANDROID_SDK_ROOT)/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -n 1)
+CHANNEL_PACKAGES_FLAKE ?= ../oronix-channel-packages
 KEYSTORE_PROPERTIES ?=
 KEYSTORE ?=
 KEY_ALIAS ?=
@@ -78,6 +80,12 @@ HOST_VGBM_CFLAGS = $(HOST_ZINK_CFLAGS) -DVGBM_HOST_TEST -fno-builtin -Wl,-Bsymbo
 
 WL_CORE_OBJS := $(patsubst app/jni/wayland/%.c,build/obj/host/wl/%.o,$(WLBRIDGE_CORE_SRCS))
 WL_HARNESS_OBJ := build/obj/host/wl_test_harness.o
+HOST_WL_PIC_CFLAGS = $(HOST_WL_CFLAGS) -fPIC -DWL_HOST_TEST
+WL_CORE_PIC_OBJS := $(patsubst app/jni/wayland/%.c,build/obj/host/wl_pic/%.o,$(WLBRIDGE_CORE_SRCS))
+WL_HARNESS_PIC_OBJ := build/obj/host/wl_test_harness_pic.o
+WLCS_PLUGIN_OBJ := build/obj/host/wlcs/wlcs_oronix.o
+WLCS_PLUGIN_SO := build/host/libwlcs_oronix.so
+WLCS_DEPS := $(WL_CORE_PIC_OBJS:.o=.d) $(WL_HARNESS_PIC_OBJ:.o=.d) $(WLCS_PLUGIN_OBJ:.o=.d)
 WL_TESTS := \
 	wl_pointer_constraints_test \
 	wl_glock_decouple_test \
@@ -89,11 +97,12 @@ WL_TESTS := \
 	wl_cursor_test \
 	wl_external_display_test \
 	wl_tablet_cursor_test \
-	wl_stream_test \
 	wl_log_test \
+	wl_opaque_region_test \
 	wl_desktop_proto_test \
 	wl_desktop_sink_test \
-	wl_wm_ipc_test
+	wl_wm_ipc_test \
+	wl_protocol_conformance_test
 WL_TEST_OBJS := $(patsubst %,build/obj/host/tests/%.o,$(WL_TESTS))
 WL_TEST_BINS := $(patsubst %,build/%,$(WL_TESTS))
 
@@ -118,8 +127,8 @@ HOST_MOCK_DRM_SO := build/host/libdrm_mock.so
 HOST_MOCK_DTNEEDED_SO := build/host/libmock_dtneeded_ctor.so
 HOST_DEPS := $(WL_CORE_OBJS:.o=.d) $(WL_HARNESS_OBJ:.o=.d) $(WL_TEST_OBJS:.o=.d) $(WLGPU_SC_HOST_OBJS:.o=.d) $(WLGPU_VK_HOST_OBJS:.o=.d) $(ZINK_TEST_OBJ:.o=.d) $(VGBM_TEST_OBJ:.o=.d) $(PA_HOST_OBJS:.o=.d) $(PTY_HOST_OBJS:.o=.d) $(GP_HOST_OBJS:.o=.d)
 
-.SECONDARY: $(WL_CORE_OBJS) $(WL_HARNESS_OBJ) $(WL_TEST_OBJS) $(WLGPU_SC_HOST_OBJS) $(WLGPU_VK_HOST_OBJS) $(ZINK_TEST_OBJ) $(VGBM_TEST_OBJ) $(PA_HOST_OBJS) $(PTY_HOST_OBJS) $(GP_HOST_OBJS)
-.PHONY: all i18n janux test test-janux test-jni test-java test-terminal test-terminal-browser bench-janux android-bins apk clean
+.SECONDARY: $(WL_CORE_OBJS) $(WL_HARNESS_OBJ) $(WL_CORE_PIC_OBJS) $(WL_HARNESS_PIC_OBJ) $(WLCS_PLUGIN_OBJ) $(WL_TEST_OBJS) $(WLGPU_SC_HOST_OBJS) $(WLGPU_VK_HOST_OBJS) $(ZINK_TEST_OBJ) $(VGBM_TEST_OBJ) $(PA_HOST_OBJS) $(PTY_HOST_OBJS) $(GP_HOST_OBJS)
+.PHONY: all i18n janux test test-janux test-janux-ltp test-jni test-wlcs test-java test-ptybridge-jni test-terminal test-terminal-browser bench-janux sync-assets android-bins apk clean
 
 all: janux
 
@@ -131,11 +140,17 @@ test-terminal:
 test-terminal-browser:
 	"$(NODE)" app/test/terminal_browser_test.cjs
 
-i18n: tools/I18nCompiler.java $(wildcard app/i18n/*/*.json)
+I18N_INPUTS := tools/I18nCompiler.java $(wildcard app/i18n/*/*.json)
+
+i18n: $(I18N_INPUTS)
 	@mkdir -p build/gen build/i18n-assets
 	"$(if $(JAVA_HOME),$(JAVA_HOME)/bin/java,java)" tools/I18nCompiler.java app/i18n build/gen build/i18n-assets
 
-build/janux: $(JANUX_SRCS)
+build/janux build/janux-nobinfmt android-bins: app/jni/janux/oronix_exec_policy.c
+build/janux build/janux-nobinfmt: private JANUX_CFLAGS += $(ORONIX_EXEC_FLAGS)
+build/janux-nobinfmt: private JANUX_CFLAGS += -DJANUX_ENABLE_BINFMT=0
+
+build/janux build/janux-pure build/janux-nobinfmt: $(JANUX_SRCS)
 	@mkdir -p build
 	$(CC) $(JANUX_CFLAGS) $(JANUX_LDFLAGS) -o $@ $(JANUX_ENTRY)
 	@if readelf -r $@ | grep -qE 'R_(X86_64|AARCH64)_'; then echo "ERROR: relocations in $@"; exit 1; fi
@@ -157,6 +172,29 @@ build/libwlcore_host.a: $(WL_CORE_OBJS)
 	@mkdir -p $(dir $@)
 	@rm -f $@
 	$(AR) rcs $@ $^
+
+build/obj/host/wl_pic/%.o: app/jni/wayland/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(HOST_WL_PIC_CFLAGS) -c $< -o $@
+
+$(WL_HARNESS_PIC_OBJ): app/test/wl_test_harness.c
+	@mkdir -p $(dir $@)
+	$(CC) $(HOST_WL_PIC_CFLAGS) -c $< -o $@
+
+build/libwlcore_host_pic.a: $(WL_CORE_PIC_OBJS)
+	@mkdir -p $(dir $@)
+	@rm -f $@
+	$(AR) rcs $@ $^
+
+$(WLCS_PLUGIN_OBJ): app/test/wlcs/wlcs_oronix.c
+	@mkdir -p $(dir $@)
+	@pkg-config --exists wlcs wayland-client || { echo "ERROR: pkg-config packages 'wlcs' and 'wayland-client' are required for test-wlcs" >&2; exit 1; }
+	$(CC) $(HOST_WL_PIC_CFLAGS) -Iapp/test $$(pkg-config --cflags wlcs wayland-client) -c $< -o $@
+
+$(WLCS_PLUGIN_SO): $(WLCS_PLUGIN_OBJ) $(WL_HARNESS_PIC_OBJ) build/libwlcore_host_pic.a
+	@mkdir -p $(dir $@)
+	@pkg-config --exists wayland-client || { echo "ERROR: pkg-config package 'wayland-client' is required for test-wlcs" >&2; exit 1; }
+	$(CC) -shared -fPIC -Wl,-Bsymbolic $(WLCS_PLUGIN_OBJ) $(WL_HARNESS_PIC_OBJ) build/libwlcore_host_pic.a $$(pkg-config --libs wayland-client) -pthread -o $@
 
 build/obj/host/tests/%.o: app/test/%.c
 	@mkdir -p $(dir $@)
@@ -304,13 +342,24 @@ $(HOST_VGBM_SO): app/jni/gpu/vgbm.c
 		bad = [(w[2], w[4].split("@")[0], syms.get(w[4].split("@")[0], "UND")) for l in subprocess.check_output(["readelf", "-r", "-W", p], text=True).splitlines() if ("JUMP_SLOT" in l or "GLOB_DAT" in l) for w in [l.split()] if len(w) >= 5 and syms.get(w[4].split("@")[0], "UND") != "UND"]; \
 		assert not bad, f"internal JUMP_SLOT/GLOB_DAT in {p}: {bad}"' $@
 
--include $(HOST_DEPS)
+-include $(HOST_DEPS) $(WLCS_DEPS)
 
-test-janux: janux
+test-janux: build/janux build/janux-pure build/janux-nobinfmt
 	CC="$(CC)" JANUX_BIN=./build/janux ./janux/test/run.sh
+	CC="$(CC)" \
+		JANUX_BIN=./build/janux \
+		JANUX_PURE_BIN=./build/janux-pure \
+		JANUX_NOBINFMT_BIN=./build/janux-nobinfmt \
+		./app/test/run_exec_policy_test.sh
 
 bench-janux: janux
 	CC="$(CC)" JANUX_BIN=./build/janux ./janux/test/run.sh --bench
+
+test-janux-ltp: janux
+	CC="$(CC)" JANUX_BIN=./build/janux CASE="$(CASE)" MODE="$(MODE)" LTP_SRC="$(LTP_SRC)" ./janux/test/conformance/run_ltp.sh
+
+test-wlcs: $(WLCS_PLUGIN_SO)
+	python3 tools/run-wlcs.py --module $(WLCS_PLUGIN_SO) --expectations app/test/wlcs/expectations.txt
 
 test-jni: $(JNI_TEST_BINS) $(HOST_ZINK_SO) $(HOST_VGBM_SO) $(HOST_MOCK_VK_SO) $(HOST_HWSTUB_SO) $(HOST_MOCK_ICD_SO) $(HOST_MOCK_DOWNSTREAM_SO) $(HOST_MOCK_GBM_SO) $(HOST_MOCK_DRM_SO) $(HOST_MOCK_DTNEEDED_SO)
 	@set -e; for t in $(JNI_TEST_BINS); do \
@@ -320,7 +369,25 @@ test-jni: $(JNI_TEST_BINS) $(HOST_ZINK_SO) $(HOST_VGBM_SO) $(HOST_MOCK_VK_SO) $(
 
 test-java:
 	./tools/check-arch.sh
-	@if [ "$(SKIP_JAVA_TESTS)" = "1" ]; then \
+	@set -e; \
+	found=0; \
+	for f in app/assets/scripts/*/*.sh; do \
+		[ -f "$$f" ] || continue; \
+		found=1; \
+		if ! tr -d '\r' < "$$f" | cmp -s - "$$f"; then \
+			echo "ERROR: CR/CRLF line ending in $$f" >&2; \
+			exit 1; \
+		fi; \
+		/bin/sh -n "$$f"; \
+	done; \
+	if [ "$$found" -eq 0 ]; then \
+		echo "ERROR: no .sh scripts found under app/assets/scripts/*/*.sh" >&2; \
+		exit 1; \
+	fi; \
+	echo "Shell script asset syntax check PASSED"
+	python3 -m unittest discover -s tools -p 'test_*.py' -v
+	@set -eu; \
+	if [ "$(SKIP_JAVA_TESTS)" = "1" ]; then \
 		echo "Skipping Java tests (SKIP_JAVA_TESTS=1)"; \
 	else \
 		JAVAC_BIN=""; JAVA_BIN=""; \
@@ -334,170 +401,107 @@ test-java:
 			echo "ERROR: javac/java not found (set JAVA_HOME, install JDK, or pass SKIP_JAVA_TESTS=1)" >&2; \
 			exit 1; \
 		fi; \
-		mkdir -p build/gen build/i18n-assets && \
-		"$$JAVA_BIN" tools/I18nCompiler.java app/i18n build/gen build/i18n-assets && \
-		rm -rf build/test-classes && mkdir -p build/test-classes && \
+		mkdir -p build/gen build/i18n-assets; \
+		"$$JAVA_BIN" tools/I18nCompiler.java app/i18n build/gen build/i18n-assets; \
+		rm -rf build/test-classes; \
+		mkdir -p build/test-classes; \
+		find app/test/today -name '*.java' > build/test-sources.txt; \
+		LC_ALL=C sort -o build/test-sources.txt build/test-sources.txt; \
 		"$$JAVAC_BIN" --release 11 -Xlint:deprecation -d build/test-classes \
 			build/gen/today/honkai/oronix/S.java \
-			app/java/today/honkai/oronix/I18n.java \
-			app/java/today/honkai/oronix/core/ComponentHubLogic.java \
-			app/java/today/honkai/oronix/core/GithubMirrorPolicy.java \
-			app/java/today/honkai/oronix/core/GuestConfigLogic.java \
-			app/java/today/honkai/oronix/core/JsonStream.java \
-			app/java/today/honkai/oronix/core/MirrorLogic.java \
-			app/java/today/honkai/oronix/core/NixCommonLogic.java \
-			app/java/today/honkai/oronix/core/TarGzLogic.java \
-			app/java/today/honkai/oronix/core/UpdateManifestLogic.java \
-			app/java/today/honkai/oronix/distro/AppCompatLogic.java \
-			app/java/today/honkai/oronix/distro/DesktopEntryLogic.java \
-			app/java/today/honkai/oronix/store/NixStoreLogic.java \
-			app/java/today/honkai/oronix/store/StoreFeaturedLogic.java \
-			app/java/today/honkai/oronix/template/BuiltinTemplates.java \
-			app/java/today/honkai/oronix/template/ConfigBundleLogic.java \
-			app/java/today/honkai/oronix/template/TemplateLogic.java \
-			app/java/today/honkai/oronix/template/TemplateSourceLogic.java \
-			app/java/today/honkai/oronix/gpu/TurnipLogic.java \
-			app/java/today/honkai/oronix/platform/AudioFocusLogic.java \
-			app/java/today/honkai/oronix/platform/TerminalTabsLogic.java \
-			app/java/today/honkai/oronix/platform/CastAtlasLogic.java \
-			app/java/today/honkai/oronix/platform/CastProtocolLogic.java \
-			app/java/today/honkai/oronix/platform/CastWebLogic.java \
-			app/java/today/honkai/oronix/platform/DiagnosticsLogic.java \
-			app/java/today/honkai/oronix/platform/ReliabilityLogic.java \
-			app/java/today/honkai/oronix/portal/DbusCodec.java \
-			app/java/today/honkai/oronix/portal/DocumentsLogic.java \
-			app/java/today/honkai/oronix/portal/PortalFileChooserLogic.java \
-			app/java/today/honkai/oronix/x11/ClipboardLogic.java \
-			app/java/today/honkai/oronix/x11/DndLogic.java \
-			app/java/today/honkai/oronix/x11/X11WireCodec.java \
-			app/java/today/honkai/oronix/x11/XdndClientSession.java \
-			app/java/today/honkai/oronix/input/GamepadLogic.java \
-			app/java/today/honkai/oronix/input/PhoneGamepadLogic.java \
-			app/java/today/honkai/oronix/input/GraphicsTabletLogic.java \
-			app/java/today/honkai/oronix/input/ImePolicyLogic.java \
-			app/java/today/honkai/oronix/input/KeyBridgeLogic.java \
-			app/java/today/honkai/oronix/input/KeybindingLogic.java \
-			app/java/today/honkai/oronix/input/ModifierRailLogic.java \
-			app/java/today/honkai/oronix/input/TrackpadLogic.java \
-			app/java/today/honkai/oronix/input/WaylandInputLogic.java \
-			app/java/today/honkai/oronix/display/ExternalDisplayLogic.java \
-			app/java/today/honkai/oronix/display/HudLogic.java \
-			app/java/today/honkai/oronix/display/SurfaceSinkArbiterLogic.java \
-			app/java/today/honkai/oronix/display/ViewportLayoutLogic.java \
-			app/java/today/honkai/oronix/display/WindowTaskMatcher.java \
-			app/java/today/honkai/oronix/desktop/DesktopWmLogic.java \
-			app/java/today/honkai/oronix/usb/UsbBridgeLogic.java \
-			app/java/today/honkai/oronix/usb/UsbServerLogic.java \
-			app/java/today/honkai/oronix/usb/UsbStorageLogic.java \
-			app/java/today/honkai/oronix/ui/SettingsSearchLogic.java \
-			app/test/today/honkai/oronix/I18nTest.java \
-			app/test/today/honkai/oronix/core/ComponentHubLogicTest.java \
-			app/test/today/honkai/oronix/core/GithubMirrorPolicyTest.java \
-			app/test/today/honkai/oronix/core/GuestConfigLogicTest.java \
-			app/test/today/honkai/oronix/core/MirrorLogicTest.java \
-			app/test/today/honkai/oronix/core/NixCommonLogicTest.java \
-			app/test/today/honkai/oronix/core/TarGzLogicTest.java \
-			app/test/today/honkai/oronix/core/UpdateManifestLogicTest.java \
-			app/test/today/honkai/oronix/distro/AppCompatLogicTest.java \
-			app/test/today/honkai/oronix/distro/DesktopEntryLogicTest.java \
-			app/test/today/honkai/oronix/store/NixStoreLogicTest.java \
-			app/test/today/honkai/oronix/store/StoreFeaturedLogicTest.java \
-			app/test/today/honkai/oronix/template/ConfigBundleLogicTest.java \
-			app/test/today/honkai/oronix/template/TemplateLogicTest.java \
-			app/test/today/honkai/oronix/template/TemplateSourceLogicTest.java \
-			app/test/today/honkai/oronix/gpu/TurnipLogicTest.java \
-			app/test/today/honkai/oronix/platform/AudioFocusLogicTest.java \
-			app/test/today/honkai/oronix/platform/TerminalTabsLogicTest.java \
-			app/test/today/honkai/oronix/platform/CastAtlasLogicTest.java \
-			app/test/today/honkai/oronix/platform/CastProtocolLogicTest.java \
-			app/test/today/honkai/oronix/platform/CastWebLogicTest.java \
-			app/test/today/honkai/oronix/platform/DiagnosticsLogicTest.java \
-			app/test/today/honkai/oronix/platform/ReliabilityLogicTest.java \
-			app/test/today/honkai/oronix/portal/DbusCodecTest.java \
-			app/test/today/honkai/oronix/portal/DocumentsLogicTest.java \
-			app/test/today/honkai/oronix/portal/PortalFileChooserLogicTest.java \
-			app/test/today/honkai/oronix/x11/ClipboardLogicTest.java \
-			app/test/today/honkai/oronix/x11/DndLogicTest.java \
-			app/test/today/honkai/oronix/x11/X11WireCodecTest.java \
-			app/test/today/honkai/oronix/input/GamepadLogicTest.java \
-			app/test/today/honkai/oronix/input/PhoneGamepadLogicTest.java \
-			app/test/today/honkai/oronix/input/GraphicsTabletLogicTest.java \
-			app/test/today/honkai/oronix/input/ImePolicyLogicTest.java \
-			app/test/today/honkai/oronix/input/KeyBridgeLogicTest.java \
-			app/test/today/honkai/oronix/input/KeybindingLogicTest.java \
-			app/test/today/honkai/oronix/input/ModifierRailLogicTest.java \
-			app/test/today/honkai/oronix/input/TrackpadLogicTest.java \
-			app/test/today/honkai/oronix/input/WaylandInputLogicTest.java \
-			app/test/today/honkai/oronix/display/ExternalDisplayLogicTest.java \
-			app/test/today/honkai/oronix/display/HudLogicTest.java \
-			app/test/today/honkai/oronix/display/SurfaceSinkArbiterLogicTest.java \
-			app/test/today/honkai/oronix/display/ViewportLayoutLogicTest.java \
-			app/test/today/honkai/oronix/display/WindowTaskMatcherTest.java \
-			app/test/today/honkai/oronix/desktop/DesktopWmLogicTest.java \
-			app/test/today/honkai/oronix/usb/UsbBridgeLogicTest.java \
-			app/test/today/honkai/oronix/usb/UsbServerLogicTest.java \
-			app/test/today/honkai/oronix/usb/UsbStorageLogicTest.java \
-			app/test/today/honkai/oronix/ui/SettingsSearchLogicTest.java && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.I18nTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.ComponentHubLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.GithubMirrorPolicyTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.GuestConfigLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.MirrorLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.NixCommonLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.TarGzLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.core.UpdateManifestLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.distro.AppCompatLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.distro.DesktopEntryLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.store.NixStoreLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.store.StoreFeaturedLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.template.ConfigBundleLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.template.TemplateLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.template.TemplateSourceLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.gpu.TurnipLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.platform.AudioFocusLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.platform.TerminalTabsLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.platform.CastAtlasLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.platform.CastProtocolLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.platform.CastWebLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.platform.DiagnosticsLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.platform.ReliabilityLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.portal.DbusCodecTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.portal.DocumentsLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.portal.PortalFileChooserLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.x11.ClipboardLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.x11.DndLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.x11.X11WireCodecTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.input.GamepadLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.input.PhoneGamepadLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.input.GraphicsTabletLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.input.ImePolicyLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.input.KeyBridgeLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.input.KeybindingLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.input.ModifierRailLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.input.TrackpadLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.input.WaylandInputLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.display.ExternalDisplayLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.display.HudLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.display.SurfaceSinkArbiterLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.display.ViewportLayoutLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.display.WindowTaskMatcherTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.desktop.DesktopWmLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.usb.UsbBridgeLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.usb.UsbServerLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.usb.UsbStorageLogicTest && \
-		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.ui.SettingsSearchLogicTest; \
+			@tools/pure-jvm-classes.txt @build/test-sources.txt; \
+		"$$JAVA_BIN" -cp build/test-classes today.honkai.oronix.PureJvmTestRunner; \
 	fi
+
+# Host JNI integration uses the real launcher and JDK headers, separate from the pure-JVM suites.
+JDK_DIR = $(or $(shell jdk="$(JAVA_HOME)"; \
+	if [ -n "$$jdk" ] && [ -x "$$jdk/bin/java" ] && [ -x "$$jdk/bin/javac" ] && [ -f "$$jdk/include/jni.h" ]; then \
+		echo "$$jdk"; \
+	elif javac=$$(command -v javac); then \
+		javac=$$(readlink -f "$$javac"); jdk="$${javac%/bin/javac}"; \
+		[ -x "$$jdk/bin/java" ] && [ -f "$$jdk/include/jni.h" ] && echo "$$jdk"; \
+	fi),$(error JDK 11+ with JNI headers required (set JAVA_HOME)))
+HOST_JNI_CFLAGS = -D_GNU_SOURCE -O2 -Wall -Wextra -Werror -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 \
+	-shared -fPIC -I"$(JDK_DIR)/include" -I"$(JDK_DIR)/include/linux" -Ibuild/jni-headers
+PTY_JAVA_SRCS := $(addprefix app/java/today/honkai/oronix/, \
+	I18n.java PulseServer.java PtyBridge.java \
+	core/PosixFs.java core/AppLogStore.java core/SharedServiceLease.java core/GuestConfigLogic.java \
+	platform/GuestLaunchSpec.java platform/GuestProcessLauncher.java platform/JanuxBinary.java platform/JanuxArgvBuilder.java \
+	platform/GuestEnvProbe.java platform/GuestEnvBuilder.java)
+
+build/gen/today/honkai/oronix/S.java: $(I18N_INPUTS)
+	$(MAKE) i18n JAVA_HOME="$(JDK_DIR)"
+
+build/host/libjanux.so: build/janux
+	@mkdir -p $(dir $@)
+	cp $< $@
+
+ifeq ($(SKIP_JAVA_TESTS),1)
+test-ptybridge-jni:
+	@echo "Skipping host JNI integration test (SKIP_JAVA_TESTS=1)"
+else
+test-ptybridge-jni: build/host/libjanux.so build/gen/today/honkai/oronix/S.java
+	@rm -rf build/jni-headers build/jni-test-classes
+	@mkdir -p build/jni-headers build/jni-test-classes
+	"$(JDK_DIR)/bin/javac" --release 11 -h build/jni-headers -d build/jni-test-classes -sourcepath app/java \
+		$$(find app/test/stubs/java -name '*.java') build/gen/today/honkai/oronix/S.java $(PTY_JAVA_SRCS) \
+		app/test/jni/today/honkai/oronix/platform/PtyBridgeLaunchTest.java
+	$(CC) $(HOST_JNI_CFLAGS) -Wno-error=unused-function -include build/jni-headers/today_honkai_oronix_PtyBridge.h \
+		app/jni/pty/ptybridge.c -o build/host/libptybridge.so
+	$(CC) $(HOST_JNI_CFLAGS) app/test/stubs/host_posix_jni.c -o build/host/libhostposix.so
+	@# Keep AF_UNIX paths short and isolate the guest login profiles.
+	@set -eu; \
+	tmp=$$(mktemp -d /tmp/ox-ptyjni-XXXXXX); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	root="$$tmp/root"; \
+	mkdir -p "$$root/bin" "$$root/root" "$$root/etc/oronix" "$$root/run/user/0" "$$root/tmp" \
+		"$$root/var/tmp" "$$root/mnt/check" "$$root/work" "$$tmp/rt" "$$tmp/bind"; \
+	$(CC) -O2 -Wall -Wextra -Werror -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 \
+		app/test/oronix_exec_policy_test.c -o "$$root/bin/policy"; \
+	$(CC) -O2 -Wall -Wextra -Werror -nostdlib -fno-stack-protector -shared -fPIC -DDUMMY_ZINK_DSO \
+		$(if $(filter aarch64 arm64,$(HOST_ARCH)),-mno-outline-atomics -mbranch-protection=none) \
+		app/test/oronix_exec_policy_test.c -o "$$tmp/rt/libzinkkopper.so"; \
+	for tool in bash env; do \
+		cp -L "$$(command -v "$$tool")" "$$root/bin/$$tool"; \
+	done; \
+	for bin in "$$root/bin/bash" "$$root/bin/env" "$$root/bin/policy"; do \
+		ldd "$$bin" > "$$tmp/deps"; \
+		awk '{for (i=1; i<=NF; ++i) if ($$i ~ /^\//) print $$i}' "$$tmp/deps" | \
+		while IFS= read -r lib; do \
+			[ -f "$$lib" ] && [ ! -e "$$root$$lib" ] || continue; \
+			mkdir -p "$$root$$(dirname "$$lib")"; \
+			cp -L "$$lib" "$$root$$lib"; \
+		done; \
+	done; \
+	mkfifo "$$root/etc/oronix/vk-icd"; \
+	env -i PATH="$$PATH" TERM=dumb DISPLAY=:99 DBUS_SESSION_BUS_ADDRESS=unix:path=/stale \
+		ANDROID_ROOT=/host/android LD_LIBRARY_PATH=/host/lib NIX_PATH=/host/nix BOOTCLASSPATH=/host/classes \
+		TMPDIR=/host/tmp HOME=/host/home USER=host-user LOGNAME=host-login \
+		MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink \
+		VK_ICD_FILENAMES=/stale.json VK_DRIVER_FILES=/stale.json APPIMAGE_EXTRACT_AND_RUN=0 \
+		timeout -k 2s 30s "$(JDK_DIR)/bin/java" -Xcheck:jni -Djava.library.path="$$PWD/build/host" \
+		-Doronix.test.dir="$$tmp" -Doronix.test.libdir="$$PWD/build/host" \
+		-cp build/jni-test-classes today.honkai.oronix.platform.PtyBridgeLaunchTest
+endif
 
 test:
 	$(MAKE) test-janux
 	$(MAKE) test-jni
 	$(MAKE) test-java
+	$(MAKE) test-ptybridge-jni
+
+sync-assets:
+	@set -e; \
+	mkdir -p app/assets/mirrors; \
+	nix eval --raw "$(CHANNEL_PACKAGES_FLAKE)#packages.aarch64-linux.channel.mirrorsJson" \
+		> app/assets/mirrors/mirrors.json; \
+	echo "Synced $(CHANNEL_PACKAGES_FLAKE) mirrors.json -> app/assets/mirrors/mirrors.json"
 
 android-bins: $(JANUX_SRCS) app/jni/pty/ptybridge.c $(PABRIDGE_SRCS) $(PABRIDGE_HDRS) $(WLBRIDGE_SRCS) $(WLBRIDGE_HDRS) $(GPBRIDGE_SRCS) $(GPBRIDGE_HDRS) app/jni/gpu/hwstub.c app/jni/gpu/zinkkopper.c app/jni/gpu/vgbm.c
 	@rm -rf build/jni/x86_64
 	@mkdir -p build/jni/arm64-v8a
 	@rm -f build/jni/arm64-v8a/*.so
-	"$(NDK_BIN)/aarch64-linux-android29-clang" $(JANUX_ANDROID_FLAGS) \
+	"$(NDK_BIN)/aarch64-linux-android29-clang" $(JANUX_ANDROID_FLAGS) $(ORONIX_EXEC_FLAGS) \
 		$(JANUX_ENTRY) -o build/jni/arm64-v8a/libjanux.so
 	"$(NDK_BIN)/aarch64-linux-android29-clang" $(JNI_FLAGS) app/jni/pty/ptybridge.c -o build/jni/arm64-v8a/libptybridge.so
 	"$(NDK_BIN)/aarch64-linux-android29-clang" $(JNI_FLAGS) $(PA_INC) $(PABRIDGE_SRCS) -laaudio -llog -ldl -o build/jni/arm64-v8a/libpabridge.so
@@ -520,7 +524,7 @@ ifeq ($(BUILD_TYPE),release)
 endif
 	@if readelf -r build/jni/arm64-v8a/libjanux.so | grep -q 'R_AARCH64_'; then echo "ERROR: arm64 relocs"; exit 1; fi
 	@if readelf -l build/jni/arm64-v8a/libjanux.so | grep -q 'INTERP'; then echo "ERROR: arm64 INTERP"; exit 1; fi
-	@for so in build/jni/arm64-v8a/libzinkkopper.so build/jni/arm64-v8a/libvgbm.so; do \
+	@set -eu; for so in build/jni/arm64-v8a/libjanux.so build/jni/arm64-v8a/libzinkkopper.so build/jni/arm64-v8a/libvgbm.so; do \
 		if readelf -d "$$so" | grep -q '(NEEDED)'; then echo "ERROR: DT_NEEDED in $$so"; readelf -d "$$so"; exit 1; fi; \
 		if readelf -d "$$so" | grep -qiE 'ANDROID_REL|\(RELR(SZ|ENT)?\)|0x0*6fffe00[0-3]|0x0*600000(0f|10|11|12)\b' || \
 		   readelf -S "$$so" | grep -qE '\b(ANDROID_REL|ANDROID_RELR|RELR)\b|\.relr\.'; then \
@@ -548,16 +552,28 @@ endif
 	@ls -lh build/jni/arm64-v8a/*.so
 
 apk: android-bins
-	@rm -rf build/pkg/lib build/classes build/dex build/gen build/i18n-assets build/res.zip build/base.apk build/aligned.apk build/aapt-rules.pro build/mapping.txt
+	@rm -rf build/pkg/lib build/classes build/classes-core build/classes-widget build/dex build/gen build/i18n-assets build/res.zip build/base.apk build/aligned.apk build/aapt-rules.pro build/mapping.txt
 	@mkdir -p build/classes build/dex build/gen build/i18n-assets build/pkg/lib/arm64-v8a
 	"$(JAVA_HOME)/bin/java" tools/I18nCompiler.java app/i18n build/gen build/i18n-assets
 	cp build/jni/arm64-v8a/*.so build/pkg/lib/arm64-v8a/
 	"$(BUILD_TOOLS)/aapt2" compile --dir app/res -o build/res.zip
 	"$(BUILD_TOOLS)/aapt2" link -o build/base.apk -I "$(ANDROID_JAR)" \
 		--manifest app/AndroidManifest.xml -A app/assets -A build/i18n-assets --java build/gen --proguard build/aapt-rules.pro build/res.zip
+	@# Each layer compiles against the layers below it only, so a reference upwards does not compile:
+	@# core/ (with I18n and S), then widget/ (with R), then everything else.
 	PATH="$(JAVA_HOME)/bin:$$PATH" javac --release 11 -Xlint:deprecation \
-		-classpath "$(ANDROID_JAR)" -d build/classes \
-		$$(find app/java -name '*.java' | sort) build/gen/today/honkai/oronix/R.java build/gen/today/honkai/oronix/S.java
+		-classpath "$(ANDROID_JAR)" -d build/classes-core \
+		$$(find app/java/today/honkai/oronix/core -name '*.java' | sort) \
+		app/java/today/honkai/oronix/I18n.java build/gen/today/honkai/oronix/S.java
+	PATH="$(JAVA_HOME)/bin:$$PATH" javac --release 11 -Xlint:deprecation \
+		-classpath "$(ANDROID_JAR):build/classes-core" -d build/classes-widget \
+		$$(find app/java/today/honkai/oronix/widget -name '*.java' | sort) build/gen/today/honkai/oronix/R.java
+	PATH="$(JAVA_HOME)/bin:$$PATH" javac --release 11 -Xlint:deprecation \
+		-classpath "$(ANDROID_JAR):build/classes-core:build/classes-widget" -d build/classes \
+		$$(find app/java -name '*.java' -not -path 'app/java/today/honkai/oronix/core/*' \
+			-not -path 'app/java/today/honkai/oronix/widget/*' \
+			-not -path app/java/today/honkai/oronix/I18n.java | sort)
+	cp -R build/classes-core/. build/classes-widget/. build/classes/
 	@rm -f build/classes/today/honkai/oronix/S.class
 ifeq ($(USE_R8),1)
 	"$(if $(JAVA_HOME),$(JAVA_HOME)/bin/java,java)" -Xmx2G -cp "$(D8_JAR)" com.android.tools.r8.R8 \

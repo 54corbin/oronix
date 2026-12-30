@@ -366,6 +366,46 @@ static int run_linkat_fallback(int expect_cfr_errno) {
     TEST_ASSERT_ERRNO(linkat(AT_FDCWD, "/tmp/no_such_link_src", AT_FDCWD, "/tmp/no_such_link_dst", 0),
                       ENOENT);
 
+    /* 7. linkat(AT_EMPTY_PATH) under SELinux EACCES fallback: reg fd (preserving offset), O_PATH, symlink, dir/badfd */
+    (void)unlink("/tmp/link_empty_path_dst1");
+    (void)unlink("/tmp/link_empty_path_dst2");
+    (void)unlink("/tmp/link_empty_path_sym");
+    {
+        int sfd = open("/tmp/link_dst1.bin", O_RDONLY);
+        TEST_ASSERT(sfd >= 0);
+        TEST_ASSERT(lseek(sfd, 123, SEEK_SET) == 123);
+        TEST_ASSERT(linkat(sfd, "", AT_FDCWD, "/tmp/link_empty_path_dst1", AT_EMPTY_PATH) == 0);
+        TEST_ASSERT(lseek(sfd, 0, SEEK_CUR) == 123);
+        verify_file_exact("/tmp/link_empty_path_dst1", payload, PAYLOAD_LEN);
+        TEST_ASSERT_ERRNO(linkat(sfd, "", AT_FDCWD, "/tmp/link_empty_path_dst1", AT_EMPTY_PATH), EEXIST);
+        close(sfd);
+
+        int pfd = open("/tmp/link_dst1.bin", O_PATH);
+        TEST_ASSERT(pfd >= 0);
+        TEST_ASSERT(linkat(pfd, "", AT_FDCWD, "/tmp/link_empty_path_dst2", AT_EMPTY_PATH) == 0);
+        verify_file_exact("/tmp/link_empty_path_dst2", payload, PAYLOAD_LEN);
+        close(pfd);
+
+        int symfd = open("/tmp/link_sym_src", O_PATH | O_NOFOLLOW);
+        TEST_ASSERT(symfd >= 0);
+        TEST_ASSERT(linkat(symfd, "", AT_FDCWD, "/tmp/link_empty_path_sym", AT_EMPTY_PATH) == 0);
+        TEST_ASSERT(lstat("/tmp/link_empty_path_sym", &lst) == 0 && S_ISLNK(lst.st_mode));
+        memset(target, 0, sizeof(target));
+        tl = readlink("/tmp/link_empty_path_sym", target, sizeof(target) - 1);
+        TEST_ASSERT(tl > 0 && strcmp(target, "/etc/os-release") == 0);
+        close(symfd);
+
+        int dirfd = open("/tmp/link_dir", O_RDONLY | O_DIRECTORY);
+        TEST_ASSERT(dirfd >= 0);
+        TEST_ASSERT_ERRNO(linkat(dirfd, "", AT_FDCWD, "/tmp/link_empty_dir_dst", AT_EMPTY_PATH), EPERM);
+        close(dirfd);
+        TEST_ASSERT_ERRNO(linkat(-1, "", AT_FDCWD, "/tmp/link_empty_bad_dst", AT_EMPTY_PATH), EBADF);
+
+        TEST_ASSERT(unlink("/tmp/link_empty_path_dst1") == 0);
+        TEST_ASSERT(unlink("/tmp/link_empty_path_dst2") == 0);
+        TEST_ASSERT(unlink("/tmp/link_empty_path_sym") == 0);
+    }
+
     printf("LINKAT_FALLBACK_OK\n");
     return 0;
 }
@@ -1184,7 +1224,7 @@ static int run_proc_net_post_exec(void) {
 }
 
 static int run_proc_net_tcp_fallback(void) {
-    /* Exercised under wrap_android_eacces --deny-proc-net-tcp in both fake-root & --no-fake-root modes. */
+    /* Exercised under wrap_android_eacces --deny-proc-net-tcp with both virtual and real credentials. */
     unsigned uid = (unsigned)getuid();
     char buf[65536];
 
@@ -2289,6 +2329,134 @@ static int run_statx_enosys_bpf(void) {
     return 0;
 }
 
+static int run_proc_inotify_fallback(void) {
+    /* Exercised under wrap_android_eacces --deny-proc-inotify (simulates Android SELinux -EACCES). */
+    struct stat st;
+    struct statx stx;
+
+    /* 1. Positive control: non-synthesized /proc/sys/fs/inotify/<other> path must still fail EACCES */
+    TEST_ASSERT_ERRNO(open("/proc/sys/fs/inotify/unknown_sysctl", O_RDONLY | O_CLOEXEC), EACCES);
+    TEST_ASSERT_ERRNO(stat("/proc/sys/fs/inotify/unknown_sysctl", &st), EACCES);
+    TEST_ASSERT_ERRNO(statx(AT_FDCWD, "/proc/sys/fs/inotify/unknown_sysctl", 0, STATX_BASIC_STATS, &stx), EACCES);
+    TEST_ASSERT_ERRNO(access("/proc/sys/fs/inotify/unknown_sysctl", F_OK), EACCES);
+    TEST_ASSERT_ERRNO(access("/proc/sys/fs/inotify/unknown_sysctl", R_OK), EACCES);
+
+    static const struct {
+        const char *path;
+        const char *leaf;
+        const char *want;
+    } cases[] = {
+        { "/proc/sys/fs/inotify/max_user_watches",   "max_user_watches",   "8192\n"  },
+        { "/proc/sys/fs/inotify/max_user_instances", "max_user_instances", "128\n"   },
+        { "/proc/sys/fs/inotify/max_queued_events",  "max_queued_events",  "16384\n" },
+    };
+    ino_t inos[3] = { 0, 0, 0 };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const char *path = cases[i].path;
+        const char *want = cases[i].want;
+        size_t want_len = strlen(want);
+        char buf[64];
+
+        /* 2. O_RDONLY without O_CLOEXEC: FD_CLOEXEC stays clear, fstat matches regular file + size */
+        int fd = open(path, O_RDONLY);
+        TEST_ASSERT(fd >= 0);
+        TEST_ASSERT((fcntl(fd, F_GETFD) & FD_CLOEXEC) == 0);
+        memset(&st, 0, sizeof(st));
+        TEST_ASSERT(fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (size_t)st.st_size == want_len);
+        memset(buf, 0, sizeof(buf));
+        ssize_t n = read(fd, buf, sizeof(buf) - 1);
+        TEST_ASSERT(n == (ssize_t)want_len && strcmp(buf, want) == 0);
+        char extra = 0;
+        TEST_ASSERT(read(fd, &extra, 1) == 0);
+        close(fd);
+
+        /* 3. O_RDONLY | O_CLOEXEC: FD_CLOEXEC set, fstat & content match */
+        fd = open(path, O_RDONLY | O_CLOEXEC);
+        TEST_ASSERT(fd >= 0);
+        TEST_ASSERT((fcntl(fd, F_GETFD) & FD_CLOEXEC) != 0);
+        memset(&st, 0, sizeof(st));
+        TEST_ASSERT(fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (size_t)st.st_size == want_len);
+        memset(buf, 0, sizeof(buf));
+        n = read(fd, buf, sizeof(buf) - 1);
+        TEST_ASSERT(n == (ssize_t)want_len && strcmp(buf, want) == 0);
+        close(fd);
+
+        /* 4. Benign read-only flags (O_NONBLOCK, O_NOFOLLOW) still succeed */
+        fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+        TEST_ASSERT(fd >= 0);
+        TEST_ASSERT((fcntl(fd, F_GETFD) & FD_CLOEXEC) != 0);
+        memset(buf, 0, sizeof(buf));
+        n = read(fd, buf, sizeof(buf) - 1);
+        TEST_ASSERT(n == (ssize_t)want_len && strcmp(buf, want) == 0);
+        close(fd);
+
+        /* 5. Write / mutating / directory / O_PATH opens MUST still fail with EACCES */
+        TEST_ASSERT_ERRNO(open(path, O_WRONLY), EACCES);
+        TEST_ASSERT_ERRNO(open(path, O_WRONLY | O_CLOEXEC), EACCES);
+        TEST_ASSERT_ERRNO(open(path, O_RDWR), EACCES);
+        TEST_ASSERT_ERRNO(open(path, O_RDWR | O_CLOEXEC), EACCES);
+        TEST_ASSERT_ERRNO(open(path, O_RDONLY | O_DIRECTORY), EACCES);
+        TEST_ASSERT_ERRNO(open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC), EACCES);
+        TEST_ASSERT_ERRNO(open(path, O_RDONLY | O_CREAT, 0644), EACCES);
+        TEST_ASSERT_ERRNO(open(path, O_RDONLY | O_CREAT | O_EXCL, 0644), EACCES);
+        TEST_ASSERT_ERRNO(open(path, O_RDONLY | O_TRUNC), EACCES);
+        TEST_ASSERT_ERRNO(open(path, O_RDONLY | O_APPEND), EACCES);
+        TEST_ASSERT_ERRNO(open(path, O_RDONLY | O_PATH), EACCES);
+
+        /* 6. stat / lstat / fstatat / statx / access / faccessat fallback symmetry */
+        memset(&st, 0, sizeof(st));
+        TEST_ASSERT(stat(path, &st) == 0 && S_ISREG(st.st_mode) &&
+                    (st.st_mode & 0777) == 0444 && st.st_ino != 0);
+        inos[i] = st.st_ino;
+        TEST_ASSERT(lstat(path, &st) == 0 && S_ISREG(st.st_mode) &&
+                    (st.st_mode & 0777) == 0444 && st.st_ino == inos[i]);
+        TEST_ASSERT(fstatat(AT_FDCWD, path, &st, 0) == 0 && S_ISREG(st.st_mode) && st.st_ino == inos[i]);
+        memset(&stx, 0, sizeof(stx));
+        TEST_ASSERT(statx(AT_FDCWD, path, 0, STATX_BASIC_STATS, &stx) == 0 &&
+                    S_ISREG(stx.stx_mode) && (stx.stx_mode & 0777) == 0444 &&
+                    stx.stx_ino == (uint64_t)inos[i]);
+        TEST_ASSERT(access(path, F_OK) == 0);
+        TEST_ASSERT(access(path, R_OK) == 0);
+        TEST_ASSERT_ERRNO(access(path, W_OK), EACCES);
+        TEST_ASSERT_ERRNO(access(path, X_OK), EACCES);
+        TEST_ASSERT_ERRNO(access(path, R_OK | W_OK), EACCES);
+        TEST_ASSERT(faccessat(AT_FDCWD, path, R_OK, 0) == 0);
+        TEST_ASSERT_ERRNO(faccessat(AT_FDCWD, path, W_OK, 0), EACCES);
+    }
+
+    TEST_ASSERT(inos[0] != inos[1] && inos[0] != inos[2] && inos[1] != inos[2]);
+
+    /* 7. Relative openat(dirfd) and symlink resolution to /proc/sys/fs/inotify/max_* */
+    int dfd = open("/proc/sys/fs/inotify", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    TEST_ASSERT(dfd >= 0);
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        size_t want_len = strlen(cases[i].want);
+        int rfd = openat(dfd, cases[i].leaf, O_RDONLY | O_CLOEXEC);
+        TEST_ASSERT(rfd >= 0);
+        TEST_ASSERT((fcntl(rfd, F_GETFD) & FD_CLOEXEC) != 0);
+        char rbuf[32] = {0};
+        TEST_ASSERT(read(rfd, rbuf, sizeof(rbuf) - 1) == (ssize_t)want_len &&
+                    strcmp(rbuf, cases[i].want) == 0);
+        close(rfd);
+        TEST_ASSERT_ERRNO(openat(dfd, cases[i].leaf, O_WRONLY | O_CLOEXEC), EACCES);
+    }
+    close(dfd);
+
+    (void)unlink("/tmp/jx_inotify_watches_link");
+    TEST_ASSERT(symlink("/proc/sys/fs/inotify/max_user_watches", "/tmp/jx_inotify_watches_link") == 0);
+    int lfd = open("/tmp/jx_inotify_watches_link", O_RDONLY | O_CLOEXEC);
+    TEST_ASSERT(lfd >= 0);
+    TEST_ASSERT((fcntl(lfd, F_GETFD) & FD_CLOEXEC) != 0);
+    char lbuf[32] = {0};
+    TEST_ASSERT(read(lfd, lbuf, sizeof(lbuf) - 1) == 5 && strcmp(lbuf, "8192\n") == 0);
+    close(lfd);
+    TEST_ASSERT(unlink("/tmp/jx_inotify_watches_link") == 0);
+
+    printf("PROC_INOTIFY_FALLBACK_OK\n");
+    return 0;
+}
+
 static int run_trap_unknown_nr(void) {
     TEST_ASSERT_ERRNO(syscall(999L), ENOSYS);
     printf("TRAP_UNKNOWN_NR_OK\n");
@@ -2309,6 +2477,7 @@ int main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "--proc-net-tcp") == 0) return run_proc_net_tcp_fallback();
     if (argc >= 2 && strcmp(argv[1], "--proc-net-post-exec") == 0) return run_proc_net_post_exec();
     if (argc >= 3 && strcmp(argv[1], "--proc-net-lsof") == 0) return run_proc_net_lsof(argv[2]);
+    if (argc >= 2 && strcmp(argv[1], "--proc-inotify-fallback") == 0) return run_proc_inotify_fallback();
     if (argc >= 2 && strcmp(argv[1], "--memfd-dup-ro") == 0) return run_memfd_dup_ro();
     if (argc >= 2 && strcmp(argv[1], "--memfd-dup-ro-post-exec") == 0) return run_memfd_dup_ro_post_exec();
     if (argc >= 2 && strcmp(argv[1], "--memfd-nosys-fallback") == 0) return run_memfd_nosys_fallback();

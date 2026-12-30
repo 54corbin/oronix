@@ -171,44 +171,128 @@ int surf_in_root(struct wl_client *c, uint32_t sid, uint32_t root_id) {
     return 0;
 }
 
-static int hit_test_sub_rec(struct wl_client *c, struct wl_surf *s, int32_t ox, int32_t oy,
-                            double lx, double ly, uint32_t *out_sid, int32_t *out_ox, int32_t *out_oy, int depth) {
-    if (!s || depth >= MAX_SUB_DEPTH) return 0;
-    if (s->sub && !s->sub_mapped) return 0;
-    for (int i = s->c_stack.n - 1; i >= 0; i--) {
-        uint32_t id = s->c_stack.ids[i];
-        if (id == s->id) {
-            if (s->sub && !s->c_input_empty) {
-                int32_t lw = 0, lh = 0;
-                if (surf_log_size(s, &lw, &lh) && lx >= ox && lx < ox + lw && ly >= oy && ly < oy + lh) {
-                    *out_sid = s->id; *out_ox = ox; *out_oy = oy;
-                    return 1;
-                }
-            } else if (!s->sub) {
-                *out_sid = s->id; *out_ox = ox; *out_oy = oy;
-                return 1;
-            }
-        } else {
-            struct wl_surf *cs = surf_get(c, id);
-            if (cs && cs->sub && hit_test_sub_rec(c, cs, ox + cs->sub->c_x, oy + cs->sub->c_y,
-                                                  lx, ly, out_sid, out_ox, out_oy, depth + 1)) {
-                return 1;
-            }
-        }
+int wl_region_contains_pt(const struct wl_region *reg, double x, double y) {
+    if (!reg || reg->empty) return 0;
+    if (x < (double)reg->x || x >= (double)(reg->x + reg->w) ||
+        y < (double)reg->y || y >= (double)(reg->y + reg->h)) {
+        return 0;
     }
-    if (s->c_stack.n == 0) {
-        if (s->sub && !s->c_input_empty) {
-            int32_t lw = 0, lh = 0;
-            if (surf_log_size(s, &lw, &lh) && lx >= ox && lx < ox + lw && ly >= oy && ly < oy + lh) {
-                *out_sid = s->id; *out_ox = ox; *out_oy = oy;
-                return 1;
-            }
-        } else if (!s->sub) {
-            *out_sid = s->id; *out_ox = ox; *out_oy = oy;
+    if (reg->overflow) return 1;
+    for (int i = 0; i < reg->nrects; i++) {
+        int64_t rx1 = reg->rects[i].x, ry1 = reg->rects[i].y;
+        int64_t rx2 = rx1 + reg->rects[i].w, ry2 = ry1 + reg->rects[i].h;
+        if (x >= (double)rx1 && x < (double)rx2 &&
+            y >= (double)ry1 && y < (double)ry2) {
             return 1;
         }
     }
     return 0;
+}
+
+int wl_surf_input_contains(const struct wl_surf *s, double sx, double sy,
+                           int32_t fallback_w, int32_t fallback_h) {
+    if (!s) return 0;
+    if (s->sub && !s->sub_mapped) return 0;
+    if (!s->sub && s->c_bw == 0 && s->c_bh == 0 && fallback_w <= 0) return 0;
+    int32_t lw = 0, lh = 0;
+    if (!surf_log_size(s, &lw, &lh) && !s->sub && fallback_w > 0 && fallback_h > 0) {
+        lw = fallback_w;
+        lh = fallback_h;
+    }
+    if (lw <= 0 || lh <= 0) return 0;
+    if (sx < 0.0 || sx >= (double)lw || sy < 0.0 || sy >= (double)lh) return 0;
+    if (s->c_has_input_region) {
+        return wl_region_contains_pt(&s->c_input_reg, sx, sy);
+    }
+    return 1;
+}
+
+static int hit_test_sub_rec(struct wl_client *c, struct wl_surf *s, int32_t ox, int32_t oy,
+                            double lx, double ly, int32_t root_fb_w, int32_t root_fb_h,
+                            uint32_t *out_sid, int32_t *out_ox, int32_t *out_oy, int depth) {
+    if (!s || depth >= MAX_SUB_DEPTH) return 0;
+    if (s->sub && !s->sub_mapped) return 0;
+    if (s->c_stack.n == 0) {
+        if (wl_surf_input_contains(s, lx - (double)ox, ly - (double)oy,
+                                   s->sub ? 0 : root_fb_w, s->sub ? 0 : root_fb_h)) {
+            if (out_sid) *out_sid = s->id;
+            if (out_ox) *out_ox = ox;
+            if (out_oy) *out_oy = oy;
+            return 1;
+        }
+        return 0;
+    }
+    for (int i = s->c_stack.n - 1; i >= 0; i--) {
+        uint32_t id = s->c_stack.ids[i];
+        if (id == s->id) {
+            if (wl_surf_input_contains(s, lx - (double)ox, ly - (double)oy,
+                                       s->sub ? 0 : root_fb_w, s->sub ? 0 : root_fb_h)) {
+                if (out_sid) *out_sid = s->id;
+                if (out_ox) *out_ox = ox;
+                if (out_oy) *out_oy = oy;
+                return 1;
+            }
+        } else {
+            struct wl_surf *cs = surf_get(c, id);
+            if (cs && cs->sub &&
+                hit_test_sub_rec(c, cs, ox + cs->sub->c_x, oy + cs->sub->c_y,
+                                 lx, ly, 0, 0, out_sid, out_ox, out_oy, depth + 1)) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+int wl_surf_tree_hit_test(struct wl_client *c, struct wl_surf *s,
+                          int32_t ox, int32_t oy, double lx, double ly,
+                          int32_t root_fallback_w, int32_t root_fallback_h,
+                          uint32_t *out_sid, int32_t *out_ox, int32_t *out_oy) {
+    return hit_test_sub_rec(c, s, ox, oy, lx, ly, root_fallback_w, root_fallback_h,
+                            out_sid, out_ox, out_oy, 0);
+}
+
+void pointer_rehit_test_surf_tree_locked(struct wl_client *c, struct wl_surf *s) {
+    if (!c || !c->in_use || c->dead || !s || !c->focused_ptr_surf || c->nptr_btns > 0) return;
+    struct surf_host h;
+    if (!find_surf_host(c, s, &h) || !h.root || !h.win || !h.win->in_use || !h.win->has_last_ptr) return;
+    if (!surf_in_root(c, c->focused_ptr_surf, h.root->id)) return;
+    int wi = (int)(h.win - g_wins);
+    if (ptr_active_lock_for_win(c, wi) != NULL || ptr_active_confine_for_win(c, wi) != NULL) return;
+
+    float rx = h.win->last_ptr_x;
+    float ry = h.win->last_ptr_y;
+    int32_t fb_w = 0, fb_h = 0;
+    if (h.root->popup_idx >= 0) {
+        struct wl_popup *p = &g_popups[h.root->popup_idx];
+        rx -= (float)p->phys_x;
+        ry -= (float)p->phys_y;
+        fb_w = p->phys_w;
+        fb_h = p->phys_h;
+    }
+    float vx = win_d2v_x(h.win, rx);
+    float vy = win_d2v_y(h.win, ry);
+    double sc = h.s120 > 0 ? (double)h.s120 : 120.0;
+    double lx = (double)vx * 120.0 / sc;
+    double ly = (double)vy * 120.0 / sc;
+    uint32_t target = 0;
+    int32_t ox_l = 0, oy_l = 0;
+    if (wl_surf_tree_hit_test(c, h.root, -h.root->c_gx, -h.root->c_gy, lx, ly,
+                              fb_w, fb_h, &target, &ox_l, &oy_l)) {
+        float ox_px = (float)((double)ox_l * sc / 120.0);
+        float oy_px = (float)((double)oy_l * sc / 120.0);
+        int32_t fx = to_fixed(vx - ox_px, h.s120);
+        int32_t fy = to_fixed(vy - oy_px, h.s120);
+        ensure_pointer_at_locked(c, target, now_ms(), fx, fy);
+        if (g_cursor.enabled && g_cursor.win_id == h.win->win_id &&
+            g_cursor.active_src == WL_CURSOR_SRC_POINTER) {
+            cursor_sync_from_disp_locked(h.win, h.win->last_ptr_x, h.win->last_ptr_y);
+        }
+        ptr_constraints_maybe_activate_for_surf(c, target);
+    } else if (h.root->c_bw > 0 || h.root->c_bh > 0 || (h.root->c_dw > 0 && h.root->c_dh > 0)) {
+        send_pointer_leave(c, c->focused_ptr_surf);
+        c->focused_ptr_surf = 0;
+    }
 }
 
 uint32_t hit_test_root(struct wl_client *c, uint32_t root_id, int32_t s120,
@@ -223,7 +307,7 @@ uint32_t hit_test_root(struct wl_client *c, uint32_t root_id, int32_t s120,
     double ly = (double)py * 120.0 / sc;
     uint32_t sid = root_id;
     int32_t ox = -rgx, oy = -rgy;
-    if (hit_test_sub_rec(c, root, -rgx, -rgy, lx, ly, &sid, &ox, &oy, 0)) {
+    if (wl_surf_tree_hit_test(c, root, -rgx, -rgy, lx, ly, 0, 0, &sid, &ox, &oy)) {
         *out_ox_px = (float)((double)ox * sc / 120.0);
         *out_oy_px = (float)((double)oy * sc / 120.0);
         return sid;

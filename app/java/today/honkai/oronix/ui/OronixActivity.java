@@ -6,9 +6,13 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.HttpClient;
+import today.honkai.oronix.widget.FormBuilder;
+import today.honkai.oronix.widget.UiKit;
 
 /**
  * Shared base Activity for standard Oronix screens.
@@ -16,7 +20,7 @@ import today.honkai.oronix.core.HttpClient;
  * tracking, SubPage horizontal padding refresh, and leak-free progress/cancel teardown.
  */
 public abstract class OronixActivity extends Activity {
-    private static final String FALLBACK_VERSION = "0.5.10-rc2";
+    private static final String FALLBACK_VERSION = "0.7.0";
 
     protected UiKit.Palette p;
     protected int i18nVer;
@@ -25,7 +29,11 @@ public abstract class OronixActivity extends Activity {
     private UiKit.ProgressDialog activeProgress;
     private HttpClient.CancelToken activeCancel;
     private boolean waylandForegroundTracked;
+    private boolean oronixResumed;
     private boolean recreating;
+    private FormBuilder form;
+    private final Handler pageHandler = new Handler(Looper.getMainLooper());
+    private final Runnable renderPageTask = this::renderPage;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -47,12 +55,16 @@ public abstract class OronixActivity extends Activity {
             WaylandServer.setForeground(this, true);
             waylandForegroundTracked = true;
         }
+        oronixResumed = true;
         onOronixResume();
     }
 
     @Override
     protected void onPause() {
-        onOronixPause();
+        if (oronixResumed) {
+            oronixResumed = false;
+            onOronixPause();
+        }
         if (waylandForegroundTracked) {
             waylandForegroundTracked = false;
             WaylandServer.setForeground(this, false);
@@ -62,6 +74,7 @@ public abstract class OronixActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        pageHandler.removeCallbacks(renderPageTask);
         dismissTrackedProgress();
         if (activeCancel != null) {
             activeCancel.cancel();
@@ -103,8 +116,24 @@ public abstract class OronixActivity extends Activity {
 
     protected final UiKit.SubPage initSubPage(String title, String subtitle, boolean allowWide) {
         page = UiKit.subPageScaffold(this, p, title, subtitle, allowWide);
+        form = FormBuilder.into(this, p, page.col);
         return page;
     }
+
+    /** Describes the page again through {@link #onRenderPage(FormBuilder)}, updating its rows in place. */
+    protected final void renderPage() {
+        if (!isAlive() || form == null) return;
+        pageHandler.removeCallbacks(renderPageTask);
+        form.render(this::onRenderPage);
+    }
+
+    /** Posts one {@link #renderPage()} for any number of calls before it runs. */
+    protected final void scheduleRenderPage() {
+        if (isAlive() && !pageHandler.hasCallbacks(renderPageTask)) pageHandler.post(renderPageTask);
+    }
+
+    /** Override alongside {@link #renderPage()} to describe the whole SubPage. */
+    protected void onRenderPage(FormBuilder form) {}
 
     protected final void syncI18nVersion() {
         i18nVer = I18n.version();

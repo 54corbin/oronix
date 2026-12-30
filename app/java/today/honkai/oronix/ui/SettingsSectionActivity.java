@@ -13,14 +13,23 @@ import android.widget.Toast;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import today.honkai.oronix.GamepadServer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
+import today.honkai.oronix.api.ApiBridgeClient;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.SystemSettingsIntents;
+import today.honkai.oronix.display.DisplayPrefs;
+import today.honkai.oronix.display.ExternalDisplayController;
+import today.honkai.oronix.display.ExternalDisplayLogic;
+import today.honkai.oronix.distro.DistroPrefs;
 import today.honkai.oronix.distro.FlakeAssetSync;
 import today.honkai.oronix.distro.InstanceStore;
+import today.honkai.oronix.input.InputPrefs;
 import today.honkai.oronix.input.KeybindingLogic;
 import today.honkai.oronix.usb.UsbBridgeClient;
+import today.honkai.oronix.widget.FormBuilder;
+import today.honkai.oronix.widget.UiKit;
 
 /**
  * Thin router Activity for secondary settings screens.
@@ -40,9 +49,9 @@ public final class SettingsSectionActivity extends OronixActivity {
     public static final String SECTION_KEYBINDINGS = "keybindings";
     public static final String SECTION_GAMEPAD = "gamepad";
     public static final String SECTION_USB = "usb";
+    public static final String SECTION_API = "api";
     public static final String SECTION_FILE_DIALOG = "file_dialog";
     public static final String SECTION_EXT_DISPLAY = "ext_display";
-    public static final String SECTION_AQUICAST = "aquicast";
     public static final String SECTION_NETWORK = "network";
     public static final String SECTION_LANG = "lang";
     public static final String SECTION_BINDS = "binds";
@@ -66,6 +75,7 @@ public final class SettingsSectionActivity extends OronixActivity {
         Handler uiHandler();
         boolean isAlive();
         void render();
+        void scheduleRender();
         void syncI18n();
         void syncAllAsync();
         String versionName();
@@ -95,19 +105,30 @@ public final class SettingsSectionActivity extends OronixActivity {
         return i;
     }
 
-    public static String extResolutionShortLabel(String mode) {
-        switch (PrefsStore.normalizeExtResolution(mode)) {
-            case PrefsStore.EXT_RES_NATIVE_1X: return I18n.t(S.setsec_ext_res_native_1x_short);
-            case PrefsStore.EXT_RES_NATIVE_2X: return I18n.t(S.setsec_ext_res_native_2x_short);
-            case PrefsStore.EXT_RES_1080P_FIT: return I18n.t(S.setsec_ext_res_1080p_short);
-            case PrefsStore.EXT_RES_720P_FIT:  return I18n.t(S.setsec_ext_res_720p_short);
-            case PrefsStore.EXT_RES_AUTO:
-            default:                       return I18n.t(S.setsec_ext_res_auto_short);
+    public static String extDisplaySummary(Context ctx) {
+        if (ExternalDisplayController.isProjecting()) return I18n.t(S.ext_status_projecting);
+        if (ExternalDisplayController.getInstance().hasAvailableDisplay()) return I18n.t(S.ext_status_connected);
+        switch (DisplayPrefs.getExtResolution(ctx)) {
+            case ExternalDisplayLogic.MODE_NATIVE_1X: return I18n.t(S.setsec_ext_res_native_1x_short);
+            case ExternalDisplayLogic.MODE_NATIVE_2X: return I18n.t(S.setsec_ext_res_native_2x_short);
+            case ExternalDisplayLogic.MODE_1080P_FIT: return I18n.t(S.setsec_ext_res_1080p_short);
+            case ExternalDisplayLogic.MODE_720P_FIT: return I18n.t(S.setsec_ext_res_720p_short);
+            case ExternalDisplayLogic.MODE_AUTO:
+            default: return I18n.t(S.setsec_ext_res_auto_short);
         }
     }
 
+    public static String gamepadSummary(Context ctx) {
+        if (!PrefsStore.isGamepadEnabled(ctx)) return I18n.t(S.common_disabled);
+        int count = GamepadServer.listDevices().size();
+        if (count > 0) {
+            return I18n.p(S.setsec_gamepad_connected_one, S.setsec_gamepad_connected_other, count);
+        }
+        return I18n.t(S.common_enabled);
+    }
+
     public static String keybindingsSummary(Context ctx) {
-        KeybindingLogic.Config cfg = PrefsStore.getKeybindings(ctx);
+        KeybindingLogic.Config cfg = InputPrefs.getKeybindings(ctx);
         if (cfg.isDefault()) return I18n.t(S.setsec_kbd_summary_default);
         return I18n.p(S.setsec_kbd_summary_custom_one, S.setsec_kbd_summary_custom_other, cfg.customCount());
     }
@@ -143,11 +164,34 @@ public final class SettingsSectionActivity extends OronixActivity {
         }
     }
 
+    /** Passive summary for the Global Settings Android API row (zero Binder wake). */
+    public static String apiBridgeSummary(Context ctx) {
+        if (ctx == null || !PrefsStore.isApiBridgeEnabled(ctx)) {
+            return I18n.t(S.common_disabled);
+        }
+        ApiBridgeClient.StatusSnapshot snap = ApiBridgeClient.getInstance().getStatusSnapshot(ctx);
+        switch (snap.state) {
+            case NOT_INSTALLED:
+                return I18n.t(S.setsec_api_state_not_installed);
+            case SIGNATURE_MISMATCH:
+                return I18n.t(S.setsec_api_state_mismatch);
+            case COMPANION_DISABLED:
+                return I18n.t(S.setsec_api_state_companion_off);
+            case CONNECTED:
+                if (snap.activeCalls > 0) {
+                    return I18n.p(S.setsec_api_calls_one, S.setsec_api_calls_other, snap.activeCalls);
+                }
+                return I18n.t(S.common_enabled);
+            default:
+                return I18n.t(S.common_enabled);
+        }
+    }
+
     public static int pendingPermissionsCount(Context ctx) {
         if (ctx == null) return 0;
         int cnt = 0;
         if (!SystemSettingsIntents.hasAllFilesAccess(ctx)
-                && PrefsStore.usesExternalStorageBinds(ctx, null)) {
+                && DistroPrefs.usesExternalStorageBinds(ctx, null)) {
             cnt++;
         }
         if (Build.VERSION.SDK_INT >= 33
@@ -196,7 +240,8 @@ public final class SettingsSectionActivity extends OronixActivity {
         @Override public String instanceId() { return instanceId; }
         @Override public Handler uiHandler() { return uiHandler; }
         @Override public boolean isAlive() { return SettingsSectionActivity.this.isAlive(); }
-        @Override public void render() { SettingsSectionActivity.this.render(); }
+        @Override public void render() { renderPage(); }
+        @Override public void scheduleRender() { scheduleRenderPage(); }
         @Override public void syncI18n() { syncI18nVersion(); }
         @Override public void syncAllAsync() { SettingsSectionActivity.this.syncAllAsync(); }
         @Override public String versionName() { return appVersionName(); }
@@ -206,7 +251,6 @@ public final class SettingsSectionActivity extends OronixActivity {
     private String section = SECTION_STATUS_BAR;
     private String instanceId;
     private SectionController controller;
-    private int pendingScrollY = -1;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -225,7 +269,7 @@ public final class SettingsSectionActivity extends OronixActivity {
         initSubPage("", "", false);
         controller = createController(section);
         controller.onCreate(section);
-        render();
+        renderPage();
     }
 
     private SectionController createController(String sec) {
@@ -234,7 +278,6 @@ public final class SettingsSectionActivity extends OronixActivity {
             case SECTION_CUTOUT:
             case SECTION_FILE_DIALOG:
             case SECTION_EXT_DISPLAY:
-            case SECTION_AQUICAST:
             case SECTION_HUD:
                 return new SettingsDisplaySection(host);
             case SECTION_IME_MODE:
@@ -245,6 +288,8 @@ public final class SettingsSectionActivity extends OronixActivity {
                 return new SettingsInputSection(host);
             case SECTION_USB:
                 return new SettingsUsbSection(host);
+            case SECTION_API:
+                return new SettingsApiSection(host);
             case SECTION_NETWORK:
             case SECTION_LANG:
             case SECTION_VK_ICD:
@@ -302,23 +347,9 @@ public final class SettingsSectionActivity extends OronixActivity {
         if (controller != null) controller.onActivityResult(section, req, res, data);
     }
 
-    private void render() {
-        if (page == null || controller == null) return;
-        final int savedScrollY = pendingScrollY >= 0 ? pendingScrollY : page.scroll.getScrollY();
-        pendingScrollY = savedScrollY;
-        page.col.removeAllViews();
-        controller.render(section, FormBuilder.into(this, p, page.col));
-        if (savedScrollY > 0) {
-            page.scroll.post(() -> {
-                int targetY = pendingScrollY;
-                pendingScrollY = -1;
-                if (targetY > 0 && isAlive() && page != null) {
-                    page.scroll.scrollTo(0, targetY);
-                }
-            });
-        } else {
-            pendingScrollY = -1;
-        }
+    @Override
+    protected void onRenderPage(FormBuilder form) {
+        if (controller != null) controller.render(section, form);
     }
 
     private void syncAllAsync() {

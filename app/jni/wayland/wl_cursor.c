@@ -227,7 +227,7 @@ void cursor_set_surface_locked(struct wl_client *c, uint32_t err_oid,
     } else {
         cursor_on_client_change(c, 1);
     }
-    if (s->committed_frame_cb) {
+    if (s->committed_frame_cb_n > 0) {
         int vwid = cursor_find_vsync_win_id(c);
         if (vwid > 0) win_request_vsync_locked(find_win(vwid));
     }
@@ -558,12 +558,10 @@ static void cursor_fire_surf_frame_locked(struct wl_client *c, struct wl_win *wi
                                           uint32_t sid, uint32_t time_ms) {
     if (!sid) return;
     struct wl_surf *cs = surf_get(c, sid);
-    if (cs && cs->committed_frame_cb) {
+    if (cs && cs->committed_frame_cb_n > 0) {
         int vwid = cursor_find_vsync_win_id(c);
         if (vwid == win->win_id || vwid == 0) {
-            uint32_t cb = cs->committed_frame_cb;
-            cs->committed_frame_cb = 0;
-            send_callback_done(c, cb, time_ms);
+            frame_cb_fire_list(c, cs->committed_frame_cbs, &cs->committed_frame_cb_n, time_ms);
         }
     }
 }
@@ -589,7 +587,7 @@ static void cursor_sync_one_surf_locked(struct wl_client *c, struct wl_win *win,
     struct wl_surf *cs = surf_get(c, sid);
     if (!cs) return;
     if (send_scale) send_frac_scale(c, cs);
-    if (check_vsync && cs->committed_frame_cb) {
+    if (check_vsync && cs->committed_frame_cb_n > 0) {
         int vwid = cursor_find_vsync_win_id(c);
         if (vwid == win->win_id || vwid == 0) win_request_vsync_locked(win);
     }
@@ -648,9 +646,11 @@ void cursor_commit_surface(int cidx, struct wl_client *c, struct wl_surf *s,
             cursor_surf_clear_staging(c, s);
             s->c_bw = 0;
             s->c_bh = 0;
+            s->has_committed_buf = 0;
             s->cursor_buf_ver++;
             if (is_active_cur) cursor_on_client_change(c, 1);
         } else if (pbuf->is_dmabuf) {
+            s->has_committed_buf = 1;
             struct wl_win *cwin = (g_cursor.enabled && g_cursor.win_id > 0) ? find_win(g_cursor.win_id) : NULL;
             int forced_reticle = (g_cursor.active_src == WL_CURSOR_SRC_TABLET &&
                                   g_cursor.tablet_cursor_mode == WL_TABLET_CURSOR_RETICLE);
@@ -689,14 +689,17 @@ void cursor_commit_surface(int cidx, struct wl_client *c, struct wl_surf *s,
             }
         } else {
             /* SHM buffer: copy to immutable premultiplied RGBA8888 outside g_lock, then release immediately */
+            s->has_committed_buf = 1;
             struct shm_map *map = (pbuf->pool && pbuf->pool->map && pbuf->pool->map->data)
                                   ? pbuf->pool->map : NULL;
+            int32_t bsx = 0, bsy = 0, bsw = 0, bsh = 0;
+            surf_buf_src_rect(s, &bsx, &bsy, &bsw, &bsh);
             int32_t cx = 0, cy = 0, rw = (int32_t)pbuf->w, rh = (int32_t)pbuf->h;
-            if (s->c_sw > 0 && s->c_sh > 0 && s->c_sx < (int32_t)pbuf->w && s->c_sy < (int32_t)pbuf->h) {
-                cx = s->c_sx > 0 ? s->c_sx : 0;
-                cy = s->c_sy > 0 ? s->c_sy : 0;
-                rw = (s->c_sx + s->c_sw < (int32_t)pbuf->w ? s->c_sx + s->c_sw : (int32_t)pbuf->w) - cx;
-                rh = (s->c_sy + s->c_sh < (int32_t)pbuf->h ? s->c_sy + s->c_sh : (int32_t)pbuf->h) - cy;
+            if (bsw > 0 && bsh > 0 && bsx < (int32_t)pbuf->w && bsy < (int32_t)pbuf->h) {
+                cx = bsx > 0 ? bsx : 0;
+                cy = bsy > 0 ? bsy : 0;
+                rw = (bsx + bsw < (int32_t)pbuf->w ? bsx + bsw : (int32_t)pbuf->w) - cx;
+                rh = (bsy + bsh < (int32_t)pbuf->h ? bsy + bsh : (int32_t)pbuf->h) - cy;
                 if (rw <= 0 || rh <= 0) { cx = cy = 0; rw = (int32_t)pbuf->w; rh = (int32_t)pbuf->h; }
             }
             int valid = (map != NULL && pbuf->w > 0 && pbuf->h > 0 &&
@@ -719,7 +722,7 @@ void cursor_commit_surface(int cidx, struct wl_client *c, struct wl_surf *s,
                     cursor_pix_unref(pix);
                     LOGW("SIGBUS reading cursor wl_shm buffer (%ux%u stride=%u offset=%u pool=%zu); disconnecting client",
                          bw, bh, stride, offset, map_size);
-                    if (c->in_use && !c->dead) send_error(c, 1, 3, "truncated shm pool");
+                    send_shm_sigbus_error(c, pbuf);
                     buf_unref(pbuf);
                     return;
                 }
@@ -775,18 +778,16 @@ void cursor_commit_surface(int cidx, struct wl_client *c, struct wl_surf *s,
     if (s->c_pres_n > 0) {
         pres_discard_list(c, s->c_pres_fb, &s->c_pres_n);
     }
-    if (s->pending_frame_cb) {
+    if (s->pending_frame_cb_n > 0) {
         if (s->is_cursor) {
-            if (s->committed_frame_cb) send_callback_done(c, s->committed_frame_cb, now_ms());
-            s->committed_frame_cb = s->pending_frame_cb;
-            s->pending_frame_cb = 0;
+            frame_cb_append_list(c, s->committed_frame_cbs, &s->committed_frame_cb_n,
+                                 s->pending_frame_cbs, &s->pending_frame_cb_n);
             if (cursor_surf_is_bound_locked(c, s->id)) {
                 int vwid = cursor_find_vsync_win_id(c);
                 if (vwid > 0) win_request_vsync_locked(find_win(vwid));
             }
         } else {
-            send_callback_done(c, s->pending_frame_cb, now_ms());
-            s->pending_frame_cb = 0;
+            frame_cb_fire_list(c, s->pending_frame_cbs, &s->pending_frame_cb_n, now_ms());
         }
     }
 }
@@ -893,12 +894,14 @@ static int cursor_upload_dmabuf_unlocked(int snap_wid, int cidx, struct wl_clien
     uint32_t snap_sid = cs->id;
     uint32_t snap_ver = cs->cursor_buf_ver;
 
+    int32_t bsx = 0, bsy = 0, bsw = 0, bsh = 0;
+    surf_buf_src_rect(cs, &bsx, &bsy, &bsw, &bsh);
     struct dmabuf_present_req req = {
         .c = c, .cidx = cidx, .layer = &g_cursor.gpu, .nw = nw,
         .buf = db, .buf_id = db_id,
         .dx = dx, .dy = dy, .dw = dw, .dh = dh,
         .z_order = CURSOR_Z, .hz = 0.0f,
-        .sx = cs->c_sx, .sy = cs->c_sy, .sw = cs->c_sw, .sh = cs->c_sh,
+        .sx = bsx, .sy = bsy, .sw = bsw, .sh = bsh,
         .nonblock = 0, .flush_on_release = 1,
         .live_win_idx = -1, .live_popup_idx = -1,
     };

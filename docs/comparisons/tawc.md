@@ -35,7 +35,7 @@ Their fundamental split comes down to product focus:
 
 | Dimension | **Oronix** (`v0.5.6`) | **TAWC** (`v8` / `dbbb002`) |
 | :--- | :--- | :--- |
-| **Distro & Packages** | Stage-0 Alpine + **shared `/nix`** + 1-click presets + GUI Store + per-package rollback | Stock **Arch ARM / Debian sid** (`pacman`/`apt`) + full Zstd export/import |
+| **Distro & Packages** | Nix seed → core + **shared `/nix`** + 1-click presets + GUI Store + per-package rollback | Stock **Arch ARM / Debian sid** (`pacman`/`apt`) + full Zstd export/import |
 | **GPU Stack (Shipping)** | Open-source **Mesa Turnip (Adreno)** + exp. **PanVK / Mode 2A (Mali v6–v14)** + Zink | Forked **`libhybris`** loading stock Android drivers (`gfxstream`/`zink` are debug-only, excluded from Release) |
 | **Graphics APIs** | **OpenGL 4.6 + Vulkan 1.4 + GLES 3.2** | **GLES 3.2 + stock Vulkan (no Desktop OpenGL)** |
 | **SoC GPU Reach** | Adreno stable; Mali v6–v14 exp.; PowerVR/Xclipse/XRing O3 fall back to CPU | Broad vendor reach on ARM64 (proven on Adreno, Mali, **Pixel 10 PowerVR**) |
@@ -139,7 +139,7 @@ The two apps are strikingly complementary in day-to-day polish:
 | **Blocking syscalls & signals** | Blocking calls execute synchronously inside `SIGSYS` handler | **PC Rewind + 256-slot lock-free Handoff Trampoline + static blocking audit** — async signals (`SIGINT`/`SIGTERM`) never masked while blocked |
 | **Containers & nested seccomp** | **4,244 LOC dynamic Mount NS + userspace OverlayFS** (runs real `bwrap` / `buildFHSEnv`) + **real userspace nested `seccomp` cBPF VM** | Denies `mount`/`unshare` (`-EPERM`); guest `seccomp()` validates and returns fake success |
 | **Paths & hardlinks** | Zero resident hidden FDs; 3-tier path cache + `/nix/store` cache; lexical `..`; SELinux-denied hardlinks fall back to full file copy | 96 high reserved dirfds; strict `fs/namei.c` semantics (36,000 `openat2` fuzz checks); native `:ro` binds; **crash-recoverable journaled `linkstore`** + virtual `CAP_DAC_OVERRIDE` (`rescue.c`) |
-| **IPC, `/dev/shm` & `/proc`** | Daemon-free (shared mmap SysV `shm`/`sem`, no `msg`); cross-process `/proc/net/tcp[6]` & virtual gamepad `jx_vinput`; `--no-fake-root`/`--user` support | On-demand `ipc_broker` implementing full **SysV `msg`/`sem`/`shm` + in-memory `/dev/shm` + `/proc/sysvipc/*`** (instant `SO_PEERCRED` `SEM_UNDO`); rewrites `/proc/self/maps`; `AF_UNIX` zero-`recvmsg`-trap `rtnetlink`; all files hardcoded uid `0` (breaks PostgreSQL) |
+| **IPC, `/dev/shm` & `/proc`** | Daemon-free (shared mmap SysV `shm`/`sem`, no `msg`), cross-process `/proc/net/tcp[6]` and virtual gamepad `jx_vinput`. Uses real credentials by default and supports `--fake-root`, `--try-cwd` and `--state-dir` | On-demand `ipc_broker` implementing full **SysV `msg`/`sem`/`shm` + in-memory `/dev/shm` + `/proc/sysvipc/*`** (instant `SO_PEERCRED` `SEM_UNDO`); rewrites `/proc/self/maps`; `AF_UNIX` zero-`recvmsg`-trap `rtnetlink`; all files hardcoded uid `0` (breaks PostgreSQL) |
 | **Firefox ≥155 SELinux fix** | Scoped `F_DUPFD` + kernel `F_SEAL_FUTURE_WRITE` (zero-copy in-memory, `<5.1` fallback) | Migrates unmapped memfd to `O_TMPFILE` + mode-bit seals (true `O_RDONLY`, disk copy) |
 
 </details>

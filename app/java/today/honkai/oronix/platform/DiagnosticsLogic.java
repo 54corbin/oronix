@@ -3,14 +3,19 @@ package today.honkai.oronix.platform;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.regex.Pattern;
+import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.JsonStream;
 
 /**
@@ -114,20 +119,20 @@ public final class DiagnosticsLogic {
         public final boolean hasManagedRtDir;
         public final boolean rtDirExists;
         public final boolean xwaylandExpected;
-        public final boolean xwaylandDisplayExists;
+        public final boolean xwaylandSocketExists;
         public final boolean portalExpected;
         public final boolean dbusSocketExists;
         public final boolean dmabufExpected;
         public final boolean dmabufMarkerExists;
 
         public RuntimeProbe(boolean hasManagedRtDir, boolean rtDirExists,
-                            boolean xwaylandExpected, boolean xwaylandDisplayExists,
+                            boolean xwaylandExpected, boolean xwaylandSocketExists,
                             boolean portalExpected, boolean dbusSocketExists,
                             boolean dmabufExpected, boolean dmabufMarkerExists) {
             this.hasManagedRtDir = hasManagedRtDir;
             this.rtDirExists = rtDirExists;
             this.xwaylandExpected = xwaylandExpected;
-            this.xwaylandDisplayExists = xwaylandDisplayExists;
+            this.xwaylandSocketExists = xwaylandSocketExists;
             this.portalExpected = portalExpected;
             this.dbusSocketExists = dbusSocketExists;
             this.dmabufExpected = dmabufExpected;
@@ -149,31 +154,17 @@ public final class DiagnosticsLogic {
         public final boolean sharedSsh;
         public final boolean customProxy;
         public final String mirrorMode;
-        public final String gpuVariantWarning;
         public final RuntimeProbe runtimeProbe;
-
-        public InstanceSummary(String distroLabel, String backend, boolean fakeRoot, boolean zinkEnabled,
-                               boolean running, String gpuState, String guestTurnip,
-                               int appCount, long cachedSizeBytes, int bindCount,
-                               boolean sharedSsh, boolean customProxy, String mirrorMode) {
-            this(distroLabel, backend, fakeRoot, zinkEnabled, running, gpuState, guestTurnip,
-                appCount, cachedSizeBytes, bindCount, sharedSsh, customProxy, mirrorMode, "", null);
-        }
+        public final String guestGpuMode;
+        public final List<String> gpuEnvKeys;
+        public final String guestEnvHealth;
 
         public InstanceSummary(String distroLabel, String backend, boolean fakeRoot, boolean zinkEnabled,
                                boolean running, String gpuState, String guestTurnip,
                                int appCount, long cachedSizeBytes, int bindCount,
                                boolean sharedSsh, boolean customProxy, String mirrorMode,
-                               String gpuVariantWarning) {
-            this(distroLabel, backend, fakeRoot, zinkEnabled, running, gpuState, guestTurnip,
-                appCount, cachedSizeBytes, bindCount, sharedSsh, customProxy, mirrorMode, gpuVariantWarning, null);
-        }
-
-        public InstanceSummary(String distroLabel, String backend, boolean fakeRoot, boolean zinkEnabled,
-                               boolean running, String gpuState, String guestTurnip,
-                               int appCount, long cachedSizeBytes, int bindCount,
-                               boolean sharedSsh, boolean customProxy, String mirrorMode,
-                               String gpuVariantWarning, RuntimeProbe runtimeProbe) {
+                               RuntimeProbe runtimeProbe,
+                               String guestGpuMode, List<String> gpuEnvKeys, String guestEnvHealth) {
             this.distroLabel = nn(distroLabel, "Nix");
             this.backend = nn(backend, "janux");
             this.fakeRoot = fakeRoot;
@@ -187,8 +178,10 @@ public final class DiagnosticsLogic {
             this.sharedSsh = sharedSsh;
             this.customProxy = customProxy;
             this.mirrorMode = nn(mirrorMode, "global");
-            this.gpuVariantWarning = nn(gpuVariantWarning, "");
             this.runtimeProbe = runtimeProbe;
+            this.guestGpuMode = nn(guestGpuMode, "");
+            this.gpuEnvKeys = sanitizeTokenList(gpuEnvKeys);
+            this.guestEnvHealth = nn(guestEnvHealth, "");
         }
     }
 
@@ -237,14 +230,17 @@ public final class DiagnosticsLogic {
         public final int thermalStatus;
 
         public final String gpuRenderer;
-        public final String recommendedTurnipVariant;
+        public final String matchingGpuDrivers;
+        public final String gpuCatalogStatus;
+        public final String hostDriver;
+        public final String globalGuestDriver;
+        public final List<String> gpuDriverEnvKeys;
         public final String globalGpuStateLabel;
         public final String waylandGpuStatusDetail;
         public final String hostTurnipVersion;
-        public final String gpuVariantWarning;
-        public final String hostTurnipBreakerError;
+        public final String hostDriverLoadError;
         public final String hostGpuMode;
-        public final String hostSysVkBreakerError;
+        public final String sysVkLoadError;
         public final String systemVulkanProbe;
         public final List<String> deviceNodeProbes;
         public final boolean globalZinkEnabled;
@@ -287,6 +283,7 @@ public final class DiagnosticsLogic {
         public final String usbBridgeSummary;
         public final boolean usbSdlHidLibusb;
         public final String usbStorageSummary;
+        public final String apiBridgeSummary;
         public final int activePortalCount;
         public final int runningInstanceCount;
         public final int openWindowCount;
@@ -294,9 +291,10 @@ public final class DiagnosticsLogic {
         public final int runningTerminalCount;
         public final int runningDedicatedTerminalCount;
         public final long sharedNixSizeBytes;
-        public final String bootstrapCacheLabel;
+        public final String coreEnvLabel;
         public final List<InstanceSummary> instances;
 
+        public final List<AppLogStore.AbnormalExitRecord> recentAbnormalExits;
         public final List<String> eventLogs;
         public final List<String> appLogs;
         public final List<String> nativeLogcat;
@@ -324,14 +322,17 @@ public final class DiagnosticsLogic {
             this.computeHealthLevel = nn(b.computeHealthLevel, "unknown");
             this.thermalStatus = b.thermalStatus;
             this.gpuRenderer = nn(b.gpuRenderer, "");
-            this.recommendedTurnipVariant = nn(b.recommendedTurnipVariant, "");
+            this.matchingGpuDrivers = nn(b.matchingGpuDrivers, "");
+            this.gpuCatalogStatus = nn(b.gpuCatalogStatus, "");
+            this.hostDriver = nn(b.hostDriver, "");
+            this.globalGuestDriver = nn(b.globalGuestDriver, "");
+            this.gpuDriverEnvKeys = sanitizeTokenList(b.gpuDriverEnvKeys);
             this.globalGpuStateLabel = nn(b.globalGpuStateLabel, "unknown");
             this.waylandGpuStatusDetail = nn(b.waylandGpuStatusDetail, "unknown");
             this.hostTurnipVersion = nn(b.hostTurnipVersion, "");
-            this.gpuVariantWarning = nn(b.gpuVariantWarning, "");
-            this.hostTurnipBreakerError = nn(b.hostTurnipBreakerError, "");
+            this.hostDriverLoadError = nn(b.hostDriverLoadError, "");
             this.hostGpuMode = nn(b.hostGpuMode, "");
-            this.hostSysVkBreakerError = nn(b.hostSysVkBreakerError, "");
+            this.sysVkLoadError = nn(b.sysVkLoadError, "");
             this.systemVulkanProbe = nn(b.systemVulkanProbe, "");
             this.deviceNodeProbes = immList(b.deviceNodeProbes);
             this.globalZinkEnabled = b.globalZinkEnabled;
@@ -370,6 +371,7 @@ public final class DiagnosticsLogic {
             this.usbBridgeSummary = nn(b.usbBridgeSummary, "");
             this.usbSdlHidLibusb = b.usbSdlHidLibusb;
             this.usbStorageSummary = nn(b.usbStorageSummary, "");
+            this.apiBridgeSummary = nn(b.apiBridgeSummary, "");
             this.activePortalCount = Math.max(0, b.activePortalCount);
             this.runningInstanceCount = Math.max(0, b.runningInstanceCount);
             this.openWindowCount = Math.max(0, b.openWindowCount);
@@ -377,8 +379,9 @@ public final class DiagnosticsLogic {
             this.runningTerminalCount = Math.max(0, b.runningTerminalCount);
             this.runningDedicatedTerminalCount = Math.max(0, b.runningDedicatedTerminalCount);
             this.sharedNixSizeBytes = b.sharedNixSizeBytes;
-            this.bootstrapCacheLabel = nn(b.bootstrapCacheLabel, "");
+            this.coreEnvLabel = nn(b.coreEnvLabel, "");
             this.instances = immList(b.instances);
+            this.recentAbnormalExits = immList(b.recentAbnormalExits);
             this.eventLogs = immList(b.eventLogs);
             this.appLogs = immList(b.appLogs);
             this.nativeLogcat = immList(b.nativeLogcat);
@@ -411,14 +414,17 @@ public final class DiagnosticsLogic {
             private String computeHealthLevel = "";
             private int thermalStatus = ReliabilityLogic.THERMAL_UNKNOWN;
             private String gpuRenderer = "";
-            private String recommendedTurnipVariant = "";
+            private String matchingGpuDrivers = "";
+            private String gpuCatalogStatus = "";
+            private String hostDriver = "";
+            private String globalGuestDriver = "";
+            private List<String> gpuDriverEnvKeys;
             private String globalGpuStateLabel = "";
             private String waylandGpuStatusDetail = "";
             private String hostTurnipVersion = "";
-            private String gpuVariantWarning = "";
-            private String hostTurnipBreakerError = "";
+            private String hostDriverLoadError = "";
             private String hostGpuMode = "";
-            private String hostSysVkBreakerError = "";
+            private String sysVkLoadError = "";
             private String systemVulkanProbe = "";
             private List<String> deviceNodeProbes;
             private boolean globalZinkEnabled;
@@ -457,6 +463,7 @@ public final class DiagnosticsLogic {
             private String usbBridgeSummary = "";
             private boolean usbSdlHidLibusb;
             private String usbStorageSummary = "";
+            private String apiBridgeSummary = "";
             private int activePortalCount;
             private int runningInstanceCount;
             private int openWindowCount;
@@ -464,8 +471,9 @@ public final class DiagnosticsLogic {
             private int runningTerminalCount;
             private int runningDedicatedTerminalCount;
             private long sharedNixSizeBytes = -1L;
-            private String bootstrapCacheLabel = "";
+            private String coreEnvLabel = "";
             private List<InstanceSummary> instances;
+            private List<AppLogStore.AbnormalExitRecord> recentAbnormalExits;
             private List<String> eventLogs;
             private List<String> appLogs;
             private List<String> nativeLogcat;
@@ -492,14 +500,17 @@ public final class DiagnosticsLogic {
             public Builder computeHealthLevel(String v) { this.computeHealthLevel = v; return this; }
             public Builder thermalStatus(int v) { this.thermalStatus = v; return this; }
             public Builder gpuRenderer(String v) { this.gpuRenderer = v; return this; }
-            public Builder recommendedTurnipVariant(String v) { this.recommendedTurnipVariant = v; return this; }
+            public Builder matchingGpuDrivers(String v) { this.matchingGpuDrivers = v; return this; }
+            public Builder gpuCatalogStatus(String v) { this.gpuCatalogStatus = v; return this; }
+            public Builder hostDriver(String v) { this.hostDriver = v; return this; }
+            public Builder globalGuestDriver(String v) { this.globalGuestDriver = v; return this; }
+            public Builder gpuDriverEnvKeys(List<String> v) { this.gpuDriverEnvKeys = v; return this; }
             public Builder globalGpuStateLabel(String v) { this.globalGpuStateLabel = v; return this; }
             public Builder waylandGpuStatusDetail(String v) { this.waylandGpuStatusDetail = v; return this; }
             public Builder hostTurnipVersion(String v) { this.hostTurnipVersion = v; return this; }
-            public Builder gpuVariantWarning(String v) { this.gpuVariantWarning = v; return this; }
-            public Builder hostTurnipBreakerError(String v) { this.hostTurnipBreakerError = v; return this; }
+            public Builder hostDriverLoadError(String v) { this.hostDriverLoadError = v; return this; }
             public Builder hostGpuMode(String v) { this.hostGpuMode = v; return this; }
-            public Builder hostSysVkBreakerError(String v) { this.hostSysVkBreakerError = v; return this; }
+            public Builder sysVkLoadError(String v) { this.sysVkLoadError = v; return this; }
             public Builder systemVulkanProbe(String v) { this.systemVulkanProbe = v; return this; }
             public Builder deviceNodeProbes(List<String> v) { this.deviceNodeProbes = v; return this; }
             public Builder globalZinkEnabled(boolean v) { this.globalZinkEnabled = v; return this; }
@@ -538,6 +549,7 @@ public final class DiagnosticsLogic {
             public Builder usbBridgeSummary(String v) { this.usbBridgeSummary = v; return this; }
             public Builder usbSdlHidLibusb(boolean v) { this.usbSdlHidLibusb = v; return this; }
             public Builder usbStorageSummary(String v) { this.usbStorageSummary = v; return this; }
+            public Builder apiBridgeSummary(String v) { this.apiBridgeSummary = v; return this; }
             public Builder activePortalCount(int v) { this.activePortalCount = v; return this; }
             public Builder runningInstanceCount(int v) { this.runningInstanceCount = v; return this; }
             public Builder openWindowCount(int v) { this.openWindowCount = v; return this; }
@@ -545,8 +557,12 @@ public final class DiagnosticsLogic {
             public Builder runningTerminalCount(int v) { this.runningTerminalCount = v; return this; }
             public Builder runningDedicatedTerminalCount(int v) { this.runningDedicatedTerminalCount = v; return this; }
             public Builder sharedNixSizeBytes(long v) { this.sharedNixSizeBytes = v; return this; }
-            public Builder bootstrapCacheLabel(String v) { this.bootstrapCacheLabel = v; return this; }
+            public Builder coreEnvLabel(String v) { this.coreEnvLabel = v; return this; }
             public Builder instances(List<InstanceSummary> v) { this.instances = v; return this; }
+            public Builder recentAbnormalExits(List<AppLogStore.AbnormalExitRecord> v) {
+                this.recentAbnormalExits = v;
+                return this;
+            }
             public Builder eventLogs(List<String> v) { this.eventLogs = v; return this; }
             public Builder appLogs(List<String> v) { this.appLogs = v; return this; }
             public Builder nativeLogcat(List<String> v) { this.nativeLogcat = v; return this; }
@@ -725,14 +741,14 @@ public final class DiagnosticsLogic {
         if (!p.hasManagedRtDir) return "custom-rt";
         if (!p.rtDirExists) return "MISSING(rtDir)";
         List<String> missing = new ArrayList<>(3);
-        if (p.xwaylandExpected && !p.xwaylandDisplayExists) missing.add("xwayland-display");
+        if (p.xwaylandExpected && !p.xwaylandSocketExists) missing.add("xwayland-socket");
         if (p.portalExpected && !p.dbusSocketExists) missing.add("bus");
         if (p.dmabufExpected && !p.dmabufMarkerExists) missing.add("wl-dmabuf");
         if (!missing.isEmpty()) {
             return "MISSING(" + String.join(",", missing) + ")";
         }
         List<String> present = new ArrayList<>(3);
-        if (p.xwaylandDisplayExists) present.add("xwl");
+        if (p.xwaylandSocketExists) present.add("xwl");
         if (p.dbusSocketExists) present.add("bus");
         if (p.dmabufMarkerExists) present.add("dmabuf");
         return present.isEmpty() ? "ok" : ("ok(" + String.join(",", present) + ")");
@@ -744,6 +760,17 @@ public final class DiagnosticsLogic {
         if (bytes < 1024L * 1024L) return String.format(Locale.US, "%.0f KiB", bytes / 1024.0);
         if (bytes < 1024L * 1024L * 1024L) return String.format(Locale.US, "%.1f MiB", bytes / (1024.0 * 1024.0));
         return String.format(Locale.US, "%.2f GiB", bytes / (1024.0 * 1024.0 * 1024.0));
+    }
+
+    /** Formats an installed GPU driver: its kind, driver id and version (a local import has none) and store path. */
+    public static String formatGpuDriver(String kind, String driverId, String version, String out) {
+        if (nn(out, "").isEmpty()) return "not installed";
+        List<String> parts = new ArrayList<>(4);
+        if (!nn(kind, "").isEmpty()) parts.add("kind=" + kind);
+        parts.add("driver=" + (!nn(driverId, "").isEmpty() ? driverId : "local"));
+        if (!nn(version, "").isEmpty()) parts.add("ver=" + version);
+        parts.add("out=" + out);
+        return String.join(" \u00b7 ", parts);
     }
 
     /* ======================== 4. REPORT BUILDER ======================== */
@@ -787,24 +814,33 @@ public final class DiagnosticsLogic {
 
         sb.append("\n[Graphics & Turnip]\n");
         sb.append("GPU Renderer: ").append(snap.gpuRenderer.isEmpty() ? "unknown" : snap.gpuRenderer);
-        if (!snap.recommendedTurnipVariant.isEmpty()) {
-            sb.append(" (recommended: ").append(snap.recommendedTurnipVariant).append(')');
+        if (!snap.matchingGpuDrivers.isEmpty()) {
+            sb.append(" (matching drivers: ").append(snap.matchingGpuDrivers).append(')');
         }
         sb.append('\n');
+        if (!snap.gpuCatalogStatus.isEmpty()) {
+            sb.append("GPU Catalog: ").append(snap.gpuCatalogStatus).append('\n');
+        }
         sb.append("Global GPU State: ").append(snap.globalGpuStateLabel).append('\n');
         sb.append("Wayland GPU Detail: ").append(snap.waylandGpuStatusDetail).append('\n');
         sb.append("Host Turnip: ").append(snap.hostTurnipVersion.isEmpty() ? "not installed" : snap.hostTurnipVersion).append('\n');
-        sb.append("Host Circuit Breaker: ")
-            .append(snap.hostTurnipBreakerError.isEmpty() ? "ok" : ("TRIPPED (" + snap.hostTurnipBreakerError + ")"))
+        if (!snap.hostDriver.isEmpty()) {
+            sb.append("Host Driver: ").append(snap.hostDriver).append('\n');
+        }
+        if (!snap.globalGuestDriver.isEmpty()) {
+            sb.append("Global Guest Driver: ").append(snap.globalGuestDriver).append('\n');
+        }
+        if (!snap.gpuDriverEnvKeys.isEmpty()) {
+            sb.append("GPU Driver Env Keys: ").append(String.join(", ", snap.gpuDriverEnvKeys)).append('\n');
+        }
+        sb.append("Host Driver Load: ")
+            .append(snap.hostDriverLoadError.isEmpty() ? "ok" : ("not loaded (" + snap.hostDriverLoadError + ")"))
             .append('\n');
         if (!snap.hostGpuMode.isEmpty()) {
             sb.append("Host GPU Mode: ").append(snap.hostGpuMode).append('\n');
         }
-        if (!snap.gpuVariantWarning.isEmpty()) {
-            sb.append("GPU Variant Warning: ").append(snap.gpuVariantWarning).append('\n');
-        }
-        if (!snap.hostSysVkBreakerError.isEmpty()) {
-            sb.append("Host SysVk Circuit Breaker: TRIPPED (").append(snap.hostSysVkBreakerError).append(")\n");
+        if (!snap.sysVkLoadError.isEmpty()) {
+            sb.append("System Vulkan Load: not loaded (").append(snap.sysVkLoadError).append(")\n");
         }
         if (!snap.systemVulkanProbe.isEmpty()) {
             sb.append("System Vulkan Probe: ").append(snap.systemVulkanProbe).append('\n');
@@ -892,6 +928,9 @@ public final class DiagnosticsLogic {
         if (!snap.usbStorageSummary.isEmpty()) {
             sb.append("USB Storage (/mnt/usb): ").append(snap.usbStorageSummary).append('\n');
         }
+        if (!snap.apiBridgeSummary.isEmpty()) {
+            sb.append("ApiBridge: ").append(snap.apiBridgeSummary).append('\n');
+        }
         int totalTerms = snap.runningTerminalCount + snap.runningDedicatedTerminalCount;
         sb.append("Instances: ").append(snap.instances.size()).append(" total, ")
             .append(snap.runningInstanceCount).append(" running · Windows: ").append(snap.openWindowCount)
@@ -903,8 +942,8 @@ public final class DiagnosticsLogic {
         }
         sb.append('\n');
         sb.append("Shared /nix Cached Size: ").append(formatBytes(snap.sharedNixSizeBytes)).append('\n');
-        if (!snap.bootstrapCacheLabel.isEmpty()) {
-            sb.append("Bootstrap Cache: ").append(snap.bootstrapCacheLabel).append('\n');
+        if (!snap.coreEnvLabel.isEmpty()) {
+            sb.append("Core Environment: ").append(snap.coreEnvLabel).append('\n');
         }
         for (int i = 0; i < snap.instances.size(); i++) {
             InstanceSummary inst = snap.instances.get(i);
@@ -918,12 +957,18 @@ public final class DiagnosticsLogic {
                     sb.append(" · rt=").append(rtLabel);
                 }
             }
+            if (!inst.guestEnvHealth.isEmpty()) {
+                sb.append(" · env=").append(inst.guestEnvHealth);
+            }
             sb.append(" · user=").append(inst.fakeRoot ? "fake-root" : "non-root")
                 .append(" · zink=").append(inst.zinkEnabled ? "on" : "off")
                 .append(" · gpu=").append(inst.gpuState)
                 .append(" · guestTurnip=").append(inst.guestTurnip);
-            if (!inst.gpuVariantWarning.isEmpty()) {
-                sb.append(" · variantWarn=").append(inst.gpuVariantWarning);
+            if (!inst.guestGpuMode.isEmpty() && !inst.guestTurnip.contains("gpuMode=")) {
+                sb.append(" · gpuMode=").append(inst.guestGpuMode);
+            }
+            if (!inst.gpuEnvKeys.isEmpty()) {
+                sb.append(" · gpuEnv=").append(String.join(",", inst.gpuEnvKeys));
             }
             sb.append(" · apps=").append(inst.appCount >= 0 ? Integer.toString(inst.appCount) : "?")
                 .append(" · size=").append(formatBytes(inst.cachedSizeBytes))
@@ -934,6 +979,7 @@ public final class DiagnosticsLogic {
                 .append('\n');
         }
 
+        appendAbnormalExitsSection(sb, snap.recentAbnormalExits);
         appendLogSection(sb, "Recent Event Logs", snap.eventLogs);
         appendLogSection(sb, "Recent App Logs", snap.appLogs);
         boolean logcatEmpty = snap.nativeLogcat.isEmpty();
@@ -1191,6 +1237,88 @@ public final class DiagnosticsLogic {
         return false;
     }
 
+    private static void appendAbnormalExitsSection(StringBuilder sb,
+                                                   List<AppLogStore.AbnormalExitRecord> exits) {
+        sb.append("\n[Recent Abnormal App Exits]\n");
+        List<AppLogStore.AbnormalExitRecord> valid = new ArrayList<>();
+        if (exits != null) {
+            for (AppLogStore.AbnormalExitRecord ex : exits) {
+                if (ex != null) valid.add(ex);
+            }
+        }
+        if (valid.isEmpty()) {
+            sb.append("(none)\n");
+            return;
+        }
+        for (int i = 0; i < valid.size(); i++) {
+            AppLogStore.AbnormalExitRecord ex = valid.get(i);
+            String inst = sanitizeRedactedSingleLine(ex.instanceId, 64);
+            String app = sanitizeRedactedSingleLine(ex.appName, 120);
+            if (app.isEmpty()) app = "unknown";
+            String cmd = sanitizeRedactedSingleLine(ex.launchCmd, AppLogStore.MAX_ABNORMAL_EXIT_CMD_CHARS);
+
+            sb.append("- #").append(i + 1).append(' ');
+            if (ex.timestampMs > 0L) {
+                sb.append('[').append(formatUtcIso(ex.timestampMs)).append("] ");
+            }
+            if (!inst.isEmpty()) {
+                sb.append("inst=").append(inst).append(" \u00b7 ");
+            }
+            sb.append("app=").append(app)
+                .append(" \u00b7 pid=").append(ex.pid)
+                .append(" \u00b7 rc=").append(ex.exitCode);
+            if (ex.wasSignaled) {
+                int sig = ex.signalNumber > 0
+                    ? ex.signalNumber : AppLogStore.signalNumberOf(ex.exitCode, true);
+                String sigName = AppLogStore.formatSignal(sig);
+                if (!sigName.isEmpty()) {
+                    sb.append(" (signal=").append(sigName).append(')');
+                } else {
+                    sb.append(" (signaled)");
+                }
+            } else {
+                sb.append(" (exit)");
+            }
+            sb.append(" \u00b7 uptime=").append(AppLogStore.formatUptime(ex.uptimeMs)).append('\n');
+            if (!cmd.isEmpty()) {
+                sb.append("  cmd: ").append(cmd).append('\n');
+            }
+            List<String> redactedTail = new ArrayList<>(ex.tailLines.size());
+            for (String rawLine : ex.tailLines) {
+                if (rawLine == null) continue;
+                String rl = sanitizeRedactedSingleLine(rawLine, AppLogStore.MAX_ABNORMAL_EXIT_LINE_CHARS);
+                if (!rl.isEmpty()) redactedTail.add(rl);
+            }
+            if (redactedTail.isEmpty()) {
+                sb.append("  tail: (empty)\n");
+            } else {
+                sb.append("  tail (").append(redactedTail.size()).append(" lines):\n");
+                for (String tl : redactedTail) {
+                    sb.append("    ").append(tl).append('\n');
+                }
+            }
+        }
+    }
+
+    private static String sanitizeRedactedSingleLine(String raw, int maxChars) {
+        if (raw == null || raw.isEmpty() || maxChars <= 0) return "";
+        String s = ANSI_OSC.matcher(raw).replaceAll("");
+        s = redact(s);
+        s = ANSI_ESC2.matcher(s).replaceAll("");
+        s = s.replace('\r', ' ').replace('\n', ' ');
+        s = stripLineControlChars(s).trim();
+        if (s.length() > maxChars) {
+            s = maxChars > 3 ? (s.substring(0, maxChars - 3) + "...") : s.substring(0, maxChars);
+        }
+        return s;
+    }
+
+    private static String formatUtcIso(long epochMs) {
+        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+        fmt.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return fmt.format(new Date(epochMs));
+    }
+
     private static void appendLogSection(StringBuilder sb, String title, List<String> lines) {
         sb.append('\n').append('[').append(title);
         if (!lines.isEmpty()) sb.append(" (").append(lines.size()).append(" lines)");
@@ -1221,6 +1349,18 @@ public final class DiagnosticsLogic {
         if (s == null) return fallback;
         String t = s.trim();
         return t.isEmpty() ? fallback : t;
+    }
+
+    private static List<String> sanitizeTokenList(List<String> in) {
+        if (in == null || in.isEmpty()) return Collections.emptyList();
+        List<String> out = new ArrayList<>(in.size());
+        Set<String> seen = new LinkedHashSet<>();
+        for (String item : in) {
+            if (item == null) continue;
+            String t = item.trim();
+            if (!t.isEmpty() && seen.add(t)) out.add(t);
+        }
+        return out.isEmpty() ? Collections.emptyList() : Collections.unmodifiableList(out);
     }
 
     private static <T> List<T> immList(List<T> in) {

@@ -1,0 +1,38 @@
+name: "📖 Documentation & Translation / 文档与翻译反馈"
+description: "Report doc errors, unclear guides, or app translation issues / 反馈文档错误、指引不清或应用翻译问题"
+title: "[Docs/i18n]: "
+labels:
+  - documentation
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Chinese welcome / 支持中文或英文填写。Direct translation PR guide: [`app/i18n/README.md`](https://github.com/Era-Nova/oronix/blob/master/app/i18n/README.md).
+
+  - type: dropdown
+    id: docs_type
+    attributes:
+      label: "Feedback Type / 反馈类型"
+      options:
+        - "Doc error / outdated info (文档错误或过时)"
+        - "Missing / unclear guide (缺少说明或步骤不清)"
+        - "UI translation issue (应用内翻译错误或表述不佳)"
+        - "New UI language request (新增界面语言请求/贡献)"
+    validations:
+      required: true
+
+  - type: input
+    id: location
+    attributes:
+      label: "File Path or App Screen / 文档路径或界面位置"
+      placeholder: "docs/zh-CN/gpu-acceleration.md / Settings → GPU Drivers"
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: "Details & Suggested Fix / 问题描述与修改建议"
+      description: "Explain the issue and suggested wording (screenshots welcome) / 说明问题与建议表述，欢迎附截图。"
+    validations:
+      required: true

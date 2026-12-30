@@ -2,23 +2,22 @@ package today.honkai.oronix.ui;
 
 import android.content.Context;
 import android.content.Intent;
-import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
 import android.widget.TextView;
 import android.widget.Toast;
-import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -29,6 +28,7 @@ import today.honkai.oronix.R;
 import today.honkai.oronix.S;
 import today.honkai.oronix.ShortcutLaunchActivity;
 import today.honkai.oronix.WaylandServer;
+import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.SystemSettingsIntents;
 import today.honkai.oronix.display.ViewportLayoutLogic;
 import today.honkai.oronix.display.WindowTaskMatcher;
@@ -37,12 +37,18 @@ import today.honkai.oronix.distro.FlakeAssetSync;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
+import today.honkai.oronix.distro.SharedNixStore;
+import today.honkai.oronix.gpu.GpuCatalogLogic;
 import today.honkai.oronix.gpu.GpuDeviceProbe;
+import today.honkai.oronix.gpu.GpuDriverStore;
 import today.honkai.oronix.gpu.TurnipActivity;
 import today.honkai.oronix.gpu.TurnipLogic;
 import today.honkai.oronix.gpu.TurnipStore;
+import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.TerminalActivity;
+import today.honkai.oronix.platform.UpdateHubStore;
 import today.honkai.oronix.store.StoreActivity;
+import today.honkai.oronix.widget.UiKit;
 
 public final class InstanceDetailActivity extends OronixActivity {
     public static final String EXTRA_INSTANCE_ID = "instance_id";
@@ -53,6 +59,7 @@ public final class InstanceDetailActivity extends OronixActivity {
     private static final int REQ_IMPORT_TURNIP = 304;
     private static final int REQ_STORAGE = 305;
     private static final int REQ_INSTANCE_SETTINGS = 306;
+    private static final long SEARCH_DEBOUNCE_MS = 100L;
 
     private String instanceId;
     private int lastCols = 1;
@@ -64,18 +71,20 @@ public final class InstanceDetailActivity extends OronixActivity {
     private LinearLayout heroHost;
     private TextView appsHeader;
     private LinearLayout appsContainer;
-    private ImageView clearSearchBtn;
 
     private List<AppCatalog.LinuxApp> allApps = new ArrayList<>();
     private final Map<String, Bitmap> iconMap = new HashMap<>();
-    private TurnipLogic.VariantMismatch gpuVariantMismatch = TurnipLogic.VariantMismatch.NONE;
-    private int gpuMismatchGen;
-    private final Runnable stateListener = this::refreshHero;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private boolean heroRefreshPending;
+    private final Runnable pendingHeroRefresh = this::runPendingHeroRefresh;
+    private final Runnable pendingSearchRender = this::renderApps;
+    private final Runnable stateListener = this::scheduleRefreshHero;
     private final WaylandServer.WindowListener winListener = new WaylandServer.WindowListener() {
         @Override public void onWindowOpened(int winId, String title, String appId, String instanceId) {}
         @Override public void onWindowClosed(int winId) {}
         @Override public void onWindowChanged(int winId) {
-            if (isAlive()) refreshHero();
+            if (isAlive()) scheduleRefreshHero();
         }
     };
 
@@ -86,7 +95,7 @@ public final class InstanceDetailActivity extends OronixActivity {
 
     @Override
     protected boolean needsRecreateOnConfigChange(Configuration newConfig) {
-        return UiKit.gridColumns(this) != lastCols;
+        return UiKit.gridColumns(this, newConfig) != lastCols;
     }
 
     @Override
@@ -125,7 +134,7 @@ public final class InstanceDetailActivity extends OronixActivity {
 
         ImageView storeBtn = UiKit.iconButton(this, p, R.drawable.ic_box, p.textPrimary, I18n.t(S.inst_cd_store));
         storeBtn.setOnClickListener(v -> StoreActivity.open(this, inst.id));
-        if (!new File(inst.rootfsDir(), "usr/bin/nix").exists()) storeBtn.setVisibility(View.GONE);
+        if (!SharedNixStore.hasNix(this, inst.rootfsDir())) storeBtn.setVisibility(View.GONE);
         ImageView tuneBtn = UiKit.iconButton(this, p, R.drawable.ic_tune, p.textPrimary, I18n.t(S.inst_cd_filter));
         tuneBtn.setOnClickListener(this::showFilterMenu);
         ImageView refBtn = UiKit.iconButton(this, p, R.drawable.ic_refresh, p.textPrimary, I18n.t(S.inst_cd_refresh_apps));
@@ -143,43 +152,19 @@ public final class InstanceDetailActivity extends OronixActivity {
         appHdr.addView(addAppBtn, UiKit.lpWrap(this, 2, 0, 0, 0));
         page.col.addView(appHdr, UiKit.lpMatchWrap(this, 20, 10));
 
-        /* Search Pill */
-        LinearLayout searchBar = new LinearLayout(this);
-        searchBar.setOrientation(LinearLayout.HORIZONTAL);
-        searchBar.setGravity(Gravity.CENTER_VERTICAL);
-        searchBar.setBackground(UiKit.roundRect(this, p.surfaceMuted, 16f));
-        searchBar.setMinimumHeight(dp(46));
-        searchBar.setPadding(dp(14), dp(4), dp(8), dp(4));
-
-        ImageView sIcon = new ImageView(this);
-        sIcon.setImageResource(R.drawable.ic_search);
-        sIcon.setImageTintList(ColorStateList.valueOf(p.textTertiary));
-        searchBar.addView(sIcon, new LinearLayout.LayoutParams(dp(18), dp(18)));
-
-        EditText searchEt = new EditText(this);
-        searchEt.setBackground(null);
-        searchEt.setSingleLine(true);
-        searchEt.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        searchEt.setHint(I18n.t(S.inst_search_hint));
-        searchEt.setHintTextColor(p.textTertiary);
-        searchEt.setTextColor(p.textPrimary);
-        searchEt.setTextSize(14.5f);
-        searchEt.setTypeface(UiKit.SANS);
-        searchEt.setPadding(dp(10), dp(6), dp(6), dp(6));
-        UiKit.watchText(searchEt, s -> {
-            searchQuery = s.trim().toLowerCase(I18n.currentLocale());
-            clearSearchBtn.setVisibility(searchQuery.isEmpty() ? View.GONE : View.VISIBLE);
-            renderApps();
+        UiKit.SearchField searchField = new UiKit.SearchField(this, p, I18n.t(S.inst_search_hint), "", s -> {
+            String next = s.trim().toLowerCase(I18n.currentLocale());
+            boolean changed = !next.equals(searchQuery);
+            searchQuery = next;
+            if (!changed) return;
+            mainHandler.removeCallbacks(pendingSearchRender);
+            if (searchQuery.isEmpty()) {
+                renderApps();
+            } else {
+                mainHandler.postDelayed(pendingSearchRender, SEARCH_DEBOUNCE_MS);
+            }
         });
-        searchBar.addView(searchEt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        clearSearchBtn = UiKit.iconButton(this, p, R.drawable.ic_close, p.textTertiary, I18n.t(S.inst_cd_clear_search));
-        clearSearchBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(34), dp(34)));
-        clearSearchBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
-        clearSearchBtn.setVisibility(View.GONE);
-        clearSearchBtn.setOnClickListener(v -> searchEt.setText(""));
-        searchBar.addView(clearSearchBtn);
-        page.col.addView(searchBar, UiKit.lpMatchWrap(this, 0, 12));
+        page.col.addView(searchField.root, UiKit.lpMatchWrap(this, 0, 12));
 
         appsContainer = new LinearLayout(this);
         appsContainer.setOrientation(LinearLayout.VERTICAL);
@@ -195,19 +180,18 @@ public final class InstanceDetailActivity extends OronixActivity {
             finish();
             return;
         }
-        LinuxService.addStateListener(stateListener);
+        SessionManager.addStateListener(stateListener);
         WaylandServer.addWindowListener(winListener);
         if (pendingStorageCheck) {
             pendingStorageCheck = false;
             if (SystemSettingsIntents.hasAllFilesAccess(this)) {
-                String msg = LinuxService.runningCount() > 0
+                String msg = SessionManager.runningCount() > 0
                     ? I18n.t(S.main_storage_granted_restart)
                     : I18n.t(S.main_storage_granted);
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
             }
         }
         refreshHero();
-        refreshGpuMismatchAsync();
         if (!AppCatalog.isCached(instanceId)) {
             iconMap.clear();
             scanApps(false);
@@ -216,15 +200,31 @@ public final class InstanceDetailActivity extends OronixActivity {
 
     @Override
     protected void onOronixPause() {
-        LinuxService.removeStateListener(stateListener);
+        heroRefreshPending = false;
+        mainHandler.removeCallbacks(pendingHeroRefresh);
+        SessionManager.removeStateListener(stateListener);
         WaylandServer.removeWindowListener(winListener);
     }
 
     @Override
     protected void onDestroy() {
-        LinuxService.removeStateListener(stateListener);
+        heroRefreshPending = false;
+        mainHandler.removeCallbacks(pendingHeroRefresh);
+        mainHandler.removeCallbacks(pendingSearchRender);
+        SessionManager.removeStateListener(stateListener);
         WaylandServer.removeWindowListener(winListener);
         super.onDestroy();
+    }
+
+    private void scheduleRefreshHero() {
+        if (!isAlive() || heroHost == null || heroRefreshPending) return;
+        heroRefreshPending = true;
+        mainHandler.post(pendingHeroRefresh);
+    }
+
+    private void runPendingHeroRefresh() {
+        heroRefreshPending = false;
+        if (isAlive()) refreshHero();
     }
 
     private static String formatSubtitle(Instance inst) {
@@ -240,12 +240,15 @@ public final class InstanceDetailActivity extends OronixActivity {
     }
 
     private void refreshHero() {
+        heroRefreshPending = false;
+        mainHandler.removeCallbacks(pendingHeroRefresh);
+        if (!isAlive() || heroHost == null) return;
         Instance inst = InstanceStore.find(this, instanceId);
         if (inst == null) { finish(); return; }
         page.setTitle(inst.name);
         page.setSubtitle(formatSubtitle(inst));
 
-        boolean running = LinuxService.isRunning(inst.id);
+        boolean running = SessionManager.isRunning(inst.id);
         heroHost.removeAllViews();
 
         FrameLayout card = running
@@ -262,9 +265,9 @@ public final class InstanceDetailActivity extends OronixActivity {
 
         UiKit.FlowLayout chips = UiKit.flowRow(this, 6, 6);
         TurnipLogic.GpuState gpuState = TurnipStore.classifyInstanceGpu(this, inst);
-        String instFam = TurnipStore.detectInstanceDriverFamily(this, inst);
+        String instKind = TurnipStore.detectInstanceDriverKind(this, inst);
         chips.addView(UiKit.clickableGpuChip(
-            this, p, TurnipLogic.gpuBadgeLabel(gpuState, instFam), running,
+            this, p, TurnipLogic.gpuBadgeLabel(gpuState, instKind), running,
             TurnipLogic.isGpuStateActionNeeded(gpuState),
             gpuState == TurnipLogic.GpuState.HOST_FAILED,
             v -> openInstanceGpuDriver(inst, gpuState)));
@@ -307,70 +310,25 @@ public final class InstanceDetailActivity extends OronixActivity {
         GuideBanners.maybeAddStorageGuide(this, p, heroHost, inst, this::openStoragePermissionSettings, this::refreshHero);
 
         if (FlakeAssetSync.isRuntimeBaseMissing(this, inst)) {
-            LinearLayout banner = new LinearLayout(this);
-            banner.setOrientation(LinearLayout.VERTICAL);
-            banner.setBackground(UiKit.rippleRound(this, p.dangerSoft, p.surfacePressed, 16f));
-            banner.setPadding(dp(16), dp(12), dp(16), dp(12));
-            banner.setClickable(true);
-            banner.setFocusable(true);
-            banner.addView(UiKit.text(this, I18n.t(S.inst_runtime_missing_title),
-                14f, p.danger, UiKit.SANS_BOLD));
-            TextView sub = UiKit.text(this, I18n.t(S.inst_runtime_missing_sub),
-                12.5f, p.textSecondary, UiKit.SANS);
-            sub.setPadding(0, dp(2), 0, 0);
-            banner.addView(sub);
-            banner.setOnClickListener(v -> installRuntimeBase(inst));
-            heroHost.addView(banner, UiKit.lpMatchWrap(this, 10, 0));
-            return;
+            addDangerBanner(I18n.t(S.inst_runtime_missing_title), I18n.t(S.inst_runtime_missing_sub),
+                () -> installRuntimeBase(inst));
         }
 
-        if (gpuVariantMismatch != null && gpuVariantMismatch.hasMismatch()) {
-            LinearLayout banner = new LinearLayout(this);
-            banner.setOrientation(LinearLayout.VERTICAL);
-            banner.setBackground(UiKit.rippleRound(this, p.dangerSoft, p.surfacePressed, 16f));
-            banner.setPadding(dp(16), dp(12), dp(16), dp(12));
-            banner.setClickable(true);
-            banner.setFocusable(true);
-            banner.addView(UiKit.text(this, I18n.t(S.turnip_variant_mismatch_title),
-                14f, p.danger, UiKit.SANS_BOLD));
-            TextView sub = UiKit.text(this, TurnipLogic.formatMismatchSummary(gpuVariantMismatch),
-                12.5f, p.textSecondary, UiKit.SANS);
-            sub.setPadding(0, dp(2), 0, 0);
-            banner.addView(sub);
-            boolean openHost = gpuVariantMismatch.kind == TurnipLogic.VariantMismatchKind.HOST_NOT_RECOMMENDED
-                || (gpuVariantMismatch.hostNotRecommended && !gpuVariantMismatch.guestNotRecommended);
-            banner.setOnClickListener(v -> {
-                if (openHost) startActivity(TurnipActivity.intent(this, true, null));
-                else openInstanceTurnip(inst);
-            });
-            heroHost.addView(banner, UiKit.lpMatchWrap(this, 10, 0));
-        }
     }
 
-    private void refreshGpuMismatchAsync() {
-        Instance inst = InstanceStore.find(this, instanceId);
-        if (inst == null || !"arm64-v8a".equals(InstanceProvisioner.deviceAbi())) {
-            if (gpuVariantMismatch != null && gpuVariantMismatch.hasMismatch()) {
-                gpuVariantMismatch = TurnipLogic.VariantMismatch.NONE;
-                refreshHero();
-            }
-            return;
-        }
-        final int gen = ++gpuMismatchGen;
-        final Context app = getApplicationContext();
-        AsyncActionRunner.runAsync(this, () -> {
-            String gpu = GpuDeviceProbe.probeGpuRenderer();
-            TurnipLogic.DeviceRecommendation rec = GpuDeviceProbe.probeRecommendation(app, gpu);
-            TurnipLogic.DriverCatalog cat = TurnipStore.readCachedCatalog(app);
-            return TurnipStore.evaluateInstanceVariantMismatch(app, inst, rec, cat);
-        }, mismatch -> {
-            if (gen != gpuMismatchGen || !isAlive()) return;
-            TurnipLogic.VariantMismatch next = mismatch != null ? mismatch : TurnipLogic.VariantMismatch.NONE;
-            if (!next.sameAs(gpuVariantMismatch)) {
-                gpuVariantMismatch = next;
-                refreshHero();
-            }
-        }, null);
+    private void addDangerBanner(String title, String subtitle, Runnable onClick) {
+        LinearLayout banner = new LinearLayout(this);
+        banner.setOrientation(LinearLayout.VERTICAL);
+        banner.setBackground(UiKit.rippleRound(this, p.dangerSoft, p.surfacePressed, 16f));
+        banner.setPadding(dp(16), dp(12), dp(16), dp(12));
+        banner.setClickable(true);
+        banner.setFocusable(true);
+        banner.addView(UiKit.text(this, title, 14f, p.danger, UiKit.SANS_BOLD));
+        TextView sub = UiKit.text(this, subtitle, 12.5f, p.textSecondary, UiKit.SANS);
+        sub.setPadding(0, dp(2), 0, 0);
+        banner.addView(sub);
+        banner.setOnClickListener(v -> onClick.run());
+        heroHost.addView(banner, UiKit.lpMatchWrap(this, 10, 0));
     }
 
     private void scanApps(boolean force) {
@@ -397,6 +355,8 @@ public final class InstanceDetailActivity extends OronixActivity {
     }
 
     private void renderApps() {
+        mainHandler.removeCallbacks(pendingSearchRender);
+        if (!isAlive() || appsContainer == null) return;
         Instance inst = InstanceStore.find(this, instanceId);
         if (inst == null) return;
         List<AppCatalog.LinuxApp> filtered = new ArrayList<>();
@@ -508,10 +468,8 @@ public final class InstanceDetailActivity extends OronixActivity {
         }
         card.addView(UiKit.pill(this, tag, tagBg, tagFg, 0, 24, 11f, 999f));
 
-        ImageView dots = UiKit.iconButton(this, p, R.drawable.ic_dots, p.textTertiary, I18n.t(S.inst_cd_actions));
-        dots.setLayoutParams(new LinearLayout.LayoutParams(dp(34), dp(34)));
-        dots.setPadding(dp(7), dp(7), dp(7), dp(7));
-        dots.setOnClickListener(v -> showAppMenu(v, inst, app));
+        ImageView dots = UiKit.compactIconButton(this, p, R.drawable.ic_dots, p.textTertiary,
+            I18n.t(S.inst_cd_actions), 7, v -> showAppMenu(v, inst, app));
         card.addView(dots, UiKit.lpWrap(this, 2, 0, 0, 0));
         return card;
     }
@@ -596,14 +554,23 @@ public final class InstanceDetailActivity extends OronixActivity {
     }
 
     private void installRuntimeBase(Instance inst) {
+        Context app = getApplicationContext();
         runProgress(I18n.t(S.inst_runtime_updating),
-            (cancel, l) -> InstanceProvisioner.installRuntimeBase(getApplicationContext(), inst, cancel, l), () -> {
-            AppCatalog.invalidate(inst.id);
-            iconMap.clear();
-            refreshHero();
-            scanApps(true);
-            Toast.makeText(this, I18n.t(S.inst_runtime_updated), Toast.LENGTH_SHORT).show();
-        });
+            (cancel, l) -> {
+                try {
+                    InstanceProvisioner.installRuntimeBase(app, inst, cancel, l);
+                } finally {
+                    UpdateHubStore.refreshSnapshotAsync(app);
+                }
+            }, () -> onBaseUpdated(inst, S.inst_runtime_updated));
+    }
+
+    private void onBaseUpdated(Instance inst, int toastRes) {
+        AppCatalog.invalidate(inst.id);
+        iconMap.clear();
+        refreshHero();
+        scanApps(true);
+        Toast.makeText(this, I18n.t(toastRes), Toast.LENGTH_SHORT).show();
     }
 
     private void runProgress(String title, AsyncActionRunner.VoidProgressTask body, Runnable onDone) {
@@ -633,11 +600,7 @@ public final class InstanceDetailActivity extends OronixActivity {
             finish();
             return;
         }
-        if (req == REQ_IMPORT_TURNIP && res == RESULT_OK) {
-            gpuVariantMismatch = TurnipLogic.VariantMismatch.NONE;
-            refreshHero();
-            refreshGpuMismatchAsync();
-        }
+        if (req == REQ_IMPORT_TURNIP && res == RESULT_OK) refreshHero();
     }
 
     private void openStoragePermissionSettings() {

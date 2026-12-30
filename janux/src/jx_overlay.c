@@ -1326,6 +1326,7 @@ static long __attribute__((noinline)) handle_mount_overlay(
         }
     }
     ovl_gc_locked();
+    if (ret == 0) __atomic_store_n(&g_dyn_mnt_topo_dirty, 1, __ATOMIC_RELEASE);
     dmnt_seq_end();
     if (ret == 0) dmnt_invalidate_caches();
     dmnt_write_unlock();
@@ -1627,8 +1628,20 @@ static long __attribute__((noinline)) ovl_handle_link(
     int in_src = ovl_find_mount(src_vpath, c_strlen(src_vpath), &sloc);
     int in_dst = ovl_find_mount(dst_vpath, c_strlen(dst_vpath), &dloc);
     if (!in_src && !in_dst) return 1;
+    if (src_vpath[0] == '\0' || dst_vpath[0] == '\0') return -ENOENT;
     if (in_src != in_dst || sloc.ovl_id != dloc.ovl_id ||
         sloc.mnt_len != dloc.mnt_len || !c_memeq(src_vpath, dst_vpath, sloc.mnt_len)) {
+        if (!in_src) {
+            struct stat st;
+            long sr = sc4(__NR_newfstatat, AT_FDCWD, (long)src_host, (long)&st,
+                          (flags & AT_SYMLINK_FOLLOW) ? 0 : AT_SYMLINK_NOFOLLOW);
+            if (sr < 0) return sr;
+        }
+        if (!in_dst) {
+            struct stat st;
+            long sr = sc4(__NR_newfstatat, AT_FDCWD, (long)dst_host, (long)&st, AT_SYMLINK_NOFOLLOW);
+            if (sr == -ENOTDIR) return -ENOTDIR;
+        }
         return -EXDEV;
     }
     if (dloc.mnt_flags & DMNT_RDONLY) return -EROFS;
@@ -1930,7 +1943,20 @@ static void ovl_on_exec(void) {
 static void __attribute__((noinline)) ovl_on_open_fd(int fd, const char *vpath) {
     if (fd < 0 || !vpath || vpath[0] == '\0') return;
     struct ovl_loc loc;
-    if (!ovl_find_mount(vpath, c_strlen(vpath), &loc)) return;
+    if (!ovl_find_mount(vpath, c_strlen(vpath), &loc)) {
+        if (__builtin_expect(__atomic_load_n(&g_ovl_dir_used, __ATOMIC_ACQUIRE), 0)) {
+            ovl_lock_acquire(&g_ovl_dir_lock);
+            for (int i = 0; i < OVL_DIR_SLOTS; i++) {
+                if (g_ovl_dirs[i].in_use && g_ovl_dirs[i].fd == fd) {
+                    __atomic_store_n(&g_ovl_dirs[i].in_use, 0, __ATOMIC_RELEASE);
+                    ovl_dir_free_buf(&g_ovl_dirs[i]);
+                    break;
+                }
+            }
+            ovl_lock_release(&g_ovl_dir_lock);
+        }
+        return;
+    }
 
     struct stat st;
     if (sc2(__NR_fstat, fd, (long)&st) != 0 || !S_ISDIR(st.st_mode)) return;

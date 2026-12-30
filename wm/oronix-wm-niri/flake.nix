@@ -1,5 +1,5 @@
 {
-  description = "Official minimal Niri-inspired horizontal scrolling external WM for Oronix";
+  description = "Minimal Niri-inspired horizontal scrolling external WM for Oronix";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 

@@ -58,6 +58,7 @@ static int tail_child_depth(const char *s) {
 }
 
 static int has_child_bind(const char *vpath, size_t vlen) {
+    if (vtty_is_enabled() && vtty_has_child_route(vpath, vlen)) return 1;
     if (__builtin_expect(dyn_mnt_active(), 0)) return dmnt_has_child(vpath, vlen, 0);
     if (g_nbinds == 0 || vlen >= g_max_bind_guest_len) return 0;
     for (int i = 0; i < g_nbinds; i++) {
@@ -175,6 +176,10 @@ static int map_vpath_to_host(const char *vpath, size_t vlen, char *out, size_t o
     if (__builtin_expect(dyn_mnt_active(), 0)) {
         return dmnt_map_vpath(vpath, vlen, out, out_sz, is_pass_out, NULL);
     }
+    if (vtty_is_enabled()) {
+        int vrc = vtty_try_map_vpath(vpath, vlen, out, out_sz, is_pass_out);
+        if (vrc != 0) return vrc < 0 ? vrc : 0;
+    }
     int bi = find_bind_by_guest(vpath);
     if (vdev_has_sys_dev_char_filter() && bi >= 0 && g_binds[bi].guest_len == 13 &&
         c_strcmp(g_binds[bi].guest, "/sys/dev/char") == 0 &&
@@ -223,6 +228,10 @@ static int map_vpath_to_host(const char *vpath, size_t vlen, char *out, size_t o
 
 static int strip_rootfs_prefix(const char *host, char *out, size_t out_sz) {
     if (__builtin_expect(dyn_mnt_active(), 0)) return dmnt_strip_prefix(host, out, out_sz);
+    if (vtty_is_enabled()) {
+        int vrc = vtty_strip_prefix(host, out, out_sz);
+        if (vrc != 0) return vrc;
+    }
     /* Pick the longest matching host prefix among bind mounts and rootfs */
     int best_bind = -1;
     size_t best_len = 0;
@@ -281,7 +290,10 @@ static int __attribute__((noinline)) get_base_vpath(int dirfd, char *vpath, size
         char fd_path[64];
         fmt_proc_fd(fd_path, dirfd);
         long r = sc4(__NR_readlinkat, AT_FDCWD, (long)fd_path, (long)host_base, (long)(host_base_sz - 1));
-        if (r < 0) return (int)r;
+        if (r < 0) {
+            if (sc3(__NR_fcntl, dirfd, F_GETFD, 0) == -EBADF) return -EBADF;
+            return (int)r;
+        }
         host_base[r] = '\0';
         if (__builtin_expect(dyn_mnt_active(), 0) &&
             dmnt_dfd_lookup(dirfd, host_base, vpath, vpath_sz)) {
@@ -294,6 +306,369 @@ static int __attribute__((noinline)) get_base_vpath(int dirfd, char *vpath, size
     size_t hlen = c_strlen(host_base);
     if (hlen + 1 > vpath_sz) return -ENAMETOOLONG;
     memcpy(vpath, host_base, hlen + 1);
+    return 0;
+}
+
+/* Resolve base vpath for relative *at() lookups: enforce POSIX dirfd validity (-EBADF)
+ * and directory requirement (-ENOTDIR) when dirfd != AT_FDCWD (AT_FDCWD & abs paths untouched). */
+static int __attribute__((noinline)) get_dirfd_vpath(int dirfd, char *vpath, size_t vpath_sz,
+                                                     char *host_base, size_t host_base_sz) {
+    if (dirfd != AT_FDCWD) {
+        if (dirfd < 0) return -EBADF;
+        struct stat st;
+        long sr = sc2(__NR_fstat, dirfd, (long)&st);
+        if (sr < 0) return (int)sr;
+        if (!S_ISDIR(st.st_mode)) return -ENOTDIR;
+    }
+    return get_base_vpath(dirfd, vpath, vpath_sz, host_base, host_base_sz);
+}
+
+static int static_bind_is_ro(const char *vpath) {
+    if (__builtin_expect(!g_has_ro_binds, 1)) return 0;
+    if (!vpath || vpath[0] == '\0') return 0;
+    int bi = find_bind_by_guest(vpath);
+    if (bi < 0) return 0;
+    if (vdev_has_sys_dev_char_filter() && g_binds[bi].guest_len == 13 &&
+        c_strcmp(g_binds[bi].guest, "/sys/dev/char") == 0 &&
+        vpath[13] == '/' && vpath[14] != '\0' &&
+        !vdev_is_sys_dev_char_entry(vpath + 14)) {
+        return 0;
+    }
+    return g_binds[bi].rdonly != 0;
+}
+
+static inline int vpath_is_ro(const char *vpath, size_t vlen) {
+    if (__builtin_expect(dyn_mnt_active(), 0)) return dmnt_is_ro(vpath, vlen);
+    return static_bind_is_ro(vpath);
+}
+
+static int static_host_bind_is_ro(const char *host) {
+    if (__builtin_expect(!g_has_ro_binds, 1)) return 0;
+    if (!host || host[0] != '/') return 0;
+    int best_ro = 0;
+    size_t best_len = 0;
+    for (int i = 0; i < g_nbinds; i++) {
+        size_t hl = g_binds[i].host_len;
+        if (hl == 0 || (hl == 1 && g_binds[i].host[0] == '/')) continue;
+        if (hl >= best_len && path_prefix_match(host, g_binds[i].host, hl)) {
+            if (hl > best_len) {
+                best_len = hl;
+                best_ro = g_binds[i].rdonly != 0;
+            } else if (g_binds[i].rdonly) {
+                best_ro = 1;
+            }
+        }
+    }
+    return best_ro;
+}
+
+static inline int host_path_is_ro(const char *host, size_t hlen) {
+    if (__builtin_expect(dyn_mnt_active(), 0)) return dmnt_host_is_ro(host, hlen);
+    return static_host_bind_is_ro(host);
+}
+
+static int proc_parse_u31(const char **pp, long *out) {
+    const char *t = *pp;
+    if (*t < '0' || *t > '9') return 0;
+    if (*t == '0' && t[1] >= '0' && t[1] <= '9') return 0;
+    long v = 0;
+    while (*t >= '0' && *t <= '9') {
+        long d = *t++ - '0';
+        if (v > (2147483647L - d) / 10L) return 0;
+        v = v * 10L + d;
+    }
+    *pp = t;
+    *out = v;
+    return 1;
+}
+
+static int proc_append_rel_norm(char *buf, size_t buf_sz, size_t *len_io, const char *rel, int *had_dotdot) {
+    size_t len = *len_io;
+    const char *p = rel;
+    while (*p) {
+        while (*p == '/') p++;
+        if (!*p) break;
+        const char *cs = p;
+        while (*p && *p != '/') p++;
+        size_t cl = (size_t)(p - cs);
+        if (cl == 1 && cs[0] == '.') continue;
+        if (cl == 2 && cs[0] == '.' && cs[1] == '.') {
+            if (had_dotdot) *had_dotdot = 1;
+            if (len > 1) {
+                while (len > 1 && buf[len - 1] != '/') len--;
+                if (len > 1) len--;
+                buf[len] = '\0';
+            }
+            continue;
+        }
+        if (len > 1) {
+            if (len + 1 >= buf_sz) return -1;
+            buf[len++] = '/';
+        }
+        if (len + cl >= buf_sz) return -1;
+        memcpy(buf + len, cs, cl);
+        len += cl;
+        buf[len] = '\0';
+    }
+    *len_io = len;
+    return 0;
+}
+
+/* Cold path: catch writes via /proc/(self|thread-self|<pid>)[/task/<tid>]/(fd/<N>|cwd|root|map_files/<e>|exe)[/<rel>]
+ * targeting a read-only bind or mount, including host-relative '..' escapes and host symlinks. */
+static int __attribute__((noinline)) proc_fd_vpath_is_ro(const char *vpath) {
+    if (!vpath || c_strncmp(vpath, "/proc/", 6) != 0) return 0;
+    const char *t = vpath + 6;
+    int is_self = 0;
+    long cur_pid = 0, cur_tid = 0;
+
+    if (c_strncmp(t, "self/", 5) == 0) {
+        is_self = 1;
+        t += 5;
+    } else if (c_strncmp(t, "thread-self/", 12) == 0) {
+        is_self = 1;
+        t += 12;
+    } else {
+        long pid = 0;
+        if (!proc_parse_u31(&t, &pid) || pid <= 0 || *t != '/') return 0;
+        t++;
+        cur_pid = sc0(__NR_getpid);
+        cur_tid = sc0(__NR_gettid);
+        if (pid == cur_pid || pid == cur_tid) is_self = 1;
+    }
+
+    if (c_strncmp(t, "task/", 5) == 0) {
+        t += 5;
+        long tid = 0;
+        if (!proc_parse_u31(&t, &tid) || tid <= 0 || *t != '/') return 0;
+        t++;
+        if (is_self) {
+            if (cur_tid == 0) cur_tid = sc0(__NR_gettid);
+            if (tid != cur_tid) is_self = 0;
+        }
+    }
+
+    enum { PM_NONE = 0, PM_FD, PM_CWD, PM_ROOT, PM_READLINK_ONLY } kind = PM_NONE;
+    long fd = -1;
+    const char *entry_end = NULL;
+
+    if (c_strncmp(t, "fd/", 3) == 0) {
+        t += 3;
+        if (!proc_parse_u31(&t, &fd) || (*t != '\0' && *t != '/')) return 0;
+        entry_end = t;
+        kind = PM_FD;
+    } else if (c_strncmp(t, "cwd", 3) == 0 && (t[3] == '\0' || t[3] == '/')) {
+        t += 3;
+        entry_end = t;
+        kind = PM_CWD;
+    } else if (c_strncmp(t, "root", 4) == 0 && (t[4] == '\0' || t[4] == '/')) {
+        t += 4;
+        entry_end = t;
+        kind = PM_ROOT;
+    } else if (c_strncmp(t, "map_files/", 10) == 0) {
+        t += 10;
+        if (*t == '\0' || *t == '/') return 0;
+        while (*t && *t != '/') t++;
+        entry_end = t;
+        kind = PM_READLINK_ONLY;
+    } else if (c_strcmp(t, "exe") == 0) {
+        t += 3;
+        entry_end = t;
+        kind = PM_READLINK_ONLY;
+    } else {
+        return 0;
+    }
+
+    char host_base[PATH_MAX_LEN];
+    char fd_vp[PATH_MAX_LEN];
+    host_base[0] = '\0';
+    fd_vp[0] = '\0';
+    int check_host_directly = 0;
+
+    if (kind == PM_ROOT) {
+        host_base[0] = '/';
+        host_base[1] = '\0';
+        fd_vp[0] = '/';
+        fd_vp[1] = '\0';
+        check_host_directly = 1;
+    } else if (is_self && (kind == PM_FD || kind == PM_CWD)) {
+        int dirfd = (kind == PM_CWD) ? AT_FDCWD : (int)fd;
+        if (get_base_vpath(dirfd, fd_vp, sizeof(fd_vp), host_base, sizeof(host_base)) < 0) return 0;
+    } else {
+        size_t plen = (size_t)(entry_end - vpath);
+        if (plen == 0 || plen >= 256) return 0;
+        char proc_link[256];
+        memcpy(proc_link, vpath, plen);
+        proc_link[plen] = '\0';
+        long r = sc4(__NR_readlinkat, AT_FDCWD, (long)proc_link, (long)host_base, (long)(sizeof(host_base) - 1));
+        if (r <= 0) return 0;
+        host_base[r] = '\0';
+        if (host_base[0] != '/') return 0;
+        int stripped = strip_rootfs_prefix(host_base, fd_vp, sizeof(fd_vp));
+        if (stripped < 0) return 0;
+        if (stripped == 0) {
+            memcpy(fd_vp, host_base, (size_t)r + 1);
+        }
+        check_host_directly = 1;
+    }
+
+    size_t flen = c_strlen(fd_vp);
+    if (flen == 0 || fd_vp[0] != '/') return 0;
+    int base_is_ro = vpath_is_ro(fd_vp, flen);
+    if (base_is_ro) check_host_directly = 1;
+
+    int had_dotdot = 0;
+    if (*t == '/') {
+        if (proc_append_rel_norm(fd_vp, sizeof(fd_vp), &flen, t, &had_dotdot) < 0) return 0;
+    }
+    if (vpath_is_ro(fd_vp, flen)) return 1;
+
+    /* Also resolve host_base + rel directly to block '..' escapes above bind roots,
+     * host-passthrough writes beneath virtual child mounts, /proc/<pid>/root/<host>, and host symlinks. */
+    if (host_base[0] == '/') {
+        size_t hlen = c_strlen(host_base);
+        if (*t == '/') {
+            if (proc_append_rel_norm(host_base, sizeof(host_base), &hlen, t, &had_dotdot) < 0) return 0;
+        }
+        if ((check_host_directly || had_dotdot) && host_path_is_ro(host_base, hlen)) {
+            return 1;
+        }
+        /* Bounded host symlink chase (reusing fd_vp as link target scratch) to block RW->host-RO symlinks. */
+        for (int hops = 0; hops < 8; hops++) {
+            long lr = sc4(__NR_readlinkat, AT_FDCWD, (long)host_base, (long)fd_vp, (long)(sizeof(fd_vp) - 1));
+            if (lr <= 0) break;
+            fd_vp[lr] = '\0';
+            if (fd_vp[0] == '/') {
+                size_t nl = 1;
+                host_base[0] = '/';
+                host_base[1] = '\0';
+                if (proc_append_rel_norm(host_base, sizeof(host_base), &nl, fd_vp, NULL) < 0) break;
+                hlen = nl;
+            } else {
+                while (hlen > 1 && host_base[hlen - 1] != '/') hlen--;
+                if (hlen > 1) hlen--;
+                host_base[hlen] = '\0';
+                if (proc_append_rel_norm(host_base, sizeof(host_base), &hlen, fd_vp, NULL) < 0) break;
+            }
+            if (host_path_is_ro(host_base, hlen)) return 1;
+        }
+    }
+    return 0;
+}
+
+static inline int vpath_or_procfd_is_ro(const char *vpath, size_t vlen) {
+    if (vpath_is_ro(vpath, vlen)) return 1;
+    if (__builtin_expect(vlen >= 10 && vpath[0] == '/' && vpath[1] == 'p' &&
+                         c_strncmp(vpath, "/proc/", 6) == 0, 0)) {
+        return proc_fd_vpath_is_ro(vpath);
+    }
+    return 0;
+}
+
+/* Enforce read-only mounts (static -b ...:ro and dynamic DMNT_RDONLY) on mutating open/openat
+ * while matching Linux EEXIST, O_NOFOLLOW ELOOP, and char/blk/fifo/sock device rules.
+ * When deferred != 0 (RP_DEFER_LEAF), returns -ELOOP on leaf symlinks so caller falls back to full RP_FOLLOW. */
+static long __attribute__((noinline)) check_open_ro(const char *host, const char *vpath,
+                                                    long flags, int deferred) {
+    if (flags & O_PATH) return 0;
+    if (!vpath || vpath[0] == '\0') return 0;
+    int acc = (int)(flags & O_ACCMODE);
+    int want_write = (acc != O_RDONLY) || ((flags & (O_CREAT | O_TRUNC | O_APPEND)) != 0);
+    if (!want_write) return 0;
+    if (!vpath_or_procfd_is_ro(vpath, c_strlen(vpath))) return 0;
+
+    int excl_creat = (flags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL);
+    int nofollow = deferred || ((flags & O_NOFOLLOW) != 0) || excl_creat;
+    struct stat st;
+    long sr = sc4(__NR_newfstatat, AT_FDCWD, (long)host, (long)&st,
+                  nofollow ? AT_SYMLINK_NOFOLLOW : 0);
+    if (sr == 0) {
+        if (deferred && S_ISLNK(st.st_mode)) return -ELOOP;
+        if (excl_creat) return -EEXIST;
+        if ((flags & O_NOFOLLOW) && S_ISLNK(st.st_mode)) return -ELOOP;
+        if (acc == O_RDONLY && !(flags & (O_TRUNC | O_APPEND))) return 0;
+        if (S_ISCHR(st.st_mode) || S_ISBLK(st.st_mode) ||
+            S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode) ||
+            vdev_is_char_placeholder(vpath, &st)) {
+            return 0;
+        }
+        return -EROFS;
+    }
+    return (flags & O_CREAT) ? -EROFS : sr;
+}
+
+/* Enforce read-only mounts on path creation/mutation (called from resolve_guest_path_bufs). */
+static int __attribute__((noinline)) check_path_ro(const char *host, const char *vpath,
+                                                   size_t vlen, int rp_flags) {
+    if (vlen == 0) return 0;
+    if (vpath_or_procfd_is_ro(vpath, vlen)) {
+        if (rp_flags & RP_CHECK_RO_CREATE) {
+            struct stat st;
+            if (sc4(__NR_newfstatat, AT_FDCWD, (long)host, (long)&st, AT_SYMLINK_NOFOLLOW) == 0) {
+                return -EEXIST;
+            }
+        }
+        return -EROFS;
+    }
+    if ((rp_flags & RP_CHECK_RO_DIRENT) && vlen > 1) {
+        if (dyn_mnt_active()) {
+            int parent_ro = 0;
+            if (dmnt_is_exact_mount_and_parent_ro(vpath, vlen, &parent_ro)) {
+                return parent_ro ? -EROFS : -EBUSY;
+            }
+        } else if (g_has_ro_binds) {
+            int bi = find_bind_by_guest(vpath);
+            if (bi >= 0 && g_binds[bi].guest_len == vlen) {
+                size_t slash = vlen;
+                while (slash > 0 && vpath[slash - 1] != '/') slash--;
+                size_t plen = (slash <= 1) ? 1 : (slash - 1);
+                int pbest = -1;
+                size_t pbest_len = 0;
+                for (int i = 0; i < g_nbinds; i++) {
+                    size_t gl = g_binds[i].guest_len;
+                    if (gl <= plen && gl > pbest_len &&
+                        (gl == plen ? c_memeq(g_binds[i].guest, vpath, plen)
+                                    : (c_memeq(g_binds[i].guest, vpath, gl) && vpath[gl] == '/'))) {
+                        pbest = i;
+                        pbest_len = gl;
+                    }
+                }
+                if (pbest >= 0 && g_binds[pbest].rdonly) return -EROFS;
+            }
+        }
+    }
+    return 0;
+}
+
+/* Enforce read-only mounts on access(W_OK), exempting char/blk/fifo/sock devices like Linux inode_permission. */
+static long __attribute__((noinline)) check_access_w_ro(const char *host, const char *vpath,
+                                                        int nofollow) {
+    if (!vpath || vpath[0] == '\0') return 0;
+    if (!vpath_or_procfd_is_ro(vpath, c_strlen(vpath))) return 0;
+    struct stat st;
+    long sr = sc4(__NR_newfstatat, AT_FDCWD, (long)host, (long)&st,
+                  nofollow ? AT_SYMLINK_NOFOLLOW : 0);
+    if (sr < 0) return sr;
+    if (S_ISCHR(st.st_mode) || S_ISBLK(st.st_mode) ||
+        S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode) ||
+        vdev_is_char_placeholder(vpath, &st)) {
+        return 0;
+    }
+    return -EROFS;
+}
+
+/* Cold path: enforce POSIX ENOTDIR when a resolved path ended with a trailing slash on a non-directory. */
+static int __attribute__((noinline)) check_trailing_slash_dir(const char *host_path,
+                                                              int is_pass, int flags) {
+    struct stat st;
+    long sr = sc4(__NR_newfstatat, AT_FDCWD, (long)host_path, (long)&st,
+                  is_pass ? 0 : AT_SYMLINK_NOFOLLOW);
+    if (sr == 0) {
+        if (S_ISDIR(st.st_mode)) return 0;
+        if (flags & RP_CHECK_RO_CREATE) return 0;
+        return -ENOTDIR;
+    }
+    if (sr == -ENOENT) return (flags & RP_EXIST) ? -ENOENT : 0;
     return 0;
 }
 
@@ -345,7 +720,7 @@ static int __attribute__((noinline)) resolve_guest_path_bufs(
         vpath[0] = '/';
         vpath[1] = '\0';
     } else {
-        int rc = get_base_vpath(dirfd, vpath, PATH_MAX_LEN, host_out, host_sz);
+        int rc = get_dirfd_vpath(dirfd, vpath, PATH_MAX_LEN, host_out, host_sz);
         if (rc < 0) return rc;
         if (nix_ok && c_strncmp(vpath, "/nix/store/", 11) == 0 && vpath[11] != '\0') {
             size_t eend = 11;
@@ -364,6 +739,7 @@ static int __attribute__((noinline)) resolve_guest_path_bufs(
     int nix_dir_seen = 0;
     int host_valid = 0;
     int host_is_pass = 0;
+    int had_trailing_slash = 0;
     uint8_t parent_ck = NC_EMPTY;
     size_t off = 0;
 
@@ -396,7 +772,8 @@ static int __attribute__((noinline)) resolve_guest_path_bufs(
         }
 #if JANUX_ENABLE_DIR_CACHE
         /* Fast skip verified rootfs non-symlink parent directory (0 syscalls) */
-        if (vlen == 1 && off == 0 && dc_clean && !is_virtual_fs_path(rem) && !is_nix_store_path(rem)) {
+        if (vlen == 1 && off == 0 && dc_clean && !is_virtual_fs_path(rem) && !is_nix_store_path(rem) &&
+            !vtty_is_udev_route_prefix(rem)) {
             size_t dpend = dir_cache_scan_parent(rem);
             if (dpend >= 2 && dpend <= DIR_CACHE_KEY_MAX &&
                 dir_cache_get(dc_sgen, dc_lgen, rem, dpend)) {
@@ -424,9 +801,11 @@ static int __attribute__((noinline)) resolve_guest_path_bufs(
         int is_last = (rem[next_off] == '\0');
 
         if (comp_len == 1 && rem[comp_start] == '.') {
+            if (trailing_slash) had_trailing_slash = 1;
             continue;
         }
         if (comp_len == 2 && rem[comp_start] == '.' && rem[comp_start + 1] == '.') {
+            had_trailing_slash = trailing_slash;
 #if JANUX_ENABLE_DIR_CACHE
             dc_clean = 0;
             dc_pending_len = 0;
@@ -456,6 +835,7 @@ static int __attribute__((noinline)) resolve_guest_path_bufs(
         vlen += comp_len;
         vpath[vlen] = '\0';
         host_valid = 0;
+        had_trailing_slash = trailing_slash;
         if (immut_root_len) vhash = nix_hash_step(vhash, vpath + prev_vlen, vlen - prev_vlen);
 
         int should_follow = (!is_last) || trailing_slash || follow_last;
@@ -493,7 +873,7 @@ static int __attribute__((noinline)) resolve_guest_path_bufs(
 #if JANUX_ENABLE_DIR_CACHE
             if (sc && dc_clean && dc_pending_len > 0 && !is_pass &&
                 find_bind_by_guest(vpath) < 0 && !is_virtual_fs_path(vpath) &&
-                !is_nix_store_path(vpath)) {
+                !is_nix_store_path(vpath) && !vtty_is_udev_route_prefix(vpath)) {
                 sc->dc_sgen = dc_sgen;
                 sc->dc_lgen = dc_lgen;
                 sc->dc_pending_len = (uint32_t)dc_pending_len;
@@ -504,7 +884,8 @@ static int __attribute__((noinline)) resolve_guest_path_bufs(
 
 #if JANUX_ENABLE_DIR_CACHE
         if (!self_exe && !is_last && dc_clean) {
-            if (is_virtual_fs_path(vpath) || is_nix_store_path(vpath) || find_bind_by_guest(vpath) >= 0) {
+            if (is_virtual_fs_path(vpath) || is_nix_store_path(vpath) ||
+                vtty_is_udev_route_prefix(vpath) || find_bind_by_guest(vpath) >= 0) {
                 dc_clean = 0;
                 dc_pending_len = 0;
             } else if (vlen <= DIR_CACHE_KEY_MAX && dir_cache_get(dc_sgen, dc_lgen, vpath, vlen)) {
@@ -558,6 +939,7 @@ static int __attribute__((noinline)) resolve_guest_path_bufs(
             memcpy(rem, target, (size_t)tlen);
             off = 0;
             host_valid = 0;
+            had_trailing_slash = 0;
             immut_root_len = 0;
             parent_ck = NC_EMPTY;
             nix_dir_seen = 0;
@@ -656,8 +1038,13 @@ static int __attribute__((noinline)) resolve_guest_path_bufs(
         if (map_rc < 0) return map_rc;
     }
     if (sc) sc->leaf_is_pass = (uint8_t)host_is_pass;
-    if (__builtin_expect((flags & (RP_CHECK_RO | RP_CHECK_RO_CREATE)) && dyn_mnt_active(), 0)) {
-        return dmnt_check_path_ro(host_out, vpath, vlen, (flags & RP_CHECK_RO_CREATE) != 0);
+    if (__builtin_expect(had_trailing_slash && vlen > 1, 0)) {
+        int trc = check_trailing_slash_dir(host_out, host_is_pass, flags);
+        if (trc < 0) return trc;
+    }
+    if (__builtin_expect((flags & (RP_CHECK_RO | RP_CHECK_RO_CREATE | RP_CHECK_RO_DIRENT)) &&
+                         (dyn_mnt_active() || g_has_ro_binds), 0)) {
+        return check_path_ro(host_out, vpath, vlen, flags);
     }
     return 0;
 }
@@ -755,7 +1142,8 @@ static int __attribute__((noinline)) fast_prepare_leaf_op(
 #else
     if (depth < 4 || last_slash == 0 || last_slash >= PATH_MAX_LEN) return FAST_NONE;
 #endif
-    if (is_virtual_fs_path(sc->vpath) || is_nix_store_path(sc->vpath)) return FAST_NONE;
+    if (is_virtual_fs_path(sc->vpath) || is_nix_store_path(sc->vpath) ||
+        vtty_is_udev_route_prefix(sc->vpath)) return FAST_NONE;
 
     int bi = find_bind_by_guest(sc->vpath);
 
@@ -831,9 +1219,10 @@ static int __attribute__((noinline)) fast_prepare_leaf_op(
 
 static inline int try_fast_prepare_leaf_op(const char *guest_path, char *p1, struct scratch_slot *sc,
                                            int *op_dirfd_out, const char **op_path_out) {
-    if (__builtin_expect(dyn_mnt_active(), 0)) return FAST_NONE;
+    if (__builtin_expect(dyn_mnt_topo_dirty(), 0)) return FAST_NONE;
     if (!sc || !guest_path || guest_path[0] != '/' ||
-        is_virtual_fs_path(guest_path) || is_nix_store_path(guest_path)) {
+        is_virtual_fs_path(guest_path) || is_nix_store_path(guest_path) ||
+        vtty_is_udev_route_prefix(guest_path)) {
         return FAST_NONE;
     }
     return fast_prepare_leaf_op(guest_path, p1, sc, op_dirfd_out, op_path_out);
@@ -860,19 +1249,34 @@ static void add_bind_mount(const char *spec) {
     while (*colon && *colon != ':') colon++;
     char host_raw[PATH_MAX_LEN];
     const char *guest_raw;
+    size_t gl;
+    uint8_t rdonly = 0;
     if (*colon == ':') {
         size_t hl = (size_t)(colon - spec);
         if (hl == 0 || hl >= sizeof(host_raw)) die("invalid -b host path", 0);
         memcpy(host_raw, spec, hl);
         host_raw[hl] = '\0';
         guest_raw = colon + 1;
+        const char *colon2 = guest_raw;
+        while (*colon2 && *colon2 != ':') colon2++;
+        gl = (size_t)(colon2 - guest_raw);
+        if (*colon2 == ':') {
+            const char *opt = colon2 + 1;
+            if (c_strcmp(opt, "ro") == 0) {
+                rdonly = 1;
+            } else if (c_strcmp(opt, "rw") == 0) {
+                rdonly = 0;
+            } else {
+                die("invalid -b mount option (expected :ro or :rw)", 0);
+            }
+        }
     } else {
         size_t hl = c_strlen(spec);
         if (hl == 0 || hl >= sizeof(host_raw)) die("invalid -b path", 0);
         memcpy(host_raw, spec, hl + 1);
         guest_raw = spec;
+        gl = hl;
     }
-    size_t gl = c_strlen(guest_raw);
     if (gl == 0 || guest_raw[0] != '/' || gl >= PATH_MAX_LEN) die("invalid -b guest path (must be absolute)", 0);
     while (gl > 1 && guest_raw[gl - 1] == '/') gl--;
     if (gl == 1) die("invalid -b guest path (cannot bind /)", 0);
@@ -899,22 +1303,77 @@ static void add_bind_mount(const char *spec) {
         if (bm->guest[i] == '/' && gdepth < 255) gdepth++;
     }
     bm->guest_depth = gdepth;
+    bm->rdonly = rdonly;
+    if (rdonly) g_has_ro_binds = 1;
     if (gl > g_max_bind_guest_len) g_max_bind_guest_len = gl;
     g_nbinds++;
 }
 
-static void init_ipc_dir(void) {
+/* Absolute path length without trailing slashes, or zero for root or invalid input. */
+static size_t non_root_path_len(const char *s) {
+    if (!s || s[0] != '/') return 0;
+    size_t len = c_strlen(s);
+    if (len >= PATH_MAX_LEN) return 0;
+    while (len && s[len - 1] == '/') len--;
+    return len;
+}
+
+static void init_ipc_dir(const char *state_dir) {
     g_ipc_dir[0] = '\0';
     g_ipc_dir_len = 0;
-    int bi = find_bind_by_guest("/run/user/0");
-    if (bi >= 0 && c_strcmp(g_binds[bi].guest, "/run/user/0") == 0) {
-        size_t hl = g_binds[bi].host_len;
-        if (hl + 7 < sizeof(g_ipc_dir)) {
-            memcpy(g_ipc_dir, g_binds[bi].host, hl);
-            memcpy(g_ipc_dir + hl, "/.sysv", 7);
-            g_ipc_dir_len = hl + 6;
+    if (state_dir) {
+        long r = canonicalize_path(state_dir, O_PATH | O_DIRECTORY, g_ipc_dir, sizeof(g_ipc_dir));
+        if (r > 0) {
+            if (r == 1) {
+                write_str(2, "janux: invalid --state-dir host directory\n");
+                sc1(__NR_exit_group, 2);
+            }
+            g_ipc_dir_len = (size_t)r;
             return;
         }
+        if (r != -ENOENT) {
+            write_str(2, "janux: --state-dir is not a directory\n");
+            sc1(__NR_exit_group, 2);
+        }
+        /* The final directory may be created on first use under an existing directory parent. */
+        size_t len = non_root_path_len(state_dir);
+        if (!len || len >= sizeof(g_ipc_dir)) {
+            write_str(2, "janux: invalid --state-dir host directory\n");
+            sc1(__NR_exit_group, 2);
+        }
+        char buf[PATH_MAX_LEN];
+        memcpy(buf, state_dir, len);
+        buf[len] = '\0';
+        struct stat st;
+        long sr = sc4(__NR_newfstatat, AT_FDCWD, (long)buf, (long)&st, AT_SYMLINK_NOFOLLOW);
+        if (sr != -ENOENT && (sr != 0 || !S_ISDIR(st.st_mode))) {
+            write_str(2, "janux: --state-dir is not a directory\n");
+            sc1(__NR_exit_group, 2);
+        }
+        size_t slash = len - 1;
+        while (slash && buf[slash] != '/') slash--;
+        const char *tail = state_dir;
+        size_t tail_len = len;
+        size_t prefix = 0;
+        if (slash) {
+            buf[slash] = '\0';
+            r = canonicalize_path(buf, O_PATH | O_DIRECTORY, g_ipc_dir, sizeof(g_ipc_dir));
+            if (r <= 0) {
+                write_str(2, "janux: --state-dir parent is not a directory\n");
+                sc1(__NR_exit_group, 2);
+            }
+            if ((size_t)r + (len - slash) >= sizeof(g_ipc_dir)) {
+                write_str(2, "janux: --state-dir path too long\n");
+                sc1(__NR_exit_group, 2);
+            }
+            prefix = r == 1 ? 0 : (size_t)r;
+            tail = state_dir + slash;
+            tail_len = len - slash;
+        }
+        memcpy(g_ipc_dir + prefix, tail, tail_len);
+        g_ipc_dir_len = prefix + tail_len;
+        g_ipc_dir[g_ipc_dir_len] = '\0';
+        return;
     }
     const char *base = (g_rootfs_len == 1 && g_rootfs[0] == '/') ? "" : g_rootfs;
     size_t bl = c_strlen(base);

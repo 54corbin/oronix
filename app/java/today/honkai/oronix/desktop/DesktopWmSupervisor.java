@@ -6,16 +6,16 @@ import android.util.Log;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
-import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
+import today.honkai.oronix.platform.GuestProcessLauncher;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.SessionManager;
 
 /**
  * Per-instance external desktop WM process supervisor: spawns the configured Linux WM binary
- * inside {@code instanceId} via {@link PtyBridge#spawnPipe}, pipes logs to {@link AppLogStore},
+ * inside {@code instanceId} via {@link GuestProcessLauncher#spawnPipe}, pipes logs to {@link AppLogStore},
  * applies bounded crash-restart backoff (max 3 rapid crashes), and supports {@code manual}
  * socket attach mode without spawning a child process.
  */
@@ -69,7 +69,7 @@ final class DesktopWmSupervisor {
     }
 
     String getHostSocketPath() {
-        File rtDir = LinuxService.sessionRtDir(instanceId);
+        File rtDir = SessionManager.sessionRtDir(instanceId);
         if (rtDir == null || !rtDir.isDirectory()) return null;
         return new File(rtDir, DesktopWmLogic.SOCKET_NAME).getAbsolutePath();
     }
@@ -138,7 +138,7 @@ final class DesktopWmSupervisor {
     private void spawnAsync(int gen) {
         DesktopHostActivity.DESKTOP_EXEC.execute(() -> {
             if (stopped || gen != generation) return;
-            SessionManager.LaunchParams lp = LinuxService.sessionLaunchParams(instanceId);
+            SessionManager.LaunchParams lp = SessionManager.getLaunchParams(appCtx, instanceId);
             if (lp == null || lp.rtDir == null || !lp.rtDir.isDirectory()) {
                 AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "wm",
                     "Cannot start WM '" + desktopWm + "': instance session not running");
@@ -152,18 +152,16 @@ final class DesktopWmSupervisor {
                 notifyStatus(gen, State.FAILED, "invalid_command");
                 return;
             }
-            String janux = appCtx.getApplicationInfo().nativeLibraryDir + "/libjanux.so";
-            int[] pair = PtyBridge.spawnPipe(
-                janux, lp.rootfs, lp.shell, cmd, lp.binds, lp.fakeRoot, lp.username);
-            if (pair == null || pair.length < 2 || pair[0] < 0 || pair[1] <= 0) {
+            GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(appCtx, lp.launch, cmd);
+            if (proc == null) {
                 Log.w(TAG, "Failed to spawn WM '" + desktopWm + "' for instance " + instanceId);
                 AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "wm",
                     "Failed to spawn WM: " + desktopWm);
                 notifyStatus(gen, State.FAILED, "spawn_failed");
                 return;
             }
-            int pipeFd = pair[0];
-            ProcessState ps = new ProcessState(pair[1], SystemClock.elapsedRealtime());
+            int pipeFd = proc.fd;
+            ProcessState ps = new ProcessState(proc.pid, SystemClock.elapsedRealtime());
             synchronized (lock) {
                 if (stopped || gen != generation) {
                     PtyBridge.closeFd(pipeFd);

@@ -1,0 +1,2166 @@
+package today.honkai.oronix.core;
+
+import java.io.BufferedOutputStream;
+import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.IntConsumer;
+import today.honkai.oronix.I18n;
+import today.honkai.oronix.S;
+
+/** Pure Java Nix store logic: source locks, streaming packages.json trimmer, TSV search, and CLI parsers. */
+public final class NixStoreLogic {
+    public static final String DEFAULT_SOURCE_ID = MirrorLogic.DEFAULT_SOURCE_ID;
+    static final String SOURCE_TYPE_CHANNEL = "channel";
+    public static final String SOURCE_TYPE_FLAKE = "flake";
+    /* A nixos-unstable revision the built-in source starts at, until its first refresh locks a newer one. */
+    public static final String DEFAULT_REV = "39b5f66b5e5b20ccd09f8bb68dfb44126068fe94";
+    public static final String DEFAULT_NAR_HASH = "sha256-vrZ57D6py3H5lm1PIVOoIsn2MKetRMkXCz/YKuyb19A=";
+    public static final String DEFAULT_STORE_PATH = "/nix/store/vgmdc5mrvn9byp027m0pyj4rixgciw5r-source";
+    public static final int MAX_SOURCE_HISTORY = 10;
+    static final int MAX_PKG_HISTORY = 5;
+
+    public static final String NIXPKGS_GCROOT_PREFIX = NixCommonLogic.NIXPKGS_GCROOT_PREFIX;
+    static final String STORE_PATH_MARKER = "ORONIX_STORE_PATH=";
+    public static final int DEFAULT_PROFILE_PRIORITY = NixCommonLogic.DEFAULT_PROFILE_PRIORITY;
+
+    private static final byte[] K_PACKAGES = utf8("packages");
+    private static final byte[] K_PNAME = utf8("pname");
+    private static final byte[] K_VERSION = utf8("version");
+    private static final byte[] K_META = utf8("meta");
+    private static final byte[] K_DESC = utf8("description");
+    private static final byte[] K_UNFREE = utf8("unfree");
+    private static final byte[] K_BROKEN = utf8("broken");
+    private static final byte[] K_PLATFORMS = utf8("platforms");
+
+    public static final class SourceSpec {
+        public final String id;
+        public final String name;
+        public final String type;
+        public final String flakeUrl;
+        public final String indexUrl;
+        public final String attrStripPrefix;
+        public final String cacheId;
+        public final boolean builtin;
+
+        public SourceSpec(String id, String name, String type, String flakeUrl,
+                   String indexUrl, String attrStripPrefix, String cacheId, boolean builtin) {
+            this.id = id != null ? id.trim() : "";
+            this.name = (name != null && !name.trim().isEmpty()) ? name.trim() : this.id;
+            this.type = SOURCE_TYPE_CHANNEL.equals(type) ? SOURCE_TYPE_CHANNEL : SOURCE_TYPE_FLAKE;
+            boolean flake = SOURCE_TYPE_FLAKE.equals(this.type);
+            this.flakeUrl = flake ? normalizeFlakeUrl(flakeUrl) : "";
+            this.indexUrl = MirrorLogic.normalizeUrl(indexUrl);
+            this.attrStripPrefix = attrStripPrefix != null ? attrStripPrefix.trim() : "";
+            this.cacheId = (flake && cacheId != null) ? cacheId.trim() : "";
+            this.builtin = builtin;
+        }
+
+        public boolean isChannel() { return SOURCE_TYPE_CHANNEL.equals(type); }
+        public boolean isFlake() { return SOURCE_TYPE_FLAKE.equals(type); }
+
+        public boolean indexConfigChanged(SourceSpec other) {
+            if (other == null) return true;
+            return !flakeUrl.equals(other.flakeUrl)
+                || !indexUrl.equals(other.indexUrl)
+                || !attrStripPrefix.equals(other.attrStripPrefix);
+        }
+
+        public static SourceSpec nixosUnstable() {
+            return new SourceSpec(DEFAULT_SOURCE_ID, DEFAULT_SOURCE_ID, SOURCE_TYPE_CHANNEL, "", "", "", "", true);
+        }
+
+    }
+
+    /** A third-party flake the Sources page offers to prefill, with the binary cache its packages are built into. */
+    public static final class Suggestion {
+        public final SourceSpec source;
+        public final MirrorLogic.ExtraCacheSpec cache;
+
+        Suggestion(SourceSpec source, MirrorLogic.ExtraCacheSpec cache) {
+            this.source = source;
+            this.cache = cache;
+        }
+    }
+
+    /** Adding it stays the user's choice; adding it also adds and enables its cache. */
+    public static final Suggestion QRZBING_NUR_SUGGESTION = new Suggestion(
+        new SourceSpec("", "qrzbing/nur-packages", SOURCE_TYPE_FLAKE, "github:qrzbing/nur-packages",
+            "https://raw.githubusercontent.com/qrzbing/nur-packages/main/store/index.json", "", "honkai", false),
+        new MirrorLogic.ExtraCacheSpec("honkai", "Honkai Cachix", "https://honkai.cachix.org",
+            "honkai.cachix.org-1:pl519y6s+PfkAR9Iqwsy5o5e+wjE2AZZrG9qB0SMrm8=", 0, true));
+
+    public static List<SourceSpec> builtinSources() {
+        return Collections.singletonList(SourceSpec.nixosUnstable());
+    }
+
+    public static boolean isBuiltinSourceId(String id) {
+        if (id == null || id.isEmpty()) return false;
+        for (SourceSpec s : builtinSources()) {
+            if (s.id.equals(id)) return true;
+        }
+        return false;
+    }
+
+    /** Returns the non-FHS base attr for nixpkgs *-fhs / *-fhsenv wrappers, or "" otherwise. */
+    public static String fhsBaseAttr(String attr) {
+        if (attr == null) return "";
+        if (attr.endsWith("-fhs") && attr.length() > 4) return attr.substring(0, attr.length() - 4);
+        if (attr.endsWith("-fhsenv") && attr.length() > 7) return attr.substring(0, attr.length() - 7);
+        return "";
+    }
+
+    public static int countSourcesUsingCache(List<SourceSpec> sources, String cacheId, String excludeSourceId) {
+        if (sources == null || cacheId == null || cacheId.isEmpty()) return 0;
+        int n = 0;
+        for (SourceSpec s : sources) {
+            if (s != null && cacheId.equals(s.cacheId) && !s.id.equals(excludeSourceId)) n++;
+        }
+        return n;
+    }
+
+    public static final class FlakeMeta {
+        public final String rev;
+        public final String narHash;
+        public final String storePath;
+        public final String lockedUrl;
+        public final List<String> inputStorePaths;
+
+        public FlakeMeta(String rev, String narHash, String storePath, String lockedUrl) {
+            this(rev, narHash, storePath, lockedUrl, Collections.emptyList());
+        }
+
+        public FlakeMeta(String rev, String narHash, String storePath, String lockedUrl, List<String> inputStorePaths) {
+            this.rev = rev != null ? rev : "";
+            this.narHash = narHash != null ? narHash : "";
+            this.storePath = storePath != null ? storePath : "";
+            this.lockedUrl = normalizeFlakeUrl(lockedUrl);
+            this.inputStorePaths = inputStorePaths != null
+                ? Collections.unmodifiableList(new ArrayList<>(inputStorePaths))
+                : Collections.emptyList();
+        }
+    }
+
+    public static final class SourceRev {
+        public final String rev;
+        public final String narHash;
+        public final String storePath;
+        public final String lockedUrl;
+        public final long updatedAtMs;
+
+        public SourceRev(String rev, String narHash, String storePath, String lockedUrl, long updatedAtMs) {
+            this.rev = rev != null ? rev : "";
+            this.narHash = narHash != null ? narHash : "";
+            this.storePath = storePath != null ? storePath : "";
+            this.lockedUrl = normalizeFlakeUrl(lockedUrl);
+            this.updatedAtMs = updatedAtMs;
+        }
+
+        public String shortRev() { return NixStoreLogic.shortRev(rev); }
+
+        public boolean isRemoteRefetchable() { return !lockedUrl.isEmpty() && !lockedUrl.startsWith("path:"); }
+
+        public String localFlakeRef() {
+            return NixCommonLogic.buildLocalFlakeRef(storePath, narHash);
+        }
+    }
+
+    public static final class SourceState {
+        public final String sourceId;
+        public final String rev;
+        public final String narHash;
+        public final String storePath;
+        public final String lockedUrl;
+        public final long updatedAtMs;
+        public final List<SourceRev> history;
+
+        public SourceState(String sourceId, String rev, String narHash, String storePath, long updatedAtMs) {
+            this(sourceId, rev, narHash, storePath, "", updatedAtMs, Collections.emptyList());
+        }
+
+        public SourceState(String sourceId, String rev, String narHash, String storePath,
+                    String lockedUrl, long updatedAtMs, List<SourceRev> history) {
+            this.sourceId = sourceId != null ? sourceId : "";
+            this.rev = rev != null ? rev : "";
+            this.narHash = narHash != null ? narHash : "";
+            this.storePath = storePath != null ? storePath : "";
+            this.lockedUrl = normalizeFlakeUrl(lockedUrl);
+            this.updatedAtMs = updatedAtMs;
+            this.history = history != null ? Collections.unmodifiableList(new ArrayList<>(history)) : Collections.emptyList();
+        }
+
+        public SourceRev toRev() {
+            return new SourceRev(rev, narHash, storePath, lockedUrl, updatedAtMs);
+        }
+
+        public int historyIndexOf(String targetRev) {
+            if (targetRev == null || targetRev.isEmpty()) return -1;
+            for (int i = 0; i < history.size(); i++) {
+                if (targetRev.equals(history.get(i).rev)) return i;
+            }
+            return -1;
+        }
+
+        public SourceRev findHistory(String targetRev) {
+            int idx = historyIndexOf(targetRev);
+            return idx >= 0 ? history.get(idx) : null;
+        }
+
+        public static SourceState defaultFor(String sourceId) {
+            String sid = isValidSourceId(sourceId) ? sourceId : DEFAULT_SOURCE_ID;
+            if (DEFAULT_SOURCE_ID.equals(sid)) {
+                return new SourceState(sid, DEFAULT_REV, DEFAULT_NAR_HASH, DEFAULT_STORE_PATH, 0L);
+            }
+            return new SourceState(sid, "", "", "", 0L);
+        }
+
+        public String shortRev() {
+            return NixStoreLogic.shortRev(rev);
+        }
+
+        /**
+         * Prefer local path+narHash so Nix never queries GitHub or re-hashes the whole nixpkgs tree. A
+         * revision locked from the nixpkgs index has no local source yet: its narHash is that of the GitHub
+         * tree, so Nix fetches the source from GitHub the first time something evaluates it.
+         */
+        public String flakeRef(boolean storePathExists) {
+            if (!isValidNarHash(narHash)) return "";
+            if (storePathExists) {
+                String local = NixCommonLogic.buildLocalFlakeRef(storePath, narHash);
+                if (!local.isEmpty()) return local;
+            }
+            boolean fromIndex = storePath.isEmpty() || DEFAULT_REV.equals(rev) && DEFAULT_NAR_HASH.equals(narHash);
+            if (DEFAULT_SOURCE_ID.equals(sourceId) && isValidRev(rev) && fromIndex) {
+                return "github:NixOS/nixpkgs/" + rev + "?narHash=" + encodeQueryValue(narHash);
+            }
+            return "";
+        }
+    }
+
+    /** Advances or switches a source state, keeping up to MAX_SOURCE_HISTORY unique prior revisions newest-first. */
+    public static SourceState pushSourceRev(SourceState cur, SourceRev next) {
+        String sid = cur != null ? cur.sourceId : DEFAULT_SOURCE_ID;
+        List<SourceRev> hist = new ArrayList<>();
+        HashSet<String> seen = new HashSet<>();
+        if (next != null && !next.rev.isEmpty()) seen.add(next.rev);
+        /* A revision without a local source stays switchable when its narHash is known (locked from the nixpkgs index). */
+        if (cur != null && !cur.rev.isEmpty() && (isValidStorePath(cur.storePath) || isValidNarHash(cur.narHash))
+                && seen.add(cur.rev)) {
+            hist.add(cur.toRev());
+        }
+        if (cur != null) {
+            for (SourceRev h : cur.history) {
+                if (hist.size() >= MAX_SOURCE_HISTORY) break;
+                if (h != null && !h.rev.isEmpty() && seen.add(h.rev)) hist.add(h);
+            }
+        }
+        String r = next != null ? next.rev : "";
+        String nh = next != null ? next.narHash : "";
+        String sp = next != null ? next.storePath : "";
+        String lu = next != null ? next.lockedUrl : "";
+        long ts = next != null ? next.updatedAtMs : 0L;
+        if (cur != null && r.equals(cur.rev)) {
+            if (lu.isEmpty()) lu = cur.lockedUrl;
+        }
+        return new SourceState(sid, r, nh, sp, lu, ts, hist);
+    }
+
+    public static final class PkgRow {
+        public final String attr;
+        public final String pname;
+        public final String version;
+        public final boolean unfree;
+        public final String description;
+
+        public PkgRow(String attr, String pname, String version, boolean unfree, String description) {
+            this.attr = attr;
+            this.pname = pname;
+            this.version = version;
+            this.unfree = unfree;
+            this.description = description;
+        }
+    }
+
+    public static final class SearchResult {
+        public final List<PkgRow> rows;
+        public final int totalMatches;
+
+        public SearchResult(List<PkgRow> rows, int totalMatches) {
+            this.rows = rows;
+            this.totalMatches = totalMatches;
+        }
+    }
+
+    public static final class DryRunPlan {
+        public final List<String> toBuild;
+        public final List<String> toFetch;
+        public final List<String> skippedCaches;
+        public final String fetchSummary;
+        public final boolean unfreeBlocked;
+        public final String error;
+        public final boolean usedFallback;
+        public final int exitCode;
+        public final int declaredBuildCount;
+        public final boolean truncated;
+
+        public DryRunPlan(List<String> toBuild, List<String> toFetch, List<String> skippedCaches,
+                   String fetchSummary, boolean unfreeBlocked, String error, boolean usedFallback,
+                   int exitCode, int declaredBuildCount, boolean truncated) {
+            this.toBuild = toBuild;
+            this.toFetch = toFetch;
+            this.skippedCaches = skippedCaches != null ? skippedCaches : Collections.emptyList();
+            this.fetchSummary = fetchSummary != null ? fetchSummary : "";
+            this.unfreeBlocked = unfreeBlocked;
+            this.error = error != null ? error : "";
+            this.usedFallback = usedFallback;
+            this.exitCode = exitCode;
+            this.declaredBuildCount = declaredBuildCount;
+            this.truncated = truncated;
+        }
+
+        public boolean isCacheHit() {
+            return error.isEmpty() && !unfreeBlocked && !truncated && toBuild.isEmpty();
+        }
+
+        public boolean isAlreadyInStore() {
+            return isCacheHit() && toFetch.isEmpty();
+        }
+    }
+
+    public static final class PrefetchResult {
+        public final String storePath;
+        public final String narHash;
+
+        public PrefetchResult(String storePath, String narHash) {
+            this.storePath = storePath;
+            this.narHash = narHash;
+        }
+    }
+
+    public static final class ProfileElem {
+        public final String key;
+        public final String attrPath;
+        public final String url;
+        public final List<String> storePaths;
+        public final int priority;
+
+        public ProfileElem(String key, String attrPath, String url, List<String> storePaths, int priority) {
+            this.key = key;
+            this.attrPath = attrPath != null ? attrPath : "";
+            this.url = url != null ? url.trim() : "";
+            this.storePaths = storePaths != null ? storePaths : Collections.emptyList();
+            this.priority = NixCommonLogic.clampProfilePriority(priority);
+        }
+
+        String firstStorePath() {
+            return storePaths.isEmpty() ? "" : storePaths.get(0);
+        }
+
+        public String primaryStorePath() {
+            String p = pickPrimaryStorePath(storePaths);
+            return !p.isEmpty() ? p : firstStorePath();
+        }
+    }
+
+    public static final class PkgVersion {
+        public final String sourceId;
+        public final String attr;
+        public final String rev;
+        public final String sourceRef;
+        public final String lockedUrl;
+        public final String storePath;
+        public final String version;
+        public final boolean unfree;
+        public final long installedAtMs;
+
+        public PkgVersion(String sourceId, String attr, String rev, String sourceRef, String lockedUrl,
+                   String storePath, String version, boolean unfree, long installedAtMs) {
+            this.sourceId = sourceId != null ? sourceId : "";
+            this.attr = attr != null ? attr : "";
+            this.rev = rev != null ? rev : "";
+            this.sourceRef = sourceRef != null ? sourceRef.trim() : "";
+            this.lockedUrl = normalizeFlakeUrl(lockedUrl);
+            this.storePath = storePath != null ? storePath.trim() : "";
+            this.version = version != null ? version.trim() : "";
+            this.unfree = unfree;
+            this.installedAtMs = installedAtMs;
+        }
+
+        public String displayVersion() {
+            return !version.isEmpty() ? version : storePathDisplayName(storePath);
+        }
+
+        public boolean isRemoteRefetchable() {
+            return !lockedUrl.isEmpty() && !lockedUrl.startsWith("path:") && isValidAttr(attr);
+        }
+
+        /** Returns the /nix/store/... path embedded in an immutable path: sourceRef, or "". */
+        public String immutableSourceStorePath() {
+            return extractImmutableSourceStorePath(sourceRef);
+        }
+    }
+
+    /** Returns the /nix/store/... path embedded in an immutable path: sourceRef, or "". */
+    static String extractImmutableSourceStorePath(String sourceRef) {
+        if (sourceRef == null || !sourceRef.startsWith("path:/nix/store/")) return "";
+        int q = sourceRef.indexOf('?');
+        String sp = q > 5 ? sourceRef.substring(5, q) : sourceRef.substring(5);
+        return isValidStorePath(sp) ? sp : "";
+    }
+
+    public static final class InstalledPkg {
+        public final String sourceId;
+        public final String attr;
+        public final String rev;
+        public final String storePath;
+        public final List<String> desktopKeys;
+        public final String profileKey;
+        public final String version;
+        final String sourceRef;
+        final String lockedUrl;
+        public final boolean unfree;
+        final List<PkgVersion> history;
+        public final String manifestAttrPath;
+        final String manifestUrl;
+        public final int priority;
+
+        public InstalledPkg(String sourceId, String attr, String rev, String storePath,
+                     List<String> desktopKeys, String profileKey, String version,
+                     String sourceRef, String lockedUrl, boolean unfree, List<PkgVersion> history,
+                     String manifestAttrPath, String manifestUrl, int priority) {
+            this.sourceId = sourceId != null ? sourceId : "";
+            this.attr = attr != null ? attr : "";
+            this.rev = rev != null ? rev : "";
+            this.storePath = storePath != null ? storePath : "";
+            this.desktopKeys = desktopKeys != null ? desktopKeys : Collections.emptyList();
+            this.profileKey = profileKey != null ? profileKey : "";
+            this.version = version != null ? version.trim() : "";
+            this.sourceRef = sourceRef != null ? sourceRef.trim() : "";
+            this.lockedUrl = normalizeFlakeUrl(lockedUrl);
+            this.unfree = unfree;
+            this.history = history != null ? Collections.unmodifiableList(new ArrayList<>(history)) : Collections.emptyList();
+            this.manifestAttrPath = manifestAttrPath != null ? manifestAttrPath.trim() : "";
+            this.manifestUrl = manifestUrl != null ? manifestUrl.trim() : "";
+            this.priority = NixCommonLogic.clampProfilePriority(priority);
+        }
+
+        public boolean isManaged() {
+            return !sourceId.isEmpty();
+        }
+
+        public String displayTitle() {
+            return !attr.isEmpty() ? attr : profileKey;
+        }
+
+        PkgVersion toVersion(long installedAtMs) {
+            return new PkgVersion(sourceId, attr, rev, sourceRef, lockedUrl, storePath, version, unfree, installedAtMs);
+        }
+
+        /** Returns the /nix/store/... path embedded in an immutable path: sourceRef, or "". */
+        public String immutableSourceStorePath() {
+            return extractImmutableSourceStorePath(sourceRef);
+        }
+    }
+
+    public static List<PkgVersion> pushPkgHistory(InstalledPkg prev, String newStorePath, long replacedAtMs) {
+        if (prev == null) return Collections.emptyList();
+        List<PkgVersion> out = new ArrayList<>();
+        HashSet<String> seen = new HashSet<>();
+        if (newStorePath != null && !newStorePath.isEmpty()) seen.add(newStorePath);
+        if (!prev.storePath.isEmpty() && seen.add(prev.storePath)) {
+            out.add(prev.toVersion(replacedAtMs));
+        }
+        for (PkgVersion h : prev.history) {
+            if (out.size() >= MAX_PKG_HISTORY) break;
+            if (h != null && !h.storePath.isEmpty() && seen.add(h.storePath)) out.add(h);
+        }
+        return out;
+    }
+
+    public static List<PkgVersion> mergePkgHistory(InstalledPkg pkg, List<PkgVersion> fromProfiles, int limit) {
+        List<PkgVersion> out = new ArrayList<>();
+        HashSet<String> seen = new HashSet<>();
+        if (pkg != null && !pkg.storePath.isEmpty()) seen.add(pkg.storePath);
+        int cap = Math.max(1, limit);
+        if (pkg != null) {
+            for (PkgVersion h : pkg.history) {
+                if (out.size() >= cap) return out;
+                if (h != null && !h.storePath.isEmpty() && seen.add(h.storePath)) out.add(h);
+            }
+        }
+        if (fromProfiles != null) {
+            for (PkgVersion h : fromProfiles) {
+                if (out.size() >= cap) return out;
+                if (h != null && !h.storePath.isEmpty() && seen.add(h.storePath)) out.add(h);
+            }
+        }
+        return out;
+    }
+
+    public static boolean shouldSkipRevDiffUpdate(InstalledPkg pkg, SourceSpec spec, SourceState state) {
+        if (pkg == null || state == null) return true;
+        if (state.rev.isEmpty() || state.rev.equals(pkg.rev)) return true;
+        String srcSp = pkg.immutableSourceStorePath();
+        if (!srcSp.isEmpty() && !state.storePath.isEmpty() && srcSp.equals(state.storePath)) {
+            return true;
+        }
+        return false;
+    }
+
+    public static boolean isSameVersion(InstalledPkg pkg, PkgRow row) {
+        if (pkg == null || row == null) return false;
+        if (!pkg.version.isEmpty()) return pkg.version.equals(row.version);
+        if (row.version.isEmpty()) return false;
+        return storePathDisplayName(pkg.storePath).endsWith("-" + row.version);
+    }
+
+    /**
+     * An installed package with a different build available: either {@code row.attr} evaluated from
+     * {@code spec} at {@code state}, or the packages-channel {@code target} (then {@code spec} and
+     * {@code state} are null).
+     */
+    public static final class UpdateCandidate {
+        public final InstalledPkg pkg;
+        public final SourceSpec spec;
+        public final SourceState state;
+        public final PkgRow row;
+        public final boolean sameVersion;
+        public final boolean isForward;
+        public final ChannelLogic.Target target;
+
+        public UpdateCandidate(InstalledPkg pkg, SourceSpec spec, SourceState state,
+                               PkgRow row, boolean sameVersion, boolean isForward, ChannelLogic.Target target) {
+            this.pkg = pkg;
+            this.spec = spec;
+            this.state = state;
+            this.row = row;
+            this.sameVersion = sameVersion;
+            this.isForward = isForward;
+            this.target = target;
+        }
+    }
+
+    public static final class UpdateSummary {
+        public final List<UpdateCandidate> forwardUpgrades;
+        public final List<UpdateCandidate> sameVersionRebuilds;
+        public final List<UpdateCandidate> downgrades;
+
+        public UpdateSummary(List<UpdateCandidate> forwardUpgrades,
+                             List<UpdateCandidate> sameVersionRebuilds,
+                             List<UpdateCandidate> downgrades) {
+            this.forwardUpgrades = forwardUpgrades != null
+                ? Collections.unmodifiableList(new ArrayList<>(forwardUpgrades)) : Collections.emptyList();
+            this.sameVersionRebuilds = sameVersionRebuilds != null
+                ? Collections.unmodifiableList(new ArrayList<>(sameVersionRebuilds)) : Collections.emptyList();
+            this.downgrades = downgrades != null
+                ? Collections.unmodifiableList(new ArrayList<>(downgrades)) : Collections.emptyList();
+        }
+
+        public int forwardCount() { return forwardUpgrades.size(); }
+        public int rebuildCount() { return sameVersionRebuilds.size(); }
+        public int downgradeCount() { return downgrades.size(); }
+        public boolean hasAnyForward() { return !forwardUpgrades.isEmpty() || !sameVersionRebuilds.isEmpty(); }
+    }
+
+    /**
+     * Classifies installed package updates into:
+     * - forwardUpgrades: version changed and source moved forward (default Update All target)
+     * - sameVersionRebuilds: same version and source moved forward (opt-in rebuilds)
+     * - downgrades: source moved backward / switched away (excluded from Update All)
+     */
+    public static UpdateSummary classifyUpdates(List<UpdateCandidate> candidates) {
+        List<UpdateCandidate> forward = new ArrayList<>();
+        List<UpdateCandidate> rebuilds = new ArrayList<>();
+        List<UpdateCandidate> downgrades = new ArrayList<>();
+        if (candidates != null) {
+            Set<String> seen = new HashSet<>();
+            for (UpdateCandidate c : candidates) {
+                if (c == null || c.pkg == null || !c.pkg.isManaged() || c.pkg.attr.isEmpty() || c.row == null
+                        || (c.target == null && (c.spec == null || c.state == null))) {
+                    continue;
+                }
+                String key = !c.pkg.profileKey.isEmpty()
+                    ? c.pkg.profileKey : (c.pkg.sourceId + "#" + c.pkg.attr);
+                if (!seen.add(key)) continue;
+                if (!c.isForward) {
+                    downgrades.add(c);
+                } else if (c.sameVersion) {
+                    rebuilds.add(c);
+                } else {
+                    forward.add(c);
+                }
+            }
+        }
+        Comparator<UpdateCandidate> byTitle = Comparator.comparing(
+            c -> c.pkg.displayTitle().toLowerCase(Locale.ROOT));
+        forward.sort(byTitle);
+        rebuilds.sort(byTitle);
+        downgrades.sort(byTitle);
+        return new UpdateSummary(forward, rebuilds, downgrades);
+    }
+
+    /**
+     * Parses Nix dry-run download size text such as "0.46 MiB download, 1.52 MiB unpacked" into bytes,
+     * returning -1 if empty or unparseable.
+     */
+    public static long parseFetchDownloadBytes(String fetchSummary) {
+        if (fetchSummary == null) return -1L;
+        String s = fetchSummary.trim();
+        if (s.isEmpty()) return -1L;
+        int dlIdx = s.toLowerCase(Locale.ROOT).indexOf("download");
+        String part = dlIdx > 0 ? s.substring(0, dlIdx).trim() : s;
+        String[] toks = part.split("\\s+");
+        if (toks.length < 2) return -1L;
+        double val;
+        try {
+            val = Double.parseDouble(toks[0]);
+        } catch (NumberFormatException e) {
+            return -1L;
+        }
+        if (Double.isNaN(val) || Double.isInfinite(val) || val < 0.0) return -1L;
+        String unit = toks[1].toLowerCase(Locale.ROOT);
+        double mult;
+        if ("b".equals(unit)) mult = 1.0;
+        else if ("kib".equals(unit) || "kb".equals(unit) || "k".equals(unit)) mult = 1024.0;
+        else if ("mib".equals(unit) || "mb".equals(unit) || "m".equals(unit)) mult = 1024.0 * 1024.0;
+        else if ("gib".equals(unit) || "gb".equals(unit) || "g".equals(unit)) mult = 1024.0 * 1024.0 * 1024.0;
+        else if ("tib".equals(unit) || "tb".equals(unit) || "t".equals(unit)) mult = 1024.0 * 1024.0 * 1024.0 * 1024.0;
+        else return -1L;
+        double bytes = val * mult;
+        if (bytes >= (double) Long.MAX_VALUE) return Long.MAX_VALUE;
+        return Math.round(bytes);
+    }
+
+    public static String formatBinaryBytes(long bytes) {
+        if (bytes <= 0L) return "0 B";
+        if (bytes < 1024L) return bytes + " B";
+        double kib = bytes / 1024.0;
+        if (kib < 1024.0) return String.format(Locale.US, "%.1f KiB", kib);
+        double mib = kib / 1024.0;
+        if (mib < 1024.0) return String.format(Locale.US, "%.1f MiB", mib);
+        double gib = mib / 1024.0;
+        return String.format(Locale.US, "%.2f GiB", gib);
+    }
+
+    public static String stripSystemAttrPrefix(String attrPath) {
+        if (attrPath == null || attrPath.isEmpty()) return "";
+        String rest = null;
+        if (attrPath.startsWith("packages.")) rest = attrPath.substring(9);
+        else if (attrPath.startsWith("legacyPackages.")) rest = attrPath.substring(15);
+        if (rest != null) {
+            int dot = rest.indexOf('.');
+            if (dot > 0 && rest.substring(0, dot).contains("-") && dot + 1 < rest.length()) {
+                return rest.substring(dot + 1);
+            }
+        }
+        return attrPath;
+    }
+
+    public static String stripSystemAttrPrefix(String attrPath, String system) {
+        if (attrPath == null || attrPath.isEmpty()) return "";
+        if (system != null && !system.isEmpty()) {
+            String p = "packages." + system + ".";
+            if (attrPath.startsWith(p)) return attrPath.substring(p.length());
+            String l = "legacyPackages." + system + ".";
+            if (attrPath.startsWith(l)) return attrPath.substring(l.length());
+            return attrPath;
+        }
+        return stripSystemAttrPrefix(attrPath);
+    }
+
+    /* ======================== VALIDATION & FORMATTING ======================== */
+
+    private static byte[] utf8(String s) {
+        return s.getBytes(StandardCharsets.UTF_8);
+    }
+
+    public static boolean isValidSourceId(String s) {
+        if (s == null || s.isEmpty() || s.length() > 64) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+                || (i > 0 && (c == '-' || c == '_' || c == '.'));
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    static boolean isValidRev(String s) {
+        return NixCommonLogic.isValidRev(s);
+    }
+
+    public static String parseGitRevision(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim().toLowerCase(Locale.ROOT);
+        return isValidRev(s) ? s : "";
+    }
+
+    public static boolean isValidNarHash(String s) {
+        return NixCommonLogic.isValidNarHash(s);
+    }
+
+    /** Computes Nix's content-addressed recursive store path for a locked flake input's SRI SHA-256 narHash. */
+    static String fixedOutputSourceStorePath(String narHash, String name) {
+        return NixCommonLogic.fixedOutputSourceStorePath(narHash, name);
+    }
+
+    public static boolean isValidStorePath(String s) {
+        return NixCommonLogic.isValidStorePath(s);
+    }
+
+    public static boolean isValidAttr(String s) {
+        if (s == null || s.isEmpty() || s.length() > 256) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c <= 0x20 || c == 0x7f || c == '#' || c == '^') return false;
+        }
+        return true;
+    }
+
+    public static String shortRev(String rev) {
+        if (rev == null || rev.isEmpty()) return I18n.t(S.nix_rev_unpinned);
+        return rev.length() > 8 ? rev.substring(0, 8) : rev;
+    }
+
+    static String encodeQueryValue(String s) {
+        return NixCommonLogic.encodeQueryValue(s);
+    }
+
+    public static String normalizeFlakeUrl(String raw) {
+        return NixCommonLogic.normalizeFlakeUrl(raw);
+    }
+
+    public static String sanitizeSourceId(String raw) {
+        if (raw == null) return "";
+        String lower = raw.trim().toLowerCase(Locale.ROOT);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < lower.length() && sb.length() < 48; i++) {
+            char c = lower.charAt(i);
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+                || (sb.length() > 0 && (c == '-' || c == '_' || c == '.'))) {
+                sb.append(c);
+            } else if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '-') {
+                sb.append('-');
+            }
+        }
+        while (sb.length() > 0 && sb.charAt(sb.length() - 1) == '-') sb.setLength(sb.length() - 1);
+        return sb.toString();
+    }
+
+    static String sanitizeRevTag(String rev) {
+        if (rev == null || rev.isEmpty()) return "latest";
+        String s = rev.length() > 8 ? rev.substring(0, 8) : rev;
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
+                sb.append(c);
+            }
+        }
+        return sb.length() > 0 ? sb.toString() : "latest";
+    }
+
+    public static String indexFileName(String sourceId, String rev, String system) {
+        String sid = isValidSourceId(sourceId) ? sourceId : DEFAULT_SOURCE_ID;
+        return "index-" + sid + "-" + sanitizeRevTag(rev) + "-" + system + ".tsv";
+    }
+
+    public static String indexFilePrefix(String sourceId) {
+        String sid = isValidSourceId(sourceId) ? sourceId : DEFAULT_SOURCE_ID;
+        return "index-" + sid + "-";
+    }
+
+    public static String storePathDisplayName(String path) {
+        if (path == null) return "";
+        String s = path.startsWith("/nix/store/") ? path.substring(11) : path;
+        if (s.length() > 33 && s.charAt(32) == '-') s = s.substring(33);
+        return s;
+    }
+
+    public static String drvDisplayName(String drvPath) {
+        String s = storePathDisplayName(drvPath);
+        return s.endsWith(".drv") ? s.substring(0, s.length() - 4) : s;
+    }
+
+    public static String stripAnsi(String raw) {
+        return NixCommonLogic.stripAnsi(raw);
+    }
+
+    static String sanitizeTsv(String s) {
+        if (s == null || s.isEmpty()) return "";
+        StringBuilder sb = null;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\t' || c == '\n' || c == '\r' || c == '\0') {
+                if (sb == null) {
+                    sb = new StringBuilder(s.length());
+                    sb.append(s, 0, i);
+                }
+                sb.append(' ');
+            } else if (sb != null) {
+                sb.append(c);
+            }
+        }
+        return (sb != null ? sb.toString() : s).trim();
+    }
+
+    /* ======================== STREAMING PACKAGES.JSON TRIMMER ======================== */
+
+    /**
+     * Streams nixpkgs's ~400 MB packages.json directly into a compact TSV (attr, pname, version, unfree, description)
+     * using constant memory.
+     */
+    public static int trimPackagesJson(InputStream in, OutputStream out, String targetSystem,
+                                IntConsumer onProgress) throws IOException {
+        return trimPackagesJson(in, out, targetSystem, "", false, onProgress);
+    }
+
+    /**
+     * Streams nixpkgs's packages.json ({"packages":{...}}), NUR's flat packages.json ({"nur.repos...":{...}}),
+     * or `nix search --json` output ({"packages.<sys>.<attr>":{...}}) into a compact TSV using constant memory.
+     */
+    public static int trimPackagesJson(InputStream in, OutputStream out, String targetSystem,
+                                String attrStripPrefix, boolean allowFlatRoot,
+                                IntConsumer onProgress) throws IOException {
+        if (targetSystem == null || targetSystem.isEmpty()) throw new IOException("missing targetSystem");
+        byte[] targetBytes = utf8(targetSystem);
+        TargetPlatform target = TargetPlatform.forSystem(targetSystem);
+        String strip = attrStripPrefix != null ? attrStripPrefix : "";
+        String pkgSysPrefix = "packages." + targetSystem + ".";
+        String legSysPrefix = "legacyPackages." + targetSystem + ".";
+        JsonStream js = new JsonStream(in);
+        BufferedOutputStream bos = new BufferedOutputStream(out, 65536);
+        byte[] nl = { '\n' };
+        /* Stage packages.<sys> / legacyPackages.<sys> rows so packages wins over legacyPackages (matching `nix build flake#attr`),
+         * while keeping nixpkgs (~400 MB) and unprefixed flat JSON streaming with zero buffering. */
+        LinkedHashMap<String, String> staged = null;
+        HashSet<String> stagedFromPkg = null;
+
+        js.expect('{');
+        boolean foundPackages = false;
+        int written = 0;
+        int seen = 0;
+        while (!js.tryConsume('}')) {
+            if (js.readStringBytes() < 0) throw new EOFException("unexpected EOF in root");
+            boolean isPkgs = js.bufEquals(K_PACKAGES);
+            String rootKey = isPkgs ? null : (allowFlatRoot ? js.bufString() : null);
+            js.expect(':');
+            if (isPkgs && js.peekNonWs() == '{') {
+                foundPackages = true;
+                js.expect('{');
+                while (!js.tryConsume('}')) {
+                    if (js.readStringBytes() < 0) throw new EOFException("unexpected EOF in packages");
+                    String rawKey = js.bufString();
+                    boolean fromPkg = allowFlatRoot && rawKey.startsWith(pkgSysPrefix);
+                    boolean fromLeg = allowFlatRoot && !fromPkg && rawKey.startsWith(legSysPrefix);
+                    String attr = normalizeIndexAttr(rawKey, pkgSysPrefix, legSysPrefix, strip);
+                    js.expect(':');
+                    if (attr == null || (fromLeg && stagedFromPkg != null && stagedFromPkg.contains(attr))) {
+                        js.skipValue(0);
+                    } else if (fromPkg || fromLeg) {
+                        if (staged == null) { staged = new LinkedHashMap<>(); stagedFromPkg = new HashSet<>(); }
+                        String line = parsePackageLine(js, attr, targetBytes, target);
+                        if (fromPkg) {
+                            stagedFromPkg.add(attr);
+                            if (line != null) staged.put(attr, line);
+                            else staged.remove(attr);
+                        } else if (line != null) {
+                            staged.putIfAbsent(attr, line);
+                        }
+                    } else {
+                        String line = parsePackageLine(js, attr, targetBytes, target);
+                        if (line != null) { bos.write(utf8(line)); bos.write(nl); written++; }
+                    }
+                    seen++;
+                    if (onProgress != null && (seen & 0x3fff) == 0) {
+                        onProgress.accept(written + (staged != null ? staged.size() : 0));
+                    }
+                    if (!js.tryConsume(',')) {
+                        js.expect('}');
+                        break;
+                    }
+                }
+            } else if (allowFlatRoot && js.peekNonWs() == '{') {
+                boolean fromPkg = rootKey != null && rootKey.startsWith(pkgSysPrefix);
+                boolean fromLeg = !fromPkg && rootKey != null && rootKey.startsWith(legSysPrefix);
+                String attr = normalizeIndexAttr(rootKey, pkgSysPrefix, legSysPrefix, strip);
+                if (attr == null || (fromLeg && stagedFromPkg != null && stagedFromPkg.contains(attr))) {
+                    js.skipValue(0);
+                } else if (fromPkg || fromLeg) {
+                    if (staged == null) { staged = new LinkedHashMap<>(); stagedFromPkg = new HashSet<>(); }
+                    String line = parsePackageLine(js, attr, targetBytes, target);
+                    if (fromPkg) {
+                        stagedFromPkg.add(attr);
+                        if (line != null) staged.put(attr, line);
+                        else staged.remove(attr);
+                    } else if (line != null) {
+                        staged.putIfAbsent(attr, line);
+                    }
+                } else {
+                    String line = parsePackageLine(js, attr, targetBytes, target);
+                    if (line != null) { bos.write(utf8(line)); bos.write(nl); written++; }
+                }
+                seen++;
+                if (onProgress != null && (seen & 0x3fff) == 0) {
+                    onProgress.accept(written + (staged != null ? staged.size() : 0));
+                }
+            } else {
+                js.skipValue(0);
+            }
+            if (!js.tryConsume(',')) {
+                js.expect('}');
+                break;
+            }
+        }
+        if (!foundPackages && !allowFlatRoot) throw new IOException(I18n.t(S.nix_err_packages_missing));
+        if (staged != null) {
+            for (String line : staged.values()) {
+                bos.write(utf8(line));
+                bos.write(nl);
+                written++;
+            }
+        }
+        bos.flush();
+        if (onProgress != null) onProgress.accept(written);
+        return written;
+    }
+
+    private static String normalizeIndexAttr(String raw, String pkgSysPrefix, String legSysPrefix, String strip) {
+        if (raw == null || raw.isEmpty()) return null;
+        String s = raw;
+        if (s.startsWith(pkgSysPrefix)) s = s.substring(pkgSysPrefix.length());
+        else if (s.startsWith(legSysPrefix)) s = s.substring(legSysPrefix.length());
+        else if (s.startsWith("packages.") || s.startsWith("legacyPackages.")) {
+            int d1 = s.indexOf('.');
+            int d2 = s.indexOf('.', d1 + 1);
+            if (d2 > d1 + 1 && s.substring(d1 + 1, d2).contains("-")) return null;
+        }
+        if (!strip.isEmpty() && s.startsWith(strip)) s = s.substring(strip.length());
+        return s.isEmpty() ? null : s;
+    }
+
+    private static String parsePackageLine(JsonStream js, String attr, byte[] targetBytes,
+                                           TargetPlatform target) throws IOException {
+        if (js.peekNonWs() != '{') {
+            js.skipValue(0);
+            return null;
+        }
+        js.expect('{');
+        String pname = "";
+        String version = "";
+        String desc = "";
+        boolean unfree = false;
+        boolean broken = false;
+        boolean hasPlatforms = false;
+        boolean platformMatch = false;
+
+        while (!js.tryConsume('}')) {
+            js.readStringBytes();
+            boolean isPname = js.bufEquals(K_PNAME);
+            boolean isVersion = !isPname && js.bufEquals(K_VERSION);
+            boolean isTopDesc = !isPname && !isVersion && js.bufEquals(K_DESC);
+            boolean isMeta = !isPname && !isVersion && !isTopDesc && js.bufEquals(K_META);
+            js.expect(':');
+            if (isPname && js.peekNonWs() == '"') {
+                js.readStringBytes();
+                pname = js.bufString();
+            } else if (isVersion && js.peekNonWs() == '"') {
+                js.readStringBytes();
+                version = js.bufString();
+            } else if (isTopDesc && js.peekNonWs() == '"') {
+                js.readStringBytes();
+                if (desc.isEmpty()) desc = js.bufString();
+            } else if (isMeta && js.peekNonWs() == '{') {
+                js.expect('{');
+                while (!js.tryConsume('}')) {
+                    js.readStringBytes();
+                    boolean isDesc = js.bufEquals(K_DESC);
+                    boolean isUnfree = !isDesc && js.bufEquals(K_UNFREE);
+                    boolean isBroken = !isDesc && !isUnfree && js.bufEquals(K_BROKEN);
+                    boolean isPlat = !isDesc && !isUnfree && !isBroken && js.bufEquals(K_PLATFORMS);
+                    js.expect(':');
+                    if (isDesc && js.peekNonWs() == '"') {
+                        js.readStringBytes();
+                        desc = js.bufString();
+                    } else if (isUnfree) {
+                        unfree = js.readBooleanOrSkip();
+                    } else if (isBroken) {
+                        broken = js.readBooleanOrSkip();
+                    } else if (isPlat && js.peekNonWs() == '[') {
+                        hasPlatforms = true;
+                        platformMatch = readPlatformsMatch(js, targetBytes, target);
+                    } else {
+                        js.skipValue(0);
+                    }
+                    if (!js.tryConsume(',')) {
+                        js.expect('}');
+                        break;
+                    }
+                }
+            } else {
+                js.skipValue(0);
+            }
+            if (!js.tryConsume(',')) {
+                js.expect('}');
+                break;
+            }
+        }
+        /* Do not filter on meta.available/unsupported: Hydra evaluates packages.json on x86_64-linux only. */
+        if (broken || (hasPlatforms && !platformMatch) || !isValidAttr(attr)) return null;
+        String cleanAttr = sanitizeTsv(attr);
+        if (cleanAttr.isEmpty()) return null;
+        String cleanPname = sanitizeTsv(pname);
+        if (cleanPname.isEmpty()) cleanPname = cleanAttr;
+        return cleanAttr + '\t' + cleanPname + '\t' + sanitizeTsv(version) + '\t'
+            + (unfree ? '1' : '0') + '\t' + sanitizeTsv(desc);
+    }
+
+    private static final class TargetPlatform {
+        final String cpuName, cpuFamily, kernelName, execFormat, abiName;
+        final int cpuBits;
+
+        private TargetPlatform(String cpuName, String cpuFamily, int cpuBits,
+                               String kernelName, String execFormat, String abiName) {
+            this.cpuName = cpuName;
+            this.cpuFamily = cpuFamily;
+            this.cpuBits = cpuBits;
+            this.kernelName = kernelName;
+            this.execFormat = execFormat;
+            this.abiName = abiName;
+        }
+
+        static TargetPlatform forSystem(String system) {
+            if ("aarch64-linux".equals(system)) return new TargetPlatform("aarch64", "arm", 64, "linux", "elf", "gnu");
+            if ("x86_64-linux".equals(system)) return new TargetPlatform("x86_64", "x86", 64, "linux", "elf", "gnu");
+            int dash = system.indexOf('-');
+            String cpu = dash > 0 ? system.substring(0, dash) : system;
+            String kernel = dash > 0 ? system.substring(dash + 1) : "";
+            return new TargetPlatform(cpu, "", 0, kernel, "", "");
+        }
+    }
+
+    private static boolean readPlatformsMatch(JsonStream js, byte[] targetBytes,
+                                              TargetPlatform target) throws IOException {
+        js.expect('[');
+        boolean matched = false;
+        while (!js.tryConsume(']')) {
+            int c = js.peekNonWs();
+            if (!matched && c == '"') {
+                js.readStringBytes();
+                if (js.bufEquals(targetBytes)) matched = true;
+            } else if (!matched && c == '{') {
+                if (matchPlatformObject(js, target)) matched = true;
+            } else {
+                js.skipValue(0);
+            }
+            if (!js.tryConsume(',')) {
+                js.expect(']');
+                break;
+            }
+        }
+        return matched;
+    }
+
+    /* Matches Nix lib.systems.inspect attrset patterns; every present constraint must match. */
+    private static boolean matchPlatformObject(JsonStream js, TargetPlatform t) throws IOException {
+        js.expect('{');
+        boolean ok = true;
+        while (!js.tryConsume('}')) {
+            String key = js.readString();
+            js.expect(':');
+            if ("cpu".equals(key) && js.peekNonWs() == '{') {
+                if (!matchCpu(js, t)) ok = false;
+            } else if ("kernel".equals(key) && js.peekNonWs() == '{') {
+                if (!matchKernel(js, t)) ok = false;
+            } else if ("abi".equals(key) && js.peekNonWs() == '{') {
+                if (!matchAbi(js, t)) ok = false;
+            } else {
+                ok = false;
+                js.skipValue(0);
+            }
+            if (!js.tryConsume(',')) {
+                js.expect('}');
+                break;
+            }
+        }
+        return ok;
+    }
+
+    private static boolean matchCpu(JsonStream js, TargetPlatform t) throws IOException {
+        js.expect('{');
+        boolean ok = true;
+        while (!js.tryConsume('}')) {
+            String k = js.readString();
+            js.expect(':');
+            if ("name".equals(k) && js.peekNonWs() == '"') {
+                if (!t.cpuName.equals(js.readString())) ok = false;
+            } else if ("family".equals(k) && js.peekNonWs() == '"') {
+                if (t.cpuFamily.isEmpty() || !t.cpuFamily.equals(js.readString())) ok = false;
+            } else if ("bits".equals(k) && js.peekNonWs() >= '0' && js.peekNonWs() <= '9') {
+                if (t.cpuBits == 0 || js.readLongOrSkip() != t.cpuBits) ok = false;
+            } else {
+                ok = false;
+                js.skipValue(0);
+            }
+            if (!js.tryConsume(',')) {
+                js.expect('}');
+                break;
+            }
+        }
+        return ok;
+    }
+
+    private static boolean matchKernel(JsonStream js, TargetPlatform t) throws IOException {
+        js.expect('{');
+        boolean ok = true;
+        while (!js.tryConsume('}')) {
+            String k = js.readString();
+            js.expect(':');
+            if ("name".equals(k) && js.peekNonWs() == '"') {
+                if (!t.kernelName.equals(js.readString())) ok = false;
+            } else if ("execFormat".equals(k) && js.peekNonWs() == '{') {
+                if (!matchSingleName(js, t.execFormat)) ok = false;
+            } else if ("families".equals(k) && js.peekNonWs() == '{') {
+                js.expect('{');
+                if (!js.tryConsume('}')) {
+                    ok = false;
+                    while (true) {
+                        js.readString();
+                        js.expect(':');
+                        js.skipValue(0);
+                        if (!js.tryConsume(',')) { js.expect('}'); break; }
+                    }
+                }
+            } else {
+                ok = false;
+                js.skipValue(0);
+            }
+            if (!js.tryConsume(',')) {
+                js.expect('}');
+                break;
+            }
+        }
+        return ok;
+    }
+
+    private static boolean matchAbi(JsonStream js, TargetPlatform t) throws IOException {
+        return matchSingleName(js, t.abiName);
+    }
+
+    private static boolean matchSingleName(JsonStream js, String expected) throws IOException {
+        js.expect('{');
+        boolean ok = true;
+        while (!js.tryConsume('}')) {
+            String k = js.readString();
+            js.expect(':');
+            if ("name".equals(k) && js.peekNonWs() == '"') {
+                if (expected.isEmpty() || !expected.equals(js.readString())) ok = false;
+            } else {
+                ok = false;
+                js.skipValue(0);
+            }
+            if (!js.tryConsume(',')) {
+                js.expect('}');
+                break;
+            }
+        }
+        return ok;
+    }
+
+    /* ======================== TSV INDEX SEARCH ======================== */
+
+    static PkgRow parseTsvLine(String line) {
+        if (line == null || line.isEmpty()) return null;
+        int t1 = line.indexOf('\t');
+        if (t1 <= 0) return null;
+        int t2 = line.indexOf('\t', t1 + 1);
+        if (t2 < 0) return null;
+        int t3 = line.indexOf('\t', t2 + 1);
+        if (t3 < 0) return null;
+        int t4 = line.indexOf('\t', t3 + 1);
+        if (t4 < 0) return null;
+        String attr = line.substring(0, t1);
+        String pname = line.substring(t1 + 1, t2);
+        String version = line.substring(t2 + 1, t3);
+        boolean unfree = (t4 - t3 == 2 && line.charAt(t3 + 1) == '1');
+        String desc = line.substring(t4 + 1);
+        return new PkgRow(attr, pname, version, unfree, desc);
+    }
+
+    public static int countLines(InputStream in) throws IOException {
+        byte[] buf = new byte[65536];
+        int count = 0;
+        int n;
+        while ((n = in.read(buf)) > 0) {
+            for (int i = 0; i < n; i++) if (buf[i] == '\n') count++;
+        }
+        return count;
+    }
+
+    public static Map<String, PkgRow> lookupAttrsInIndex(InputStream in, java.util.Set<String> attrs) throws IOException {
+        Map<String, PkgRow> out = new HashMap<>();
+        if (in == null || attrs == null || attrs.isEmpty()) return out;
+        BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8), 65536);
+        String line;
+        while ((line = br.readLine()) != null) {
+            int t1 = line.indexOf('\t');
+            if (t1 <= 0) continue;
+            String attr = line.substring(0, t1);
+            if (!attrs.contains(attr)) continue;
+            PkgRow row = parseTsvLine(line);
+            if (row != null) {
+                out.put(attr, row);
+                if (out.size() >= attrs.size()) break;
+            }
+        }
+        return out;
+    }
+
+    public static SearchResult searchIndex(InputStream in, String rawQuery, int limit) throws IOException {
+        int cap = Math.max(1, limit);
+        String q = rawQuery != null ? rawQuery.trim().toLowerCase(Locale.ROOT) : "";
+        if (q.isEmpty()) return new SearchResult(Collections.emptyList(), 0);
+        String[] tokens = q.split("\\s+");
+        String first = tokens[0];
+        @SuppressWarnings("unchecked")
+        List<PkgRow>[] tiers = new List[]{
+            new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>()
+        };
+        int total = 0;
+
+        BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8), 65536);
+        String line;
+        while ((line = br.readLine()) != null) {
+            if (!containsIgnoreCase(line, first)) continue;
+            PkgRow row = parseTsvLine(line);
+            if (row == null) continue;
+            int tier = matchTier(row, q, tokens);
+            if (tier < 0) continue;
+            total++;
+            if (tiers[tier].size() < cap) tiers[tier].add(row);
+        }
+
+        List<PkgRow> out = new ArrayList<>(Math.min(cap, total));
+        for (int t = 0; t < tiers.length && out.size() < cap; t++) {
+            for (PkgRow r : tiers[t]) {
+                out.add(r);
+                if (out.size() >= cap) break;
+            }
+        }
+        return new SearchResult(out, total);
+    }
+
+    private static int matchTier(PkgRow row, String q, String[] tokens) {
+        String a = row.attr.toLowerCase(Locale.ROOT);
+        String p = row.pname.toLowerCase(Locale.ROOT);
+        if (a.equals(q)) return 0;
+        if (p.equals(q)) return 1;
+        if (a.startsWith(q) || p.startsWith(q)) return 2;
+        boolean allInName = true;
+        for (String tok : tokens) {
+            if (!a.contains(tok) && !p.contains(tok)) {
+                allInName = false;
+                break;
+            }
+        }
+        if (allInName) return 3;
+        String d = row.description.toLowerCase(Locale.ROOT);
+        for (String tok : tokens) {
+            if (!a.contains(tok) && !p.contains(tok) && !d.contains(tok)) return -1;
+        }
+        return 4;
+    }
+
+    private static boolean containsIgnoreCase(String hay, String lowerNeedle) {
+        int nlen = lowerNeedle.length();
+        int max = hay.length() - nlen;
+        if (nlen == 0) return true;
+        if (max < 0) return false;
+        char c0 = lowerNeedle.charAt(0);
+        for (int i = 0; i <= max; i++) {
+            if (toLowerFast(hay.charAt(i)) != c0) continue;
+            int j = 1;
+            while (j < nlen && toLowerFast(hay.charAt(i + j)) == lowerNeedle.charAt(j)) j++;
+            if (j == nlen) return true;
+        }
+        return false;
+    }
+
+    private static char toLowerFast(char c) {
+        if (c >= 'A' && c <= 'Z') return (char) (c + 32);
+        return c < 128 ? c : Character.toLowerCase(c);
+    }
+
+    /* ======================== COMMAND BUILDERS & OUTPUT PARSERS ======================== */
+
+    public static String buildPrefetchTarballCmd(String guestTarPath, String name) {
+        return NixCommonLogic.buildPrefetchTarballCmd(guestTarPath, name);
+    }
+
+    public static String buildFlakeMetadataCmd(String flakeUrl) {
+        if (flakeUrl == null || flakeUrl.isEmpty()) throw new IllegalArgumentException("empty flakeUrl");
+        /* --refresh bypasses Nix's default 1-hour tarball-ttl so updated remote commits appear immediately.
+         * Relax connect/stall timeouts above nix.conf's 5s domestic-cache default for GitHub/codeload redirects. */
+        return GuestScriptAssets.buildExecCmd("nix-query.sh", Arrays.asList(
+            "flake-metadata",
+            "refresh",
+            "1",
+            Integer.toString(NixCommonLogic.FLAKE_FETCH_CONNECT_TIMEOUT_SEC),
+            Integer.toString(NixCommonLogic.FLAKE_FETCH_STALLED_TIMEOUT_SEC),
+            flakeUrl));
+    }
+
+    static String buildOfflineFlakeMetadataCmd(String flakeUrl) {
+        if (flakeUrl == null || flakeUrl.isEmpty()) throw new IllegalArgumentException("empty flakeUrl");
+        return GuestScriptAssets.buildExecCmd("nix-query.sh", Arrays.asList(
+            "flake-metadata",
+            "offline",
+            "1",
+            "0",
+            "0",
+            flakeUrl));
+    }
+
+    public static String buildFlakeSearchCmd(String flakeRef, String guestOutPath) {
+        if (flakeRef == null || flakeRef.isEmpty()) throw new IllegalArgumentException("empty flakeRef");
+        if (guestOutPath == null || guestOutPath.isEmpty()) throw new IllegalArgumentException("empty guestOutPath");
+        return GuestScriptAssets.buildExecCmd("nix-query.sh",
+            Arrays.asList("flake-search", flakeRef, guestOutPath));
+    }
+
+    /** Evaluates a flake's {@code oronixTemplates.<system>} as JSON, or {@code {}} when the flake has none. */
+    public static String buildFlakeTemplatesCmd(String flakeRef, String system, String guestOutPath) {
+        return GuestScriptAssets.buildExecCmd("nix-query.sh",
+            Arrays.asList("flake-templates", flakeRef, system, guestOutPath));
+    }
+
+    /** Opportunistically substitutes locked flake inputs before `nix search` (whose readOnlyMode disables substitution). */
+    static String buildPrefetchStorePathsCmd(List<String> storePaths, String substitutersOrNull) {
+        return NixCommonLogic.buildPrefetchStorePathsCmd(storePaths, substitutersOrNull);
+    }
+
+    /** The installable of {@code attr} in {@code flakeRef}. */
+    public static String flakeInstallable(String flakeRef, String attr) {
+        if (flakeRef == null || flakeRef.isEmpty()) throw new IllegalArgumentException("empty flakeRef");
+        if (!isValidAttr(attr)) throw new IllegalArgumentException("invalid attr: " + attr);
+        return flakeRef + "#" + attr;
+    }
+
+    /** Dry-runs a {@link #flakeInstallable} or a store path. */
+    public static String buildDryRunCmd(String installable, String substitutersOrNull, boolean allowUnfree) {
+        if (installable == null || installable.isEmpty()) throw new IllegalArgumentException("empty installable");
+        return GuestScriptAssets.buildExecCmd("nix-query.sh", Arrays.asList(
+            "dry-run",
+            allowUnfree ? "1" : "0",
+            substitutersOrNull != null ? substitutersOrNull : "",
+            installable));
+    }
+
+    /**
+     * Returns true when a Stage-1 (primary-only) dry-run error is fatal (e.g. SIGKILL/signal) or a deterministic
+     * Nix evaluation/attribute/platform/broken error that cannot be resolved by trying fallback substituters.
+     * Transient HTTP/network/missing-narinfo/missing-nar errors return false so Stage 2 fallback runs.
+     */
+    public static boolean isFatalOrEvalProbeError(DryRunPlan plan) {
+        if (plan == null || plan.error.isEmpty()) return false;
+        if (plan.exitCode > 128) return true;
+        String lower = plan.error.toLowerCase(Locale.ROOT);
+        return lower.contains("does not provide attribute")
+            || (lower.contains("attribute ") && lower.contains("missing"))
+            || lower.contains("is marked as broken")
+            || lower.contains("is not available on the requested hostplatform")
+            || lower.contains("is marked as insecure")
+            || lower.contains("because it has an unfree license")
+            || lower.contains("refusing to evaluate")
+            || lower.contains("infinite recursion encountered")
+            || lower.contains("syntax error")
+            || (lower.contains("assertion ") && lower.contains("failed"))
+            || lower.contains("cannot coerce ")
+            || lower.contains("undefined variable")
+            || lower.contains("has been removed")
+            || lower.contains("does not contain a 'flake.nix'");
+    }
+
+    /**
+     * Builds/fetches first (so a failed fetch never drops the old version), then installs the flake target
+     * offline so multi-output packages (e.g. out + man) stay grouped in a single manifest element.
+     * Never combines {@code --max-jobs 1} with {@code --option fallback true}.
+     */
+    public static String buildInstallCmd(String safeId, String flakeRef, String attr,
+                                         boolean allowLocalBuild, boolean allowUnfree, boolean allowFallback,
+                                         String replaceProfileKey, String existingStorePath,
+                                         Integer profilePriority) {
+        if (flakeRef == null || flakeRef.isEmpty()) throw new IllegalArgumentException("empty flakeRef");
+        if (!isValidAttr(attr)) throw new IllegalArgumentException("invalid attr: " + attr);
+        List<String> args = new ArrayList<>();
+        args.add("install");
+        args.add("--profile");
+        args.add(MirrorLogic.nixInstanceProfilePath(safeId));
+        args.add("--target");
+        args.add(flakeRef + "#" + attr);
+        args.add("--mode");
+        args.add(allowLocalBuild ? "local" : "cached");
+        if (allowUnfree) args.add("--unfree");
+        if (allowFallback && !allowLocalBuild) args.add("--fallback");
+        if (profilePriority != null) {
+            args.add("--priority");
+            args.add(Integer.toString(NixCommonLogic.clampProfilePriority(profilePriority)));
+        }
+        if (replaceProfileKey != null && !replaceProfileKey.isEmpty() && isValidStorePath(existingStorePath)) {
+            args.add("--replace-key");
+            args.add(replaceProfileKey);
+            args.add("--existing-path");
+            args.add(existingStorePath);
+        }
+        /* Never override --option substituters / --option extra-substituters here: rely on nix.conf priority order. */
+        return GuestScriptAssets.buildExecCmd("nix-profile-op.sh", args);
+    }
+
+    public static String buildRestoreFlakeCmd(String safeId, String flakeRef, String attr,
+                                       boolean allowUnfree, String replaceProfileKey) {
+        return buildRestoreFlakeCmd(safeId, flakeRef, attr, allowUnfree, replaceProfileKey, null);
+    }
+
+    public static String buildRestoreFlakeCmd(String safeId, String flakeRef, String attr,
+                                       boolean allowUnfree, String replaceProfileKey,
+                                       Integer profilePriority) {
+        if (flakeRef == null || flakeRef.isEmpty()) throw new IllegalArgumentException("empty flakeRef");
+        if (!isValidAttr(attr)) throw new IllegalArgumentException("invalid attr: " + attr);
+        List<String> args = new ArrayList<>();
+        args.add("restore-flake");
+        args.add("--profile");
+        args.add(MirrorLogic.nixInstanceProfilePath(safeId));
+        args.add("--target");
+        args.add(flakeRef + "#" + attr);
+        if (allowUnfree) args.add("--unfree");
+        if (profilePriority != null) {
+            args.add("--priority");
+            args.add(Integer.toString(NixCommonLogic.clampProfilePriority(profilePriority)));
+        }
+        if (replaceProfileKey != null && !replaceProfileKey.isEmpty()) {
+            args.add("--replace-key");
+            args.add(replaceProfileKey);
+        }
+        return GuestScriptAssets.buildExecCmd("nix-profile-op.sh", args);
+    }
+
+    /**
+     * Substitutes {@code storePath} (after building {@code drv} on the device when it is non-empty) and
+     * installs it into the instance profile.
+     */
+    /** Installs {@code storePaths} into one profile generation, building the outputs of {@code drvs} first. */
+    public static String buildInstallStorePathCmd(String safeId, List<String> storePaths, List<String> drvs,
+                                                  String replaceProfileKey, Integer profilePriority) {
+        if (storePaths.isEmpty()) throw new IllegalArgumentException("no store paths");
+        List<String> args = new ArrayList<>();
+        args.add("install-store-path");
+        args.add("--profile");
+        args.add(MirrorLogic.nixInstanceProfilePath(safeId));
+        for (String path : storePaths) {
+            if (!isValidStorePath(path)) throw new IllegalArgumentException("invalid storePath");
+            args.add("--store-path");
+            args.add(path);
+        }
+        for (String drv : drvs) {
+            if (!isValidStorePath(drv)) throw new IllegalArgumentException("invalid drv");
+            args.add("--drv");
+            args.add(drv);
+        }
+        if (profilePriority != null) {
+            args.add("--priority");
+            args.add(Integer.toString(NixCommonLogic.clampProfilePriority(profilePriority)));
+        }
+        if (replaceProfileKey != null && !replaceProfileKey.isEmpty()) {
+            args.add("--replace-key");
+            args.add(replaceProfileKey);
+        }
+        return GuestScriptAssets.buildExecCmd("nix-profile-op.sh", args);
+    }
+
+    public static String buildRemoveCmd(String safeId, String profileKey) {
+        if (profileKey == null || profileKey.isEmpty() || profileKey.indexOf('\n') >= 0 || profileKey.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("invalid profileKey");
+        }
+        return GuestScriptAssets.buildExecCmd("nix-profile-op.sh", Arrays.asList(
+            "remove",
+            "--profile", MirrorLogic.nixInstanceProfilePath(safeId),
+            "--key", profileKey));
+    }
+
+    private static int parsePositiveCount(String raw) {
+        if (raw == null || raw.isEmpty() || raw.length() > 9) return -1;
+        int val = 0;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c < '0' || c > '9') return -1;
+            val = val * 10 + (c - '0');
+        }
+        return val > 0 ? val : -1;
+    }
+
+    public static DryRunPlan parseDryRun(int exitCode, String rawOutput, boolean usedFallback) {
+        String clean = stripAnsi(rawOutput);
+        List<String> toBuild = new ArrayList<>();
+        List<String> toFetch = new ArrayList<>();
+        List<String> skipped = new ArrayList<>();
+        String fetchSummary = "";
+        int mode = 0; /* 0 = none, 1 = build, 2 = fetch, 3 = no way to obtain */
+        int declaredBuildCount = -1;
+        boolean buildHeaderMalformed = false;
+        String lastError = "";
+        final String disablePrefix = "disabling binary cache '";
+        final String buildManySuffix = " derivations will be built:";
+
+        for (String line : clean.split("\n", -1)) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()) {
+                mode = 0;
+                continue;
+            }
+            if (trimmed.startsWith(disablePrefix)) {
+                int end = trimmed.indexOf('\'', disablePrefix.length());
+                if (end > disablePrefix.length()) {
+                    String host = trimmed.substring(disablePrefix.length(), end)
+                        .replaceFirst("^https?://", "");
+                    int q = host.indexOf('?');
+                    if (q >= 0) host = host.substring(0, q);
+                    if (!host.isEmpty() && !skipped.contains(host)) skipped.add(host);
+                }
+                mode = 0;
+                continue;
+            }
+            if (trimmed.equals("this derivation will be built:")) {
+                if (declaredBuildCount < 0) declaredBuildCount = 1;
+                else if (declaredBuildCount < Integer.MAX_VALUE) declaredBuildCount++;
+                else buildHeaderMalformed = true;
+                mode = 1;
+                continue;
+            }
+            /* A store path that no substituter serves and that has no known derivation. */
+            if (trimmed.equals("don't know how to build these paths:")) {
+                mode = 3;
+                continue;
+            }
+            if (trimmed.startsWith("these ") && trimmed.endsWith(buildManySuffix)) {
+                int n = parsePositiveCount(trimmed.substring(6, trimmed.length() - buildManySuffix.length()).trim());
+                if (n > 0 && (declaredBuildCount < 0 || declaredBuildCount <= Integer.MAX_VALUE - n)) {
+                    declaredBuildCount = (declaredBuildCount < 0 ? 0 : declaredBuildCount) + n;
+                } else {
+                    buildHeaderMalformed = true;
+                }
+                mode = 1;
+                continue;
+            }
+            if ((trimmed.startsWith("this path will be fetched")
+                    || (trimmed.startsWith("these ") && trimmed.contains(" paths will be fetched")))
+                    && trimmed.endsWith(":")) {
+                mode = 2;
+                int lp = trimmed.indexOf('(');
+                int rp = trimmed.lastIndexOf(')');
+                if (lp >= 0 && rp > lp) fetchSummary = trimmed.substring(lp + 1, rp).trim();
+                continue;
+            }
+            if (mode != 0 && (line.startsWith("  ") || line.startsWith("\t")) && trimmed.startsWith("/nix/store/")) {
+                if (mode == 2) {
+                    toFetch.add(trimmed);
+                } else {
+                    toBuild.add(trimmed);
+                    if (mode == 3) declaredBuildCount = Math.max(declaredBuildCount, 0) + 1;
+                }
+                continue;
+            }
+            mode = 0;
+            if (trimmed.startsWith("error:")) {
+                String msg = trimmed.substring(6).trim();
+                if (!msg.isEmpty()) lastError = msg;
+            }
+        }
+
+        if (exitCode != 0) {
+            boolean unfree = clean.contains("because it has an unfree license");
+            if (unfree) {
+                return new DryRunPlan(Collections.emptyList(), Collections.emptyList(), skipped, "", true, "",
+                    usedFallback, exitCode, -1, false);
+            }
+            String err;
+            if (exitCode == 137) {
+                err = extractError(exitCode, rawOutput);
+            } else {
+                String extracted = !clean.trim().isEmpty() ? extractError(exitCode, rawOutput) : "";
+                err = !extracted.isEmpty() ? extracted
+                    : (!lastError.isEmpty() ? lastError : tailNonEmpty(clean, 300));
+                if (err.isEmpty()) err = I18n.t(S.nix_err_exit_code, exitCode);
+            }
+            return new DryRunPlan(Collections.emptyList(), Collections.emptyList(), skipped, "", false, err,
+                usedFallback, exitCode, -1, false);
+        }
+        boolean truncated = buildHeaderMalformed || (declaredBuildCount >= 0 && toBuild.size() != declaredBuildCount);
+        return new DryRunPlan(toBuild, toFetch, skipped, fetchSummary, false, "", usedFallback, exitCode,
+            declaredBuildCount, truncated);
+    }
+
+    public static List<String> extractStorePathMarkers(String rawOutput) {
+        String clean = stripAnsi(rawOutput);
+        List<String> out = new ArrayList<>();
+        for (String line : clean.split("\n", -1)) {
+            String t = line.trim();
+            if (t.startsWith(STORE_PATH_MARKER)) {
+                String cand = t.substring(STORE_PATH_MARKER.length()).trim();
+                if (isValidStorePath(cand) && !out.contains(cand)) out.add(cand);
+            }
+        }
+        return out;
+    }
+
+    public static String pickPrimaryStorePath(List<String> paths) {
+        if (paths == null || paths.isEmpty()) return "";
+        for (String p : paths) {
+            if (!isValidStorePath(p)) continue;
+            if (!p.endsWith("-man") && !p.endsWith("-doc") && !p.endsWith("-dev")
+                    && !p.endsWith("-info") && !p.endsWith("-debug")) {
+                return p;
+            }
+        }
+        for (String p : paths) {
+            if (isValidStorePath(p)) return p;
+        }
+        return "";
+    }
+
+    static String extractStorePathMarker(String rawOutput) {
+        return pickPrimaryStorePath(extractStorePathMarkers(rawOutput));
+    }
+
+    public static String extractError(int exitCode, String rawOutput) {
+        return NixCommonLogic.extractError(exitCode, rawOutput);
+    }
+
+    private static String tailNonEmpty(String s, int maxLen) {
+        String t = s != null ? s.trim() : "";
+        return t.length() <= maxLen ? t : t.substring(t.length() - maxLen);
+    }
+
+    /** Extracts hash and storePath from nix store prefetch-file --json (ignoring stderr warning lines). */
+    public static PrefetchResult parsePrefetchJson(String rawOutput) throws IOException {
+        NixCommonLogic.PrefetchResult pr = NixCommonLogic.parsePrefetchJson(rawOutput);
+        return new PrefetchResult(pr.storePath, pr.narHash);
+    }
+
+    /** Parses nix flake metadata --json (ignoring stderr warning lines before the JSON object). */
+    public static FlakeMeta parseFlakeMetadataJson(String rawOutput) throws IOException {
+        String clean = stripAnsi(rawOutput);
+        int start = clean.startsWith("{") ? 0 : clean.indexOf("\n{");
+        if (start >= 0 && clean.charAt(start) == '\n') start++;
+        int end = clean.lastIndexOf('}');
+        if (start < 0 || end <= start) {
+            throw new IOException(I18n.t(S.nix_err_parse_flake_meta, tailNonEmpty(clean, 200)));
+        }
+        String sub = clean.substring(start, end + 1);
+        JsonStream js = new JsonStream(new ByteArrayInputStream(utf8(sub)));
+        js.expect('{');
+        String path = "", rev = "", lockedRev = "", narHash = "", lockedUrl = "";
+        long lastModified = 0L;
+        List<String> inputStorePaths = Collections.emptyList();
+        while (!js.tryConsume('}')) {
+            String k = js.readString();
+            js.expect(':');
+            if ("path".equals(k) && js.peekNonWs() == '"') path = js.readString();
+            else if ("revision".equals(k) && js.peekNonWs() == '"') rev = js.readString();
+            else if ("url".equals(k) && js.peekNonWs() == '"') lockedUrl = js.readString();
+            else if ("locked".equals(k) && js.peekNonWs() == '{') {
+                js.expect('{');
+                while (!js.tryConsume('}')) {
+                    String lk = js.readString();
+                    js.expect(':');
+                    if ("rev".equals(lk) && js.peekNonWs() == '"') lockedRev = js.readString();
+                    else if ("narHash".equals(lk) && js.peekNonWs() == '"') narHash = js.readString();
+                    else if ("lastModified".equals(lk)) lastModified = js.readLongOrSkip();
+                    else js.skipValue(0);
+                    if (!js.tryConsume(',')) { js.expect('}'); break; }
+                }
+            } else if ("locks".equals(k) && js.peekNonWs() == '{') {
+                inputStorePaths = NixCommonLogic.parseLockInputStorePaths(js);
+            } else {
+                js.skipValue(0);
+            }
+            if (!js.tryConsume(',')) { js.expect('}'); break; }
+        }
+        String finalRev = !rev.isEmpty() ? rev : (!lockedRev.isEmpty() ? lockedRev
+            : (lastModified > 0 ? ("lm" + lastModified) : "local"));
+        return new FlakeMeta(finalRev, isValidNarHash(narHash) ? narHash : "",
+            isValidStorePath(path) ? path : "", lockedUrl, inputStorePaths);
+    }
+
+    public static List<String> parseFlakeLockInputStorePaths(String json) {
+        return NixCommonLogic.parseFlakeLockInputStorePaths(json);
+    }
+
+    static List<SourceSpec> parseCustomSourcesJson(String json) {
+        List<SourceSpec> out = new ArrayList<>();
+        if (json == null || json.trim().isEmpty()) return out;
+        try {
+            JsonStream js = new JsonStream(new ByteArrayInputStream(utf8(json)));
+            js.expect('[');
+            while (!js.tryConsume(']')) {
+                if (js.peekNonWs() == '{') {
+                    js.expect('{');
+                    String id = "", name = "", flakeUrl = "", indexUrl = "", strip = "", cacheId = "";
+                    while (!js.tryConsume('}')) {
+                        String k = js.readString();
+                        js.expect(':');
+                        if ("id".equals(k) && js.peekNonWs() == '"') id = js.readString();
+                        else if ("name".equals(k) && js.peekNonWs() == '"') name = js.readString();
+                        else if ("flakeUrl".equals(k) && js.peekNonWs() == '"') flakeUrl = js.readString();
+                        else if ("indexUrl".equals(k) && js.peekNonWs() == '"') indexUrl = js.readString();
+                        else if ("attrStripPrefix".equals(k) && js.peekNonWs() == '"') strip = js.readString();
+                        else if ("cacheId".equals(k) && js.peekNonWs() == '"') cacheId = js.readString();
+                        else js.skipValue(0);
+                        if (!js.tryConsume(',')) { js.expect('}'); break; }
+                    }
+                    if (isValidSourceId(id) && !isBuiltinSourceId(id)) {
+                        SourceSpec sp = new SourceSpec(id, name, SOURCE_TYPE_FLAKE, flakeUrl, indexUrl, strip, cacheId, false);
+                        if (!sp.flakeUrl.isEmpty()) out.add(sp);
+                    }
+                } else {
+                    js.skipValue(0);
+                }
+                if (!js.tryConsume(',')) { js.expect(']'); break; }
+            }
+        } catch (IOException ignored) {}
+        return out;
+    }
+
+    static String serializeCustomSourcesJson(List<SourceSpec> list) {
+        StringBuilder sb = new StringBuilder("[");
+        boolean first = true;
+        if (list != null) {
+            for (SourceSpec s : list) {
+                if (s == null || s.builtin || !isValidSourceId(s.id) || s.flakeUrl.isEmpty()) continue;
+                if (!first) sb.append(',');
+                first = false;
+                sb.append("{\"id\":").append(jsonStr(s.id))
+                    .append(",\"name\":").append(jsonStr(s.name))
+                    .append(",\"flakeUrl\":").append(jsonStr(s.flakeUrl));
+                if (!s.indexUrl.isEmpty()) sb.append(",\"indexUrl\":").append(jsonStr(s.indexUrl));
+                if (!s.attrStripPrefix.isEmpty()) sb.append(",\"attrStripPrefix\":").append(jsonStr(s.attrStripPrefix));
+                if (!s.cacheId.isEmpty()) sb.append(",\"cacheId\":").append(jsonStr(s.cacheId));
+                sb.append('}');
+            }
+        }
+        return sb.append(']').toString();
+    }
+
+    /* ======================== JSON STATE (SOURCES / MANIFEST / INSTALLED) ======================== */
+
+    public static Map<String, SourceState> parseSourcesJson(String json) {
+        Map<String, SourceState> out = new LinkedHashMap<>();
+        if (json == null || json.trim().isEmpty()) return out;
+        try {
+            JsonStream js = new JsonStream(new ByteArrayInputStream(utf8(json)));
+            js.expect('{');
+            while (!js.tryConsume('}')) {
+                String sid = js.readString();
+                js.expect(':');
+                if (js.peekNonWs() == '{' && isValidSourceId(sid)) {
+                    js.expect('{');
+                    String rev = "", hash = "", sp = "", lockedUrl = "";
+                    long ts = 0L;
+                    List<SourceRev> hist = new ArrayList<>();
+                    while (!js.tryConsume('}')) {
+                        String k = js.readString();
+                        js.expect(':');
+                        if ("rev".equals(k) && js.peekNonWs() == '"') rev = js.readString();
+                        else if ("narHash".equals(k) && js.peekNonWs() == '"') hash = js.readString();
+                        else if ("storePath".equals(k) && js.peekNonWs() == '"') sp = js.readString();
+                        else if ("lockedUrl".equals(k) && js.peekNonWs() == '"') lockedUrl = js.readString();
+                        else if ("updatedAtMs".equals(k)) ts = js.readLongOrSkip();
+                        else if ("history".equals(k) && js.peekNonWs() == '[') {
+                            js.expect('[');
+                            while (!js.tryConsume(']')) {
+                                if (js.peekNonWs() == '{') {
+                                    SourceRev hr = readSourceRev(js);
+                                    if (hr != null && hist.size() < MAX_SOURCE_HISTORY) hist.add(hr);
+                                } else js.skipValue(0);
+                                if (!js.tryConsume(',')) { js.expect(']'); break; }
+                            }
+                        } else js.skipValue(0);
+                        if (!js.tryConsume(',')) { js.expect('}'); break; }
+                    }
+                    out.put(sid, new SourceState(sid, rev, hash, sp, lockedUrl, ts, hist));
+                } else {
+                    js.skipValue(0);
+                }
+                if (!js.tryConsume(',')) { js.expect('}'); break; }
+            }
+        } catch (IOException ignored) {}
+        return out;
+    }
+
+    public static String serializeSourcesJson(Map<String, SourceState> map) {
+        StringBuilder sb = new StringBuilder("{\n");
+        boolean first = true;
+        if (map != null) {
+            for (SourceState s : map.values()) {
+                if (!isValidSourceId(s.sourceId)) continue;
+                if (!first) sb.append(",\n");
+                first = false;
+                sb.append("  ").append(jsonStr(s.sourceId)).append(": {");
+                appendSourceRevFields(sb, s.toRev());
+                if (!s.history.isEmpty()) {
+                    sb.append(",\"history\":[");
+                    for (int i = 0; i < s.history.size(); i++) {
+                        if (i > 0) sb.append(',');
+                        sb.append('{');
+                        appendSourceRevFields(sb, s.history.get(i));
+                        sb.append('}');
+                    }
+                    sb.append(']');
+                }
+                sb.append('}');
+            }
+        }
+        sb.append("\n}\n");
+        return sb.toString();
+    }
+
+    private static SourceRev readSourceRev(JsonStream js) throws IOException {
+        js.expect('{');
+        String rev = "", hash = "", sp = "", lockedUrl = "";
+        long ts = 0L;
+        while (!js.tryConsume('}')) {
+            String k = js.readString();
+            js.expect(':');
+            if ("rev".equals(k) && js.peekNonWs() == '"') rev = js.readString();
+            else if ("narHash".equals(k) && js.peekNonWs() == '"') hash = js.readString();
+            else if ("storePath".equals(k) && js.peekNonWs() == '"') sp = js.readString();
+            else if ("lockedUrl".equals(k) && js.peekNonWs() == '"') lockedUrl = js.readString();
+            else if ("updatedAtMs".equals(k)) ts = js.readLongOrSkip();
+            else js.skipValue(0);
+            if (!js.tryConsume(',')) { js.expect('}'); break; }
+        }
+        return !rev.isEmpty() ? new SourceRev(rev, hash, sp, lockedUrl, ts) : null;
+    }
+
+    private static void appendSourceRevFields(StringBuilder sb, SourceRev r) {
+        sb.append("\"rev\":").append(jsonStr(r.rev))
+            .append(",\"narHash\":").append(jsonStr(r.narHash))
+            .append(",\"storePath\":").append(jsonStr(r.storePath));
+        if (!r.lockedUrl.isEmpty()) sb.append(",\"lockedUrl\":").append(jsonStr(r.lockedUrl));
+        sb.append(",\"updatedAtMs\":").append(r.updatedAtMs);
+    }
+
+    /** Parses Nix 2.23 profile manifest.json (version 3) elements map without spawning nix. */
+    public static Map<String, ProfileElem> parseManifestJson(String json) {
+        Map<String, ProfileElem> out = new LinkedHashMap<>();
+        if (json == null || json.trim().isEmpty()) return out;
+        try {
+            JsonStream js = new JsonStream(new ByteArrayInputStream(utf8(json)));
+            js.expect('{');
+            while (!js.tryConsume('}')) {
+                String k = js.readString();
+                js.expect(':');
+                if ("elements".equals(k) && js.peekNonWs() == '{') {
+                    js.expect('{');
+                    while (!js.tryConsume('}')) {
+                        String ek = js.readString();
+                        js.expect(':');
+                        if (js.peekNonWs() == '{') {
+                            js.expect('{');
+                            String attrPath = "", url = "", origUrl = "";
+                            List<String> sps = new ArrayList<>();
+                            boolean active = true;
+                            int priority = DEFAULT_PROFILE_PRIORITY;
+                            while (!js.tryConsume('}')) {
+                                String fk = js.readString();
+                                js.expect(':');
+                                if ("attrPath".equals(fk) && js.peekNonWs() == '"') attrPath = js.readString();
+                                else if ("url".equals(fk) && js.peekNonWs() == '"') url = js.readString();
+                                else if ("originalUrl".equals(fk) && js.peekNonWs() == '"') origUrl = js.readString();
+                                else if ("active".equals(fk)) active = js.readBooleanOrSkip();
+                                else if ("priority".equals(fk)) {
+                                    int pk = js.peekNonWs();
+                                    if ((pk >= '0' && pk <= '9') || pk == '-') {
+                                        priority = NixCommonLogic.clampProfilePriority(js.readLongOrSkip());
+                                    } else {
+                                        js.skipValue(0);
+                                    }
+                                } else if ("storePaths".equals(fk) && js.peekNonWs() == '[') {
+                                    js.expect('[');
+                                    while (!js.tryConsume(']')) {
+                                        if (js.peekNonWs() == '"') sps.add(js.readString());
+                                        else js.skipValue(0);
+                                        if (!js.tryConsume(',')) { js.expect(']'); break; }
+                                    }
+                                } else js.skipValue(0);
+                                if (!js.tryConsume(',')) { js.expect('}'); break; }
+                            }
+                            if (url.isEmpty()) url = origUrl;
+                            if (active && !ek.isEmpty()) out.put(ek, new ProfileElem(ek, attrPath, url, sps, priority));
+                        } else {
+                            js.skipValue(0);
+                        }
+                        if (!js.tryConsume(',')) { js.expect('}'); break; }
+                    }
+                } else {
+                    js.skipValue(0);
+                }
+                if (!js.tryConsume(',')) { js.expect('}'); break; }
+            }
+        } catch (IOException ignored) {}
+        return out;
+    }
+
+    public static List<InstalledPkg> parseInstalledJson(String json) {
+        List<InstalledPkg> out = new ArrayList<>();
+        if (json == null || json.trim().isEmpty()) return out;
+        try {
+            JsonStream js = new JsonStream(new ByteArrayInputStream(utf8(json)));
+            js.expect('[');
+            while (!js.tryConsume(']')) {
+                if (js.peekNonWs() == '{') {
+                    js.expect('{');
+                    String sid = "", attr = "", rev = "", sp = "", pk = "", ver = "", sref = "", lurl = "";
+                    boolean unfree = false;
+                    List<String> dks = new ArrayList<>();
+                    List<PkgVersion> hist = new ArrayList<>();
+                    while (!js.tryConsume('}')) {
+                        String k = js.readString();
+                        js.expect(':');
+                        if ("sourceId".equals(k) && js.peekNonWs() == '"') sid = js.readString();
+                        else if ("attr".equals(k) && js.peekNonWs() == '"') attr = js.readString();
+                        else if ("rev".equals(k) && js.peekNonWs() == '"') rev = js.readString();
+                        else if ("storePath".equals(k) && js.peekNonWs() == '"') sp = js.readString();
+                        else if ("profileKey".equals(k) && js.peekNonWs() == '"') pk = js.readString();
+                        else if ("version".equals(k) && js.peekNonWs() == '"') ver = js.readString();
+                        else if ("sourceRef".equals(k) && js.peekNonWs() == '"') sref = js.readString();
+                        else if ("lockedUrl".equals(k) && js.peekNonWs() == '"') lurl = js.readString();
+                        else if ("unfree".equals(k)) unfree = js.readBooleanOrSkip();
+                        else if ("desktopKeys".equals(k) && js.peekNonWs() == '[') {
+                            js.expect('[');
+                            while (!js.tryConsume(']')) {
+                                if (js.peekNonWs() == '"') dks.add(js.readString());
+                                else js.skipValue(0);
+                                if (!js.tryConsume(',')) { js.expect(']'); break; }
+                            }
+                        } else if ("history".equals(k) && js.peekNonWs() == '[') {
+                            js.expect('[');
+                            while (!js.tryConsume(']')) {
+                                if (js.peekNonWs() == '{') {
+                                    PkgVersion pv = readPkgVersion(js);
+                                    if (pv != null && hist.size() < MAX_PKG_HISTORY) hist.add(pv);
+                                } else js.skipValue(0);
+                                if (!js.tryConsume(',')) { js.expect(']'); break; }
+                            }
+                        } else js.skipValue(0);
+                        if (!js.tryConsume(',')) { js.expect('}'); break; }
+                    }
+                    if (!attr.isEmpty() || !sp.isEmpty() || !pk.isEmpty()) {
+                        out.add(new InstalledPkg(sid, attr, rev, sp, dks, pk, ver, sref, lurl, unfree, hist,
+                            "", "", DEFAULT_PROFILE_PRIORITY));
+                    }
+                } else {
+                    js.skipValue(0);
+                }
+                if (!js.tryConsume(',')) { js.expect(']'); break; }
+            }
+        } catch (IOException ignored) {}
+        return out;
+    }
+
+    public static String serializeInstalledJson(List<InstalledPkg> list) {
+        StringBuilder sb = new StringBuilder("[\n");
+        boolean first = true;
+        if (list != null) {
+            for (InstalledPkg p : list) {
+                if (!first) sb.append(",\n");
+                first = false;
+                sb.append("  {\"sourceId\":").append(jsonStr(p.sourceId))
+                    .append(",\"attr\":").append(jsonStr(p.attr))
+                    .append(",\"rev\":").append(jsonStr(p.rev))
+                    .append(",\"storePath\":").append(jsonStr(p.storePath))
+                    .append(",\"profileKey\":").append(jsonStr(p.profileKey));
+                if (!p.version.isEmpty()) sb.append(",\"version\":").append(jsonStr(p.version));
+                if (!p.sourceRef.isEmpty()) sb.append(",\"sourceRef\":").append(jsonStr(p.sourceRef));
+                if (!p.lockedUrl.isEmpty()) sb.append(",\"lockedUrl\":").append(jsonStr(p.lockedUrl));
+                if (p.unfree) sb.append(",\"unfree\":true");
+                sb.append(",\"desktopKeys\":[");
+                for (int i = 0; i < p.desktopKeys.size(); i++) {
+                    if (i > 0) sb.append(',');
+                    sb.append(jsonStr(p.desktopKeys.get(i)));
+                }
+                sb.append(']');
+                if (!p.history.isEmpty()) {
+                    sb.append(",\"history\":[");
+                    for (int i = 0; i < p.history.size(); i++) {
+                        if (i > 0) sb.append(',');
+                        PkgVersion h = p.history.get(i);
+                        sb.append("{\"sourceId\":").append(jsonStr(h.sourceId))
+                            .append(",\"attr\":").append(jsonStr(h.attr))
+                            .append(",\"rev\":").append(jsonStr(h.rev))
+                            .append(",\"storePath\":").append(jsonStr(h.storePath));
+                        if (!h.version.isEmpty()) sb.append(",\"version\":").append(jsonStr(h.version));
+                        if (!h.sourceRef.isEmpty()) sb.append(",\"sourceRef\":").append(jsonStr(h.sourceRef));
+                        if (!h.lockedUrl.isEmpty()) sb.append(",\"lockedUrl\":").append(jsonStr(h.lockedUrl));
+                        if (h.unfree) sb.append(",\"unfree\":true");
+                        if (h.installedAtMs > 0) sb.append(",\"installedAtMs\":").append(h.installedAtMs);
+                        sb.append('}');
+                    }
+                    sb.append(']');
+                }
+                sb.append('}');
+            }
+        }
+        sb.append("\n]\n");
+        return sb.toString();
+    }
+
+    private static PkgVersion readPkgVersion(JsonStream js) throws IOException {
+        js.expect('{');
+        String sid = "", attr = "", rev = "", sref = "", lurl = "", sp = "", ver = "";
+        boolean unfree = false;
+        long ts = 0L;
+        while (!js.tryConsume('}')) {
+            String k = js.readString();
+            js.expect(':');
+            if ("sourceId".equals(k) && js.peekNonWs() == '"') sid = js.readString();
+            else if ("attr".equals(k) && js.peekNonWs() == '"') attr = js.readString();
+            else if ("rev".equals(k) && js.peekNonWs() == '"') rev = js.readString();
+            else if ("sourceRef".equals(k) && js.peekNonWs() == '"') sref = js.readString();
+            else if ("lockedUrl".equals(k) && js.peekNonWs() == '"') lurl = js.readString();
+            else if ("storePath".equals(k) && js.peekNonWs() == '"') sp = js.readString();
+            else if ("version".equals(k) && js.peekNonWs() == '"') ver = js.readString();
+            else if ("unfree".equals(k)) unfree = js.readBooleanOrSkip();
+            else if ("installedAtMs".equals(k)) ts = js.readLongOrSkip();
+            else js.skipValue(0);
+            if (!js.tryConsume(',')) { js.expect('}'); break; }
+        }
+        return !sp.isEmpty() ? new PkgVersion(sid, attr, rev, sref, lurl, sp, ver, unfree, ts) : null;
+    }
+
+    /** Reconciles installed.json against the live profile manifest so CLI additions/removals stay accurate. */
+    public static List<InstalledPkg> mergeInstalled(List<InstalledPkg> saved, Map<String, ProfileElem> manifest) {
+        Map<String, ProfileElem> live = manifest != null ? manifest : Collections.emptyMap();
+        Map<String, String> byStorePath = new HashMap<>();
+        for (ProfileElem e : live.values()) {
+            for (String sp : e.storePaths) byStorePath.putIfAbsent(sp, e.key);
+        }
+        List<InstalledPkg> out = new ArrayList<>();
+        Map<String, Boolean> claimed = new HashMap<>();
+        if (saved != null) {
+            for (InstalledPkg p : saved) {
+                String liveKey = null;
+                if (!p.profileKey.isEmpty() && live.containsKey(p.profileKey)) liveKey = p.profileKey;
+                else if (!p.storePath.isEmpty()) liveKey = byStorePath.get(p.storePath);
+                if (liveKey == null || claimed.containsKey(liveKey)) continue;
+                claimed.put(liveKey, Boolean.TRUE);
+                ProfileElem le = live.get(liveKey);
+                String sp = (le != null && !le.storePaths.contains(p.storePath) && !le.primaryStorePath().isEmpty())
+                    ? le.primaryStorePath() : p.storePath;
+                String mAttr = le != null ? stripSystemAttrPrefix(le.attrPath) : "";
+                String mUrl = le != null ? le.url : "";
+                int prio = le != null ? le.priority : DEFAULT_PROFILE_PRIORITY;
+                out.add(new InstalledPkg(p.sourceId, p.attr, p.rev, sp, p.desktopKeys, liveKey,
+                    p.version, p.sourceRef, p.lockedUrl, p.unfree, p.history, mAttr, mUrl, prio));
+            }
+        }
+        for (ProfileElem e : live.values()) {
+            if (claimed.containsKey(e.key)) continue;
+            String mAttr = stripSystemAttrPrefix(e.attrPath);
+            String displayAttr = !mAttr.isEmpty() ? mAttr : e.key;
+            out.add(new InstalledPkg("", displayAttr, "", e.primaryStorePath(), Collections.emptyList(), e.key,
+                "", "", "", false, Collections.emptyList(), mAttr, e.url, e.priority));
+        }
+        out.sort(Comparator.comparing((InstalledPkg p) -> !p.isManaged())
+            .thenComparing(p -> p.displayTitle().toLowerCase(Locale.ROOT)));
+        return out;
+    }
+
+    /** Matches a parsed {@link NixCommonLogic.ProfileConflict} back to the live profile manifest element. */
+    public static ProfileElem findConflictingElem(NixCommonLogic.ProfileConflict conflict, Map<String, ProfileElem> manifest) {
+        if (conflict == null || manifest == null || manifest.isEmpty()) return null;
+        if (!conflict.existingProfileKey.isEmpty()) {
+            ProfileElem byKey = manifest.get(conflict.existingProfileKey);
+            if (byKey != null) {
+                if (conflict.existingStorePath.isEmpty() || byKey.storePaths.contains(conflict.existingStorePath)) {
+                    return byKey;
+                }
+            }
+        }
+        if (!conflict.existingStorePath.isEmpty()) {
+            for (ProfileElem e : manifest.values()) {
+                if (e != null && e.storePaths.contains(conflict.existingStorePath)) return e;
+            }
+        }
+        return !conflict.existingProfileKey.isEmpty() ? manifest.get(conflict.existingProfileKey) : null;
+    }
+
+    /**
+     * Computes collision-free coexistence priorities {@code [preferNew, preferExisting]} across the whole
+     * live profile manifest (excluding {@code excludeProfileKey} when replacing an existing package),
+     * avoiding cascading collisions when multiple priorities are already in use.
+     */
+    public static int[] computeCoexistPriorities(NixCommonLogic.ProfileConflict conflict,
+                                          Map<String, ProfileElem> manifest,
+                                          String excludeProfileKey) {
+        int baseNew = conflict != null ? conflict.prioritizeNewPriority : (DEFAULT_PROFILE_PRIORITY - 1);
+        int baseExisting = conflict != null ? conflict.prioritizeExistingPriority : (DEFAULT_PROFILE_PRIORITY + 1);
+        long minPrio = conflict != null ? conflict.conflictPriority : DEFAULT_PROFILE_PRIORITY;
+        long maxPrio = conflict != null ? conflict.conflictPriority : DEFAULT_PROFILE_PRIORITY;
+        if (manifest != null) {
+            for (ProfileElem e : manifest.values()) {
+                if (e == null) continue;
+                if (excludeProfileKey != null && !excludeProfileKey.isEmpty() && excludeProfileKey.equals(e.key)) {
+                    continue;
+                }
+                if (e.priority < minPrio) minPrio = e.priority;
+                if (e.priority > maxPrio) maxPrio = e.priority;
+            }
+        }
+        int preferNew = NixCommonLogic.clampProfilePriority(Math.min((long) baseNew, minPrio - 1L));
+        int preferExisting = NixCommonLogic.clampProfilePriority(Math.max((long) baseExisting, maxPrio + 1L));
+        return new int[]{ preferNew, preferExisting };
+    }
+
+    static String jsonStr(String s) {
+        if (s == null) return "\"\"";
+        StringBuilder sb = new StringBuilder(s.length() + 4);
+        sb.append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '"') sb.append("\\\"");
+            else if (c == '\\') sb.append("\\\\");
+            else if (c == '\n') sb.append("\\n");
+            else if (c == '\r') sb.append("\\r");
+            else if (c == '\t') sb.append("\\t");
+            else if (c < 0x20) sb.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
+            else sb.append(c);
+        }
+        sb.append('"');
+        return sb.toString();
+    }
+
+    /* ======================== MINIMAL BYTE-BUFFERED JSON STREAM ======================== */
+
+    public static final class JsonStream extends today.honkai.oronix.core.JsonStream {
+        public JsonStream(InputStream in) {
+            super(in);
+        }
+    }
+}

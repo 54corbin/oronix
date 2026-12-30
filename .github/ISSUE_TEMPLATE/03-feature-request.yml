@@ -1,0 +1,68 @@
+name: "✨ Feature Request & Suggestion / 功能建议与体验改进"
+description: "Propose a new feature, UX improvement, or workflow idea / 提出新功能构想、交互优化或使用建议"
+title: "[Feat]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Chinese welcome / 支持中文或英文填写。Scope: non-root Android, ~1.4 MB zero-AndroidX, zero Accessibility/USB perms in main APK, no kernel `systemd`/Docker/FUSE.
+        Presets/recipes → [`oronix-packages`](https://github.com/Era-Nova/oronix-packages) · GPU drivers → [`oronix-gpu`](https://github.com/Era-Nova/oronix-gpu)
+
+  - type: checkboxes
+    id: precheck
+    attributes:
+      label: "Before Submitting / 提交前确认"
+      options:
+        - label: "Searched existing issues & docs / 已搜索现有 Issue 与文档，确认未重复"
+          required: true
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: "Category / 所属方向"
+      options:
+        - "janux Runtime & Compatibility / 运行时与 Linux 兼容"
+        - "Wayland / X11 / Desktop WM / 窗口与桌面"
+        - "GPU & Rendering / GPU 加速与渲染"
+        - "Nix Store / Instances / Presets / Backup / 商店、实例与备份"
+        - "Input / Keyboard / IME / Stylus / 输入法、键盘与手写笔"
+        - "External Display / Tablet Mode / Virtual Display / 外接投屏、数位板与虚拟屏"
+        - "Audio / Gamepad / USB / Portal / 音频、手柄、USB 与文件互通"
+        - "UI / UX / Settings / 界面交互与设置"
+        - "Security / Privacy / Reliability / 安全、隐私与保活"
+        - "Other / 其他"
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Use Case & Problem / 使用场景与痛点"
+      description: "What scenario are you in and what friction do you hit? / 你在什么场景下遇到了什么不便？"
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "Proposed Solution / 期望方案"
+      description: "Describe expected behavior, UI entry, or setting / 描述期望的功能行为、界面入口或配置方式。"
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "Alternatives & Context / 备选方案或参考"
+      description: "Current workarounds, mockups, or upstream links / 现有变通方式、草图或参考链接（可选）。"
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: "Contribution / 参与意愿（可选）"
+      options:
+        - label: "I am willing to submit a PR for this / 我愿意为此提交 PR"

@@ -402,14 +402,6 @@ public final class AppCatalog {
         }
     }
 
-    public static LinuxApp findAppNoRescan(Instance inst, String appKey) {
-        if (inst == null || appKey == null || appKey.isEmpty()) return null;
-        for (LinuxApp a : scan(inst, false)) {
-            if (appKey.equals(a.key)) return a;
-        }
-        return null;
-    }
-
     public static LinuxApp findApp(Instance inst, String appKey) {
         if (inst == null || appKey == null || appKey.isEmpty()) return null;
         for (LinuxApp a : scan(inst, false)) {
@@ -428,7 +420,7 @@ public final class AppCatalog {
     }
 
     public static String buildLaunchScript(Context ctx, Instance inst, LinuxApp app) {
-        AppCompatStore.ensureLoaded(ctx);
+        PackagesRootStore.ensureLoaded(ctx);
         Instance.AppOverride ov = inst.appOverrides.get(app.key);
         boolean glycin = inst.effectiveAppGlycin(ctx, app.key);
         boolean sandbox = inst.effectiveAppSandbox(ctx, app.key);

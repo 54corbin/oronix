@@ -1,34 +1,41 @@
 package today.honkai.oronix.portal;
 
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.provider.Settings;
+import android.text.format.DateFormat;
 import android.util.Log;
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import today.honkai.oronix.core.AppLogStore;
+import java.util.function.Supplier;
 import today.honkai.oronix.core.MirrorLogic;
+import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.display.DisplayPrefs;
 import today.honkai.oronix.display.ExternalDisplayController;
 import today.honkai.oronix.display.ExternalDisplayLogic;
 import today.honkai.oronix.distro.Instance;
+import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.distro.SharedNixStore;
-import today.honkai.oronix.platform.CastServer;
-import today.honkai.oronix.ui.UiKit;
+import today.honkai.oronix.platform.GuestProcessLauncher;
+import today.honkai.oronix.widget.UiKit;
 
 /**
  * Thin coordinator for the per-instance {@code xdg-desktop-portal} bridge.
  *
  * Delegates D-Bus supervision to {@link PortalDbusSession}, {@code OpenURI} to {@link PortalOpenUri},
- * and {@code FileChooser} / {@code SaveWatcher} to {@link PortalFileChooser}.
+ * {@code FileChooser} to {@link PortalFileChooser}, and desktop notifications
+ * ({@code org.freedesktop.Notifications} + {@code org.freedesktop.portal.Notification}) to
+ * {@link PortalNotification}.
  *
  * shortcut: OpenURI supports URI schemes and OpenFile Unix FDs inside instance home via
  * OronixDocumentsProvider (OpenDirectory remains unsupported); add OpenDirectory if needed.
- * shortcut: SAF-staged OpenFile copies are one-way read snapshots, SaveFile syncs on
- * CLOSE_WRITE/MOVED_TO (not live FUSE), and directory=true requires a readable host bind
- * (e.g. MANAGE_EXTERNAL_STORAGE + /mnt/sdcard); replace with a FUSE document portal if needed.
  */
 public final class PortalBridge {
     private static final String TAG = "Oronix";
@@ -38,6 +45,7 @@ public final class PortalBridge {
 
     public static void refreshNotificationChannel(Context ctx) {
         PortalDbusSession.refreshNotificationChannel(ctx);
+        PortalNotification.refreshNotificationChannels(ctx);
     }
 
     static String findDbusDaemon(File rootfs) {
@@ -53,6 +61,34 @@ public final class PortalBridge {
         return mode == Configuration.UI_MODE_NIGHT_YES ? 1 : 2;
     }
 
+    static Boolean currentIs24HourFormat(Context ctx) {
+        if (ctx == null) return null;
+        try {
+            return DateFormat.is24HourFormat(ctx);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static boolean currentAnimationsEnabled(Context ctx) {
+        if (ctx == null) return true;
+        try {
+            ContentResolver cr = ctx.getContentResolver();
+            if (cr == null) return true;
+            float scale = Settings.Global.getFloat(cr, Settings.Global.ANIMATOR_DURATION_SCALE, 1.0f);
+            return Float.isNaN(scale) || scale > 0.0f;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    static DbusCodec.PortalSettings currentPortalSettings(Context ctx, Configuration cfg) {
+        return new DbusCodec.PortalSettings(
+            currentColorScheme(ctx, cfg),
+            currentIs24HourFormat(ctx),
+            currentAnimationsEnabled(ctx));
+    }
+
     public static void notifyThemeChanged(Context ctx, Configuration cfg) {
         if (SESSIONS.isEmpty() || ctx == null) return;
         int scheme = currentColorScheme(ctx, cfg);
@@ -60,15 +96,24 @@ public final class PortalBridge {
     }
 
     static boolean shouldUseNativeFileChooser(Context ctx) {
-        String mode = ctx != null ? PrefsStore.getFileDialogMode(ctx) : ExternalDisplayLogic.DEFAULT_FILE_DIALOG_MODE;
+        String mode = ctx != null ? DisplayPrefs.getFileDialogMode(ctx) : ExternalDisplayLogic.DEFAULT_FILE_DIALOG_MODE;
         return PortalFileChooserLogic.shouldUseNativeChooser(
-            mode, ExternalDisplayController.isProjecting(), CastServer.isClientConnected());
+            mode, ExternalDisplayController.isProjecting());
     }
 
     static boolean shouldExportGtkUsePortal(Context ctx) {
-        String mode = ctx != null ? PrefsStore.getFileDialogMode(ctx) : ExternalDisplayLogic.DEFAULT_FILE_DIALOG_MODE;
+        String mode = ctx != null ? DisplayPrefs.getFileDialogMode(ctx) : ExternalDisplayLogic.DEFAULT_FILE_DIALOG_MODE;
         return PortalFileChooserLogic.shouldExportGtkUsePortal(
-            mode, ExternalDisplayController.isProjecting(), CastServer.isClientConnected());
+            mode, ExternalDisplayController.isProjecting());
+    }
+
+    /** Returns instances whose apps cannot save or pick folders while GTK is routed through the portal. */
+    public static List<String> instancesWithoutLinuxDialog(Context ctx) {
+        List<String> names = new ArrayList<>();
+        for (Instance inst : InstanceStore.list(ctx)) {
+            if (!PortalFileChooser.hasLinuxDialog(inst)) names.add(inst.name);
+        }
+        return names;
     }
 
     public static boolean hasActivePicker() {
@@ -84,11 +129,11 @@ public final class PortalBridge {
         for (Session s : SESSIONS.values()) s.dbus.syncGtkPortalMarker(exportGtkPortal);
     }
 
-    public static Session start(Context ctx, Instance inst, String janux, File rtDir, String[] binds) {
+    public static Session start(Context ctx, Instance inst, File rtDir, String[] binds,
+                                Supplier<String> displaySource, Map<String, String> initialActivationEnv) {
         String dbusBin = PortalDbusSession.findDbusDaemon(inst.rootfsDir());
         if (dbusBin == null) return null;
 
-        /* Close any previous session first so SaveWatchers flush before portalDir is cleaned. */
         Session prev = SESSIONS.remove(inst.id);
         if (prev != null) prev.close();
 
@@ -101,23 +146,23 @@ public final class PortalBridge {
         xdgOpenFile.delete();
         useAndroidMarker.delete();
         legacyNoFileChooserMarker.delete();
-        PortalFileChooser.cleanPortalDir(portalDir);
+        PosixFs.deleteRecursive(portalDir);
 
-        int[] pair = PortalDbusSession.spawnDaemon(inst, dbusBin, janux, binds);
-        if (pair == null || pair.length < 2 || pair[0] < 0) {
+        GuestProcessLauncher.SpawnedProcess proc = PortalDbusSession.spawnDaemon(ctx, inst, dbusBin, binds);
+        if (proc == null) {
             Log.w(TAG, "Failed to spawn dbus-daemon for " + inst.id);
             return null;
         }
 
         String nixProfileDir = MirrorLogic.nixInstanceProfilePath(SharedNixStore.safeNixId(inst.id));
         PortalDbusSession dbus = new PortalDbusSession(
-            ctx.getApplicationContext(), inst, janux, nixProfileDir, rtDir, busFile, xdgOpenFile,
-            binds.clone(), pair[1], PortalDbusSession.readMachineId(inst.rootfsDir()));
-        Session sess = new Session(dbus, portalDir);
+            ctx.getApplicationContext(), inst, nixProfileDir, rtDir, busFile, xdgOpenFile,
+            binds.clone(), proc.pid, PortalDbusSession.readMachineId(inst.rootfsDir()), initialActivationEnv);
+        Session sess = new Session(dbus, portalDir, displaySource);
         Session raced = SESSIONS.put(inst.id, sess);
         if (raced != null) raced.close();
 
-        sess.start(pair[0]);
+        sess.start(proc.fd);
         return sess;
     }
 
@@ -137,11 +182,13 @@ public final class PortalBridge {
         final PortalDbusSession dbus;
         final File portalDir;
         final PortalFileChooser fileChooser;
+        final PortalNotification notifications;
 
-        Session(PortalDbusSession dbus, File portalDir) {
+        Session(PortalDbusSession dbus, File portalDir, Supplier<String> displaySource) {
             this.dbus = dbus;
             this.portalDir = portalDir;
-            this.fileChooser = new PortalFileChooser(dbus, portalDir);
+            this.fileChooser = new PortalFileChooser(dbus, portalDir, displaySource);
+            this.notifications = new PortalNotification(dbus);
         }
 
         void start(int pipeFd) {
@@ -160,26 +207,23 @@ public final class PortalBridge {
             if (!dbus.markClosed()) return;
             SESSIONS.remove(dbus.instanceId, this);
             fileChooser.cancelAllPending();
+            notifications.closeAll();
             dbus.closeTransportAndDaemon();
-            boolean flushed = fileChooser.closeSaveWatchers(true);
             dbus.cleanRuntimeFiles();
-            PortalFileChooser.cleanPortalDir(portalDir);
-            if (!flushed) {
-                Log.w(TAG, "Portal SaveFile flush timed out on close for " + dbus.instanceId + "; continuing in background");
-                AppLogStore.append(dbus.instanceId, AppLogStore.CAT_EVENT, "portal",
-                    "Some SaveFile writebacks are slow; continuing in background");
-            }
+            PosixFs.deleteRecursive(portalDir);
         }
 
         @Override
         public void onDisconnected() {
             fileChooser.cancelAllPending();
+            notifications.closeAll();
         }
 
         @Override
         public void onDaemonExited() {
             SESSIONS.remove(dbus.instanceId, this);
             fileChooser.cancelAllPending();
+            notifications.closeAll();
         }
 
         @Override
@@ -208,6 +252,14 @@ public final class PortalBridge {
                     }
                     return;
                 }
+                if (DbusCodec.NOTIFICATIONS_PATH.equals(path)) {
+                    if (iface.isEmpty() || DbusCodec.IFACE_FDO_NOTIFICATIONS.equals(iface)) {
+                        notifications.handleFdoCall(m, member);
+                    } else {
+                        dbus.sendError(m, "org.freedesktop.DBus.Error.UnknownInterface", iface);
+                    }
+                    return;
+                }
                 if (!DbusCodec.PORTAL_PATH.equals(path)) {
                     dbus.sendError(m, "org.freedesktop.DBus.Error.UnknownObject", path);
                     return;
@@ -220,6 +272,8 @@ public final class PortalBridge {
                     PortalOpenUri.handle(dbus, m, member);
                 } else if (DbusCodec.IFACE_FILE_CHOOSER.equals(iface)) {
                     fileChooser.handleCall(m, member);
+                } else if (DbusCodec.IFACE_NOTIFICATION.equals(iface)) {
+                    notifications.handlePortalCall(m, member);
                 } else if (iface.isEmpty()) {
                     dbus.sendError(m, "org.freedesktop.DBus.Error.UnknownMethod", member);
                 } else {
@@ -277,35 +331,20 @@ public final class PortalBridge {
 
         private void handleSettings(DbusCodec.Message m, String member) throws IOException {
             DbusCodec.Reader r = m.bodyReader();
-            int scheme = currentColorScheme(dbus.ctx, null);
-            dbus.lastColorScheme = scheme;
+            DbusCodec.PortalSettings settings = currentPortalSettings(dbus.ctx, null);
+            dbus.lastColorScheme = settings.colorScheme;
             if ("ReadAll".equals(member)) {
                 List<String> patterns = r.readStringArray();
-                DbusCodec.Writer w = new DbusCodec.Writer();
-                int[] outer = w.beginArray(8);
-                if (DbusCodec.matchesNamespace(PortalDbusSession.NS_APPEARANCE, patterns)) {
-                    w.align(8);
-                    w.writeString(PortalDbusSession.NS_APPEARANCE);
-                    int[] inner = w.beginArray(8);
-                    w.align(8);
-                    w.writeString(PortalDbusSession.KEY_COLOR_SCHEME);
-                    w.writeVariantUint32(scheme);
-                    w.endArray(inner);
-                }
-                w.endArray(outer);
-                dbus.sendReply(m, "a{sa{sv}}", w.toByteArray());
+                dbus.sendReply(m, "a{sa{sv}}", DbusCodec.encodeSettingsReadAll(settings, patterns));
             } else if ("Read".equals(member) || "ReadOne".equals(member)) {
                 String ns = r.readString();
                 String key = r.readString();
-                if (!PortalDbusSession.NS_APPEARANCE.equals(ns)
-                        || !PortalDbusSession.KEY_COLOR_SCHEME.equals(key)) {
+                byte[] body = DbusCodec.encodeSettingsValue(settings, ns, key, "Read".equals(member));
+                if (body == null) {
                     dbus.sendError(m, "org.freedesktop.portal.Error.NotFound", "Requested setting not found");
                     return;
                 }
-                DbusCodec.Writer w = new DbusCodec.Writer();
-                if ("Read".equals(member)) w.writeVariantDoubleUint32(scheme);
-                else w.writeVariantUint32(scheme);
-                dbus.sendReply(m, "v", w.toByteArray());
+                dbus.sendReply(m, "v", body);
             } else {
                 dbus.sendError(m, "org.freedesktop.DBus.Error.UnknownMethod", member);
             }

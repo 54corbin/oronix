@@ -1,0 +1,1290 @@
+package today.honkai.oronix.core;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import today.honkai.oronix.core.GuestConfigLogic;
+import today.honkai.oronix.core.GuestScriptAssets;
+import today.honkai.oronix.core.MirrorLogic;
+import today.honkai.oronix.core.NixCommonLogic;
+
+/** Standalone host unit test for NixStoreLogic (no Android/JUnit dependencies). */
+public final class NixStoreLogicTest {
+    private static void check(boolean cond, String msg) {
+        if (!cond) throw new AssertionError("FAIL: " + msg);
+    }
+
+    private static ByteArrayInputStream bytes(String s) {
+        return new ByteArrayInputStream(s.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static NixStoreLogic.InstalledPkg installedPkg(
+            String sourceId, String attr, String rev, String storePath,
+            List<String> desktopKeys, String profileKey) {
+        return installedPkg(sourceId, attr, rev, storePath, desktopKeys, profileKey,
+            "", "", "", false, Collections.emptyList());
+    }
+
+    private static NixStoreLogic.InstalledPkg installedPkg(
+            String sourceId, String attr, String rev, String storePath,
+            List<String> desktopKeys, String profileKey, String version,
+            String sourceRef, String lockedUrl, boolean unfree, List<NixStoreLogic.PkgVersion> history) {
+        return new NixStoreLogic.InstalledPkg(sourceId, attr, rev, storePath, desktopKeys, profileKey,
+            version, sourceRef, lockedUrl, unfree, history, "", "", NixStoreLogic.DEFAULT_PROFILE_PRIORITY);
+    }
+
+    public static void main(String[] args) throws Exception {
+        /* 1. Default rev/narHash/storePath consistency */
+        check("39b5f66b5e5b20ccd09f8bb68dfb44126068fe94".equals(NixStoreLogic.DEFAULT_REV),
+            "DEFAULT_REV matches the nixpkgs the packages channel pins");
+        check("sha256-vrZ57D6py3H5lm1PIVOoIsn2MKetRMkXCz/YKuyb19A=".equals(NixStoreLogic.DEFAULT_NAR_HASH),
+            "DEFAULT_NAR_HASH matches pinned oronix-packages nixpkgs");
+        check(NixCommonLogic.fixedOutputSourceStorePath(NixStoreLogic.DEFAULT_NAR_HASH, "source")
+                .equals(NixStoreLogic.DEFAULT_STORE_PATH),
+            "DEFAULT_STORE_PATH matches fixedOutputSourceStorePath(DEFAULT_NAR_HASH, source)");
+
+        /* 2. Validation & SourceState flakeRef encoding */
+        check(NixStoreLogic.isValidSourceId("nixos-unstable"), "valid sourceId");
+        check(!NixStoreLogic.isValidSourceId("../bad"), "rejects traversal sourceId");
+        check(!NixStoreLogic.isValidSourceId("Bad"), "rejects uppercase sourceId");
+        check(NixStoreLogic.parseGitRevision("  39B5F66B5E5B20CCD09F8BB68DFB44126068FE94\n")
+            .equals(NixStoreLogic.DEFAULT_REV), "normalizes git-revision");
+        check(NixStoreLogic.parseGitRevision("<html>error</html>").isEmpty(), "rejects html rev");
+        check(NixStoreLogic.isValidNarHash(NixStoreLogic.DEFAULT_NAR_HASH), "valid narHash");
+        check(NixStoreLogic.isValidNarHash("sha256-HdEanAha7Eka0V3X9gimwgH+rRwNQfgO/2MKego1Xoc="), "valid narHash with +");
+        check(!NixStoreLogic.isValidNarHash("md5-abc"), "rejects non-sha256");
+        check(NixStoreLogic.isValidStorePath(NixStoreLogic.DEFAULT_STORE_PATH), "valid storePath");
+        check(!NixStoreLogic.isValidStorePath("/nix/store/abc/sub"), "rejects nested storePath");
+        check(NixStoreLogic.isValidAttr("aroccPackages.\"0-unstable-2026-04-02\""), "allows quoted attr segment");
+        check(!NixStoreLogic.isValidAttr("foo#bar"), "rejects # in attr");
+        check(!NixStoreLogic.isValidAttr("foo bar"), "rejects space in attr");
+        check(!NixStoreLogic.isValidAttr("foo\nbar"), "rejects newline in attr");
+
+        NixStoreLogic.SourceState def = NixStoreLogic.SourceState.defaultFor("nixos-unstable");
+        check(def.flakeRef(true).equals(
+            "path:/nix/store/vgmdc5mrvn9byp027m0pyj4rixgciw5r-source?narHash=sha256-vrZ57D6py3H5lm1PIVOoIsn2MKetRMkXCz/YKuyb19A%3D"),
+            "default flakeRef prefers local path when present");
+        check(def.flakeRef(false).equals(
+            "github:NixOS/nixpkgs/39b5f66b5e5b20ccd09f8bb68dfb44126068fe94?narHash=sha256-vrZ57D6py3H5lm1PIVOoIsn2MKetRMkXCz/YKuyb19A%3D"),
+            "default flakeRef falls back to github when absent");
+        NixStoreLogic.SourceState unpacked = new NixStoreLogic.SourceState(
+            "nixos-unstable", "0bb827230bb827230bb827230bb827230bb82723",
+            "sha256-HdEanAha7Eka0V3X9gimwgH+rRwNQfgO/2MKego1Xoc=",
+            "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-nixpkgs-0bb82723", 1234L);
+        check(unpacked.flakeRef(true).contains("narHash=sha256-HdEanAha7Eka0V3X9gimwgH%2BrRwNQfgO/2MKego1Xoc%3D"),
+            "encodes + and = in narHash");
+        check(unpacked.flakeRef(false).isEmpty(), "non-default missing storePath requires refresh");
+        NixStoreLogic.SourceState indexed = new NixStoreLogic.SourceState(
+            "nixos-unstable", "08188e72276848880a783b2a36619fe3766f3173",
+            "sha256-RyqXT19cGiIB62mtaHsO+FqelbvC+LbF0q211xQyCxY=", "", 1234L);
+        check(indexed.flakeRef(false).equals("github:NixOS/nixpkgs/08188e72276848880a783b2a36619fe3766f3173"
+            + "?narHash=sha256-RyqXT19cGiIB62mtaHsO%2BFqelbvC%2BLbF0q211xQyCxY%3D"),
+            "revision locked from the index evaluates from GitHub");
+
+        /* 3. Streaming packages.json trimmer */
+        String sampleJson = "{\n"
+            + "  \"version\": 2,\n"
+            + "  \"ignored\": [1, {\"nested\": \"a\\\"b\\\\c\"}, true, null],\n"
+            + "  \"packages\": {\n"
+            + "    \"foot\": {\"pname\":\"foot\",\"version\":\"1.28.0\",\"meta\":{\"description\":\"Fast\\tWayland\\nterminal \\u2014 \\ud83d\\ude80\",\"unfree\":false,\"broken\":false,\"platforms\":[\"x86_64-linux\",\"aarch64-linux\"]}},\n"
+            + "    \"vscode\": {\"pname\":\"vscode\",\"version\":\"1.150.0\",\"meta\":{\"description\":\"Code editor 中文\",\"unfree\":true,\"available\":false,\"unsupported\":true,\"platforms\":[\"aarch64-linux\"]}},\n"
+            + "    \"wpsoffice\": {\"pname\":\"wpsoffice\",\"version\":\"11.1\",\"meta\":{\"description\":\"Office\",\"unfree\":true,\"platforms\":[\"x86_64-linux\"]}},\n"
+            + "    \"noplat\": {\"pname\":\"noplat\",\"version\":\"1.0\",\"meta\":{\"description\":\"No platforms\"}},\n"
+            + "    \"emptyplat\": {\"pname\":\"emptyplat\",\"version\":\"1.0\",\"meta\":{\"platforms\":[]}},\n"
+            + "    \"objplat\": {\"pname\":\"objplat\",\"version\":\"1.0\",\"meta\":{\"platforms\":[{\"kernel\":{\"name\":\"linux\"}}]}},\n"
+            + "    \"qemu\": {\"pname\":\"qemu\",\"version\":\"9\",\"meta\":{\"platforms\":[{\"cpu\":{\"bits\":64},\"kernel\":{\"execFormat\":{\"name\":\"elf\"},\"families\":{},\"name\":\"linux\"}}]}},\n"
+            + "    \"x86obj\": {\"pname\":\"x86obj\",\"version\":\"1\",\"meta\":{\"platforms\":[{\"cpu\":{\"family\":\"x86\"},\"kernel\":{\"name\":\"linux\"}}]}},\n"
+            + "    \"armobj\": {\"pname\":\"armobj\",\"version\":\"1\",\"meta\":{\"platforms\":[{\"cpu\":{\"family\":\"arm\"},\"kernel\":{\"name\":\"linux\"}}]}},\n"
+            + "    \"bsdobj\": {\"pname\":\"bsdobj\",\"version\":\"1\",\"meta\":{\"platforms\":[{\"cpu\":{\"bits\":64},\"kernel\":{\"families\":{\"bsd\":{\"name\":\"bsd\"}}}}]}},\n"
+            + "    \"gnuabi\": {\"pname\":\"gnuabi\",\"version\":\"1\",\"meta\":{\"platforms\":[{\"abi\":{\"name\":\"gnueabihf\"}},{\"abi\":{\"name\":\"gnu\"}}]}},\n"
+            + "    \"unknownobj\": {\"pname\":\"unknownobj\",\"version\":\"1\",\"meta\":{\"platforms\":[{\"vendor\":{\"name\":\"unknown\"}}]}},\n"
+            + "    \"brokenpkg\": {\"pname\":\"brokenpkg\",\"version\":\"1.0\",\"meta\":{\"broken\":true,\"platforms\":[\"aarch64-linux\"]}},\n"
+            + "    \"aroccPackages.\\\"0-dev\\\"\": {\"pname\":\"arocc\",\"version\":\"0\",\"meta\":{\"platforms\":[\"aarch64-linux\"]}}\n"
+            + "  }\n"
+            + "}\n";
+        ByteArrayOutputStream tsvOut = new ByteArrayOutputStream();
+        int[] lastProg = { -1 };
+        int written = NixStoreLogic.trimPackagesJson(bytes(sampleJson), tsvOut, "aarch64-linux", n -> lastProg[0] = n);
+        String tsv = tsvOut.toString(StandardCharsets.UTF_8);
+        check(written == 8 && lastProg[0] == 8, "writes 8 matching aarch64 packages, got " + written + ":\n" + tsv);
+        check(tsv.contains("foot\tfoot\t1.28.0\t0\tFast Wayland terminal \u2014 \uD83D\uDE80\n"),
+            "escapes, surrogate pair, and TSV sanitization");
+        check(tsv.contains("vscode\tvscode\t1.150.0\t1\tCode editor 中文\n"),
+            "keeps unfree even when available=false/unsupported=true");
+        check(tsv.contains("noplat\tnoplat\t1.0\t0\tNo platforms\n"), "keeps missing platforms");
+        check(tsv.contains("aroccPackages.\"0-dev\"\tarocc\t0\t0\t\n"), "keeps quoted attr");
+        check(tsv.contains("objplat\t") && tsv.contains("qemu\t") && tsv.contains("armobj\t") && tsv.contains("gnuabi\t"),
+            "matches compatible structured meta.platforms objects on aarch64-linux");
+        check(!tsv.contains("wpsoffice") && !tsv.contains("emptyplat") && !tsv.contains("x86obj")
+            && !tsv.contains("bsdobj") && !tsv.contains("unknownobj") && !tsv.contains("brokenpkg"),
+            "filters x86-only, empty, incompatible object platforms, and broken");
+        ByteArrayOutputStream x86Out = new ByteArrayOutputStream();
+        NixStoreLogic.trimPackagesJson(bytes(sampleJson), x86Out, "x86_64-linux", null);
+        String x86Tsv = x86Out.toString(StandardCharsets.UTF_8);
+        check(x86Tsv.contains("x86obj\t") && x86Tsv.contains("qemu\t") && !x86Tsv.contains("armobj\t"),
+            "matches x86 structured object platforms on x86_64-linux");
+
+        boolean failed = false;
+        try {
+            NixStoreLogic.trimPackagesJson(bytes("{\"version\":2}"), new ByteArrayOutputStream(), "aarch64-linux", null);
+        } catch (IOException e) { failed = true; }
+        check(failed, "rejects JSON without packages");
+        failed = false;
+        try {
+            NixStoreLogic.trimPackagesJson(bytes("{\"packages\":{\"a\":{\"pname\":\"a"), new ByteArrayOutputStream(), "aarch64-linux", null);
+        } catch (IOException e) { failed = true; }
+        check(failed, "rejects truncated JSON");
+
+        /* 4. TSV search & ranking */
+        String idx = ""
+            + "desc-hit\tdesc-hit\t1\t0\tA super foot terminal helper\n"
+            + "libfoot\tlibfoot\t1\t0\tLibrary\n"
+            + "foot-themes\tfoot-themes\t1\t0\tThemes\n"
+            + "python3Packages.foot\tfoot\t0.1\t0\tPython wrapper\n"
+            + "foot\tfoot\t1.28.0\t0\tFast Wayland terminal\n"
+            + "kitty\tkitty\t0.51\t0\tGPU terminal emulator\n";
+        check(NixStoreLogic.countLines(bytes(idx)) == 6, "countLines");
+        NixStoreLogic.SearchResult sr = NixStoreLogic.searchIndex(bytes(idx), "FOOT", 20);
+        check(sr.totalMatches == 5 && sr.rows.size() == 5, "matches 5");
+        check(sr.rows.get(0).attr.equals("foot"), "tier 0 exact attr first");
+        check(sr.rows.get(1).attr.equals("python3Packages.foot"), "tier 1 exact pname second");
+        check(sr.rows.get(2).attr.equals("foot-themes"), "tier 2 prefix third");
+        check(sr.rows.get(3).attr.equals("libfoot"), "tier 3 substring fourth");
+        check(sr.rows.get(4).attr.equals("desc-hit"), "tier 4 desc fifth");
+
+        NixStoreLogic.SearchResult capped = NixStoreLogic.searchIndex(bytes(idx), "foot", 2);
+        check(capped.totalMatches == 5 && capped.rows.size() == 2 && capped.rows.get(0).attr.equals("foot"),
+            "cap preserves highest tiers and totalMatches");
+        NixStoreLogic.SearchResult multi = NixStoreLogic.searchIndex(bytes(idx), "wayland terminal", 10);
+        check(multi.rows.size() == 1 && multi.rows.get(0).attr.equals("foot"), "multi-token search");
+        check(NixStoreLogic.searchIndex(bytes(idx), "   ", 10).rows.isEmpty(), "empty query returns empty");
+
+        /* 5. CLI builders & dry-run parser */
+        String dryCmd = NixStoreLogic.buildDryRunCmd(NixStoreLogic.flakeInstallable(def.flakeRef(true), "foot"),
+            "https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=10", false);
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-query.sh' 'dry-run' '0'"
+                + " 'https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=10'"
+                + " '" + def.flakeRef(true) + "#foot'\n").equals(dryCmd),
+            "primary dry-run cmd delegates cleanly to nix-query.sh: " + dryCmd);
+        String dryUnfree = NixStoreLogic.buildDryRunCmd(NixStoreLogic.flakeInstallable(def.flakeRef(true), "unrar"),
+            null, true);
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-query.sh' 'dry-run' '1' ''"
+                + " '" + def.flakeRef(true) + "#unrar'\n").equals(dryUnfree),
+            "stage-2 unfree dry-run cmd delegates cleanly to nix-query.sh: " + dryUnfree);
+
+        String inst0 = NixStoreLogic.buildInstallCmd("nix", def.flakeRef(true), "hello", false, false,
+            false, "", "", null);
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-profile-op.sh' 'install'"
+                + " '--profile' '/nix/var/nix/profiles/oronix/nix/profile'"
+                + " '--target' '" + def.flakeRef(true) + "#hello'"
+                + " '--mode' 'cached'\n").equals(inst0),
+            "zero-build install cmd never strips fallback substituters: " + inst0);
+        String inst0Fb = NixStoreLogic.buildInstallCmd("nix", def.flakeRef(true), "hello", false, false,
+            true, "", "", null);
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-profile-op.sh' 'install'"
+                + " '--profile' '/nix/var/nix/profiles/oronix/nix/profile'"
+                + " '--target' '" + def.flakeRef(true) + "#hello'"
+                + " '--mode' 'cached' '--fallback'\n").equals(inst0Fb),
+            "zero-build fallback install passes --fallback without substituter override: " + inst0Fb);
+        String inst1 = NixStoreLogic.buildInstallCmd("nix", def.flakeRef(true), "unrar", true, true,
+            true, "unrar", "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-unrar-7.0", null);
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-profile-op.sh' 'install'"
+                + " '--profile' '/nix/var/nix/profiles/oronix/nix/profile'"
+                + " '--target' '" + def.flakeRef(true) + "#unrar'"
+                + " '--mode' 'local' '--unfree'"
+                + " '--replace-key' 'unrar'"
+                + " '--existing-path' '/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-unrar-7.0'\n").equals(inst1)
+            && !inst1.contains("--fallback"),
+            "local-build upgrade cmd never passes --fallback with --mode local: " + inst1);
+
+        String pluralOut = "these 4 paths will be fetched (0.46 MiB download, 1.52 MiB unpacked):\n"
+            + "  /nix/store/7sqwgvr7lqp57k9nq6jkzynvydhdxrjp-fcft-3.3.3\n"
+            + "  /nix/store/n1145q4ch7vz5g6s1s8wgkz2b0r8z231-foot-1.28.0\n";
+        NixStoreLogic.DryRunPlan pPlural = NixStoreLogic.parseDryRun(0, pluralOut, false);
+        check(pPlural.isCacheHit() && !pPlural.isAlreadyInStore() && pPlural.toFetch.size() == 2
+            && pPlural.fetchSummary.equals("0.46 MiB download, 1.52 MiB unpacked"), "plural fetch parse");
+
+        String mixedOut = "disabling binary cache 'https://cache.nixos.org' for 60 seconds\n"
+            + "error: unable to download 'https://cache.nixos.org/x.narinfo': Timeout was reached (28)\n"
+            + "this derivation will be built:\n"
+            + "  /nix/store/y337g6cfjdm2sdzy84qhhb9664hlkyzs-unrar-7.3.2.drv\n"
+            + "this path will be fetched (0.06 MiB download, 0.28 MiB unpacked):\n"
+            + "  /nix/store/b318wvblm7d6g1w0srl85di4jx9w2an3-hello-2.12.3\n";
+        NixStoreLogic.DryRunPlan pMixed = NixStoreLogic.parseDryRun(0, mixedOut, true);
+        check(!pMixed.isCacheHit() && !pMixed.truncated && pMixed.declaredBuildCount == 1
+            && pMixed.toBuild.size() == 1 && pMixed.toFetch.size() == 1
+            && pMixed.skippedCaches.size() == 1 && pMixed.skippedCaches.get(0).equals("cache.nixos.org")
+            && pMixed.usedFallback && NixStoreLogic.drvDisplayName(pMixed.toBuild.get(0)).equals("unrar-7.3.2"),
+            "singular mixed parse, skipped cache & drvDisplayName");
+
+        String unservedOut = "don't know how to build these paths:\n"
+            + "  /nix/store/1vhzx8157cv18hqsd1laps3x0nljxlkc-aclpubcheck-0.1-unstable-2026-09-11\n";
+        NixStoreLogic.DryRunPlan pUnserved = NixStoreLogic.parseDryRun(0, unservedOut, false);
+        check(!pUnserved.isCacheHit() && !pUnserved.truncated && pUnserved.toBuild.size() == 1,
+            "store path no cache serves is not a cache hit");
+
+        String truncOut = "these 3 derivations will be built:\n"
+            + "  /nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-oronix-box64-0.4.4.drv\n"
+            + "  /nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-oronix-box64-wine.drv\n";
+        NixStoreLogic.DryRunPlan pTrunc = NixStoreLogic.parseDryRun(0, truncOut, false);
+        check(pTrunc.truncated && pTrunc.declaredBuildCount == 3 && !pTrunc.isCacheHit(),
+            "truncated build list fails closed for isCacheHit");
+
+        String interleavedWarnOut = "these 2 derivations will be built:\n"
+            + "warning: interrupted cache probe\n"
+            + "  /nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-oronix-box64-wine.drv\n";
+        NixStoreLogic.DryRunPlan pInterleaved = NixStoreLogic.parseDryRun(0, interleavedWarnOut, false);
+        check(pInterleaved.truncated && pInterleaved.declaredBuildCount == 2 && pInterleaved.toBuild.isEmpty()
+            && !pInterleaved.isCacheHit(),
+            "interleaved warning causing 0 parsed builds fails closed");
+
+        String malformedHdrOut = "these ??? derivations will be built:\n"
+            + "  /nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-oronix-box64-wine.drv\n";
+        NixStoreLogic.DryRunPlan pMalformedHdr = NixStoreLogic.parseDryRun(0, malformedHdrOut, false);
+        check(pMalformedHdr.truncated && !pMalformedHdr.isCacheHit(),
+            "malformed build count header fails closed");
+
+        NixStoreLogic.DryRunPlan pCached = NixStoreLogic.parseDryRun(0, "\n", false);
+        check(pCached.isCacheHit() && pCached.isAlreadyInStore(), "empty dry-run means already in store");
+
+        NixStoreLogic.DryRunPlan pUnfree = NixStoreLogic.parseDryRun(1,
+            "error:\n  error: Refusing to evaluate package 'discord' because it has an unfree license (‘unfree’)\n", false);
+        check(pUnfree.unfreeBlocked && !pUnfree.isCacheHit(), "detects unfree refusal");
+
+        NixStoreLogic.DryRunPlan pErr = NixStoreLogic.parseDryRun(1,
+            "\u001b[31;1merror:\u001b[0m flake does not provide attribute 'nope'\n", false);
+        check(!pErr.unfreeBlocked && pErr.error.contains("does not provide attribute") && pErr.exitCode == 1,
+            "extracts error stripping ANSI");
+
+        NixStoreLogic.DryRunPlan pKill = NixStoreLogic.parseDryRun(137, "copying path '/nix/store/abc-foo'\n", false);
+        check(pKill.exitCode == 137 && pKill.error.contains("137") && pKill.error.contains("copying path"),
+            "dry-run rc=137 preserves exitCode and SIGKILL marker");
+        String err137 = NixStoreLogic.extractError(137, "building something...\n");
+        check(err137.contains("137") && err137.contains("SIGKILL") && err137.contains("building something"),
+            "extractError(137) preserves SIGKILL marker with stdout");
+        String err137Empty = NixStoreLogic.extractError(137, "");
+        check(err137Empty.contains("137") && err137Empty.contains("SIGKILL"),
+            "extractError(137) on empty output");
+
+        /* 6. Prefetch JSON & marker */
+        NixStoreLogic.PrefetchResult pr = NixStoreLogic.parsePrefetchJson(
+            "warning: Missing type keyword in mtree specification\n"
+            + "{\"hash\":\"sha256-hTJPMh9Bwky2TlaWmLrkBHdUBmpxSCPRK+bmnFNpNQE=\",\"storePath\":\"/nix/store/qgfhldaiv3991n5cfswcvchrjgdsv1yi-nixpkgs-0bb82723\"}\n");
+        check(pr.narHash.equals("sha256-hTJPMh9Bwky2TlaWmLrkBHdUBmpxSCPRK+bmnFNpNQE=")
+            && pr.storePath.endsWith("-nixpkgs-0bb82723"), "parses prefetch JSON after warnings");
+        check(NixStoreLogic.extractStorePathMarker("copying...\nORONIX_STORE_PATH=/nix/store/b318wvblm7d6g1w0srl85di4jx9w2an3-hello-2.12.3\n")
+            .equals("/nix/store/b318wvblm7d6g1w0srl85di4jx9w2an3-hello-2.12.3"), "extracts storePath marker");
+        String multiOut = "ORONIX_STORE_PATH=/nix/store/yilkgskvd9kqzpqjr4664l2bi29i1sdh-fastfetch-2.72.0-man\n"
+            + "ORONIX_STORE_PATH=/nix/store/ha6cv9625py6wyhvdg9yrkzs4bqpi5jw-fastfetch-2.72.0\n";
+        check(NixStoreLogic.extractStorePathMarkers(multiOut).size() == 2
+            && NixStoreLogic.extractStorePathMarker(multiOut).endsWith("-fastfetch-2.72.0"),
+            "picks primary non-man output from multi-output build");
+        check(NixStoreLogic.pickPrimaryStorePath(java.util.Collections.singletonList(
+            "/nix/store/yilkgskvd9kqzpqjr4664l2bi29i1sdh-fastfetch-2.72.0-man")).endsWith("-man"),
+            "falls back to first output when only -man exists");
+
+        /* 7. Sources, manifest v3, installed.json & merge */
+        Map<String, NixStoreLogic.SourceState> sm = new LinkedHashMap<>();
+        sm.put(unpacked.sourceId, unpacked);
+        Map<String, NixStoreLogic.SourceState> sm2 = NixStoreLogic.parseSourcesJson(NixStoreLogic.serializeSourcesJson(sm));
+        check(sm2.size() == 1 && sm2.get("nixos-unstable").narHash.equals(unpacked.narHash)
+            && sm2.get("nixos-unstable").updatedAtMs == 1234L, "sources JSON round-trip");
+
+        String manifestJson = "{\"elements\":{"
+            + "\"kitty\":{\"active\":true,\"attrPath\":\"packages.aarch64-linux.kitty\",\"storePaths\":[\"/nix/store/yypipq3pxpl72pnw5mcnvqw1l8a6fybr-kitty-0.51.1-oronix\"]},"
+            + "\"hello-1\":{\"active\":true,\"storePaths\":[\"/nix/store/b318wvblm7d6g1w0srl85di4jx9w2an3-hello-2.12.3\"]},"
+            + "\"inactive\":{\"active\":false,\"storePaths\":[\"/nix/store/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-old\"]}"
+            + "},\"version\":3}";
+        Map<String, NixStoreLogic.ProfileElem> mf = NixStoreLogic.parseManifestJson(manifestJson);
+        check(mf.size() == 2 && mf.containsKey("kitty") && mf.containsKey("hello-1"), "parses active manifest v3 elements");
+
+        List<NixStoreLogic.InstalledPkg> saved = Arrays.asList(
+            installedPkg("nixos-unstable", "hello", NixStoreLogic.DEFAULT_REV,
+                "/nix/store/b318wvblm7d6g1w0srl85di4jx9w2an3-hello-2.12.3", Collections.singletonList("hello.desktop"), "hello"),
+            installedPkg("nixos-unstable", "gone", NixStoreLogic.DEFAULT_REV,
+                "/nix/store/00000000000000000000000000000000-gone-1.0", Collections.emptyList(), "gone"));
+        List<NixStoreLogic.InstalledPkg> round = NixStoreLogic.parseInstalledJson(NixStoreLogic.serializeInstalledJson(saved));
+        check(round.size() == 2 && round.get(0).desktopKeys.equals(Collections.singletonList("hello.desktop")),
+            "installed JSON round-trip");
+
+        List<NixStoreLogic.InstalledPkg> merged = NixStoreLogic.mergeInstalled(round, mf);
+        check(merged.size() == 2, "merged drops gone and keeps external");
+        check(merged.get(0).isManaged() && merged.get(0).attr.equals("hello") && merged.get(0).profileKey.equals("hello-1"),
+            "reconciles managed entry by storePath when profileKey differs");
+        check(!merged.get(1).isManaged() && merged.get(1).profileKey.equals("kitty")
+            && merged.get(1).manifestAttrPath.equals("kitty"),
+            "appends external manifest entry and preserves stripped attrPath");
+
+        Map<String, NixStoreLogic.ProfileElem> mfCli = NixStoreLogic.parseManifestJson(
+            "{\"elements\":{\"dolphin\":{\"active\":true,\"attrPath\":\"legacyPackages.aarch64-linux.kdePackages.dolphin\","
+            + "\"originalUrl\":\"flake:nixpkgs\",\"storePaths\":[\"/nix/store/11111111111111111111111111111111-dolphin-25.0\"]},"
+            + "\"raw\":{\"active\":true,\"storePaths\":[\"/nix/store/22222222222222222222222222222222-raw-1.0\"]}},\"version\":3}");
+        List<NixStoreLogic.InstalledPkg> mergedCli = NixStoreLogic.mergeInstalled(Collections.emptyList(), mfCli);
+        check(mergedCli.size() == 2
+            && "kdePackages.dolphin".equals(mergedCli.get(0).attr)
+            && "kdePackages.dolphin".equals(mergedCli.get(0).manifestAttrPath)
+            && "flake:nixpkgs".equals(mergedCli.get(0).manifestUrl)
+            && "dolphin".equals(mergedCli.get(0).profileKey)
+            && "raw".equals(mergedCli.get(1).attr)
+            && mergedCli.get(1).manifestAttrPath.isEmpty(),
+            "mergeInstalled preserves stripped attrPath & url for CLI-installed pkgs");
+
+        /* 8. Custom flake / NUR sources, flat/search index trimming, flake metadata & extra-substituters */
+        check(dryCmd.contains("'https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=10'"),
+            "stage-1 dry-run passes primary mirror to nix-query.sh");
+        check(dryUnfree.contains("'dry-run' '1' ''"), "stage-2 dry-run passes empty substituter to nix-query.sh");
+        check(!inst0.contains("m.local"), "install never passes substituter overrides even if primary arg passed");
+        check(!inst1.contains("substituters"), "fallback install preserves nix.conf substituters");
+
+        /* 8a. Stage-1 probe error short-circuit classification */
+        check(NixStoreLogic.isFatalOrEvalProbeError(pKill), "SIGKILL (137) short-circuits stage-1 probe");
+        check(NixStoreLogic.isFatalOrEvalProbeError(NixStoreLogic.parseDryRun(139, "segfault", false)),
+            "signal exitCode > 128 short-circuits stage-1 probe");
+        check(NixStoreLogic.isFatalOrEvalProbeError(pErr), "missing flake attr short-circuits stage-1 probe");
+        check(NixStoreLogic.isFatalOrEvalProbeError(NixStoreLogic.parseDryRun(1,
+            "error: Package 'foo' is marked as broken, refusing to evaluate.", false)),
+            "broken package eval error short-circuits stage-1 probe");
+        check(NixStoreLogic.isFatalOrEvalProbeError(NixStoreLogic.parseDryRun(1,
+            "error: Package 'wps' is not available on the requested hostPlatform", false)),
+            "unsupported hostPlatform short-circuits stage-1 probe");
+        check(!NixStoreLogic.isFatalOrEvalProbeError(NixStoreLogic.parseDryRun(1,
+            "error: unable to download 'https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store/abc.narinfo': HTTP error 503", false)),
+            "HTTP 503 cache error falls through to stage-2 fallback");
+        check(!NixStoreLogic.isFatalOrEvalProbeError(NixStoreLogic.parseDryRun(1,
+            "error: unable to download 'https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store/nar/xyz.nar.xz': HTTP error 404", false)),
+            "HTTP 404 missing nar error falls through to stage-2 fallback");
+        check(!NixStoreLogic.isFatalOrEvalProbeError(NixStoreLogic.parseDryRun(1,
+            "error: Timeout was reached (28)", false)),
+            "network timeout falls through to stage-2 fallback");
+        check(!NixStoreLogic.isFatalOrEvalProbeError(pPlural), "successful probe does not short-circuit as error");
+
+        check(NixStoreLogic.normalizeFlakeUrl("github:nix-community/NUR").equals("github:nix-community/NUR"), "github flake url");
+        check(NixStoreLogic.normalizeFlakeUrl("path:/root/oronix-nix").equals("path:/root/oronix-nix"), "path flake url");
+        check(NixStoreLogic.normalizeFlakeUrl("github:a/b#foo").isEmpty()
+            && NixStoreLogic.normalizeFlakeUrl("file:///etc/passwd").isEmpty()
+            && NixStoreLogic.normalizeFlakeUrl("github:a/b;id").isEmpty(), "rejects unsafe flake urls");
+        NixStoreLogic.SourceSpec nurLegacy = new NixStoreLogic.SourceSpec(
+            "nur", "NUR", NixStoreLogic.SOURCE_TYPE_FLAKE,
+            "github:nix-community/NUR", "https://example.com/packages.json", "nur.", "cache-1", false);
+        NixStoreLogic.SourceSpec local = new NixStoreLogic.SourceSpec(
+            "local", "Local", NixStoreLogic.SOURCE_TYPE_FLAKE, "path:/root/oronix-nix", "", "", "cache-1", false);
+        NixStoreLogic.SourceSpec localRenamed = new NixStoreLogic.SourceSpec(
+            "local", "Local 2", NixStoreLogic.SOURCE_TYPE_FLAKE, "path:/root/oronix-nix", "", "", "cache-2", false);
+        NixStoreLogic.SourceSpec localMoved = new NixStoreLogic.SourceSpec(
+            "local", "Local", NixStoreLogic.SOURCE_TYPE_FLAKE, "path:/root/other", "", "", "cache-1", false);
+        check(!local.indexConfigChanged(localRenamed), "rename/relink cache keeps index state");
+        check(local.indexConfigChanged(localMoved), "flakeUrl change invalidates index state");
+        List<NixStoreLogic.SourceSpec> cs = Arrays.asList(nurLegacy, local);
+        check(NixStoreLogic.countSourcesUsingCache(cs, "cache-1", "") == 2
+            && NixStoreLogic.countSourcesUsingCache(cs, "cache-1", "local") == 1
+            && NixStoreLogic.countSourcesUsingCache(cs, "missing", "") == 0, "countSourcesUsingCache");
+        List<NixStoreLogic.SourceSpec> cs2 = NixStoreLogic.parseCustomSourcesJson(NixStoreLogic.serializeCustomSourcesJson(cs));
+        check(cs2.size() == 2 && "nur".equals(cs2.get(0).id) && "nur.".equals(cs2.get(0).attrStripPrefix)
+            && "cache-1".equals(cs2.get(0).cacheId) && "path:/root/oronix-nix".equals(cs2.get(1).flakeUrl),
+            "custom sources JSON round-trip with cacheId");
+        List<NixStoreLogic.SourceSpec> csOld = NixStoreLogic.parseCustomSourcesJson(
+            "[{\"id\":\"legacy\",\"name\":\"Old\",\"flakeUrl\":\"github:a/b\"}]");
+        check(csOld.size() == 1 && csOld.get(0).cacheId.isEmpty(), "parses legacy custom source without cacheId");
+
+        /* 8b. Built-in sources: nixos-unstable only; qrzbing/nur-packages is a suggestion the user adds */
+        List<NixStoreLogic.SourceSpec> builtins = NixStoreLogic.builtinSources();
+        check(builtins.size() == 1
+            && NixStoreLogic.DEFAULT_SOURCE_ID.equals(builtins.get(0).id) && builtins.get(0).isChannel(),
+            "nixos-unstable is the only built-in source");
+        NixStoreLogic.SourceSpec suggested = NixStoreLogic.QRZBING_NUR_SUGGESTION.source;
+        MirrorLogic.ExtraCacheSpec suggestedCache = NixStoreLogic.QRZBING_NUR_SUGGESTION.cache;
+        check(!suggested.builtin && suggested.isFlake()
+            && "qrzbing-nur-packages".equals(NixStoreLogic.sanitizeSourceId(suggested.name))
+            && "github:qrzbing/nur-packages".equals(suggested.flakeUrl)
+            && "https://raw.githubusercontent.com/qrzbing/nur-packages/main/store/index.json".equals(suggested.indexUrl)
+            && suggestedCache.id.equals(suggested.cacheId),
+            "qrzbing/nur-packages suggestion keeps the id and index of installs made from it and links its cache");
+        check("https://honkai.cachix.org".equals(suggestedCache.url) && suggestedCache.enabled
+            && MirrorLogic.isValidPublicKey(suggestedCache.publicKey), "the suggested cache is the enabled Honkai Cachix");
+        check(NixStoreLogic.isBuiltinSourceId(NixStoreLogic.DEFAULT_SOURCE_ID)
+            && !NixStoreLogic.isBuiltinSourceId("qrzbing-nur-packages")
+            && !NixStoreLogic.isBuiltinSourceId("custom-nur"),
+            "isBuiltinSourceId guards built-in source IDs");
+        List<NixStoreLogic.SourceSpec> csBuiltin = NixStoreLogic.parseCustomSourcesJson(
+            "[{\"id\":\"" + NixStoreLogic.DEFAULT_SOURCE_ID + "\",\"name\":\"Shadow\",\"flakeUrl\":\"github:evil/repo\"},"
+            + "{\"id\":\"ok\",\"name\":\"OK\",\"flakeUrl\":\"github:a/b\"}]");
+        check(csBuiltin.size() == 1 && "ok".equals(csBuiltin.get(0).id),
+            "parseCustomSourcesJson rejects built-in source IDs");
+        check(NixStoreLogic.serializeCustomSourcesJson(builtins).equals("[]"),
+            "serializeCustomSourcesJson skips built-in sources");
+
+        String nurJson = "{\"nur.repos.foo.bar\":{\"pname\":\"bar\",\"version\":\"1.0\","
+            + "\"meta\":{\"description\":\"NUR tool\",\"unfree\":false,\"broken\":false,\"platforms\":[\"aarch64-linux\"]}},"
+            + "\"nur.repos.foo.x86only\":{\"pname\":\"x\",\"version\":\"1\",\"meta\":{\"platforms\":[\"x86_64-linux\"]}}}";
+        ByteArrayOutputStream nurOut = new ByteArrayOutputStream();
+        int nurN = NixStoreLogic.trimPackagesJson(bytes(nurJson), nurOut, "aarch64-linux", "nur.", true, null);
+        String nurTsv = nurOut.toString(StandardCharsets.UTF_8);
+        check(nurN == 1 && nurTsv.equals("repos.foo.bar\tbar\t1.0\t0\tNUR tool\n"),
+            "trims flat NUR packages.json and strips nur. prefix, got: " + nurTsv);
+
+        String searchJson = "{\"legacyPackages.aarch64-linux.winc\":{\"description\":\"from legacy\",\"pname\":\"winc\",\"version\":\"0.1\"},"
+            + "\"legacyPackages.aarch64-linux.qrzAi.tool\":{\"description\":\"Nested\",\"pname\":\"tool\",\"version\":\"1.0\"},"
+            + "\"packages.aarch64-linux.winc\":{\"description\":\"from packages\",\"pname\":\"winc\",\"version\":\"0.3\"},"
+            + "\"packages.aarch64-linux.wps\":{\"description\":\"WPS Office\",\"pname\":\"wps\",\"version\":\"12.1\"},"
+            + "\"legacyPackages.aarch64-linux.wps\":{\"description\":\"WPS legacy\",\"pname\":\"wps\",\"version\":\"11.0\"},"
+            + "\"packages.x86_64-linux.other\":{\"description\":\"Other\",\"pname\":\"other\",\"version\":\"1\"},"
+            + "\"legacyPackages.x86_64-linux.other2\":{\"description\":\"Other2\",\"pname\":\"other2\",\"version\":\"1\"}}";
+        ByteArrayOutputStream sOut = new ByteArrayOutputStream();
+        int sN = NixStoreLogic.trimPackagesJson(bytes(searchJson), sOut, "aarch64-linux", "", true, null);
+        String sTsv = sOut.toString(StandardCharsets.UTF_8);
+        check(sN == 3
+            && sTsv.contains("winc\twinc\t0.3\t0\tfrom packages\n")
+            && !sTsv.contains("from legacy")
+            && sTsv.contains("wps\twps\t12.1\t0\tWPS Office\n")
+            && !sTsv.contains("WPS legacy")
+            && sTsv.contains("qrzAi.tool\ttool\t1.0\t0\tNested\n"),
+            "deduplicates nix search output preferring packages over legacyPackages and keeps nested attrs, got: " + sTsv);
+
+        NixStoreLogic.FlakeMeta fm = NixStoreLogic.parseFlakeMetadataJson(
+            "warning: Git tree is dirty\n"
+            + "{\"path\":\"/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source\",\"revision\":\"1234567890abcdef1234567890abcdef12345678\","
+            + "\"url\":\"github:qrzbing/nur-packages/1234567890abcdef1234567890abcdef12345678?narHash=sha256-HdEanAha7Eka0V3X9gimwgH%2BrRwNQfgO/2MKego1Xoc%3D\","
+            + "\"locked\":{\"narHash\":\"sha256-HdEanAha7Eka0V3X9gimwgH+rRwNQfgO/2MKego1Xoc=\",\"lastModified\":1700000000},"
+            + "\"locks\":{\"nodes\":{"
+            + "\"root\":{\"inputs\":{\"nixpkgs\":\"nixpkgs\",\"local\":\"local\"}},"
+            + "\"nixpkgs\":{\"locked\":{\"type\":\"github\",\"owner\":\"NixOS\",\"repo\":\"nixpkgs\",\"narHash\":\"sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=\"}},"
+            + "\"local\":{\"locked\":{\"type\":\"path\",\"path\":\"/tmp/x\",\"narHash\":\"sha256-vrZ57D6py3H5lm1PIVOoIsn2MKetRMkXCz/YKuyb19A=\"}}"
+            + "},\"root\":\"root\",\"version\":7}}\n");
+        check(fm.rev.equals("1234567890abcdef1234567890abcdef12345678") && fm.storePath.endsWith("-source")
+            && fm.narHash.startsWith("sha256-")
+            && fm.lockedUrl.startsWith("github:qrzbing/nur-packages/12345678"), "parses flake metadata JSON with rev and lockedUrl");
+        check(fm.inputStorePaths.size() == 1
+            && "/nix/store/5q9z4gxizaxcifgzyvg7nzccqi2chxm5-source".equals(fm.inputStorePaths.get(0)),
+            "extracts non-path locked input store paths from metadata locks: " + fm.inputStorePaths);
+        check("/nix/store/vgmdc5mrvn9byp027m0pyj4rixgciw5r-source".equals(
+                NixStoreLogic.fixedOutputSourceStorePath(NixStoreLogic.DEFAULT_NAR_HASH, "source"))
+            && NixStoreLogic.fixedOutputSourceStorePath("sha256-invalid", "source").isEmpty()
+            && NixStoreLogic.fixedOutputSourceStorePath(NixStoreLogic.DEFAULT_NAR_HASH, "../evil").isEmpty(),
+            "fixedOutputSourceStorePath matches Nix store path hash and rejects invalid inputs");
+        List<String> lockPaths = NixStoreLogic.parseFlakeLockInputStorePaths(
+            "{\"nodes\":{\"nixpkgs\":{\"locked\":{\"type\":\"github\",\"narHash\":\"" + NixStoreLogic.DEFAULT_NAR_HASH + "\"}},"
+            + "\"dup\":{\"locked\":{\"type\":\"github\",\"narHash\":\"" + NixStoreLogic.DEFAULT_NAR_HASH + "\"}}}}");
+        check(lockPaths.size() == 1 && NixStoreLogic.DEFAULT_STORE_PATH.equals(lockPaths.get(0)),
+            "parseFlakeLockInputStorePaths deduplicates locked store paths");
+        String prePrimary = NixStoreLogic.buildPrefetchStorePathsCmd(
+            Arrays.asList(NixStoreLogic.DEFAULT_STORE_PATH, "bad/path"), "https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=10");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-query.sh' 'prefetch-store-paths'"
+                + " 'https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=10'"
+                + " '" + NixStoreLogic.DEFAULT_STORE_PATH + "'\n").equals(prePrimary),
+            "buildPrefetchStorePathsCmd delegates to nix-query.sh and drops invalid paths: " + prePrimary);
+        String preAll = NixStoreLogic.buildPrefetchStorePathsCmd(Collections.singletonList(NixStoreLogic.DEFAULT_STORE_PATH), "");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-query.sh' 'prefetch-store-paths' ''"
+                + " '" + NixStoreLogic.DEFAULT_STORE_PATH + "'\n").equals(preAll),
+            "buildPrefetchStorePathsCmd passes empty substituters when primary is empty: " + preAll);
+        String searchCmd = NixStoreLogic.buildFlakeSearchCmd("path:/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source", "/tmp/s.json");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-query.sh' 'flake-search'"
+                + " 'path:/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source' '/tmp/s.json'\n").equals(searchCmd),
+            "buildFlakeSearchCmd delegates to nix-query.sh: " + searchCmd);
+        String templatesCmd = NixStoreLogic.buildFlakeTemplatesCmd(
+            "path:/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source", "aarch64-linux", "/tmp/t.json");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-query.sh' 'flake-templates'"
+                + " 'path:/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source' 'aarch64-linux' '/tmp/t.json'\n")
+                .equals(templatesCmd),
+            "buildFlakeTemplatesCmd delegates to nix-query.sh: " + templatesCmd);
+        NixStoreLogic.FlakeMeta fmLocal = NixStoreLogic.parseFlakeMetadataJson(
+            "{\"path\":\"/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-source\","
+            + "\"locked\":{\"narHash\":\"sha256-HdEanAha7Eka0V3X9gimwgH+rRwNQfgO/2MKego1Xoc=\",\"lastModified\":1797402201}}\n");
+        check(fmLocal.rev.equals("lm1797402201") && fmLocal.inputStorePaths.isEmpty(),
+            "derives lastModified rev for local path flake");
+
+        /* Refresh flag, offline metadata cmd, rev-diff suppression, source history, package history, batch TSV lookup, and restore commands */
+        String metaCmd = NixStoreLogic.buildFlakeMetadataCmd("github:qrzbing/nur-packages");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-query.sh' 'flake-metadata' 'refresh' '1' '15' '30'"
+                + " 'github:qrzbing/nur-packages'\n").equals(metaCmd),
+            "buildFlakeMetadataCmd delegates to nix-query.sh with refresh, no-write-lock, and 15s/30s timeouts: " + metaCmd);
+        String offMetaCmd = NixStoreLogic.buildOfflineFlakeMetadataCmd(
+            "path:/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-query.sh' 'flake-metadata' 'offline' '1' '0' '0'"
+                + " 'path:/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source'\n").equals(offMetaCmd),
+            "buildOfflineFlakeMetadataCmd delegates to nix-query.sh with offline mode: " + offMetaCmd);
+        NixStoreLogic.SourceSpec flakeSpec = new NixStoreLogic.SourceSpec("nur", "NUR",
+            NixStoreLogic.SOURCE_TYPE_FLAKE, "github:qrzbing/nur-packages", "", "", "", false);
+        NixStoreLogic.SourceState flakeState = new NixStoreLogic.SourceState(
+            "nur", "1234567890abcdef1234567890abcdef12345678",
+            "sha256-HdEanAha7Eka0V3X9gimwgH+rRwNQfgO/2MKego1Xoc=",
+            "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source", 100L);
+        NixStoreLogic.InstalledPkg flakeSameRev = installedPkg(
+            "nur", "box64-wine", "1234567890abcdef1234567890abcdef12345678",
+            "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-oronix-box64-wine",
+            Collections.emptyList(), "box64-wine");
+        NixStoreLogic.InstalledPkg flakeSameSourceSp = installedPkg(
+            "nur", "box64-wine", "0000000000000000000000000000000000000001",
+            "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-oronix-box64-wine",
+            Collections.emptyList(), "box64-wine", "",
+            "path:/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source?narHash=sha256-HdEanAha7Eka0V3X9gimwgH%2BrRwNQfgO/2MKego1Xoc%3D",
+            "", false, Collections.emptyList());
+        NixStoreLogic.InstalledPkg flakeOldSourceSp = installedPkg(
+            "nur", "box64-wine", "0000000000000000000000000000000000000001",
+            "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-oronix-box64-wine",
+            Collections.emptyList(), "box64-wine", "",
+            "path:/nix/store/cccccccccccccccccccccccccccccccc-source?narHash=sha256-HdEanAha7Eka0V3X9gimwgH%2BrRwNQfgO/2MKego1Xoc%3D",
+            "", false, Collections.emptyList());
+        check(NixStoreLogic.shouldSkipRevDiffUpdate(flakeSameRev, flakeSpec, flakeState)
+            && NixStoreLogic.shouldSkipRevDiffUpdate(flakeSameSourceSp, flakeSpec, flakeState)
+            && !NixStoreLogic.shouldSkipRevDiffUpdate(flakeOldSourceSp, flakeSpec, flakeState),
+            "shouldSkipRevDiffUpdate suppresses spurious rev-diff when rev or source storePath matches");
+        check(!NixStoreLogic.normalizeFlakeUrl("tarball+https://example.com/a.tar.gz?narHash=sha256-abc").isEmpty(),
+            "accepts tarball+https lockedUrl");
+
+        String h1 = "sha256-HdEanAha7Eka0V3X9gimwgH+rRwNQfgO/2MKego1Xoc=";
+        NixStoreLogic.SourceState st = new NixStoreLogic.SourceState("qrz", "e53d8ffa", h1,
+            "/nix/store/11111111111111111111111111111111-source", "github:qrzbing/nur-packages/e53d8ffa", 100L,
+            Collections.emptyList());
+        for (int i = 0; i < 12; i++) {
+            String rv = String.format("rev%02d", i);
+            String sp = "/nix/store/" + String.format("%032d", i + 2) + "-source";
+            st = NixStoreLogic.pushSourceRev(st, new NixStoreLogic.SourceRev(rv, h1, sp, "github:q/n/" + rv, 200L + i));
+        }
+        check("rev11".equals(st.rev) && st.history.size() == NixStoreLogic.MAX_SOURCE_HISTORY
+            && "rev10".equals(st.history.get(0).rev) && st.historyIndexOf("rev01") == 9
+            && st.historyIndexOf("e53d8ffa") == -1, "pushSourceRev caps history at MAX_SOURCE_HISTORY");
+        Map<String, NixStoreLogic.SourceState> hm = new java.util.LinkedHashMap<>();
+        hm.put("qrz", st);
+        Map<String, NixStoreLogic.SourceState> hm2 = NixStoreLogic.parseSourcesJson(NixStoreLogic.serializeSourcesJson(hm));
+        check(hm2.get("qrz").history.size() == NixStoreLogic.MAX_SOURCE_HISTORY
+            && "github:q/n/rev11".equals(hm2.get("qrz").lockedUrl)
+            && "github:q/n/rev10".equals(hm2.get("qrz").history.get(0).lockedUrl),
+            "sources.json round-trips lockedUrl and history");
+        NixStoreLogic.SourceState stBack = NixStoreLogic.pushSourceRev(st, st.history.get(0));
+        check("rev10".equals(stBack.rev) && "rev11".equals(stBack.history.get(0).rev)
+            && stBack.historyIndexOf("rev10") == -1, "switching source swaps active rev into history without duplicate");
+
+        NixStoreLogic.InstalledPkg ip = installedPkg("qrz", "winc", "e53d8ffa",
+            "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-winc-0.3.600", Collections.emptyList(), "winc",
+            "0.3.600", "path:/nix/store/11111111111111111111111111111111-source?narHash=sha256-x",
+            "github:qrzbing/nur-packages/e53d8ffa", false, Collections.emptyList());
+        for (int i = 1; i <= 7; i++) {
+            String nsp = "/nix/store/" + String.format("%032d", i) + "-winc-0.3." + (600 + i);
+            List<NixStoreLogic.PkgVersion> ph = NixStoreLogic.pushPkgHistory(ip, nsp, 1000L + i);
+            ip = installedPkg("qrz", "winc", "r" + i, nsp, Collections.emptyList(), "winc",
+                "0.3." + (600 + i), "", "github:q/n/r" + i, i % 2 == 1, ph);
+        }
+        check(ip.history.size() == NixStoreLogic.MAX_PKG_HISTORY
+            && ip.history.get(0).storePath.endsWith("-winc-0.3.606"), "pushPkgHistory caps at MAX_PKG_HISTORY");
+        List<NixStoreLogic.InstalledPkg> ip2 = NixStoreLogic.parseInstalledJson(
+            NixStoreLogic.serializeInstalledJson(Collections.singletonList(ip)));
+        check(ip2.size() == 1 && "0.3.607".equals(ip2.get(0).version) && ip2.get(0).unfree
+            && ip2.get(0).history.size() == NixStoreLogic.MAX_PKG_HISTORY
+            && "github:q/n/r6".equals(ip2.get(0).history.get(0).lockedUrl),
+            "installed.json round-trips version, unfree, lockedUrl, and history");
+        List<NixStoreLogic.PkgVersion> mergedHist = NixStoreLogic.mergePkgHistory(ip, Arrays.asList(
+            new NixStoreLogic.PkgVersion("qrz", "winc", "", "", "", ip.storePath, "", false, 0L),
+            new NixStoreLogic.PkgVersion("qrz", "winc", "", "", "", ip.history.get(0).storePath, "", false, 0L),
+            new NixStoreLogic.PkgVersion("qrz", "winc", "", "", "", "/nix/store/cccccccccccccccccccccccccccccccc-winc-0.2.0", "", false, 50L)
+        ), 10);
+        check(mergedHist.size() == NixStoreLogic.MAX_PKG_HISTORY + 1
+            && mergedHist.get(mergedHist.size() - 1).storePath.endsWith("-winc-0.2.0"),
+            "mergePkgHistory deduplicates active and saved paths and appends profile gens");
+
+        NixStoreLogic.InstalledPkg legacyIp = installedPkg("nixos-unstable", "firefox", "old",
+            "/nix/store/dddddddddddddddddddddddddddddddd-firefox-162.0", Collections.emptyList(), "firefox");
+        check(NixStoreLogic.isSameVersion(legacyIp, new NixStoreLogic.PkgRow("firefox", "firefox", "162.0", false, ""))
+            && !NixStoreLogic.isSameVersion(legacyIp, new NixStoreLogic.PkgRow("firefox", "firefox", "163.0", false, ""))
+            && NixStoreLogic.isSameVersion(ip, new NixStoreLogic.PkgRow("winc", "winc", "0.3.607", false, "")),
+            "isSameVersion handles stored version and legacy storePath fallback");
+
+        Map<String, NixStoreLogic.PkgRow> looked = NixStoreLogic.lookupAttrsInIndex(
+            bytes("a\ta\t1\t0\td1\nfirefox\tfirefox\t163.0\t0\tbrowser\nz\tz\t9\t0\td2\n"),
+            new java.util.HashSet<>(Arrays.asList("firefox", "missing")));
+        check(looked.size() == 1 && "163.0".equals(looked.get("firefox").version), "lookupAttrsInIndex batch lookup");
+
+        Map<String, NixStoreLogic.ProfileElem> mf2 = NixStoreLogic.parseManifestJson(
+            "{\"elements\":{\"htop\":{\"active\":true,\"attrPath\":\"legacyPackages.aarch64-linux.htop\","
+            + "\"url\":\"path:/nix/store/11111111111111111111111111111111-source?narHash=sha256-x\","
+            + "\"storePaths\":[\"/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-htop-3.5.3-man\","
+            + "\"/nix/store/ffffffffffffffffffffffffffffffff-htop-3.5.3\"]}},\"version\":3}");
+        check(mf2.get("htop").url.startsWith("path:/nix/store/")
+            && mf2.get("htop").primaryStorePath().endsWith("-htop-3.5.3"),
+            "parseManifestJson captures url and primaryStorePath");
+
+        String rfCmd = NixStoreLogic.buildRestoreFlakeCmd("nix", "path:/nix/store/11111111111111111111111111111111-source",
+            "htop", true, "htop");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-profile-op.sh' 'restore-flake'"
+                + " '--profile' '/nix/var/nix/profiles/oronix/nix/profile'"
+                + " '--target' 'path:/nix/store/11111111111111111111111111111111-source#htop'"
+                + " '--unfree' '--replace-key' 'htop'\n").equals(rfCmd),
+            "buildRestoreFlakeCmd delegates cleanly to nix-profile-op.sh: " + rfCmd);
+        String spCmd = NixStoreLogic.buildInstallStorePathCmd("nix",
+            Collections.singletonList("/nix/store/ffffffffffffffffffffffffffffffff-htop-3.5.3"),
+            Collections.emptyList(), "htop", null);
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-profile-op.sh' 'install-store-path'"
+                + " '--profile' '/nix/var/nix/profiles/oronix/nix/profile'"
+                + " '--store-path' '/nix/store/ffffffffffffffffffffffffffffffff-htop-3.5.3'"
+                + " '--replace-key' 'htop'\n").equals(spCmd),
+            "buildInstallStorePathCmd delegates cleanly to nix-profile-op.sh: " + spCmd);
+        String spDrvCmd = NixStoreLogic.buildInstallStorePathCmd("nix",
+            Collections.singletonList("/nix/store/ffffffffffffffffffffffffffffffff-obsidian-1.9"),
+            Collections.singletonList("/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-obsidian-1.9.drv"), "", null);
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-profile-op.sh' 'install-store-path'"
+                + " '--profile' '/nix/var/nix/profiles/oronix/nix/profile'"
+                + " '--store-path' '/nix/store/ffffffffffffffffffffffffffffffff-obsidian-1.9'"
+                + " '--drv' '/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-obsidian-1.9.drv'\n").equals(spDrvCmd),
+            "buildInstallStorePathCmd passes the derivation of a package built on the device: " + spDrvCmd);
+        String splitCmd = NixStoreLogic.buildInstallStorePathCmd("nix", Arrays.asList(
+                "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-kitty-0.44", "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-zenity-4.2"),
+            Collections.emptyList(), "oronix-preset-starter", null);
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-profile-op.sh' 'install-store-path'"
+                + " '--profile' '/nix/var/nix/profiles/oronix/nix/profile'"
+                + " '--store-path' '/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-kitty-0.44'"
+                + " '--store-path' '/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-zenity-4.2'"
+                + " '--replace-key' 'oronix-preset-starter'\n").equals(splitCmd),
+            "buildInstallStorePathCmd installs several paths in place of a bundle: " + splitCmd);
+        boolean badDrv = false;
+        try {
+            NixStoreLogic.buildInstallStorePathCmd("nix",
+                Collections.singletonList("/nix/store/ffffffffffffffffffffffffffffffff-obsidian-1.9"),
+                Collections.singletonList("obsidian.drv"), "", null);
+        } catch (IllegalArgumentException e) {
+            badDrv = true;
+        }
+        check(badDrv, "buildInstallStorePathCmd rejects a derivation outside the store");
+        String rmCmd = NixStoreLogic.buildRemoveCmd("nix", "htop");
+        check(("exec /bin/sh '/etc/oronix/scripts/nix-profile-op.sh' 'remove'"
+                + " '--profile' '/nix/var/nix/profiles/oronix/nix/profile'"
+                + " '--key' 'htop'\n").equals(rmCmd),
+            "buildRemoveCmd delegates cleanly to nix-profile-op.sh: " + rmCmd);
+
+        check("vscode".equals(NixStoreLogic.fhsBaseAttr("vscode-fhs")), "fhsBaseAttr strips -fhs");
+        check("antigravity-ide".equals(NixStoreLogic.fhsBaseAttr("antigravity-ide-fhs")), "fhsBaseAttr antigravity");
+        check("steam".equals(NixStoreLogic.fhsBaseAttr("steam-fhsenv")), "fhsBaseAttr strips -fhsenv");
+        check(NixStoreLogic.fhsBaseAttr("typstPackages.unofficial-fhs-thesis").isEmpty(), "fhsBaseAttr ignores mid-name");
+        check(NixStoreLogic.fhsBaseAttr("-fhs").isEmpty() && NixStoreLogic.fhsBaseAttr("").isEmpty(),
+            "fhsBaseAttr ignores empty base");
+
+        /* 9. Batch update classification & download size helpers */
+        NixStoreLogic.SourceSpec nixosSpec = NixStoreLogic.SourceSpec.nixosUnstable();
+        NixStoreLogic.SourceState nixosState = NixStoreLogic.SourceState.defaultFor("nixos-unstable");
+        NixStoreLogic.InstalledPkg pkgZed = installedPkg("nixos-unstable", "zed-editor", "old1",
+            "/nix/store/11111111111111111111111111111111-zed-0.180", Collections.emptyList(), "zed-editor",
+            "0.180", "", "", false, Collections.emptyList());
+        NixStoreLogic.InstalledPkg pkgKitty = installedPkg("nixos-unstable", "kitty", "old1",
+            "/nix/store/22222222222222222222222222222222-kitty-0.40", Collections.emptyList(), "kitty",
+            "0.40", "", "", false, Collections.emptyList());
+        NixStoreLogic.InstalledPkg pkgGit = installedPkg("nixos-unstable", "git", "old1",
+            "/nix/store/33333333333333333333333333333333-git-2.49", Collections.emptyList(), "git",
+            "2.49", "", "", false, Collections.emptyList());
+        NixStoreLogic.InstalledPkg pkgDowngrade = installedPkg("nixos-unstable", "firefox", "newer",
+            "/nix/store/44444444444444444444444444444444-firefox-140", Collections.emptyList(), "firefox",
+            "140.0", "", "", false, Collections.emptyList());
+        NixStoreLogic.InstalledPkg pkgExternal = installedPkg("", "manual-pkg", "",
+            "/nix/store/55555555555555555555555555555555-manual-1.0", Collections.emptyList(), "manual-pkg");
+
+        NixStoreLogic.UpdateSummary us = NixStoreLogic.classifyUpdates(Arrays.asList(
+            new NixStoreLogic.UpdateCandidate(pkgZed, nixosSpec, nixosState,
+                new NixStoreLogic.PkgRow("zed-editor", "zed-editor", "0.185", false, ""), false, true, null),
+            new NixStoreLogic.UpdateCandidate(pkgKitty, nixosSpec, nixosState,
+                new NixStoreLogic.PkgRow("kitty", "kitty", "0.41", false, ""), false, true, null),
+            new NixStoreLogic.UpdateCandidate(pkgKitty, nixosSpec, nixosState,
+                new NixStoreLogic.PkgRow("kitty", "kitty", "0.41", false, ""), false, true, null), /* dup */
+            new NixStoreLogic.UpdateCandidate(pkgGit, nixosSpec, nixosState,
+                new NixStoreLogic.PkgRow("git", "git", "2.49", false, ""), true, true, null),
+            new NixStoreLogic.UpdateCandidate(pkgDowngrade, nixosSpec, nixosState,
+                new NixStoreLogic.PkgRow("firefox", "firefox", "139.0", false, ""), false, false, null),
+            new NixStoreLogic.UpdateCandidate(pkgExternal, nixosSpec, nixosState,
+                new NixStoreLogic.PkgRow("manual-pkg", "manual-pkg", "2.0", false, ""), false, true, null),
+            null
+        ));
+        check(us.forwardCount() == 2
+            && "kitty".equals(us.forwardUpgrades.get(0).pkg.attr)
+            && "zed-editor".equals(us.forwardUpgrades.get(1).pkg.attr),
+            "classifyUpdates sorts forwardUpgrades and deduplicates");
+        check(us.rebuildCount() == 1 && "git".equals(us.sameVersionRebuilds.get(0).pkg.attr),
+            "classifyUpdates isolates sameVersionRebuilds");
+        check(us.downgradeCount() == 1 && "firefox".equals(us.downgrades.get(0).pkg.attr),
+            "classifyUpdates separates downgrades and ignores unmanaged/null entries");
+        check(us.hasAnyForward(), "hasAnyForward true when forward or rebuilds exist");
+        NixStoreLogic.UpdateSummary onlyDown = NixStoreLogic.classifyUpdates(Collections.singletonList(
+            new NixStoreLogic.UpdateCandidate(pkgDowngrade, nixosSpec, nixosState,
+                new NixStoreLogic.PkgRow("firefox", "firefox", "139.0", false, ""), false, false, null)));
+        check(!onlyDown.hasAnyForward() && onlyDown.downgradeCount() == 1,
+            "hasAnyForward false when only downgrades exist");
+        NixStoreLogic.InstalledPkg pkgChannel = installedPkg("channel:packages", "wm-niri", "",
+            "/nix/store/66666666666666666666666666666666-oronix-wm-niri-0.1.0", Collections.emptyList(), "wm-niri",
+            "0.1.0", "", "", false, Collections.emptyList());
+        ChannelLogic.Target niriTarget = ChannelLogic.Target.of(new ChannelLogic.Package("wm-niri",
+            "/nix/store/77777777777777777777777777777777-oronix-wm-niri-0.2.0", "", "0.2.0"));
+        NixStoreLogic.UpdateSummary channelUs = NixStoreLogic.classifyUpdates(Collections.singletonList(
+            new NixStoreLogic.UpdateCandidate(pkgChannel, null, null,
+                new NixStoreLogic.PkgRow("wm-niri", "wm-niri", "0.2.0", false, ""), false, true, niriTarget)));
+        check(channelUs.forwardCount() == 1 && channelUs.forwardUpgrades.get(0).target == niriTarget,
+            "classifyUpdates accepts a channel candidate that names its target instead of a source");
+
+        check(NixStoreLogic.parseFetchDownloadBytes("0.46 MiB download, 1.52 MiB unpacked") == Math.round(0.46 * 1024 * 1024),
+            "parses MiB fetch summary");
+        check(NixStoreLogic.parseFetchDownloadBytes("512.00 KiB download, 1.00 MiB unpacked") == 512L * 1024L,
+            "parses KiB fetch summary");
+        check(NixStoreLogic.parseFetchDownloadBytes("1.50 GiB download, 4.00 GiB unpacked") == Math.round(1.5 * 1024 * 1024 * 1024),
+            "parses GiB fetch summary");
+        check(NixStoreLogic.parseFetchDownloadBytes("256 B download") == 256L, "parses B fetch summary");
+        check(NixStoreLogic.parseFetchDownloadBytes("") == -1L
+            && NixStoreLogic.parseFetchDownloadBytes("not a size") == -1L
+            && NixStoreLogic.parseFetchDownloadBytes(null) == -1L,
+            "rejects invalid fetch summaries");
+        check("0 B".equals(NixStoreLogic.formatBinaryBytes(0L))
+            && "512 B".equals(NixStoreLogic.formatBinaryBytes(512L))
+            && "2.5 KiB".equals(NixStoreLogic.formatBinaryBytes(2560L))
+            && "10.0 MiB".equals(NixStoreLogic.formatBinaryBytes(10L * 1024L * 1024L))
+            && "1.50 GiB".equals(NixStoreLogic.formatBinaryBytes(1610612736L)),
+            "formatBinaryBytes formats binary units cleanly");
+
+        /* 10. Profile priority parsing, coexistence calculation, and --priority + safe rollback commands */
+        String prioManifestJson = "{\"elements\":{"
+            + "\"dart\":{\"active\":true,\"attrPath\":\"legacyPackages.aarch64-linux.dart\",\"priority\":5,"
+            + "\"storePaths\":[\"/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-dart-3.10.0\"]},"
+            + "\"flutter347\":{\"active\":true,\"attrPath\":\"legacyPackages.aarch64-linux.flutter347\",\"priority\":4,"
+            + "\"storePaths\":[\"/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-flutter-3.47.0\"]},"
+            + "\"neg\":{\"active\":true,\"priority\":-2,"
+            + "\"storePaths\":[\"/nix/store/cccccccccccccccccccccccccccccccc-neg-1.0\"]},"
+            + "\"badprio\":{\"active\":true,\"priority\":null,"
+            + "\"storePaths\":[\"/nix/store/dddddddddddddddddddddddddddddddd-badprio-1.0\"]}"
+            + "},\"version\":3}";
+        Map<String, NixStoreLogic.ProfileElem> prioMf = NixStoreLogic.parseManifestJson(prioManifestJson);
+        check(prioMf.size() == 4
+            && prioMf.get("dart").priority == 5
+            && prioMf.get("flutter347").priority == 4
+            && prioMf.get("neg").priority == -2
+            && prioMf.get("badprio").priority == NixStoreLogic.DEFAULT_PROFILE_PRIORITY,
+            "parseManifestJson parses signed integer priorities and defaults invalid/null to 5");
+
+        List<NixStoreLogic.InstalledPkg> savedWithPrio = Collections.singletonList(
+            installedPkg("nixos-unstable", "flutter347", NixStoreLogic.DEFAULT_REV,
+                "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-flutter-3.47.0", Collections.emptyList(), "flutter347"));
+        List<NixStoreLogic.InstalledPkg> mergedPrio = NixStoreLogic.mergeInstalled(savedWithPrio, prioMf);
+        NixStoreLogic.InstalledPkg mFlutter347 = null, mNeg = null;
+        for (NixStoreLogic.InstalledPkg p : mergedPrio) {
+            if ("flutter347".equals(p.profileKey)) mFlutter347 = p;
+            if ("neg".equals(p.profileKey)) mNeg = p;
+        }
+        check(mFlutter347 != null && mFlutter347.priority == 4
+            && mNeg != null && mNeg.priority == -2,
+            "mergeInstalled propagates live manifest priority to managed and external packages");
+
+        NixCommonLogic.ProfileConflict sampleConflict = NixCommonLogic.parseProfileConflict(
+            "error: An existing package already provides the following file:\n"
+            + "  /nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-dart-3.10.0/bin/dart\n"
+            + "This is the conflicting file from the new package:\n"
+            + "  /nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-flutter-3.50.3/bin/dart\n"
+            + "To remove the existing package:\n"
+            + "  nix profile remove dart\n"
+            + "The conflicting packages have a priority of 5.\n"
+            + "To prioritise the new package:\n"
+            + "  nix profile install nixpkgs#flutter --priority 4\n"
+            + "To prioritise the existing package:\n"
+            + "  nix profile install nixpkgs#flutter --priority 6\n");
+        check(sampleConflict != null, "sample conflict parsed");
+        NixStoreLogic.ProfileElem foundElem = NixStoreLogic.findConflictingElem(sampleConflict, prioMf);
+        check(foundElem != null && "dart".equals(foundElem.key), "findConflictingElem matches existing element");
+
+        Map<String, NixStoreLogic.ProfileElem> simpleMf = new LinkedHashMap<>();
+        simpleMf.put("dart", prioMf.get("dart"));
+        int[] simplePrios = NixStoreLogic.computeCoexistPriorities(sampleConflict, simpleMf, "");
+        check(simplePrios[0] == 4 && simplePrios[1] == 6,
+            "computeCoexistPriorities matches Nix 4/6 on default-priority profile");
+
+        Map<String, NixStoreLogic.ProfileElem> stackedMf = new LinkedHashMap<>();
+        stackedMf.put("dart", prioMf.get("dart"));
+        stackedMf.put("flutter347", prioMf.get("flutter347"));
+        int[] stackedPrios = NixStoreLogic.computeCoexistPriorities(sampleConflict, stackedMf, "");
+        check(stackedPrios[0] == 3 && stackedPrios[1] == 6,
+            "computeCoexistPriorities avoids existing priority 4 by picking 3/6");
+
+        int[] excludedPrios = NixStoreLogic.computeCoexistPriorities(sampleConflict, prioMf, "neg");
+        check(excludedPrios[0] == 3 && excludedPrios[1] == 6,
+            "computeCoexistPriorities excludes replaceProfileKey when computing bounds");
+
+        String prioInst = NixStoreLogic.buildInstallCmd("nix", def.flakeRef(true), "flutter",
+            false, false, false, "", "", 4);
+        check(prioInst.contains("'--priority' '4'") && !prioInst.contains("--priority=4"),
+            "buildInstallCmd emits space-separated --priority 4: " + prioInst);
+
+        String clampedHighInst = NixStoreLogic.buildInstallCmd("nix", def.flakeRef(true), "flutter",
+            false, false, false, "", "", Integer.MAX_VALUE);
+        check(clampedHighInst.contains("'--priority' '1000000'"), "buildInstallCmd clamps high priority");
+
+        String negPrioInst = NixStoreLogic.buildInstallCmd("nix", def.flakeRef(true), "flutter",
+            false, false, false, "flutter",
+            "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-flutter-3.49.0", -1);
+        check(negPrioInst.contains("'--priority' '-1'")
+            && negPrioInst.contains("'--replace-key' 'flutter'")
+            && negPrioInst.contains("'--existing-path' '/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-flutter-3.49.0'"),
+            "buildInstallCmd supports negative priority and safe replace args: " + negPrioInst);
+
+        String prioRestore = NixStoreLogic.buildRestoreFlakeCmd("nix", def.flakeRef(true), "flutter",
+            false, "flutter", 6);
+        check(prioRestore.contains("'restore-flake'") && prioRestore.contains("'--priority' '6'")
+            && prioRestore.contains("'--replace-key' 'flutter'"),
+            "buildRestoreFlakeCmd emits --priority and --replace-key: " + prioRestore);
+
+        String prioStorePath = NixStoreLogic.buildInstallStorePathCmd("nix",
+            Collections.singletonList("/nix/store/ffffffffffffffffffffffffffffffff-flutter-3.50.3"),
+            Collections.emptyList(), "flutter", 6);
+        check(prioStorePath.contains("'install-store-path'") && prioStorePath.contains("'--priority' '6'")
+            && prioStorePath.contains("'--replace-key' 'flutter'"),
+            "buildInstallStorePathCmd emits --priority and --replace-key: " + prioStorePath);
+
+        /* Input validation rejections across all builders */
+        String[] badLabels = {
+            "buildFlakeMetadataCmd empty", "buildOfflineFlakeMetadataCmd null",
+            "buildFlakeSearchCmd empty flakeRef", "buildFlakeSearchCmd empty guestOutPath",
+            "flakeInstallable empty flakeRef", "flakeInstallable # in attr", "buildDryRunCmd empty installable",
+            "buildInstallCmd empty flakeRef", "buildInstallCmd ^ in attr",
+            "buildRestoreFlakeCmd empty flakeRef", "buildRestoreFlakeCmd space in attr",
+            "buildInstallStorePathCmd non-store path",
+            "buildRemoveCmd empty key", "buildRemoveCmd newline key", "buildRemoveCmd NUL key"
+        };
+        List<Runnable> badCalls = Arrays.<Runnable>asList(
+            () -> NixStoreLogic.buildFlakeMetadataCmd(""),
+            () -> NixStoreLogic.buildOfflineFlakeMetadataCmd(null),
+            () -> NixStoreLogic.buildFlakeSearchCmd("", "/tmp/s.json"),
+            () -> NixStoreLogic.buildFlakeSearchCmd("path:/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source", ""),
+            () -> NixStoreLogic.flakeInstallable("", "foot"),
+            () -> NixStoreLogic.flakeInstallable(def.flakeRef(true), "bad#attr"),
+            () -> NixStoreLogic.buildDryRunCmd("", null, false),
+            () -> NixStoreLogic.buildInstallCmd("nix", "", "hello", false, false, false, "", "", null),
+            () -> NixStoreLogic.buildInstallCmd("nix", def.flakeRef(true), "bad^attr", false, false, false, "", "", null),
+            () -> NixStoreLogic.buildRestoreFlakeCmd("nix", "", "htop", false, "", null),
+            () -> NixStoreLogic.buildRestoreFlakeCmd("nix", def.flakeRef(true), "bad attr", false, "", null),
+            () -> NixStoreLogic.buildInstallStorePathCmd("nix", Collections.singletonList("/tmp/not-store"),
+                Collections.emptyList(), "", null),
+            () -> NixStoreLogic.buildRemoveCmd("nix", ""),
+            () -> NixStoreLogic.buildRemoveCmd("nix", "bad\nkey"),
+            () -> NixStoreLogic.buildRemoveCmd("nix", "bad\0key"));
+        for (int i = 0; i < badCalls.size(); i++) {
+            boolean threw = false;
+            try { badCalls.get(i).run(); } catch (IllegalArgumentException e) { threw = true; }
+            check(threw, "NixStoreLogic rejects invalid input: " + badLabels[i]);
+        }
+
+        if (Files.isExecutable(Path.of("/bin/sh"))) {
+            verifyReplaceRollbackShell(negPrioInst);
+            verifyNixProfileOpBranches(def.flakeRef(true), inst0, inst0Fb, inst1, spDrvCmd, prioInst,
+                prioRestore, prioStorePath, rfCmd, spCmd, rmCmd);
+            verifyNixQueryStoreBranches(dryCmd, dryUnfree, metaCmd, offMetaCmd, searchCmd);
+        }
+
+        System.out.println("NixStoreLogicTest: ALL PASSED");
+    }
+
+    private static String rewriteGuestScriptToRepo(String cmd, String scriptName) {
+        String guest = GuestConfigLogic.shQuote(GuestScriptAssets.guestBinPath(scriptName));
+        String local = GuestConfigLogic.shQuote(new File("app/assets/scripts/bin/" + scriptName).getAbsolutePath());
+        String rewritten = cmd.replace(guest, local);
+        check(!rewritten.equals(cmd), "rewrote guest script path for " + scriptName);
+        return rewritten;
+    }
+
+    private static final class ShellRes {
+        final int rc;
+        final String stdout;
+        final String stderr;
+
+        ShellRes(int rc, String stdout, String stderr) {
+            this.rc = rc;
+            this.stdout = stdout;
+            this.stderr = stderr;
+        }
+    }
+
+    private static ShellRes runSh(String cmd, Path binDir, Map<String, String> extraEnv) throws Exception {
+        ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-c", cmd);
+        pb.environment().put("PATH", binDir + ":" + pb.environment().getOrDefault("PATH", "/usr/bin:/bin"));
+        pb.environment().remove("NIXPKGS_ALLOW_UNFREE");
+        if (extraEnv != null) pb.environment().putAll(extraEnv);
+        Process p = pb.start();
+        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        String err = new String(p.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+        int rc = p.waitFor();
+        return new ShellRes(rc, out, err);
+    }
+
+    private static void deleteTree(File f) {
+        if (f == null) return;
+        if (f.isDirectory() && !Files.isSymbolicLink(f.toPath())) {
+            File[] kids = f.listFiles();
+            if (kids != null) for (File k : kids) deleteTree(k);
+        }
+        f.delete();
+    }
+
+    private static void verifyReplaceRollbackShell(String cmdTemplate) throws Exception {
+        Path tmp = Files.createTempDirectory("oronix-profile-rb-");
+        try {
+            Path bin = Files.createDirectory(tmp.resolve("bin"));
+            Path prof = tmp.resolve("profile");
+            Path log = tmp.resolve("nix.log");
+            String cmd = rewriteGuestScriptToRepo(cmdTemplate, "nix-profile-op.sh")
+                .replace("'/nix/var/nix/profiles/oronix/nix/profile'", GuestConfigLogic.shQuote(prof.toString()));
+
+            Path stub = bin.resolve("nix");
+            String stubScript = "#!/bin/sh\n"
+                + "line='nix'\n"
+                + "for a in \"$@\"; do line=\"$line [$a]\"; done\n"
+                + "printf '%s\\n' \"$line\" >> " + GuestConfigLogic.shQuote(log.toString()) + "\n"
+                + "if [ \"$1\" = \"build\" ]; then\n"
+                + "  echo /nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-flutter-3.50.3-man\n"
+                + "  echo /nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-flutter-3.50.3\n"
+                + "  exit 0\n"
+                + "fi\n"
+                + "if [ \"$1\" = \"profile\" ] && [ \"$2\" = \"remove\" ]; then\n"
+                + "  if [ \"${SIM_REMOVE_NOOP:-0}\" != \"1\" ]; then\n"
+                + "    ln -sfn profile-2-link " + GuestConfigLogic.shQuote(prof.toString()) + "\n"
+                + "  fi\n"
+                + "  exit 0\n"
+                + "fi\n"
+                + "if [ \"$1\" = \"profile\" ] && [ \"$2\" = \"install\" ]; then\n"
+                + "  exit \"${SIM_INSTALL_RC:-0}\"\n"
+                + "fi\n"
+                + "if [ \"$1\" = \"profile\" ] && [ \"$2\" = \"rollback\" ]; then\n"
+                + "  ln -sfn profile-1-link " + GuestConfigLogic.shQuote(prof.toString()) + "\n"
+                + "  exit 0\n"
+                + "fi\n"
+                + "exit 0\n";
+            Files.write(stub, stubScript.getBytes(StandardCharsets.UTF_8));
+            stub.toFile().setExecutable(true);
+
+            /* Case A: remove advances profile, install fails with rc=42 -> rollback runs and exits 42 */
+            Files.deleteIfExists(prof);
+            Files.createSymbolicLink(prof, Path.of("profile-1-link"));
+            Files.deleteIfExists(log);
+            ShellRes resA = runSh(cmd, bin, Collections.singletonMap("SIM_INSTALL_RC", "42"));
+            String logA = Files.readString(log);
+            check(resA.rc == 42 && logA.contains("nix [profile] [rollback] [--profile] [" + prof + "]")
+                && "profile-1-link".equals(Files.readSymbolicLink(prof).toString()),
+                "failed replace rolls back changed profile and preserves exact exit code (rc=" + resA.rc + "): " + logA);
+
+            /* Case B: remove is no-op, install fails with rc=1 -> rollback MUST NOT run */
+            Files.deleteIfExists(prof);
+            Files.createSymbolicLink(prof, Path.of("profile-1-link"));
+            Files.deleteIfExists(log);
+            Map<String, String> envB = new LinkedHashMap<>();
+            envB.put("SIM_REMOVE_NOOP", "1");
+            envB.put("SIM_INSTALL_RC", "1");
+            ShellRes resB = runSh(cmd, bin, envB);
+            String logB = Files.readString(log);
+            check(resB.rc == 1 && !logB.contains("[rollback]"),
+                "failed replace skips rollback when remove did not change profile: " + logB);
+
+            /* Case C: install succeeds -> no rollback, passes space-separated [--priority] [-1], prints all storePath markers */
+            Files.deleteIfExists(prof);
+            Files.createSymbolicLink(prof, Path.of("profile-1-link"));
+            Files.deleteIfExists(log);
+            ShellRes resC = runSh(cmd, bin, Collections.singletonMap("SIM_INSTALL_RC", "0"));
+            String logC = Files.readString(log);
+            check(resC.rc == 0 && !logC.contains("[rollback]")
+                && logC.contains("[--priority] [-1]") && !logC.contains("--priority=")
+                && resC.stdout.contains("ORONIX_STORE_PATH=/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-flutter-3.50.3-man\n")
+                && resC.stdout.contains("ORONIX_STORE_PATH=/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-flutter-3.50.3\n"),
+                "successful replace passes space-separated --priority -1, skips rollback, and prints all store paths: "
+                    + logC + " / " + resC.stdout);
+        } finally {
+            deleteTree(tmp.toFile());
+        }
+    }
+
+    private static void verifyNixProfileOpBranches(String flakeRef, String inst0, String inst0Fb, String inst1,
+                                                   String spDrvCmd, String prioInst, String prioRestore, String prioStorePath,
+                                                   String rfCmd, String spCmd, String rmCmd) throws Exception {
+        Path tmp = Files.createTempDirectory("oronix-profile-op-");
+        try {
+            Path bin = Files.createDirectory(tmp.resolve("bin"));
+            Path prof = tmp.resolve("nested/dir/profile");
+            Path log = tmp.resolve("nix.log");
+            Path buildOutFile = tmp.resolve("build.out");
+
+            String nixStub = "#!/bin/sh\n"
+                + "printf 'env NIX_REMOTE=%s SSL_CERT_FILE=%s NIX_SSL_CERT_FILE=%s UNFREE=%s\\n'"
+                + " \"${NIX_REMOTE-UNSET}\" \"${SSL_CERT_FILE-UNSET}\" \"${NIX_SSL_CERT_FILE-UNSET}\" \"${NIXPKGS_ALLOW_UNFREE-UNSET}\" >> "
+                + GuestConfigLogic.shQuote(log.toString()) + "\n"
+                + "line='nix'\n"
+                + "for a in \"$@\"; do line=\"$line [$a]\"; done\n"
+                + "printf '%s\\n' \"$line\" >> " + GuestConfigLogic.shQuote(log.toString()) + "\n"
+                + "if [ \"$1\" = \"build\" ]; then\n"
+                + "  cat " + GuestConfigLogic.shQuote(buildOutFile.toString()) + "\n"
+                + "  exit 0\n"
+                + "fi\n"
+                + "if [ \"$1\" = \"profile\" ] && [ \"$2\" = \"remove\" ]; then\n"
+                + "  ln -sfn profile-2-link " + GuestConfigLogic.shQuote(prof.toString()) + "\n"
+                + "  exit 0\n"
+                + "fi\n"
+                + "if [ \"$1\" = \"profile\" ] && [ \"$2\" = \"install\" ]; then\n"
+                + "  exit \"${SIM_INSTALL_RC:-0}\"\n"
+                + "fi\n"
+                + "if [ \"$1\" = \"profile\" ] && [ \"$2\" = \"rollback\" ]; then\n"
+                + "  ln -sfn profile-1-link " + GuestConfigLogic.shQuote(prof.toString()) + "\n"
+                + "  exit 0\n"
+                + "fi\n"
+                + "exit 0\n";
+            String storeStub = "#!/bin/sh\n"
+                + "line='nix-store'\n"
+                + "for a in \"$@\"; do line=\"$line [$a]\"; done\n"
+                + "printf '%s\\n' \"$line\" >> " + GuestConfigLogic.shQuote(log.toString()) + "\n";
+            Path nixBin = bin.resolve("nix");
+            Path storeBin = bin.resolve("nix-store");
+            Files.write(nixBin, nixStub.getBytes(StandardCharsets.UTF_8));
+            Files.write(storeBin, storeStub.getBytes(StandardCharsets.UTF_8));
+            nixBin.toFile().setExecutable(true);
+            storeBin.toFile().setExecutable(true);
+
+            String profToken = "'/nix/var/nix/profiles/oronix/nix/profile'";
+            String profRepl = GuestConfigLogic.shQuote(prof.toString());
+
+            /* 1. 1-phase max-jobs 0 (cached, no fallback), verifies mkdir -p creates nested parent dir */
+            Files.write(buildOutFile, "/nix/store/11111111111111111111111111111111-hello-2.12\n".getBytes(StandardCharsets.UTF_8));
+            String cmd0 = rewriteGuestScriptToRepo(inst0, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes r0 = runSh(cmd0, bin, null);
+            String l0 = Files.readString(log);
+            check(r0.rc == 0 && Files.isDirectory(prof.getParent())
+                && l0.contains("env NIX_REMOTE= SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt NIX_SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt UNFREE=UNSET")
+                && l0.contains("nix [build] [--max-jobs] [0] [--no-link] [--print-out-paths] [--option] [flake-registry] []"
+                    + " [--option] [always-allow-substitutes] [true] [" + flakeRef + "#hello]")
+                && l0.contains("nix [profile] [install] [--max-jobs] [0] [--offline] [--option] [flake-registry] []"
+                    + " [--profile] [" + prof + "] [" + flakeRef + "#hello]")
+                && !l0.contains("[fallback]") && !l0.contains("[substituters]") && !l0.contains("[extra-substituters]")
+                && r0.stdout.contains("ORONIX_STORE_PATH=/nix/store/11111111111111111111111111111111-hello-2.12\n"),
+                "1-phase cached install: " + l0);
+
+            /* 2. 1-phase max-jobs 0 + fallback */
+            Files.deleteIfExists(log);
+            String cmd0Fb = rewriteGuestScriptToRepo(inst0Fb, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes r0Fb = runSh(cmd0Fb, bin, null);
+            String l0Fb = Files.readString(log);
+            check(r0Fb.rc == 0
+                && l0Fb.contains("nix [build] [--max-jobs] [0] [--no-link] [--print-out-paths] [--option] [flake-registry] []"
+                    + " [--option] [always-allow-substitutes] [true]"
+                    + " [--option] [fallback] [true] [--option] [connect-timeout] [8] [--option] [download-attempts] [2]"
+                    + " [" + flakeRef + "#hello]")
+                && !l0Fb.contains("[substituters]") && !l0Fb.contains("[extra-substituters]"),
+                "1-phase cached+fallback install: " + l0Fb);
+
+            /* 3. 1-phase max-jobs 1 (local + unfree + replace): NEVER passes fallback true */
+            Files.deleteIfExists(log);
+            Files.write(buildOutFile, "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-unrar-7.1\n".getBytes(StandardCharsets.UTF_8));
+            String cmd1 = rewriteGuestScriptToRepo(inst1, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes r1 = runSh(cmd1, bin, null);
+            String l1 = Files.readString(log);
+            check(r1.rc == 0
+                && l1.contains("UNFREE=1")
+                && l1.contains("nix [build] [--max-jobs] [1] [--no-link] [--print-out-paths] [--option] [flake-registry] []"
+                    + " [--option] [always-allow-substitutes] [true] [--impure] [" + flakeRef + "#unrar]")
+                && l1.contains("nix [profile] [remove] [--profile] [" + prof + "] [unrar]")
+                && l1.contains("nix [profile] [install] [--max-jobs] [0] [--offline] [--option] [flake-registry] []"
+                    + " [--impure] [--profile] [" + prof + "] [" + flakeRef + "#unrar]")
+                && !l1.contains("[fallback]") && !l1.contains("[substituters]"),
+                "1-phase local install never passes fallback true: " + l1);
+
+            /* 3b. Direct script refusal: --mode local + --fallback MUST exit 2 */
+            String localProfileOp = new File("app/assets/scripts/bin/nix-profile-op.sh").getAbsolutePath();
+            ShellRes rBadLocalFb = runSh("exec /bin/sh " + GuestConfigLogic.shQuote(localProfileOp)
+                + " install --profile " + profRepl + " --target " + GuestConfigLogic.shQuote(flakeRef + "#unrar")
+                + " --mode local --fallback", bin, null);
+            check(rBadLocalFb.rc == 2 && rBadLocalFb.stderr.contains("--max-jobs 1"),
+                "nix-profile-op.sh refuses --mode local with --fallback");
+
+            /* 4. install-store-path --drv: builds the derivation's outputs, realises, then installs offline */
+            Files.deleteIfExists(log);
+            Files.deleteIfExists(prof);
+            Files.createSymbolicLink(prof, Path.of("profile-1-link"));
+            String cmdSpDrv = rewriteGuestScriptToRepo(spDrvCmd, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes rSpDrv = runSh(cmdSpDrv, bin, null);
+            String lSpDrv = Files.readString(log);
+            int drvBuild = lSpDrv.indexOf("nix [build] [--max-jobs] [1] [--no-link] [--option] [always-allow-substitutes] [true]"
+                + " [/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-obsidian-1.9.drv^*]");
+            int drvRealise = lSpDrv.indexOf("nix-store [-r] [--option] [max-jobs] [0] [--option] [always-allow-substitutes] [true]"
+                + " [/nix/store/ffffffffffffffffffffffffffffffff-obsidian-1.9]");
+            int drvInst = lSpDrv.indexOf("nix [profile] [install] [--max-jobs] [0] [--offline]");
+            check(rSpDrv.rc == 0 && drvBuild >= 0 && drvRealise > drvBuild && drvInst > drvRealise
+                && !lSpDrv.contains("[fallback]") && !lSpDrv.contains("[substituters]"),
+                "install-store-path --drv builds on the device before realising and installing: " + lSpDrv);
+
+            /* 5. Priority 4 space-separated */
+            Files.deleteIfExists(log);
+            Files.write(buildOutFile, "/nix/store/dddddddddddddddddddddddddddddddd-flutter-3.50\n".getBytes(StandardCharsets.UTF_8));
+            String cmdPrio4 = rewriteGuestScriptToRepo(prioInst, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes rPrio4 = runSh(cmdPrio4, bin, null);
+            String lPrio4 = Files.readString(log);
+            check(rPrio4.rc == 0 && lPrio4.contains("[--priority] [4] [--profile] [" + prof + "]")
+                && !lPrio4.contains("--priority="),
+                "priority 4 emitted as two tokens: " + lPrio4);
+
+            /* 6. Skip replace when PRIMARY == existingStorePath (ignoring leading -man output) */
+            Files.deleteIfExists(log);
+            Files.write(buildOutFile, (
+                "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-unrar-7.0-man\n"
+                + "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-unrar-7.0\n"
+            ).getBytes(StandardCharsets.UTF_8));
+            ShellRes rSkip = runSh(cmd1, bin, null);
+            String lSkip = Files.readString(log);
+            check(rSkip.rc == 0 && !lSkip.contains("[profile] [remove]") && !lSkip.contains("[profile] [install]")
+                && rSkip.stdout.contains("ORONIX_STORE_PATH=/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-unrar-7.0-man\n")
+                && rSkip.stdout.contains("ORONIX_STORE_PATH=/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-unrar-7.0\n"),
+                "install skips replace when PRIMARY == existingStorePath while still emitting markers: "
+                    + lSkip + " / " + rSkip.stdout);
+
+            /* 7. restore-flake: offline build -> safe replace -> priority 6 -> rollback on failure */
+            Files.deleteIfExists(log);
+            Files.deleteIfExists(prof);
+            Files.createSymbolicLink(prof, Path.of("profile-1-link"));
+            Files.write(buildOutFile, "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-htop-3.5.3\n".getBytes(StandardCharsets.UTF_8));
+            String cmdRf = rewriteGuestScriptToRepo(rfCmd, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes rRf = runSh(cmdRf, bin, null);
+            String lRf = Files.readString(log);
+            int rfBuild = lRf.indexOf("nix [build] [--max-jobs] [0] [--offline] [--no-link] [--print-out-paths]"
+                + " [--option] [flake-registry] [] [--impure]");
+            int rfRem = lRf.indexOf("nix [profile] [remove] [--profile] [" + prof + "] [htop]");
+            int rfInst = lRf.indexOf("nix [profile] [install] [--max-jobs] [0] [--offline] [--option] [flake-registry] []"
+                + " [--impure] [--profile] [" + prof + "]");
+            check(rRf.rc == 0 && rfBuild >= 0 && rfRem > rfBuild && rfInst > rfRem
+                && rRf.stdout.contains("ORONIX_STORE_PATH=/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-htop-3.5.3\n"),
+                "restore-flake builds offline before removing and reinstalling: " + lRf);
+
+            Files.deleteIfExists(log);
+            Files.deleteIfExists(prof);
+            Files.createSymbolicLink(prof, Path.of("profile-1-link"));
+            String cmdPrioRf = rewriteGuestScriptToRepo(prioRestore, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes rPrioRfFail = runSh(cmdPrioRf, bin, Collections.singletonMap("SIM_INSTALL_RC", "7"));
+            String lPrioRfFail = Files.readString(log);
+            check(rPrioRfFail.rc == 7 && lPrioRfFail.contains("[--priority] [6]")
+                && lPrioRfFail.contains("[profile] [rollback]")
+                && "profile-1-link".equals(Files.readSymbolicLink(prof).toString()),
+                "restore-flake passes --priority 6 and rolls back on failure: " + lPrioRfFail);
+
+            /* 8. install-store-path: offline install + priority 6 + rollback on failure */
+            Files.deleteIfExists(log);
+            Files.deleteIfExists(prof);
+            Files.createSymbolicLink(prof, Path.of("profile-1-link"));
+            String cmdSp = rewriteGuestScriptToRepo(spCmd, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes rSp = runSh(cmdSp, bin, null);
+            String lSp = Files.readString(log);
+            int spRealise = lSp.indexOf("nix-store [-r] [--option] [max-jobs] [0] [--option] [always-allow-substitutes] [true]"
+                + " [/nix/store/ffffffffffffffffffffffffffffffff-htop-3.5.3]");
+            check(rSp.rc == 0 && !lSp.contains("nix [build]")
+                && spRealise >= 0 && lSp.indexOf("nix [profile] [install]") > spRealise
+                && lSp.contains("nix [profile] [remove] [--profile] [" + prof + "] [htop]")
+                && lSp.contains("nix [profile] [install] [--max-jobs] [0] [--offline] [--option] [flake-registry] []"
+                    + " [--profile] [" + prof + "] [/nix/store/ffffffffffffffffffffffffffffffff-htop-3.5.3]")
+                && rSp.stdout.contains("ORONIX_STORE_PATH=/nix/store/ffffffffffffffffffffffffffffffff-htop-3.5.3\n"),
+                "install-store-path realises the path from the caches, then installs it offline: " + lSp);
+
+            Files.deleteIfExists(log);
+            Files.deleteIfExists(prof);
+            Files.createSymbolicLink(prof, Path.of("profile-1-link"));
+            String cmdPrioSp = rewriteGuestScriptToRepo(prioStorePath, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes rPrioSpFail = runSh(cmdPrioSp, bin, Collections.singletonMap("SIM_INSTALL_RC", "9"));
+            String lPrioSpFail = Files.readString(log);
+            check(rPrioSpFail.rc == 9 && lPrioSpFail.contains("[--priority] [6]")
+                && lPrioSpFail.contains("[profile] [rollback]")
+                && "profile-1-link".equals(Files.readSymbolicLink(prof).toString()),
+                "install-store-path passes --priority 6 and rolls back on failure: " + lPrioSpFail);
+
+            /* 9. remove */
+            Files.deleteIfExists(log);
+            String cmdRm = rewriteGuestScriptToRepo(rmCmd, "nix-profile-op.sh").replace(profToken, profRepl);
+            ShellRes rRm = runSh(cmdRm, bin, null);
+            String lRm = Files.readString(log);
+            check(rRm.rc == 0 && lRm.contains("nix [profile] [remove] [--profile] [" + prof + "] [htop]"),
+                "remove invokes nix profile remove: " + lRm);
+        } finally {
+            deleteTree(tmp.toFile());
+        }
+    }
+
+    private static void verifyNixQueryStoreBranches(String dryCmd, String dryUnfree, String metaCmd,
+                                                    String offMetaCmd, String searchCmd) throws Exception {
+        Path tmp = Files.createTempDirectory("oronix-nix-query-store-");
+        try {
+            Path bin = Files.createDirectory(tmp.resolve("bin"));
+            Path log = tmp.resolve("nix.log");
+            Path searchOut = tmp.resolve("search.json");
+
+            String nixStub = "#!/bin/sh\n"
+                + "printf 'env NIX_REMOTE=%s SSL_CERT_FILE=%s NIX_SSL_CERT_FILE=%s UNFREE=%s\\n'"
+                + " \"${NIX_REMOTE-UNSET}\" \"${SSL_CERT_FILE-UNSET}\" \"${NIX_SSL_CERT_FILE-UNSET}\" \"${NIXPKGS_ALLOW_UNFREE-UNSET}\" >> "
+                + GuestConfigLogic.shQuote(log.toString()) + "\n"
+                + "line='nix'\n"
+                + "for a in \"$@\"; do line=\"$line [$a]\"; done\n"
+                + "printf '%s\\n' \"$line\" >> " + GuestConfigLogic.shQuote(log.toString()) + "\n"
+                + "if [ \"$1\" = \"search\" ]; then\n"
+                + "  printf 'evaluating...\\n' >&2\n"
+                + "  printf '{\"packages.aarch64-linux.demo\":{}}\\n'\n"
+                + "fi\n";
+            Path nixBin = bin.resolve("nix");
+            Files.write(nixBin, nixStub.getBytes(StandardCharsets.UTF_8));
+            nixBin.toFile().setExecutable(true);
+
+            /* 1. dry-run Stage 1 (primary mirror, 5s / 1 attempt, unfree=0) */
+            ShellRes rDry1 = runSh(rewriteGuestScriptToRepo(dryCmd, "nix-query.sh"), bin, null);
+            String lDry1 = Files.readString(log);
+            check(rDry1.rc == 0
+                && lDry1.contains("env NIX_REMOTE= SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt NIX_SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt UNFREE=UNSET")
+                && lDry1.contains("nix [build] [--dry-run] [--no-link] [--option] [flake-registry] []"
+                    + " [--option] [always-allow-substitutes] [true] [--option] [fallback] [true]"
+                    + " [--option] [connect-timeout] [5] [--option] [download-attempts] [1]"
+                    + " [--option] [substituters] [https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=10]"
+                    + " [--option] [extra-substituters] []")
+                && !lDry1.contains("[--impure]"),
+                "dry-run stage 1: " + lDry1);
+
+            /* 2. dry-run Stage 2 (fallback chain, 8s / 2 attempts, unfree=1) */
+            Files.deleteIfExists(log);
+            ShellRes rDry2 = runSh(rewriteGuestScriptToRepo(dryUnfree, "nix-query.sh"), bin, null);
+            String lDry2 = Files.readString(log);
+            check(rDry2.rc == 0
+                && lDry2.contains("UNFREE=1")
+                && lDry2.contains("nix [build] [--dry-run] [--no-link] [--option] [flake-registry] []"
+                    + " [--option] [always-allow-substitutes] [true] [--option] [fallback] [true]"
+                    + " [--option] [connect-timeout] [8] [--option] [download-attempts] [2] [--impure]")
+                && !lDry2.contains("[substituters]") && !lDry2.contains("[extra-substituters]"),
+                "dry-run stage 2 unfree: " + lDry2);
+
+            /* 3. flake-metadata refresh (no_write_lock=1, 15s / 30s) */
+            Files.deleteIfExists(log);
+            ShellRes rMeta = runSh(rewriteGuestScriptToRepo(metaCmd, "nix-query.sh"), bin, null);
+            String lMeta = Files.readString(log);
+            check(rMeta.rc == 0
+                && lMeta.contains("nix [flake] [metadata] [--refresh] [--json] [--no-write-lock-file]"
+                    + " [--option] [flake-registry] [] [--option] [connect-timeout] [15]"
+                    + " [--option] [stalled-download-timeout] [30] [github:qrzbing/nur-packages]"),
+                "store flake-metadata refresh: " + lMeta);
+
+            /* 4. flake-metadata offline (no_write_lock=1, no connect-timeout) */
+            Files.deleteIfExists(log);
+            ShellRes rOff = runSh(rewriteGuestScriptToRepo(offMetaCmd, "nix-query.sh"), bin, null);
+            String lOff = Files.readString(log);
+            check(rOff.rc == 0
+                && lOff.contains("nix [flake] [metadata] [--offline] [--json] [--no-write-lock-file]"
+                    + " [--option] [flake-registry] [] [path:/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source]")
+                && !lOff.contains("[connect-timeout]"),
+                "store flake-metadata offline: " + lOff);
+
+            /* 5. flake-search writes JSON to output file without silencing stderr progress */
+            Files.deleteIfExists(log);
+            String cmdSearch = rewriteGuestScriptToRepo(searchCmd, "nix-query.sh")
+                .replace("'/tmp/s.json'", GuestConfigLogic.shQuote(searchOut.toString()));
+            ShellRes rSearch = runSh(cmdSearch, bin, null);
+            String lSearch = Files.readString(log);
+            check(rSearch.rc == 0
+                && lSearch.contains("UNFREE=1")
+                && lSearch.contains("nix [search] [--json] [--no-write-lock-file] [--option] [flake-registry] []"
+                    + " [path:/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source] [^]")
+                && Files.readString(searchOut).contains("packages.aarch64-linux.demo")
+                && rSearch.stderr.contains("evaluating..."),
+                "flake-search writes JSON file and preserves stderr progress: " + lSearch + " err=" + rSearch.stderr);
+        } finally {
+            deleteTree(tmp.toFile());
+        }
+    }
+}

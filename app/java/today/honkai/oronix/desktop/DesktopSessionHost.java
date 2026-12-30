@@ -10,25 +10,21 @@ import android.view.Choreographer;
 import android.view.Surface;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
-import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
-import today.honkai.oronix.display.SurfaceSinkArbiter;
-import today.honkai.oronix.display.SurfaceSinkArbiterLogic;
 import today.honkai.oronix.display.WaylandWindowRegistry;
 import today.honkai.oronix.input.WaylandKeyHost;
+import today.honkai.oronix.platform.SessionManager;
 
 /**
- * Per-instance external Linux WM session host coordinating {@link SurfaceSinkArbiter}
- * ({@code OWNER_LOCAL_DESKTOP}), Stage 1A's native C IPC bridge ({@code WaylandServer.wmIpc*}),
- * {@link DesktopWmSupervisor}, instance-scoped window replay, on-demand 120Hz Choreographer
- * VSync, and Wayland/IME/focus/host-action routing.
+ * Per-instance external Linux WM session host coordinating Stage 1A's native C IPC bridge
+ * ({@code WaylandServer.wmIpc*}), {@link DesktopWmSupervisor}, instance-scoped window replay,
+ * on-demand 120Hz Choreographer VSync, and Wayland/IME/focus/host-action routing.
  */
 public final class DesktopSessionHost implements
         WaylandServer.WmIpcListener,
         WaylandServer.DesktopCallbackListener,
         WaylandWindowRegistry.DesktopHostBridge,
-        SurfaceSinkArbiter.OwnerCallbacks,
         DesktopWmSupervisor.Listener,
         Choreographer.FrameCallback,
         Runnable {
@@ -46,10 +42,9 @@ public final class DesktopSessionHost implements
     private final SparseBooleanArray hostedWinIds = new SparseBooleanArray();
     private final SparseIntArray popupToWin = new SparseIntArray();
 
-    /* Pure leaf lock for atomic ownerToken handoff across SurfaceSinkArbiter threads. */
+    /* Pure leaf lock for atomic ownerToken handoff during sink open/close. */
     private final Object sinkTokenLock = new Object();
     private volatile long ownerToken = 0L;
-    private long arbiterLeaseId = 0L;
 
     private int canvasW, canvasH;
     private int densityDpi = 160;
@@ -60,7 +55,6 @@ public final class DesktopSessionHost implements
     int focusedWinId = 0;
     private int imeTargetWinId = 0;
     private boolean paused = true;
-    volatile boolean sinkSuspended = false;
     private boolean destroyed = false;
     private boolean bridgeRegistered = false;
     private final AtomicBoolean ipcStarted = new AtomicBoolean(false);
@@ -94,32 +88,16 @@ public final class DesktopSessionHost implements
     boolean belongsToThisInstance(String winInstId) {
         if (instanceId.isEmpty()) return false;
         if (winInstId != null && !winInstId.isEmpty()) return instanceId.equals(winInstId);
-        String sole = LinuxService.soleRunningInstanceId();
-        return instanceId.equals(sole) || LinuxService.runningCount() <= 1;
+        String sole = SessionManager.soleRunningInstanceId();
+        return instanceId.equals(sole) || SessionManager.runningCount() <= 1;
     }
 
-    /* ======================== SINK, ARBITER & IPC LIFECYCLE ======================== */
-
-    private boolean acquireSinkLease() {
-        if (destroyed) return false;
-        if (arbiterLeaseId > 0L && SurfaceSinkArbiter.getInstance().isActiveLease(arbiterLeaseId)) {
-            sinkSuspended = false;
-            return true;
-        }
-        SurfaceSinkArbiterLogic.AcquireResult res = SurfaceSinkArbiter.getInstance().acquire(
-            SurfaceSinkArbiterLogic.OWNER_LOCAL_DESKTOP, arbiterLeaseId, true, this);
-        if (res.isGranted()) {
-            arbiterLeaseId = res.leaseId;
-            sinkSuspended = false;
-            return true;
-        }
-        return false;
-    }
+    /* ======================== SINK & IPC LIFECYCLE ======================== */
 
     boolean openSink(Surface desktopSurface, Surface cursorParentSurface,
                      int width, int height, int dpi, float refreshHz) {
         if (destroyed || desktopSurface == null || !desktopSurface.isValid() || width <= 0 || height <= 0
-                || !WaylandServer.isRunning() || !acquireSinkLease()) {
+                || !WaylandServer.isRunning()) {
             return false;
         }
         WaylandWindowRegistry.detachAllLocalActivitiesForDesktop(instanceId);
@@ -129,7 +107,14 @@ public final class DesktopSessionHost implements
         long tok = WaylandServer.openStreamSinkEx(
             desktopSurface, cursorParentSurface, width, height, fps,
             WaylandServer.SINK_MODE_DESKTOP, prevTok);
-        if (tok <= 0L) return false;
+        if (tok <= 0L) {
+            if (prevTok > 0L) {
+                synchronized (sinkTokenLock) {
+                    if (ownerToken == prevTok) ownerToken = 0L;
+                }
+            }
+            return false;
+        }
         synchronized (sinkTokenLock) { ownerToken = tok; }
         canvasW = width;
         canvasH = height;
@@ -210,7 +195,7 @@ public final class DesktopSessionHost implements
             cancelScheduledFrame();
             if (tok > 0L) WaylandServer.desktopSetPaused(tok, true);
         } else {
-            if (tok > 0L && !sinkSuspended) WaylandServer.desktopSetPaused(tok, false);
+            if (tok > 0L) WaylandServer.desktopSetPaused(tok, false);
             if (wmConnected || clientVsyncRequested) kickVsync();
         }
     }
@@ -254,10 +239,6 @@ public final class DesktopSessionHost implements
         clearFocusState();
     }
 
-    void onSurfaceSinkClosed() {
-        stopWmAndIpc();
-    }
-
     void unregisterBridgeForExit() {
         if (bridgeRegistered) {
             bridgeRegistered = false;
@@ -281,9 +262,6 @@ public final class DesktopSessionHost implements
         hostedWinIds.clear();
         decoCache.clear();
         popupToWin.clear();
-        long lease = arbiterLeaseId;
-        arbiterLeaseId = 0L;
-        if (lease > 0L) SurfaceSinkArbiter.getInstance().release(lease);
     }
 
     private void clearFocusState() {
@@ -308,13 +286,13 @@ public final class DesktopSessionHost implements
     }
 
     private void scheduleFrame() {
-        if (destroyed || paused || sinkSuspended || frameScheduled || ownerToken <= 0L) return;
+        if (destroyed || paused || frameScheduled || ownerToken <= 0L) return;
         frameScheduled = true;
         Choreographer.getInstance().postFrameCallback(this);
     }
 
     void kickVsync() {
-        if (destroyed || paused || sinkSuspended || ownerToken <= 0L) return;
+        if (destroyed || paused || ownerToken <= 0L) return;
         if (wmKickFrames < 2) wmKickFrames = 2;
         scheduleFrame();
     }
@@ -328,7 +306,7 @@ public final class DesktopSessionHost implements
     @Override
     public void doFrame(long nowNs) {
         frameScheduled = false;
-        if (destroyed || paused || sinkSuspended) return;
+        if (destroyed || paused) return;
         long tok = ownerToken;
         if (tok <= 0L) return;
 
@@ -343,7 +321,7 @@ public final class DesktopSessionHost implements
         }
 
         if (wmKickFrames > 0) wmKickFrames--;
-        if (!destroyed && !paused && !sinkSuspended && ownerToken == tok
+        if (!destroyed && !paused && ownerToken == tok
                 && (wmWants || clientVsyncRequested || wmKickFrames > 0)) {
             scheduleFrame();
         }
@@ -404,7 +382,6 @@ public final class DesktopSessionHost implements
             WaylandServer.WindowSnapshot s = snaps.get(i);
             if (s == null || s.winId <= 0
                     || WaylandWindowRegistry.isExternallyHosted(s.winId)
-                    || WaylandWindowRegistry.isStreamingWindow(s.winId)
                     || !belongsToThisInstance(s.instanceId)) {
                 continue;
             }
@@ -584,7 +561,7 @@ public final class DesktopSessionHost implements
     public void onDesktopVsyncRequest() {
         if (destroyed) return;
         clientVsyncRequested = true;
-        if (paused || sinkSuspended || ownerToken <= 0L) return;
+        if (paused || ownerToken <= 0L) return;
         if (vsyncPostPending.compareAndSet(false, true)) {
             WaylandServer.MAIN.post(this);
         }
@@ -687,27 +664,6 @@ public final class DesktopSessionHost implements
         }
     }
 
-    @Override public void onDesktopReattachWindow(int winId) { onDesktopWindowOpened(winId); }
     @Override public void onDesktopDisplaySettingsChanged() { if (!destroyed) act.onDisplaySettingsChanged(); }
     @Override public void onDesktopServerStopped() { if (!destroyed) act.exitDesktop(false, "wayland_stopped"); }
-
-    /* ======================== SurfaceSinkArbiter.OwnerCallbacks ======================== */
-
-    @Override
-    public void onSuspended(int byOwner) {
-        sinkSuspended = true;
-        supervisor.stop();
-        stopIpc();
-        boolean drained = closeSinkBounded(false, 150);
-        WaylandServer.MAIN.post(() -> { if (!destroyed) act.onSinkSuspended(drained); });
-    }
-
-    @Override
-    public void onResumed(long leaseId) {
-        WaylandServer.MAIN.post(() -> {
-            if (destroyed || arbiterLeaseId != leaseId) return;
-            sinkSuspended = false;
-            act.onSinkResumed();
-        });
-    }
 }

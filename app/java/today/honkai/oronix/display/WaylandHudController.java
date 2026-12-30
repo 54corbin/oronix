@@ -118,7 +118,7 @@ final class WaylandHudController {
         ViewGroup.LayoutParams raw = capsule.getLayoutParams();
         if (!(raw instanceof FrameLayout.LayoutParams)) return;
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
-        String pos = PrefsStore.getHudPosition(act);
+        String pos = DisplayPrefs.getHudPosition(act);
         int wantGravity = Gravity.TOP | (HudLogic.POS_TOP_START.equals(pos) ? Gravity.START : Gravity.END);
         int base = act.dp(8);
         int extraTop = Math.max(0, act.viewport.getRawCutoutTop() - act.root.getPaddingTop());

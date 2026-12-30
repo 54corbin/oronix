@@ -163,7 +163,7 @@ public final class WaylandInputController {
             pointer.toggleStylusEraser();
         }
         @Override public KeybindingLogic.Config getKeybindingConfig() {
-            return PrefsStore.getKeybindings(host.getHostContext());
+            return InputPrefs.getKeybindings(host.getHostContext());
         }
         @Override public int getKeyContextFlags() {
             int flags = 0;

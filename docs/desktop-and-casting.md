@@ -1,8 +1,8 @@
 [← README](../README.md) | English | [简体中文](zh-CN/desktop-and-casting.md)
 
-# Desktop, External Display & Aquicast Streaming
+# Desktop, External Display & `scrcpy` Virtual Display
 
-Oronix includes a built-in pure-C Wayland compositor, on-demand rootless X11 (`Xwayland`), audio/gamepad/portal bridges, external monitor projection with Graphics Tablet mode, and experimental Aquicast browser/VR streaming.
+Oronix includes a built-in pure-C Wayland compositor, on-demand rootless X11 (`Xwayland`), audio/gamepad/portal bridges, external display projection with Graphics Tablet Mode, pluggable external Linux Desktop Window Managers (`oronix-wm-v1`), and built-in refinements for streaming to a PC with `scrcpy --new-display`.
 
 ---
 
@@ -11,8 +11,9 @@ Oronix includes a built-in pure-C Wayland compositor, on-demand rootless X11 (`X
 | Mode | Best For | Multi-Window Model | Audio & Input |
 | :--- | :--- | :--- | :--- |
 | **On-Device Multi-Window** | Everyday use on phones, tablets, foldables, and Samsung DeX / Android Desktop | Each Linux top-level window maps 1:1 to a native Android multitasking window (split-screen, freeform, recents) | Local Android AAudio; touch, stylus, relative trackpad, captured mouse, physical keyboard, IME, virtual gamepads |
-| **External Display Projection** | Connecting a phone or stylus tablet to a USB-C / HDMI monitor or TV | Rootless external-display desktop with floating 4-edge glass Dock, All Apps Start Menu, and `Alt+Tab` cycling (auto-yields to DeX / Android Desktop) | Local Android audio routing; phone acts as a pure-black OLED touchpad, ExpressKeys rail, or **Graphics Tablet**, plus captured mouse & direct keyboard |
-| **Aquicast Browser / VR Streaming (Experimental)** | Streaming Linux windows to a PC, iPad, or standalone XR headset browser over USB, loopback, or trusted LAN | Tracks up to 64 Wayland windows across **Hyprland-style numbered workspaces (`WS 1..9`)**; composites up to 4 active visible tiles into 1 shared H.264/HEVC stream for up to 4 concurrent browser windows | Audio remains on host Android (AAudio); per-window browser Pointer Lock, CJK IME, drag-and-drop file upload, bidirectional text & image clipboard |
+| **External Display Projection** | Connecting a phone or stylus tablet to a USB-C DP Alt Mode / HDMI monitor or Miracast TV | Single-window `ASurfaceControl` external-display projection with floating 4-edge glass Dock, All Apps Start Menu, and `Alt+Tab` cycling (auto-yields to DeX / Android Desktop) | Local Android audio routing; phone acts as a pure-black OLED Touchpad Companion, ExpressKeys rail, or **Graphics Tablet**, plus captured mouse & direct keyboard |
+| **External Linux Desktop WM (`oronix-wm-v1`)** | Full multi-window Linux desktop inside a single Android surface on tablets, external displays, or virtual displays | Any `.desktop` entry tagged `X-Oronix-Desktop-WM=true` (e.g., `oronix-wm-niri` or custom user WM packages) launches `DesktopHostActivity` to manage all windows of that instance | Shared native AAudio, zero-copy desktop compositor sink, dual-sibling hardware cursor, IME, KeyBridge shortcuts, clipboard, drag-and-drop, and gamepads |
+| **PC Streaming (`scrcpy --new-display`)** | Using Linux apps or a full Linux Desktop WM from a PC over USB or Wi-Fi ADB | 1 large virtual display hosting a full Desktop WM (recommended), or 2–3 concurrent `--new-display` windows for individual rootless apps | PC hardware-accelerated video + Opus playback audio (`--audio-source=playback`); UHID keyboard, mouse, and gamepad passthrough (or SDK mouse on Android 10–14) |
 
 ---
 
@@ -95,29 +96,19 @@ For the full list of implemented Wayland protocols, see [Architecture](./archite
 
 - Runs an on-demand `dbus-daemon` and minimal `xdg-desktop-portal` providing:
   - **`OpenURI` & `OpenFile`**: Opens links (`http`, `https`, `mailto`, `tel`) and zero-permission local home files (`file://` / `xdg-open`) in Android apps.
-  - **`FileChooser` (Linux-native first)**: GTK, Qt, and Electron apps use their built-in Linux file dialogs by default, while pure-portal apps such as Zed launch in-container `zenity` or `kdialog` Wayland dialogs returning direct container paths. An opt-in **Android File Picker (SAF)** mode is also available under **Settings → File Dialogs** (automatically preferring Linux native while projecting or casting).
+  - **`FileChooser` (Linux-native first)**: GTK, Qt, and Electron apps use their built-in Linux file dialogs by default, while pure-portal apps such as Zed launch in-container `zenity` or `kdialog` Wayland dialogs returning direct container paths. An opt-in **Android File Picker (SAF)** mode for opening files is also available under **Settings → File Dialogs**; saving and folder selection always use a Linux dialog (automatically preferring Linux native while projecting to an external display).
   - **`Settings`**: Syncs Android light/dark appearance preferences to Linux apps.
 - **Android Files integration**: A built-in zero-permission document provider exposes each instance's home directory in Android's Files app and system pickers, enforcing symlink-escape checks and excluding `.ssh`.
 
 ---
 
-## External Linux Desktop Window Managers (`X-Oronix-Desktop-WM`)
-
-Alongside 1:1 rootless Android windows, any Linux instance can launch an external Linux desktop window manager (such as the reference scrolling WM [`wm/oronix-wm-niri/`](../wm/oronix-wm-niri/)) simply by installing a `.desktop` entry tagged with `X-Oronix-Desktop-WM=true`:
-
-- **App-like launch & zero global toggles**: Regular apps continue opening 1:1 rootless fullscreen by default. Opening a desktop WM app from the instance app list (or a pinned Android home-screen shortcut) launches `DesktopHostActivity` over the per-instance `oronix-wm-v1` binary IPC socket (`/run/user/0/oronix-wm.sock`), hosting all windows of that instance while active and cleanly falling back to rootless mode when closed.
-- **One-tap Store & Preset installation**: Install **Niri Desktop (`wm-niri`)** directly from **Package Store → Oronix Curated / Recommended** (prebuilt via `Era-Nova/oronix-packages` + `honkai.cachix.org`), or pick the **Starter Desktop** (`preset-starter`, now includes Niri Desktop) or standalone **Niri Desktop Workbench** (`preset-niri`) preset when creating or configuring an instance.
-- **Full native host integration**: Shares Oronix's zero-copy GLES2/AHB compositor sink (`SurfaceSinkArbiter`), dual-sibling hardware cursor `SurfaceControl`, IME, KeyBridge shortcuts, clipboard, drag-and-drop, modifier rail, and gamepad passthrough.
-
----
-
 ## External Display Projection & Graphics Tablet Mode
 
-Connect a USB-C / HDMI monitor or wireless presentation display and configure behavior under **Settings → External Display**:
+Connect a **USB-C DisplayPort Alt Mode / HDMI** monitor or **Miracast** wireless presentation display and configure behavior under **Settings → External Display**:
 
-- **Rootless external-display projection**: Renders Linux windows at the external monitor's native refresh rate with independent external display VSync, live resolution/scaling updates, automatic **`4K → 1080p Fit`** HWC scaling (plus **Native 1×**, **Native 2× (HiDPI)**, **1080p Fit**, and **720p Fit** presets), and seamless unplug handback to your phone screen.
-- **DeX & Android Desktop cooperation**: Auto-yields to Samsung DeX and Android 15–16 native desktop mode by default, controlled by a 3-state mode preference (**Auto (Recommended)**, **Force Oronix Projection**, or **Native Multi-Window Desktop**).
-- **Pure-black OLED touchpad controller**: Your phone acts as a full-screen OLED touchpad (with **Default OLED Dim Mode** to reduce burn-in), a landscape **left/right mirrorable vertical ExpressKeys rail**, and a **`Shift` / `Ctrl` / `Alt` / `Super` / `MMB`** modifier bar. Plugging in a physical mouse drives the external display's hardware cursor directly.
+- **Single-window `ASurfaceControl` projection**: Renders Linux windows directly on the external monitor at its native refresh rate with independent external display VSync, live resolution/scaling updates, automatic **`4K → 1080p Fit`** HWC scaling (plus **Native 1×**, **Native 2× (HiDPI)**, **1080p Fit**, and **720p Fit** presets), and seamless unplug handback to your phone screen.
+- **DeX & Android Desktop cooperation**: Auto-yields to Samsung DeX and Android 15–16 native desktop mode by default, controlled by a 3-state mode preference (**Auto (Recommended)**, **Force Oronix Projection**, or **Native Multi-Window Desktop**). Virtual displays created by `scrcpy` are automatically ignored by auto-projection so PC streaming never conflicts with external monitor mode.
+- **Pure-black OLED Touchpad Companion**: Your phone acts as a full-screen OLED touchpad (with **Default OLED Dim Mode** to reduce burn-in), a landscape **left/right mirrorable vertical ExpressKeys rail**, and a **`Shift` / `Ctrl` / `Alt` / `Super` / `MMB`** modifier bar. Plugging in a physical mouse drives the external display's hardware cursor directly.
 - **Graphics Tablet Mode** (for stylus tablets & pen-enabled phones):
   - **Hybrid** (finger trackpad + absolute stylus with palm rejection) or **Pen Only** lock (blocks single-finger and palm touches while keeping 2-finger zoom and pan).
   - **Aspect-ratio-locked active-area framing** so circles never stretch, **`100%` / `75%` / `50%`** active area scaling, **left-handed 180° flip**, and app-following tablet cursor or always-reticle hardware cursor modes.
@@ -128,7 +119,7 @@ Connect a USB-C / HDMI monitor or wireless presentation display and configure be
 
 ### Use your phone as a gamepad
 
-1. Check **Settings → Gamepad → Enable Gamepad Bridge** (on by default). Use **Project to Display** to show a Linux game on the monitor. This requires an active Oronix projection, not Android native desktop or Aquicast.
+1. Check **Settings → Gamepad → Enable Gamepad Bridge** (on by default). Tap **Project** to show a Linux game on the monitor. This requires an active Oronix projection, not Android native desktop.
 2. On the phone touchpad page, tap the **gamepad icon** in the top bar. In an SDL game with controller support, try moving a stick while pressing A. The game stays on the monitor.
    - If the game only detects controllers at startup, switch to gamepad mode with the instance running, then launch the game from **All Apps** in the top bar. The phone uses one of the 16 shared controller slots.
 3. Press **Back** or tap **Touchpad** to return without ending projection. Switching back or unplugging the display disconnects the virtual controller. This mode applies only to the current controller session.
@@ -137,31 +128,62 @@ The multi-touch pad has twin analog sticks, an eight-way D-pad, ABXY, LB/RB, L3/
 
 ---
 
-## Aquicast Multi-Window & VR 1-to-N Streaming (Experimental)
+## External Linux Desktop Window Managers (`oronix-wm-v1`)
 
-Enable under **Settings → Aquicast (Experimental)** — **off by default** with zero background threads or encoder/EGL cost, and automatic encoder shutdown whenever 0 Linux windows are open.
+Alongside 1:1 rootless Android windows, any Linux instance can launch an external Linux desktop window manager simply by installing a `.desktop` entry tagged with `X-Oronix-Desktop-WM=true`:
 
-### Multi-Window & VR 1-to-N Fan-Out
+- **App-like launch & zero global toggles**: Regular apps continue opening 1:1 rootless fullscreen by default. Opening a desktop WM app from the instance app list (or a pinned Android home-screen shortcut) launches `DesktopHostActivity` over the per-instance `oronix-wm-v1` binary IPC socket (`/run/user/0/oronix-wm.sock`), hosting all windows of that instance while active and cleanly falling back to rootless mode when closed.
+- **Reference WM (`oronix-wm-niri`) & user-customizable desktop packages**: Oronix ships the reference horizontal-scrolling WM [`wm/oronix-wm-niri/`](../wm/oronix-wm-niri/) — install **Niri Desktop (`wm-niri`)** in one tap from **Package Store → Oronix Curated / Recommended** (prebuilt in the packages channel), or pick the **Starter Desktop** or standalone **Niri Desktop Workbench** preset. Advanced users can also package and launch **any custom Linux desktop WM** speaking the `oronix-wm-v1` protocol (`app/jni/wayland/oronix_wm_proto.h`) by providing a `.desktop` entry with `X-Oronix-Desktop-WM=true`.
+- **Full native host integration**: Shares Oronix's zero-copy GLES2/AHB desktop compositor sink (`wlgpu_stream.c`), dual-sibling hardware cursor `SurfaceControl`, IME, KeyBridge shortcuts, clipboard, drag-and-drop, modifier rail, and gamepad passthrough.
 
-- **Shared hardware encoder**: Tracks up to **64 Wayland windows** and composites up to **4 active visible tiles** into a single shared hardware H.264 / HEVC stream.
-- **Up to 4 concurrent Hyprland-style numbered workspaces (`WS 1..9`)**:
-  - Every browser window acts as an independent numbered Niri workspace (**`1` `2` `3` `4`** always shown in the top bar, `5..9` shown dynamically, plus **`+WS`**) with its own filtered tab strip, independent `1|2` column layout, and `[WS N]` title.
-  - Opening a second tab with the same URL, clicking **`+WS`**, or duplicating a tab automatically lands on the lowest unviewed workspace (empty, with a direct **Launch App** / **Move window here** panel) instead of mirroring Window 1; collaborative viewing is allowed with a peer-active dot indicator.
-  - Move windows (together with their modal/file dialogs) across workspaces via tab **`→`** (or right-click), tear off to a fresh workspace via **`↗`**, or use **`Alt+Shift+1..9`** (switch WS) and **`Ctrl+Alt+Shift+1..9`** (move focused window). Empty workspaces automatically sleep `MediaCodec`/EGL for zero idle power, while exceeding 4 visible windows shows a per-column click-to-resume pill.
-- **Adaptive resolution & thermal guardrail**: Dynamically sizes to your browser viewport up to **`2560×1440`** by default, or opt in to **4K (Active-Cooled XR)**, which automatically enforces a **`3840×2160@30fps`** thermal guardrail when `>= 3` tiles are visible simultaneously.
+---
 
-### Browser Interaction, Input & Launcher
+## Streaming to a PC with `scrcpy --new-display`
 
-- **Host-coordinated browser Pointer Lock**: Full relative pointer lock for 3D apps and games inside the browser; press **`Esc`** to release.
-- **Per-window CJK IME routing**: Works across native Wayland windows and streamed X11 windows.
-- **Drag-and-drop & clipboard**: Supports browser-to-Linux multi-file drag-and-drop (for both Wayland and X11 apps) and bidirectional text + raster image clipboard.
-- **Workspace-attached file dialogs**: In-container `zenity` / `kdialog` file chooser dialogs automatically inherit their parent window's workspace rather than floating into another workspace.
-- **Allowlisted GUI app launcher**: Start visible GUI apps from already-running instances directly from the browser (never cold-starts stopped instances or opens terminals; disabled over plain-HTTP LAN unless explicitly opted in).
+To stream Oronix Linux apps or a full Linux desktop to a PC over USB or Wi-Fi ADB, pair Oronix with upstream **[`scrcpy`](https://github.com/Genymobile/scrcpy)** using Android's native virtual display (`--new-display`). This keeps zero streaming/encoder complexity inside Oronix while delivering hardware-accelerated H.264/HEVC/AV1 video, low-latency Opus audio, and UHID peripheral passthrough directly from Android.
 
-### On-Demand Web Client, Transport & Safeguards
+### Recommended: Single-Window Full Desktop WM Workflow
 
-- **On-demand Web client**: Downloaded from [`Era-Nova/aquicast`](https://github.com/Era-Nova/aquicast) (protocol v1, SHA-256 verified, cached offline in app storage — zero web HTML is bundled inside the APK). Install, update, or remove the bundle under **Settings → Components & Extensions** (also linked directly from the status row in **Settings → Aquicast (Experimental)**).
-- **Transport**: Uses low-latency **WebCodecs** over `127.0.0.1`, USB **`adb forward`**, or an opt-in HTTPS reverse proxy (e.g., Tailscale), and falls back automatically to **plain-HTTP fMP4 / MSE** for opt-in trusted LAN or USB tethering direct access (such as iPad or PC browsers without ADB).
-- **Safeguards**: Displays a **Home status / LAN warning banner** and a persistent **foreground notification kill-switch** while active, and never preempts an active external display projection.
+Launch Oronix inside a dedicated `scrcpy` virtual display and open **Niri Desktop (`oronix-wm-niri`)** — or any custom `X-Oronix-Desktop-WM=true` Linux Desktop WM — inside that window:
 
-For network binding rules, threat model, and streaming limits, see [Security & Limitations — Aquicast Network Security](./security-and-limitations.md#aquicast-network-security).
+```bash
+scrcpy --new-display=2560x1440/160 -x --no-vd-system-decorations \
+  --keyboard=uhid --mouse=uhid --audio-source=playback \
+  --start-app=today.honkai.oronix
+```
+
+Key flags and benefits:
+
+- **`-x` / `--flex-display` (`scrcpy v4.0+`)**: Dynamically resizes the Android virtual display whenever you resize or maximize the `scrcpy` window on your PC (on **`scrcpy v5.0+`**, add `--hwdec=auto` for hardware-accelerated PC decoding).
+- **`--no-vd-system-decorations`**: Hides Android's virtual-display chrome so your Linux Desktop WM fills the entire PC window cleanly.
+- **UHID peripherals & Opus audio**: `--keyboard=uhid --mouse=uhid` (and optional `--gamepad=uhid`) pass keyboard, mouse, and controller input directly to Android as virtual HID devices, while `--audio-source=playback` streams Linux AAudio playback to your PC via Opus.
+- **Full custom Desktop WM compatibility**: Because `DesktopHostActivity` renders the entire Linux Desktop WM inside a single Android surface, one `scrcpy` window gives you unlimited tiled/scrolling Linux windows with **any** custom Linux Desktop WM package at single-encoder efficiency.
+
+### Multi-Window `scrcpy` Workflow (2–3 Rootless Apps)
+
+If you prefer separate OS-native windows on your PC desktop for individual rootless Linux apps, you can launch **2–3 concurrent `scrcpy --new-display` windows** and start each app inside its own display:
+
+```bash
+# Window 1
+scrcpy --new-display=1920x1080/160 -x --no-vd-system-decorations \
+  --keyboard=uhid --mouse=uhid --start-app=today.honkai.oronix
+
+# Window 2 (independent virtual display)
+scrcpy --new-display=1600x1000/160 -x --no-vd-system-decorations \
+  --keyboard=uhid --mouse=uhid --start-app=today.honkai.oronix
+```
+
+> [!NOTE]
+> **SoC hardware `MediaCodec` slot limits**: Every concurrent `scrcpy --new-display` opens an independent hardware video encoder session on your phone/tablet. Mobile SoCs have strict concurrent `MediaCodec` encoder slot limits and scale memory/thermals with each encoder. When running **more than 3 Linux windows** simultaneously, use **1 large Desktop WM virtual display** instead of spawning many separate `scrcpy` windows.
+
+### Practical Notes & Oronix Virtual-Display Refinements
+
+- **Android 10–14 vs. Android 15+ `--mouse=uhid`**:
+  - On **Android 15+**, `--mouse=uhid` works directly on `scrcpy --new-display` virtual displays.
+  - On **Android 10–14**, UHID mouse routing to virtual displays is not supported by the OS — omit `--mouse=uhid` so `scrcpy` falls back to its default SDK mouse injection.
+  - On **Xiaomi HyperOS / MIUI**, enable **USB debugging (Security settings)** in Developer Options if SDK input injection is blocked, and verify virtual-display / permission prompts if `--new-display` fails to initialize.
+- **Chinese / CJK IME**:
+  - With `--keyboard=uhid`, input goes through Linux as a physical keyboard — use an in-container Linux IME such as **`fcitx5`** inside your Desktop WM or Linux session for native CJK composition, or set **Physical Keyboard Input** to **Android IME Bridge** / use Android's IME if you prefer host Android input methods.
+- **Built-in Oronix virtual-display refinements**:
+  - **Caller-display launch pinning (`setLaunchDisplayId`)**: When you open `DesktopHostActivity`, a rootless Linux app, or the built-in terminal from Oronix running on a `scrcpy` virtual display, Oronix pins the launched Activity to the caller's display ID so windows open right inside the virtual display instead of jumping back to your phone screen.
+  - **Automatic `"scrcpy"` virtual-display guard**: Oronix's External Display monitor automatically ignores virtual displays named `"scrcpy"`, preventing External Display auto-projection and the OLED Touchpad Companion from hijacking an active `scrcpy` session.

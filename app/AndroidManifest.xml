@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="today.honkai.oronix"
-    android:versionCode="28"
-    android:versionName="0.5.10-rc2">
+    android:versionCode="43"
+    android:versionName="0.7.0">
 
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -27,6 +27,7 @@
     <queries>
         <package android:name="today.honkai.oronix.keybridge" />
         <package android:name="today.honkai.oronix.usbbridge" />
+        <package android:name="today.honkai.oronix.api" />
     </queries>
 
     <application
@@ -200,6 +201,11 @@
                 android:value="Runs user-initiated local Linux container sessions, Wayland compositor, and audio/portal bridges" />
         </service>
 
+        <service
+            android:name=".gpu.GpuProbeService"
+            android:exported="false"
+            android:process=":gpu_probe" />
+
         <provider
             android:name=".OronixDocumentsProvider"
             android:authorities="today.honkai.oronix.documents"
@@ -216,5 +222,9 @@
             android:authorities="today.honkai.oronix.clipboard"
             android:exported="false"
             android:grantUriPermissions="true" />
+
+        <receiver
+            android:name=".portal.PortalNotificationReceiver"
+            android:exported="false" />
     </application>
 </manifest>

@@ -19,6 +19,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -30,6 +31,8 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class PosixFs {
     public static final AtomicLong TMP_SEQ = new AtomicLong();
+    private static final SecureRandom RNG = new SecureRandom();
+    private static final char[] HEX_LOWER = "0123456789abcdef".toCharArray();
 
     private static final class CachedSha {
         final long dev;
@@ -163,6 +166,24 @@ public final class PosixFs {
         }
     }
 
+    public static boolean isSocketNoFollow(File f) {
+        if (f == null) return false;
+        try {
+            return OsConstants.S_ISSOCK(Os.lstat(f.getPath()).st_mode);
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    public static boolean isRegularFileNoFollow(File f) {
+        if (f == null) return false;
+        try {
+            return OsConstants.S_ISREG(Os.lstat(f.getPath()).st_mode);
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
     public static void replaceSymlink(File link, String target) {
         try {
             if (link.getParentFile() != null) link.getParentFile().mkdirs();
@@ -175,12 +196,19 @@ public final class PosixFs {
     }
 
     public static void removeIfFileOrSymlink(File f) {
+        if (f == null) return;
         try {
             int mode = Os.lstat(f.getPath()).st_mode;
             if (OsConstants.S_ISLNK(mode) || OsConstants.S_ISREG(mode)) {
                 Os.remove(f.getPath());
             }
         } catch (Throwable ignored) {}
+    }
+
+    public static boolean isValidRegularFile(File f, long maxBytes) {
+        if (f == null || maxBytes <= 0L || isSymlink(f) || !f.isFile()) return false;
+        long len = f.length();
+        return len > 0L && len <= maxBytes;
     }
 
     /** Atomically replaces a symlink or regular file with a symlink (never touches directories). */
@@ -287,15 +315,137 @@ public final class PosixFs {
         }
     }
 
-    private static String hexLower(byte[] bytes) {
-        final char[] hex = "0123456789abcdef".toCharArray();
+    public static String hexLower(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) return "";
         char[] out = new char[bytes.length * 2];
         for (int i = 0; i < bytes.length; i++) {
             int v = bytes[i] & 0xff;
-            out[i * 2] = hex[v >>> 4];
-            out[i * 2 + 1] = hex[v & 0x0f];
+            out[i * 2] = HEX_LOWER[v >>> 4];
+            out[i * 2 + 1] = HEX_LOWER[v & 0x0f];
         }
         return new String(out);
+    }
+
+    public static boolean constantTimeEqualsAscii(String a, String b) {
+        if (a == null || b == null) return false;
+        return MessageDigest.isEqual(
+            a.getBytes(StandardCharsets.US_ASCII),
+            b.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    public static byte[] hexToBytes(String hex) {
+        if (hex == null || (hex.length() & 1) != 0) {
+            throw new IllegalArgumentException("Malformed hex string");
+        }
+        int len = hex.length() / 2;
+        byte[] out = new byte[len];
+        for (int i = 0; i < len; i++) {
+            int hi = hexNibble(hex.charAt(i * 2));
+            int lo = hexNibble(hex.charAt(i * 2 + 1));
+            if (hi < 0 || lo < 0) {
+                throw new IllegalArgumentException("Invalid hex character");
+            }
+            out[i] = (byte) ((hi << 4) | lo);
+        }
+        return out;
+    }
+
+    private static int hexNibble(char c) {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    }
+
+    /**
+     * Reads up to {@code maxBytes} from a private regular file, or returns {@code null}.
+     * Open without following symlinks or waiting on a FIFO before fstat, and close on exec.
+     */
+    public static byte[] readPrivateBytesNoFollow(File f, int maxBytes) {
+        if (f == null || maxBytes <= 0) return null;
+        FileDescriptor fd = null;
+        try {
+            fd = Os.open(f.getPath(), OsConstants.O_RDONLY | OsConstants.O_NOFOLLOW
+                | OsConstants.O_NONBLOCK | OsConstants.O_CLOEXEC, 0);
+            StructStat st = Os.fstat(fd);
+            if (!OsConstants.S_ISREG(st.st_mode) || st.st_size <= 0L || st.st_size > maxBytes) {
+                return null;
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream((int) st.st_size);
+            byte[] buf = new byte[Math.min(4096, maxBytes)];
+            int total = 0;
+            while (true) {
+                int n = Os.read(fd, buf, 0, buf.length);
+                if (n <= 0) break;
+                if (n > maxBytes - total) return null;
+                total += n;
+                out.write(buf, 0, n);
+            }
+            return out.size() > 0 ? out.toByteArray() : null;
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (fd != null) {
+                try { Os.close(fd); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    /** Decodes {@link #readPrivateBytesNoFollow} as UTF-8, or returns {@code null}. */
+    public static String readPrivateTextNoFollow(File f, int maxBytes) {
+        byte[] raw = readPrivateBytesNoFollow(f, maxBytes);
+        return raw != null ? new String(raw, StandardCharsets.UTF_8) : null;
+    }
+
+    /** Creates a new file exclusively via {@code O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW} with {@code mode}. */
+    public static FileOutputStream openExclusiveNoFollow(File f, int mode) throws IOException {
+        if (f == null) throw new IOException("Target file is null");
+        FileDescriptor fd = null;
+        try {
+            fd = Os.open(f.getPath(),
+                OsConstants.O_WRONLY | OsConstants.O_CREAT | OsConstants.O_EXCL | OsConstants.O_NOFOLLOW,
+                mode);
+            FileOutputStream fos = new FileOutputStream(fd);
+            fd = null; /* Ownership transferred to FileOutputStream. */
+            return fos;
+        } catch (ErrnoException e) {
+            throw new IOException("Failed to open exclusive file " + f.getPath() + ": " + e.getMessage(), e);
+        } finally {
+            if (fd != null) {
+                try { Os.close(fd); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    /** Reads all bytes from {@code in} up to {@code maxBytes}, honoring cooperative cancellation on every chunk. */
+    public static byte[] readCappedBytes(InputStream in, int maxBytes,
+                                         HttpClient.CancelToken cancel,
+                                         String tooLargeMessage) throws IOException {
+        if (in == null) throw new IOException("Input stream is null");
+        String limitMsg = (tooLargeMessage != null && !tooLargeMessage.isEmpty())
+            ? tooLargeMessage
+            : ("Response exceeds " + maxBytes + " byte limit");
+        if (maxBytes < 0) throw new IOException(limitMsg);
+        if (cancel != null) cancel.check();
+        ByteArrayOutputStream bos = new ByteArrayOutputStream(Math.min(maxBytes, 4096));
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) > 0) {
+            if (cancel != null) cancel.check();
+            if (n > maxBytes - bos.size()) {
+                throw new IOException(limitMsg);
+            }
+            bos.write(buf, 0, n);
+        }
+        if (cancel != null) cancel.check();
+        return bos.toByteArray();
+    }
+
+    /** Reads UTF-8 text from {@code in} up to {@code maxBytes}, honoring cooperative cancellation on every chunk. */
+    public static String readCappedUtf8(InputStream in, int maxBytes,
+                                        HttpClient.CancelToken cancel,
+                                        String tooLargeMessage) throws IOException {
+        return new String(readCappedBytes(in, maxBytes, cancel, tooLargeMessage), StandardCharsets.UTF_8);
     }
 
     static void copyFileIfDiff(File src, File dst) {
@@ -362,10 +512,45 @@ public final class PosixFs {
     }
 
     /**
+     * Atomically writes {@code bytes} to {@code target} with restrictive permissions (e.g. {@code 0600})
+     * via a sibling temp file opened with {@code O_CREAT | O_EXCL | O_NOFOLLOW}, rejecting symlink
+     * parent directories and symlink/directory targets.
+     */
+    public static void writePrivateBytesAtomic(File target, byte[] bytes, int mode) throws IOException {
+        if (target == null) throw new IOException("Target file is null");
+        if (bytes == null) throw new IOException("Content bytes are null");
+        File parent = target.getParentFile();
+        if (parent != null) {
+            if (isSymlink(parent)) {
+                throw new IOException("Refusing to write into symlink directory: " + parent.getPath());
+            }
+            if (!parent.isDirectory()) {
+                parent.mkdirs();
+            }
+            if (isSymlink(parent) || !parent.isDirectory()) {
+                throw new IOException("Unable to prepare directory: " + parent.getPath());
+            }
+        }
+        try {
+            StructStat st = Os.lstat(target.getPath());
+            if (OsConstants.S_ISLNK(st.st_mode) || OsConstants.S_ISDIR(st.st_mode)) {
+                throw new IOException("Refusing to overwrite symlink or directory: " + target.getPath());
+            }
+        } catch (ErrnoException e) {
+            if (e.errno != OsConstants.ENOENT) {
+                throw new IOException("lstat failed for " + target.getPath() + ": " + e.getMessage(), e);
+            }
+        }
+        writeBytesTempAndRename(target, bytes, mode);
+    }
+
+    /**
      * Atomically writes UTF-8 text to {@code f} with restrictive permissions (e.g. {@code 0600})
      * using {@code O_CREAT | O_EXCL | O_NOFOLLOW} on a sibling temp file, never following symlinks.
      */
     public static void writePrivateTextIfChanged(File f, String content, int mode) throws IOException {
+        if (f == null) throw new IOException("Target file is null");
+        if (content == null) throw new IOException("Content is null");
         byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
         try {
             StructStat st = Os.lstat(f.getPath());
@@ -389,7 +574,15 @@ public final class PosixFs {
         }
         File parent = f.getParentFile();
         if (parent != null && !parent.isDirectory()) parent.mkdirs();
-        File tmp = new File(parent, "." + f.getName() + "." + TMP_SEQ.incrementAndGet() + "." + System.nanoTime() + ".tmp");
+        writeBytesTempAndRename(f, bytes, mode);
+    }
+
+    private static void writeBytesTempAndRename(File target, byte[] bytes, int mode) throws IOException {
+        File parent = target.getParentFile();
+        byte[] rnd = new byte[8];
+        RNG.nextBytes(rnd);
+        File tmp = new File(parent, "." + target.getName() + "." + TMP_SEQ.incrementAndGet()
+            + "." + hexLower(rnd) + ".tmp");
         FileDescriptor fd = null;
         boolean committed = false;
         try {
@@ -398,17 +591,17 @@ public final class PosixFs {
             int off = 0;
             while (off < bytes.length) {
                 int w = Os.write(fd, bytes, off, bytes.length - off);
-                if (w <= 0) throw new IOException("Short write for " + f.getPath());
+                if (w <= 0) throw new IOException("Short write for " + target.getPath());
                 off += w;
             }
             Os.fsync(fd);
             Os.close(fd);
             fd = null;
             Os.chmod(tmp.getPath(), mode);
-            Os.rename(tmp.getPath(), f.getPath());
+            Os.rename(tmp.getPath(), target.getPath());
             committed = true;
         } catch (ErrnoException | InterruptedIOException e) {
-            throw new IOException("Atomic private write failed for " + f.getPath() + ": " + e.getMessage(), e);
+            throw new IOException("Atomic private write failed for " + target.getPath() + ": " + e.getMessage(), e);
         } finally {
             if (fd != null) {
                 try { Os.close(fd); } catch (Throwable ignored) {}

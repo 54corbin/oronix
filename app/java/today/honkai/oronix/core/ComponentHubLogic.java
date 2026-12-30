@@ -4,11 +4,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * Pure-JVM component registry, 3-tier update policy engine, passive check cooldown policy,
@@ -20,14 +17,11 @@ public final class ComponentHubLogic {
     public enum ComponentKind {
         HOST_APP,
         COMPANION_APK,
-        MANAGED_BUNDLE,
         GPU_DRIVER,
-        GUEST_BASE,
-        DATA_RULES
+        GUEST_BASE
     }
 
     public enum UpdateTier {
-        SILENT_DATA,
         NOTIFY_BINARY,
         MANUAL_STORE
     }
@@ -40,7 +34,6 @@ public final class ComponentHubLogic {
         SIGNATURE_MISMATCH,
         DISABLED,
         INCOMPATIBLE_PROTOCOL,
-        BREAKER_TRIPPED,
         NEEDS_SETUP
     }
 
@@ -101,7 +94,7 @@ public final class ComponentHubLogic {
                                long sizeBytes,
                                String detailNote) {
             this.id = nn(id);
-            this.kind = kind != null ? kind : ComponentKind.DATA_RULES;
+            this.kind = kind;
             this.tier = tier != null ? tier : UpdateTier.NOTIFY_BINARY;
             this.state = state != null ? state : InstallState.NOT_INSTALLED;
             this.installed = installed;
@@ -221,7 +214,6 @@ public final class ComponentHubLogic {
                                                        int installedCode,
                                                        String installedName,
                                                        int installedProtocolVersion,
-                                                       boolean breakerTripped,
                                                        int hostVersionCode,
                                                        int hostProtocolVersion,
                                                        UpdateManifestLogic.PackageRelease remote,
@@ -264,14 +256,6 @@ public final class ComponentHubLogic {
                 availVer, availCode, "", false, false,
                 relDate, relSummary, dlUrl, relUrl, dlSha, dlSize,
                 "disabled");
-        }
-        if (installed && breakerTripped) {
-            return new ComponentStatus(
-                cid, ComponentKind.COMPANION_APK, UpdateTier.NOTIFY_BINARY,
-                InstallState.BREAKER_TRIPPED, true, instVer, instCode,
-                availVer, availCode, "", false, false,
-                relDate, relSummary, dlUrl, relUrl, dlSha, dlSize,
-                "breaker_tripped");
         }
         if (localIncompatible) {
             return new ComponentStatus(
@@ -342,89 +326,20 @@ public final class ComponentHubLogic {
             && installedProtocolVersion != hostProtocolVersion;
     }
 
-    /* ======================== 3. AQUICAST WEB BUNDLE EVALUATION ======================== */
+    /* ======================== 3. MANAGED BASE EVALUATION ======================== */
 
-    public static ComponentStatus evaluateAquicastBundle(boolean installed,
-                                                         String installedVersion,
-                                                         String installedSha256,
-                                                         String remoteVersion,
-                                                         String remoteSha256,
-                                                         String releaseDate,
-                                                         String releaseSummary,
-                                                         Map<String, String> skippedVersions) {
-        String instVer = nn(installedVersion).trim();
-        String remVer = nn(remoteVersion).trim();
-        String normInstSha = UpdateManifestLogic.normalizeSha256(installedSha256);
-        String normRemSha = UpdateManifestLogic.normalizeSha256(remoteSha256);
-        String cmpInstSha = !normInstSha.isEmpty() ? normInstSha : nn(installedSha256).trim().toLowerCase(Locale.ROOT);
-        String cmpRemSha = !normRemSha.isEmpty() ? normRemSha : nn(remoteSha256).trim().toLowerCase(Locale.ROOT);
-
-        if (!installed) {
-            return new ComponentStatus(
-                UpdateManifestLogic.ID_AQUICAST,
-                ComponentKind.MANAGED_BUNDLE,
-                UpdateTier.NOTIFY_BINARY,
-                InstallState.NOT_INSTALLED,
-                false, "", 0,
-                remVer, 0,
-                "", false, false,
-                nn(releaseDate).trim(), nn(releaseSummary).trim(),
-                "", "", normRemSha, 0L, "");
-        }
-
-        boolean hasRemote = !remVer.isEmpty() || !cmpRemSha.isEmpty();
-        boolean differs;
-        if (!hasRemote) {
-            differs = false;
-        } else if (!cmpRemSha.isEmpty() && !cmpInstSha.isEmpty()) {
-            differs = !cmpRemSha.equals(cmpInstSha);
-        } else if (!remVer.isEmpty() && !instVer.isEmpty()) {
-            differs = !remVer.equals(instVer);
-        } else {
-            differs = !cmpRemSha.isEmpty() ? !cmpRemSha.equals(cmpInstSha) : !remVer.equals(instVer);
-        }
-
-        if (differs) {
-            String skipKey = !cmpRemSha.isEmpty() ? cmpRemSha : remVer;
-            boolean skipped = isVersionSkipped(skippedVersions, UpdateManifestLogic.ID_AQUICAST, skipKey);
-            return new ComponentStatus(
-                UpdateManifestLogic.ID_AQUICAST,
-                ComponentKind.MANAGED_BUNDLE,
-                UpdateTier.NOTIFY_BINARY,
-                InstallState.UPDATE_AVAILABLE,
-                true, instVer, 0,
-                remVer, 0,
-                skipKey, skipped, !skipped,
-                nn(releaseDate).trim(), nn(releaseSummary).trim(),
-                "", "", normRemSha, 0L, "");
-        }
-
-        return new ComponentStatus(
-            UpdateManifestLogic.ID_AQUICAST,
-            ComponentKind.MANAGED_BUNDLE,
-            UpdateTier.NOTIFY_BINARY,
-            InstallState.INSTALLED_OK,
-            true, instVer, 0,
-            remVer, 0,
-            "", false, false,
-            nn(releaseDate).trim(), nn(releaseSummary).trim(),
-            "", "", normRemSha, 0L, "");
-    }
-
-    /* ======================== 4. MANAGED BASE EVALUATION ======================== */
-
+    /**
+     * Base status across Nix instances. {@code outdatedCount} instances differ from the latest packages
+     * channel root {@code availableRoot}; {@code installedTag} labels the channel they were installed from.
+     */
     public static ComponentStatus evaluateManagedBase(int nixInstanceCount,
-                                                      List<String> installedBaseRevs,
-                                                      UpdateManifestLogic.BaseRelease remoteBase,
-                                                      Map<String, String> skippedVersions,
-                                                      boolean zh) {
+                                                      int outdatedCount,
+                                                      String installedTag,
+                                                      String availableRoot,
+                                                      Map<String, String> skippedVersions) {
         int totalNix = Math.max(0, nixInstanceCount);
-        String remoteRev = (remoteBase != null && UpdateManifestLogic.isValidCommitRev(remoteBase.rev))
-            ? remoteBase.rev : "";
-        String availVer = !remoteRev.isEmpty() ? shortRev(remoteRev) : "";
-        String relDate = remoteBase != null ? remoteBase.date : "";
-        String relSummary = remoteBase != null ? remoteBase.summary(zh) : "";
-
+        String root = NixCommonLogic.isValidStorePath(availableRoot) ? availableRoot : "";
+        String availVer = !root.isEmpty() ? root.substring(11, 18) : "";
         if (totalNix == 0) {
             return new ComponentStatus(
                 UpdateManifestLogic.ID_MANAGED_BASE,
@@ -434,65 +349,32 @@ public final class ComponentHubLogic {
                 false, "", 0,
                 availVer, 0,
                 "", false, false,
-                relDate, relSummary,
+                "", "",
                 "", "", "", 0L, "");
         }
-
-        int knownCount = 0;
-        int outdatedCount = 0;
-        int unknownCount = 0;
-        Set<String> distinctKnown = new LinkedHashSet<>();
-        int provided = installedBaseRevs != null ? installedBaseRevs.size() : 0;
-        if (installedBaseRevs != null) {
-            for (String rev : installedBaseRevs) {
-                if (UpdateManifestLogic.isValidCommitRev(rev)) {
-                    knownCount++;
-                    distinctKnown.add(rev);
-                    if (!remoteRev.isEmpty() && !remoteRev.equals(rev)) {
-                        outdatedCount++;
-                    }
-                } else {
-                    unknownCount++;
-                }
-            }
-        }
-        if (provided < totalNix) {
-            unknownCount += (totalNix - provided);
-        }
-
-        String instVer = "";
-        if (!distinctKnown.isEmpty()) {
-            String first = shortRev(distinctKnown.iterator().next());
-            instVer = distinctKnown.size() == 1 ? first : (first + "...");
-        }
-
-        if (!remoteRev.isEmpty() && outdatedCount > 0) {
-            boolean skipped = isVersionSkipped(skippedVersions, UpdateManifestLogic.ID_MANAGED_BASE, remoteRev);
-            String note = "outdated=" + outdatedCount + "/" + totalNix
-                + (unknownCount > 0 ? ",unknown=" + unknownCount : "");
+        if (outdatedCount > 0 && !root.isEmpty()) {
+            boolean skipped = isVersionSkipped(skippedVersions, UpdateManifestLogic.ID_MANAGED_BASE, root);
             return new ComponentStatus(
                 UpdateManifestLogic.ID_MANAGED_BASE,
                 ComponentKind.GUEST_BASE,
                 UpdateTier.NOTIFY_BINARY,
                 InstallState.UPDATE_AVAILABLE,
-                true, instVer, 0,
+                true, nn(installedTag), 0,
                 availVer, 0,
-                remoteRev, skipped, !skipped,
-                relDate, relSummary,
-                "", "", "", 0L, note);
+                root, skipped, !skipped,
+                "", "",
+                "", "", "", 0L, "outdated=" + Math.min(outdatedCount, totalNix) + "/" + totalNix);
         }
-
-        String note = (knownCount == 0 && unknownCount > 0) ? ("unknown=" + unknownCount) : "";
         return new ComponentStatus(
             UpdateManifestLogic.ID_MANAGED_BASE,
             ComponentKind.GUEST_BASE,
             UpdateTier.NOTIFY_BINARY,
             InstallState.INSTALLED_OK,
-            true, instVer, 0,
+            true, nn(installedTag), 0,
             availVer, 0,
             "", false, false,
-            relDate, relSummary,
-            "", "", "", 0L, note);
+            "", "",
+            "", "", "", 0L, "");
     }
 
     /* ======================== 5. GPU DRIVER SUMMARY EVALUATION ======================== */
@@ -569,32 +451,6 @@ public final class ComponentHubLogic {
             "", "", "", "", "", 0L, "");
     }
 
-    /* ======================== 6. APP COMPAT RULES (TIER 1 SILENT) ======================== */
-
-    public static ComponentStatus evaluateAppCompatRules(long lastUpdatedAtMs, boolean usingCachedCopy) {
-        long ts = Math.max(0L, lastUpdatedAtMs);
-        return new ComponentStatus(
-            UpdateManifestLogic.ID_APP_COMPAT,
-            ComponentKind.DATA_RULES,
-            UpdateTier.SILENT_DATA,
-            InstallState.INSTALLED_OK,
-            true,
-            usingCachedCopy ? "cached" : "bundled",
-            0,
-            "",
-            0,
-            "",
-            false,
-            false,
-            "",
-            "",
-            "",
-            "",
-            "",
-            0L,
-            ts > 0L ? String.valueOf(ts) : "");
-    }
-
     /* ======================== 7. PASSIVE CHECK ELIGIBILITY ======================== */
 
     public static PassiveCheckDecision evaluatePassiveCheckEligibility(boolean autoCheckEnabled,
@@ -664,7 +520,6 @@ public final class ComponentHubLogic {
             && c.actionableUpdate
             && c.installed
             && !c.skipped
-            && c.tier != UpdateTier.SILENT_DATA
             && c.state == InstallState.UPDATE_AVAILABLE;
     }
 
@@ -808,11 +663,6 @@ public final class ComponentHubLogic {
             if (c >= 0x20 && c != 0x7f) sb.append(c);
         }
         return sb.toString().trim();
-    }
-
-    private static String shortRev(String rev) {
-        if (rev == null) return "";
-        return rev.length() > 7 ? rev.substring(0, 7) : rev;
     }
 
     private static String nn(String s) {

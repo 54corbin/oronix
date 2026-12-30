@@ -205,8 +205,8 @@ static int ptr_constraint_bounds(struct wl_client *c, const struct wl_ptr_constr
     if (!has_rect) return -1;
     *fx0 = (int32_t)(x0 * 256);
     *fy0 = (int32_t)(y0 * 256);
-    *fx1 = (int32_t)(x1 * 256 - 1);
-    *fy1 = (int32_t)(y1 * 256 - 1);
+    *fx1 = (int32_t)((x1 - 1) * 256);
+    *fy1 = (int32_t)((y1 - 1) * 256);
     return 1;
 }
 
@@ -257,19 +257,6 @@ struct wl_ptr_constraint *ptr_active_lock_for_win(struct wl_client *c, int win_i
     return NULL;
 }
 
-struct wl_ptr_constraint *ptr_wanted_lock_for_win(struct wl_client *c, int win_idx) {
-    if (!c || !c->in_use || win_idx < 0 || win_idx >= MAX_WINS) return NULL;
-    for (uint32_t i = 1; i < c->objs_hi; i++) {
-        if (c->objs[i].type != OBJ_LOCKED_PTR || !c->objs[i].ptr) continue;
-        struct wl_ptr_constraint *pc = (struct wl_ptr_constraint *)c->objs[i].ptr;
-        if (!pc->defunct && pc->surf_id && pc->ptr_id &&
-            find_win_idx_for_surf(c, pc->surf_id) == win_idx) {
-            return pc;
-        }
-    }
-    return NULL;
-}
-
 struct wl_ptr_constraint *ptr_active_confine_for_win(struct wl_client *c, int win_idx) {
     if (!c || !c->in_use || win_idx < 0 || win_idx >= MAX_WINS) return NULL;
     for (uint32_t i = 1; i < c->objs_hi; i++) {
@@ -291,20 +278,14 @@ void sync_client_ptr_locks(struct wl_client *c) {
         if (!w->in_use || w->client_idx != cidx) continue;
         int active_lock = (ptr_active_lock_for_win(c, wi) != NULL) ? 1 : 0;
         int active_conf = (ptr_active_confine_for_win(c, wi) != NULL) ? 1 : 0;
-        int wanted_lock = (ptr_wanted_lock_for_win(c, wi) != NULL) ? 1 : 0;
         w->ptr_constrained = (active_lock || active_conf) ? 1 : 0;
-        int is_remote_stream = (w->stream_active && !w->stream_is_desktop);
-        if (is_remote_stream && !wanted_lock) {
-            w->stream_ptr_locked = 0;
-        }
         if (active_lock != w->ptr_locked) {
             w->ptr_locked = active_lock;
             cursor_on_lock_change(w, c);
         }
-        int report_lock = is_remote_stream ? wanted_lock : active_lock;
-        if (report_lock != w->ptr_lock_reported) {
-            w->ptr_lock_reported = report_lock;
-            if (w->mapped) queue_cb_ints(CB_PTR_LOCK, w->win_id, report_lock, 0, 0, 0, 0);
+        if (active_lock != w->ptr_lock_reported) {
+            w->ptr_lock_reported = active_lock;
+            if (w->mapped) queue_cb_ints(CB_PTR_LOCK, w->win_id, active_lock, 0, 0, 0, 0);
         }
     }
 }
@@ -321,17 +302,14 @@ void ptr_constraint_maybe_activate(struct wl_client *c, struct wl_ptr_constraint
     }
     int wi = find_win_idx_for_surf(c, pc->surf_id);
     if (wi < 0 || !g_wins[wi].in_use || !g_wins[wi].focused || g_wins[wi].ptr_constr_inhibited) return;
-    if (pc->kind == PTR_CONSTR_LOCK && g_wins[wi].stream_active &&
-        !g_wins[wi].stream_is_desktop && !g_wins[wi].stream_ptr_locked) {
-        sync_client_ptr_locks(c);
-        return;
-    }
 
     int32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     int br = ptr_constraint_bounds(c, pc, &x0, &y0, &x1, &y1);
     if (br == 0) return; /* empty region */
     if (pc->has_region && br == 1 && c->ptr_pos_valid) {
-        if (c->ptr_fx < x0 || c->ptr_fx > x1 || c->ptr_fy < y0 || c->ptr_fy > y1) return;
+        double px = (double)c->ptr_fx / 256.0;
+        double py = (double)c->ptr_fy / 256.0;
+        if (!wl_region_contains_pt(&pc->region, px, py)) return;
     }
 
     if (pc->kind == PTR_CONSTR_LOCK) {
@@ -404,22 +382,10 @@ void ptr_constraints_deactivate_root(struct wl_client *c, uint32_t root_id, int 
     }
 }
 
-void ptr_locks_deactivate_win(struct wl_client *c, int win_idx, int send_event, int keep_focus) {
-    if (!c || !c->in_use || win_idx < 0 || win_idx >= MAX_WINS) return;
-    for (uint32_t i = 1; i < c->objs_hi; i++) {
-        if (c->objs[i].type != OBJ_LOCKED_PTR || !c->objs[i].ptr) continue;
-        struct wl_ptr_constraint *pc = (struct wl_ptr_constraint *)c->objs[i].ptr;
-        if (pc->active && pc->surf_id && find_win_idx_for_surf(c, pc->surf_id) == win_idx) {
-            ptr_constraint_deactivate(c, pc, send_event, keep_focus);
-        }
-    }
-}
-
 void ptr_constraints_unlock_win(struct wl_client *c, int win_idx, int send_event, int keep_focus) {
     if (!c || !c->in_use || win_idx < 0 || win_idx >= MAX_WINS) return;
     if (g_wins[win_idx].in_use) {
         g_wins[win_idx].ptr_constr_inhibited = 1;
-        g_wins[win_idx].stream_ptr_locked = 0;
     }
     for (uint32_t i = 1; i < c->objs_hi; i++) {
         if (!is_ptr_constraint_obj(&c->objs[i])) continue;

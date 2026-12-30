@@ -19,7 +19,15 @@ public final class PortalActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        reqId = getIntent() != null ? getIntent().getIntExtra(EXTRA_REQ_ID, 0) : 0;
+        Intent in = getIntent();
+        if (in != null && PortalNotificationReceiver.ACTION_CLICK.equals(in.getAction())) {
+            delivered = true;
+            PortalNotificationReceiver.handleNotificationClick(this, in);
+            finish();
+            overridePendingTransition(0, 0);
+            return;
+        }
+        reqId = in != null ? in.getIntExtra(EXTRA_REQ_ID, 0) : 0;
         if (reqId == 0 || !PortalBridge.attachPickerActivity(reqId, this)) {
             delivered = true;
             finish();
@@ -52,9 +60,11 @@ public final class PortalActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_SAF && !delivered) {
-            delivered = true;
-            PortalBridge.onPickerResult(reqId, resultCode, data, this);
+        if (requestCode == REQ_SAF) {
+            if (!delivered) {
+                delivered = true;
+                PortalBridge.onPickerResult(reqId, resultCode, data, this);
+            }
         }
     }
 

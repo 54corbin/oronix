@@ -12,6 +12,8 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.OronixDocumentsProvider;
@@ -19,20 +21,23 @@ import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.MirrorLogic;
+import today.honkai.oronix.core.MirrorsLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.SystemSettingsIntents;
 import today.honkai.oronix.display.ViewportLayoutLogic;
 import today.honkai.oronix.distro.AppCatalog;
+import today.honkai.oronix.distro.DistroPrefs;
 import today.honkai.oronix.distro.FlakeAssetSync;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.distro.SharedNixStore;
+import today.honkai.oronix.gpu.GpuCatalogLogic;
+import today.honkai.oronix.gpu.GpuDriverStore;
 import today.honkai.oronix.gpu.TurnipActivity;
-import today.honkai.oronix.gpu.TurnipLogic;
-import today.honkai.oronix.gpu.TurnipStore;
 import today.honkai.oronix.platform.ReliabilityMonitor;
+import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.UpdateHubStore;
 import today.honkai.oronix.template.ConfigBundleLogic;
 import today.honkai.oronix.template.ConfigTransferHelper;
@@ -40,6 +45,9 @@ import today.honkai.oronix.template.TemplateApplyHelper;
 import today.honkai.oronix.template.TemplateLogic;
 import today.honkai.oronix.template.TemplateStore;
 import today.honkai.oronix.template.TemplatesActivity;
+import today.honkai.oronix.widget.FormBuilder;
+import today.honkai.oronix.widget.SelectionDialog;
+import today.honkai.oronix.widget.UiKit;
 
 /**
  * Full-screen instance management and instant-save settings page consolidating
@@ -50,17 +58,38 @@ public final class InstanceSettingsActivity extends OronixActivity {
     public static final String EXTRA_INSTANCE_ID = "instance_id";
     public static final int RESULT_DELETED = Activity.RESULT_FIRST_USER + 1;
 
+    private static final long STOP_TIMEOUT_MS = 15_000L;
     private static final int REQ_STORAGE = 305;
     private static final int REQ_EXPORT_INSTANCE = 320;
     private static final int REQ_IMPORT_CONFIG = 321;
 
+    private static final class GuestGpuState {
+        static final GuestGpuState UNLOADED = new GuestGpuState(
+            false, "", GuestConfigLogic.GUEST_GPU_MODE_DEFAULT, null, null, null);
+
+        final boolean loaded;
+        final String summaryText;
+        final String effectiveMode;
+        final GpuDriverStore.Installed globalGuest;
+        final GpuDriverStore.Installed pinnedGuest;
+        final GpuCatalogLogic.GpuCatalog catalog;
+
+        GuestGpuState(boolean loaded, String summaryText, String effectiveMode, GpuDriverStore.Installed globalGuest,
+                      GpuDriverStore.Installed pinnedGuest, GpuCatalogLogic.GpuCatalog catalog) {
+            this.loaded = loaded;
+            this.summaryText = summaryText;
+            this.effectiveMode = effectiveMode;
+            this.globalGuest = globalGuest;
+            this.pinnedGuest = pinnedGuest;
+            this.catalog = catalog;
+        }
+    }
+
     private String instanceId;
     private boolean pendingStorageCheck;
-    private int pendingScrollY = -1;
     private final AtomicInteger gpuSummaryGen = new AtomicInteger();
-    private String loadedGuestGpuSub = "";
-    private boolean guestGpuSubLoaded;
-    private final Runnable stateListener = this::render;
+    private GuestGpuState guestGpuState = GuestGpuState.UNLOADED;
+    private final Runnable stateListener = this::scheduleRenderPage;
 
     public static Intent intent(Context ctx, String instId) {
         Intent i = new Intent(ctx, InstanceSettingsActivity.class);
@@ -84,35 +113,35 @@ public final class InstanceSettingsActivity extends OronixActivity {
             return;
         }
         initSubPage(I18n.t(S.inst_manage_title), formatSubtitle(inst), false);
-        render();
+        renderPage();
         refreshGuestGpuSummaryAsync();
     }
 
     @Override
     protected void onOronixResume() {
-        LinuxService.addStateListener(stateListener);
+        SessionManager.addStateListener(stateListener);
         if (pendingStorageCheck) {
             pendingStorageCheck = false;
             if (SystemSettingsIntents.hasAllFilesAccess(this)) {
-                String msg = LinuxService.runningCount() > 0
+                String msg = SessionManager.runningCount() > 0
                     ? I18n.t(S.main_storage_granted_restart)
                     : I18n.t(S.main_storage_granted);
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
             }
         }
-        render();
+        renderPage();
         refreshGuestGpuSummaryAsync();
     }
 
     @Override
     protected void onOronixPause() {
-        LinuxService.removeStateListener(stateListener);
+        SessionManager.removeStateListener(stateListener);
     }
 
     @Override
     protected void onDestroy() {
         gpuSummaryGen.incrementAndGet();
-        LinuxService.removeStateListener(stateListener);
+        SessionManager.removeStateListener(stateListener);
         super.onDestroy();
     }
 
@@ -120,77 +149,68 @@ public final class InstanceSettingsActivity extends OronixActivity {
         int gen = gpuSummaryGen.incrementAndGet();
         Context app = getApplicationContext();
         String id = instanceId;
-        AsyncActionRunner.runAsync(this, () -> loadGuestGpuSummary(app, id), sub -> {
+        AsyncActionRunner.runAsync(this, () -> loadGuestGpuState(app, id), next -> {
             if (gen != gpuSummaryGen.get() || !isAlive()) return;
-            String next = sub != null ? sub : "";
-            boolean changed = !guestGpuSubLoaded || !next.equals(loadedGuestGpuSub);
-            loadedGuestGpuSub = next;
-            guestGpuSubLoaded = true;
-            if (changed) render();
+            GuestGpuState resolved = next != null ? next : GuestGpuState.UNLOADED;
+            boolean changed = !guestGpuState.loaded
+                || !resolved.summaryText.equals(guestGpuState.summaryText)
+                || !resolved.effectiveMode.equals(guestGpuState.effectiveMode);
+            guestGpuState = resolved;
+            if (changed) scheduleRenderPage();
         }, null);
     }
 
-    private static String loadGuestGpuSummary(Context app, String instId) {
+    private static GuestGpuState loadGuestGpuState(Context app, String instId) {
         Instance inst = InstanceStore.find(app, instId);
-        if (inst == null) return "";
+        if (inst == null) return GuestGpuState.UNLOADED;
+        GpuCatalogLogic.GpuCatalog cat = GpuDriverStore.catalog();
+        GpuDriverStore.Installed global = GpuDriverStore.globalGuest(app);
+        GpuDriverStore.Installed pinned = GpuDriverStore.pinnedGuest(app, inst);
         String customIcd = (inst.vkIcd != null ? inst.vkIcd : PrefsStore.getVkIcd(app)).trim();
+        String guestMode = inst.effectiveGuestGpuMode();
+        String summary;
         if (!customIcd.isEmpty()) {
-            return I18n.t(S.inst_set_turnip_custom_icd, customIcd);
+            summary = I18n.t(S.inst_set_turnip_custom_icd, customIcd);
+        } else if (GuestConfigLogic.GUEST_GPU_MODE_DEFAULT.equals(guestMode)) {
+            summary = I18n.t(S.inst_set_turnip_mode_default,
+                global != null ? global.displayName(cat) : I18n.t(S.inst_set_turnip_mode_mesa));
+        } else if (GuestConfigLogic.GUEST_GPU_MODE_PINNED.equals(guestMode) && pinned != null) {
+            summary = I18n.t(S.inst_set_turnip_mode_pinned, pinned.displayName(cat));
+        } else {
+            summary = I18n.t(S.inst_set_turnip_mode_mesa);
         }
-        String guestMode = inst.effectiveGuestGpuMode(app);
-        TurnipLogic.InstalledGuestInfo guestTurnip = TurnipStore.readInstalledGuestTurnip(app, inst);
-        if (GuestConfigLogic.GUEST_GPU_MODE_MESA.equals(guestMode)) {
-            return I18n.t(S.inst_set_turnip_mode_mesa);
-        }
-        if (GuestConfigLogic.GUEST_GPU_MODE_DEFAULT.equals(guestMode)) {
-            String drv = guestTurnip != null
-                ? guestTurnip.displayName(null)
-                : I18n.t(S.inst_set_turnip_mode_mesa);
-            return I18n.t(S.inst_set_turnip_mode_default, drv);
-        }
-        if (guestTurnip != null) {
-            String drv = (guestTurnip.isFlakeTurnip || guestTurnip.isCustomLocal)
-                ? guestTurnip.displayName(null)
-                : I18n.t(S.turnip_guest_legacy_local);
-            return I18n.t(S.inst_set_turnip_mode_pinned, drv);
-        }
-        return I18n.t(S.inst_set_turnip_mode_mesa);
+        return new GuestGpuState(true, summary, guestMode, global, pinned, cat);
     }
 
     private String formatSubtitle(Instance inst) {
-        boolean running = LinuxService.isRunning(inst.id);
+        boolean running = SessionManager.isRunning(inst.id);
         return inst.name + "  \u00b7  " + inst.id + "  \u00b7  "
             + I18n.t(running ? S.common_running : S.common_stopped);
     }
 
-    private void render() {
-        if (!isAlive() || page == null) return;
+    @Override
+    protected void onRenderPage(FormBuilder form) {
         Instance inst = InstanceStore.find(this, instanceId);
         if (inst == null) {
             finish();
             return;
         }
-
-        final int savedScrollY = pendingScrollY >= 0 ? pendingScrollY : page.scroll.getScrollY();
-        pendingScrollY = savedScrollY;
         page.setSubtitle(formatSubtitle(inst));
-        page.col.removeAllViews();
 
-        boolean hasNix = new File(inst.rootfsDir(), "usr/bin/nix").exists();
-        boolean running = LinuxService.isRunning(inst.id);
-        FormBuilder form = FormBuilder.into(this, p, page.col);
+        boolean hasNix = SharedNixStore.hasNix(this, inst.rootfsDir());
+        boolean running = SessionManager.isRunning(inst.id);
 
         /* 1. Tools */
         form.section(I18n.t(S.inst_sec_tools), 4, card -> {
-            card.nav(I18n.t(S.inst_menu_open_files), I18n.t(S.inst_manage_open_files_sub),
+            card.nav(I18n.t(S.inst_menu_open_files), null,
                 () -> openInstanceFiles(inst));
-            card.nav(I18n.t(S.inst_menu_edit_config), I18n.t(S.inst_manage_edit_config_sub),
+            card.nav(I18n.t(S.inst_menu_edit_config), null,
                 () -> ConfigEditorActivity.open(this, inst.id, null));
             if (hasNix) {
-                card.nav(I18n.t(S.inst_menu_apply_tpl), I18n.t(S.inst_manage_apply_tpl_sub),
+                card.nav(I18n.t(S.inst_menu_apply_tpl), null,
                     () -> showApplyTemplateDialog(inst));
             }
-            card.nav(I18n.t(S.tasks_menu_logs), I18n.t(S.inst_manage_logs_sub), () -> {
+            card.nav(I18n.t(S.tasks_menu_logs), null, () -> {
                 Intent i = new Intent(this, LogActivity.class);
                 i.putExtra(LogActivity.EXTRA_INSTANCE_ID, inst.id);
                 startActivity(i);
@@ -240,19 +260,19 @@ public final class InstanceSettingsActivity extends OronixActivity {
         }
 
         boolean needsStoragePerm = !SystemSettingsIntents.hasAllFilesAccess(this)
-            && PrefsStore.usesExternalStorageBinds(this, inst);
+            && DistroPrefs.usesExternalStorageBinds(this, inst);
 
         form.section(I18n.t(S.inst_sec_env), card -> {
             card.nav(I18n.t(S.create_name_label), null, inst.name, () -> showNameDialog(inst));
             card.nav(I18n.t(S.create_sec_user), userSub, userDisplay, () -> {
-                if (LinuxService.isRunning(inst.id)) {
+                if (SessionManager.isRunning(inst.id)) {
                     Toast.makeText(this, I18n.t(S.inst_set_user_err_running), Toast.LENGTH_LONG).show();
                 } else {
                     showUserDialog(inst);
                 }
             });
             card.nav(I18n.t(S.inst_set_base_profile_label),
-                I18n.t(isCliBase ? S.create_base_cli_sub : S.create_base_desktop_sub),
+                null,
                 I18n.t(isCliBase ? S.inst_base_cli_short : S.inst_base_desktop_short),
                 () -> showBaseProfileDialog(inst));
             card.nav(I18n.t(S.main_set_lang), langSub, () -> showLangDialog(inst, globalLangLbl));
@@ -272,6 +292,12 @@ public final class InstanceSettingsActivity extends OronixActivity {
                 InstanceStore.save(this);
                 FlakeAssetSync.syncRuntimeConfigAsync(this, cur);
             });
+            card.toggle(I18n.t(S.inst_set_usb_title),
+                formatInstanceUsbSubtitle(inst.usbBridgeEnabled),
+                inst.usbBridgeEnabled, this::onToggleInstanceUsb);
+            card.toggle(I18n.t(S.inst_set_api_title),
+                formatInstanceApiSubtitle(inst.apiBridgeEnabled),
+                inst.apiBridgeEnabled, this::onToggleInstanceApi);
         });
 
         /* 3. Graphics, Display & Compatibility */
@@ -279,8 +305,8 @@ public final class InstanceSettingsActivity extends OronixActivity {
         String turnipSub;
         if (!customIcd.isEmpty()) {
             turnipSub = I18n.t(S.inst_set_turnip_custom_icd, customIcd);
-        } else if (guestGpuSubLoaded && !loadedGuestGpuSub.isEmpty()) {
-            turnipSub = loadedGuestGpuSub;
+        } else if (guestGpuState.loaded && !guestGpuState.summaryText.isEmpty()) {
+            turnipSub = guestGpuState.summaryText;
         } else {
             String explicitMode = GuestConfigLogic.normalizeExplicitGuestGpuMode(inst.guestGpuMode);
             turnipSub = GuestConfigLogic.GUEST_GPU_MODE_MESA.equals(explicitMode)
@@ -309,139 +335,158 @@ public final class InstanceSettingsActivity extends OronixActivity {
         boolean globalSandbox = PrefsStore.isCompatSandbox(this);
 
         form.section(I18n.t(S.inst_sec_display_gpu), card -> {
-            card.nav(I18n.t(S.inst_set_turnip_btn), turnipSub, () -> openInstanceTurnip(inst));
+            card.nav(I18n.t(S.inst_set_turnip_btn), turnipSub, () -> showGuestGpuModeDialog(inst));
             card.nav(I18n.t(S.main_set_vk_icd), vkSub, () -> showVkIcdDialog(inst));
             card.nav(I18n.t(S.inst_set_scale_title), scalePreview, scaleVal, () -> showScaleDialog(inst));
-            card.nav(I18n.t(S.inst_set_zink_label), formatTriState(inst.zink, globalZink),
-                () -> SelectionDialog.showTriState(this, p, I18n.t(S.inst_set_zink_label),
-                    I18n.t(S.main_set_zink_sub), inst.zink, globalZink, chosen -> {
-                        Instance cur = InstanceStore.find(this, instanceId);
-                        if (cur == null) return;
-                        cur.zink = chosen;
-                        InstanceStore.save(this);
-                        FlakeAssetSync.syncRuntimeConfigAsync(this, cur);
-                        render();
-                        Toast.makeText(this, I18n.t(S.inst_set_saved_ok), Toast.LENGTH_SHORT).show();
-                    }));
-            card.nav(I18n.t(S.main_set_glycin), formatTriState(inst.compatGlycin, globalGlycin),
-                () -> SelectionDialog.showTriState(this, p, I18n.t(S.main_set_glycin),
-                    I18n.t(S.main_set_glycin_sub), inst.compatGlycin, globalGlycin, chosen -> {
-                        Instance cur = InstanceStore.find(this, instanceId);
-                        if (cur == null) return;
-                        cur.compatGlycin = chosen;
-                        InstanceStore.save(this);
-                        FlakeAssetSync.syncRuntimeConfigAsync(this, cur);
-                        render();
-                        Toast.makeText(this, I18n.t(S.inst_set_saved_ok), Toast.LENGTH_SHORT).show();
-                    }));
-            card.nav(I18n.t(S.main_set_sandbox), formatTriState(inst.compatSandbox, globalSandbox),
-                () -> SelectionDialog.showTriState(this, p, I18n.t(S.main_set_sandbox),
-                    I18n.t(S.main_set_sandbox_sub), inst.compatSandbox, globalSandbox, chosen -> {
-                        Instance cur = InstanceStore.find(this, instanceId);
-                        if (cur == null) return;
-                        cur.compatSandbox = chosen;
-                        InstanceStore.save(this);
-                        FlakeAssetSync.syncRuntimeConfigAsync(this, cur);
-                        render();
-                        Toast.makeText(this, I18n.t(S.inst_set_saved_ok), Toast.LENGTH_SHORT).show();
-                    }));
+            addTriStateRow(card, S.inst_set_zink_label, S.main_set_zink_sub,
+                inst.zink, globalZink, (cur, v) -> cur.zink = v);
+            addTriStateRow(card, S.main_set_glycin, S.main_set_glycin_sub,
+                inst.compatGlycin, globalGlycin, (cur, v) -> cur.compatGlycin = v);
+            addTriStateRow(card, S.main_set_sandbox, S.main_set_sandbox_sub,
+                inst.compatSandbox, globalSandbox, (cur, v) -> cur.compatSandbox = v);
         });
 
         /* 4. Maintenance & Backup */
         form.section(I18n.t(S.inst_sec_maintenance), card -> {
             if (hasNix) {
-                card.nav(I18n.t(S.inst_menu_update_managed_base), I18n.t(S.inst_manage_update_base_sub),
+                card.nav(I18n.t(S.inst_menu_update_managed_base), null,
                     () -> updateManagedBase(inst));
             }
-            card.nav(I18n.t(S.inst_menu_repair_runtime), I18n.t(S.inst_manage_repair_runtime_sub),
+            card.nav(I18n.t(S.inst_menu_repair_runtime), null,
                 () -> installRuntimeBase(inst));
-            card.nav(I18n.t(S.setsec_backup_inst_export_menu), I18n.t(S.inst_manage_export_sub),
+            card.nav(I18n.t(S.setsec_backup_inst_export_menu), null,
                 () -> startExportInstanceConfig(inst));
-            card.nav(I18n.t(S.setsec_backup_inst_import_menu), I18n.t(S.inst_manage_import_sub),
+            card.nav(I18n.t(S.setsec_backup_inst_import_menu), null,
                 () -> showImportConfigDialog(inst));
         });
 
         /* 5. Danger Zone */
         form.section(I18n.t(S.inst_sec_danger), card -> {
-            card.nav(I18n.t(S.inst_menu_reset), I18n.t(S.inst_manage_reset_sub),
+            card.nav(I18n.t(S.inst_menu_reset), null,
                 () -> confirmReset(inst))
                 .lastRow().setTitleColor(p.danger);
-            card.nav(I18n.t(S.inst_menu_delete), I18n.t(S.inst_manage_delete_sub),
+            card.nav(I18n.t(S.inst_menu_delete), null,
                 () -> confirmDelete(inst))
                 .lastRow().setTitleColor(p.danger);
         });
+    }
 
-        if (savedScrollY > 0) {
-            page.scroll.post(() -> {
-                int targetY = pendingScrollY;
-                pendingScrollY = -1;
-                if (targetY > 0 && isAlive() && page != null) {
-                    page.scroll.scrollTo(0, targetY);
-                }
-            });
-        } else {
-            pendingScrollY = -1;
+    private String formatInstanceUsbSubtitle(boolean instUsbEnabled) {
+        return (instUsbEnabled && !PrefsStore.isUsbBridgeEnabled(this))
+            ? I18n.t(S.inst_set_usb_sub_global_off)
+            : I18n.t(S.inst_set_usb_sub);
+    }
+
+    private void onToggleInstanceUsb(UiKit.SettingsRowViews row, boolean on) {
+        SettingsUsbSection.InstanceUsbToggleResult res =
+            SettingsUsbSection.toggleInstanceUsb(this, instanceId, on);
+        if (res == SettingsUsbSection.InstanceUsbToggleResult.INSTANCE_NOT_FOUND) {
+            finish();
+            return;
         }
+        if (res == SettingsUsbSection.InstanceUsbToggleResult.COMPANION_REQUIRED) {
+            row.setSwitchCheckedSilent(false);
+            UiKit.styledConfirmDialog(this, p,
+                I18n.t(S.inst_set_usb_need_companion_title),
+                I18n.t(S.inst_set_usb_need_companion_msg),
+                I18n.t(S.inst_set_usb_open_settings), false,
+                () -> startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_USB)));
+            return;
+        }
+        if (res == SettingsUsbSection.InstanceUsbToggleResult.APPLIED_RESTART_NEEDED) {
+            Toast.makeText(this, I18n.t(S.inst_set_usb_restart_toast), Toast.LENGTH_LONG).show();
+        }
+        row.setSubtitle(formatInstanceUsbSubtitle(on));
+    }
+
+    private String formatInstanceApiSubtitle(boolean instApiEnabled) {
+        return (instApiEnabled && !PrefsStore.isApiBridgeEnabled(this))
+            ? I18n.t(S.inst_set_api_sub_global_off)
+            : I18n.t(S.inst_set_api_sub);
+    }
+
+    private void onToggleInstanceApi(UiKit.SettingsRowViews row, boolean on) {
+        SettingsApiSection.InstanceApiToggleResult res =
+            SettingsApiSection.toggleInstanceApi(this, instanceId, on);
+        if (res == SettingsApiSection.InstanceApiToggleResult.INSTANCE_NOT_FOUND) {
+            finish();
+            return;
+        }
+        if (res == SettingsApiSection.InstanceApiToggleResult.COMPANION_REQUIRED) {
+            row.setSwitchCheckedSilent(false);
+            UiKit.styledConfirmDialog(this, p,
+                I18n.t(S.inst_set_api_need_companion_title),
+                I18n.t(S.inst_set_api_need_companion_msg),
+                I18n.t(S.inst_set_api_open_settings), false,
+                () -> startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_API)));
+            return;
+        }
+        if (res == SettingsApiSection.InstanceApiToggleResult.APPLIED_RESTART_NEEDED) {
+            Toast.makeText(this, I18n.t(S.inst_set_api_restart_toast), Toast.LENGTH_LONG).show();
+        }
+        row.setSubtitle(formatInstanceApiSubtitle(on));
+    }
+
+    private void addTriStateRow(FormBuilder.CardBuilder card, int titleRes, int subRes,
+                                Boolean val, boolean globalVal, BiConsumer<Instance, Boolean> setter) {
+        String title = I18n.t(titleRes);
+        card.nav(title, formatTriState(val, globalVal),
+            () -> SelectionDialog.showTriState(this, p, title, I18n.t(subRes), val, globalVal,
+                chosen -> saveInstanceEdit(cur -> setter.accept(cur, chosen), S.inst_set_saved_ok, false)));
+    }
+
+    private boolean saveInstanceEdit(Consumer<Instance> mutator, int toastRes, boolean refreshGpu) {
+        Instance cur = InstanceStore.find(this, instanceId);
+        if (cur == null) {
+            finish();
+            return false;
+        }
+        mutator.accept(cur);
+        InstanceStore.save(this);
+        FlakeAssetSync.syncRuntimeConfigAsync(this, cur);
+        renderPage();
+        if (refreshGpu) refreshGuestGpuSummaryAsync();
+        if (toastRes != 0) Toast.makeText(this, I18n.t(toastRes), Toast.LENGTH_SHORT).show();
+        return true;
     }
 
     /* ======================== ENVIRONMENT DIALOGS ======================== */
 
     private void showNameDialog(Instance inst) {
         UiKit.InputField field = UiKit.inputField(this, p, I18n.t(S.create_name_label), null, inst.name, false);
-        UiKit.StyledDialog sd = UiKit.styledDialog(this, p, I18n.t(S.create_name_label), field.root);
-        sd.addSecondaryAction(p, I18n.t(S.common_cancel), sd::dismiss);
-        sd.addPrimaryAction(p, I18n.t(S.common_save), () -> {
-            String n = field.getTrimmed();
-            if (n.isEmpty()) {
-                field.setError(I18n.t(S.inst_set_name_err_empty));
-                return;
+        UiKit.styledInputDialog(this, p, I18n.t(S.create_name_label), field, null, raw -> {
+            String n = raw.trim();
+            if (n.isEmpty()) return I18n.t(S.inst_set_name_err_empty);
+            boolean[] changed = { false };
+            if (saveInstanceEdit(cur -> {
+                changed[0] = !n.equals(cur.name);
+                cur.name = n;
+            }, S.inst_set_saved_simple, false) && changed[0]) {
+                OronixDocumentsProvider.notifyRootsChanged(this);
             }
-            Instance cur = InstanceStore.find(this, instanceId);
-            if (cur == null) {
-                sd.dismiss();
-                finish();
-                return;
-            }
-            boolean changed = !n.equals(cur.name);
-            cur.name = n;
-            InstanceStore.save(this);
-            FlakeAssetSync.syncRuntimeConfigAsync(this, cur);
-            if (changed) OronixDocumentsProvider.notifyRootsChanged(this);
-            sd.dismiss();
-            render();
-            Toast.makeText(this, I18n.t(S.inst_set_saved_simple), Toast.LENGTH_SHORT).show();
+            return null;
         });
-        sd.show();
     }
 
     private void showUserDialog(Instance inst) {
-        String initUser = inst.effectiveUsername();
         UiKit.InputField userField = UiKit.inputField(this, p,
-            I18n.t(S.inst_set_user_stopped), GuestConfigLogic.DEFAULT_USERNAME, initUser, false);
-        UiKit.StyledDialog sd = UiKit.styledDialog(this, p, I18n.t(S.create_sec_user), userField.root);
-        sd.addSecondaryAction(p, I18n.t(S.common_cancel), sd::dismiss);
-        sd.addPrimaryAction(p, I18n.t(S.common_save), () -> {
+            I18n.t(S.inst_set_user_stopped), GuestConfigLogic.DEFAULT_USERNAME, inst.effectiveUsername(), false);
+        UiKit.styledInputDialog(this, p, I18n.t(S.create_sec_user), userField, null, raw -> {
             Instance cur = InstanceStore.find(this, instanceId);
             if (cur == null) {
-                sd.dismiss();
                 finish();
-                return;
+                return null;
             }
-            if (LinuxService.isRunning(cur.id)) {
-                userField.setError(I18n.t(S.inst_set_user_err_running));
-                return;
-            }
-            String userRaw = userField.getTrimmed();
+            if (SessionManager.isRunning(cur.id)) return I18n.t(S.inst_set_user_err_running);
+            String userRaw = raw.trim();
             String user = GuestConfigLogic.sanitizeUsername(userRaw);
             String oldUser = cur.effectiveUsername();
             if (!userRaw.isEmpty() && !"root".equals(userRaw) && user.isEmpty()) {
-                userField.setError(I18n.t(S.inst_set_user_err_invalid));
-                return;
+                return I18n.t(S.inst_set_user_err_invalid);
             }
             if (!user.isEmpty() && !user.equals(oldUser)
                     && !FlakeAssetSync.syncGuestUser(cur.rootfsDir(), user, cur.shell, false)) {
-                userField.setError(I18n.t(S.inst_set_user_err_conflict));
-                return;
+                return I18n.t(S.inst_set_user_err_conflict);
             }
             boolean userChanged = !user.equals(oldUser) || ("root".equals(userRaw) && !cur.fakeRoot);
             if (userChanged) {
@@ -457,13 +502,10 @@ public final class InstanceSettingsActivity extends OronixActivity {
                 AppCatalog.invalidate(cur.id);
                 OronixDocumentsProvider.notifyRootsChanged(this);
             }
-            sd.dismiss();
-            render();
-            if (userChanged) {
-                Toast.makeText(this, I18n.t(S.inst_set_saved_simple), Toast.LENGTH_SHORT).show();
-            }
+            renderPage();
+            if (userChanged) Toast.makeText(this, I18n.t(S.inst_set_saved_simple), Toast.LENGTH_SHORT).show();
+            return null;
         });
-        sd.show();
     }
 
     private void showBaseProfileDialog(Instance inst) {
@@ -483,7 +525,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
                 cur.baseProfile = newBase;
                 InstanceStore.save(this);
                 FlakeAssetSync.syncRuntimeConfigAsync(this, cur);
-                render();
+                renderPage();
                 refreshGuestGpuSummaryAsync();
                 String bpName = GuestConfigLogic.BASE_PROFILE_CLI.equals(newBase)
                     ? I18n.t(S.inst_base_cli_short) : I18n.t(S.inst_base_desktop_short);
@@ -500,29 +542,13 @@ public final class InstanceSettingsActivity extends OronixActivity {
         UiKit.InputField field = UiKit.inputField(this, p,
             I18n.t(S.inst_set_lang_label, globalLangLbl), I18n.t(S.inst_set_lang_hint), inst.lang, false);
         field.setMonospace();
-        UiKit.StyledDialog sd = UiKit.styledDialog(this, p, I18n.t(S.main_set_lang), field.root);
-        sd.addSecondaryAction(p, I18n.t(S.common_cancel), sd::dismiss);
-        sd.addPrimaryAction(p, I18n.t(S.common_save), () -> {
-            String lgRaw = field.getTrimmed();
+        UiKit.styledInputDialog(this, p, I18n.t(S.main_set_lang), field, null, raw -> {
+            String lgRaw = raw.trim();
             String lg = GuestConfigLogic.sanitizeLang(lgRaw);
-            if (!lgRaw.isEmpty() && lg.isEmpty()) {
-                field.setError(I18n.t(S.setsec_lang_err_fmt));
-                return;
-            }
-            Instance cur = InstanceStore.find(this, instanceId);
-            if (cur == null) {
-                sd.dismiss();
-                finish();
-                return;
-            }
-            cur.lang = lg.isEmpty() ? null : lg;
-            InstanceStore.save(this);
-            FlakeAssetSync.syncRuntimeConfigAsync(this, cur);
-            sd.dismiss();
-            render();
-            Toast.makeText(this, I18n.t(S.inst_set_saved_ok), Toast.LENGTH_SHORT).show();
+            if (!lgRaw.isEmpty() && lg.isEmpty()) return I18n.t(S.setsec_lang_err_fmt);
+            saveInstanceEdit(cur -> cur.lang = lg.isEmpty() ? null : lg, S.inst_set_saved_ok, false);
+            return null;
         });
-        sd.show();
     }
 
     private String mirrorDisplaySummary(Instance inst) {
@@ -533,7 +559,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
         if (MirrorLogic.MIRROR_MANUAL.equals(mid)) {
             return I18n.t(S.inst_set_mirror_manual);
         }
-        for (MirrorLogic.MirrorSpec ms : MirrorLogic.BUILTIN) {
+        for (MirrorLogic.MirrorSpec ms : MirrorsLogic.active().nix.values()) {
             if (mid.equals(ms.id)) return MirrorLogic.displayName(ms);
         }
         for (MirrorLogic.MirrorSpec ms : PrefsStore.getCustomMirrors(this)) {
@@ -549,7 +575,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
         sb.addOption("", I18n.t(S.inst_set_mirror_follow, MirrorLogic.displayName(PrefsStore.activeMirror(this))), null);
         mirrorIds.add(MirrorLogic.MIRROR_MANUAL);
         sb.addOption(MirrorLogic.MIRROR_MANUAL, I18n.t(S.inst_set_mirror_manual), null);
-        for (MirrorLogic.MirrorSpec ms : MirrorLogic.BUILTIN) {
+        for (MirrorLogic.MirrorSpec ms : MirrorsLogic.active().nix.values()) {
             mirrorIds.add(ms.id);
             sb.addOption(ms.id, MirrorLogic.displayName(ms), MirrorLogic.subtitle(ms));
         }
@@ -560,15 +586,8 @@ public final class InstanceSettingsActivity extends OronixActivity {
         String curKey = inst.mirrorId != null ? inst.mirrorId : "";
         if (!mirrorIds.contains(curKey)) curKey = "";
         sb.selectedKey(curKey)
-            .onSelect(opt -> {
-                Instance cur = InstanceStore.find(this, instanceId);
-                if (cur == null) return;
-                cur.mirrorId = opt.key.isEmpty() ? null : opt.key;
-                InstanceStore.save(this);
-                FlakeAssetSync.syncRuntimeConfigAsync(this, cur);
-                render();
-                Toast.makeText(this, I18n.t(S.inst_set_saved_simple), Toast.LENGTH_SHORT).show();
-            })
+            .onSelect(opt -> saveInstanceEdit(
+                cur -> cur.mirrorId = opt.key.isEmpty() ? null : opt.key, S.inst_set_saved_simple, false))
             .show();
     }
 
@@ -576,24 +595,11 @@ public final class InstanceSettingsActivity extends OronixActivity {
         UiKit.InputField field = UiKit.inputField(this, p,
             I18n.t(S.inst_set_proxy_label, globalProxyLbl), I18n.t(S.common_follow_global), inst.proxy, false);
         field.edit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        UiKit.StyledDialog sd = UiKit.styledDialog(this, p, I18n.t(S.inst_set_proxy_title), field.root);
-        sd.addSecondaryAction(p, I18n.t(S.common_cancel), sd::dismiss);
-        sd.addPrimaryAction(p, I18n.t(S.common_save), () -> {
-            Instance cur = InstanceStore.find(this, instanceId);
-            if (cur == null) {
-                sd.dismiss();
-                finish();
-                return;
-            }
-            String pr = field.getTrimmed();
-            cur.proxy = pr.isEmpty() ? null : pr;
-            InstanceStore.save(this);
-            FlakeAssetSync.syncRuntimeConfigAsync(this, cur);
-            sd.dismiss();
-            render();
-            Toast.makeText(this, I18n.t(S.inst_set_saved_ok), Toast.LENGTH_SHORT).show();
+        UiKit.styledInputDialog(this, p, I18n.t(S.inst_set_proxy_title), field, null, raw -> {
+            String pr = raw.trim();
+            saveInstanceEdit(cur -> cur.proxy = pr.isEmpty() ? null : pr, S.inst_set_saved_ok, false);
+            return null;
         });
-        sd.show();
     }
 
     private void showExtraEnvDialog(Instance inst) {
@@ -602,24 +608,10 @@ public final class InstanceSettingsActivity extends OronixActivity {
         field.setMonospace();
         field.edit.setMinLines(3);
         field.edit.setMaxLines(8);
-        UiKit.StyledDialog sd = UiKit.styledDialog(this, p, I18n.t(S.inst_set_extra_env_label), field.root);
-        sd.addSecondaryAction(p, I18n.t(S.common_cancel), sd::dismiss);
-        sd.addPrimaryAction(p, I18n.t(S.common_save), () -> {
-            Instance cur = InstanceStore.find(this, instanceId);
-            if (cur == null) {
-                sd.dismiss();
-                finish();
-                return;
-            }
-            String rawExtraEnv = field.getText();
-            cur.extraEnv = rawExtraEnv.trim().isEmpty() ? "" : rawExtraEnv;
-            InstanceStore.save(this);
-            FlakeAssetSync.syncRuntimeConfigAsync(this, cur);
-            sd.dismiss();
-            render();
-            Toast.makeText(this, I18n.t(S.inst_set_saved_ok), Toast.LENGTH_SHORT).show();
+        UiKit.styledInputDialog(this, p, I18n.t(S.inst_set_extra_env_label), field, null, raw -> {
+            saveInstanceEdit(cur -> cur.extraEnv = raw.trim().isEmpty() ? "" : raw, S.inst_set_saved_ok, false);
+            return null;
         });
-        sd.show();
     }
 
     private void showBindsDialog(Instance inst) {
@@ -628,49 +620,81 @@ public final class InstanceSettingsActivity extends OronixActivity {
         field.setMonospace();
         field.edit.setMinLines(3);
         field.edit.setMaxLines(6);
-        UiKit.StyledDialog sd = UiKit.styledDialog(this, p, I18n.t(S.inst_set_binds_title), field.root);
-        sd.addSecondaryAction(p, I18n.t(S.common_cancel), sd::dismiss);
-        sd.addPrimaryAction(p, I18n.t(S.common_save), () -> {
-            Instance cur = InstanceStore.find(this, instanceId);
-            if (cur == null) {
-                sd.dismiss();
-                finish();
-                return;
-            }
-            String bd = field.getText();
-            cur.binds = bd.trim().isEmpty() ? null : bd;
-            InstanceStore.save(this);
-            FlakeAssetSync.syncRuntimeConfigAsync(this, cur);
-            sd.dismiss();
-            render();
-            Toast.makeText(this, I18n.t(S.inst_set_saved_ok), Toast.LENGTH_SHORT).show();
+        UiKit.styledInputDialog(this, p, I18n.t(S.inst_set_binds_title), field, null, raw -> {
+            saveInstanceEdit(cur -> cur.binds = raw.trim().isEmpty() ? null : raw, S.inst_set_saved_ok, false);
+            return null;
         });
-        sd.show();
+    }
+
+    private void showGuestGpuModeDialog(Instance inst) {
+        String curMode = guestGpuState.loaded
+            ? guestGpuState.effectiveMode
+            : GuestConfigLogic.normalizeGuestGpuMode(inst.guestGpuMode, inst.effectiveBaseProfile());
+        String defSub = guestGpuState.globalGuest != null
+            ? I18n.t(S.turnip_mode_default_opt_sub_set, guestGpuState.globalGuest.displayName(guestGpuState.catalog))
+            : I18n.t(S.turnip_mode_default_opt_sub_unset);
+        String pinnedSub = guestGpuState.pinnedGuest != null
+            ? I18n.t(S.turnip_inst_mode_picker_sub_pinned_pack,
+                guestGpuState.pinnedGuest.displayName(guestGpuState.catalog))
+            : I18n.t(S.turnip_inst_mode_picker_sub_pinned_pick);
+
+        SelectionDialog.builder(this, p, I18n.t(S.turnip_inst_mode_picker_title))
+            .addOption(GuestConfigLogic.GUEST_GPU_MODE_DEFAULT,
+                I18n.t(S.turnip_mode_default_short), defSub)
+            .addOption(GuestConfigLogic.GUEST_GPU_MODE_PINNED,
+                I18n.t(S.turnip_mode_pinned_short), pinnedSub)
+            .addOption(GuestConfigLogic.GUEST_GPU_MODE_MESA,
+                I18n.t(S.turnip_mode_mesa_short), I18n.t(S.turnip_mode_mesa_opt_sub))
+            .selectedKey(curMode)
+            .secondaryAction(I18n.t(S.turnip_guest_pack_open_manager), () -> openInstanceTurnip(inst))
+            .onSelect(opt -> {
+                if (GuestConfigLogic.GUEST_GPU_MODE_PINNED.equals(opt.key)) {
+                    if (guestGpuState.pinnedGuest == null) {
+                        openInstanceTurnip(inst);
+                    } else {
+                        applyInstantGuestGpuMode(GuestConfigLogic.GUEST_GPU_MODE_PINNED,
+                            guestGpuState.pinnedGuest.displayName(guestGpuState.catalog));
+                    }
+                } else if (GuestConfigLogic.GUEST_GPU_MODE_MESA.equals(opt.key)) {
+                    applyInstantGuestGpuMode(GuestConfigLogic.GUEST_GPU_MODE_MESA, I18n.t(S.turnip_mode_mesa_short));
+                } else {
+                    applyInstantGuestGpuMode(GuestConfigLogic.GUEST_GPU_MODE_DEFAULT,
+                        I18n.t(S.turnip_mode_default_short));
+                }
+            })
+            .show();
+    }
+
+    private void applyInstantGuestGpuMode(String mode, String toastLabel) {
+        Instance cur = InstanceStore.find(this, instanceId);
+        if (cur == null) return;
+        int gen = gpuSummaryGen.incrementAndGet();
+        Context app = getApplicationContext();
+        AsyncActionRunner.runAsync(this, () -> {
+            GpuDriverStore.setGuestMode(app, cur, mode);
+            UpdateHubStore.refreshSnapshotAsync(app);
+            return loadGuestGpuState(app, cur.id);
+        }, next -> {
+            if (gen != gpuSummaryGen.get() || !isAlive()) return;
+            if (next != null) guestGpuState = next;
+            renderPage();
+        }, null);
+        Toast.makeText(this,
+            GuestConfigLogic.GUEST_GPU_MODE_PINNED.equals(mode)
+                ? I18n.t(S.turnip_guest_pack_pinned_toast, toastLabel, cur.name)
+                : I18n.t(S.turnip_inst_mode_instant_toast, toastLabel),
+            Toast.LENGTH_SHORT).show();
     }
 
     private void showVkIcdDialog(Instance inst) {
         UiKit.InputField field = UiKit.inputField(this, p, I18n.t(S.inst_set_vk_label),
             I18n.t(S.common_follow_global), inst.vkIcd, false);
         field.setMonospace();
-        UiKit.StyledDialog sd = UiKit.styledDialog(this, p, I18n.t(S.main_set_vk_icd), field.root);
-        sd.addSecondaryAction(p, I18n.t(S.common_cancel), sd::dismiss);
-        sd.addPrimaryAction(p, I18n.t(S.common_save), () -> {
-            Instance cur = InstanceStore.find(this, instanceId);
-            if (cur == null) {
-                sd.dismiss();
-                finish();
-                return;
-            }
-            String vk = field.getTrimmed();
-            cur.vkIcd = vk.isEmpty() ? null : vk;
-            InstanceStore.save(this);
-            FlakeAssetSync.syncRuntimeConfigAsync(this, cur);
-            sd.dismiss();
-            render();
-            refreshGuestGpuSummaryAsync();
-            Toast.makeText(this, I18n.t(S.inst_set_saved_ok), Toast.LENGTH_SHORT).show();
+        UiKit.styledInputDialog(this, p, I18n.t(S.main_set_vk_icd), field, null, raw -> {
+            String vk = raw.trim();
+            saveInstanceEdit(cur -> cur.vkIcd = vk.isEmpty() ? null : vk, S.inst_set_saved_ok, true);
+            return null;
         });
-        sd.show();
     }
 
     private void showScaleDialog(Instance inst) {
@@ -695,7 +719,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
                 cur.scale120 = scaleVals[idx];
                 InstanceStore.save(this);
                 WaylandServer.refreshAppOverrides(cur);
-                render();
+                renderPage();
                 Toast.makeText(this, I18n.t(S.inst_set_saved_simple), Toast.LENGTH_SHORT).show();
             })
             .show();
@@ -732,7 +756,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
         sb.onSelectIndex(idx -> TemplateApplyHelper.applyWithResult(this, p, inst, all.get(idx), false, applied -> {
             if (!applied) return;
             AppCatalog.invalidate(inst.id);
-            render();
+            renderPage();
         })).show();
     }
 
@@ -747,7 +771,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
                 }
             }, () -> {
             AppCatalog.invalidate(inst.id);
-            render();
+            renderPage();
             refreshGuestGpuSummaryAsync();
             Toast.makeText(this, I18n.t(S.inst_runtime_updated), Toast.LENGTH_SHORT).show();
         });
@@ -766,7 +790,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
             },
             () -> {
                 AppCatalog.invalidate(inst.id);
-                render();
+                renderPage();
                 refreshGuestGpuSummaryAsync();
                 Toast.makeText(this, I18n.t(S.inst_base_updated), Toast.LENGTH_SHORT).show();
             }, null, null);
@@ -775,13 +799,13 @@ public final class InstanceSettingsActivity extends OronixActivity {
     private void confirmReset(Instance inst) {
         UiKit.styledConfirmDialog(this, p, I18n.t(S.inst_reset_title, inst.name),
             I18n.t(S.inst_reset_msg), I18n.t(S.common_reset), true, () -> {
-                LinuxService.stopInstance(this, inst.id);
-                runProgress(I18n.t(S.inst_resetting), (cancel, l) -> {
-                    waitStopped(inst.id);
-                    InstanceProvisioner.reinstallInstance(getApplicationContext(), inst, l);
-                }, () -> {
+                Context app = getApplicationContext();
+                runProgress(I18n.t(S.inst_resetting), (cancel, l) ->
+                    SessionManager.runExclusiveInstanceMutation(app, inst.id,
+                        () -> LinuxService.stopInstance(app, inst.id), STOP_TIMEOUT_MS,
+                        () -> InstanceProvisioner.reinstallInstance(app, inst, l)), () -> {
                     AppCatalog.invalidate(inst.id);
-                    render();
+                    renderPage();
                     refreshGuestGpuSummaryAsync();
                 });
             });
@@ -790,27 +814,23 @@ public final class InstanceSettingsActivity extends OronixActivity {
     private void confirmDelete(Instance inst) {
         UiKit.styledConfirmDialog(this, p, I18n.t(S.inst_delete_title, inst.name),
             I18n.t(S.inst_delete_msg), I18n.t(S.common_delete), true, () -> {
-                LinuxService.stopInstance(this, inst.id);
+                Context app = getApplicationContext();
                 runProgress(I18n.t(S.inst_deleting), (cancel, l) -> {
                     l.onStage(I18n.t(S.inst_deleting_stage), 30);
-                    waitStopped(inst.id);
-                    SharedNixStore.removeInstanceNixRoots(getApplicationContext(), inst.id);
-                    PosixFs.deleteRecursive(inst.rootfsDir());
-                    InstanceStore.remove(getApplicationContext(), inst.id);
-                    AppCatalog.invalidate(inst.id);
-                    l.onStage(I18n.t(S.inst_deleted_stage), 100);
+                    SessionManager.runExclusiveInstanceMutation(app, inst.id,
+                        () -> LinuxService.stopInstance(app, inst.id), STOP_TIMEOUT_MS, () -> {
+                            SharedNixStore.removeInstanceNixRoots(app, inst.id);
+                            PosixFs.deleteRecursive(inst.rootfsDir());
+                            InstanceStore.remove(app, inst.id);
+                            AppCatalog.invalidate(inst.id);
+                            l.onStage(I18n.t(S.inst_deleted_stage), 100);
+                        });
                 }, () -> {
                     ReliabilityMonitor.markPendingPostDeleteGc(inst.name);
                     setResult(RESULT_DELETED);
                     finish();
                 });
             });
-    }
-
-    private static void waitStopped(String instId) {
-        for (int i = 0; i < 30 && LinuxService.isRunning(instId); i++) {
-            try { Thread.sleep(100); } catch (InterruptedException ignored) { break; }
-        }
     }
 
     private void runProgress(String title, AsyncActionRunner.VoidProgressTask body, Runnable onDone) {
@@ -855,7 +875,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
         Instance cur = InstanceStore.find(this, instanceId);
         if (cur == null || !isAlive()) return;
         AppCatalog.invalidate(cur.id);
-        render();
+        renderPage();
         refreshGuestGpuSummaryAsync();
     }
 
@@ -893,7 +913,7 @@ public final class InstanceSettingsActivity extends OronixActivity {
                     Toast.makeText(this, I18n.t(S.main_storage_denied_legacy), Toast.LENGTH_LONG).show();
                 }
             }
-            render();
+            renderPage();
         }
     }
 

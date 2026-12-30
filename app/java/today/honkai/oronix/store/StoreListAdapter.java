@@ -17,7 +17,11 @@ import java.util.Map;
 import java.util.Set;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
-import today.honkai.oronix.ui.UiKit;
+import today.honkai.oronix.core.ChannelLogic;
+import today.honkai.oronix.core.NixStoreLogic;
+import today.honkai.oronix.core.StoreCatalogLogic;
+import today.honkai.oronix.distro.NixStoreRepo;
+import today.honkai.oronix.widget.UiKit;
 
 /**
  * ViewHolder-backed {@link BaseAdapter} for {@link StoreActivity}'s Browse (full TSV search,
@@ -52,7 +56,7 @@ final class StoreListAdapter extends BaseAdapter {
 
     interface Callbacks {
         void onBrowseClick(NixStoreLogic.PkgRow row);
-        void onFeaturedClick(StoreFeaturedLogic.FeaturedItem item);
+        void onFeaturedClick(StoreCatalogLogic.Item item);
         void onInstalledClick(NixStoreLogic.InstalledPkg pkg);
         void onInstalledRemove(NixStoreLogic.InstalledPkg pkg);
         void onWhitelistRemove(String attr);
@@ -65,7 +69,7 @@ final class StoreListAdapter extends BaseAdapter {
     private int activeTab = TAB_BROWSE;
     private boolean curatedBrowseMode;
     private List<NixStoreLogic.PkgRow> browseRows = Collections.emptyList();
-    private List<StoreFeaturedLogic.FeaturedItem> featuredRows = Collections.emptyList();
+    private List<StoreCatalogLogic.Item> featuredRows = Collections.emptyList();
     private List<ActionItem> browseActions = Collections.emptyList();
     private List<NixStoreLogic.InstalledPkg> installedRows = Collections.emptyList();
     private List<String> whitelistRows = Collections.emptyList();
@@ -73,7 +77,6 @@ final class StoreListAdapter extends BaseAdapter {
     private Map<String, NixStoreLogic.InstalledPkg> installedBySourceAttr = Collections.emptyMap();
     private Map<String, NixStoreRepo.UpdateInfo> installedUpdates = Collections.emptyMap();
     private Set<String> whitelist = Collections.emptySet();
-    private Map<String, String> sourceNames = Collections.emptyMap();
 
     StoreListAdapter(StoreActivity act, UiKit.Palette p, Callbacks cb) {
         this.act = act;
@@ -84,15 +87,14 @@ final class StoreListAdapter extends BaseAdapter {
     void updateData(int activeTab,
                     boolean curatedBrowseMode,
                     List<NixStoreLogic.PkgRow> browseRows,
-                    List<StoreFeaturedLogic.FeaturedItem> featuredRows,
+                    List<StoreCatalogLogic.Item> featuredRows,
                     List<ActionItem> browseActions,
                     List<NixStoreLogic.InstalledPkg> installedRows,
                     List<String> whitelistRows,
                     Map<String, NixStoreLogic.InstalledPkg> installedByAttr,
                     Map<String, NixStoreLogic.InstalledPkg> installedBySourceAttr,
                     Map<String, NixStoreRepo.UpdateInfo> installedUpdates,
-                    Set<String> whitelist,
-                    Map<String, String> sourceNames) {
+                    Set<String> whitelist) {
         this.activeTab = activeTab;
         this.curatedBrowseMode = curatedBrowseMode;
         this.browseRows = browseRows != null ? browseRows : Collections.emptyList();
@@ -104,7 +106,6 @@ final class StoreListAdapter extends BaseAdapter {
         this.installedBySourceAttr = installedBySourceAttr != null ? installedBySourceAttr : Collections.emptyMap();
         this.installedUpdates = installedUpdates != null ? installedUpdates : Collections.emptyMap();
         this.whitelist = whitelist != null ? whitelist : Collections.emptySet();
-        this.sourceNames = sourceNames != null ? sourceNames : Collections.emptyMap();
         notifyDataSetChanged();
     }
 
@@ -171,13 +172,13 @@ final class StoreListAdapter extends BaseAdapter {
         return convertView;
     }
 
-    private boolean isFeaturedInstalled(StoreFeaturedLogic.FeaturedItem item) {
-        if (installedBySourceAttr.containsKey(item.sourceId + "#" + item.attr)) return true;
+    private boolean isFeaturedInstalled(StoreCatalogLogic.Item item) {
+        if (installedBySourceAttr.containsKey(ChannelLogic.PACKAGES.sourceId() + "#" + item.attr)) return true;
         NixStoreLogic.InstalledPkg byAttr = installedByAttr.get(item.attr);
-        return byAttr != null && (!byAttr.isManaged() || item.sourceId.equals(byAttr.sourceId));
+        return byAttr != null && !byAttr.isManaged();
     }
 
-    private View bindFeatured(StoreFeaturedLogic.FeaturedItem item, View convertView) {
+    private View bindFeatured(StoreCatalogLogic.Item item, View convertView) {
         FeaturedHolder h;
         if (convertView != null && convertView.getTag() instanceof FeaturedHolder) {
             h = (FeaturedHolder) convertView.getTag();
@@ -189,16 +190,7 @@ final class StoreListAdapter extends BaseAdapter {
         boolean zh = I18n.isChinese();
         String title = item.displayName(zh);
         h.nameTv.setText(title);
-        boolean showSource = !NixStoreLogic.DEFAULT_SOURCE_ID.equals(item.sourceId);
-        if (showSource) {
-            String srcLabel = sourceNames.getOrDefault(item.sourceId, item.sourceId);
-            h.sourcePillTv.setText(srcLabel);
-            h.sourcePill.setVisibility(View.VISIBLE);
-        } else {
-            h.sourcePill.setVisibility(View.GONE);
-        }
         h.unfreePill.setVisibility(item.unfree ? View.VISIBLE : View.GONE);
-        h.whitelistPill.setVisibility(whitelist.contains(item.attr) ? View.VISIBLE : View.GONE);
         h.installedPill.setVisibility(isFeaturedInstalled(item) ? View.VISIBLE : View.GONE);
         boolean showAttr = !item.attr.equalsIgnoreCase(title);
         h.attrTv.setText(showAttr ? item.attr : "");
@@ -245,13 +237,20 @@ final class StoreListAdapter extends BaseAdapter {
         }
         h.nameTv.setText(pkg.displayTitle());
         boolean managed = pkg.isManaged();
-        h.revPillTv.setText(managed ? NixStoreLogic.shortRev(pkg.rev) : I18n.t(S.store_badge_external));
+        boolean channel = ChannelLogic.PACKAGES.sourceId().equals(pkg.sourceId);
+        h.revPillTv.setText(!managed ? I18n.t(S.store_badge_external)
+            : channel ? I18n.t(S.store_badge_channel) : NixStoreLogic.shortRev(pkg.rev));
         h.revPillTv.setTextColor(managed ? p.greenPillText : p.textSecondary);
         h.revPill.setBackground(managed ? h.greenPillBg : h.mutedPillBg);
 
         NixStoreRepo.UpdateInfo upd = installedUpdates.get(pkg.profileKey);
         if (upd != null) {
-            if (!upd.sameVersion && !upd.row.version.isEmpty()) {
+            if (upd.target != null && upd.target.replacesInstall()) {
+                h.updatePillTv.setText(I18n.t(upd.target.kind == ChannelLogic.Target.Kind.SPLIT
+                    ? S.store_badge_split : S.store_badge_move));
+                h.updatePillTv.setTextColor(p.accentText);
+                h.updatePill.setBackground(h.accentPillBg);
+            } else if (!upd.sameVersion && !upd.row.version.isEmpty()) {
                 String v = upd.row.version.length() > 12 ? (upd.row.version.substring(0, 11) + "…") : upd.row.version;
                 h.updatePillTv.setText(I18n.t(upd.isForward ? S.store_badge_update_arrow : S.store_badge_switch_arrow, v));
                 h.updatePillTv.setTextColor(p.accentText);
@@ -267,7 +266,8 @@ final class StoreListAdapter extends BaseAdapter {
         }
 
         String sub = NixStoreLogic.storePathDisplayName(pkg.storePath);
-        if (managed && !NixStoreLogic.DEFAULT_SOURCE_ID.equals(pkg.sourceId)) sub += " · " + pkg.sourceId;
+        if (channel) sub += " · " + I18n.t(S.store_channel_source);
+        else if (managed && !NixStoreLogic.DEFAULT_SOURCE_ID.equals(pkg.sourceId)) sub += " · " + pkg.sourceId;
         if (!pkg.desktopKeys.isEmpty()) {
             int dn = pkg.desktopKeys.size();
             sub += I18n.p(S.store_app_count_one, S.store_app_count_other, dn, dn);
@@ -374,10 +374,7 @@ final class StoreListAdapter extends BaseAdapter {
         final LinearLayout wrap = cardWrapper();
         final LinearLayout card = cardBody();
         final TextView nameTv;
-        final LinearLayout sourcePill;
-        final TextView sourcePillTv;
         final LinearLayout unfreePill;
-        final LinearLayout whitelistPill;
         final LinearLayout installedPill;
         final TextView attrTv;
         final TextView descTv;
@@ -394,17 +391,8 @@ final class StoreListAdapter extends BaseAdapter {
             UiKit.ellipsizeSingle(nameTv);
             top.addView(nameTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            sourcePill = UiKit.pill(act, "", p.accentSoft, p.accentText, 0, 18, 10f, 999f);
-            sourcePillTv = (TextView) sourcePill.getChildAt(0);
-            UiKit.ellipsizeSingle(sourcePillTv);
-            sourcePillTv.setMaxWidth(dp(110));
-            top.addView(sourcePill, UiKit.lpWrap(act, 6, 0, 0, 0));
-
             unfreePill = UiKit.pill(act, "unfree", p.dangerSoft, p.danger, 0, 18, 10f, 999f);
-            top.addView(unfreePill, UiKit.lpWrap(act, 5, 0, 0, 0));
-
-            whitelistPill = UiKit.pill(act, I18n.t(S.store_tab_whitelist), p.accentSoft, p.accentText, 0, 18, 10f, 999f);
-            top.addView(whitelistPill, UiKit.lpWrap(act, 5, 0, 0, 0));
+            top.addView(unfreePill, UiKit.lpWrap(act, 6, 0, 0, 0));
 
             installedPill = UiKit.pill(act, I18n.t(S.store_badge_installed), p.greenPill, p.greenPillText, 0, 18, 10f, 999f);
             top.addView(installedPill, UiKit.lpWrap(act, 5, 0, 0, 0));

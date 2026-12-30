@@ -14,7 +14,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import today.honkai.oronix.ShortcutLaunchActivity;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.PrefsStore;
-import today.honkai.oronix.platform.CastServer;
 import today.honkai.oronix.portal.PortalBridge;
 import today.honkai.oronix.x11.WaylandClipboardBridge;
 
@@ -129,7 +128,7 @@ public final class ExternalDisplayController implements WaylandWindowHost {
     boolean shouldAutoYieldToNativeDesktop(Activity fg) {
         Context appCtx = monitor.ensureContext(fg);
         if (appCtx == null) return false;
-        String mode = PrefsStore.getExtDisplayMode(appCtx);
+        String mode = DisplayPrefs.getExtDisplayMode(appCtx);
         boolean uiModeDesk = isUiModeDesk(appCtx) || (fg != null && isUiModeDesk(fg));
         boolean hasPcFeature = hasPcSystemFeature(appCtx);
         boolean fgOnExt = fg != null
@@ -307,7 +306,7 @@ public final class ExternalDisplayController implements WaylandWindowHost {
 
         int targetWinId = resolveTargetWindow(initialWinId);
         ExternalDisplayLogic.ExternalViewport vp = ExternalDisplayLogic.computeExternalViewport(
-            PrefsStore.getExtResolution(appCtx), chosen.physW, chosen.physH);
+            DisplayPrefs.getExtResolution(appCtx), chosen.physW, chosen.physH);
         float hz = chosen.refreshHz > 0f ? chosen.refreshHz : ViewportLayoutLogic.DEFAULT_REFRESH_HZ;
 
         /* Bind external host BEFORE detaching local WaylandActivity instances so local callbacks cannot clobber it. */
@@ -373,7 +372,7 @@ public final class ExternalDisplayController implements WaylandWindowHost {
             return false;
         }
         ExternalDisplayLogic.ExternalViewport vp = ExternalDisplayLogic.computeExternalViewport(
-            PrefsStore.getExtResolution(appCtx), spec.physW, spec.physH);
+            DisplayPrefs.getExtResolution(appCtx), spec.physW, spec.physH);
         float hz = spec.refreshHz > 0f ? spec.refreshHz : ViewportLayoutLogic.DEFAULT_REFRESH_HZ;
 
         controllerActivity = controllerAct;
@@ -482,11 +481,6 @@ public final class ExternalDisplayController implements WaylandWindowHost {
     private void handbackToPhoneDisplay(int handbackWinId, Activity oldCtrl, boolean wasStarting) {
         int targetHandback = resolveTargetWindow(handbackWinId);
         if (targetHandback <= 0) return;
-        if (!ExternalDisplayLogic.shouldHandbackToLocalPhone(
-                CastServer.isClientConnected(),
-                CastServer.canAcceptWindowCount(WaylandWindowRegistry.windowCount()))) {
-            return;
-        }
         Activity launcher = pickForegroundLauncher(oldCtrl, wasStarting);
         if (launcher == null || !WaylandTaskController.bringToFront(launcher, targetHandback, true)) {
             WaylandWindowRegistry.WindowEntry e = WaylandWindowRegistry.getWindowEntry(targetHandback);
@@ -691,9 +685,4 @@ public final class ExternalDisplayController implements WaylandWindowHost {
     @Override public void onHostImeSurrounding(int w, byte[] u, int c, int a, int cs) { if (w == projectedWinId && hostCallback != null) hostCallback.onProjectedImeSurrounding(w, u, c, a, cs); }
     @Override public void onHostImeCursor(int w, int x, int y, int cw, int ch) { if (w == projectedWinId && hostCallback != null) hostCallback.onProjectedImeCursor(w, x, y, cw, ch); }
     @Override public void onHostPointerLockChanged(int w, boolean locked) { if (w == projectedWinId && hostCallback != null) hostCallback.onProjectedPointerLockChanged(w, locked); }
-    @Override public void onHostReattachSurface(int winId) {
-        if (isProjectionActive() && winId > 0 && winId == projectedWinId) {
-            projectionHost.reattachProjectedSurface(monitor.getAppContext(), controllerActivity, winId);
-        }
-    }
 }

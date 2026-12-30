@@ -9,17 +9,21 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
-import today.honkai.oronix.core.GuestCommandRunner;
+import today.honkai.oronix.core.ChannelLogic;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.GuestPathResolver;
 import today.honkai.oronix.core.HttpClient;
+import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.NixCommonLogic;
 import today.honkai.oronix.core.PosixFs;
+import today.honkai.oronix.platform.GuestCommandRunner;
 import today.honkai.oronix.platform.ReliabilityLogic;
+import today.honkai.oronix.platform.RuntimeAbiProbe;
 
 /**
  * Shared {@code /nix} store directory setup, global lock/busy tracking, GC root pinning/unpinning,
@@ -49,6 +53,11 @@ public final class SharedNixStore {
         File dir = new File(ctx.getApplicationContext().getFilesDir(), "nix");
         GuestPathResolver.setSharedNixDir(dir);
         return dir;
+    }
+
+    /** Whether {@code rootfs} has a Nix command, following its guest symlinks into the store it uses. */
+    public static boolean hasNix(Context ctx, File rootfs) {
+        return GuestPathResolver.guestIsFile(rootfs, usesSharedNix(rootfs) ? sharedNixDir(ctx) : null, "/usr/bin/nix");
     }
 
     static boolean usesSharedNix(File rootfs) {
@@ -218,19 +227,11 @@ public final class SharedNixStore {
             try {
                 if (cancel != null) cancel.check();
                 ensureSharedNix(ctx);
-                Instance runner = null;
-                for (Instance i : all) {
-                    syncInstanceNixLinks(ctx, i);
-                    File rf = i.rootfsDir();
-                    if (runner == null && usesSharedNix(rf) && new File(rf, "usr/bin/nix").exists()) {
-                        runner = i;
-                    }
-                }
-                if (runner == null) throw new IOException(I18n.t(S.distro_err_gc_no_instance));
+                for (Instance i : all) syncInstanceNixLinks(ctx, i);
                 if (listener != null) listener.onStage(I18n.t(S.distro_stage_gc_running), 50);
                 Consumer<String> onLine = listener != null ? (line -> listener.onStage(line, 50)) : null;
                 GuestCommandRunner.CmdResult r = GuestCommandRunner.runGuestCmdChecked(
-                    ctx, runner.rootfsDir(), "", "nix-collect-garbage -d", cancel, onLine);
+                    ctx, SystemRuntime.runner(ctx), "", ReliabilityLogic.NIX_GC_CMD, cancel, onLine);
                 clearCachedSharedNixSize();
                 if (listener != null) listener.onStage(I18n.t(S.distro_stage_gc_done), 100);
                 ReliabilityLogic.NixGcSummary sum = ReliabilityLogic.parseNixGcSummary(r.output);
@@ -273,5 +274,157 @@ public final class SharedNixStore {
                 exitNixLock();
             }
         }
+    }
+
+    /** Moves the packages channel to its latest root and loads the root's files. */
+    public static ChannelStore.Channel refreshPackages(Context ctx, HttpClient.CancelToken cancel,
+                                                       InstanceProvisioner.InstallListener listener) throws IOException {
+        ChannelStore.Channel channel = moveChannel(ctx, ChannelLogic.PACKAGES, cancel, listener);
+        PackagesRootStore.ensureLoaded(ctx);
+        return channel;
+    }
+
+    /** The packages channel's current root; {@link SystemRuntime#initialize} gives the device one. */
+    public static ChannelStore.Channel currentPackages(Context ctx) throws IOException {
+        ChannelStore.Channel channel = channel(ctx, ChannelLogic.PACKAGES).current();
+        if (channel == null) throw new IOException("The packages channel has no root");
+        return channel;
+    }
+
+    /** Substitutes the store paths of {@code links} (GC root guest path → store path) and points each root at its path. */
+    public static void linkGcRoots(Context ctx, Map<String, String> links, HttpClient.CancelToken cancel)
+            throws IOException {
+        File rootfs = SystemRuntime.runner(ctx);
+        synchronized (NIX_LOCK) {
+            enterNixLock();
+            try {
+                GuestCommandRunner.runGuestCmdChecked(ctx, rootfs, SystemRuntime.proxy(ctx),
+                    ChannelLogic.buildLinkCmd(links, null, NixCommonLogic.FLAKE_FETCH_CONNECT_TIMEOUT_SEC,
+                        NixCommonLogic.FLAKE_FETCH_STALLED_TIMEOUT_SEC),
+                    cancel, null);
+                clearCachedSharedNixSize();
+            } finally {
+                exitNixLock();
+            }
+        }
+    }
+
+    /**
+     * Adds the host directory {@code dir} to the store under its own name and points the GC root
+     * {@code rootGuestPath} at the result, which it returns.
+     */
+    public static String addToStore(Context ctx, File dir, String rootGuestPath, HttpClient.CancelToken cancel)
+            throws IOException {
+        String mount = "/tmp/.oronix-add-" + Os.getpid() + "-" + PosixFs.TMP_SEQ.incrementAndGet();
+        File rootfs = SystemRuntime.runner(ctx);
+        String rootPrefix = rootfs.getCanonicalPath() + File.separator;
+        File mountPoint = new File(rootfs, mount.substring(1));
+        if (!PosixFs.ensureSafeSubdir(new File(rootfs, "tmp"), rootPrefix, 01777)
+                || !PosixFs.ensureSafeSubdir(mountPoint, rootPrefix, 0700)) {
+            throw new IOException("Cannot prepare " + mount);
+        }
+        String guestDir = mount + "/" + dir.getName();
+        String[] binds = { dir.getParentFile().getAbsolutePath() + ":" + mount };
+        try {
+            synchronized (NIX_LOCK) {
+                enterNixLock();
+                try {
+                    String root = GuestConfigLogic.shQuote(rootGuestPath);
+                    GuestCommandRunner.CmdResult r = GuestCommandRunner.runGuestCmdChecked(ctx, rootfs, "",
+                        "p=$(" + ChannelLogic.NIX_ENV + "nix-store --add " + GuestConfigLogic.shQuote(guestDir)
+                            + ") && mkdir -p \"$(dirname " + root + ")\" && ln -sfn \"$p\" " + root
+                            + " && echo \"$p\"",
+                        binds, cancel, null);
+                    String out = ChannelLogic.lastLine(r.output);
+                    if (!NixCommonLogic.isValidStorePath(out)) throw new IOException("nix-store --add printed " + out);
+                    clearCachedSharedNixSize();
+                    return out;
+                } finally {
+                    exitNixLock();
+                }
+            }
+        } finally {
+            mountPoint.delete();
+        }
+    }
+
+    /** The host file of a GC root given by its guest path under {@link MirrorLogic#NIX_GCROOTS_ROOT}. */
+    public static File gcRootFile(Context ctx, String rootGuestPath) {
+        if (!rootGuestPath.startsWith(MirrorLogic.NIX_GCROOTS_ROOT + "/")) {
+            throw new IllegalArgumentException("not an Oronix GC root: " + rootGuestPath);
+        }
+        return new File(sharedNixDir(ctx), MirrorLogic.mapGuestNixSubpath(rootGuestPath));
+    }
+
+    /** The store path a GC root points at, or {@code ""} when it is absent or its path left the store. */
+    public static String readGcRoot(Context ctx, String rootGuestPath) {
+        String target = PosixFs.readlinkOrNull(gcRootFile(ctx, rootGuestPath));
+        if (!NixCommonLogic.isValidStorePath(target)) return "";
+        return new File(sharedNixDir(ctx), MirrorLogic.mapGuestNixSubpath(target)).exists() ? target : "";
+    }
+
+    public static void removeGcRoot(Context ctx, String rootGuestPath) {
+        File f = gcRootFile(ctx, rootGuestPath);
+        synchronized (NIX_LOCK) {
+            enterNixLock();
+            try {
+                f.delete();
+            } finally {
+                exitNixLock();
+            }
+        }
+    }
+
+    /** The host-side view of {@code spec} in shared {@code /nix}. */
+    public static ChannelStore channel(Context ctx, ChannelLogic.Spec spec) {
+        return new ChannelStore(ctx, spec, sharedNixDir(ctx), MirrorLogic.nixSystemForAbi(RuntimeAbiProbe.deviceAbi()));
+    }
+
+    /**
+     * Moves the channel profile to the root the pointer announces. The root must carry the channel
+     * signature, be input-addressed, and not be older than the current one.
+     */
+    private static ChannelStore.Channel moveChannel(Context ctx, ChannelLogic.Spec spec,
+                                                    HttpClient.CancelToken cancel,
+                                                    InstanceProvisioner.InstallListener listener) throws IOException {
+        ChannelStore store = channel(ctx, spec);
+        if (listener != null) listener.onStage(I18n.t(S.channel_stage_check, spec.name), 50);
+        String root = store.refreshPointer(cancel);
+        ChannelStore.Channel cur = store.current();
+        if (cur != null && cur.root.equals(root)) return cur;
+        File rootfs = SystemRuntime.runner(ctx);
+        synchronized (NIX_LOCK) {
+            enterNixLock();
+            try {
+                if (listener != null) listener.onStage(I18n.t(S.channel_stage_fetch, spec.name), 55);
+                GuestCommandRunner.CmdResult r = GuestCommandRunner.runGuestCmdChecked(ctx, rootfs,
+                    SystemRuntime.proxy(ctx), ChannelLogic.buildFetchRootCmd(spec, root,
+                        NixCommonLogic.FLAKE_FETCH_CONNECT_TIMEOUT_SEC, NixCommonLogic.FLAKE_FETCH_STALLED_TIMEOUT_SEC),
+                    cancel, null);
+                if (!ChannelLogic.isInputAddressed(ChannelLogic.lastLine(r.output))) {
+                    throw new IOException(I18n.t(S.channel_err_content_addressed, spec.name));
+                }
+                ChannelStore.Channel next = store.read(root);
+                if (!ChannelLogic.acceptsSeq(spec, next.seq, cur != null ? cur.seq : 0L)) {
+                    throw new IOException(I18n.t(S.channel_err_rollback, spec.name));
+                }
+                GuestCommandRunner.runGuestCmdChecked(ctx, rootfs, "",
+                    ChannelLogic.buildSetProfileCmd(spec, root), cancel, null);
+                return next;
+            } finally {
+                exitNixLock();
+            }
+        }
+    }
+
+    public static File seedDir(Context ctx) {
+        return new File(sharedNixDir(ctx), CoreEnvLogic.SEED_NIX_SUBPATH);
+    }
+
+    public static boolean isCoreInstalled(Context ctx) {
+        String storePath = readSharedGcRoot(ctx, CoreEnvLogic.GCROOT_NAME);
+        if (storePath.isEmpty()) return false;
+        String sub = MirrorLogic.mapGuestNixSubpath(storePath);
+        return sub != null && !sub.isEmpty() && PosixFs.existsLstat(new File(sharedNixDir(ctx), sub + "/bin/nix"));
     }
 }

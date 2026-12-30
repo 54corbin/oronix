@@ -13,7 +13,6 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
-import android.widget.Toast;
 import java.io.FileInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -34,7 +33,6 @@ import today.honkai.oronix.S;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.SystemSettingsIntents;
-import today.honkai.oronix.distro.InstanceStore;
 
 /**
  * Android runtime telemetry & state for rc=137 SIGKILL diagnosis, previous-exit post-mortem,
@@ -57,7 +55,6 @@ public final class ReliabilityMonitor {
     private static final long USER_KILL_TTL_MS = 10_000L;
     private static final long POSTMORTEM_MAX_AGE_MS = 24L * 3600_000L;
     private static final int POSTMORTEM_QUERY_LIMIT = 10;
-    private static final long HEAVY_WARN_COOLDOWN_MS = 60_000L;
 
     public static final class Incident {
         final long id;
@@ -114,7 +111,6 @@ public final class ReliabilityMonitor {
     private static final AtomicReference<Incident> LATEST_INCIDENT = new AtomicReference<>(null);
     private static final AtomicReference<ReliabilityLogic.ComputeStatus> LATEST_COMPUTE_HEALTH =
         new AtomicReference<>(null);
-    private static final AtomicLong LAST_HEAVY_WARN_MS = new AtomicLong(0L);
     private static final AtomicReference<String> PENDING_POST_DELETE_GC = new AtomicReference<>(null);
     private static final CopyOnWriteArrayList<Consumer<Incident>> LISTENERS = new CopyOnWriteArrayList<>();
 
@@ -342,33 +338,6 @@ public final class ReliabilityMonitor {
         return LATEST_COMPUTE_HEALTH.get();
     }
 
-    static void maybeWarnHeavyWorkload(Context ctx) {
-        Context c = ctx != null ? ctx.getApplicationContext() : appContext;
-        if (c == null) return;
-        ReliabilityLogic.ComputeStatus st = sampleComputeHealth(c);
-        if (st == null || !st.shouldWarn()) return;
-        long now = SystemClock.elapsedRealtime();
-        long prev = LAST_HEAVY_WARN_MS.get();
-        if (prev > 0L && (now - prev) < HEAVY_WARN_COOLDOWN_MS) return;
-        if (!LAST_HEAVY_WARN_MS.compareAndSet(prev, now)) return;
-
-        final String msg;
-        if (st.lowRam && st.thermalThrottling) {
-            String free = st.availMemBytes > 0L ? InstanceStore.formatBytes(st.availMemBytes) : "?";
-            msg = I18n.t(S.rel_warn_low_ram_and_thermal, free);
-        } else if (st.lowRam) {
-            String free = st.availMemBytes > 0L ? InstanceStore.formatBytes(st.availMemBytes) : "?";
-            msg = I18n.t(S.rel_warn_low_ram, free);
-        } else {
-            msg = I18n.t(S.rel_warn_thermal_throttling);
-        }
-        MAIN.post(() -> {
-            try {
-                Toast.makeText(c, msg, Toast.LENGTH_LONG).show();
-            } catch (Throwable ignored) {}
-        });
-    }
-
     static int readPhantomMonitorSetting(Context ctx) {
         Context c = ctx != null ? ctx.getApplicationContext() : appContext;
         if (c == null || Build.VERSION.SDK_INT < 32) {
@@ -504,6 +473,7 @@ public final class ReliabilityMonitor {
                     info.getTimestamp(),
                     info.getReason(),
                     info.getStatus(),
+                    info.getImportance(),
                     info.getDescription()));
             }
             if (records.isEmpty()) return;
@@ -528,10 +498,10 @@ public final class ReliabilityMonitor {
 
             boolean batteryIgnored = SystemSettingsIntents.isIgnoringBatteryOptimizations(app);
             int phantomSetting = readPhantomMonitorSetting(app);
-            MemSnapshot mem = readMemSnapshot(app);
+            MemSnapshot postRestartMem = readMemSnapshot(app);
             ReliabilityLogic.Diagnosis diag = ReliabilityLogic.buildAppExitDiagnosis(
-                hint, reason, status, Build.VERSION.SDK_INT, phantomSetting, batteryIgnored,
-                mem.availBytes, mem.totalBytes);
+                hint, chosen, Build.VERSION.SDK_INT, phantomSetting, batteryIgnored,
+                postRestartMem.availBytes, postRestartMem.totalBytes);
 
             boolean wasSignaled = reason == ReliabilityLogic.EXIT_REASON_SIGNALED;
             Incident inc = new Incident(
@@ -546,7 +516,9 @@ public final class ReliabilityMonitor {
                 trimNote(desc, 300));
 
             AppLogStore.append("", AppLogStore.CAT_EVENT, "reliability",
-                "Previous app exit: hint=" + hint + " reason=" + reason + " status=" + status
+                "Previous app exit: hint=" + hint + " verdict=" + diag.verdict
+                + " (" + diag.confidence + ") reason=" + reason + " status=" + status
+                + (chosen.importance > 0 ? (" imp=" + chosen.importance) : "")
                 + (desc.isEmpty() ? "" : (" (" + desc + ")")));
 
             if (LATEST_INCIDENT.compareAndSet(null, inc)) {

@@ -245,6 +245,26 @@ enum obj_type {
 };
 
 #define MAX_PRES_FBS 4
+#define WL_MAX_FRAME_CBS 16
+#define WL_MAX_REGION_RECTS 16
+
+/* Standard Wayland core & xdg/viewporter/decoration protocol error codes */
+#define WL_SHM_ERROR_INVALID_FORMAT                  0U
+#define WL_SHM_ERROR_INVALID_STRIDE                  1U
+#define WL_SHM_ERROR_INVALID_FD                      2U
+#define WL_SURFACE_ERROR_INVALID_SCALE               0U
+#define WP_VIEWPORT_ERROR_BAD_VALUE                  0U
+#define WP_VIEWPORT_ERROR_BAD_SIZE                   1U
+#define WP_VIEWPORT_ERROR_OUT_OF_BUFFER              2U
+#define WP_VIEWPORT_ERROR_NO_SURFACE                 3U
+#define XDG_WM_BASE_ERROR_ROLE                       0U
+#define XDG_WM_BASE_ERROR_INVALID_SURFACE_STATE      4U
+#define XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED        2U
+#define XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER        3U
+#define XDG_TOPLEVEL_ERROR_INVALID_PARENT            1U
+#define ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ALREADY    1U
+#define ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED   2U
+#define ZXDG_TOPLEVEL_DECORATION_V1_ERROR_BAD_MODE   3U
 
 struct wl_pres_info {
     uint32_t output_id;
@@ -274,7 +294,7 @@ struct shm_buf {
     struct shm_pool *pool;
     uint32_t offset;
     uint32_t w, h, stride;
-    uint32_t format; /* 0 = ARGB8888, 1 = XRGB8888 */
+    uint32_t format; /* wl_shm: 0=ARGB8888, 1=XRGB8888; dmabuf: DRM fourcc */
 };
 
 struct cursor_pix {
@@ -290,9 +310,17 @@ struct dmabuf_params {
     int bad;
 };
 
+struct wl_rect {
+    int32_t x, y, w, h;
+};
+
 struct wl_region {
     int empty;
-    int32_t x, y, w, h;
+    int exact_rect; /* 1 iff region is provably exact single rect [x, x+w) x [y, y+h) */
+    int64_t x, y, w, h; /* bounding box (exact single rect when exact_rect == 1) */
+    struct wl_rect rects[WL_MAX_REGION_RECTS];
+    int nrects;     /* exact rect count when !overflow (0 when empty) */
+    int overflow;   /* 1 when rect count exceeded WL_MAX_REGION_RECTS -> fallback to bbox */
 };
 
 #define PTR_CONSTR_LOCK         1
@@ -344,10 +372,12 @@ struct wl_sub {
     int32_t p_x, p_y, c_x, c_y;
     int has_p_pos;
     int has_cached;
+    int has_sync_cached;
     int has_cached_buf;
     struct shm_buf *cached_buf;
     uint32_t cached_buf_id;
-    uint32_t cached_frame_cb;
+    uint32_t cached_frame_cbs[WL_MAX_FRAME_CBS];
+    int cached_frame_cb_n;
     uint32_t cached_pres_fb[MAX_PRES_FBS];
     int cached_pres_n;
     int has_cached_src;
@@ -357,7 +387,10 @@ struct wl_sub {
     int has_cached_scale;
     int32_t ch_scale;
     int has_cached_input;
-    int ch_input_empty;
+    int ch_has_input_region;
+    struct wl_region ch_input_reg;
+    int has_cached_opaque;
+    struct wl_region ch_opaque_reg;
     int32_t z_order;
     struct shm_buf *mb_buf;
     uint32_t mb_buf_id;
@@ -378,8 +411,10 @@ struct wl_surf {
     int has_pending_buf;
     struct shm_buf *pending_buf;
     uint32_t pending_buf_id;
-    uint32_t pending_frame_cb;
-    uint32_t committed_frame_cb;
+    uint32_t pending_frame_cbs[WL_MAX_FRAME_CBS];
+    int pending_frame_cb_n;
+    uint32_t committed_frame_cbs[WL_MAX_FRAME_CBS];
+    int committed_frame_cb_n;
     uint32_t p_pres_fb[MAX_PRES_FBS];
     int p_pres_n;
     uint32_t c_pres_fb[MAX_PRES_FBS];
@@ -399,13 +434,21 @@ struct wl_surf {
     int32_t p_gx, p_gy, p_gw, p_gh;
     int32_t c_gx, c_gy, c_gw, c_gh;
     int has_pending_input;
-    int p_input_empty, c_input_empty;
+    int p_has_input_region;
+    struct wl_region p_input_reg;
+    int c_has_input_region;
+    struct wl_region c_input_reg;
+    int has_pending_opaque;
+    struct wl_region p_opaque_reg;
+    struct wl_region c_opaque_reg;
     int32_t scale;
     int has_pending_scale;
     int32_t p_scale;
     struct wl_sub_list p_stack, c_stack;
     int stack_dirty;
+    uint32_t xdg_surf_id;
     int has_role;
+    uint8_t has_committed_buf;
     uint8_t is_cursor;
     uint8_t cursor_output_entered;
     uint8_t cursor_has_buf;
@@ -422,7 +465,6 @@ struct touch_pt {
     uint32_t surf_id;
     float ox, oy; /* target surface origin in virtual pixels */
     int popup_id;
-    uint8_t on_popup; /* 1 when touch down targeted an inline/separate popup (raw tile coords) */
 };
 
 struct wl_win {
@@ -441,7 +483,6 @@ struct wl_win {
     int focused;
     int ptr_locked;           /* active zwp_locked_pointer_v1 targeting this window */
     int ptr_lock_reported;    /* last state emitted via CB_PTR_LOCK */
-    int stream_ptr_locked;    /* host (Aquicast browser) confirmed DOM Pointer Lock active */
     int ptr_constrained;      /* active locked or confined pointer constraint targeting this window */
     int ptr_constr_inhibited; /* host forced escape (Ctrl+Alt+G); blocks auto re-lock until click or refocus */
     uint32_t saved_ptr_surf;
@@ -473,11 +514,6 @@ struct wl_win {
     uint32_t ext_tx_seen_seq;
     int stream_active;
     int stream_culled;
-    int stream_slot;
-    int32_t stream_tile_x, stream_tile_y, stream_tile_w, stream_tile_h;
-    int stream_fit_active;
-    int32_t stream_fit_x, stream_fit_y, stream_fit_w, stream_fit_h;
-    int32_t stream_fit_src_w, stream_fit_src_h;
     int stream_saved_valid;
     int32_t stream_saved_disp_w, stream_saved_disp_h;
     int32_t stream_saved_phys_w, stream_saved_phys_h;
@@ -497,12 +533,12 @@ struct wl_win {
     uint8_t  deco_bound;        /* 1=client bound zxdg_toplevel_decoration_v1 */
     uint8_t  deco_client_req;   /* 0=unset, 1=CLIENT_SIDE, 2=SERVER_SIDE */
     uint8_t  deco_mode_sent;    /* negotiated decoration mode sent: 1=CSD, 2=SSD */
-    uint8_t  stream_is_desktop; /* 1=Desktop compositor mode, 0=Aquicast Atlas */
     uint32_t wm_states;         /* Desktop state bitmask (WL_DESK_STATE_*) */
     int32_t  min_w, min_h;      /* xdg_toplevel.set_min_size (logical px, 0=unbounded) */
     int32_t  max_w, max_h;      /* xdg_toplevel.set_max_size (logical px, 0=unbounded) */
     int32_t  desk_x, desk_y;    /* Desktop canvas physical origin (synced by SubmitScene) */
     int32_t  desk_w, desk_h;    /* Desktop canvas physical size */
+    uint8_t  first_frame_logged; /* 1 after one-shot first presented frame diagnostic logged */
 };
 
 struct wl_popup {
@@ -717,7 +753,6 @@ struct wl_client {
     float ptr_view_x, ptr_view_y;
     int ptr_view_win_id;
     int ptr_view_popup_id;
-    uint8_t ptr_view_fit;
     uint32_t mods_depressed;
     uint32_t phys_mods_depressed;
     uint32_t virt_mods_depressed;

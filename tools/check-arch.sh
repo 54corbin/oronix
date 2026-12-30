@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Zero-dependency static architecture boundary gate for Oronix Java sources.
-# Enforces (7 gates):
+# Static checks on Oronix Java sources, the Manifest and the agent docs:
 #   1. Package-directory consistency & no wildcard internal imports
 #   2. Root Manifest/JNI anchor pinning
-#   3. core/ package boundary (no ui/store/template/gpu/portal/x11/desktop/usb imports)
-#   4. store/ (NixStore) isolation from core/distro/gpu/display/input/x11/portal/platform/desktop/usb
-#   5. Pure-JVM zero-Android boundary across all pure-JVM classes
-#   6. Zero AndroidX & zero legacy AlertDialog/Spinner widgets
-#   7. Manifest & Accessibility hygiene (main APK zero BIND_ACCESSIBILITY_SERVICE / AccessibilityService)
+#   3. Pure-JVM zero-Android boundary across all pure-JVM classes
+#   4. Zero AndroidX & zero legacy AlertDialog/Spinner widgets
+#   5. Manifest & Accessibility hygiene (main APK zero BIND_ACCESSIBILITY_SERVICE / AccessibilityService)
+#   6. Agent docs (AGENTS.md / CLAUDE.md / .agents/maps/*.md budgets, prose wall, liveness & ownership)
+# Layering is enforced by the compiler: `make apk` compiles core/, then widget/, then the rest.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
@@ -92,7 +91,7 @@ scan_java_files() {
     }' "$@"
 }
 
-echo "=== Oronix Architecture Boundary Gate ==="
+echo "=== Oronix architecture checks ==="
 
 mapfile -t ALL_SRC_FILES < <(find "$JAVA_ROOT" -name '*.java' | sort)
 ALL_TEST_FILES=()
@@ -150,7 +149,7 @@ else
     fi
 fi
 if [ "$c1_err" -eq 0 ]; then
-    pass "1. Package-directory consistency & zero wildcard internal imports (${#ALL_SRC_FILES[@]} app, ${#ALL_TEST_FILES[@]} tests)"
+    pass "[1/6] Package-directory consistency & zero wildcard internal imports (${#ALL_SRC_FILES[@]} app, ${#ALL_TEST_FILES[@]} tests)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -183,146 +182,73 @@ for cls in "${ROOT_ANCHORS[@]}"; do
     fi
 done
 if [ "$c2_err" -eq 0 ]; then
-    pass "2. Root Manifest/JNI anchor pinning (${#ROOT_ANCHORS[@]} classes in today.honkai.oronix)"
+    pass "[2/6] Root Manifest/JNI anchor pinning (${#ROOT_ANCHORS[@]} classes in today.honkai.oronix)"
 fi
 
 # ---------------------------------------------------------------------------
-# 3. core/ boundary: no imports or FQN refs to ui|store|template|gpu|portal|x11|desktop|usb
+# 3. Pure-JVM zero-Android boundary
 # ---------------------------------------------------------------------------
+PURE_JVM_MANIFEST="tools/pure-jvm-classes.txt"
+PURE_JVM_FILES=()
+declare -A pure_jvm_seen=()
 c3_err=0
-mapfile -t CORE_FILES < <(find "$JAVA_ROOT/core" -name '*.java' | sort)
-matches="$(scan_java_files '(^|[^A-Za-z0-9_$.])today\.honkai\.oronix\.(ui|store|template|gpu|portal|x11|desktop|usb)\.' "${CORE_FILES[@]}")"
-if [ -n "$matches" ]; then
-    while IFS= read -r m; do
-        fail "core/ boundary violation in $m"
-    done <<< "$matches"
+if [ ! -f "$PURE_JVM_MANIFEST" ]; then
+    fail "Missing pure-JVM manifest: $PURE_JVM_MANIFEST"
     c3_err=1
-fi
-if [ "$c3_err" -eq 0 ]; then
-    pass "3. core/ boundary (no dependency on ui/store/template/gpu/portal/x11/desktop/usb)"
-fi
-
-# ---------------------------------------------------------------------------
-# 4. store/ (NixStore) isolation from core|distro|gpu|display|input|x11|portal|platform|desktop|usb
-# ---------------------------------------------------------------------------
-c4_err=0
-STORE_ISOLATED_FILES=()
-for sub in core distro gpu display input x11 portal platform desktop usb; do
-    [ -d "$JAVA_ROOT/$sub" ] || continue
-    while IFS= read -r f; do
-        STORE_ISOLATED_FILES+=("$f")
-    done < <(find "$JAVA_ROOT/$sub" -name '*.java' | sort)
-done
-matches="$(scan_java_files '(^|[^A-Za-z0-9_$.])today\.honkai\.oronix\.store\.' "${STORE_ISOLATED_FILES[@]}")"
-if [ -n "$matches" ]; then
-    while IFS= read -r m; do
-        fail "store/ isolation violation in $m"
-    done <<< "$matches"
-    c4_err=1
-fi
-if [ "$c4_err" -eq 0 ]; then
-    pass "4. store/ isolation (no imports from core/distro/gpu/display/input/x11/portal/platform/desktop/usb)"
-fi
-
-# ---------------------------------------------------------------------------
-# 5. Pure-JVM zero-Android boundary
-# ---------------------------------------------------------------------------
-PURE_JVM_FILES=(
-    "$JAVA_ROOT/I18n.java"
-    "$JAVA_ROOT/core/AppLogStore.java"
-    "$JAVA_ROOT/core/ComponentHubLogic.java"
-    "$JAVA_ROOT/core/GithubMirrorPolicy.java"
-    "$JAVA_ROOT/core/GuestConfigLogic.java"
-    "$JAVA_ROOT/core/JsonStream.java"
-    "$JAVA_ROOT/core/MirrorLogic.java"
-    "$JAVA_ROOT/core/NixCommonLogic.java"
-    "$JAVA_ROOT/core/TarGzLogic.java"
-    "$JAVA_ROOT/core/UpdateManifestLogic.java"
-    "$JAVA_ROOT/distro/AppCompatLogic.java"
-    "$JAVA_ROOT/distro/DesktopEntryLogic.java"
-    "$JAVA_ROOT/store/NixStoreLogic.java"
-    "$JAVA_ROOT/store/StoreFeaturedLogic.java"
-    "$JAVA_ROOT/template/BuiltinTemplates.java"
-    "$JAVA_ROOT/template/ConfigBundleLogic.java"
-    "$JAVA_ROOT/template/TemplateLogic.java"
-    "$JAVA_ROOT/template/TemplateSourceLogic.java"
-    "$JAVA_ROOT/gpu/TurnipLogic.java"
-    "$JAVA_ROOT/platform/AudioFocusLogic.java"
-    "$JAVA_ROOT/platform/TerminalTabsLogic.java"
-    "$JAVA_ROOT/platform/CastAtlasLogic.java"
-    "$JAVA_ROOT/platform/CastProtocolLogic.java"
-    "$JAVA_ROOT/platform/CastWebLogic.java"
-    "$JAVA_ROOT/platform/DiagnosticsLogic.java"
-    "$JAVA_ROOT/platform/ReliabilityLogic.java"
-    "$JAVA_ROOT/portal/DbusCodec.java"
-    "$JAVA_ROOT/portal/DocumentsLogic.java"
-    "$JAVA_ROOT/portal/PortalFileChooserLogic.java"
-    "$JAVA_ROOT/x11/ClipboardLogic.java"
-    "$JAVA_ROOT/x11/DndLogic.java"
-    "$JAVA_ROOT/x11/X11WireCodec.java"
-    "$JAVA_ROOT/x11/XdndClientSession.java"
-    "$JAVA_ROOT/input/GamepadLogic.java"
-    "$JAVA_ROOT/input/PhoneGamepadLogic.java"
-    "$JAVA_ROOT/input/GraphicsTabletLogic.java"
-    "$JAVA_ROOT/input/ImePolicyLogic.java"
-    "$JAVA_ROOT/input/KeyBridgeLogic.java"
-    "$JAVA_ROOT/input/KeybindingLogic.java"
-    "$JAVA_ROOT/input/ModifierRailLogic.java"
-    "$JAVA_ROOT/input/TrackpadLogic.java"
-    "$JAVA_ROOT/input/WaylandInputLogic.java"
-    "$JAVA_ROOT/display/ExternalDisplayLogic.java"
-    "$JAVA_ROOT/display/HudLogic.java"
-    "$JAVA_ROOT/display/SurfaceSinkArbiterLogic.java"
-    "$JAVA_ROOT/display/ViewportLayoutLogic.java"
-    "$JAVA_ROOT/display/WindowTaskMatcher.java"
-    "$JAVA_ROOT/desktop/DesktopWmLogic.java"
-    "$JAVA_ROOT/usb/UsbBridgeLogic.java"
-    "$JAVA_ROOT/usb/UsbServerLogic.java"
-    "$JAVA_ROOT/usb/UsbStorageLogic.java"
-    "$JAVA_ROOT/ui/SettingsSearchLogic.java"
-)
-c5_err=0
-EXISTING_PURE_JVM=()
-for f in "${PURE_JVM_FILES[@]}"; do
-    if [ ! -f "$f" ]; then
-        fail "Missing pure-JVM class: $f"
-        c5_err=1
-    else
-        EXISTING_PURE_JVM+=("$f")
+else
+    while IFS=$' \t\r' read -r f || [ -n "$f" ]; do
+        [[ -z "$f" || "$f" == \#* ]] && continue
+        if [[ "$f" != "$JAVA_ROOT/"*.java ]]; then
+            fail "Invalid pure-JVM source path: $f"
+            c3_err=1
+        elif [[ -n "${pure_jvm_seen[$f]:-}" ]]; then
+            fail "Duplicate pure-JVM class: $f"
+            c3_err=1
+        elif [ ! -f "$f" ]; then
+            fail "Missing pure-JVM class: $f"
+            c3_err=1
+        else
+            pure_jvm_seen[$f]=1
+            PURE_JVM_FILES+=("$f")
+        fi
+    done < "$PURE_JVM_MANIFEST"
+    if [ "${#PURE_JVM_FILES[@]}" -eq 0 ]; then
+        fail "Empty pure-JVM manifest: $PURE_JVM_MANIFEST"
+        c3_err=1
     fi
-done
-matches="$(scan_java_files '(^|[^A-Za-z0-9_$.])android\.' "${EXISTING_PURE_JVM[@]}")"
+fi
+matches="$(scan_java_files '(^|[^A-Za-z0-9_$.])android\.' "${PURE_JVM_FILES[@]}" "${ALL_TEST_FILES[@]}")"
 if [ -n "$matches" ]; then
     while IFS= read -r m; do
         fail "Pure-JVM zero-Android violation in $m"
     done <<< "$matches"
-    c5_err=1
+    c3_err=1
 fi
-if [ "$c5_err" -eq 0 ]; then
-    pass "5. Pure-JVM zero-Android boundary (${#PURE_JVM_FILES[@]} classes)"
+if [ "$c3_err" -eq 0 ]; then
+    pass "[3/6] Pure-JVM zero-Android boundary (${#PURE_JVM_FILES[@]} production, ${#ALL_TEST_FILES[@]} test sources)"
 fi
 
 # ---------------------------------------------------------------------------
-# 6. Zero AndroidX & zero legacy AlertDialog / Spinner widgets
+# 4. Zero AndroidX & zero legacy AlertDialog / Spinner widgets
 # ---------------------------------------------------------------------------
-c6_err=0
+c4_err=0
 mapfile -t ALL_APP_JAVA < <(find app/java -name '*.java' | sort)
 matches="$(scan_java_files '(^|[^A-Za-z0-9_$.])(androidx\.|android\.app\.AlertDialog([^A-Za-z0-9_]|$)|android\.widget\.Spinner([^A-Za-z0-9_]|$))' "${ALL_APP_JAVA[@]}")"
 if [ -n "$matches" ]; then
     while IFS= read -r m; do
         fail "Forbidden AndroidX/legacy widget reference in $m"
     done <<< "$matches"
-    c6_err=1
+    c4_err=1
 fi
-if [ "$c6_err" -eq 0 ]; then
-    pass "6. Zero AndroidX & zero legacy AlertDialog/Spinner widgets"
+if [ "$c4_err" -eq 0 ]; then
+    pass "[4/6] Zero AndroidX & zero legacy AlertDialog/Spinner widgets"
 fi
 
 # ---------------------------------------------------------------------------
-# 7. Manifest & Accessibility hygiene (main APK zero BIND_ACCESSIBILITY_SERVICE)
+# 5. Manifest & Accessibility hygiene (main APK zero BIND_ACCESSIBILITY_SERVICE)
 # ---------------------------------------------------------------------------
-c7_err=0
-c7_out="$(python3 - <<'PY'
+c5_err=0
+c5_out="$(python3 - <<'PY'
 import sys
 import xml.etree.ElementTree as ET
 
@@ -343,18 +269,35 @@ for err in errs:
     print(err)
 sys.exit(1 if errs else 0)
 PY
-)" || c7_err=1
-if [ -n "$c7_out" ]; then
+)" || c5_err=1
+if [ -n "$c5_out" ]; then
     while IFS= read -r m; do
         fail "$m"
-    done <<< "$c7_out"
+    done <<< "$c5_out"
 fi
-if [ "$c7_err" -eq 0 ]; then
-    pass "7. Manifest & Accessibility hygiene (main APK zero BIND_ACCESSIBILITY_SERVICE / AccessibilityService)"
+if [ "$c5_err" -eq 0 ]; then
+    pass "[5/6] Manifest & Accessibility hygiene (main APK zero BIND_ACCESSIBILITY_SERVICE / AccessibilityService)"
+fi
+
+# ---------------------------------------------------------------------------
+# 6. Agent docs (AGENTS.md / CLAUDE.md / .agents/maps/*.md)
+# ---------------------------------------------------------------------------
+c6_err=0
+c6_out="$(python3 "$ROOT_DIR/tools/check-agents.py" --root "$ROOT_DIR" 2>&1)" || c6_err=1
+if [ "$c6_err" -ne 0 ]; then
+    if [ -n "$c6_out" ]; then
+        while IFS= read -r m; do
+            fail "$m"
+        done <<< "$c6_out"
+    else
+        fail "[6/6] Agent docs check failed (tools/check-agents.py exited non-zero)"
+    fi
+else
+    pass "[6/6] Agent docs ($c6_out)"
 fi
 
 if [ "$FAILURES" -gt 0 ]; then
-    printf '=== Architecture gate FAILED (%d violation(s)) ===\n' "$FAILURES" >&2
+    printf '=== Architecture checks FAILED (%d violation(s)) ===\n' "$FAILURES" >&2
     exit 1
 fi
-echo "=== Architecture gate PASSED ==="
+echo "=== Architecture checks PASSED ==="

@@ -27,6 +27,7 @@
 #define DMNT_FS_DEVPTS       (1U << 9)
 #define DMNT_FS_SYSFS        (1U << 10)
 #define DMNT_OVERLAY         (1U << 11)
+#define DMNT_LOCK_RDONLY     (1U << 12)
 
 #define DMNT_VNS_SUPPORTED         ((uint32_t)(CLONE_NEWNS | CLONE_NEWUSER | CLONE_NEWPID | \
                                                CLONE_NEWUTS | CLONE_NEWIPC | CLONE_NEWCGROUP | \
@@ -407,57 +408,66 @@ static int dmnt_append_locked(const char *host, size_t hlen, const char *guest, 
     return 0;
 }
 
+/* Populate dynamic mount table from static rootfs + CLI -b binds (caller holds write lock & seqlock). */
+static void dmnt_activate_locked(uint32_t init_flags) {
+    g_dmnt.count = 0;
+    g_dmnt.max_guest_len = 0;
+    g_dmnt.arena_used = 0;
+    g_dmnt.root_flags = init_flags;
+    g_dmnt.root_ovl_id = -1;
+    g_dmnt.has_detached_oldroot = 0;
+    memcpy(g_dmnt.root, g_rootfs, g_rootfs_len + 1);
+    g_dmnt.root_len = g_rootfs_len;
+
+    (void)dmnt_append_locked("/proc", 5, "/proc", 5, DMNT_PASSTHROUGH | DMNT_FS_PROC, -1);
+    (void)dmnt_append_locked("/sys",  4, "/sys",  4, DMNT_PASSTHROUGH | DMNT_FS_SYSFS, -1);
+    (void)dmnt_append_locked("/dev",  4, "/dev",  4, DMNT_PASSTHROUGH, -1);
+
+    int has_cli_shm = 0;
+    for (int i = 0; i < g_nbinds; i++) {
+        if (g_binds[i].guest_len == 8 && c_strcmp(g_binds[i].guest, "/dev/shm") == 0) {
+            has_cli_shm = 1;
+            break;
+        }
+    }
+    if (!has_cli_shm) {
+        size_t shmlen = 0;
+        if (g_rootfs_len == 1 && g_rootfs[0] == '/') {
+            memcpy(g_dmnt_wbuf1, "/dev/shm", 9);
+            shmlen = 8;
+        } else if (g_rootfs_len + 9 < PATH_MAX_LEN) {
+            memcpy(g_dmnt_wbuf1, g_rootfs, g_rootfs_len);
+            memcpy(g_dmnt_wbuf1 + g_rootfs_len, "/dev/shm", 9);
+            shmlen = g_rootfs_len + 8;
+        }
+        if (shmlen > 0) {
+            (void)dmnt_append_locked(g_dmnt_wbuf1, shmlen, "/dev/shm", 8, 0, -1);
+        }
+    }
+
+    for (int i = 0; i < g_nbinds; i++) {
+        uint32_t fl = init_flags;
+        if (g_binds[i].rdonly) {
+            fl |= DMNT_RDONLY | DMNT_LOCK_RDONLY;
+        } else if (g_binds[i].guest_len == 8 && c_strcmp(g_binds[i].guest, "/dev/shm") == 0) {
+            fl &= ~DMNT_RDONLY;
+        }
+        if (vdev_has_sys_dev_char_filter() && g_binds[i].guest_len == 13 &&
+            c_strcmp(g_binds[i].guest, "/sys/dev/char") == 0) {
+            fl |= DMNT_VDEV_SYS_CHAR;
+        }
+        (void)dmnt_append_locked(g_binds[i].host, g_binds[i].host_len,
+                                 g_binds[i].guest, g_binds[i].guest_len, fl, -1);
+    }
+}
+
 /* Lazy promotion from static rootfs + CLI -b binds into the dynamic mount table. */
 static void __attribute__((noinline)) dmnt_activate(void) {
     if (__atomic_load_n(&g_dyn_mnt_active, __ATOMIC_ACQUIRE)) return;
     dmnt_write_lock();
     if (!__atomic_load_n(&g_dyn_mnt_active, __ATOMIC_RELAXED)) {
         dmnt_seq_begin();
-        g_dmnt.count = 0;
-        g_dmnt.max_guest_len = 0;
-        g_dmnt.arena_used = 0;
-        g_dmnt.root_flags = 0;
-        g_dmnt.root_ovl_id = -1;
-        g_dmnt.has_detached_oldroot = 0;
-        memcpy(g_dmnt.root, g_rootfs, g_rootfs_len + 1);
-        g_dmnt.root_len = g_rootfs_len;
-
-        (void)dmnt_append_locked("/proc", 5, "/proc", 5, DMNT_PASSTHROUGH | DMNT_FS_PROC, -1);
-        (void)dmnt_append_locked("/sys",  4, "/sys",  4, DMNT_PASSTHROUGH | DMNT_FS_SYSFS, -1);
-        (void)dmnt_append_locked("/dev",  4, "/dev",  4, DMNT_PASSTHROUGH, -1);
-
-        int has_cli_shm = 0;
-        for (int i = 0; i < g_nbinds; i++) {
-            if (g_binds[i].guest_len == 8 && c_strcmp(g_binds[i].guest, "/dev/shm") == 0) {
-                has_cli_shm = 1;
-                break;
-            }
-        }
-        if (!has_cli_shm) {
-            size_t shmlen = 0;
-            if (g_rootfs_len == 1 && g_rootfs[0] == '/') {
-                memcpy(g_dmnt_wbuf1, "/dev/shm", 9);
-                shmlen = 8;
-            } else if (g_rootfs_len + 9 < PATH_MAX_LEN) {
-                memcpy(g_dmnt_wbuf1, g_rootfs, g_rootfs_len);
-                memcpy(g_dmnt_wbuf1 + g_rootfs_len, "/dev/shm", 9);
-                shmlen = g_rootfs_len + 8;
-            }
-            if (shmlen > 0) {
-                (void)dmnt_append_locked(g_dmnt_wbuf1, shmlen, "/dev/shm", 8, 0, -1);
-            }
-        }
-
-        for (int i = 0; i < g_nbinds; i++) {
-            uint32_t fl = 0;
-            if (vdev_has_sys_dev_char_filter() && g_binds[i].guest_len == 13 &&
-                c_strcmp(g_binds[i].guest, "/sys/dev/char") == 0) {
-                fl |= DMNT_VDEV_SYS_CHAR;
-            }
-            (void)dmnt_append_locked(g_binds[i].host, g_binds[i].host_len,
-                                     g_binds[i].guest, g_binds[i].guest_len, fl, -1);
-        }
-
+        dmnt_activate_locked(0U);
         dmnt_seq_end();
         __atomic_store_n(&g_dyn_mnt_active, 1, __ATOMIC_RELEASE);
         dmnt_invalidate_caches();
@@ -489,6 +499,13 @@ static int dmnt_find_best_internal(const char *vpath, size_t vlen) {
 
 static int dmnt_map_vpath(const char *vpath, size_t vlen, char *out, size_t out_sz,
                           int *is_pass_out, uint32_t *flags_out) {
+    if (vtty_is_enabled()) {
+        int vrc = vtty_try_map_vpath(vpath, vlen, out, out_sz, is_pass_out);
+        if (vrc != 0) {
+            if (flags_out) *flags_out = 0;
+            return vrc < 0 ? vrc : 0;
+        }
+    }
     for (;;) {
         uint32_t s1 = dmnt_read_begin();
         int bi = dmnt_find_best_internal(vpath, vlen);
@@ -600,7 +617,171 @@ static int dmnt_is_ro(const char *vpath, size_t vlen) {
     }
 }
 
+static int dmnt_is_noexec(const char *vpath, size_t vlen) {
+    if (!dyn_mnt_active() || !vpath || vlen == 0) return 0;
+    for (;;) {
+        uint32_t s1 = dmnt_read_begin();
+        int bi = dmnt_find_best_internal(vpath, vlen);
+        uint32_t fl = (bi >= 0) ? g_dmnt.mounts[bi].flags : g_dmnt.root_flags;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (s1 == __atomic_load_n(&g_dmnt.seq, __ATOMIC_RELAXED)) {
+            return (fl & DMNT_NOEXEC) != 0;
+        }
+    }
+}
+
+static int dmnt_host_is_ro(const char *host, size_t hlen) {
+    if (!host || hlen == 0) return 0;
+    for (;;) {
+        uint32_t s1 = dmnt_read_begin();
+        int best_ro = 0;
+        size_t best_len = 0;
+        for (int i = 0; i < g_dmnt.count; i++) {
+            const struct dmnt_entry *m = &g_dmnt.mounts[i];
+            if (m->flags & (DMNT_OVERLAY | DMNT_PASSTHROUGH)) continue;
+            const char *mh = g_dmnt.arena + m->host_off;
+            size_t ml = (size_t)m->host_len;
+            if (ml == 0 || (ml == 1 && mh[0] == '/')) continue;
+            if (ml >= best_len && path_prefix_match(host, mh, ml)) {
+                if (ml > best_len) {
+                    best_len = ml;
+                    best_ro = (m->flags & DMNT_RDONLY) != 0;
+                } else if (m->flags & DMNT_RDONLY) {
+                    best_ro = 1;
+                }
+            }
+        }
+        if (best_len == 0 && (g_dmnt.root_flags & DMNT_RDONLY) &&
+            !(g_dmnt.root_flags & DMNT_OVERLAY) &&
+            g_dmnt.root_len > 0 && path_prefix_match(host, g_dmnt.root, g_dmnt.root_len)) {
+            best_ro = 1;
+        }
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (s1 == __atomic_load_n(&g_dmnt.seq, __ATOMIC_RELAXED)) {
+            return best_ro;
+        }
+    }
+}
+
+/* Check whether vpath (vlen > 1) is an exact mountpoint and whether its enclosing parent mount is RO. */
+static int dmnt_is_exact_mount_and_parent_ro(const char *vpath, size_t vlen, int *parent_ro_out) {
+    size_t slash = vlen;
+    while (slash > 0 && vpath[slash - 1] != '/') slash--;
+    size_t plen = (slash <= 1) ? 1 : (slash - 1);
+
+    for (;;) {
+        uint32_t s1 = dmnt_read_begin();
+        int exact = 0;
+        int pbest = -1;
+        size_t pbest_len = 0;
+        for (int i = 0; i < g_dmnt.count; i++) {
+            const struct dmnt_entry *m = &g_dmnt.mounts[i];
+            const char *mg = g_dmnt.arena + m->guest_off;
+            size_t gl = (size_t)m->guest_len;
+            if (gl == vlen && c_memeq(mg, vpath, vlen)) {
+                exact = 1;
+            } else if (gl <= plen && gl >= pbest_len) {
+                int match = (gl == 1 && mg[0] == '/') ||
+                            (gl == plen ? c_memeq(mg, vpath, plen)
+                                        : (c_memeq(mg, vpath, gl) && vpath[gl] == '/'));
+                if (match) {
+                    pbest = i;
+                    pbest_len = gl;
+                }
+            }
+        }
+        uint32_t pfl = (pbest >= 0) ? g_dmnt.mounts[pbest].flags : g_dmnt.root_flags;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (s1 == __atomic_load_n(&g_dmnt.seq, __ATOMIC_RELAXED)) {
+            if (parent_ro_out) *parent_ro_out = (pfl & DMNT_RDONLY) != 0;
+            return exact;
+        }
+    }
+}
+
+/* Startup initializer for --ro-root + repeatable -w <guest_path> (single-threaded, pre-seccomp).
+ * Preserves g_dyn_mnt_topo_dirty == 0 so Layer 1-3 read fast paths remain active, and never
+ * clears DMNT_RDONLY on CLI :ro mounts locked with DMNT_LOCK_RDONLY. */
+static void __attribute__((noinline)) dmnt_init_ro_root(const char *const *writables, int nwritables) {
+    dmnt_write_lock();
+    dmnt_seq_begin();
+    dmnt_activate_locked(DMNT_RDONLY);
+    dmnt_seq_end();
+    __atomic_store_n(&g_dyn_mnt_active, 1, __ATOMIC_RELEASE);
+    dmnt_write_unlock();
+
+    for (int i = 0; i < nwritables; i++) {
+        const char *w = writables[i];
+        if (!w || w[0] != '/') continue;
+        size_t wl = c_strlen(w);
+        while (wl > 1 && w[wl - 1] == '/') wl--;
+        if (wl <= 1 || wl >= PATH_MAX_LEN) continue;
+        memcpy(g_dmnt_wbuf1, w, wl);
+        g_dmnt_wbuf1[wl] = '\0';
+
+        const char *eff_vpath = g_dmnt_wbuf1;
+        const char *eff_host = NULL;
+        int rc = resolve_guest_path(AT_FDCWD, g_dmnt_wbuf1, RP_FOLLOW,
+                                    g_dmnt_wbuf2, PATH_MAX_LEN,
+                                    g_dmnt_wbuf3, PATH_MAX_LEN);
+        if (rc == 0 && g_dmnt_wbuf3[0] == '/' && g_dmnt_wbuf2[0] == '/') {
+            eff_vpath = g_dmnt_wbuf3;
+            eff_host = g_dmnt_wbuf2;
+        } else {
+            if (dmnt_map_vpath(g_dmnt_wbuf1, wl, g_dmnt_wbuf2, PATH_MAX_LEN, NULL, NULL) < 0) continue;
+            eff_host = g_dmnt_wbuf2;
+        }
+
+        size_t evlen = c_strlen(eff_vpath);
+        while (evlen > 1 && eff_vpath[evlen - 1] == '/') evlen--;
+        /* Never allow a symlink resolving to "/" to disable --ro-root. */
+        if (evlen <= 1 || evlen >= PATH_MAX_LEN) continue;
+        if (eff_vpath == g_dmnt_wbuf3) g_dmnt_wbuf3[evlen] = '\0';
+
+        size_t ehlen = c_strlen(eff_host);
+        while (ehlen > 1 && eff_host[ehlen - 1] == '/') ehlen--;
+        if (ehlen == 0 || ehlen >= PATH_MAX_LEN) continue;
+
+        dmnt_write_lock();
+        dmnt_seq_begin();
+        int exact_found = 0;
+        for (int j = 0; j < g_dmnt.count; j++) {
+            struct dmnt_entry *m = &g_dmnt.mounts[j];
+            const char *mg = g_dmnt.arena + m->guest_off;
+            size_t mgl = (size_t)m->guest_len;
+            if (mgl == evlen && c_memeq(mg, eff_vpath, evlen)) {
+                if (!(m->flags & DMNT_LOCK_RDONLY)) {
+                    m->flags &= ~DMNT_RDONLY;
+                }
+                exact_found = 1;
+            } else if (mgl > evlen && path_prefix_match(mg, eff_vpath, evlen)) {
+                if (!(m->flags & DMNT_LOCK_RDONLY)) {
+                    m->flags &= ~DMNT_RDONLY;
+                }
+            }
+        }
+        int arc = 0;
+        if (!exact_found) {
+            int bi = dmnt_find_best_internal(eff_vpath, evlen);
+            uint32_t fl = (bi >= 0) ? g_dmnt.mounts[bi].flags : g_dmnt.root_flags;
+            if (!(fl & DMNT_LOCK_RDONLY)) {
+                fl &= ~(DMNT_RDONLY | DMNT_FILE | DMNT_VDEV_SYS_CHAR | DMNT_OVERLAY);
+                arc = dmnt_append_locked(eff_host, ehlen, eff_vpath, evlen, fl, -1);
+            }
+        }
+        dmnt_seq_end();
+        dmnt_write_unlock();
+        if (arc < 0) die("ro-root mount table full", arc);
+    }
+
+    dmnt_invalidate_caches();
+}
+
 static int dmnt_strip_prefix(const char *host, char *out, size_t out_sz) {
+    if (vtty_is_enabled()) {
+        int vrc = vtty_strip_prefix(host, out, out_sz);
+        if (vrc != 0) return vrc;
+    }
     for (;;) {
         uint32_t s1 = dmnt_read_begin();
         int best_bind = -1;
@@ -815,6 +996,11 @@ static int __attribute__((noinline)) dmnt_try_open_proc_dirfd(
         return 1;
     }
     if (dyn_mnt_active()) {
+        long ro = check_open_ro(p2, p2, flags, 0);
+        if (ro < 0) {
+            *ret_out = ro;
+            return 1;
+        }
         long r = host_open_with_proc_fallback(p2, flags, mode);
         if (r >= 0 && r < DMNT_DFD_SLOTS) {
             char fd_p[40];
@@ -844,62 +1030,6 @@ static int __attribute__((noinline)) dmnt_try_open_resolved_special(
     return 0;
 }
 
-/* Enforce MNT_RDONLY on mutating open/openat while matching Linux EEXIST & char/fifo device rules.
- * When deferred != 0 (RP_DEFER_LEAF), returns -ELOOP on leaf symlinks so caller falls back to full RP_FOLLOW. */
-static long __attribute__((noinline)) dmnt_check_open_ro(const char *host, const char *vpath,
-                                                         long flags, int deferred) {
-    if (flags & O_PATH) return 0;
-    if (!vpath || vpath[0] == '\0') return 0;
-    int acc = (int)(flags & O_ACCMODE);
-    int want_write = (acc != O_RDONLY) || ((flags & (O_CREAT | O_TRUNC)) != 0);
-    if (!want_write) return 0;
-    if (!dmnt_is_ro(vpath, c_strlen(vpath))) return 0;
-
-    int excl_creat = (flags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL);
-    int nofollow = deferred || ((flags & O_NOFOLLOW) != 0) || excl_creat;
-    struct stat st;
-    long sr = sc4(__NR_newfstatat, AT_FDCWD, (long)host, (long)&st,
-                  nofollow ? AT_SYMLINK_NOFOLLOW : 0);
-    if (sr == 0) {
-        if (deferred && S_ISLNK(st.st_mode)) return -ELOOP;
-        if (excl_creat) return -EEXIST;
-        if (acc == O_RDONLY && !(flags & O_TRUNC)) return 0;
-        if (S_ISCHR(st.st_mode) || S_ISBLK(st.st_mode) ||
-            S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode)) {
-            return 0;
-        }
-        return -EROFS;
-    }
-    return (flags & O_CREAT) ? -EROFS : sr;
-}
-
-/* Enforce MNT_RDONLY on path creation/mutation (called from resolve_guest_path_bufs). */
-static int __attribute__((noinline)) dmnt_check_path_ro(const char *host, const char *vpath,
-                                                        size_t vlen, int check_create) {
-    if (vlen == 0 || !dmnt_is_ro(vpath, vlen)) return 0;
-    if (check_create) {
-        struct stat st;
-        if (sc4(__NR_newfstatat, AT_FDCWD, (long)host, (long)&st, AT_SYMLINK_NOFOLLOW) == 0) {
-            return -EEXIST;
-        }
-    }
-    return -EROFS;
-}
-
-/* Enforce MNT_RDONLY on access(W_OK), exempting char/blk/fifo/sock devices like Linux inode_permission. */
-static long __attribute__((noinline)) dmnt_check_access_w_ro(const char *host, const char *vpath,
-                                                             int nofollow) {
-    if (!vpath || vpath[0] == '\0') return 0;
-    if (!dmnt_is_ro(vpath, c_strlen(vpath))) return 0;
-    struct stat st;
-    if (sc4(__NR_newfstatat, AT_FDCWD, (long)host, (long)&st,
-            nofollow ? AT_SYMLINK_NOFOLLOW : 0) == 0 &&
-        (S_ISCHR(st.st_mode) || S_ISBLK(st.st_mode) ||
-         S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode))) {
-        return 0;
-    }
-    return -EROFS;
-}
 
 /* --- Tmpfs backing directory creation & stale-PID reaping --- */
 
@@ -1115,7 +1245,9 @@ static long __attribute__((noinline)) handle_mount_syscall(
 
         dmnt_seq_begin();
         if (tvlen == 1 && g_dmnt_wbuf2[0] == '/') {
-            if ((g_dmnt.root_flags & DMNT_OVERLAY) && g_dmnt.root_ovl_id >= 0 &&
+            if ((g_dmnt.root_flags & DMNT_LOCK_RDONLY) && !(new_bits & DMNT_RDONLY)) {
+                remount_rc = -EPERM;
+            } else if ((g_dmnt.root_flags & DMNT_OVERLAY) && g_dmnt.root_ovl_id >= 0 &&
                 !ovl_has_upper(g_dmnt.root_ovl_id) && !(new_bits & DMNT_RDONLY)) {
                 remount_rc = -EROFS;
             } else {
@@ -1132,14 +1264,18 @@ static long __attribute__((noinline)) handle_mount_syscall(
             }
             if (idx < 0) idx = dmnt_find_best_internal(g_dmnt_wbuf2, tvlen);
             if (idx >= 0) {
-                if ((g_dmnt.mounts[idx].flags & DMNT_OVERLAY) && g_dmnt.mounts[idx].ovl_id >= 0 &&
+                if ((g_dmnt.mounts[idx].flags & DMNT_LOCK_RDONLY) && !(new_bits & DMNT_RDONLY)) {
+                    remount_rc = -EPERM;
+                } else if ((g_dmnt.mounts[idx].flags & DMNT_OVERLAY) && g_dmnt.mounts[idx].ovl_id >= 0 &&
                     !ovl_has_upper(g_dmnt.mounts[idx].ovl_id) && !(new_bits & DMNT_RDONLY)) {
                     remount_rc = -EROFS;
                 } else {
                     g_dmnt.mounts[idx].flags = (g_dmnt.mounts[idx].flags & ~mut_mask) | new_bits;
                 }
             } else {
-                if ((g_dmnt.root_flags & DMNT_OVERLAY) && g_dmnt.root_ovl_id >= 0 &&
+                if ((g_dmnt.root_flags & DMNT_LOCK_RDONLY) && !(new_bits & DMNT_RDONLY)) {
+                    remount_rc = -EPERM;
+                } else if ((g_dmnt.root_flags & DMNT_OVERLAY) && g_dmnt.root_ovl_id >= 0 &&
                     !ovl_has_upper(g_dmnt.root_ovl_id) && !(new_bits & DMNT_RDONLY)) {
                     remount_rc = -EROFS;
                 } else {
@@ -1185,7 +1321,7 @@ static long __attribute__((noinline)) handle_mount_syscall(
         dmnt_seq_begin();
         int sbi = dmnt_find_best_internal(g_dmnt_wbuf2, svlen);
         uint32_t inherit = (sbi >= 0) ? g_dmnt.mounts[sbi].flags : g_dmnt.root_flags;
-        uint32_t base_fl = inherit & (DMNT_RDONLY | DMNT_PASSTHROUGH | DMNT_VDEV_SYS_CHAR |
+        uint32_t base_fl = inherit & (DMNT_RDONLY | DMNT_LOCK_RDONLY | DMNT_PASSTHROUGH | DMNT_VDEV_SYS_CHAR |
                                       DMNT_NOSUID | DMNT_NODEV | DMNT_NOEXEC |
                                       DMNT_FS_PROC | DMNT_FS_DEVPTS | DMNT_FS_SYSFS);
         int16_t bind_ovl = -1;
@@ -1251,6 +1387,7 @@ static long __attribute__((noinline)) handle_mount_syscall(
         }
 
         ovl_gc_locked();
+        if (ret == 0) __atomic_store_n(&g_dyn_mnt_topo_dirty, 1, __ATOMIC_RELEASE);
         dmnt_seq_end();
         dmnt_invalidate_caches();
         dmnt_write_unlock();
@@ -1314,6 +1451,7 @@ static long __attribute__((noinline)) handle_mount_syscall(
             }
         }
         ovl_gc_locked();
+        if (found) __atomic_store_n(&g_dyn_mnt_topo_dirty, 1, __ATOMIC_RELEASE);
         dmnt_seq_end();
         dmnt_dfd_clear_all();
         dmnt_cwd_clear();
@@ -1381,6 +1519,7 @@ static long __attribute__((noinline)) handle_mount_syscall(
     } else {
         ret = dmnt_append_locked(mhost, mhlen, g_dmnt_wbuf2, dvlen, fl, -1);
     }
+    if (ret == 0) __atomic_store_n(&g_dyn_mnt_topo_dirty, 1, __ATOMIC_RELEASE);
     dmnt_seq_end();
     if (ret < 0 && fs_kind == 1) {
         (void)sc3(__NR_unlinkat, AT_FDCWD, (long)g_dmnt_wbuf3, AT_REMOVEDIR);
@@ -1467,6 +1606,7 @@ static long __attribute__((noinline)) handle_umount2_syscall(const char *target,
     g_dmnt.count = out_n;
     dmnt_compact_locked();
     ovl_gc_locked();
+    __atomic_store_n(&g_dyn_mnt_topo_dirty, 1, __ATOMIC_RELEASE);
     dmnt_seq_end();
     dmnt_dfd_clear_all();
     dmnt_cwd_clear();
@@ -1599,6 +1739,7 @@ static long __attribute__((noinline)) handle_pivot_root_syscall(
     }
 
     ovl_gc_locked();
+    __atomic_store_n(&g_dyn_mnt_topo_dirty, 1, __ATOMIC_RELEASE);
     dmnt_seq_end();
     dmnt_dfd_clear_all();
     dmnt_cwd_clear();
@@ -1636,7 +1777,21 @@ static long __attribute__((noinline)) handle_mount_setattr_syscall(
     size_t tvlen = c_strlen(g_dmnt_wbuf2);
 
     dmnt_seq_begin();
+    int clearing_ro = (clr_bits & DMNT_RDONLY) && !(set_bits & DMNT_RDONLY);
     if (tvlen == 1 && g_dmnt_wbuf2[0] == '/') {
+        if (clearing_ro) {
+            int locked = (g_dmnt.root_flags & DMNT_LOCK_RDONLY) != 0;
+            if (!locked && recursive) {
+                for (int i = 0; i < g_dmnt.count; i++) {
+                    if (g_dmnt.mounts[i].flags & DMNT_LOCK_RDONLY) { locked = 1; break; }
+                }
+            }
+            if (locked) {
+                dmnt_seq_end();
+                dmnt_write_unlock();
+                return -EPERM;
+            }
+        }
         g_dmnt.root_flags = (g_dmnt.root_flags & ~clr_bits) | set_bits;
         if ((g_dmnt.root_flags & DMNT_OVERLAY) && g_dmnt.root_ovl_id >= 0 && !ovl_has_upper(g_dmnt.root_ovl_id)) {
             g_dmnt.root_flags |= DMNT_RDONLY;
@@ -1660,6 +1815,25 @@ static long __attribute__((noinline)) handle_mount_setattr_syscall(
             }
         }
         int target_idx = (exact_idx >= 0) ? exact_idx : dmnt_find_best_internal(g_dmnt_wbuf2, tvlen);
+        if (clearing_ro) {
+            uint32_t tfl = (target_idx >= 0) ? g_dmnt.mounts[target_idx].flags : g_dmnt.root_flags;
+            int locked = (tfl & DMNT_LOCK_RDONLY) != 0;
+            if (!locked && recursive) {
+                for (int i = 0; i < g_dmnt.count; i++) {
+                    if ((size_t)g_dmnt.mounts[i].guest_len > tvlen &&
+                        path_prefix_match(g_dmnt.arena + g_dmnt.mounts[i].guest_off, g_dmnt_wbuf2, tvlen) &&
+                        (g_dmnt.mounts[i].flags & DMNT_LOCK_RDONLY)) {
+                        locked = 1;
+                        break;
+                    }
+                }
+            }
+            if (locked) {
+                dmnt_seq_end();
+                dmnt_write_unlock();
+                return -EPERM;
+            }
+        }
         if (target_idx >= 0) {
             g_dmnt.mounts[target_idx].flags = (g_dmnt.mounts[target_idx].flags & ~clr_bits) | set_bits;
             if ((g_dmnt.mounts[target_idx].flags & DMNT_OVERLAY) && g_dmnt.mounts[target_idx].ovl_id >= 0 &&
@@ -1844,6 +2018,7 @@ static long __attribute__((noinline)) dmnt_handle_chroot(const char *host_p1, co
     }
 
     ovl_gc_locked();
+    __atomic_store_n(&g_dyn_mnt_topo_dirty, 1, __ATOMIC_RELEASE);
     dmnt_seq_end();
     dmnt_dfd_clear_all();
     dmnt_cwd_clear();
@@ -1864,6 +2039,7 @@ static void dmnt_reset_all(void) {
     ovl_gc_locked();
     dmnt_seq_end();
     __atomic_store_n(&g_dyn_mnt_active, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_dyn_mnt_topo_dirty, 0, __ATOMIC_RELEASE);
     dmnt_dfd_clear_all();
     dmnt_cwd_clear();
     dmnt_invalidate_caches();
@@ -1880,6 +2056,7 @@ static inline int dyn_mnt_in_vuserns(void) { return 0; }
 static inline uint32_t dyn_mnt_vns_mask(void) { return 0U; }
 static inline int dyn_mnt_in_vnetns(void) { return 0; }
 static inline int dmnt_holds_lock(uint64_t self_id) { (void)self_id; return 0; }
+static inline int dmnt_is_noexec(const char *v, size_t vl) { (void)v; (void)vl; return 0; }
 static inline void dmnt_dfd_set(int fd, const char *h, const char *v) { (void)fd; (void)h; (void)v; }
 static inline void dmnt_record_open_fd(int fd, char *p1, const char *p2) { (void)fd; (void)p1; (void)p2; }
 static inline void dmnt_dfd_dup(int oldfd, int newfd) { (void)oldfd; (void)newfd; }
@@ -1890,12 +2067,6 @@ static inline int dmnt_try_open_proc_dirfd(int d, const char *p, long f, long m,
 }
 static inline int dmnt_try_open_resolved_special(const char *v, long f, long *r) {
     (void)v; (void)f; (void)r; return 0;
-}
-static inline long dmnt_check_open_ro(const char *h, const char *v, long f, int d) {
-    (void)h; (void)v; (void)f; (void)d; return 0;
-}
-static inline long dmnt_check_access_w_ro(const char *h, const char *v, int nf) {
-    (void)h; (void)v; (void)nf; return 0;
 }
 static inline long handle_mount_syscall(const char *s, const char *t, const char *fs,
                                         unsigned long mf, const void *d, struct scratch_slot *sc) {

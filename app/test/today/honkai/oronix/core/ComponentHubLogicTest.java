@@ -8,6 +8,7 @@ import java.util.Map;
 
 /** Pure-JVM table-driven unit tests for ComponentHubLogic (3-tier policy, companion gates, cooldown, banner, skip codec). */
 public final class ComponentHubLogicTest {
+    private static final String BASE_ROOT = "/nix/store/b1ah5kc4zm65mn0rhwwhs9kbkkgjyl75-oronix-channel-packages";
     private static int passed = 0;
 
     private static void check(boolean cond, String msg) {
@@ -27,10 +28,8 @@ public final class ComponentHubLogicTest {
     public static void main(String[] args) {
         testEvaluateSelfApp();
         testEvaluateCompanionApkMatrix();
-        testEvaluateAquicastBundle();
         testEvaluateManagedBase();
         testEvaluateGpuDriverSummary();
-        testEvaluateAppCompatRules();
         testPassiveCheckEligibilityMatrix();
         testSummarizeAndHomeBannerFingerprint();
         testSkipVersionMapCodecAndBounds();
@@ -110,17 +109,17 @@ public final class ComponentHubLogicTest {
         /* 1. Not installed + compatible -> NOT_INSTALLED, zero nag, direct download preserved for 1-tap install */
         ComponentHubLogic.ComponentStatus kbNotInst = ComponentHubLogic.evaluateCompanionApk(
             UpdateManifestLogic.ID_KEYBRIDGE, ComponentHubLogic.LocalPackageStatus.NOT_INSTALLED,
-            0, "", 0, true, 600, 1, kbCompatNew, empty, false);
+            0, "", 0, 600, 1, kbCompatNew, empty, false);
         check(kbNotInst.state == ComponentHubLogic.InstallState.NOT_INSTALLED && !kbNotInst.installed
             && !kbNotInst.actionableUpdate && kbNotInst.hasDirectDownload()
             && APK_KB.equals(kbNotInst.downloadUrl) && kbNotInst.availableCode == 12
             && kbNotInst.detailNote.isEmpty(),
-            "keybridge NOT_INSTALLED ignores stale breaker, zero nag, preserves 1-tap install metadata");
+            "keybridge NOT_INSTALLED: zero nag, preserves 1-tap install metadata");
 
         /* 2. Not installed + incompatible protocol -> NOT_INSTALLED, downloadUrl cleared, detailNote explains host update */
         ComponentHubLogic.ComponentStatus kbNotInstIncompat = ComponentHubLogic.evaluateCompanionApk(
             UpdateManifestLogic.ID_KEYBRIDGE, ComponentHubLogic.LocalPackageStatus.NOT_INSTALLED,
-            0, "", 0, false, 600, 1, kbBadProto, empty, true);
+            0, "", 0, 600, 1, kbBadProto, empty, true);
         check(kbNotInstIncompat.state == ComponentHubLogic.InstallState.NOT_INSTALLED
             && !kbNotInstIncompat.actionableUpdate && kbNotInstIncompat.downloadUrl.isEmpty()
             && !kbNotInstIncompat.detailNote.isEmpty(),
@@ -129,7 +128,7 @@ public final class ComponentHubLogicTest {
         /* 3. Installed OK + compatible newer -> UPDATE_AVAILABLE, actionableUpdate=true */
         ComponentHubLogic.ComponentStatus kbUpd = ComponentHubLogic.evaluateCompanionApk(
             UpdateManifestLogic.ID_KEYBRIDGE, ComponentHubLogic.LocalPackageStatus.OK,
-            10, "1.0.0", 1, false, 600, 1, kbCompatNew, empty, false);
+            10, "1.0.0", 1, 600, 1, kbCompatNew, empty, false);
         check(kbUpd.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE && kbUpd.actionableUpdate
             && !kbUpd.skipped && "12".equals(kbUpd.skipVersionKey) && kbUpd.hasDirectDownload(),
             "keybridge installed OK + newer compatible -> UPDATE_AVAILABLE");
@@ -138,21 +137,21 @@ public final class ComponentHubLogicTest {
         Map<String, String> skipKb12 = ComponentHubLogic.withSkipped(empty, UpdateManifestLogic.ID_KEYBRIDGE, "12");
         ComponentHubLogic.ComponentStatus kbSkip = ComponentHubLogic.evaluateCompanionApk(
             UpdateManifestLogic.ID_KEYBRIDGE, ComponentHubLogic.LocalPackageStatus.OK,
-            10, "1.0.0", 1, false, 600, 1, kbCompatNew, skipKb12, false);
+            10, "1.0.0", 1, 600, 1, kbCompatNew, skipKb12, false);
         check(kbSkip.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE && kbSkip.skipped
             && !kbSkip.actionableUpdate, "keybridge skipped suppresses actionableUpdate");
 
         /* 5. Installed OK + incompatible newer (protocol mismatch OR minHostVersionCode) -> REQUIRES_HOST_UPDATE */
         ComponentHubLogic.ComponentStatus kbReqHostProto = ComponentHubLogic.evaluateCompanionApk(
             UpdateManifestLogic.ID_KEYBRIDGE, ComponentHubLogic.LocalPackageStatus.OK,
-            10, "1.0.0", 1, false, 600, 1, kbBadProto, empty, false);
+            10, "1.0.0", 1, 600, 1, kbBadProto, empty, false);
         check(kbReqHostProto.state == ComponentHubLogic.InstallState.REQUIRES_HOST_UPDATE
             && !kbReqHostProto.actionableUpdate && kbReqHostProto.downloadUrl.isEmpty(),
             "keybridge remote protocol mismatch -> REQUIRES_HOST_UPDATE");
 
         ComponentHubLogic.ComponentStatus kbReqHostCode = ComponentHubLogic.evaluateCompanionApk(
             UpdateManifestLogic.ID_KEYBRIDGE, ComponentHubLogic.LocalPackageStatus.OK,
-            10, "1.0.0", 1, false, 600, 1, kbNeedHost, empty, false);
+            10, "1.0.0", 1, 600, 1, kbNeedHost, empty, false);
         check(kbReqHostCode.state == ComponentHubLogic.InstallState.REQUIRES_HOST_UPDATE
             && !kbReqHostCode.actionableUpdate && kbReqHostCode.downloadUrl.isEmpty(),
             "keybridge remote minHostVersionCode > host -> REQUIRES_HOST_UPDATE");
@@ -160,25 +159,24 @@ public final class ComponentHubLogicTest {
         /* 6. Installed OK + same version -> INSTALLED_OK */
         ComponentHubLogic.ComponentStatus kbSame = ComponentHubLogic.evaluateCompanionApk(
             UpdateManifestLogic.ID_KEYBRIDGE, ComponentHubLogic.LocalPackageStatus.OK,
-            12, "1.2.0", 1, false, 600, 1, kbCompatNew, empty, false);
+            12, "1.2.0", 1, 600, 1, kbCompatNew, empty, false);
         check(kbSame.state == ComponentHubLogic.InstallState.INSTALLED_OK && !kbSame.actionableUpdate,
             "keybridge same version -> INSTALLED_OK");
 
         /* 7. Local anomalies prioritized FIRST even when newer remote exists */
         Object[][] kbAnomalyCases = {
-            { ComponentHubLogic.LocalPackageStatus.SIGNATURE_MISMATCH, 1, false, ComponentHubLogic.InstallState.SIGNATURE_MISMATCH, "sig mismatch" },
-            { ComponentHubLogic.LocalPackageStatus.UID_INVALID, 1, false, ComponentHubLogic.InstallState.SIGNATURE_MISMATCH, "uid invalid -> sig mismatch" },
-            { ComponentHubLogic.LocalPackageStatus.DISABLED, 1, false, ComponentHubLogic.InstallState.DISABLED, "disabled" },
-            { ComponentHubLogic.LocalPackageStatus.OK, 1, true, ComponentHubLogic.InstallState.BREAKER_TRIPPED, "breaker tripped" },
-            { ComponentHubLogic.LocalPackageStatus.OK, 2, false, ComponentHubLogic.InstallState.INCOMPATIBLE_PROTOCOL, "local protocol mismatch" }
+            { ComponentHubLogic.LocalPackageStatus.SIGNATURE_MISMATCH, 1, ComponentHubLogic.InstallState.SIGNATURE_MISMATCH, "sig mismatch" },
+            { ComponentHubLogic.LocalPackageStatus.UID_INVALID, 1, ComponentHubLogic.InstallState.SIGNATURE_MISMATCH, "uid invalid -> sig mismatch" },
+            { ComponentHubLogic.LocalPackageStatus.DISABLED, 1, ComponentHubLogic.InstallState.DISABLED, "disabled" },
+            { ComponentHubLogic.LocalPackageStatus.OK, 2, ComponentHubLogic.InstallState.INCOMPATIBLE_PROTOCOL, "local protocol mismatch" }
         };
         for (Object[] tc : kbAnomalyCases) {
             ComponentHubLogic.ComponentStatus st = ComponentHubLogic.evaluateCompanionApk(
                 UpdateManifestLogic.ID_KEYBRIDGE, (ComponentHubLogic.LocalPackageStatus) tc[0],
-                10, "1.0.0", (Integer) tc[1], (Boolean) tc[2],
+                10, "1.0.0", (Integer) tc[1],
                 600, 1, kbCompatNew, empty, false);
-            check(st.state == tc[3] && !st.actionableUpdate && st.installed,
-                "keybridge local anomaly priority: " + tc[4]);
+            check(st.state == tc[2] && !st.actionableUpdate && st.installed,
+                "keybridge local anomaly priority: " + tc[3]);
         }
 
         /* ---------- USBBRIDGE ---------- */
@@ -189,7 +187,7 @@ public final class ComponentHubLogicTest {
             SHA_1, 320_000L, apkUsb, relUsb, 27, 1);
         ComponentHubLogic.ComponentStatus usbNotInst = ComponentHubLogic.evaluateCompanionApk(
             UpdateManifestLogic.ID_USBBRIDGE, ComponentHubLogic.LocalPackageStatus.NOT_INSTALLED,
-            0, "", 0, false, 27, UpdateManifestLogic.HOST_USBBRIDGE_PROTOCOL_VERSION, usbNew, empty, false);
+            0, "", 0, 27, UpdateManifestLogic.HOST_USBBRIDGE_PROTOCOL_VERSION, usbNew, empty, false);
         check(usbNotInst.state == ComponentHubLogic.InstallState.NOT_INSTALLED
             && !usbNotInst.actionableUpdate && usbNotInst.hasDirectDownload()
             && apkUsb.equals(usbNotInst.downloadUrl),
@@ -197,109 +195,92 @@ public final class ComponentHubLogicTest {
 
         ComponentHubLogic.ComponentStatus usbUpd = ComponentHubLogic.evaluateCompanionApk(
             UpdateManifestLogic.ID_USBBRIDGE, ComponentHubLogic.LocalPackageStatus.OK,
-            1, "0.1.0", 1, false, 27, UpdateManifestLogic.HOST_USBBRIDGE_PROTOCOL_VERSION, usbNew, empty, true);
+            1, "0.1.0", 1, 27, UpdateManifestLogic.HOST_USBBRIDGE_PROTOCOL_VERSION, usbNew, empty, true);
         check(usbUpd.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE
             && usbUpd.actionableUpdate && "2".equals(usbUpd.skipVersionKey),
             "usbbridge installed OK + newer compatible -> UPDATE_AVAILABLE");
 
         ComponentHubLogic.ComponentStatus usbProtoMismatch = ComponentHubLogic.evaluateCompanionApk(
             UpdateManifestLogic.ID_USBBRIDGE, ComponentHubLogic.LocalPackageStatus.OK,
-            1, "0.1.0", 2, false, 27, UpdateManifestLogic.HOST_USBBRIDGE_PROTOCOL_VERSION, usbNew, empty, false);
+            1, "0.1.0", 2, 27, UpdateManifestLogic.HOST_USBBRIDGE_PROTOCOL_VERSION, usbNew, empty, false);
         check(usbProtoMismatch.state == ComponentHubLogic.InstallState.INCOMPATIBLE_PROTOCOL
             && !usbProtoMismatch.actionableUpdate,
             "usbbridge local protocol mismatch -> INCOMPATIBLE_PROTOCOL");
-    }
 
-    private static void testEvaluateAquicastBundle() {
-        Map<String, String> empty = Collections.emptyMap();
+        /* ---------- API ---------- */
+        String apkApi = "https://github.com/Era-Nova/oronix-api/releases/download/v1.0.0/oronix-api-v1.0.0.apk";
+        String relApi = "https://github.com/Era-Nova/oronix-api/releases/tag/v1.0.0";
+        UpdateManifestLogic.PackageRelease apiNew = makePkg(
+            UpdateManifestLogic.ID_API, UpdateManifestLogic.API_PACKAGE, 2, "1.1.0",
+            SHA_1, 512_000L, apkApi, relApi, 30, 1);
+        UpdateManifestLogic.PackageRelease apiNeedHost = makePkg(
+            UpdateManifestLogic.ID_API, UpdateManifestLogic.API_PACKAGE, 3, "1.2.0",
+            SHA_1, 512_000L, apkApi, relApi, 99, 1);
 
-        /* Not installed -> never nags */
-        ComponentHubLogic.ComponentStatus notInst = ComponentHubLogic.evaluateAquicastBundle(
-            false, "", "", "2026.12", SHA_2, "2026-12-25", "Cast UI", empty);
-        check(notInst.state == ComponentHubLogic.InstallState.NOT_INSTALLED && !notInst.installed
-            && !notInst.actionableUpdate && notInst.kind == ComponentHubLogic.ComponentKind.MANAGED_BUNDLE,
-            "aquicast not installed -> zero nag");
+        ComponentHubLogic.ComponentStatus apiNotInst = ComponentHubLogic.evaluateCompanionApk(
+            UpdateManifestLogic.ID_API, ComponentHubLogic.LocalPackageStatus.NOT_INSTALLED,
+            0, "", 0, 30, UpdateManifestLogic.HOST_API_PROTOCOL_VERSION, apiNew, empty, false);
+        check(apiNotInst.state == ComponentHubLogic.InstallState.NOT_INSTALLED
+            && !apiNotInst.installed && !apiNotInst.actionableUpdate && apiNotInst.hasDirectDownload()
+            && apkApi.equals(apiNotInst.downloadUrl),
+            "api NOT_INSTALLED zero nag + 1-tap install preserved");
 
-        /* Installed matching sha (case-insensitive) -> INSTALLED_OK */
-        ComponentHubLogic.ComponentStatus matchSha = ComponentHubLogic.evaluateAquicastBundle(
-            true, "2026.12", SHA_1.toUpperCase(), "2026.12", SHA_1, "2026-12-25", "Cast UI", empty);
-        check(matchSha.state == ComponentHubLogic.InstallState.INSTALLED_OK && !matchSha.actionableUpdate,
-            "aquicast matching sha -> INSTALLED_OK");
+        ComponentHubLogic.ComponentStatus apiUpd = ComponentHubLogic.evaluateCompanionApk(
+            UpdateManifestLogic.ID_API, ComponentHubLogic.LocalPackageStatus.OK,
+            1, "1.0.0", 1, 30, UpdateManifestLogic.HOST_API_PROTOCOL_VERSION, apiNew, empty, true);
+        check(apiUpd.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE
+            && apiUpd.actionableUpdate && "2".equals(apiUpd.skipVersionKey) && apiUpd.hasDirectDownload(),
+            "api installed OK + newer compatible -> UPDATE_AVAILABLE");
 
-        /* Installed differing sha -> UPDATE_AVAILABLE */
-        ComponentHubLogic.ComponentStatus diffSha = ComponentHubLogic.evaluateAquicastBundle(
-            true, "2026.12", SHA_1, "2026.12", SHA_2, "2026-12-25", "Hotfix", empty);
-        check(diffSha.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE && diffSha.actionableUpdate
-            && SHA_2.equals(diffSha.skipVersionKey), "aquicast differing sha -> UPDATE_AVAILABLE");
+        ComponentHubLogic.ComponentStatus apiReqHost = ComponentHubLogic.evaluateCompanionApk(
+            UpdateManifestLogic.ID_API, ComponentHubLogic.LocalPackageStatus.OK,
+            1, "1.0.0", 1, 30, UpdateManifestLogic.HOST_API_PROTOCOL_VERSION, apiNeedHost, empty, false);
+        check(apiReqHost.state == ComponentHubLogic.InstallState.REQUIRES_HOST_UPDATE
+            && !apiReqHost.actionableUpdate && apiReqHost.downloadUrl.isEmpty(),
+            "api remote minHostVersionCode > host -> REQUIRES_HOST_UPDATE");
 
-        /* Skipped by sha key */
-        Map<String, String> skipSha2 = ComponentHubLogic.withSkipped(empty, UpdateManifestLogic.ID_AQUICAST, SHA_2);
-        ComponentHubLogic.ComponentStatus skipped = ComponentHubLogic.evaluateAquicastBundle(
-            true, "2026.12", SHA_1, "2026.12", SHA_2, "2026-12-25", "Hotfix", skipSha2);
-        check(skipped.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE && skipped.skipped
-            && !skipped.actionableUpdate, "aquicast skipped update");
+        ComponentHubLogic.ComponentStatus apiProtoMismatch = ComponentHubLogic.evaluateCompanionApk(
+            UpdateManifestLogic.ID_API, ComponentHubLogic.LocalPackageStatus.OK,
+            1, "1.0.0", 2, 30, UpdateManifestLogic.HOST_API_PROTOCOL_VERSION, apiNew, empty, false);
+        check(apiProtoMismatch.state == ComponentHubLogic.InstallState.INCOMPATIBLE_PROTOCOL
+            && !apiProtoMismatch.actionableUpdate,
+            "api local protocol mismatch -> INCOMPATIBLE_PROTOCOL");
 
-        /* Installed differing version when sha omitted */
-        ComponentHubLogic.ComponentStatus diffVer = ComponentHubLogic.evaluateAquicastBundle(
-            true, "2026.11", "", "2026.12", "", "2026-12-25", "Release", empty);
-        check(diffVer.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE && diffVer.actionableUpdate
-            && "2026.12".equals(diffVer.skipVersionKey), "aquicast differing version without sha");
-
-        /* Installed with no remote info -> INSTALLED_OK */
-        ComponentHubLogic.ComponentStatus noRem = ComponentHubLogic.evaluateAquicastBundle(
-            true, "2026.11", SHA_1, "", "", "", "", empty);
-        check(noRem.state == ComponentHubLogic.InstallState.INSTALLED_OK && !noRem.actionableUpdate,
-            "aquicast no remote -> INSTALLED_OK");
+        ComponentHubLogic.ComponentStatus apiSigMismatch = ComponentHubLogic.evaluateCompanionApk(
+            UpdateManifestLogic.ID_API, ComponentHubLogic.LocalPackageStatus.SIGNATURE_MISMATCH,
+            1, "1.0.0", 1, 30, UpdateManifestLogic.HOST_API_PROTOCOL_VERSION, apiNew, empty, false);
+        check(apiSigMismatch.state == ComponentHubLogic.InstallState.SIGNATURE_MISMATCH
+            && !apiSigMismatch.actionableUpdate && apiSigMismatch.installed,
+            "api local signature mismatch -> SIGNATURE_MISMATCH");
     }
 
     private static void testEvaluateManagedBase() {
-        UpdateManifestLogic.BaseRelease remote = new UpdateManifestLogic.BaseRelease(
-            REV_NEW, "2026-12-25", "Base update EN", "基础环境更新");
         Map<String, String> empty = Collections.emptyMap();
 
-        /* 0 Nix instances -> NOT_INSTALLED */
-        ComponentHubLogic.ComponentStatus zero = ComponentHubLogic.evaluateManagedBase(
-            0, Collections.emptyList(), remote, empty, false);
+        ComponentHubLogic.ComponentStatus zero = ComponentHubLogic.evaluateManagedBase(0, 0, "", BASE_ROOT, empty);
         check(zero.state == ComponentHubLogic.InstallState.NOT_INSTALLED && !zero.installed
             && !zero.actionableUpdate && zero.kind == ComponentHubLogic.ComponentKind.GUEST_BASE,
             "managed base 0 nix instances -> NOT_INSTALLED");
 
-        /* Legacy instances with empty / null / invalid revs -> INSTALLED_OK, ZERO nag! */
-        ComponentHubLogic.ComponentStatus legacyOnly = ComponentHubLogic.evaluateManagedBase(
-            3, Arrays.asList("", null, "UNKNOWN_REV"), remote, empty, false);
-        check(legacyOnly.state == ComponentHubLogic.InstallState.INSTALLED_OK && legacyOnly.installed
-            && !legacyOnly.actionableUpdate && "unknown=3".equals(legacyOnly.detailNote),
-            "managed base legacy instances never nag");
+        ComponentHubLogic.ComponentStatus current = ComponentHubLogic.evaluateManagedBase(
+            2, 0, "2026-12-27", BASE_ROOT, empty);
+        check(current.state == ComponentHubLogic.InstallState.INSTALLED_OK && !current.actionableUpdate
+            && "2026-12-27".equals(current.installedVersion), "managed base matching the channel -> INSTALLED_OK");
 
-        /* List shorter than nixInstanceCount counts missing slots as unknown, not outdated */
-        ComponentHubLogic.ComponentStatus mixedCurrent = ComponentHubLogic.evaluateManagedBase(
-            2, Collections.singletonList(REV_NEW), remote, empty, false);
-        check(mixedCurrent.state == ComponentHubLogic.InstallState.INSTALLED_OK && !mixedCurrent.actionableUpdate
-            && REV_NEW.substring(0, 7).equals(mixedCurrent.installedVersion),
-            "managed base 1 up-to-date + 1 legacy -> INSTALLED_OK");
+        ComponentHubLogic.ComponentStatus outdated = ComponentHubLogic.evaluateManagedBase(
+            3, 1, "2026-12-20", BASE_ROOT, empty);
+        check(outdated.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE && outdated.actionableUpdate
+            && BASE_ROOT.equals(outdated.skipVersionKey) && "b1ah5kc".equals(outdated.availableVersion)
+            && "outdated=1/3".equals(outdated.detailNote), "managed base behind the channel -> UPDATE_AVAILABLE");
 
-        /* Mixed legacy + outdated known rev -> UPDATE_AVAILABLE */
-        ComponentHubLogic.ComponentStatus mixedOutdated = ComponentHubLogic.evaluateManagedBase(
-            3, Arrays.asList("", REV_OLD, REV_NEW), remote, empty, true);
-        check(mixedOutdated.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE && mixedOutdated.actionableUpdate
-            && !mixedOutdated.skipped && REV_NEW.equals(mixedOutdated.skipVersionKey)
-            && mixedOutdated.installedVersion.endsWith("...")
-            && "outdated=1/3,unknown=1".equals(mixedOutdated.detailNote)
-            && "基础环境更新".equals(mixedOutdated.releaseSummary),
-            "managed base 1 outdated + 1 current + 1 legacy -> UPDATE_AVAILABLE");
-
-        /* Skipped base rev */
-        Map<String, String> skipRev = ComponentHubLogic.withSkipped(empty, UpdateManifestLogic.ID_MANAGED_BASE, REV_NEW);
-        ComponentHubLogic.ComponentStatus skipped = ComponentHubLogic.evaluateManagedBase(
-            1, Collections.singletonList(REV_OLD), remote, skipRev, false);
+        Map<String, String> skipRoot = ComponentHubLogic.withSkipped(empty, UpdateManifestLogic.ID_MANAGED_BASE, BASE_ROOT);
+        ComponentHubLogic.ComponentStatus skipped = ComponentHubLogic.evaluateManagedBase(1, 1, "", BASE_ROOT, skipRoot);
         check(skipped.state == ComponentHubLogic.InstallState.UPDATE_AVAILABLE && skipped.skipped
-            && !skipped.actionableUpdate, "managed base skipped rev suppresses actionableUpdate");
+            && !skipped.actionableUpdate, "managed base skipped root suppresses actionableUpdate");
 
-        /* Null remote base -> INSTALLED_OK */
-        ComponentHubLogic.ComponentStatus nullRemote = ComponentHubLogic.evaluateManagedBase(
-            1, Collections.singletonList(REV_OLD), null, empty, false);
-        check(nullRemote.state == ComponentHubLogic.InstallState.INSTALLED_OK && !nullRemote.actionableUpdate,
-            "managed base null remote -> INSTALLED_OK");
+        ComponentHubLogic.ComponentStatus unknown = ComponentHubLogic.evaluateManagedBase(1, 1, "", "", empty);
+        check(unknown.state == ComponentHubLogic.InstallState.INSTALLED_OK && !unknown.actionableUpdate,
+            "managed base without a known channel root -> INSTALLED_OK");
     }
 
     private static void testEvaluateGpuDriverSummary() {
@@ -341,22 +322,6 @@ public final class ComponentHubLogicTest {
             false, "v27.0", "v27.0", 0, "v27.0", false, empty);
         check(ok.state == ComponentHubLogic.InstallState.INSTALLED_OK && !ok.actionableUpdate && ok.installed,
             "gpu up-to-date -> INSTALLED_OK");
-    }
-
-    private static void testEvaluateAppCompatRules() {
-        ComponentHubLogic.ComponentStatus cached = ComponentHubLogic.evaluateAppCompatRules(1766654400000L, true);
-        check(cached.tier == ComponentHubLogic.UpdateTier.SILENT_DATA
-            && cached.kind == ComponentHubLogic.ComponentKind.DATA_RULES
-            && cached.state == ComponentHubLogic.InstallState.INSTALLED_OK
-            && cached.installed && !cached.actionableUpdate
-            && "cached".equals(cached.installedVersion)
-            && "1766654400000".equals(cached.detailNote), "app_compat cached copy is SILENT_DATA, zero nag");
-
-        ComponentHubLogic.ComponentStatus bundled = ComponentHubLogic.evaluateAppCompatRules(0L, false);
-        check(bundled.tier == ComponentHubLogic.UpdateTier.SILENT_DATA
-            && bundled.state == ComponentHubLogic.InstallState.INSTALLED_OK
-            && !bundled.actionableUpdate && "bundled".equals(bundled.installedVersion)
-            && bundled.detailNote.isEmpty(), "app_compat bundled copy is SILENT_DATA, zero nag");
     }
 
     private static void testPassiveCheckEligibilityMatrix() {
@@ -404,24 +369,19 @@ public final class ComponentHubLogicTest {
         ComponentHubLogic.ComponentStatus hostUpd = ComponentHubLogic.evaluateSelfApp(550, "0.5.5", hostPkg, empty, false);
         ComponentHubLogic.ComponentStatus kbUpd = ComponentHubLogic.evaluateCompanionApk(
             UpdateManifestLogic.ID_KEYBRIDGE, ComponentHubLogic.LocalPackageStatus.OK,
-            10, "1.0.0", 1, false, 550, 1, kbPkg, empty, false);
+            10, "1.0.0", 1, 550, 1, kbPkg, empty, false);
         ComponentHubLogic.ComponentStatus compReqHost = ComponentHubLogic.evaluateCompanionApk(
             "helper", ComponentHubLogic.LocalPackageStatus.OK,
-            5, "0.5.0", 1, false, 550, 1, kbReqHostPkg, empty, false);
-        ComponentHubLogic.ComponentStatus aqNotInst = ComponentHubLogic.evaluateAquicastBundle(
-            false, "", "", "2026.12", SHA_2, "", "", empty);
+            5, "0.5.0", 1, 550, 1, kbReqHostPkg, empty, false);
         ComponentHubLogic.ComponentStatus gpuGap = ComponentHubLogic.evaluateGpuDriverSummary(
             false, "", "v27.0", 0, "", true, empty);
-        ComponentHubLogic.ComponentStatus compatSilent = ComponentHubLogic.evaluateAppCompatRules(1000L, true);
-        ComponentHubLogic.ComponentStatus baseSkipped = ComponentHubLogic.evaluateManagedBase(
-            1, Collections.singletonList(REV_OLD),
-            new UpdateManifestLogic.BaseRelease(REV_NEW, "2026-12-25", "Base", ""),
-            ComponentHubLogic.withSkipped(empty, UpdateManifestLogic.ID_MANAGED_BASE, REV_NEW), false);
+        ComponentHubLogic.ComponentStatus baseSkipped = ComponentHubLogic.evaluateManagedBase(1, 1, "", BASE_ROOT,
+            ComponentHubLogic.withSkipped(empty, UpdateManifestLogic.ID_MANAGED_BASE, BASE_ROOT));
 
         List<ComponentHubLogic.ComponentStatus> orderA = Arrays.asList(
-            hostUpd, kbUpd, compReqHost, aqNotInst, gpuGap, compatSilent, baseSkipped);
+            hostUpd, kbUpd, compReqHost, gpuGap, baseSkipped);
         List<ComponentHubLogic.ComponentStatus> orderB = Arrays.asList(
-            baseSkipped, compatSilent, gpuGap, aqNotInst, compReqHost, kbUpd, hostUpd);
+            baseSkipped, gpuGap, compReqHost, kbUpd, hostUpd);
 
         ComponentHubLogic.HubSummary sumA = ComponentHubLogic.summarize(orderA, "");
         ComponentHubLogic.HubSummary sumB = ComponentHubLogic.summarize(orderB, "");
@@ -448,7 +408,7 @@ public final class ComponentHubLogicTest {
 
         /* Zero actionable -> never shown */
         ComponentHubLogic.HubSummary none = ComponentHubLogic.summarize(
-            Arrays.asList(compReqHost, aqNotInst, gpuGap, compatSilent, baseSkipped), "");
+            Arrays.asList(compReqHost, gpuGap, baseSkipped), "");
         check(none.actionableUpdateCount == 0 && !none.shouldShowHomeBanner
             && none.bannerFingerprint.isEmpty() && none.actionableIds.isEmpty(),
             "zero actionable updates -> empty fingerprint and banner hidden");

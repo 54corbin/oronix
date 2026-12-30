@@ -358,14 +358,14 @@ static void reset_guest_signals(void) {
 }
 
 struct exec_stage {
-    char      *s_argv[MAX_EXEC_ARGS];
-    char      *s_envp[MAX_EXEC_ENVS];
-    uintptr_t  argv_ptrs[MAX_EXEC_ARGS];
-    uintptr_t  envp_ptrs[MAX_EXEC_ENVS];
-    char       strings[EXEC_STR_CAP];
+    const char *s_argv[MAX_EXEC_ARGS];
+    const char *s_envp[MAX_EXEC_ENVS];
+    uintptr_t   argv_ptrs[MAX_EXEC_ARGS];
+    uintptr_t   envp_ptrs[MAX_EXEC_ENVS];
+    char        strings[EXEC_STR_CAP];
 };
 
-static uintptr_t build_guest_stack(int argc, char **argv, int envc, char **envp,
+static uintptr_t build_guest_stack(int argc, const char *const *argv, int envc, const char *const *envp,
                                    uintptr_t *argv_ptrs, uintptr_t *envp_ptrs,
                                    const struct loaded_elf *main_elf, uintptr_t interp_bias,
                                    const char *execfn) {
@@ -489,7 +489,7 @@ static void set_proc_comm(const char comm[16]) {
     }
 }
 
-static void update_host_cmdline(int argc, char **argv) {
+static void update_host_cmdline(int argc, const char *const *argv) {
     if (g_host_argv_lo == 0 || g_host_argv_hi <= g_host_argv_lo) return;
     char *dst = (char *)g_host_argv_lo;
     size_t cap = g_host_argv_hi - g_host_argv_lo;
@@ -572,6 +572,171 @@ static int probe_elf_precommit(int fd, char *interp_out, size_t interp_out_sz,
     return 0;
 }
 
+static inline int jx_probe_guest_regfile(const char *guest_path, int access_mode) {
+    char host[PATH_MAX_LEN];
+    struct stat st;
+    return resolve_guest_path(AT_FDCWD, guest_path, RP_FOLLOW | RP_EXIST,
+                              host, sizeof(host), NULL, 0) >= 0 &&
+           sc4(__NR_newfstatat, AT_FDCWD, (long)host, (long)&st, 0) == 0 &&
+           S_ISREG(st.st_mode) &&
+           sc3(__NR_faccessat, AT_FDCWD, (long)host, access_mode) == 0;
+}
+
+#if JANUX_ENABLE_BINFMT
+static uint16_t foreign_elf_machine(const char *hdr, long n) {
+    if (n < (long)sizeof(Elf32_Ehdr) ||
+        (unsigned char)hdr[EI_MAG0] != ELFMAG0 || hdr[EI_MAG1] != ELFMAG1 ||
+        hdr[EI_MAG2] != ELFMAG2 || hdr[EI_MAG3] != ELFMAG3 ||
+        (unsigned char)hdr[EI_DATA] != ELFDATA2LSB) {
+        return 0;
+    }
+    uint16_t e_type = 0, e_machine = 0;
+    memcpy(&e_type, hdr + 16, 2);
+    memcpy(&e_machine, hdr + 18, 2);
+    uint8_t e_class = (uint8_t)hdr[EI_CLASS];
+    int is_x86_64 = (e_machine == EM_X86_64 && e_class == ELFCLASS64);
+    int is_i386   = (e_machine == EM_386 && e_class == ELFCLASS32);
+    if (e_machine == TARGET_ELF_MACHINE || !(is_x86_64 || is_i386) ||
+        (e_type != ET_EXEC && e_type != ET_DYN)) {
+        return 0;
+    }
+    return e_machine;
+}
+
+static int resolve_foreign_elf(uint16_t e_machine, int envc, const char *const *envp,
+                               char *out_vpath, size_t out_sz) {
+    if (g_nbinfmt_rules == 0) return 0;
+    const char *path = NULL;
+    for (int i = 0; i < g_nbinfmt_rules; i++) {
+        const struct binfmt_rule *rule = &g_binfmt_rules[i];
+        if (rule->machine != e_machine) continue;
+        const char *interp = g_binfmt_pool + rule->interp_off;
+        size_t len = c_strlen(interp);
+        if (interp[0] == '/') {
+            if (len >= out_sz || !jx_probe_guest_regfile(interp, X_OK)) continue;
+            memcpy(out_vpath, interp, len + 1);
+            return 1;
+        }
+
+        /* Look up PATH once per exec, only for a matching bare command. */
+        if (!path) {
+            path = "";
+            for (int j = 0; j < envc; j++) {
+                if (c_strncmp(envp[j], "PATH=", 5) == 0) {
+                    path = envp[j] + 5;
+                    break;
+                }
+            }
+        }
+        const char *p = path;
+        while (*p) {
+            const char *start = p;
+            while (*p && *p != ':') p++;
+            size_t dlen = (size_t)(p - start);
+            if (*p == ':') p++;
+            if (dlen == 0 || start[0] != '/') continue;
+            while (dlen > 1 && start[dlen - 1] == '/') dlen--;
+            if (dlen + (dlen > 1) + len >= out_sz) continue;
+            memcpy(out_vpath, start, dlen);
+            if (dlen > 1) out_vpath[dlen++] = '/';
+            memcpy(out_vpath + dlen, interp, len + 1);
+            if (jx_probe_guest_regfile(out_vpath, X_OK)) return 1;
+        }
+    }
+    return 0;
+}
+#endif
+
+static int ld_preload_has_token(const char *val, const char *tok, size_t tok_len) {
+    const char *p = val;
+    while (*p) {
+        while (*p == ':' || *p == ' ' || *p == '\t') p++;
+        if (!*p) break;
+        const char *start = p;
+        while (*p && *p != ':' && *p != ' ' && *p != '\t') p++;
+        if ((size_t)(p - start) == tok_len && c_memeq(start, tok, tok_len)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Patch each missing token independently, keeping the original order and duplicates.
+ * Treat an absent variable as one empty entry, provided there is a free envp slot. */
+static void ensure_preload(struct exec_stage *es, int *envc_p, size_t *spos, const char *preload_path) {
+    const size_t prefix_len = sizeof("LD_PRELOAD=") - 1;
+    size_t path_len = c_strlen(preload_path);
+    int envc = *envc_p;
+    int found = 0, probed = 0;
+    for (int i = 0; i <= envc; i++) {
+        if (i == envc && (found || envc == MAX_EXEC_ENVS)) return;
+        const char *e = i == envc ? "LD_PRELOAD=" : es->s_envp[i];
+        if (c_strncmp(e, "LD_PRELOAD=", prefix_len) != 0) continue;
+        found = 1;
+        if (ld_preload_has_token(e + prefix_len, preload_path, path_len)) continue;
+
+        size_t len = c_strlen(e);
+        size_t need = len + (len > prefix_len) + path_len + 1;
+        if (need > EXEC_STR_CAP - *spos) continue;
+        /* No VFS calls when every entry already contains the requested path. */
+        if (!probed && !jx_probe_guest_regfile(preload_path, R_OK)) return;
+        probed = 1;
+        char *dst = es->strings + *spos;
+        memcpy(dst, e, len);
+        if (len > prefix_len) dst[len++] = ':';
+        memcpy(dst + len, preload_path, path_len + 1);
+        es->s_envp[i] = dst;
+        *spos += need;
+        if (i == envc) (*envc_p)++;
+    }
+}
+
+static int __attribute__((noinline)) exec_procfd_is_noexec(int pfd) {
+    char hbuf[PATH_MAX_LEN];
+    char vbuf[PATH_MAX_LEN];
+    if (get_base_vpath(pfd, vbuf, sizeof(vbuf), hbuf, sizeof(hbuf)) != 0) return 0;
+    if (c_strncmp(hbuf, "/memfd:", 7) == 0 || ends_with(hbuf, " (deleted)")) return 0;
+    return dmnt_is_noexec(vbuf, c_strlen(vbuf));
+}
+
+static int exec_vpath_is_noexec(const char *vpath, int is_unlinked_fd) {
+    if (!dyn_mnt_active() || is_unlinked_fd || !vpath || vpath[0] == '\0') return 0;
+    int pfd = -1;
+    if (dmnt_parse_proc_self_fd(vpath, &pfd)) {
+        return exec_procfd_is_noexec(pfd);
+    }
+    return dmnt_is_noexec(vpath, c_strlen(vpath));
+}
+
+/* Enforce POSIX regular-file & execute permission checks for virtual and real credentials. */
+static int exec_check_perm(const struct stat *st, const char *host_path,
+                           int is_preopened, int is_unlinked_fd) {
+    if (!S_ISREG(st->st_mode)) return -EACCES;
+    if ((st->st_mode & 0111) == 0) return -EACCES;
+    if (g_fake_root) {
+        if (g_euid == 0) return 0;
+        uint32_t fuid = (st->st_uid == g_real_uid) ? 0U : st->st_uid;
+        uint32_t fgid = (st->st_gid == g_real_gid) ? 0U : st->st_gid;
+        if (fuid == g_euid) return (st->st_mode & 0100) ? 0 : -EACCES;
+        int in_grp = (fgid == g_egid);
+        for (int i = 0; !in_grp && i < g_nvgroups; i++) {
+            if (g_vgroups[i] == fgid) in_grp = 1;
+        }
+        if (in_grp) return (st->st_mode & 0010) ? 0 : -EACCES;
+        return (st->st_mode & 0001) ? 0 : -EACCES;
+    }
+    if (!is_preopened || (!is_unlinked_fd && host_path[0] == '/' &&
+                          c_strncmp(host_path, "/proc/self/fd/", 14) != 0)) {
+        long ar = sc3(__NR_faccessat, AT_FDCWD, (long)host_path, X_OK);
+        if (ar < 0) return (int)ar;
+        return 0;
+    }
+    if (g_real_uid == 0) return 0;
+    if (st->st_uid == g_real_uid) return (st->st_mode & 0100) ? 0 : -EACCES;
+    if (st->st_gid == g_real_gid) return (st->st_mode & 0010) ? 0 : -EACCES;
+    return (st->st_mode & 0001) ? 0 : -EACCES;
+}
+
 /* Stage argv/envp into dynamic mmap, handle #! shebangs & binfmt, replace guest memory, return entry+sp. */
 static int exec_guest_image(int dirfd, const char *guest_path, char *const *u_argv,
                             char *const *u_envp, int exec_flags, int unmap_old, int *committed,
@@ -590,6 +755,7 @@ static int exec_guest_image(int dirfd, const char *guest_path, char *const *u_ar
     int argc = 0, envc = 0;
     int rc = 0;
     int preopened_fd = -1;
+    int cur_unlinked = 0;
     int fd = -1;
     int ifd = -1;
 
@@ -602,6 +768,13 @@ static int exec_guest_image(int dirfd, const char *guest_path, char *const *u_ar
             es->s_argv[argc++] = es->strings + spos;
             spos += l;
         }
+    }
+    if (argc == 0) {
+        /* Linux >= 5.18 (CVE-2021-4034): synthesize argv[0] = "" when argv is empty or NULL. */
+        if (spos + 1 > EXEC_STR_CAP) { rc = -E2BIG; goto out; }
+        es->strings[spos] = '\0';
+        es->s_argv[argc++] = es->strings + spos;
+        spos += 1;
     }
     if (u_envp) {
         while (u_envp[envc]) {
@@ -638,7 +811,12 @@ static int exec_guest_image(int dirfd, const char *guest_path, char *const *u_ar
             host_path[rl] = '\0';
             int is_unlinked = (c_strncmp(host_path, "/memfd:", 7) == 0) ||
                               ends_with(host_path, " (deleted)");
+            cur_unlinked = is_unlinked;
             if (host_path[0] == '/' && !is_unlinked &&
+                __builtin_expect(dyn_mnt_active(), 0) &&
+                dmnt_dfd_lookup(dirfd, host_path, cur_vpath, sizeof(cur_vpath))) {
+                /* virtual path recovered from fd table (preserves mountpoint flags) */
+            } else if (host_path[0] == '/' && !is_unlinked &&
                 strip_rootfs_prefix(host_path, cur_vpath, sizeof(cur_vpath)) == 1) {
                 /* virtual path recovered */
             } else if (host_path[0] == '/' && !is_unlinked &&
@@ -648,6 +826,7 @@ static int exec_guest_image(int dirfd, const char *guest_path, char *const *u_ar
                 memcpy(cur_vpath, fd_path, pos + 1);
             }
         } else {
+            cur_unlinked = 1;
             memcpy(host_path, fd_path, pos + 1);
             memcpy(cur_vpath, fd_path, pos + 1);
         }
@@ -680,17 +859,39 @@ static int exec_guest_image(int dirfd, const char *guest_path, char *const *u_ar
     if (guest_path && guest_path[0]) extract_comm(guest_path, comm);
     if (!comm[0]) extract_comm(cur_vpath, comm);
 
+#if JANUX_ENABLE_BINFMT
     int binfmt_hops = 0;
+#endif
     for (int depth = 0; depth < 6; depth++) {
-        if (depth == 0 && preopened_fd >= 0) {
+        struct stat st;
+        int is_preopened = (depth == 0 && preopened_fd >= 0);
+        if (is_preopened) {
             fd = preopened_fd;
             preopened_fd = -1;
+            if (sc2(__NR_fstat, fd, (long)&st) != 0) { rc = -EACCES; goto out; }
+            if (!S_ISREG(st.st_mode)) { rc = -EACCES; goto out; }
+            if (exec_vpath_is_noexec(cur_vpath, cur_unlinked)) { rc = -EACCES; goto out; }
+            rc = exec_check_perm(&st, host_path, 1, cur_unlinked);
+            if (rc < 0) goto out;
         } else {
-            int oflags = O_RDONLY;
-            if (depth == 0 && (exec_flags & AT_SYMLINK_NOFOLLOW)) oflags |= O_NOFOLLOW;
+            int nofollow = (depth == 0 && (exec_flags & AT_SYMLINK_NOFOLLOW));
+            long sr = sc4(__NR_newfstatat, AT_FDCWD, (long)host_path, (long)&st,
+                          nofollow ? AT_SYMLINK_NOFOLLOW : 0);
+            if (sr < 0) { rc = (int)sr; goto out; }
+            if (nofollow && S_ISLNK(st.st_mode)) { rc = -ELOOP; goto out; }
+            if (!S_ISREG(st.st_mode)) { rc = -EACCES; goto out; }
+            if (exec_vpath_is_noexec(cur_vpath, 0)) { rc = -EACCES; goto out; }
+            rc = exec_check_perm(&st, host_path, 0, 0);
+            if (rc < 0) goto out;
+            int oflags = O_RDONLY | O_NONBLOCK | O_NOCTTY;
+            if (nofollow) oflags |= O_NOFOLLOW;
             /* Opened without O_CLOEXEC so close_cloexec_fds() does not close it before load_elf_file */
             fd = (int)sc4(__NR_openat, AT_FDCWD, (long)host_path, oflags, 0);
             if (fd < 0) { rc = fd; goto out; }
+            if (sc2(__NR_fstat, fd, (long)&st) != 0 || !S_ISREG(st.st_mode) || (st.st_mode & 0111) == 0) {
+                rc = -EACCES;
+                goto out;
+            }
         }
 
         char hdr[256];
@@ -747,13 +948,15 @@ static int exec_guest_image(int dirfd, const char *guest_path, char *const *u_ar
             rc = resolve_guest_path(AT_FDCWD, interp, RP_FOLLOW | RP_EXIST, host_path, sizeof(host_path),
                                     cur_vpath, sizeof(cur_vpath));
             if (rc < 0) goto out;
+            cur_unlinked = 0;
             continue;
         }
 
-        /* User-space binfmt for foreign x86_64 / i386 ELFs (e.g. box64 on arm64) */
+#if JANUX_ENABLE_BINFMT
         char interp_vpath[PATH_MAX_LEN];
-        if (binfmt_hops < 2 &&
-            binfmt_match_foreign_elf(hdr, n, envc, es->s_envp, interp_vpath, sizeof(interp_vpath))) {
+        uint16_t machine = foreign_elf_machine(hdr, n);
+        if (machine && binfmt_hops < 2 &&
+            resolve_foreign_elf(machine, envc, es->s_envp, interp_vpath, sizeof(interp_vpath))) {
             sc1(__NR_close, fd);
             fd = -1;
             binfmt_hops++;
@@ -777,8 +980,10 @@ static int exec_guest_image(int dirfd, const char *guest_path, char *const *u_ar
                                     host_path, sizeof(host_path),
                                     cur_vpath, sizeof(cur_vpath));
             if (rc < 0) goto out;
+            cur_unlinked = 0;
             continue;
         }
+#endif
         break;
     }
     if (fd < 0) { rc = -ELOOP; goto out; }
@@ -805,15 +1010,21 @@ static int exec_guest_image(int dirfd, const char *guest_path, char *const *u_ar
     }
     if (!has_load) { rc = -ENOEXEC; goto out; }
 
-    if (should_inject_no_sandbox(host_path, argc, es->s_argv, envc, es->s_envp)) {
-        const char flag[] = "--no-sandbox";
-        if (argc < MAX_EXEC_ARGS && spos + sizeof(flag) <= EXEC_STR_CAP) {
+    if (argc < MAX_EXEC_ARGS) {
+        const char *extra = jx_policy_extra_argv1(host_path, argc, es->s_argv, envc, es->s_envp);
+        size_t len = extra ? c_strlen(extra) + 1 : 0;
+        if (extra && len <= EXEC_STR_CAP - spos) {
             for (int i = argc; i > 1; i--) es->s_argv[i] = es->s_argv[i - 1];
-            memcpy(es->strings + spos, flag, sizeof(flag));
+            memcpy(es->strings + spos, extra, len);
             es->s_argv[1] = es->strings + spos;
-            spos += sizeof(flag);
+            spos += len;
             argc++;
         }
+    }
+
+    if (has_interp) {
+        const char *preload = jx_policy_ensure_preload(probe_interp, envc, es->s_envp);
+        if (preload) ensure_preload(es, &envc, &spos, preload);
     }
 
     if (unmap_old) {

@@ -10,6 +10,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,17 +32,15 @@ import today.honkai.oronix.input.ImePolicyLogic;
 import today.honkai.oronix.input.KeyBridgeLogic;
 import today.honkai.oronix.input.KeybindingLogic;
 import today.honkai.oronix.platform.AudioFocusLogic;
-import today.honkai.oronix.platform.CastAtlasLogic;
-import today.honkai.oronix.platform.CastProtocolLogic;
-import today.honkai.oronix.store.NixStoreLogic;
+import today.honkai.oronix.core.NixStoreLogic;
 
 /**
- * Pure-JVM portable JSON configuration bundle schema (v1), serializer, streaming parser,
+ * Pure-JVM portable JSON configuration bundle schema, serializer, streaming parser,
  * strict security risk inspector, TemplateSpec converter, and sync URL normalizer.
  * Zero android.* and zero org.json.* dependencies.
  */
 public final class ConfigBundleLogic {
-    public static final int SCHEMA_VERSION = 1;
+    public static final int SCHEMA_VERSION = 2;
     public static final String FORMAT_ID = "oronix-config";
     public static final String KIND_INSTANCE = "instance";
     public static final String KIND_BACKUP = "backup";
@@ -62,90 +61,294 @@ public final class ConfigBundleLogic {
     private static final String TOUCH_DIRECT = "direct";
     private static final String TOUCH_TRACKPAD = "trackpad";
 
+    /* ======================== SCALAR GLOBAL SETTINGS TABLE ======================== */
+
+    static final int SEC_DISPLAY = 0;
+    static final int SEC_NETWORK = 1;
+    static final int SEC_GPU = 2;
+    static final int SECTION_COUNT = 3;
+
+    static final int TYPE_STRING = 0;
+    static final int TYPE_BOOL = 1;
+    static final int TYPE_INT = 2;
+    static final int TYPE_FLOAT = 3;
+
+    static final int FLAG_SENSITIVE           = 1 << 0;
+    static final int FLAG_OMIT_EMPTY_RAW      = 1 << 1;
+    static final int FLAG_OMIT_EMPTY_NORM     = 1 << 2;
+    static final int FLAG_KEEP_PREV_ON_NULL   = 1 << 3;
+    static final int FLAG_TRIM_EXPORT         = 1 << 4;
+
+    static final int NORM_NONE = 0;
+    /* Dense string normalizer IDs (1..28) for compact tableswitch dispatch. */
+    static final int NORM_APP_LANG = 1;
+    static final int NORM_THEME = 2;
+    static final int NORM_STATUS_BAR_MODE = 3;
+    static final int NORM_IME_MODE = 4;
+    static final int NORM_BACK_MODE = 5;
+    static final int NORM_HUD_POSITION = 6;
+    static final int NORM_EXT_DISPLAY_MODE = 7;
+    static final int NORM_EXT_RESOLUTION = 8;
+    static final int NORM_EXT_DOCK_POS = 9;
+    static final int NORM_HW_KBD_MODE = 10;
+    static final int NORM_LOCAL_HW_KBD_IME_WIN = 11;
+    static final int NORM_FILE_DIALOG_MODE = 12;
+    static final int NORM_TOUCH_MODE = 13;
+    static final int NORM_KEYBINDINGS = 14;
+    static final int NORM_KEYBRIDGE_SCOPE = 15;
+    static final int NORM_AUDIO_FOCUS_POLICY = 16;
+    static final int NORM_MIC_PRESET = 17;
+    static final int NORM_EXT_TABLET_MODE = 18;
+    static final int NORM_EXT_TABLET_CURSOR_STYLE = 19;
+    static final int NORM_MIRROR = 20;
+    static final int NORM_GH_MIRROR_MODE = 21;
+    static final int NORM_GH_CUSTOM_MIRROR = 22;
+    static final int NORM_USER_AGENT = 23;
+    static final int NORM_PROXY = 24;
+    static final int NORM_HOST_GPU_MODE = 25;
+    static final int NORM_LANG = 26;
+    static final int NORM_VK_ICD = 27;
+    static final int NORM_BINDS = 28;
+    /* Int & float normalizer IDs (29..32). */
+    static final int NORM_CUTOUT_MAX_DP = 29;
+    static final int NORM_TRACKPAD_SENSITIVITY = 30;
+    static final int NORM_MOD_RAIL_Y = 31;
+    static final int NORM_EXT_TABLET_AREA_SCALE = 32;
+
+    static final int EXP_PLAIN = 0;
+    static final int EXP_FILE_DIALOG = 1;
+    static final int EXP_KEYBINDINGS = 2;
+    static final int EXP_MIRROR = 3;
+    static final int EXP_GH_MIRROR_MODE = 4;
+    static final int EXP_BINDS = 5;
+
+    static final int IMP_PLAIN = 0;
+    static final int IMP_APP_LANG = 1;
+    static final int IMP_THEME = 2;
+    static final int IMP_FILE_DIALOG = 3;
+    static final int IMP_KEYBINDINGS = 4;
+    static final int IMP_AUDIO_FOCUS = 5;
+    static final int IMP_MIC_ENABLED = 6;
+    static final int IMP_MIC_PRESET = 7;
+    static final int IMP_KEEP_CPU_AWAKE = 8;
+    static final int IMP_MIRROR = 9;
+    static final int IMP_GH_MIRROR_PAIR = 10;
+    static final int IMP_ALLOW_DATA_CONTROL = 11;
+
+    static final class ScalarField {
+        int index;
+        int section;
+        final String jsonKey;
+        final String prefKey;
+        final int type;
+        final Object defaultVal;
+        final int normId;
+        final int flags;
+        final int exportHook;
+        final int importHook;
+
+        ScalarField(String jsonKey, String prefKey, int type, Object defaultVal,
+                    int normId, int flags, int exportHook, int importHook) {
+            this.jsonKey = jsonKey;
+            this.prefKey = prefKey;
+            this.type = type;
+            this.defaultVal = defaultVal;
+            this.normId = normId;
+            this.flags = flags;
+            this.exportHook = exportHook;
+            this.importHook = importHook;
+        }
+    }
+
+    static final ScalarField[] SCALAR_FIELDS;
+    static final int[] SECTION_START = new int[SECTION_COUNT];
+    static final int[] SECTION_END = new int[SECTION_COUNT];
+    static final Map<String, ScalarField> SCALAR_BY_KEY;
+
+    private static void addStr(List<ScalarField> out, String jsonKey, String prefKey, String defVal,
+                               int normId, int flags, int expHook, int impHook) {
+        out.add(new ScalarField(jsonKey, prefKey, TYPE_STRING, defVal, normId, flags, expHook, impHook));
+    }
+
+    private static void addStr(List<ScalarField> out, String jsonKey, String prefKey, String defVal, int normId) {
+        out.add(new ScalarField(jsonKey, prefKey, TYPE_STRING, defVal, normId, 0, EXP_PLAIN, IMP_PLAIN));
+    }
+
+    private static void addBool(List<ScalarField> out, String jsonKey, String prefKey, boolean defVal,
+                                int flags, int impHook) {
+        out.add(new ScalarField(jsonKey, prefKey, TYPE_BOOL, defVal, NORM_NONE, flags, EXP_PLAIN, impHook));
+    }
+
+    private static void addBool(List<ScalarField> out, String jsonKey, String prefKey, boolean defVal) {
+        out.add(new ScalarField(jsonKey, prefKey, TYPE_BOOL, defVal, NORM_NONE, 0, EXP_PLAIN, IMP_PLAIN));
+    }
+
+    private static void addFlt(List<ScalarField> out, String jsonKey, String prefKey, float defVal, int normId) {
+        out.add(new ScalarField(jsonKey, prefKey, TYPE_FLOAT, defVal, normId, 0, EXP_PLAIN, IMP_PLAIN));
+    }
+
+    static {
+        int omitBoth = FLAG_OMIT_EMPTY_RAW | FLAG_OMIT_EMPTY_NORM;
+        List<ScalarField> o = new ArrayList<>(64);
+
+        /* SEC_DISPLAY (40) */
+        SECTION_START[SEC_DISPLAY] = o.size();
+        addStr(o, "appLang", "app_lang", "", NORM_APP_LANG, 0, EXP_PLAIN, IMP_APP_LANG);
+        addStr(o, "theme", "theme", THEME_SYSTEM, NORM_THEME, 0, EXP_PLAIN, IMP_THEME);
+        addStr(o, "statusBarMode", "wayland_status_bar", ViewportLayoutLogic.STATUS_BAR_LANDSCAPE, NORM_STATUS_BAR_MODE);
+        o.add(new ScalarField("cutoutMaxDp", "wayland_cutout_max_dp", TYPE_INT, 0, NORM_CUTOUT_MAX_DP, 0, EXP_PLAIN, IMP_PLAIN));
+        addStr(o, "imeMode", "wayland_ime_mode", ImePolicyLogic.IME_MODE_RESIZE, NORM_IME_MODE);
+        addStr(o, "backMode", "wayland_back_mode", ViewportLayoutLogic.BACK_MODE_ESC, NORM_BACK_MODE);
+        addBool(o, "hudEnabled", "wayland_hud_enabled", false);
+        addStr(o, "hudPosition", "wayland_hud_position", HudLogic.POS_TOP_END, NORM_HUD_POSITION);
+        addStr(o, "extDisplayMode", "ext_display_mode", ExternalDisplayLogic.EXT_MODE_AUTO, NORM_EXT_DISPLAY_MODE);
+        addBool(o, "extAutoProject", "ext_display_auto_project", false);
+        addStr(o, "extResolution", "ext_display_resolution", ExternalDisplayLogic.MODE_AUTO, NORM_EXT_RESOLUTION);
+        addBool(o, "extOledDim", "ext_display_oled_dim", false);
+        addBool(o, "extModBarRight", "ext_display_mod_bar_right", false);
+        addStr(o, "extDockPos", "ext_display_dock_pos", ExternalDisplayLogic.DOCK_POS_BOTTOM, NORM_EXT_DOCK_POS);
+        addStr(o, "extHwKbdMode", "ext_display_hw_kbd_mode", ExternalDisplayLogic.HW_KBD_DIRECT, NORM_HW_KBD_MODE);
+        addStr(o, "localHwKbdMode", "wayland_local_hw_kbd_mode", ExternalDisplayLogic.HW_KBD_ANDROID_IME, NORM_HW_KBD_MODE);
+        addStr(o, "localHwKbdImeWindow", "wayland_local_hw_kbd_ime_window", ImePolicyLogic.DEFAULT_HW_KBD_IME_WIN, NORM_LOCAL_HW_KBD_IME_WIN);
+        addStr(o, "fileDialogMode", "file_dialog_mode", ExternalDisplayLogic.DEFAULT_FILE_DIALOG_MODE, NORM_FILE_DIALOG_MODE, 0, EXP_FILE_DIALOG, IMP_FILE_DIALOG);
+        addStr(o, "touchMode", "wayland_touch_mode", TOUCH_DIRECT, NORM_TOUCH_MODE);
+        addFlt(o, "trackpadSensitivity", "wayland_trackpad_sensitivity", 1.0f, NORM_TRACKPAD_SENSITIVITY);
+        addBool(o, "trackpadNaturalScroll", "wayland_trackpad_natural_scroll", true);
+        addBool(o, "trackpadTapClick", "wayland_trackpad_tap_click", true);
+        addBool(o, "modRailEnabled", "wayland_mod_rail_enabled", false);
+        addBool(o, "modRailRight", "wayland_mod_rail_right", false);
+        addFlt(o, "modRailY", "wayland_mod_rail_y", 0.5f, NORM_MOD_RAIL_Y);
+        addBool(o, "threeFingerMmb", "wayland_three_finger_mmb", false);
+        addStr(o, "keybindings", "wayland_keybindings", "", NORM_KEYBINDINGS, 0, EXP_KEYBINDINGS, IMP_KEYBINDINGS);
+        addStr(o, "keyBridgeScope", "keybridge_scope", KeyBridgeLogic.DEFAULT_SCOPE, NORM_KEYBRIDGE_SCOPE);
+        addBool(o, "gamepadEnabled", "gamepad_enabled", true);
+        addBool(o, "gamepadRumbleEnabled", "gamepad_rumble_enabled", true);
+        addStr(o, "audioFocusPolicy", "audio_focus_policy", AudioFocusLogic.POLICY_STANDARD, NORM_AUDIO_FOCUS_POLICY, 0, EXP_PLAIN, IMP_AUDIO_FOCUS);
+        addBool(o, "micEnabled", "audio_mic_enabled", false, 0, IMP_MIC_ENABLED);
+        addStr(o, "micPreset", "audio_mic_preset", AudioFocusLogic.MIC_PRESET_VOICE_COMM, NORM_MIC_PRESET, 0, EXP_PLAIN, IMP_MIC_PRESET);
+        addStr(o, "extTabletMode", "ext_tablet_mode", GraphicsTabletLogic.DEFAULT_MODE, NORM_EXT_TABLET_MODE);
+        addBool(o, "extTabletProportions", "ext_tablet_proportions", GraphicsTabletLogic.DEFAULT_FORCE_PROPORTIONS);
+        addFlt(o, "extTabletAreaScale", "ext_tablet_area_scale", GraphicsTabletLogic.DEFAULT_AREA_SCALE, NORM_EXT_TABLET_AREA_SCALE);
+        addStr(o, "extTabletCursorStyle", "ext_tablet_cursor_style", GraphicsTabletLogic.DEFAULT_CURSOR_STYLE, NORM_EXT_TABLET_CURSOR_STYLE);
+        addBool(o, "extTabletLeftHanded", "ext_tablet_left_handed", GraphicsTabletLogic.DEFAULT_LEFT_HANDED);
+        addBool(o, "extTabletHideDock", "ext_tablet_hide_dock", GraphicsTabletLogic.DEFAULT_HIDE_DOCK_IN_PEN_ONLY);
+        addBool(o, "keepCpuAwake", "keep_cpu_awake", false, 0, IMP_KEEP_CPU_AWAKE);
+        SECTION_END[SEC_DISPLAY] = o.size();
+
+        /* SEC_NETWORK (8) */
+        SECTION_START[SEC_NETWORK] = o.size();
+        addStr(o, "mirror", "mirror", "", NORM_MIRROR, FLAG_OMIT_EMPTY_RAW, EXP_MIRROR, IMP_MIRROR);
+        addBool(o, "syncMirrors", "sync_mirrors", true);
+        addStr(o, "githubMirrorMode", "github_mirror_mode", GithubMirrorPolicy.GH_MIRROR_MODE_AUTO, NORM_GH_MIRROR_MODE, 0, EXP_GH_MIRROR_MODE, IMP_GH_MIRROR_PAIR);
+        addStr(o, "githubCustomMirror", "github_mirror", "", NORM_GH_CUSTOM_MIRROR, omitBoth, EXP_PLAIN, IMP_GH_MIRROR_PAIR);
+        addStr(o, "userAgent", "user_agent", "", NORM_USER_AGENT, omitBoth, EXP_PLAIN, IMP_PLAIN);
+        addBool(o, "autoCheckUpdates", "auto_check_updates", true);
+        addBool(o, "updatesWifiOnly", "updates_wifi_only", true);
+        addStr(o, "proxy", "proxy", "", NORM_PROXY,
+            FLAG_SENSITIVE | omitBoth | FLAG_KEEP_PREV_ON_NULL | FLAG_TRIM_EXPORT, EXP_PLAIN, IMP_PLAIN);
+        SECTION_END[SEC_NETWORK] = o.size();
+
+        /* SEC_GPU (9) */
+        SECTION_START[SEC_GPU] = o.size();
+        addStr(o, "hostGpuMode", "host_gpu_mode", GuestConfigLogic.HOST_GPU_MODE_AUTO, NORM_HOST_GPU_MODE);
+        addBool(o, "zink", "zink", true);
+        addBool(o, "compatGlycin", "compat_glycin", true);
+        addBool(o, "compatSandbox", "compat_sandbox", true);
+        addBool(o, "experimentalVgbm", "experimental_vgbm", false);
+        addBool(o, "allowDataControl", "allow_data_control", false, 0, IMP_ALLOW_DATA_CONTROL);
+        addStr(o, "lang", "lang", "", NORM_LANG);
+        addStr(o, "vkIcd", "vk_icd", "", NORM_VK_ICD,
+            FLAG_SENSITIVE | omitBoth | FLAG_KEEP_PREV_ON_NULL | FLAG_TRIM_EXPORT, EXP_PLAIN, IMP_PLAIN);
+        addStr(o, "binds", "binds", "", NORM_BINDS, FLAG_SENSITIVE | omitBoth, EXP_BINDS, IMP_PLAIN);
+        SECTION_END[SEC_GPU] = o.size();
+
+        SCALAR_FIELDS = o.toArray(new ScalarField[0]);
+        Map<String, ScalarField> byKey = new HashMap<>(SCALAR_FIELDS.length * 2);
+        for (int sec = 0; sec < SECTION_COUNT; sec++) {
+            for (int i = SECTION_START[sec]; i < SECTION_END[sec]; i++) {
+                ScalarField f = SCALAR_FIELDS[i];
+                f.index = i;
+                f.section = sec;
+                byKey.put(f.jsonKey, f);
+            }
+        }
+        SCALAR_BY_KEY = byKey;
+    }
+
+    static String normalizeString(int normId, String raw, List<String> blocked) {
+        switch (normId) {
+            case NORM_APP_LANG: return I18n.normalizeConfiguredTag(raw);
+            case NORM_THEME: return normalizeTheme(raw);
+            case NORM_STATUS_BAR_MODE: return ViewportLayoutLogic.normalizeStatusBarMode(raw);
+            case NORM_IME_MODE: return ImePolicyLogic.normalizeImeMode(raw);
+            case NORM_BACK_MODE: return ViewportLayoutLogic.normalizeBackMode(raw);
+            case NORM_HUD_POSITION: return HudLogic.normalizePosition(raw);
+            case NORM_EXT_DISPLAY_MODE: return ExternalDisplayLogic.normalizeExtDisplayMode(raw);
+            case NORM_EXT_RESOLUTION: return ExternalDisplayLogic.normalizeResMode(raw);
+            case NORM_EXT_DOCK_POS: return ExternalDisplayLogic.normalizeDockPos(raw);
+            case NORM_HW_KBD_MODE: return ExternalDisplayLogic.normalizeHwKbdMode(raw);
+            case NORM_LOCAL_HW_KBD_IME_WIN: return ImePolicyLogic.normalizeHwKbdImeWindowMode(raw);
+            case NORM_FILE_DIALOG_MODE: return ExternalDisplayLogic.normalizeFileDialogMode(raw);
+            case NORM_TOUCH_MODE: return normalizeTouchMode(raw);
+            case NORM_KEYBINDINGS: return KeybindingLogic.Config.decode(raw).encode();
+            case NORM_KEYBRIDGE_SCOPE: return KeyBridgeLogic.normalizeScope(raw);
+            case NORM_AUDIO_FOCUS_POLICY: return AudioFocusLogic.normalizePolicy(raw);
+            case NORM_MIC_PRESET: return AudioFocusLogic.normalizeMicPreset(raw);
+            case NORM_EXT_TABLET_MODE: return GraphicsTabletLogic.normalizeMode(raw);
+            case NORM_EXT_TABLET_CURSOR_STYLE: return GraphicsTabletLogic.normalizeCursorStyle(raw);
+            case NORM_MIRROR: return TemplateLogic.sanitizeSingleLine(raw, 64);
+            case NORM_GH_MIRROR_MODE: return normalizeGithubMirrorMode(raw);
+            case NORM_GH_CUSTOM_MIRROR: return MirrorLogic.normalizeUrl(raw);
+            case NORM_USER_AGENT: return MirrorLogic.sanitizeHeaderValue(raw);
+            case NORM_PROXY: return GuestConfigLogic.normalizeProxySpec(raw);
+            case NORM_HOST_GPU_MODE: return GuestConfigLogic.normalizeHostGpuMode(raw);
+            case NORM_LANG: return GuestConfigLogic.sanitizeLang(raw);
+            case NORM_VK_ICD: return GuestConfigLogic.normalizeVkIcdSpec(raw);
+            case NORM_BINDS: return sanitizeBindLines(raw, blocked != null ? "globalSettings.binds" : null, blocked);
+            default: return raw;
+        }
+    }
+
+    static int normalizeInt(int normId, int v) {
+        return normId == NORM_CUTOUT_MAX_DP ? ViewportLayoutLogic.normalizeCutoutMaxDp(v) : v;
+    }
+
+    static float normalizeFloat(int normId, float v) {
+        switch (normId) {
+            case NORM_TRACKPAD_SENSITIVITY: return clampTrackpadSensitivity(v);
+            case NORM_MOD_RAIL_Y: return clampUnit(v, 0.5f);
+            case NORM_EXT_TABLET_AREA_SCALE: return GraphicsTabletLogic.clampAreaScale(v);
+            default: return v;
+        }
+    }
+
+    private static ScalarField requireScalarField(String jsonKey) {
+        ScalarField f = jsonKey != null ? SCALAR_BY_KEY.get(jsonKey) : null;
+        if (f == null) throw new IllegalArgumentException("Unknown global scalar: " + jsonKey);
+        return f;
+    }
+
+    private static boolean matchesScalarType(int type, Object value) {
+        switch (type) {
+            case TYPE_STRING: return value instanceof String;
+            case TYPE_BOOL: return value instanceof Boolean;
+            case TYPE_INT: return value instanceof Integer;
+            case TYPE_FLOAT: return value instanceof Float;
+            default: return false;
+        }
+    }
+
+    private static boolean isSensitiveValueActive(ScalarField f, Object val) {
+        if (val == null) return false;
+        return f.type != TYPE_STRING || !((String) val).isEmpty();
+    }
+
     private static final DateTimeFormatter FILE_DATE_FMT =
         DateTimeFormatter.ofPattern("yyyyMMdd", Locale.US).withZone(ZoneOffset.UTC);
 
     private ConfigBundleLogic() {}
 
     /* ======================== DATA MODELS ======================== */
-
-    public static final class PackageSpec {
-        public final String sourceId;
-        public final String attr;
-        public final boolean allowUnfree;
-
-        public PackageSpec(String sourceId, String attr, boolean allowUnfree) {
-            String sid = sourceId != null ? sourceId.trim() : "";
-            this.sourceId = NixStoreLogic.isValidSourceId(sid) ? sid : "";
-            String rawAttr = attr != null ? attr.trim() : "";
-            this.attr = NixStoreLogic.stripSystemAttrPrefix(rawAttr);
-            this.allowUnfree = allowUnfree;
-        }
-
-        public boolean isValid() {
-            return !sourceId.isEmpty()
-                && NixStoreLogic.isValidSourceId(sourceId)
-                && NixStoreLogic.isValidAttr(attr);
-        }
-
-        public boolean isBuiltinSource() {
-            return NixStoreLogic.isBuiltinSourceId(sourceId);
-        }
-    }
-
-    public static final class AppOverrideSpec {
-        public String extraArgs = "";
-        public String extraEnv = "";
-        public Boolean compatGlycin;
-        public Boolean compatSandbox;
-        public int scale120;
-        public String orientation = "";
-        public String imeMode = "";
-        public boolean disableAutoIme;
-        public String backMode = "";
-        public String windowSize = "";
-        public String recipe = "";
-        public boolean hidden;
-
-        public boolean isEmpty() {
-            return (extraArgs == null || extraArgs.trim().isEmpty())
-                && (extraEnv == null || extraEnv.trim().isEmpty())
-                && !hasSafeFields();
-        }
-
-        public boolean hasSafeFields() {
-            return compatGlycin != null
-                || compatSandbox != null
-                || scale120 > 0
-                || (orientation != null && !orientation.isEmpty())
-                || (imeMode != null && !imeMode.isEmpty())
-                || disableAutoIme
-                || (backMode != null && !backMode.isEmpty())
-                || (windowSize != null && !windowSize.isEmpty())
-                || (recipe != null && !recipe.isEmpty())
-                || hidden;
-        }
-    }
-
-    public static final class CustomAppSpec {
-        public final String key;
-        public final String name;
-        public final String exec;
-        public final boolean terminal;
-        public final String workDir;
-
-        public CustomAppSpec(String key, String name, String exec, boolean terminal, String workDir) {
-            this.key = sanitizeSingleLine(key, 128);
-            this.name = sanitizeSingleLine(name, 128);
-            this.exec = sanitizeSingleLine(exec, 1024);
-            this.terminal = terminal;
-            this.workDir = sanitizeWorkDir(workDir);
-        }
-
-        public boolean isValid() {
-            return !key.isEmpty() && !name.isEmpty() && !exec.isEmpty();
-        }
-    }
 
     public static final class InstanceBundle {
         public String name = "";
@@ -169,9 +372,9 @@ public final class ConfigBundleLogic {
         public String binds = "";
         public String vkIcd = "";
 
-        public final List<PackageSpec> packages = new ArrayList<>();
-        public final Map<String, AppOverrideSpec> appOverrides = new LinkedHashMap<>();
-        public final List<CustomAppSpec> customApps = new ArrayList<>();
+        public final List<TemplateLogic.TemplatePkg> packages = new ArrayList<>();
+        public final Map<String, TemplateLogic.TemplateAppOverride> appOverrides = new LinkedHashMap<>();
+        public final List<TemplateLogic.TemplateCustomApp> customApps = new ArrayList<>();
 
         public String effectiveDisplayName() {
             if (name != null && !name.trim().isEmpty()) return name.trim();
@@ -208,159 +411,89 @@ public final class ConfigBundleLogic {
         }
     }
 
-    public static final class DisplayAndInputSettings {
-        public String appLang;
-        public String theme;
-        public String statusBarMode;
-        public Integer cutoutMaxDp;
-        public String imeMode;
-        public String backMode;
-        public Boolean hudEnabled;
-        public String hudPosition;
-        public String extDisplayMode;
-        public Boolean extAutoProject;
-        public String extResolution;
-        public Boolean extOledDim;
-        public Boolean extModBarRight;
-        public String extDockPos;
-        public String extHwKbdMode;
-        public String localHwKbdMode;
-        public String localHwKbdImeWindow;
-        public String fileDialogMode;
-        public String castCodec;
-        public String castResCap;
-        public String touchMode;
-        public Float trackpadSensitivity;
-        public Boolean trackpadNaturalScroll;
-        public Boolean trackpadTapClick;
-        public Boolean modRailEnabled;
-        public Boolean modRailRight;
-        public Float modRailY;
-        public Boolean threeFingerMmb;
-        public String keybindings;
-        public String keyBridgeScope;
-        public Boolean gamepadEnabled;
-        public Boolean gamepadRumbleEnabled;
-        public String audioFocusPolicy;
-        public Boolean micEnabled;
-        public String micPreset;
-        public String extTabletMode;
-        public Boolean extTabletProportions;
-        public Float extTabletAreaScale;
-        public String extTabletCursorStyle;
-        public Boolean extTabletLeftHanded;
-        public Boolean extTabletHideDock;
-        public Boolean keepCpuAwake;
-
-        public boolean isEmpty() {
-            return appLang == null && theme == null && statusBarMode == null && cutoutMaxDp == null
-                && imeMode == null && backMode == null && hudEnabled == null && hudPosition == null
-                && extDisplayMode == null && extAutoProject == null && extResolution == null
-                && extOledDim == null && extModBarRight == null && extDockPos == null
-                && extHwKbdMode == null && localHwKbdMode == null && localHwKbdImeWindow == null
-                && fileDialogMode == null
-                && castCodec == null && castResCap == null && touchMode == null
-                && trackpadSensitivity == null && trackpadNaturalScroll == null && trackpadTapClick == null
-                && modRailEnabled == null && modRailRight == null && modRailY == null
-                && threeFingerMmb == null && keybindings == null && keyBridgeScope == null
-                && gamepadEnabled == null && gamepadRumbleEnabled == null && audioFocusPolicy == null
-                && micEnabled == null && micPreset == null && extTabletMode == null
-                && extTabletProportions == null && extTabletAreaScale == null && extTabletCursorStyle == null
-                && extTabletLeftHanded == null && extTabletHideDock == null && keepCpuAwake == null;
-        }
-    }
-
-    public static final class NetworkAndMirrorsSettings {
-        /* Safe fields */
-        public String mirror;
-        public Boolean syncMirrors;
-        public String githubMirrorMode;
-        public String githubCustomMirror;
-        public String userAgent;
-        public Boolean autoCheckUpdates;
-        public Boolean updatesWifiOnly;
-
-        /* Sensitive / opt-in fields */
-        public String proxy;
+    public static final class GlobalSettings {
+        final Object[] values = new Object[SCALAR_FIELDS.length];
         public final List<MirrorLogic.MirrorSpec> customMirrors = new ArrayList<>();
         public final List<MirrorLogic.ExtraCacheSpec> extraCaches = new ArrayList<>();
         public final List<NixStoreLogic.SourceSpec> customSources = new ArrayList<>();
-        public final List<TemplateSourceLogic.TemplateSourceSpec> customTemplateSources = new ArrayList<>();
-        public Boolean castAllowRemoteProxy;
-        public Boolean castAllowLanHttp;
-        public Boolean castAllowLanLauncher;
 
-        public boolean hasSafeFields() {
-            if (mirror != null || syncMirrors != null || githubMirrorMode != null
-                    || githubCustomMirror != null || userAgent != null
-                    || autoCheckUpdates != null || updatesWifiOnly != null) {
-                return true;
+        public void setScalar(String jsonKey, Object value) {
+            ScalarField f = requireScalarField(jsonKey);
+            if (value != null && !matchesScalarType(f.type, value)) {
+                throw new IllegalArgumentException(
+                    "Type mismatch for global scalar \"" + jsonKey + "\": got " + value.getClass().getSimpleName());
             }
-            for (MirrorLogic.ExtraCacheSpec c : extraCaches) {
-                if (c != null && MirrorLogic.isBuiltinExtraCacheId(c.id)) return true;
+            values[f.index] = value;
+        }
+
+        private Object getScalar(String jsonKey, int expectedType) {
+            ScalarField f = requireScalarField(jsonKey);
+            if (f.type != expectedType) {
+                throw new IllegalArgumentException("Type mismatch for global scalar \"" + jsonKey + "\"");
+            }
+            return values[f.index];
+        }
+
+        public String getString(String jsonKey) { return (String) getScalar(jsonKey, TYPE_STRING); }
+        public Boolean getBool(String jsonKey) { return (Boolean) getScalar(jsonKey, TYPE_BOOL); }
+        public Integer getInt(String jsonKey) { return (Integer) getScalar(jsonKey, TYPE_INT); }
+        public Float getFloat(String jsonKey) { return (Float) getScalar(jsonKey, TYPE_FLOAT); }
+
+        Object getAt(int idx) { return values[idx]; }
+        void setAt(int idx, Object value) { values[idx] = value; }
+
+        private boolean hasAnyInRange(int start, int end) {
+            for (int i = start; i < end; i++) {
+                if (values[i] != null) return true;
             }
             return false;
         }
 
-        public boolean hasSensitiveFields() {
-            if ((proxy != null && !proxy.isEmpty())
-                    || !customMirrors.isEmpty()
-                    || !customSources.isEmpty()
-                    || !customTemplateSources.isEmpty()
-                    || Boolean.TRUE.equals(castAllowRemoteProxy)
-                    || Boolean.TRUE.equals(castAllowLanHttp)
-                    || Boolean.TRUE.equals(castAllowLanLauncher)) {
-                return true;
-            }
-            for (MirrorLogic.ExtraCacheSpec c : extraCaches) {
-                if (c != null && !MirrorLogic.isBuiltinExtraCacheId(c.id)) return true;
+        private boolean hasSafeScalarInRange(int start, int end) {
+            for (int i = start; i < end; i++) {
+                if ((SCALAR_FIELDS[i].flags & FLAG_SENSITIVE) == 0 && values[i] != null) return true;
             }
             return false;
         }
 
-        public boolean isEmpty() {
-            return !hasSafeFields() && !hasSensitiveFields()
-                && castAllowRemoteProxy == null && castAllowLanHttp == null && castAllowLanLauncher == null;
-        }
-    }
-
-    public static final class GpuAndSystemSettings {
-        /* Safe fields */
-        public String hostGpuMode;
-        public Boolean zink;
-        public Boolean compatGlycin;
-        public Boolean compatSandbox;
-        public Boolean experimentalVgbm;
-        public Boolean allowDataControl;
-        public String lang;
-
-        /* Sensitive / opt-in fields */
-        public String vkIcd;
-        public String binds;
-
-        public boolean hasSafeFields() {
-            return hostGpuMode != null || zink != null || compatGlycin != null
-                || compatSandbox != null || experimentalVgbm != null
-                || allowDataControl != null || lang != null;
+        private boolean hasSensitiveScalarInRange(int start, int end) {
+            for (int i = start; i < end; i++) {
+                ScalarField f = SCALAR_FIELDS[i];
+                if ((f.flags & FLAG_SENSITIVE) != 0 && isSensitiveValueActive(f, values[i])) return true;
+            }
+            return false;
         }
 
-        public boolean hasSensitiveFields() {
-            return (vkIcd != null && !vkIcd.isEmpty()) || (binds != null && !binds.isEmpty());
+        public boolean hasDisplayAndInput() {
+            return hasAnyInRange(SECTION_START[SEC_DISPLAY], SECTION_END[SEC_DISPLAY]);
         }
 
-        public boolean isEmpty() {
-            return !hasSafeFields() && !hasSensitiveFields();
+        public boolean hasNetworkAndMirrors() {
+            return hasSafeScalarInRange(SECTION_START[SEC_NETWORK], SECTION_END[SEC_NETWORK]);
         }
-    }
 
-    public static final class GlobalSettings {
-        public final DisplayAndInputSettings displayAndInput = new DisplayAndInputSettings();
-        public final NetworkAndMirrorsSettings networkAndMirrors = new NetworkAndMirrorsSettings();
-        public final GpuAndSystemSettings gpuAndSystem = new GpuAndSystemSettings();
+        public boolean hasNetworkSensitive() {
+            if (hasSensitiveScalarInRange(SECTION_START[SEC_NETWORK], SECTION_END[SEC_NETWORK])) {
+                return true;
+            }
+            return !customMirrors.isEmpty() || !customSources.isEmpty() || !extraCaches.isEmpty();
+        }
 
-        public boolean hasDisplayAndInput() { return !displayAndInput.isEmpty(); }
-        public boolean hasNetworkAndMirrors() { return networkAndMirrors.hasSafeFields(); }
-        public boolean hasGpuAndSystem() { return gpuAndSystem.hasSafeFields(); }
+        boolean hasNetworkSectionData() {
+            return hasNetworkAndMirrors() || hasNetworkSensitive();
+        }
+
+        public boolean hasGpuAndSystem() {
+            return hasSafeScalarInRange(SECTION_START[SEC_GPU], SECTION_END[SEC_GPU]);
+        }
+
+        public boolean hasGpuSensitive() {
+            return hasSensitiveScalarInRange(SECTION_START[SEC_GPU], SECTION_END[SEC_GPU]);
+        }
+
+        boolean hasGpuSectionData() {
+            return hasGpuAndSystem() || hasGpuSensitive();
+        }
 
         public int safeCategoryCount() {
             int n = 0;
@@ -371,7 +504,7 @@ public final class ConfigBundleLogic {
         }
 
         public boolean isEmpty() {
-            return displayAndInput.isEmpty() && networkAndMirrors.isEmpty() && gpuAndSystem.isEmpty();
+            return !hasDisplayAndInput() && !hasNetworkSectionData() && !hasGpuSectionData();
         }
     }
 
@@ -379,7 +512,6 @@ public final class ConfigBundleLogic {
         public int schemaVersion = SCHEMA_VERSION;
         public String format = FORMAT_ID;
         public String kind = KIND_INSTANCE;
-        public boolean legacyRawPreset;
         public long exportedAtMs;
         public String appVersion = "";
         public final GlobalSettings globalSettings = new GlobalSettings();
@@ -507,7 +639,7 @@ public final class ConfigBundleLogic {
         String kind = KIND_BACKUP.equals(bundle.kind) ? KIND_BACKUP : KIND_INSTANCE;
         w.fieldStr("kind", kind);
         if (bundle.exportedAtMs > 0L) w.fieldLong("exportedAtMs", bundle.exportedAtMs);
-        String ver = sanitizeSingleLine(bundle.appVersion, 64);
+        String ver = TemplateLogic.sanitizeSingleLine(bundle.appVersion, 64);
         if (!ver.isEmpty()) w.fieldStr("appVersion", ver);
 
         if (KIND_INSTANCE.equals(kind)) {
@@ -538,127 +670,80 @@ public final class ConfigBundleLogic {
     private static void writeGlobalSettings(JsonWriter w, GlobalSettings gs) {
         w.beginObj();
         if (gs != null) {
-            if (!gs.displayAndInput.isEmpty()) {
+            if (gs.hasDisplayAndInput()) {
                 w.key("displayAndInput");
-                writeDisplayAndInput(w, gs.displayAndInput);
+                w.beginObj();
+                writeScalarRange(w, gs, SECTION_START[SEC_DISPLAY], SECTION_END[SEC_DISPLAY]);
+                w.endObj();
             }
-            if (!gs.networkAndMirrors.isEmpty()) {
+            if (gs.hasNetworkSectionData()) {
                 w.key("networkAndMirrors");
-                writeNetworkAndMirrors(w, gs.networkAndMirrors);
-                if (gs.networkAndMirrors.castAllowRemoteProxy != null
-                        || gs.networkAndMirrors.castAllowLanHttp != null
-                        || gs.networkAndMirrors.castAllowLanLauncher != null) {
-                    w.key("networkSensitive");
-                    w.beginObj();
-                    if (gs.networkAndMirrors.castAllowRemoteProxy != null) {
-                        w.fieldBool("castAllowRemoteProxy", gs.networkAndMirrors.castAllowRemoteProxy);
-                    }
-                    if (gs.networkAndMirrors.castAllowLanHttp != null) {
-                        w.fieldBool("castAllowLanHttp", gs.networkAndMirrors.castAllowLanHttp);
-                    }
-                    if (gs.networkAndMirrors.castAllowLanLauncher != null) {
-                        w.fieldBool("castAllowLanLauncher", gs.networkAndMirrors.castAllowLanLauncher);
-                    }
-                    w.endObj();
-                }
+                writeNetworkAndMirrors(w, gs);
             }
-            if (!gs.gpuAndSystem.isEmpty()) {
+            if (gs.hasGpuSectionData()) {
                 w.key("gpuAndSystem");
-                writeGpuAndSystem(w, gs.gpuAndSystem);
+                w.beginObj();
+                writeScalarRange(w, gs, SECTION_START[SEC_GPU], SECTION_END[SEC_GPU]);
+                w.endObj();
             }
         }
         w.endObj();
     }
 
-    private static void writeDisplayAndInput(JsonWriter w, DisplayAndInputSettings d) {
-        w.beginObj();
-        if (d.appLang != null) w.fieldStr("appLang", I18n.normalizeConfiguredTag(d.appLang));
-        if (d.theme != null) w.fieldStr("theme", normalizeTheme(d.theme));
-        if (d.statusBarMode != null) w.fieldStr("statusBarMode", ViewportLayoutLogic.normalizeStatusBarMode(d.statusBarMode));
-        if (d.cutoutMaxDp != null) w.fieldInt("cutoutMaxDp", ViewportLayoutLogic.normalizeCutoutMaxDp(d.cutoutMaxDp));
-        if (d.imeMode != null) w.fieldStr("imeMode", ImePolicyLogic.normalizeImeMode(d.imeMode));
-        if (d.backMode != null) w.fieldStr("backMode", ViewportLayoutLogic.normalizeBackMode(d.backMode));
-        if (d.hudEnabled != null) w.fieldBool("hudEnabled", d.hudEnabled);
-        if (d.hudPosition != null) w.fieldStr("hudPosition", HudLogic.normalizePosition(d.hudPosition));
-        if (d.extDisplayMode != null) w.fieldStr("extDisplayMode", ExternalDisplayLogic.normalizeExtDisplayMode(d.extDisplayMode));
-        if (d.extAutoProject != null) w.fieldBool("extAutoProject", d.extAutoProject);
-        if (d.extResolution != null) w.fieldStr("extResolution", ExternalDisplayLogic.normalizeResMode(d.extResolution));
-        if (d.extOledDim != null) w.fieldBool("extOledDim", d.extOledDim);
-        if (d.extModBarRight != null) w.fieldBool("extModBarRight", d.extModBarRight);
-        if (d.extDockPos != null) w.fieldStr("extDockPos", ExternalDisplayLogic.normalizeDockPos(d.extDockPos));
-        if (d.extHwKbdMode != null) w.fieldStr("extHwKbdMode", ExternalDisplayLogic.normalizeHwKbdMode(d.extHwKbdMode));
-        if (d.localHwKbdMode != null) w.fieldStr("localHwKbdMode", ExternalDisplayLogic.normalizeHwKbdMode(d.localHwKbdMode));
-        if (d.localHwKbdImeWindow != null) w.fieldStr("localHwKbdImeWindow", ImePolicyLogic.normalizeHwKbdImeWindowMode(d.localHwKbdImeWindow));
-        if (d.fileDialogMode != null) w.fieldStr("fileDialogMode", ExternalDisplayLogic.normalizeFileDialogMode(d.fileDialogMode));
-        if (d.castCodec != null) w.fieldStr("castCodec", CastProtocolLogic.normalizeCodecPref(d.castCodec));
-        if (d.castResCap != null) w.fieldStr("castResCap", CastAtlasLogic.normalizeResCap(d.castResCap));
-        if (d.touchMode != null) w.fieldStr("touchMode", normalizeTouchMode(d.touchMode));
-        if (d.trackpadSensitivity != null) w.fieldFloat("trackpadSensitivity", clampTrackpadSensitivity(d.trackpadSensitivity));
-        if (d.trackpadNaturalScroll != null) w.fieldBool("trackpadNaturalScroll", d.trackpadNaturalScroll);
-        if (d.trackpadTapClick != null) w.fieldBool("trackpadTapClick", d.trackpadTapClick);
-        if (d.modRailEnabled != null) w.fieldBool("modRailEnabled", d.modRailEnabled);
-        if (d.modRailRight != null) w.fieldBool("modRailRight", d.modRailRight);
-        if (d.modRailY != null) w.fieldFloat("modRailY", clampUnit(d.modRailY, 0.5f));
-        if (d.threeFingerMmb != null) w.fieldBool("threeFingerMmb", d.threeFingerMmb);
-        if (d.keybindings != null) w.fieldStr("keybindings", KeybindingLogic.Config.decode(d.keybindings).encode());
-        if (d.keyBridgeScope != null) w.fieldStr("keyBridgeScope", KeyBridgeLogic.normalizeScope(d.keyBridgeScope));
-        if (d.gamepadEnabled != null) w.fieldBool("gamepadEnabled", d.gamepadEnabled);
-        if (d.gamepadRumbleEnabled != null) w.fieldBool("gamepadRumbleEnabled", d.gamepadRumbleEnabled);
-        if (d.audioFocusPolicy != null) w.fieldStr("audioFocusPolicy", AudioFocusLogic.normalizePolicy(d.audioFocusPolicy));
-        if (d.micEnabled != null) w.fieldBool("micEnabled", d.micEnabled);
-        if (d.micPreset != null) w.fieldStr("micPreset", AudioFocusLogic.normalizeMicPreset(d.micPreset));
-        if (d.extTabletMode != null) w.fieldStr("extTabletMode", GraphicsTabletLogic.normalizeMode(d.extTabletMode));
-        if (d.extTabletProportions != null) w.fieldBool("extTabletProportions", d.extTabletProportions);
-        if (d.extTabletAreaScale != null) w.fieldFloat("extTabletAreaScale", GraphicsTabletLogic.clampAreaScale(d.extTabletAreaScale));
-        if (d.extTabletCursorStyle != null) w.fieldStr("extTabletCursorStyle", GraphicsTabletLogic.normalizeCursorStyle(d.extTabletCursorStyle));
-        if (d.extTabletLeftHanded != null) w.fieldBool("extTabletLeftHanded", d.extTabletLeftHanded);
-        if (d.extTabletHideDock != null) w.fieldBool("extTabletHideDock", d.extTabletHideDock);
-        if (d.keepCpuAwake != null) w.fieldBool("keepCpuAwake", d.keepCpuAwake);
-        w.endObj();
+    private static void writeScalarRange(JsonWriter w, GlobalSettings gs, int from, int to) {
+        for (int i = from; i < to; i++) {
+            Object raw = gs.values[i];
+            if (raw == null) continue;
+            ScalarField f = SCALAR_FIELDS[i];
+            switch (f.type) {
+                case TYPE_STRING: {
+                    String s = (String) raw;
+                    if ((f.flags & FLAG_OMIT_EMPTY_RAW) != 0 && s.isEmpty()) break;
+                    String norm = normalizeString(f.normId, s, null);
+                    if ((f.flags & FLAG_OMIT_EMPTY_NORM) != 0 && (norm == null || norm.isEmpty())) break;
+                    w.fieldStr(f.jsonKey, norm);
+                    break;
+                }
+                case TYPE_BOOL:
+                    w.fieldBool(f.jsonKey, (Boolean) raw);
+                    break;
+                case TYPE_INT:
+                    w.fieldInt(f.jsonKey, normalizeInt(f.normId, (Integer) raw));
+                    break;
+                case TYPE_FLOAT:
+                    w.fieldFloat(f.jsonKey, normalizeFloat(f.normId, (Float) raw));
+                    break;
+                default:
+                    break;
+            }
+        }
     }
 
-    private static void writeNetworkAndMirrors(JsonWriter w, NetworkAndMirrorsSettings n) {
+    private static void writeNetworkAndMirrors(JsonWriter w, GlobalSettings gs) {
         w.beginObj();
-        if (n.mirror != null && !n.mirror.isEmpty()) w.fieldStr("mirror", sanitizeSingleLine(n.mirror, 64));
-        if (n.syncMirrors != null) w.fieldBool("syncMirrors", n.syncMirrors);
-        if (n.githubMirrorMode != null) w.fieldStr("githubMirrorMode", normalizeGithubMirrorMode(n.githubMirrorMode));
-        if (n.githubCustomMirror != null && !n.githubCustomMirror.isEmpty()) {
-            String gm = MirrorLogic.normalizeUrl(n.githubCustomMirror);
-            if (!gm.isEmpty()) w.fieldStr("githubCustomMirror", gm);
-        }
-        if (n.userAgent != null && !n.userAgent.isEmpty()) {
-            String ua = MirrorLogic.sanitizeHeaderValue(n.userAgent);
-            if (!ua.isEmpty()) w.fieldStr("userAgent", ua);
-        }
-        if (n.autoCheckUpdates != null) w.fieldBool("autoCheckUpdates", n.autoCheckUpdates);
-        if (n.updatesWifiOnly != null) w.fieldBool("updatesWifiOnly", n.updatesWifiOnly);
-        if (n.proxy != null && !n.proxy.isEmpty()) {
-            String px = GuestConfigLogic.normalizeProxySpec(n.proxy);
-            if (px != null && !px.isEmpty()) w.fieldStr("proxy", px);
-        }
-        if (!n.customMirrors.isEmpty()) {
+        writeScalarRange(w, gs, SECTION_START[SEC_NETWORK], SECTION_END[SEC_NETWORK]);
+        if (!gs.customMirrors.isEmpty()) {
             w.key("customMirrors");
             w.beginArr();
             int cnt = 0;
-            for (MirrorLogic.MirrorSpec m : n.customMirrors) {
-                if (m == null || m.builtin || m.id.isEmpty() || MirrorLogic.isBuiltinId(m.id) || !m.hasAnyUrl()) continue;
+            for (MirrorLogic.MirrorSpec m : gs.customMirrors) {
+                if (!m.isComplete() || MirrorLogic.isBuiltinId(m.id)) continue;
                 if (cnt++ >= MAX_CUSTOM_MIRRORS) break;
                 w.arrElem();
                 w.beginObj();
                 w.fieldStr("id", m.id);
                 w.fieldStr("name", m.name);
-                if (!m.baseUrl.isEmpty()) w.fieldStr("baseUrl", m.baseUrl);
-                if (!m.alpine.isEmpty()) w.fieldStr("alpine", m.alpine);
-                if (!m.nix.isEmpty()) w.fieldStr("nix", m.nix);
+                w.fieldStr("store", m.store);
+                w.fieldStr("channels", m.channels);
                 w.endObj();
             }
             w.endArr();
         }
-        if (!n.extraCaches.isEmpty()) {
+        if (!gs.extraCaches.isEmpty()) {
             w.key("extraCaches");
             w.beginArr();
             int cnt = 0;
-            for (MirrorLogic.ExtraCacheSpec c : n.extraCaches) {
+            for (MirrorLogic.ExtraCacheSpec c : gs.extraCaches) {
                 if (c == null || c.id.isEmpty() || c.url.isEmpty()) continue;
                 if (cnt++ >= MAX_EXTRA_CACHES) break;
                 w.arrElem();
@@ -673,11 +758,11 @@ public final class ConfigBundleLogic {
             }
             w.endArr();
         }
-        if (!n.customSources.isEmpty()) {
+        if (!gs.customSources.isEmpty()) {
             w.key("customSources");
             w.beginArr();
             int cnt = 0;
-            for (NixStoreLogic.SourceSpec s : n.customSources) {
+            for (NixStoreLogic.SourceSpec s : gs.customSources) {
                 if (s == null || s.builtin || !NixStoreLogic.isValidSourceId(s.id)
                         || NixStoreLogic.isBuiltinSourceId(s.id) || s.flakeUrl.isEmpty()) continue;
                 if (cnt++ >= MAX_CUSTOM_SOURCES) break;
@@ -693,47 +778,11 @@ public final class ConfigBundleLogic {
             }
             w.endArr();
         }
-        if (!n.customTemplateSources.isEmpty()) {
-            w.key("customTemplateSources");
-            w.beginArr();
-            int cnt = 0;
-            for (TemplateSourceLogic.TemplateSourceSpec ts : n.customTemplateSources) {
-                if (ts == null || !ts.isValidCustom()) continue;
-                if (cnt++ >= TemplateSourceLogic.MAX_CUSTOM_SOURCES) break;
-                w.arrElem();
-                w.beginObj();
-                w.fieldStr("id", ts.id);
-                w.fieldStr("name", ts.name);
-                w.fieldStr("url", ts.url);
-                w.endObj();
-            }
-            w.endArr();
-        }
-        w.endObj();
-    }
-
-    private static void writeGpuAndSystem(JsonWriter w, GpuAndSystemSettings g) {
-        w.beginObj();
-        if (g.hostGpuMode != null) w.fieldStr("hostGpuMode", GuestConfigLogic.normalizeHostGpuMode(g.hostGpuMode));
-        if (g.zink != null) w.fieldBool("zink", g.zink);
-        if (g.compatGlycin != null) w.fieldBool("compatGlycin", g.compatGlycin);
-        if (g.compatSandbox != null) w.fieldBool("compatSandbox", g.compatSandbox);
-        if (g.experimentalVgbm != null) w.fieldBool("experimentalVgbm", g.experimentalVgbm);
-        if (g.allowDataControl != null) w.fieldBool("allowDataControl", g.allowDataControl);
-        if (g.lang != null) w.fieldStr("lang", GuestConfigLogic.sanitizeLang(g.lang));
-        if (g.vkIcd != null && !g.vkIcd.isEmpty()) {
-            String icd = GuestConfigLogic.normalizeVkIcdSpec(g.vkIcd);
-            if (icd != null && !icd.isEmpty()) w.fieldStr("vkIcd", icd);
-        }
-        if (g.binds != null && !g.binds.isEmpty()) {
-            String cleanBinds = sanitizeBindLines(g.binds, null, null);
-            if (!cleanBinds.isEmpty()) w.fieldStr("binds", cleanBinds);
-        }
         w.endObj();
     }
 
     private static void writeInstanceContent(JsonWriter w, InstanceBundle ib, boolean includeBackupSensitive) {
-        String name = sanitizeSingleLine(ib.name, 64);
+        String name = TemplateLogic.sanitizeSingleLine(ib.name, 64);
         String desc = sanitizeShortText(ib.description, 500);
         if (!name.isEmpty()) w.fieldStr("name", name);
         if (!desc.isEmpty()) w.fieldStr("description", desc);
@@ -743,7 +792,7 @@ public final class ConfigBundleLogic {
         w.beginArr();
         Set<String> seenPkgs = new HashSet<>();
         int pkgCount = 0;
-        for (PackageSpec p : ib.packages) {
+        for (TemplateLogic.TemplatePkg p : ib.packages) {
             if (p == null || !p.isValid()) continue;
             if (!seenPkgs.add(p.sourceId + "#" + p.attr)) continue;
             if (pkgCount++ >= MAX_PACKAGES) break;
@@ -762,7 +811,7 @@ public final class ConfigBundleLogic {
         if (ib.fakeRoot != null) w.fieldBool("fakeRoot", ib.fakeRoot);
         String user = GuestConfigLogic.sanitizeUsername(ib.username);
         if (!user.isEmpty()) w.fieldStr("username", user);
-        String sh = sanitizeShell(ib.shell);
+        String sh = TemplateLogic.sanitizeShell(ib.shell);
         if (!sh.isEmpty()) w.fieldStr("shell", sh);
         String lg = GuestConfigLogic.sanitizeLang(ib.lang);
         if (!lg.isEmpty()) w.fieldStr("lang", lg);
@@ -775,7 +824,7 @@ public final class ConfigBundleLogic {
         if (sc > 0) w.fieldInt("scale120", sc);
         String safeEnv = GuestConfigLogic.filterSafeExtraEnv(ib.extraEnv);
         if (!safeEnv.isEmpty()) w.fieldStr("extraEnv", safeEnv);
-        String mid = sanitizeSingleLine(ib.mirrorId, 64);
+        String mid = TemplateLogic.sanitizeSingleLine(ib.mirrorId, 64);
         if (!mid.isEmpty()) w.fieldStr("mirrorId", mid);
         if (ib.sharedSsh != null) w.fieldBool("sharedSsh", ib.sharedSsh);
         if (includeBackupSensitive) {
@@ -791,14 +840,14 @@ public final class ConfigBundleLogic {
         w.key("appOverrides");
         w.beginObj();
         int ovCnt = 0;
-        for (Map.Entry<String, AppOverrideSpec> e : ib.appOverrides.entrySet()) {
-            String key = sanitizeSingleLine(e.getKey(), 200);
-            AppOverrideSpec ov = e.getValue();
+        for (Map.Entry<String, TemplateLogic.TemplateAppOverride> e : ib.appOverrides.entrySet()) {
+            String key = TemplateLogic.sanitizeSingleLine(e.getKey(), 200);
+            TemplateLogic.TemplateAppOverride ov = e.getValue();
             if (key.isEmpty() || ov == null || ov.isEmpty()) continue;
             if (ovCnt++ >= MAX_OVERRIDES) break;
             w.key(key);
             w.beginObj();
-            String args = sanitizeSingleLine(ov.extraArgs, 1024);
+            String args = TemplateLogic.sanitizeSingleLine(ov.extraArgs, 1024);
             if (!args.isEmpty()) w.fieldStr("extraArgs", args);
             String env = GuestConfigLogic.filterSafeExtraEnv(ov.extraEnv);
             if (!env.isEmpty()) w.fieldStr("extraEnv", env);
@@ -826,7 +875,7 @@ public final class ConfigBundleLogic {
         w.beginArr();
         Set<String> seenCa = new HashSet<>();
         int caCnt = 0;
-        for (CustomAppSpec ca : ib.customApps) {
+        for (TemplateLogic.TemplateCustomApp ca : ib.customApps) {
             if (ca == null || !ca.isValid() || !seenCa.add(ca.key)) continue;
             if (caCnt++ >= MAX_CUSTOM_APPS) break;
             w.arrElem();
@@ -848,8 +897,7 @@ public final class ConfigBundleLogic {
     }
 
     /**
-     * Parses either a v1 {@code "oronix-config"} bundle ({@code kind: "instance"} or {@code "backup"})
-     * or a raw standalone preset JSON (backward compatibility). Strictly validates size, schema,
+     * Parses an {@code "oronix-config"} bundle ({@code kind: "instance"} or {@code "backup"}). Strictly validates size, schema,
      * and every field while hard-blocking dangerous environment variables and untrusted build flags.
      */
     public static ConfigBundle parseJson(String json, boolean preferChinese) throws IOException {
@@ -881,14 +929,9 @@ public final class ConfigBundleLogic {
 
         boolean hasSchema = false;
         int schemaVer = -1;
-        boolean hasFormat = false;
         String format = "";
         boolean hasKind = false;
         String kind = "";
-        boolean hasPresetsArray = false;
-        boolean hasGlobalSettings = false;
-        boolean hasInstancesArray = false;
-        boolean hasStandaloneFields = false;
 
         ConfigBundle bundle = new ConfigBundle();
         InstanceBundle topInstance = new InstanceBundle();
@@ -901,7 +944,6 @@ public final class ConfigBundleLogic {
                 hasSchema = true;
                 schemaVer = readStrictInt(js);
             } else if ("format".equals(k)) {
-                hasFormat = true;
                 if (js.peekNonWs() == '"') format = js.readString().trim();
                 else { js.skipValue(0); format = ""; }
             } else if ("kind".equals(k)) {
@@ -912,47 +954,33 @@ public final class ConfigBundleLogic {
                 long ts = js.readLongOrSkip();
                 if (ts > 0L) bundle.exportedAtMs = ts;
             } else if ("appVersion".equals(k) && js.peekNonWs() == '"') {
-                bundle.appVersion = sanitizeSingleLine(js.readString(), 64);
-            } else if ("presets".equals(k) && js.peekNonWs() == '[') {
-                hasPresetsArray = true;
-                js.skipValue(0);
+                bundle.appVersion = TemplateLogic.sanitizeSingleLine(js.readString(), 64);
             } else if ("globalSettings".equals(k) && js.peekNonWs() == '{') {
-                hasGlobalSettings = true;
                 readGlobalSettings(js, bundle.globalSettings, bundle.blockedWarnings);
             } else if ("instances".equals(k) && js.peekNonWs() == '[') {
-                hasInstancesArray = true;
                 readInstancesArray(js, bundle.instances, bundle.blockedWarnings, preferChinese);
             } else if ("name".equals(k)) {
-                String val = sanitizeSingleLine(readLocalizedText(js, preferChinese), 64);
+                String val = TemplateLogic.sanitizeSingleLine(TemplateLogic.readLocalizedText(js, preferChinese), 64);
                 if (!val.isEmpty()) topInstance.name = val;
             } else if ("suggestedName".equals(k) && js.peekNonWs() == '"') {
-                suggestedName = sanitizeSingleLine(js.readString(), 64);
+                suggestedName = TemplateLogic.sanitizeSingleLine(js.readString(), 64);
             } else if ("description".equals(k)) {
-                topInstance.description = sanitizeShortText(readLocalizedText(js, preferChinese), 500);
+                topInstance.description = sanitizeShortText(TemplateLogic.readLocalizedText(js, preferChinese), 500);
             } else if ("baseProfile".equals(k) && js.peekNonWs() == '"') {
                 String bp = TemplateLogic.parseOptionalBaseProfile(js.readString());
-                if (!bp.isEmpty()) {
-                    topInstance.baseProfile = bp;
-                    hasStandaloneFields = true;
-                }
+                if (!bp.isEmpty()) topInstance.baseProfile = bp;
             } else if ("guestGpuMode".equals(k) && js.peekNonWs() == '"') {
                 String ggm = GuestConfigLogic.normalizeBundleGuestGpuMode(js.readString());
-                if (!ggm.isEmpty()) {
-                    topInstance.guestGpuMode = ggm;
-                    hasStandaloneFields = true;
-                }
+                if (!ggm.isEmpty()) topInstance.guestGpuMode = ggm;
             } else if ("packages".equals(k) && js.peekNonWs() == '[') {
-                hasStandaloneFields = true;
-                readPackages(js, topInstance.packages, topInstance.effectiveDisplayName(), bundle.blockedWarnings);
+                readPackages(js, topInstance.packages);
             } else if ("instance".equals(k) && js.peekNonWs() == '{') {
-                hasStandaloneFields = true;
                 readInstanceFields(js, topInstance, false, bundle.blockedWarnings);
             } else if ("appOverrides".equals(k) && js.peekNonWs() == '{') {
-                hasStandaloneFields = true;
-                readAppOverrides(js, topInstance.appOverrides, topInstance.effectiveDisplayName(), bundle.blockedWarnings);
+                TemplateLogic.readAppOverrides(js, topInstance.appOverrides, MAX_OVERRIDES, true, 1024,
+                    null, topInstance.effectiveDisplayName() + ".appOverrides", bundle.blockedWarnings);
             } else if ("customApps".equals(k) && js.peekNonWs() == '[') {
-                hasStandaloneFields = true;
-                readCustomApps(js, topInstance.customApps);
+                TemplateLogic.readCustomApps(js, topInstance.customApps, MAX_CUSTOM_APPS, 1024);
             } else {
                 js.skipValue(0);
             }
@@ -962,64 +990,33 @@ public final class ConfigBundleLogic {
             throw new IOException("trailing data after JSON object");
         }
 
-        if (hasFormat) {
-            if (!FORMAT_ID.equals(format)) {
-                throw new BundleFormatException(I18n.t(S.setsec_backup_err_format));
-            }
-            if (!hasSchema || schemaVer != SCHEMA_VERSION) {
-                throw new BundleFormatException(I18n.t(S.setsec_backup_err_schema, schemaVer));
-            }
-            if (!hasKind || (!KIND_INSTANCE.equals(kind) && !KIND_BACKUP.equals(kind))) {
-                throw new BundleFormatException(I18n.t(S.setsec_backup_err_kind, kind));
-            }
-            bundle.format = FORMAT_ID;
-            bundle.schemaVersion = SCHEMA_VERSION;
-            bundle.kind = kind;
-            if (KIND_INSTANCE.equals(kind)) {
-                if (topInstance.name.isEmpty() && !suggestedName.isEmpty()) topInstance.name = suggestedName;
-                /* Share bundles never carry machine-local proxy/binds/vkIcd. */
-                topInstance.proxy = "";
-                topInstance.binds = "";
-                topInstance.vkIcd = "";
-                if (!topInstance.hasAnythingToImport()) {
-                    throw new BundleFormatException(I18n.t(S.setsec_backup_err_nothing));
-                }
-                bundle.instance = topInstance;
-            } else {
-                if (bundle.globalSettings.isEmpty() && bundle.instances.isEmpty()) {
-                    throw new BundleFormatException(I18n.t(S.setsec_backup_err_nothing));
-                }
-            }
-            return bundle;
+        if (!FORMAT_ID.equals(format)) {
+            throw new BundleFormatException(I18n.t(S.setsec_backup_err_format));
         }
-
-        /* Backward-compatible standalone raw preset JSON (no "format" field). */
-        if (hasPresetsArray && !hasStandaloneFields) {
-            throw new BundleFormatException(I18n.t(S.setsec_backup_err_catalog_not_bundle));
-        }
-        if (hasSchema && schemaVer != SCHEMA_VERSION) {
+        if (!hasSchema || schemaVer != SCHEMA_VERSION) {
             throw new BundleFormatException(I18n.t(S.setsec_backup_err_schema, schemaVer));
         }
-        if (hasStandaloneFields && topInstance.hasAnythingToImport()) {
-            bundle.format = FORMAT_ID;
-            bundle.schemaVersion = SCHEMA_VERSION;
-            bundle.kind = KIND_INSTANCE;
-            bundle.legacyRawPreset = true;
+        if (!hasKind || (!KIND_INSTANCE.equals(kind) && !KIND_BACKUP.equals(kind))) {
+            throw new BundleFormatException(I18n.t(S.setsec_backup_err_kind, kind));
+        }
+        bundle.format = FORMAT_ID;
+        bundle.schemaVersion = SCHEMA_VERSION;
+        bundle.kind = kind;
+        if (KIND_INSTANCE.equals(kind)) {
             if (topInstance.name.isEmpty() && !suggestedName.isEmpty()) topInstance.name = suggestedName;
+            /* Share bundles never carry machine-local proxy/binds/vkIcd. */
             topInstance.proxy = "";
             topInstance.binds = "";
             topInstance.vkIcd = "";
+            if (!topInstance.hasAnythingToImport()) {
+                throw new BundleFormatException(I18n.t(S.setsec_backup_err_nothing));
+            }
             bundle.instance = topInstance;
-            return bundle;
+        } else if (bundle.globalSettings.isEmpty() && bundle.instances.isEmpty()) {
+            throw new BundleFormatException(I18n.t(S.setsec_backup_err_nothing));
         }
-        if ((hasGlobalSettings || hasInstancesArray)
-                && (!bundle.globalSettings.isEmpty() || !bundle.instances.isEmpty())) {
-            bundle.format = FORMAT_ID;
-            bundle.schemaVersion = SCHEMA_VERSION;
-            bundle.kind = KIND_BACKUP;
-            return bundle;
-        }
-        throw new BundleFormatException(I18n.t(S.setsec_backup_err_nothing));
+        return bundle;
+
     }
 
     private static int readStrictInt(JsonStream js) throws IOException {
@@ -1031,13 +1028,6 @@ public final class ConfigBundleLogic {
         }
         js.skipValue(0);
         return -1;
-    }
-
-    private static Boolean readNullableBool(JsonStream js) throws IOException {
-        int b = js.peekNonWs();
-        if (b == 't' || b == 'f') return js.readBooleanOrSkip();
-        js.skipValue(0);
-        return null;
     }
 
     private static Float readNullableFloat(JsonStream js) throws IOException {
@@ -1061,54 +1051,17 @@ public final class ConfigBundleLogic {
         return null;
     }
 
-    private static String readLocalizedText(JsonStream js, boolean preferChinese) throws IOException {
-        int b = js.peekNonWs();
-        if (b == '"') return js.readString().trim();
-        if (b != '{') {
-            js.skipValue(0);
-            return "";
-        }
-        js.expect('{');
-        String en = "", zhCn = "", zhAny = "", first = "";
-        while (!js.tryConsume('}')) {
-            String langKey = js.readString().trim();
-            js.expect(':');
-            if (js.peekNonWs() == '"') {
-                String val = js.readString().trim();
-                if (!val.isEmpty()) {
-                    if (first.isEmpty()) first = val;
-                    if ("en".equalsIgnoreCase(langKey)) en = val;
-                    else if ("zh-CN".equalsIgnoreCase(langKey)) zhCn = val;
-                    else if (zhAny.isEmpty() && ("zh".equalsIgnoreCase(langKey)
-                            || langKey.toLowerCase(Locale.ROOT).startsWith("zh-"))) {
-                        zhAny = val;
-                    }
-                }
-            } else {
-                js.skipValue(0);
-            }
-            if (!js.tryConsume(',')) { js.expect('}'); break; }
-        }
-        if (preferChinese) {
-            if (!zhCn.isEmpty()) return zhCn;
-            if (!zhAny.isEmpty()) return zhAny;
-        }
-        return !en.isEmpty() ? en : first;
-    }
-
     private static void readGlobalSettings(JsonStream js, GlobalSettings gs, List<String> blocked) throws IOException {
         js.expect('{');
         while (!js.tryConsume('}')) {
             String k = js.readString();
             js.expect(':');
             if ("displayAndInput".equals(k) && js.peekNonWs() == '{') {
-                readDisplayAndInput(js, gs.displayAndInput);
+                readScalarObject(js, gs, SEC_DISPLAY, null);
             } else if ("networkAndMirrors".equals(k) && js.peekNonWs() == '{') {
-                readNetworkAndMirrors(js, gs.networkAndMirrors);
-            } else if ("networkSensitive".equals(k) && js.peekNonWs() == '{') {
-                readNetworkSensitive(js, gs.networkAndMirrors);
+                readNetworkAndMirrors(js, gs);
             } else if ("gpuAndSystem".equals(k) && js.peekNonWs() == '{') {
-                readGpuAndSystem(js, gs.gpuAndSystem, blocked);
+                readScalarObject(js, gs, SEC_GPU, blocked);
             } else {
                 js.skipValue(0);
             }
@@ -1116,112 +1069,73 @@ public final class ConfigBundleLogic {
         }
     }
 
-    private static void readDisplayAndInput(JsonStream js, DisplayAndInputSettings d) throws IOException {
+    private static void readScalarObject(JsonStream js, GlobalSettings gs, int section,
+                                         List<String> blocked) throws IOException {
         js.expect('{');
         while (!js.tryConsume('}')) {
             String k = js.readString();
             js.expect(':');
-            if ("appLang".equals(k) && js.peekNonWs() == '"') d.appLang = I18n.normalizeConfiguredTag(js.readString());
-            else if ("theme".equals(k) && js.peekNonWs() == '"') d.theme = normalizeTheme(js.readString());
-            else if ("statusBarMode".equals(k) && js.peekNonWs() == '"') d.statusBarMode = ViewportLayoutLogic.normalizeStatusBarMode(js.readString());
-            else if ("cutoutMaxDp".equals(k)) {
+            ScalarField f = SCALAR_BY_KEY.get(k);
+            if (f != null && f.section == section) {
+                readScalarValue(js, gs, f, blocked);
+            } else {
+                js.skipValue(0);
+            }
+            if (!js.tryConsume(',')) { js.expect('}'); break; }
+        }
+    }
+
+    private static void readScalarValue(JsonStream js, GlobalSettings gs, ScalarField f,
+                                        List<String> blocked) throws IOException {
+        switch (f.type) {
+            case TYPE_STRING:
+                if (js.peekNonWs() == '"') {
+                    String norm = normalizeString(f.normId, js.readString(), blocked);
+                    if (norm != null || (f.flags & FLAG_KEEP_PREV_ON_NULL) == 0) {
+                        gs.values[f.index] = norm;
+                    }
+                } else {
+                    js.skipValue(0);
+                }
+                break;
+            case TYPE_BOOL:
+                gs.values[f.index] = TemplateLogic.readNullableBool(js);
+                break;
+            case TYPE_INT: {
                 Integer v = readNullableInt(js);
-                if (v != null) d.cutoutMaxDp = ViewportLayoutLogic.normalizeCutoutMaxDp(v);
-            } else if ("imeMode".equals(k) && js.peekNonWs() == '"') d.imeMode = ImePolicyLogic.normalizeImeMode(js.readString());
-            else if ("backMode".equals(k) && js.peekNonWs() == '"') d.backMode = ViewportLayoutLogic.normalizeBackMode(js.readString());
-            else if ("hudEnabled".equals(k)) d.hudEnabled = readNullableBool(js);
-            else if ("hudPosition".equals(k) && js.peekNonWs() == '"') d.hudPosition = HudLogic.normalizePosition(js.readString());
-            else if ("extDisplayMode".equals(k) && js.peekNonWs() == '"') d.extDisplayMode = ExternalDisplayLogic.normalizeExtDisplayMode(js.readString());
-            else if ("extAutoProject".equals(k)) d.extAutoProject = readNullableBool(js);
-            else if ("extResolution".equals(k) && js.peekNonWs() == '"') d.extResolution = ExternalDisplayLogic.normalizeResMode(js.readString());
-            else if ("extOledDim".equals(k)) d.extOledDim = readNullableBool(js);
-            else if ("extModBarRight".equals(k)) d.extModBarRight = readNullableBool(js);
-            else if ("extDockPos".equals(k) && js.peekNonWs() == '"') d.extDockPos = ExternalDisplayLogic.normalizeDockPos(js.readString());
-            else if ("extHwKbdMode".equals(k) && js.peekNonWs() == '"') d.extHwKbdMode = ExternalDisplayLogic.normalizeHwKbdMode(js.readString());
-            else if ("localHwKbdMode".equals(k) && js.peekNonWs() == '"') d.localHwKbdMode = ExternalDisplayLogic.normalizeHwKbdMode(js.readString());
-            else if ("localHwKbdImeWindow".equals(k) && js.peekNonWs() == '"') d.localHwKbdImeWindow = ImePolicyLogic.normalizeHwKbdImeWindowMode(js.readString());
-            else if ("fileDialogMode".equals(k) && js.peekNonWs() == '"') d.fileDialogMode = ExternalDisplayLogic.normalizeFileDialogMode(js.readString());
-            else if ("castCodec".equals(k) && js.peekNonWs() == '"') d.castCodec = CastProtocolLogic.normalizeCodecPref(js.readString());
-            else if ("castResCap".equals(k) && js.peekNonWs() == '"') d.castResCap = CastAtlasLogic.normalizeResCap(js.readString());
-            else if ("touchMode".equals(k) && js.peekNonWs() == '"') d.touchMode = normalizeTouchMode(js.readString());
-            else if ("trackpadSensitivity".equals(k)) {
-                Float f = readNullableFloat(js);
-                if (f != null) d.trackpadSensitivity = clampTrackpadSensitivity(f);
-            } else if ("trackpadNaturalScroll".equals(k)) d.trackpadNaturalScroll = readNullableBool(js);
-            else if ("trackpadTapClick".equals(k)) d.trackpadTapClick = readNullableBool(js);
-            else if ("modRailEnabled".equals(k)) d.modRailEnabled = readNullableBool(js);
-            else if ("modRailRight".equals(k)) d.modRailRight = readNullableBool(js);
-            else if ("modRailY".equals(k)) {
-                Float f = readNullableFloat(js);
-                if (f != null) d.modRailY = clampUnit(f, 0.5f);
-            } else if ("threeFingerMmb".equals(k)) d.threeFingerMmb = readNullableBool(js);
-            else if ("keybindings".equals(k) && js.peekNonWs() == '"') {
-                d.keybindings = KeybindingLogic.Config.decode(js.readString()).encode();
-            } else if ("keyBridgeScope".equals(k) && js.peekNonWs() == '"') d.keyBridgeScope = KeyBridgeLogic.normalizeScope(js.readString());
-            else if ("gamepadEnabled".equals(k)) d.gamepadEnabled = readNullableBool(js);
-            else if ("gamepadRumbleEnabled".equals(k)) d.gamepadRumbleEnabled = readNullableBool(js);
-            else if ("audioFocusPolicy".equals(k) && js.peekNonWs() == '"') d.audioFocusPolicy = AudioFocusLogic.normalizePolicy(js.readString());
-            else if ("micEnabled".equals(k)) d.micEnabled = readNullableBool(js);
-            else if ("micPreset".equals(k) && js.peekNonWs() == '"') d.micPreset = AudioFocusLogic.normalizeMicPreset(js.readString());
-            else if ("extTabletMode".equals(k) && js.peekNonWs() == '"') d.extTabletMode = GraphicsTabletLogic.normalizeMode(js.readString());
-            else if ("extTabletProportions".equals(k)) d.extTabletProportions = readNullableBool(js);
-            else if ("extTabletAreaScale".equals(k)) {
-                Float f = readNullableFloat(js);
-                if (f != null) d.extTabletAreaScale = GraphicsTabletLogic.clampAreaScale(f);
-            } else if ("extTabletCursorStyle".equals(k) && js.peekNonWs() == '"') d.extTabletCursorStyle = GraphicsTabletLogic.normalizeCursorStyle(js.readString());
-            else if ("extTabletLeftHanded".equals(k)) d.extTabletLeftHanded = readNullableBool(js);
-            else if ("extTabletHideDock".equals(k)) d.extTabletHideDock = readNullableBool(js);
-            else if ("keepCpuAwake".equals(k)) d.keepCpuAwake = readNullableBool(js);
-            else js.skipValue(0);
-            if (!js.tryConsume(',')) { js.expect('}'); break; }
-        }
-    }
-
-    private static void readNetworkAndMirrors(JsonStream js, NetworkAndMirrorsSettings n) throws IOException {
-        js.expect('{');
-        while (!js.tryConsume('}')) {
-            String k = js.readString();
-            js.expect(':');
-            if ("mirror".equals(k) && js.peekNonWs() == '"') n.mirror = sanitizeSingleLine(js.readString(), 64);
-            else if ("syncMirrors".equals(k)) n.syncMirrors = readNullableBool(js);
-            else if ("githubMirrorMode".equals(k) && js.peekNonWs() == '"') n.githubMirrorMode = normalizeGithubMirrorMode(js.readString());
-            else if ("githubCustomMirror".equals(k) && js.peekNonWs() == '"') n.githubCustomMirror = MirrorLogic.normalizeUrl(js.readString());
-            else if ("userAgent".equals(k) && js.peekNonWs() == '"') n.userAgent = MirrorLogic.sanitizeHeaderValue(js.readString());
-            else if ("autoCheckUpdates".equals(k)) n.autoCheckUpdates = readNullableBool(js);
-            else if ("updatesWifiOnly".equals(k)) n.updatesWifiOnly = readNullableBool(js);
-            else if ("proxy".equals(k) && js.peekNonWs() == '"') {
-                String px = GuestConfigLogic.normalizeProxySpec(js.readString());
-                if (px != null) n.proxy = px;
-            } else if ("customMirrors".equals(k) && js.peekNonWs() == '[') {
-                readCustomMirrors(js, n.customMirrors);
-            } else if ("extraCaches".equals(k) && js.peekNonWs() == '[') {
-                readExtraCaches(js, n.extraCaches);
-            } else if ("customSources".equals(k) && js.peekNonWs() == '[') {
-                readCustomSources(js, n.customSources);
-            } else if ("customTemplateSources".equals(k) && js.peekNonWs() == '[') {
-                readCustomTemplateSources(js, n.customTemplateSources);
-            } else if ("castAllowRemoteProxy".equals(k)) {
-                n.castAllowRemoteProxy = readNullableBool(js);
-            } else if ("castAllowLanHttp".equals(k)) {
-                n.castAllowLanHttp = readNullableBool(js);
-            } else if ("castAllowLanLauncher".equals(k)) {
-                n.castAllowLanLauncher = readNullableBool(js);
-            } else {
-                js.skipValue(0);
+                if (v != null) gs.values[f.index] = normalizeInt(f.normId, v);
+                break;
             }
-            if (!js.tryConsume(',')) { js.expect('}'); break; }
+            case TYPE_FLOAT: {
+                Float v = readNullableFloat(js);
+                if (v != null) gs.values[f.index] = normalizeFloat(f.normId, v);
+                break;
+            }
+            default:
+                js.skipValue(0);
+                break;
         }
     }
 
-    private static void readNetworkSensitive(JsonStream js, NetworkAndMirrorsSettings n) throws IOException {
+    private static void readNetworkAndMirrors(JsonStream js, GlobalSettings gs) throws IOException {
         js.expect('{');
         while (!js.tryConsume('}')) {
             String k = js.readString();
             js.expect(':');
-            if ("castAllowRemoteProxy".equals(k)) n.castAllowRemoteProxy = readNullableBool(js);
-            else if ("castAllowLanHttp".equals(k)) n.castAllowLanHttp = readNullableBool(js);
-            else if ("castAllowLanLauncher".equals(k)) n.castAllowLanLauncher = readNullableBool(js);
-            else js.skipValue(0);
+            if ("customMirrors".equals(k) && js.peekNonWs() == '[') {
+                readCustomMirrors(js, gs.customMirrors);
+            } else if ("extraCaches".equals(k) && js.peekNonWs() == '[') {
+                readExtraCaches(js, gs.extraCaches);
+            } else if ("customSources".equals(k) && js.peekNonWs() == '[') {
+                readCustomSources(js, gs.customSources);
+            } else {
+                ScalarField f = SCALAR_BY_KEY.get(k);
+                if (f != null && f.section == SEC_NETWORK) {
+                    readScalarValue(js, gs, f, null);
+                } else {
+                    js.skipValue(0);
+                }
+            }
             if (!js.tryConsume(',')) { js.expect('}'); break; }
         }
     }
@@ -1232,20 +1146,19 @@ public final class ConfigBundleLogic {
         while (!js.tryConsume(']')) {
             if (js.peekNonWs() == '{' && out.size() < MAX_CUSTOM_MIRRORS) {
                 js.expect('{');
-                String id = "", name = "", baseUrl = "", alpine = "", nix = "";
+                String id = "", name = "", store = "", channels = "";
                 while (!js.tryConsume('}')) {
                     String k = js.readString();
                     js.expect(':');
-                    if ("id".equals(k) && js.peekNonWs() == '"') id = sanitizeSingleLine(js.readString(), 64);
-                    else if ("name".equals(k) && js.peekNonWs() == '"') name = sanitizeSingleLine(js.readString(), 128);
-                    else if ("baseUrl".equals(k) && js.peekNonWs() == '"') baseUrl = js.readString();
-                    else if ("alpine".equals(k) && js.peekNonWs() == '"') alpine = js.readString();
-                    else if ("nix".equals(k) && js.peekNonWs() == '"') nix = js.readString();
+                    if ("id".equals(k) && js.peekNonWs() == '"') id = TemplateLogic.sanitizeSingleLine(js.readString(), 64);
+                    else if ("name".equals(k) && js.peekNonWs() == '"') name = TemplateLogic.sanitizeSingleLine(js.readString(), 128);
+                    else if ("store".equals(k) && js.peekNonWs() == '"') store = js.readString();
+                    else if ("channels".equals(k) && js.peekNonWs() == '"') channels = js.readString();
                     else js.skipValue(0);
                     if (!js.tryConsume(',')) { js.expect('}'); break; }
                 }
-                MirrorLogic.MirrorSpec m = new MirrorLogic.MirrorSpec(id, name, baseUrl, alpine, nix, false);
-                if (!m.id.isEmpty() && !MirrorLogic.isBuiltinId(m.id) && m.hasAnyUrl() && seen.add(m.id)) {
+                MirrorLogic.MirrorSpec m = new MirrorLogic.MirrorSpec(id, name, store, channels);
+                if (m.isComplete() && !MirrorLogic.isBuiltinId(m.id) && seen.add(m.id)) {
                     out.add(m);
                 }
             } else {
@@ -1267,8 +1180,8 @@ public final class ConfigBundleLogic {
                 while (!js.tryConsume('}')) {
                     String k = js.readString();
                     js.expect(':');
-                    if ("id".equals(k) && js.peekNonWs() == '"') id = sanitizeSingleLine(js.readString(), 64);
-                    else if ("name".equals(k) && js.peekNonWs() == '"') name = sanitizeSingleLine(js.readString(), 128);
+                    if ("id".equals(k) && js.peekNonWs() == '"') id = TemplateLogic.sanitizeSingleLine(js.readString(), 64);
+                    else if ("name".equals(k) && js.peekNonWs() == '"') name = TemplateLogic.sanitizeSingleLine(js.readString(), 128);
                     else if ("url".equals(k) && js.peekNonWs() == '"') url = js.readString();
                     else if ("publicKey".equals(k) && js.peekNonWs() == '"') publicKey = js.readString();
                     else if ("priority".equals(k)) priority = (int) js.readLongOrSkip();
@@ -1276,17 +1189,9 @@ public final class ConfigBundleLogic {
                     else js.skipValue(0);
                     if (!js.tryConsume(',')) { js.expect('}'); break; }
                 }
-                if (id.isEmpty() || !seen.add(id)) {
-                    /* skip invalid or duplicate */
-                } else if (MirrorLogic.isBuiltinExtraCacheId(id)) {
-                    /* Built-in caches keep their pinned official URL & public key; only toggle/priority are portable. */
-                    MirrorLogic.ExtraCacheSpec b = MirrorLogic.BUILTIN_HONKAI_CACHE;
-                    out.add(new MirrorLogic.ExtraCacheSpec(b.id, b.name, b.url, b.publicKey, priority, enabled, true));
-                } else {
-                    String cleanKey = MirrorLogic.isValidPublicKey(publicKey) ? publicKey.trim() : "";
-                    MirrorLogic.ExtraCacheSpec c = new MirrorLogic.ExtraCacheSpec(id, name, url, cleanKey, priority, enabled, false);
-                    if (!c.url.isEmpty()) out.add(c);
-                }
+                String cleanKey = MirrorLogic.isValidPublicKey(publicKey) ? publicKey.trim() : "";
+                MirrorLogic.ExtraCacheSpec c = new MirrorLogic.ExtraCacheSpec(id, name, url, cleanKey, priority, enabled);
+                if (!c.id.isEmpty() && !c.url.isEmpty() && seen.add(c.id)) out.add(c);
             } else {
                 js.skipValue(0);
             }
@@ -1305,11 +1210,11 @@ public final class ConfigBundleLogic {
                     String k = js.readString();
                     js.expect(':');
                     if ("id".equals(k) && js.peekNonWs() == '"') id = js.readString().trim();
-                    else if ("name".equals(k) && js.peekNonWs() == '"') name = sanitizeSingleLine(js.readString(), 128);
+                    else if ("name".equals(k) && js.peekNonWs() == '"') name = TemplateLogic.sanitizeSingleLine(js.readString(), 128);
                     else if ("flakeUrl".equals(k) && js.peekNonWs() == '"') flakeUrl = js.readString();
                     else if ("indexUrl".equals(k) && js.peekNonWs() == '"') indexUrl = js.readString();
-                    else if ("attrStripPrefix".equals(k) && js.peekNonWs() == '"') strip = sanitizeSingleLine(js.readString(), 128);
-                    else if ("cacheId".equals(k) && js.peekNonWs() == '"') cacheId = sanitizeSingleLine(js.readString(), 64);
+                    else if ("attrStripPrefix".equals(k) && js.peekNonWs() == '"') strip = TemplateLogic.sanitizeSingleLine(js.readString(), 128);
+                    else if ("cacheId".equals(k) && js.peekNonWs() == '"') cacheId = TemplateLogic.sanitizeSingleLine(js.readString(), 64);
                     else js.skipValue(0);
                     if (!js.tryConsume(',')) { js.expect('}'); break; }
                 }
@@ -1322,59 +1227,6 @@ public final class ConfigBundleLogic {
                 js.skipValue(0);
             }
             if (!js.tryConsume(',')) { js.expect(']'); break; }
-        }
-    }
-
-    private static void readCustomTemplateSources(JsonStream js, List<TemplateSourceLogic.TemplateSourceSpec> out) throws IOException {
-        js.expect('[');
-        Set<String> seenIds = new HashSet<>();
-        Set<String> seenUrls = new HashSet<>();
-        while (!js.tryConsume(']')) {
-            if (js.peekNonWs() == '{' && out.size() < TemplateSourceLogic.MAX_CUSTOM_SOURCES) {
-                js.expect('{');
-                String id = "", name = "", url = "";
-                while (!js.tryConsume('}')) {
-                    String k = js.readString();
-                    js.expect(':');
-                    if ("id".equals(k) && js.peekNonWs() == '"') id = js.readString().trim();
-                    else if ("name".equals(k) && js.peekNonWs() == '"') name = js.readString();
-                    else if ("url".equals(k) && js.peekNonWs() == '"') url = js.readString();
-                    else js.skipValue(0);
-                    if (!js.tryConsume(',')) { js.expect('}'); break; }
-                }
-                TemplateSourceLogic.TemplateSourceSpec ts = new TemplateSourceLogic.TemplateSourceSpec(id, name, url, false);
-                if (ts.isValidCustom() && !TemplateLogic.CATALOG_URL.equals(ts.url)
-                        && seenIds.add(ts.id) && seenUrls.add(ts.url)) {
-                    out.add(ts);
-                }
-            } else {
-                js.skipValue(0);
-            }
-            if (!js.tryConsume(',')) { js.expect(']'); break; }
-        }
-    }
-
-    private static void readGpuAndSystem(JsonStream js, GpuAndSystemSettings g, List<String> blocked) throws IOException {
-        js.expect('{');
-        while (!js.tryConsume('}')) {
-            String k = js.readString();
-            js.expect(':');
-            if ("hostGpuMode".equals(k) && js.peekNonWs() == '"') g.hostGpuMode = GuestConfigLogic.normalizeHostGpuMode(js.readString());
-            else if ("zink".equals(k)) g.zink = readNullableBool(js);
-            else if ("compatGlycin".equals(k)) g.compatGlycin = readNullableBool(js);
-            else if ("compatSandbox".equals(k)) g.compatSandbox = readNullableBool(js);
-            else if ("experimentalVgbm".equals(k)) g.experimentalVgbm = readNullableBool(js);
-            else if ("allowDataControl".equals(k)) g.allowDataControl = readNullableBool(js);
-            else if ("lang".equals(k) && js.peekNonWs() == '"') g.lang = GuestConfigLogic.sanitizeLang(js.readString());
-            else if ("vkIcd".equals(k) && js.peekNonWs() == '"') {
-                String icd = GuestConfigLogic.normalizeVkIcdSpec(js.readString());
-                if (icd != null) g.vkIcd = icd;
-            } else if ("binds".equals(k) && js.peekNonWs() == '"') {
-                g.binds = sanitizeBindLines(js.readString(), "globalSettings.binds", blocked);
-            } else {
-                js.skipValue(0);
-            }
-            if (!js.tryConsume(',')) { js.expect('}'); break; }
         }
     }
 
@@ -1400,10 +1252,10 @@ public final class ConfigBundleLogic {
             String k = js.readString();
             js.expect(':');
             if ("name".equals(k)) {
-                String val = sanitizeSingleLine(readLocalizedText(js, preferChinese), 64);
+                String val = TemplateLogic.sanitizeSingleLine(TemplateLogic.readLocalizedText(js, preferChinese), 64);
                 if (!val.isEmpty()) ib.name = val;
             } else if ("description".equals(k)) {
-                ib.description = sanitizeShortText(readLocalizedText(js, preferChinese), 500);
+                ib.description = sanitizeShortText(TemplateLogic.readLocalizedText(js, preferChinese), 500);
             } else if ("baseProfile".equals(k) && js.peekNonWs() == '"') {
                 String bp = TemplateLogic.parseOptionalBaseProfile(js.readString());
                 if (!bp.isEmpty()) ib.baseProfile = bp;
@@ -1411,13 +1263,14 @@ public final class ConfigBundleLogic {
                 String ggm = GuestConfigLogic.normalizeBundleGuestGpuMode(js.readString());
                 if (!ggm.isEmpty()) ib.guestGpuMode = ggm;
             } else if ("packages".equals(k) && js.peekNonWs() == '[') {
-                readPackages(js, ib.packages, ib.effectiveDisplayName(), blocked);
+                readPackages(js, ib.packages);
             } else if ("instance".equals(k) && js.peekNonWs() == '{') {
                 readInstanceFields(js, ib, allowSensitiveInstFields, blocked);
             } else if ("appOverrides".equals(k) && js.peekNonWs() == '{') {
-                readAppOverrides(js, ib.appOverrides, ib.effectiveDisplayName(), blocked);
+                TemplateLogic.readAppOverrides(js, ib.appOverrides, MAX_OVERRIDES, true, 1024,
+                    null, ib.effectiveDisplayName() + ".appOverrides", blocked);
             } else if ("customApps".equals(k) && js.peekNonWs() == '[') {
-                readCustomApps(js, ib.customApps);
+                TemplateLogic.readCustomApps(js, ib.customApps, MAX_CUSTOM_APPS, 1024);
             } else {
                 js.skipValue(0);
             }
@@ -1433,36 +1286,36 @@ public final class ConfigBundleLogic {
             String k = js.readString();
             js.expect(':');
             if ("name".equals(k) && js.peekNonWs() == '"') {
-                String nm = sanitizeSingleLine(js.readString(), 64);
+                String nm = TemplateLogic.sanitizeSingleLine(js.readString(), 64);
                 if (!nm.isEmpty()) ib.name = nm;
             } else if ("baseProfile".equals(k) && js.peekNonWs() == '"') {
                 String bp = TemplateLogic.parseOptionalBaseProfile(js.readString());
                 if (!bp.isEmpty()) ib.baseProfile = bp;
             } else if ("fakeRoot".equals(k)) {
-                ib.fakeRoot = readNullableBool(js);
+                ib.fakeRoot = TemplateLogic.readNullableBool(js);
             } else if ("username".equals(k) && js.peekNonWs() == '"') {
                 ib.username = GuestConfigLogic.sanitizeUsername(js.readString());
             } else if ("shell".equals(k) && js.peekNonWs() == '"') {
-                ib.shell = sanitizeShell(js.readString());
+                ib.shell = TemplateLogic.sanitizeShell(js.readString());
             } else if ("lang".equals(k) && js.peekNonWs() == '"') {
                 ib.lang = GuestConfigLogic.sanitizeLang(js.readString());
             } else if ("zink".equals(k)) {
-                ib.zink = readNullableBool(js);
+                ib.zink = TemplateLogic.readNullableBool(js);
             } else if ("guestGpuMode".equals(k) && js.peekNonWs() == '"') {
                 String ggm = GuestConfigLogic.normalizeBundleGuestGpuMode(js.readString());
                 if (!ggm.isEmpty()) ib.guestGpuMode = ggm;
             } else if ("compatGlycin".equals(k)) {
-                ib.compatGlycin = readNullableBool(js);
+                ib.compatGlycin = TemplateLogic.readNullableBool(js);
             } else if ("compatSandbox".equals(k)) {
-                ib.compatSandbox = readNullableBool(js);
+                ib.compatSandbox = TemplateLogic.readNullableBool(js);
             } else if ("scale120".equals(k)) {
                 ib.scale120 = ViewportLayoutLogic.clampScale120((int) js.readLongOrSkip());
             } else if ("extraEnv".equals(k) && js.peekNonWs() == '"') {
                 ib.extraEnv = filterAndRecordEnv(js.readString(), ib.effectiveDisplayName() + ".extraEnv", blocked);
             } else if ("mirrorId".equals(k) && js.peekNonWs() == '"') {
-                ib.mirrorId = sanitizeSingleLine(js.readString(), 64);
+                ib.mirrorId = TemplateLogic.sanitizeSingleLine(js.readString(), 64);
             } else if ("sharedSsh".equals(k)) {
-                ib.sharedSsh = readNullableBool(js);
+                ib.sharedSsh = TemplateLogic.readNullableBool(js);
             } else if ("proxy".equals(k) && js.peekNonWs() == '"') {
                 String raw = js.readString();
                 if (allowSensitiveInstFields) {
@@ -1487,8 +1340,7 @@ public final class ConfigBundleLogic {
         }
     }
 
-    private static void readPackages(JsonStream js, List<PackageSpec> out,
-                                     String instLabel, List<String> blocked) throws IOException {
+    private static void readPackages(JsonStream js, List<TemplateLogic.TemplatePkg> out) throws IOException {
         js.expect('[');
         Set<String> seen = new HashSet<>();
         while (!js.tryConsume(']')) {
@@ -1497,7 +1349,6 @@ public final class ConfigBundleLogic {
                 String sid = NixStoreLogic.DEFAULT_SOURCE_ID;
                 String attr = "";
                 boolean unfree = false;
-                boolean jsonRequestedLocalBuild = false;
                 while (!js.tryConsume('}')) {
                     String k = js.readString();
                     js.expect(':');
@@ -1508,103 +1359,15 @@ public final class ConfigBundleLogic {
                         attr = js.readString();
                     } else if ("allowUnfree".equals(k)) {
                         unfree = js.readBooleanOrSkip();
-                    } else if ("allowLocalBuild".equals(k)) {
-                        jsonRequestedLocalBuild = js.readBooleanOrSkip();
                     } else {
                         js.skipValue(0);
                     }
                     if (!js.tryConsume(',')) { js.expect('}'); break; }
                 }
-                PackageSpec pkg = new PackageSpec(sid, attr, unfree);
-                if (jsonRequestedLocalBuild) {
-                    boolean trusted = NixStoreLogic.ORONIX_PACKAGES_SOURCE_ID.equals(pkg.sourceId)
-                        && NixStoreLogic.isTrustedOronixGlueAttr(pkg.attr);
-                    if (!trusted && blocked != null) {
-                        String pkgName = !pkg.attr.isEmpty() ? pkg.attr : "(unknown)";
-                        blocked.add(instLabel + ".packages[" + pkgName + "]: allowLocalBuild=true (ignored)");
-                    }
-                }
+                TemplateLogic.TemplatePkg pkg = new TemplateLogic.TemplatePkg(sid, attr, unfree);
                 if (pkg.isValid() && seen.add(pkg.sourceId + "#" + pkg.attr)) {
                     out.add(pkg);
                 }
-            } else {
-                js.skipValue(0);
-            }
-            if (!js.tryConsume(',')) { js.expect(']'); break; }
-        }
-    }
-
-    private static void readAppOverrides(JsonStream js, Map<String, AppOverrideSpec> out,
-                                         String instLabel, List<String> blocked) throws IOException {
-        js.expect('{');
-        while (!js.tryConsume('}')) {
-            String appKey = sanitizeSingleLine(js.readString(), 200);
-            js.expect(':');
-            if (!appKey.isEmpty() && out.size() < MAX_OVERRIDES && js.peekNonWs() == '{') {
-                js.expect('{');
-                AppOverrideSpec ov = new AppOverrideSpec();
-                while (!js.tryConsume('}')) {
-                    String fk = js.readString();
-                    js.expect(':');
-                    if ("extraArgs".equals(fk) && js.peekNonWs() == '"') {
-                        ov.extraArgs = sanitizeSingleLine(js.readString(), 1024);
-                    } else if ("extraEnv".equals(fk) && js.peekNonWs() == '"') {
-                        ov.extraEnv = filterAndRecordEnv(
-                            js.readString(), instLabel + ".appOverrides[" + appKey + "]", blocked);
-                    } else if ("compatGlycin".equals(fk)) {
-                        ov.compatGlycin = readNullableBool(js);
-                    } else if ("compatSandbox".equals(fk)) {
-                        ov.compatSandbox = readNullableBool(js);
-                    } else if ("scale120".equals(fk)) {
-                        ov.scale120 = ViewportLayoutLogic.clampScale120((int) js.readLongOrSkip());
-                    } else if ("orientation".equals(fk) && js.peekNonWs() == '"') {
-                        ov.orientation = ViewportLayoutLogic.normalizeOrientation(js.readString());
-                    } else if ("imeMode".equals(fk) && js.peekNonWs() == '"') {
-                        ov.imeMode = ImePolicyLogic.normalizeImeModeOverride(js.readString());
-                    } else if ("disableAutoIme".equals(fk)) {
-                        ov.disableAutoIme = js.readBooleanOrSkip();
-                    } else if ("backMode".equals(fk) && js.peekNonWs() == '"') {
-                        ov.backMode = ViewportLayoutLogic.normalizeBackModeOverride(js.readString());
-                    } else if ("windowSize".equals(fk) && js.peekNonWs() == '"') {
-                        ov.windowSize = ViewportLayoutLogic.normalizeWindowSize(js.readString());
-                    } else if ("recipe".equals(fk) && js.peekNonWs() == '"') {
-                        ov.recipe = DesktopEntryLogic.normalizeRecipeOverride(js.readString());
-                    } else if ("hidden".equals(fk)) {
-                        ov.hidden = js.readBooleanOrSkip();
-                    } else {
-                        js.skipValue(0);
-                    }
-                    if (!js.tryConsume(',')) { js.expect('}'); break; }
-                }
-                if (!ov.isEmpty()) out.put(appKey, ov);
-            } else {
-                js.skipValue(0);
-            }
-            if (!js.tryConsume(',')) { js.expect('}'); break; }
-        }
-    }
-
-    private static void readCustomApps(JsonStream js, List<CustomAppSpec> out) throws IOException {
-        js.expect('[');
-        Set<String> seen = new HashSet<>();
-        while (!js.tryConsume(']')) {
-            if (js.peekNonWs() == '{' && out.size() < MAX_CUSTOM_APPS) {
-                js.expect('{');
-                String key = "", name = "", exec = "", workDir = "";
-                boolean terminal = false;
-                while (!js.tryConsume('}')) {
-                    String fk = js.readString();
-                    js.expect(':');
-                    if ("key".equals(fk) && js.peekNonWs() == '"') key = js.readString();
-                    else if ("name".equals(fk) && js.peekNonWs() == '"') name = js.readString();
-                    else if ("exec".equals(fk) && js.peekNonWs() == '"') exec = js.readString();
-                    else if ("workDir".equals(fk) && js.peekNonWs() == '"') workDir = js.readString();
-                    else if ("terminal".equals(fk)) terminal = js.readBooleanOrSkip();
-                    else js.skipValue(0);
-                    if (!js.tryConsume(',')) { js.expect('}'); break; }
-                }
-                CustomAppSpec ca = new CustomAppSpec(key, name, exec, terminal, workDir);
-                if (ca.isValid() && seen.add(ca.key)) out.add(ca);
             } else {
                 js.skipValue(0);
             }
@@ -1628,46 +1391,33 @@ public final class ConfigBundleLogic {
         blocked.addAll(bundle.blockedWarnings);
 
         if (bundle.isBackup()) {
-            NetworkAndMirrorsSettings net = bundle.globalSettings.networkAndMirrors;
-            if (net.proxy != null && !net.proxy.isEmpty()) {
-                netAndSources.add("[Global] proxy: " + net.proxy);
+            GlobalSettings gs = bundle.globalSettings;
+            String proxy = gs.getString("proxy");
+            if (proxy != null && !proxy.isEmpty()) {
+                netAndSources.add("[Global] proxy: " + proxy);
             }
-            for (MirrorLogic.MirrorSpec m : net.customMirrors) {
-                if (m == null) continue;
-                String url = !m.baseUrl.isEmpty() ? m.baseUrl : (!m.nix.isEmpty() ? m.nix : m.alpine);
-                netAndSources.add("[Global] mirror " + m.name + " (" + m.id + "): " + url);
+            for (MirrorLogic.MirrorSpec m : gs.customMirrors) {
+                netAndSources.add("[Global] mirror " + m.name + " (" + m.id + "): " + m.store + " " + m.channels);
             }
-            for (MirrorLogic.ExtraCacheSpec c : net.extraCaches) {
-                if (c == null || MirrorLogic.isBuiltinExtraCacheId(c.id)) continue;
+            for (MirrorLogic.ExtraCacheSpec c : gs.extraCaches) {
+                if (c == null) continue;
                 String keyPart = !c.publicKey.isEmpty() ? (" [" + c.publicKey + "]") : "";
                 netAndSources.add("[Global] cache " + c.displayName() + ": " + c.url + keyPart);
             }
-            for (NixStoreLogic.SourceSpec s : net.customSources) {
+            for (NixStoreLogic.SourceSpec s : gs.customSources) {
                 if (s == null || s.builtin) continue;
                 netAndSources.add("[Global] source " + s.name + " (" + s.id + "): " + s.flakeUrl);
             }
-            for (TemplateSourceLogic.TemplateSourceSpec ts : net.customTemplateSources) {
-                if (ts == null || !ts.isValidCustom()) continue;
-                netAndSources.add("[Global] template source " + ts.name + " (" + ts.id + "): " + ts.url);
-            }
-            if (Boolean.TRUE.equals(net.castAllowRemoteProxy)) {
-                netAndSources.add("[Global] Aquicast: castAllowRemoteProxy=true");
-            }
-            if (Boolean.TRUE.equals(net.castAllowLanHttp)) {
-                netAndSources.add("[Global] Aquicast: castAllowLanHttp=true");
-            }
-            if (Boolean.TRUE.equals(net.castAllowLanLauncher)) {
-                netAndSources.add("[Global] Aquicast: castAllowLanLauncher=true");
-            }
 
-            GpuAndSystemSettings gpu = bundle.globalSettings.gpuAndSystem;
-            if (gpu.binds != null && !gpu.binds.isEmpty()) {
-                for (GuestConfigLogic.BindEntry b : GuestConfigLogic.parseBindEntries(gpu.binds)) {
-                    bindsAndIcd.add("[Global] bind: " + b.host + ":" + b.guest);
+            String binds = gs.getString("binds");
+            if (binds != null && !binds.isEmpty()) {
+                for (GuestConfigLogic.BindEntry b : GuestConfigLogic.parseBindEntries(binds)) {
+                    bindsAndIcd.add("[Global] bind: " + b.spec());
                 }
             }
-            if (gpu.vkIcd != null && !gpu.vkIcd.isEmpty()) {
-                bindsAndIcd.add("[Global] vkIcd: " + gpu.vkIcd);
+            String vkIcd = gs.getString("vkIcd");
+            if (vkIcd != null && !vkIcd.isEmpty()) {
+                bindsAndIcd.add("[Global] vkIcd: " + vkIcd);
             }
         }
 
@@ -1675,7 +1425,7 @@ public final class ConfigBundleLogic {
             if (ib == null) continue;
             String label = "[" + ib.effectiveDisplayName() + "]";
 
-            for (CustomAppSpec ca : ib.customApps) {
+            for (TemplateLogic.TemplateCustomApp ca : ib.customApps) {
                 if (ca == null || !ca.isValid()) continue;
                 String wd = !ca.workDir.isEmpty() ? (" (cwd=" + ca.workDir + ")") : "";
                 customApps.add(label + " " + ca.name + ": " + ca.exec + wd);
@@ -1688,9 +1438,9 @@ public final class ConfigBundleLogic {
                     if (!t.isEmpty()) envAndArgs.add(label + " extraEnv: " + t);
                 }
             }
-            for (Map.Entry<String, AppOverrideSpec> e : ib.appOverrides.entrySet()) {
+            for (Map.Entry<String, TemplateLogic.TemplateAppOverride> e : ib.appOverrides.entrySet()) {
                 String appKey = e.getKey();
-                AppOverrideSpec ov = e.getValue();
+                TemplateLogic.TemplateAppOverride ov = e.getValue();
                 if (ov == null) continue;
                 if (ov.extraArgs != null && !ov.extraArgs.trim().isEmpty()) {
                     envAndArgs.add(label + " " + appKey + " extraArgs: " + ov.extraArgs.trim());
@@ -1709,14 +1459,14 @@ public final class ConfigBundleLogic {
             }
             if (ib.binds != null && !ib.binds.isEmpty()) {
                 for (GuestConfigLogic.BindEntry b : GuestConfigLogic.parseBindEntries(ib.binds)) {
-                    bindsAndIcd.add(label + " bind: " + b.host + ":" + b.guest);
+                    bindsAndIcd.add(label + " bind: " + b.spec());
                 }
             }
             if (ib.vkIcd != null && !ib.vkIcd.isEmpty()) {
                 bindsAndIcd.add(label + " vkIcd: " + ib.vkIcd);
             }
 
-            for (PackageSpec pkg : ib.packages) {
+            for (TemplateLogic.TemplatePkg pkg : ib.packages) {
                 if (pkg != null && pkg.isValid() && !pkg.isBuiltinSource()) {
                     nonBuiltinPkgs.add(label + " " + pkg.sourceId + "#" + pkg.attr);
                 }
@@ -1731,19 +1481,12 @@ public final class ConfigBundleLogic {
     /**
      * Converts an {@link InstanceBundle} into a {@link TemplateLogic.TemplateSpec} ready for
      * {@link TemplateApplyHelper#applyWithResult}, respecting the user's {@link ImportOptions}.
-     * Always re-applies {@link GuestConfigLogic#filterSafeExtraEnv} and never trusts JSON
-     * {@code allowLocalBuild} flags (only official {@code oronix-packages} glue attrs qualify).
+     * Always re-applies {@link GuestConfigLogic#filterSafeExtraEnv}.
      */
-    public static TemplateLogic.TemplateSpec toTemplateSpec(InstanceBundle ib, ImportOptions opts) {
-        return toTemplateSpec(ib, opts, null);
-    }
-
     public static TemplateLogic.TemplateSpec toTemplateSpec(InstanceBundle ib, ImportOptions opts,
                                                             Set<String> knownCustomSourceIds) {
         TemplateLogic.TemplateSpec spec = new TemplateLogic.TemplateSpec();
-        spec.official = false;
-        spec.builtin = false;
-        spec.allowVerifiedOronixGlue = true;
+        spec.thirdParty = true;
         if (ib == null) return spec;
 
         boolean allowCustomApps = opts != null && opts.allowCustomApps;
@@ -1758,7 +1501,7 @@ public final class ConfigBundleLogic {
         spec.baseProfile = TemplateLogic.parseOptionalBaseProfile(ib.baseProfile);
         spec.fakeRoot = ib.fakeRoot;
         spec.username = GuestConfigLogic.sanitizeUsername(ib.username);
-        spec.shell = sanitizeShell(ib.shell);
+        spec.shell = TemplateLogic.sanitizeShell(ib.shell);
         spec.lang = GuestConfigLogic.sanitizeLang(ib.lang);
         spec.zink = ib.zink;
         spec.compatGlycin = ib.compatGlycin;
@@ -1767,47 +1510,29 @@ public final class ConfigBundleLogic {
         spec.extraEnv = allowEnvAndArgs ? GuestConfigLogic.filterSafeExtraEnv(ib.extraEnv) : "";
 
         Set<String> seenPkgs = new HashSet<>();
-        for (PackageSpec p : ib.packages) {
+        for (TemplateLogic.TemplatePkg p : ib.packages) {
             if (p == null || !p.isValid()) continue;
             boolean isBuiltin = p.isBuiltinSource();
             boolean allowCustom = !isBuiltin && allowCustomSources && knownCustomSourceIds.contains(p.sourceId);
             if (!isBuiltin && !allowCustom) continue;
             if (!seenPkgs.add(p.sourceId + "#" + p.attr)) continue;
-            boolean trustedGlue = isBuiltin
-                && NixStoreLogic.ORONIX_PACKAGES_SOURCE_ID.equals(p.sourceId)
-                && NixStoreLogic.isTrustedOronixGlueAttr(p.attr);
-            TemplateLogic.TemplatePkg tp = new TemplateLogic.TemplatePkg(
-                p.sourceId, p.attr, p.allowUnfree, trustedGlue, null, allowCustom);
-            if (tp.isValid()) spec.packages.add(tp);
+            spec.packages.add(p);
         }
 
-        for (Map.Entry<String, AppOverrideSpec> e : ib.appOverrides.entrySet()) {
-            String key = sanitizeSingleLine(e.getKey(), 200);
-            AppOverrideSpec src = e.getValue();
+        for (Map.Entry<String, TemplateLogic.TemplateAppOverride> e : ib.appOverrides.entrySet()) {
+            String key = TemplateLogic.sanitizeSingleLine(e.getKey(), 200);
+            TemplateLogic.TemplateAppOverride src = e.getValue();
             if (key.isEmpty() || src == null) continue;
-            TemplateLogic.TemplateAppOverride dst = new TemplateLogic.TemplateAppOverride();
-            dst.extraArgs = allowEnvAndArgs ? sanitizeSingleLine(src.extraArgs, 1024) : "";
-            dst.extraEnv = allowEnvAndArgs ? GuestConfigLogic.filterSafeExtraEnv(src.extraEnv) : "";
-            dst.compatGlycin = src.compatGlycin;
-            dst.compatSandbox = src.compatSandbox;
-            dst.scale120 = ViewportLayoutLogic.clampScale120(src.scale120);
-            dst.orientation = ViewportLayoutLogic.normalizeOrientation(src.orientation);
-            dst.imeMode = ImePolicyLogic.normalizeImeModeOverride(src.imeMode);
-            dst.disableAutoIme = src.disableAutoIme;
-            dst.backMode = ViewportLayoutLogic.normalizeBackModeOverride(src.backMode);
-            dst.windowSize = ViewportLayoutLogic.normalizeWindowSize(src.windowSize);
-            dst.recipe = DesktopEntryLogic.normalizeRecipeOverride(src.recipe);
-            dst.hidden = src.hidden;
+            TemplateLogic.TemplateAppOverride dst = src.copyFiltered(allowEnvAndArgs, true);
             if (!dst.isEmpty()) spec.appOverrides.put(key, dst);
         }
 
         if (allowCustomApps) {
             Set<String> seenApps = new HashSet<>();
-            for (CustomAppSpec ca : ib.customApps) {
-                if (ca == null || !ca.isValid() || !seenApps.add(ca.key)) continue;
-                TemplateLogic.TemplateCustomApp tca = new TemplateLogic.TemplateCustomApp(
-                    ca.key, ca.name, ca.exec, ca.terminal, ca.workDir);
-                if (tca.isValid()) spec.customApps.add(tca);
+            for (TemplateLogic.TemplateCustomApp ca : ib.customApps) {
+                if (ca != null && ca.isValid() && seenApps.add(ca.key)) {
+                    spec.customApps.add(ca);
+                }
             }
         }
 
@@ -1994,58 +1719,18 @@ public final class ConfigBundleLogic {
         for (String line : raw.split("\\r?\\n")) {
             String s = line.trim();
             if (s.isEmpty() || s.startsWith("#")) continue;
-            int c = s.indexOf(':');
-            if (c <= 0 || c >= s.length() - 1) {
+            GuestConfigLogic.BindEntry e = GuestConfigLogic.BindEntry.parse(s);
+            if (e == null || GuestConfigLogic.validateBindPairDetailed(e.host, e.guest) != null) {
                 if (blockedOut != null && contextLabel != null) {
-                    blockedOut.add(contextLabel + ": invalid bind \"" + sanitizeSingleLine(s, 80) + "\"");
+                    blockedOut.add(contextLabel + ": invalid bind \"" + TemplateLogic.sanitizeSingleLine(s, 80) + "\"");
                 }
                 continue;
             }
-            String host = s.substring(0, c).trim();
-            String guest = s.substring(c + 1).trim();
-            if (GuestConfigLogic.validateBindPairDetailed(host, guest) != null) {
-                if (blockedOut != null && contextLabel != null) {
-                    blockedOut.add(contextLabel + ": invalid bind \"" + sanitizeSingleLine(s, 80) + "\"");
-                }
-                continue;
-            }
-            if (!GuestConfigLogic.containsBind(clean, host, guest) && clean.size() < GuestConfigLogic.MAX_USER_BINDS) {
-                clean.add(new GuestConfigLogic.BindEntry(host, guest));
+            if (!GuestConfigLogic.containsBind(clean, e.host, e.guest) && clean.size() < GuestConfigLogic.MAX_USER_BINDS) {
+                clean.add(e);
             }
         }
         return GuestConfigLogic.formatBindEntries(clean);
-    }
-
-    static String sanitizeShell(String raw) {
-        if (raw == null) return "";
-        String s = raw.trim();
-        if (s.isEmpty() || !s.startsWith("/") || s.length() > 128) return "";
-        if (s.contains("..") || s.indexOf(':') >= 0) return "";
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c <= 0x20 || c == 0x7f || c == '"' || c == '\'' || c == ';' || c == '|' || c == '&' || c == '$') {
-                return "";
-            }
-        }
-        return s;
-    }
-
-    private static String sanitizeWorkDir(String raw) {
-        if (raw == null) return "";
-        String s = sanitizeSingleLine(raw, 256);
-        if (s.isEmpty() || !s.startsWith("/")) return "";
-        return s;
-    }
-
-    private static String sanitizeSingleLine(String raw, int maxLen) {
-        if (raw == null) return "";
-        StringBuilder sb = new StringBuilder();
-        String s = raw.trim();
-        for (int i = 0; i < s.length() && sb.length() < maxLen; i++) {
-            char c = s.charAt(i);
-            if (c >= 0x20 && c != 0x7f) sb.append(c);
-        }
-        return sb.toString().trim();
     }
 
     private static String sanitizeShortText(String raw, int maxLen) {

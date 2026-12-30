@@ -3,10 +3,9 @@ package today.honkai.oronix.core;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.StringReader;
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -56,200 +55,6 @@ public final class MirrorLogicTest {
             }
         }
         return out;
-    }
-
-    private static void verifyManagedBaseInstallBranches() {
-        if (!new File("/bin/sh").canExecute()) return;
-        String storePath = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source";
-        String desktopCmd = MirrorLogic.buildManagedBaseInstallCmd("nix-2", storePath, "desktop", false);
-        String cliCmd = MirrorLogic.buildManagedBaseInstallCmd("nix-2", storePath, "cli", true);
-        Path tmp = null;
-        try {
-            tmp = Files.createTempDirectory("oronix-base-test-");
-            Path binDir = Files.createDirectory(tmp.resolve("bin"));
-            Path gcDir = tmp.resolve("gc");
-            Path logFile = tmp.resolve("nix-args.log");
-            Path dryFile = tmp.resolve("dry.txt");
-            Path dryRcFile = tmp.resolve("dry.rc");
-
-            String nixStub = "#!/bin/sh\n"
-                + "printf 'nix %s\\n' \"$*\" >> " + GuestConfigLogic.shQuote(logFile.toString()) + "\n"
-                + "case \"$*\" in\n"
-                + "  *--dry-run*)\n"
-                + "    cat " + GuestConfigLogic.shQuote(dryFile.toString()) + "\n"
-                + "    if [ -f " + GuestConfigLogic.shQuote(dryRcFile.toString()) + " ]; then exit \"$(cat " + GuestConfigLogic.shQuote(dryRcFile.toString()) + ")\"; fi\n"
-                + "    ;;\n"
-                + "  *)\n"
-                + "    for arg in \"$@\"; do\n"
-                + "      case \"$arg\" in\n"
-                + "        *#bases.desktop.runtime) printf '/nix/store/11111111111111111111111111111111-oronix-runtime-desktop\\n' ;;\n"
-                + "        *#bases.desktop.config) printf '/nix/store/22222222222222222222222222222222-oronix-config-desktop\\n' ;;\n"
-                + "        *#bases.desktop.fonts-conf) printf '/nix/store/33333333333333333333333333333333-oronix-fonts.conf\\n' ;;\n"
-                + "        *#bases.desktop.opengl-driver) printf '/nix/store/44444444444444444444444444444444-oronix-opengl-driver\\n' ;;\n"
-                + "        *#bases.cli.runtime) printf '/nix/store/55555555555555555555555555555555-oronix-runtime-cli\\n' ;;\n"
-                + "        *#bases.cli.config) printf '/nix/store/66666666666666666666666666666666-oronix-config-cli\\n' ;;\n"
-                + "      esac\n"
-                + "    done\n"
-                + "    ;;\n"
-                + "esac\n";
-            String storeStub = "#!/bin/sh\n"
-                + "printf 'nix-store %s\\n' \"$*\" >> " + GuestConfigLogic.shQuote(logFile.toString()) + "\n";
-            Path fakeNix = binDir.resolve("nix");
-            Path fakeStore = binDir.resolve("nix-store");
-            Files.write(fakeNix, nixStub.getBytes(StandardCharsets.UTF_8));
-            Files.write(fakeStore, storeStub.getBytes(StandardCharsets.UTF_8));
-            fakeNix.toFile().setExecutable(true);
-            fakeStore.toFile().setExecutable(true);
-
-            String deskScript = desktopCmd.replace("'/nix/var/nix/gcroots/oronix/nix-2'",
-                GuestConfigLogic.shQuote(gcDir.toString()));
-            String cliScript = cliCmd.replace("'/nix/var/nix/gcroots/oronix/nix-2'",
-                GuestConfigLogic.shQuote(gcDir.toString()));
-            check(!deskScript.equals(desktopCmd) && !cliScript.equals(cliCmd), "test rewrites GC dir cleanly");
-
-            check(new ProcessBuilder("/bin/sh", "-n", "-c", deskScript).start().waitFor() == 0,
-                "desktop managed base cmd passes POSIX sh syntax check");
-            check(new ProcessBuilder("/bin/sh", "-n", "-c", cliScript).start().waitFor() == 0,
-                "cli managed base cmd passes POSIX sh syntax check");
-
-            /* Branch 1: fresh desktop install -> dry-run glue allowlist + nix-store -r max-jobs 0 + offline build -> 4 GC roots */
-            Files.write(dryFile, (
-                "these 4 derivations will be built:\n"
-                + "  /nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-oronix-runtime-desktop.drv\n"
-                + "  /nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-oronix-config-desktop.drv\n"
-                + "  /nix/store/cccccccccccccccccccccccccccccccc-oronix-fonts.conf.drv\n"
-                + "  /nix/store/dddddddddddddddddddddddddddddddd-oronix-opengl-driver.drv\n"
-                + "this path will be fetched (20 MiB):\n"
-                + "  /nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-mesa-26.0.0\n"
-            ).getBytes(StandardCharsets.UTF_8));
-            runTestShell(deskScript, binDir);
-            check("/nix/store/11111111111111111111111111111111-oronix-runtime-desktop".equals(
-                    Files.readSymbolicLink(gcDir.resolve("runtime")).toString())
-                && "/nix/store/22222222222222222222222222222222-oronix-config-desktop".equals(
-                    Files.readSymbolicLink(gcDir.resolve("config")).toString())
-                && "/nix/store/33333333333333333333333333333333-oronix-fonts.conf".equals(
-                    Files.readSymbolicLink(gcDir.resolve("fonts-conf")).toString())
-                && "/nix/store/44444444444444444444444444444444-oronix-opengl-driver".equals(
-                    Files.readSymbolicLink(gcDir.resolve("opengl-driver")).toString()),
-                "fresh desktop links runtime, config, fonts-conf, and opengl-driver");
-            String log1 = new String(Files.readAllBytes(logFile), StandardCharsets.UTF_8);
-            String relaxedOpts = "--option connect-timeout 15 --option stalled-download-timeout 30";
-            check(log1.contains("nix build --dry-run")
-                && log1.contains("nix-store -r --option max-jobs 0 --option always-allow-substitutes true " + relaxedOpts)
-                && log1.contains("nix build --max-jobs 1 --offline")
-                && log1.contains("#bases.desktop.runtime")
-                && log1.contains("#bases.desktop.config")
-                && log1.contains("#bases.desktop.fonts-conf")
-                && log1.contains("#bases.desktop.opengl-driver"),
-                "fresh desktop runs two-phase guard with 15s/30s timeouts even when needNetwork=false: " + log1);
-
-            /* Branch 2: desktop with external Turnip opengl-driver -> preserves opengl-driver and builds 3 targets */
-            String extTurnipTarget = "/nix/store/99999999999999999999999999999999-oronix-opengl-driver-turnip-standard-v27.0.0";
-            Files.deleteIfExists(gcDir.resolve("opengl-driver"));
-            Files.createSymbolicLink(gcDir.resolve("opengl-driver"), Paths.get(extTurnipTarget));
-            Files.deleteIfExists(logFile);
-            Files.write(dryFile, "".getBytes(StandardCharsets.UTF_8));
-            runTestShell(deskScript, binDir);
-            check(extTurnipTarget.equals(Files.readSymbolicLink(gcDir.resolve("opengl-driver")).toString())
-                && "/nix/store/11111111111111111111111111111111-oronix-runtime-desktop".equals(
-                    Files.readSymbolicLink(gcDir.resolve("runtime")).toString())
-                && "/nix/store/22222222222222222222222222222222-oronix-config-desktop".equals(
-                    Files.readSymbolicLink(gcDir.resolve("config")).toString())
-                && "/nix/store/33333333333333333333333333333333-oronix-fonts.conf".equals(
-                    Files.readSymbolicLink(gcDir.resolve("fonts-conf")).toString()),
-                "desktop refresh preserves external Turnip opengl-driver");
-            String log2 = new String(Files.readAllBytes(logFile), StandardCharsets.UTF_8);
-            check(log2.contains("#bases.desktop.runtime") && log2.contains("#bases.desktop.config")
-                && log2.contains("#bases.desktop.fonts-conf") && !log2.contains("#bases.desktop.opengl-driver"),
-                "desktop refresh with external Turnip skips opengl-driver target");
-
-            /* Branch 3: desktop with external PanVK opengl-driver -> preserves opengl-driver */
-            String extPanvkTarget = "/nix/store/88888888888888888888888888888888-oronix-opengl-driver-panvk-universal-panvk-kbase-v26.3.1";
-            Files.deleteIfExists(gcDir.resolve("opengl-driver"));
-            Files.createSymbolicLink(gcDir.resolve("opengl-driver"), Paths.get(extPanvkTarget));
-            Files.deleteIfExists(logFile);
-            runTestShell(deskScript, binDir);
-            check(extPanvkTarget.equals(Files.readSymbolicLink(gcDir.resolve("opengl-driver")).toString()),
-                "desktop refresh preserves external PanVK opengl-driver");
-
-            /* Branch 4: cli profile -> builds 2 cli targets, removes stale fonts-conf, keeps external opengl-driver */
-            Files.deleteIfExists(logFile);
-            Files.write(dryFile, (
-                "these 2 derivations will be built:\n"
-                + "  /nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-oronix-runtime-cli.drv\n"
-                + "  /nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-oronix-config-cli.drv\n"
-            ).getBytes(StandardCharsets.UTF_8));
-            runTestShell(cliScript, binDir);
-            check("/nix/store/55555555555555555555555555555555-oronix-runtime-cli".equals(
-                    Files.readSymbolicLink(gcDir.resolve("runtime")).toString())
-                && "/nix/store/66666666666666666666666666666666-oronix-config-cli".equals(
-                    Files.readSymbolicLink(gcDir.resolve("config")).toString())
-                && !Files.exists(gcDir.resolve("fonts-conf"))
-                && !Files.isSymbolicLink(gcDir.resolve("fonts-conf"))
-                && extPanvkTarget.equals(Files.readSymbolicLink(gcDir.resolve("opengl-driver")).toString()),
-                "cli switch links cli runtime/config, removes stale fonts-conf, and leaves external opengl-driver intact");
-            String log4 = new String(Files.readAllBytes(logFile), StandardCharsets.UTF_8);
-            check(log4.contains("#bases.cli.runtime") && log4.contains("#bases.cli.config")
-                && log4.contains("--option connect-timeout 15 --option stalled-download-timeout 30")
-                && !log4.contains("#bases.desktop."),
-                "cli build targets bases.cli.* with relaxed timeouts when needNetwork=true");
-
-            /* Branch 5: non-allowlisted drv refused BEFORE offline build and passes bounded warning/error lines to stderr */
-            Files.deleteIfExists(logFile);
-            Files.write(dryFile, (
-                "warning: unable to download 'https://honkai.cachix.org/xyz.narinfo': Timeout was reached (28)\n"
-                + "error: substituter 'https://honkai.cachix.org' failed\n"
-                + "warning: line 3\n"
-                + "warning: line 4\n"
-                + "warning: line 5\n"
-                + "warning: line 6\n"
-                + "warning: line 7 omitted\n"
-                + "this derivation will be built:\n"
-                + "  /nix/store/cccccccccccccccccccccccccccccccc-gcc-14.2.0.drv\n"
-            ).getBytes(StandardCharsets.UTF_8));
-            StringBuilder out5 = new StringBuilder();
-            int badRc = runTestShellRc(deskScript, binDir, out5);
-            check(badRc == 1, "refuses on-device build of non-allowlisted drv");
-            String err5 = out5.toString();
-            check(err5.contains("warning: unable to download 'https://honkai.cachix.org/xyz.narinfo': Timeout was reached (28)")
-                && err5.contains("error: substituter 'https://honkai.cachix.org' failed")
-                && err5.contains("warning: line 6")
-                && !err5.contains("line 7 omitted")
-                && err5.contains("refusing on-device compilation of /nix/store/cccccccccccccccccccccccccccccccc-gcc-14.2.0.drv"),
-                "managed base refusal emits bounded $DRY diagnostics to stderr: " + err5);
-            String log5 = new String(Files.readAllBytes(logFile), StandardCharsets.UTF_8);
-            check(!log5.contains("--offline"), "refused non-allowlisted drv never reaches offline build");
-
-            /* Branch 6: dry-run non-zero failure preserves $DRY output on stderr and exact exit code */
-            Files.deleteIfExists(logFile);
-            Files.write(dryFile, "error: mock dry-run failure\n".getBytes(StandardCharsets.UTF_8));
-            Files.write(dryRcFile, "137\n".getBytes(StandardCharsets.UTF_8));
-            StringBuilder out6 = new StringBuilder();
-            int failRc = runTestShellRc(deskScript, binDir, out6);
-            check(failRc == 137 && out6.toString().contains("error: mock dry-run failure"),
-                "managed base dry-run preserves stderr and exit code 137: rc=" + failRc + " out=" + out6);
-            Files.deleteIfExists(dryRcFile);
-        } catch (Exception e) {
-            throw new AssertionError("FAIL: managed base install branch test: " + e.getMessage(), e);
-        } finally {
-            if (tmp != null) deleteRec(tmp.toFile());
-        }
-    }
-
-    private static int runTestShellRc(String script, Path binDir, StringBuilder outBuf) throws Exception {
-        ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-c", script);
-        String oldPath = pb.environment().getOrDefault("PATH", "/usr/bin:/bin");
-        pb.environment().put("PATH", binDir.toString() + ":" + oldPath);
-        pb.redirectErrorStream(true);
-        Process p = pb.start();
-        byte[] bytes = p.getInputStream().readAllBytes();
-        if (outBuf != null) outBuf.append(new String(bytes, StandardCharsets.UTF_8));
-        return p.waitFor();
-    }
-
-    private static void runTestShell(String script, Path binDir) throws Exception {
-        int rc = runTestShellRc(script, binDir, null);
-        check(rc == 0, "managed base install script exited " + rc);
     }
 
     private static void verifyFontRejectRules(Document doc, String label) {
@@ -306,15 +111,6 @@ public final class MirrorLogicTest {
             && matchedGenerics.contains("monospace"), label + ": preserves generic family match rules");
     }
 
-    private static void deleteRec(File f) {
-        if (f == null) return;
-        if (f.isDirectory() && !Files.isSymbolicLink(f.toPath())) {
-            File[] kids = f.listFiles();
-            if (kids != null) for (File k : kids) deleteRec(k);
-        }
-        f.delete();
-    }
-
     public static void main(String[] args) {
         /* 1. URL normalization & injection safety */
         check(MirrorLogic.normalizeUrl("https://mirrors.nju.edu.cn///").equals("https://mirrors.nju.edu.cn"),
@@ -330,93 +126,78 @@ public final class MirrorLogicTest {
         check(MirrorLogic.normalizeUrl("https://a.com/x #comment").isEmpty(), "rejects space/hash");
         check(MirrorLogic.normalizeUrl("https://a.com/'quote'").isEmpty(), "rejects quotes");
 
-        /* 2. Built-in presets & priority-tagged substituters */
+        /* 2. Published mirrors & priority-tagged substituters */
         MirrorLogic.MirrorSpec nju = MirrorLogic.find(null, "nju");
-        check(nju.builtin && nju.baseUrl.equals("https://mirrors.nju.edu.cn"), "finds nju");
+        check(nju.store.equals("https://mirrors.nju.edu.cn/nix-channels/store")
+            && nju.channels.equals("https://mirrors.nju.edu.cn/nix-channels") && "cn".equals(nju.region)
+            && "tuna".equals(nju.backup) && MirrorLogic.isBuiltinId("nju"), "finds nju");
         check(MirrorLogic.nixSubstituters(nju)
             .equals("https://mirrors.nju.edu.cn/nix-channels/store?priority=10 https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=20 https://cache.nixos.org?priority=40"),
-            "nju nix with 3-tier domestic fallback chain");
+            "nju is followed by its backup tuna, then cache.nixos.org");
         MirrorLogic.MirrorSpec tuna = MirrorLogic.find(null, "tuna");
-        MirrorLogic.MirrorSpec bfsu = MirrorLogic.find(null, "bfsu");
-        MirrorLogic.MirrorSpec ustc = MirrorLogic.find(null, "ustc");
-        MirrorLogic.MirrorSpec cernet = MirrorLogic.find(null, "cernet");
         check(MirrorLogic.nixSubstituters(tuna)
             .equals("https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=10 https://mirrors.nju.edu.cn/nix-channels/store?priority=20 https://cache.nixos.org?priority=40"),
-            "tuna -> nju -> cache.nixos.org 3-tier chain");
-        check(MirrorLogic.nixSubstituters(bfsu)
-            .equals("https://mirrors.bfsu.edu.cn/nix-channels/store?priority=10 https://mirrors.nju.edu.cn/nix-channels/store?priority=20 https://cache.nixos.org?priority=40"),
-            "bfsu -> nju -> cache.nixos.org 3-tier chain");
-        check(MirrorLogic.nixSubstituters(ustc)
-            .equals("https://mirrors.ustc.edu.cn/nix-channels/store?priority=10 https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=20 https://cache.nixos.org?priority=40"),
-            "ustc -> tuna -> cache.nixos.org 3-tier chain");
-        check(MirrorLogic.nixSubstituters(cernet)
-            .equals("https://mirrors.cernet.edu.cn/nix-channels/store?priority=10 https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=20 https://cache.nixos.org?priority=40"),
-            "cernet -> tuna -> cache.nixos.org 3-tier chain");
-        for (MirrorLogic.MirrorSpec b : MirrorLogic.BUILTIN) {
-            if (MirrorLogic.ID_OFFICIAL.equals(b.id)) continue;
+            "tuna is followed by its backup nju, then cache.nixos.org");
+        for (MirrorLogic.MirrorSpec b : MirrorsLogic.active().nix.values()) {
+            if (b.backup.isEmpty()) continue;
             String[] parts = MirrorLogic.nixSubstituters(b).split(" ");
             check(parts.length == 3
-                && parts[0].endsWith("?priority=10")
-                && parts[1].endsWith("?priority=20")
-                && parts[2].equals("https://cache.nixos.org?priority=40")
-                && !parts[0].substring(0, parts[0].indexOf('?')).equals(parts[1].substring(0, parts[1].indexOf('?'))),
-                "domestic mirror " + b.id + " emits 3 distinct prioritized substituters");
+                && parts[0].equals(b.store + "?priority=10")
+                && parts[1].equals(MirrorLogic.find(null, b.backup).store + "?priority=20")
+                && parts[2].equals("https://cache.nixos.org?priority=40"),
+                "mirror " + b.id + " lists itself, its backup and cache.nixos.org");
         }
-        check(MirrorLogic.bootstrapDownloadUrl(nju, "arm64-v8a")
-            .equals("https://mirrors.nju.edu.cn/alpine/v3.21/releases/aarch64/alpine-minirootfs-3.21.3-aarch64.tar.gz"),
-            "nju bootstrap arm64");
-        check(MirrorLogic.bootstrapDownloadUrl(nju, "x86_64")
-            .equals("https://mirrors.nju.edu.cn/alpine/v3.21/releases/x86_64/alpine-minirootfs-3.21.3-x86_64.tar.gz"),
-            "nju bootstrap x86_64");
-        check(MirrorLogic.bootstrapDownloadUrl(nju, "armeabi-v7a") == null, "rejects 32-bit abi");
 
         MirrorLogic.MirrorSpec off = MirrorLogic.find(null, "official");
-        check(MirrorLogic.nixSubstituters(off).equals("https://cache.nixos.org?priority=40"), "official nix");
-        check(MirrorLogic.bootstrapDownloadUrl(off, "arm64-v8a")
-            .equals("https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/aarch64/alpine-minirootfs-3.21.3-aarch64.tar.gz"),
-            "official bootstrap");
+        check(MirrorLogic.nixSubstituters(off).equals("https://cache.nixos.org?priority=40"),
+            "the cache.nixos.org mirror lists it once");
 
-        check(MirrorLogic.find(null, "nonexistent").id.equals("tuna"), "unknown id falls back to tuna");
-        check(MirrorLogic.find(null, "aliyun").id.equals("tuna"), "removed aliyun falls back to tuna");
+        check(MirrorLogic.find(null, "nonexistent").id.equals("official"), "unknown id falls back to the default for any language");
+        check(MirrorLogic.find(null, null).id.equals("official"), "no id falls back to the default for any language");
 
-        /* 3. Custom mirror & existing priority preservation */
+        /* 3. Custom mirrors & explicit priority */
         MirrorLogic.MirrorSpec custom = new MirrorLogic.MirrorSpec(
-            "custom-lan", "LAN", "https://lan.local/m/", "", "https://nix.local/store?priority=5", false);
+            "custom-lan", "LAN", "https://nix.local/store?priority=5", "https://nix.local/channels/");
         List<MirrorLogic.MirrorSpec> list = Collections.singletonList(custom);
         MirrorLogic.MirrorSpec got = MirrorLogic.find(list, "custom-lan");
-        check(!got.builtin && got.name.equals("LAN"), "finds custom mirror");
-        check(MirrorLogic.alpineBase(got).equals("https://lan.local/m/alpine"), "custom alpine uses baseUrl");
+        check(got == custom && got.isComplete() && !MirrorLogic.isBuiltinId(got.id), "finds custom mirror");
         check(MirrorLogic.nixSubstituters(got)
             .equals("https://nix.local/store?priority=5 https://cache.nixos.org?priority=40"),
-            "preserves explicit priority");
+            "preserves explicit priority and adds no backup");
+        check(MirrorLogic.find(list, "nju") == nju, "published mirrors win over custom ones with the same id");
         check(MirrorLogic.withPriority("https://x.local/s?foo=1", 10).equals("https://x.local/s?foo=1&priority=10"),
             "appends priority with &");
-        MirrorLogic.MirrorSpec offDup = new MirrorLogic.MirrorSpec("custom-off", "Off", "", "", "https://cache.nixos.org", false);
+        MirrorLogic.MirrorSpec offDup = new MirrorLogic.MirrorSpec(
+            "custom-off", "Off", "https://cache.nixos.org", "https://channels.nixos.org");
         check(MirrorLogic.nixSubstituters(offDup).equals("https://cache.nixos.org?priority=40"),
-            "does not duplicate official cache");
+            "does not duplicate cache.nixos.org");
+        MirrorLogic.MirrorSpec selfBackup = new MirrorLogic.MirrorSpec(
+            "x", "X", "https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store", "https://c.example", "cn", "tuna");
+        check(MirrorLogic.nixBackupSubstituter(selfBackup).isEmpty(), "does not repeat the mirror as its own backup");
 
-        MirrorLogic.MirrorSpec empty = new MirrorLogic.MirrorSpec("custom-empty", "Empty", "ftp://bad", false);
-        check(!empty.hasAnyUrl(), "empty custom mirror invalid");
+        check(!new MirrorLogic.MirrorSpec("custom-empty", "Empty", "ftp://bad", "https://c.example").isComplete()
+            && !new MirrorLogic.MirrorSpec("custom-nochan", "N", "https://s.example", "").isComplete(),
+            "a custom mirror needs a store and a channels URL");
 
         /* 4. nix.conf generation & D-Bus self-include stripping */
-        String conf = MirrorLogic.buildNixConf(nju);
+        String conf = MirrorLogic.buildNixConf(nju, null);
         check(conf.contains("experimental-features = nix-command flakes\n"), "enables flakes");
         check(conf.contains("stalled-download-timeout = 20\n"), "sets stalled timeout");
         check(conf.contains("download-attempts = 3\n"), "sets download attempts");
         check(conf.contains("narinfo-cache-negative-ttl = 60\n"), "sets negative ttl");
         check(conf.contains("substituters = https://mirrors.nju.edu.cn/nix-channels/store?priority=10 https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=20 https://cache.nixos.org?priority=40\n"),
             "sets 3-tier prioritized substituters for nju");
-        check(conf.contains("trusted-public-keys = " + MirrorLogic.OFFICIAL_NIX_KEY + "\n"),
-            "sets official trusted-public-keys");
-        String tunaConf = MirrorLogic.buildNixConf(tuna);
+        check(conf.contains("trusted-public-keys = " + MirrorLogic.NIXOS_CACHE_KEY + "\n"),
+            "sets the cache.nixos.org trusted-public-keys");
+        String tunaConf = MirrorLogic.buildNixConf(tuna, null);
         check(tunaConf.contains("substituters = https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store?priority=10 https://mirrors.nju.edu.cn/nix-channels/store?priority=20 https://cache.nixos.org?priority=40\n"),
             "sets 3-tier prioritized substituters for tuna");
-        String customConf = MirrorLogic.buildNixConf(custom);
+        String customConf = MirrorLogic.buildNixConf(custom, null);
         check(customConf.contains("substituters = https://nix.local/store?priority=5 https://cache.nixos.org?priority=40\n"),
             "custom mirror does not insert domestic backup");
-        String offConf = MirrorLogic.buildNixConf(off);
+        String offConf = MirrorLogic.buildNixConf(off, null);
         check(offConf.contains("substituters = https://cache.nixos.org?priority=40\n"),
-            "official mirror keeps single cache.nixos.org substituter");
+            "the cache.nixos.org mirror keeps a single substituter");
         check(conf.contains("!include /etc/nix/nix.local.conf\n"), "includes nix.local.conf");
         check(conf.contains("!include /etc/nix/oronix-access-tokens.conf\n"), "includes oronix-access-tokens.conf");
         check(conf.indexOf("!include /etc/nix/nix.local.conf\n") < conf.indexOf("!include /etc/nix/oronix-access-tokens.conf\n"),
@@ -478,78 +259,21 @@ public final class MirrorLogicTest {
         check(MirrorLogic.nixInstanceGcRootPath("nix-2", "runtime").equals("/nix/var/nix/gcroots/oronix/nix-2/runtime"),
             "instance gcroot path");
 
-        /* 7b. Closed zero-compile base glue allowlist & buildManagedBaseInstallCmd */
-        check(MirrorLogic.isOnlyBaseGlueBuilds(Collections.emptyList()), "empty toBuild passes glue check");
-        check(MirrorLogic.isOnlyBaseGlueBuilds(Arrays.asList(
-            "/nix/store/0123456789abcdef0123456789abcdef-oronix-runtime-desktop.drv",
-            "/nix/store/0123456789abcdef0123456789abcdef-oronix-config-desktop.drv",
-            "/nix/store/0123456789abcdef0123456789abcdef-oronix-runtime-cli.drv",
-            "/nix/store/0123456789abcdef0123456789abcdef-oronix-config-cli.drv",
-            "/nix/store/0123456789abcdef0123456789abcdef-oronix-fonts.conf.drv",
-            "/nix/store/0123456789abcdef0123456789abcdef-oronix-opengl-driver.drv",
-            "/nix/store/0123456789abcdef0123456789abcdef-oronix-nix-ld-libraries.drv",
-            "/nix/store/0123456789abcdef0123456789abcdef-oronix-alsa-pulse.drv",
-            "/nix/store/0123456789abcdef0123456789abcdef-builder.pl.drv"
-        )), "all 9 allowlisted base glue drvs pass isOnlyBaseGlueBuilds");
-        check(!MirrorLogic.isOnlyBaseGlueBuilds(Collections.singletonList(
-            "/nix/store/0123456789abcdef0123456789abcdef-gcc-14.2.0.drv")), "rejects compiler drv");
-        check(!MirrorLogic.isOnlyBaseGlueBuilds(Collections.singletonList(
-            "/nix/store/0123456789abcdef0123456789abcdef-oronix-runtime-desktop")), "rejects non-.drv path");
-        check(!MirrorLogic.isOnlyBaseGlueBuilds(Collections.singletonList("bad-path.drv")), "rejects invalid store path");
-
-        String baseStore = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-source";
-        String relaxedOpts = "--option connect-timeout 15 --option stalled-download-timeout 30";
-        String deskCmd = MirrorLogic.buildManagedBaseInstallCmd("nix-2", baseStore, "desktop", false);
-        int deskDryIdx = deskCmd.indexOf(relaxedOpts);
-        int deskStoreIdx = deskCmd.indexOf(relaxedOpts, deskDryIdx + 1);
-        check(deskCmd.contains("nix build --dry-run")
-            && deskCmd.contains("nix-store -r --option max-jobs 0 --option always-allow-substitutes true " + relaxedOpts)
-            && deskCmd.contains("nix build --max-jobs 1 --offline --no-link --print-out-paths")
-            && !deskCmd.contains("--option fallback true")
-            && deskDryIdx > 0 && deskStoreIdx > deskDryIdx
-            && deskCmd.contains("path:" + baseStore + "#bases.desktop.runtime")
-            && deskCmd.contains("path:" + baseStore + "#bases.desktop.config")
-            && deskCmd.contains("path:" + baseStore + "#bases.desktop.fonts-conf")
-            && deskCmd.contains("path:" + baseStore + "#bases.desktop.opengl-driver")
-            && deskCmd.contains(MirrorLogic.EXTERNAL_TURNIP_GL_TOKEN)
-            && deskCmd.contains(MirrorLogic.EXTERNAL_PANVK_GL_TOKEN),
-            "desktop managed base install command structure always relaxes binary-cache timeouts");
-        String cliCmd = MirrorLogic.buildManagedBaseInstallCmd("nix-2", baseStore, "cli", true);
-        check(cliCmd.contains("path:" + baseStore + "#bases.cli.runtime")
-            && cliCmd.contains("path:" + baseStore + "#bases.cli.config")
-            && cliCmd.contains("rm -f \"$GC/fonts-conf\"")
-            && cliCmd.contains("--option connect-timeout 15 --option stalled-download-timeout 30")
-            && !cliCmd.contains("--option fallback true"),
-            "cli managed base install command structure");
-        boolean badSafeId = false;
-        try { MirrorLogic.buildManagedBaseInstallCmd("../evil", baseStore, "desktop", false); }
-        catch (IllegalArgumentException e) { badSafeId = true; }
-        check(badSafeId, "buildManagedBaseInstallCmd rejects traversal safeId");
-        boolean badStorePath = false;
-        try { MirrorLogic.buildManagedBaseInstallCmd("nix-2", "/etc/oronix/flake", "desktop", false); }
-        catch (IllegalArgumentException e) { badStorePath = true; }
-        check(badStorePath, "buildManagedBaseInstallCmd rejects non-store flake path");
-        verifyManagedBaseInstallBranches();
-
         /* 8. Nix channel URL, primary substituter, and ABI->system mapping */
         check(MirrorLogic.nixChannelUrl(nju, "nixos-unstable")
             .equals("https://mirrors.nju.edu.cn/nix-channels/nixos-unstable"), "nju channel url");
         check(MirrorLogic.nixChannelUrl(off, "nixos-unstable")
-            .equals("https://channels.nixos.org/nixos-unstable"), "official channel url");
-        MirrorLogic.MirrorSpec storeOnly = new MirrorLogic.MirrorSpec(
-            "custom-s", "S", "", "", "https://mirror.example.org/nix-channels/store?priority=7", false);
-        check(MirrorLogic.nixChannelUrl(storeOnly, "nixos-unstable")
-            .equals("https://mirror.example.org/nix-channels/nixos-unstable"), "derives channel from /store");
-        MirrorLogic.MirrorSpec cacheOnly = new MirrorLogic.MirrorSpec(
-            "custom-c", "C", "", "", "https://attic.example.org/main", false);
-        check(MirrorLogic.nixChannelUrl(cacheOnly, "nixos-unstable")
-            .equals("https://channels.nixos.org/nixos-unstable"), "falls back to official channel");
+            .equals("https://channels.nixos.org/nixos-unstable"), "NixOS channel url");
+        check(MirrorLogic.nixChannelUrl(custom, "nixos-24.11")
+            .equals("https://nix.local/channels/nixos-24.11"), "custom channel url");
+        check(MirrorLogic.nixChannelUrl(custom, " ")
+            .equals("https://nix.local/channels/" + MirrorLogic.DEFAULT_SOURCE_ID), "blank channel uses the default source");
         check(MirrorLogic.nixPrimarySubstituter(nju)
             .equals("https://mirrors.nju.edu.cn/nix-channels/store?priority=10"), "nju primary substituter");
-        check(MirrorLogic.nixPrimarySubstituter(off).isEmpty(), "official has no separate primary");
-        check(MirrorLogic.nixPrimarySubstituter(offDup).isEmpty(), "official custom has no separate primary");
+        check(MirrorLogic.nixPrimarySubstituter(off).isEmpty(), "cache.nixos.org has no separate primary");
+        check(MirrorLogic.nixPrimarySubstituter(offDup).isEmpty(), "a custom cache.nixos.org mirror has no separate primary");
         check("aarch64-linux".equals(MirrorLogic.nixSystemForAbi("arm64-v8a")), "arm64 abi");
-        check("x86_64-linux".equals(MirrorLogic.nixSystemForAbi("x86_64")), "x86_64 abi");
+        check(MirrorLogic.nixSystemForAbi("x86_64") == null, "x86_64 abi unsupported");
         check(MirrorLogic.nixSystemForAbi("armeabi-v7a") == null, "32-bit abi rejected");
 
         /* 10. Extra binary caches (Attic / Cachix) */
@@ -579,35 +303,6 @@ public final class MirrorLogicTest {
             && MirrorLogic.findExtraCacheByUrl(extras, "https://nix-community.cachix.org///", "c2") != null
             && MirrorLogic.findExtraCacheByUrl(extras, "https://nix-community.cachix.org", "c1") == null,
             "findExtraCacheByUrl normalizes trailing slash and honors excludeId");
-
-        /* 10b. Built-in Honkai Cachix merge, toggle override & legacy URL deduplication */
-        check(MirrorLogic.isValidPublicKey(MirrorLogic.BUILTIN_HONKAI_CACHE.publicKey)
-            && MirrorLogic.BUILTIN_HONKAI_CACHE.builtin
-            && MirrorLogic.BUILTIN_HONKAI_CACHE.enabled
-            && MirrorLogic.isBuiltinExtraCacheId(MirrorLogic.EXTRA_CACHE_ID_HONKAI)
-            && !MirrorLogic.isBuiltinExtraCacheId("c1"),
-            "built-in honkai extra cache metadata");
-        List<MirrorLogic.ExtraCacheSpec> mergedDefault = MirrorLogic.mergeExtraCaches(null);
-        check(mergedDefault.size() == 1 && mergedDefault.get(0).id.equals(MirrorLogic.EXTRA_CACHE_ID_HONKAI)
-            && mergedDefault.get(0).enabled && mergedDefault.get(0).builtin,
-            "empty stored caches yields enabled built-in honkai cache");
-        String ncHonkai = MirrorLogic.buildNixConf(nju, mergedDefault);
-        check(ncHonkai.contains("extra-substituters = https://honkai.cachix.org\n")
-            && ncHonkai.contains("extra-trusted-public-keys = " + MirrorLogic.BUILTIN_HONKAI_CACHE.publicKey + "\n"),
-            "buildNixConf emits built-in honkai cache when enabled");
-        List<MirrorLogic.ExtraCacheSpec> storedOv = java.util.Arrays.asList(
-            new MirrorLogic.ExtraCacheSpec("legacy-id", "My Honkai", "https://honkai.cachix.org/",
-                MirrorLogic.BUILTIN_HONKAI_CACHE.publicKey, 45, false),
-            new MirrorLogic.ExtraCacheSpec("c1", "NC", "https://nix-community.cachix.org",
-                "nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs=", 41, true));
-        List<MirrorLogic.ExtraCacheSpec> mergedOv = MirrorLogic.mergeExtraCaches(storedOv);
-        check(mergedOv.size() == 2
-            && mergedOv.get(0).id.equals(MirrorLogic.EXTRA_CACHE_ID_HONKAI)
-            && mergedOv.get(0).builtin && !mergedOv.get(0).enabled && mergedOv.get(0).priority == 45
-            && mergedOv.get(1).id.equals("c1") && !mergedOv.get(1).builtin,
-            "mergeExtraCaches deduplicates by URL, preserves disabled toggle/priority, and appends custom caches");
-        check(!MirrorLogic.buildNixConf(nju, mergedOv).contains("honkai.cachix.org"),
-            "buildNixConf omits built-in honkai cache when disabled by user");
 
         /* 11. ELF64 PT_INTERP extraction, zip magic & sha256 digest normalization */
         byte[] elf = new byte[128];
@@ -650,7 +345,7 @@ public final class MirrorLogicTest {
             && MirrorLogic.buildAlsaConf("/bad\"quote.so", "").isEmpty()
             && MirrorLogic.buildAlsaConf("/bad\nline.so", "").isEmpty(), "buildAlsaConf rejects invalid paths");
 
-        /* 16. Guest OS release identity, musl loader mapping & runtime tool symlink decisions */
+        /* 16. Guest OS release identity & runtime tool symlink decisions */
         String osRel = MirrorLogic.GUEST_OS_RELEASE;
         check(osRel.contains("ID=oronix\n")
             && osRel.contains("NAME=\"Oronix Linux\"\n")
@@ -662,64 +357,57 @@ public final class MirrorLogicTest {
         check(!osRel.toLowerCase(Locale.US).contains("alpine"),
             "GUEST_OS_RELEASE must not mention alpine");
 
-        check("/lib/ld-musl-aarch64.so.1".equals(MirrorLogic.muslLoaderForAbi("arm64-v8a")), "musl loader arm64");
-        check("/lib/ld-musl-x86_64.so.1".equals(MirrorLogic.muslLoaderForAbi("x86_64")), "musl loader x86_64");
-        check(MirrorLogic.muslLoaderForAbi("armeabi-v7a") == null && MirrorLogic.muslLoaderForAbi(null) == null,
-            "musl loader unsupported abi");
-
         String rtPrefix = "/root/.local/state/oronix/runtime/";
         String rtLdd = rtPrefix + "bin/ldd";
         String rtBash = rtPrefix + "bin/bash";
-        String muslA64 = "/lib/ld-musl-aarch64.so.1";
+        String coreLdd = "/nix/var/nix/gcroots/oronix/core/bin/ldd";
+        String coreBash = "/nix/var/nix/gcroots/oronix/core/bin/bash";
         check(rtLdd.equals(MirrorLogic.chooseRuntimeToolLink(
-            true, rtLdd, rtPrefix, false, null, false, true, muslA64)),
-            "ldd creates symlink when runtime ldd present and missing");
+            true, rtLdd, rtPrefix, false, null, false, true, coreLdd)),
+            "ldd links runtime ldd when missing");
         check(rtLdd.equals(MirrorLogic.chooseRuntimeToolLink(
-            true, rtLdd, rtPrefix, true, "../../lib/ld-musl-aarch64.so.1", false, true, muslA64)),
-            "ldd replaces musl symlink when runtime ldd present");
+            true, rtLdd, rtPrefix, true, coreLdd, false, true, coreLdd)),
+            "ldd switches from core to runtime ldd");
         check(rtLdd.equals(MirrorLogic.chooseRuntimeToolLink(
-            true, rtLdd, rtPrefix, true, null, false, true, muslA64)),
-            "ldd replaces Alpine wrapper script when runtime ldd present");
+            true, rtLdd, rtPrefix, true, null, false, true, coreLdd)),
+            "ldd replaces a regular file when runtime ldd present");
         check(MirrorLogic.chooseRuntimeToolLink(
-            true, rtLdd, rtPrefix, true, rtLdd, false, true, muslA64) == null,
+            true, rtLdd, rtPrefix, true, rtLdd, false, true, coreLdd) == null,
             "ldd no-op when already pointing to runtime ldd");
         check(MirrorLogic.chooseRuntimeToolLink(
-            false, rtLdd, rtPrefix, true, "../../lib/ld-musl-aarch64.so.1", false, true, muslA64) == null,
-            "ldd keeps valid Stage-0 musl symlink before Stage-1");
+            false, rtLdd, rtPrefix, true, coreLdd, false, true, coreLdd) == null,
+            "ldd keeps core ldd before runtime exists");
         check(MirrorLogic.chooseRuntimeToolLink(
-            false, rtLdd, rtPrefix, true, null, false, true, muslA64) == null,
-            "ldd keeps Stage-0 regular script before Stage-1");
-        check(muslA64.equals(MirrorLogic.chooseRuntimeToolLink(
-            false, rtLdd, rtPrefix, true, rtLdd, true, true, muslA64)),
-            "ldd restores musl loader when runtime ldd disappears");
+            false, rtLdd, rtPrefix, true, null, false, true, coreLdd) == null,
+            "ldd keeps a regular file before runtime exists");
+        check(coreLdd.equals(MirrorLogic.chooseRuntimeToolLink(
+            false, rtLdd, rtPrefix, true, rtLdd, true, true, coreLdd)),
+            "ldd falls back to core when runtime ldd disappears");
         check("".equals(MirrorLogic.chooseRuntimeToolLink(
-            false, rtLdd, rtPrefix, true, rtLdd, true, false, muslA64)),
-            "ldd removes dangling runtime symlink when no musl loader");
-        check(muslA64.equals(MirrorLogic.chooseRuntimeToolLink(
-            false, rtLdd, rtPrefix, false, null, false, true, muslA64)),
-            "ldd restores musl loader when missing and musl loader exists");
+            false, rtLdd, rtPrefix, true, rtLdd, true, false, coreLdd)),
+            "ldd removes dangling runtime symlink when no fallback");
+        check(coreLdd.equals(MirrorLogic.chooseRuntimeToolLink(
+            false, rtLdd, rtPrefix, false, null, false, true, coreLdd)),
+            "ldd links core when missing");
         check(MirrorLogic.chooseRuntimeToolLink(
-            false, rtLdd, rtPrefix, false, null, false, false, muslA64) == null,
+            false, rtLdd, rtPrefix, false, null, false, false, coreLdd) == null,
             "ldd no-op when missing and no fallback exists");
 
         check(rtBash.equals(MirrorLogic.chooseRuntimeToolLink(
-            true, rtBash, rtPrefix, true, "/bin/busybox", false, true, "/bin/busybox")),
+            true, rtBash, rtPrefix, true, coreBash, false, true, coreBash)),
             "sh points to runtime bash when present");
         check(MirrorLogic.chooseRuntimeToolLink(
-            true, rtBash, rtPrefix, true, rtBash, false, true, "/bin/busybox") == null,
+            true, rtBash, rtPrefix, true, rtBash, false, true, coreBash) == null,
             "sh no-op when already pointing to runtime bash");
-        check("/bin/busybox".equals(MirrorLogic.chooseRuntimeToolLink(
-            false, rtBash, rtPrefix, true, rtBash, true, true, "/bin/busybox")),
-            "sh falls back to busybox when runtime bash disappears");
-        check("/bin/busybox".equals(MirrorLogic.chooseRuntimeToolLink(
-            false, rtBash, rtPrefix, false, null, false, true, "/bin/busybox")),
-            "sh falls back to busybox when missing");
-        check("/bin/busybox".equals(MirrorLogic.chooseRuntimeToolLink(
-            false, rtBash, rtPrefix, true, "/usr/bin/deleted-sh", true, true, "/bin/busybox")),
-            "sh falls back to busybox when dangling non-runtime symlink");
-        check(MirrorLogic.chooseRuntimeToolLink(
-            false, rtBash, rtPrefix, true, "busybox", false, true, "/bin/busybox") == null,
-            "sh keeps valid Stage-0 busybox symlink before Stage-1");
+        check(coreBash.equals(MirrorLogic.chooseRuntimeToolLink(
+            false, rtBash, rtPrefix, true, rtBash, true, true, coreBash)),
+            "sh falls back to core bash when runtime bash disappears");
+        check(coreBash.equals(MirrorLogic.chooseRuntimeToolLink(
+            false, rtBash, rtPrefix, false, null, false, true, coreBash)),
+            "sh links core bash when missing");
+        check(coreBash.equals(MirrorLogic.chooseRuntimeToolLink(
+            false, rtBash, rtPrefix, true, "/usr/bin/deleted-sh", true, true, coreBash)),
+            "sh replaces a dangling non-runtime symlink");
 
         /* 17. Fonts fallback config & GuestFsSync managed config profile invariants */
         String defaultFontsXml = MirrorLogic.buildDefaultFontsConf("/root/.local/state/oronix/runtime");
@@ -745,22 +433,21 @@ public final class MirrorLogicTest {
             String gfsText = new String(Files.readAllBytes(guestFsSync.toPath()), StandardCharsets.UTF_8);
             check(gfsText.contains("MirrorLogic.buildDefaultFontsConf(InstanceProvisioner.RUNTIME_STATE)"),
                 "GuestFsSync.DEFAULT_FONTS_CONF_XML delegates to MirrorLogic.buildDefaultFontsConf");
-            check(gfsText.indexOf("$HOME/.local/state/oronix/fonts.conf") >= 0
-                && gfsText.indexOf("$HOME/.local/state/oronix/fonts.conf") < gfsText.indexOf("InstanceProvisioner.STATE_FONTS_CONF"),
-                "GuestFsSync.NIX_PROFILE_SH checks $HOME/.local/state/oronix/fonts.conf before /root");
-            int nixProfStart = gfsText.indexOf("private static final String NIX_PROFILE_SH =");
-            int nixProfEnd = gfsText.indexOf("private static final String[] GLIBC_PROBE_BINS", nixProfStart);
-            check(nixProfStart >= 0 && nixProfEnd > nixProfStart, "GuestFsSync defines NIX_PROFILE_SH");
-            String nixProfBlock = gfsText.substring(nixProfStart, nixProfEnd);
-            check(nixProfBlock.contains("export APPIMAGE_EXTRACT_AND_RUN=\\\"${APPIMAGE_EXTRACT_AND_RUN:-1}\\\"\\n"),
-                "GuestFsSync.NIX_PROFILE_SH exports APPIMAGE_EXTRACT_AND_RUN with override preservation");
-            check(nixProfBlock.contains("ORONIX_CONFIG_DIR")
-                && nixProfBlock.contains("/profile.d/*.sh")
-                && nixProfBlock.contains("GSETTINGS_BACKEND")
-                && nixProfBlock.contains("GTK_A11Y")
-                && nixProfBlock.contains("GuestConfigLogic.INSTANCE_ENV_PATH")
-                && nixProfBlock.contains("GuestConfigLogic.USER_PROFILE_REL_PATH"),
-                "GuestFsSync.NIX_PROFILE_SH sources managed config profile.d and keeps Stage-0 fallbacks");
+            check(gfsText.contains("GuestScriptAssets.load(\"tpl/zz-oronix-nix.sh\")"),
+                "GuestFsSync delegates zz-oronix-nix.sh to GuestScriptAssets");
+            String nixProf = GuestScriptAssets.load("tpl/zz-oronix-nix.sh");
+            check(nixProf.indexOf("$HOME/.local/state/oronix/fonts.conf") >= 0
+                && nixProf.indexOf("$HOME/.local/state/oronix/fonts.conf") < nixProf.indexOf("/root/.local/state/oronix/fonts.conf"),
+                "tpl/zz-oronix-nix.sh checks $HOME/.local/state/oronix/fonts.conf before /root");
+            check(nixProf.contains("export APPIMAGE_EXTRACT_AND_RUN=\"${APPIMAGE_EXTRACT_AND_RUN:-1}\"\n"),
+                "tpl/zz-oronix-nix.sh exports APPIMAGE_EXTRACT_AND_RUN with override preservation");
+            check(nixProf.contains("ORONIX_CONFIG_DIR")
+                && nixProf.contains("/profile.d/*.sh")
+                && nixProf.contains("GSETTINGS_BACKEND")
+                && nixProf.contains("GTK_A11Y")
+                && nixProf.contains(GuestConfigLogic.INSTANCE_ENV_PATH)
+                && nixProf.contains(GuestConfigLogic.USER_PROFILE_REL_PATH),
+                "tpl/zz-oronix-nix.sh sources managed config profile.d, instance env and user profile");
             check(gfsText.contains("syncInstanceEnv(inst.extraEnv, rootfs)")
                 && gfsText.contains("{ \"config\", \"config\" }")
                 && gfsText.contains("InstanceProvisioner.CONFIG_STATE + \"/xdg/menus/applications.menu\""),
@@ -935,6 +622,100 @@ public final class MirrorLogicTest {
         check("Unsafe redirect downgrade".equals(MirrorLogic.validateHttpRedirect(
             "https://127.0.0.1:8443/a", "https://127.0.0.1:8443/a", "http://127.0.0.1:8080/b")),
             "blocks https -> http downgrade even on loopback origin");
+
+        /* 19. Pure-JVM DNS/IP SSRF public-address validation (IPv4, IPv6, ULA, IPv4-mapped) */
+        check(!MirrorLogic.isPublicIpv4Bytes(-1, 0) && !MirrorLogic.isPublicIpv4Bytes(256, 0)
+            && !MirrorLogic.isPublicIpv4Bytes(1, -1) && !MirrorLogic.isPublicIpv4Bytes(1, 256),
+            "isPublicIpv4Bytes rejects out-of-range octets");
+        check(!MirrorLogic.isPublicIpv4Bytes(0, 0) && !MirrorLogic.isPublicIpv4Bytes(127, 0)
+            && !MirrorLogic.isPublicIpv4Bytes(10, 0) && !MirrorLogic.isPublicIpv4Bytes(100, 64)
+            && !MirrorLogic.isPublicIpv4Bytes(100, 127) && !MirrorLogic.isPublicIpv4Bytes(169, 254)
+            && !MirrorLogic.isPublicIpv4Bytes(172, 16) && !MirrorLogic.isPublicIpv4Bytes(172, 31)
+            && !MirrorLogic.isPublicIpv4Bytes(192, 168) && !MirrorLogic.isPublicIpv4Bytes(198, 18)
+            && !MirrorLogic.isPublicIpv4Bytes(198, 19) && !MirrorLogic.isPublicIpv4Bytes(224, 0)
+            && !MirrorLogic.isPublicIpv4Bytes(240, 0) && !MirrorLogic.isPublicIpv4Bytes(255, 255),
+            "isPublicIpv4Bytes blocks private/CGNAT/benchmark/special/multicast/reserved ranges");
+        check(MirrorLogic.isPublicIpv4Bytes(100, 63) && MirrorLogic.isPublicIpv4Bytes(100, 128)
+            && MirrorLogic.isPublicIpv4Bytes(198, 17) && MirrorLogic.isPublicIpv4Bytes(198, 20),
+            "isPublicIpv4Bytes allows neighbors of CGNAT and 198.18/15");
+        check(MirrorLogic.isLoopbackOrUnspecifiedHost("127.0.0.08")
+            && !MirrorLogic.isPublicRemoteHost("127.0.0.08")
+            && !MirrorLogic.isPublicRemoteHost("example.123")
+            && MirrorLogic.isPublicRemoteHost("mirrors.tuna.tsinghua.edu.cn"),
+            "all-numeric final label blocked to prevent malformed octal IPv4");
+        check(MirrorLogic.isPublicIpv4Bytes(1, 1) && MirrorLogic.isPublicIpv4Bytes(8, 8)
+            && MirrorLogic.isPublicIpv4Bytes(140, 82) && MirrorLogic.isPublicIpv4Bytes(169, 253)
+            && MirrorLogic.isPublicIpv4Bytes(169, 255) && MirrorLogic.isPublicIpv4Bytes(172, 15)
+            && MirrorLogic.isPublicIpv4Bytes(172, 32) && MirrorLogic.isPublicIpv4Bytes(192, 167)
+            && MirrorLogic.isPublicIpv4Bytes(192, 169) && MirrorLogic.isPublicIpv4Bytes(223, 255),
+            "isPublicIpv4Bytes allows public ranges and boundary neighbors");
+
+        try {
+            check(!MirrorLogic.isPublicIpAddress(null), "isPublicIpAddress rejects null");
+            byte[][] blockedIps = {
+                { 0, 0, 0, 0 },
+                { 0, 1, 2, 3 },
+                { 127, 0, 0, 1 },
+                { 127, (byte) 255, (byte) 255, (byte) 254 },
+                { 10, 0, 0, 1 },
+                { 10, (byte) 255, (byte) 255, (byte) 255 },
+                { (byte) 169, (byte) 254, (byte) 169, (byte) 254 },
+                { (byte) 172, 16, 0, 1 },
+                { (byte) 172, 31, (byte) 255, (byte) 255 },
+                { (byte) 192, (byte) 168, 0, 1 },
+                { (byte) 224, 0, 0, 1 },
+                { (byte) 240, 0, 0, 1 },
+                { (byte) 255, (byte) 255, (byte) 255, (byte) 255 },
+                /* IPv6 ::, ::1, fe80::1, febf::1, fec0::1, fc00::1, fd12::1, ff02::1, NAT64, 6to4, Teredo */
+                { 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0 },
+                { 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 },
+                { (byte) 0xfe, (byte) 0x80, 0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 },
+                { (byte) 0xfe, (byte) 0xbf, 0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 },
+                { (byte) 0xfe, (byte) 0xc0, 0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 },
+                { (byte) 0xfc, 0, 0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 },
+                { (byte) 0xfd, 0x12, 0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 },
+                { (byte) 0xff, 0x02, 0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 },
+                { 0, 0x64, (byte) 0xff, (byte) 0x9b, 0,0,0,0, 0,0,0,0, 1,2,3,4 },
+                { 0x20, 0x02, (byte) 0xc0, (byte) 0xa8, 0,1,0,0, 0,0,0,0, 0,0,0,1 },
+                { 0x20, 0x01, 0,0, 0x41,0x36, (byte) 0xe3,0x78, 0,0,0,0, 0,0,0,1 },
+                /* IPv4-mapped ::ffff:a.b.c.d private/non-public */
+                { 0,0,0,0, 0,0,0,0, 0,0,(byte) 0xff,(byte) 0xff, 0,0,0,0 },
+                { 0,0,0,0, 0,0,0,0, 0,0,(byte) 0xff,(byte) 0xff, 127,0,0,1 },
+                { 0,0,0,0, 0,0,0,0, 0,0,(byte) 0xff,(byte) 0xff, 10,0,0,1 },
+                { 0,0,0,0, 0,0,0,0, 0,0,(byte) 0xff,(byte) 0xff, (byte) 169,(byte) 254,1,1 },
+                { 0,0,0,0, 0,0,0,0, 0,0,(byte) 0xff,(byte) 0xff, (byte) 172,16,0,1 },
+                { 0,0,0,0, 0,0,0,0, 0,0,(byte) 0xff,(byte) 0xff, (byte) 192,(byte) 168,1,5 },
+                { 0,0,0,0, 0,0,0,0, 0,0,(byte) 0xff,(byte) 0xff, (byte) 224,0,0,1 },
+                /* IPv4-compatible ::a.b.c.d private/loopback */
+                { 0,0,0,0, 0,0,0,0, 0,0,0,0, 127,0,0,1 },
+                { 0,0,0,0, 0,0,0,0, 0,0,0,0, 10,0,0,1 }
+            };
+            for (byte[] raw : blockedIps) {
+                InetAddress addr = InetAddress.getByAddress(raw);
+                check(!MirrorLogic.isPublicIpAddress(addr), "blocks non-public IP: " + addr.getHostAddress());
+            }
+
+            byte[][] publicIps = {
+                { 1, 1, 1, 1 },
+                { 8, 8, 8, 8 },
+                { (byte) 140, 82, 121, 4 },
+                { (byte) 172, 15, (byte) 255, (byte) 255 },
+                { (byte) 172, 32, 0, 1 },
+                { (byte) 192, (byte) 167, 1, 1 },
+                { (byte) 192, (byte) 169, 1, 1 },
+                { (byte) 223, (byte) 255, (byte) 255, (byte) 255 },
+                { 0x26, 0x06, 0x47, 0, 0,0,0,0, 0,0,0,0, 0,0,0x11,0x11 },
+                { 0x20, 0x01, 0x48, 0x60, 0x48, 0x60, 0,0, 0,0,0,0, 0,0,(byte) 0x88,(byte) 0x88 },
+                { 0,0,0,0, 0,0,0,0, 0,0,(byte) 0xff,(byte) 0xff, 1,1,1,1 },
+                { 0,0,0,0, 0,0,0,0, 0,0,(byte) 0xff,(byte) 0xff, (byte) 140,82,121,4 }
+            };
+            for (byte[] raw : publicIps) {
+                InetAddress addr = InetAddress.getByAddress(raw);
+                check(MirrorLogic.isPublicIpAddress(addr), "allows public IP: " + addr.getHostAddress());
+            }
+        } catch (Exception e) {
+            throw new AssertionError("FAIL: isPublicIpAddress test: " + e.getMessage(), e);
+        }
 
         System.out.println("MirrorLogicTest: ALL PASSED");
     }

@@ -1,37 +1,23 @@
 package today.honkai.oronix.core;
 
+import java.net.InetAddress;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
-import java.util.regex.Pattern;
-import today.honkai.oronix.I18n;
-import today.honkai.oronix.S;
 
-/** Pure Java Nix mirror presets, config builders, and URL/path helpers (no Android deps). */
+/** Pure Java Nix mirror model, config builders, and URL/path helpers (no Android deps). */
 public final class MirrorLogic {
-    static final String ID_NJU = "nju";
-    static final String ID_CERNET = "cernet";
-    static final String ID_TUNA = "tuna";
-    static final String ID_BFSU = "bfsu";
-    static final String ID_USTC = "ustc";
-    static final String ID_OFFICIAL = "official";
     public static final String MIRROR_MANUAL = "manual";
 
-    static final String OFFICIAL_NIX = "https://cache.nixos.org";
-    static final String OFFICIAL_NIX_CHANNELS = "https://channels.nixos.org";
-    static final String OFFICIAL_NIX_KEY = "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=";
-    static final String OFFICIAL_ALPINE = "https://dl-cdn.alpinelinux.org/alpine";
+    static final String NIXOS_CACHE = "https://cache.nixos.org";
+    static final String NIXOS_CACHE_KEY = "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=";
     public static final String DEFAULT_SOURCE_ID = "nixos-unstable";
     static final int PRIO_MIRROR = 10;
     static final int PRIO_BACKUP_MIRROR = 20;
-    static final int PRIO_OFFICIAL = 40;
+    static final int PRIO_NIXOS_CACHE = 40;
 
     static final String NIX_CONF_PATH = "/etc/nix/nix.conf";
     public static final String NIX_LOCAL_CONF_PATH = "/etc/nix/nix.local.conf";
@@ -41,7 +27,7 @@ public final class MirrorLogic {
     public static final String NIX_GCROOTS_ROOT = "/nix/var/nix/gcroots/oronix";
     public static final String LEGACY_NIX_PROFILE = "/nix/var/nix/profiles/per-user/root/profile";
     /* Identify as a non-browser downloader so mirrors do not serve HTML browser-verification pages. */
-    static final String DEFAULT_USER_AGENT = "Oronix/0.5.10-rc2";
+    static final String DEFAULT_USER_AGENT = "Oronix/0.7.0";
     public static final String ACCEPT_ANY = "*/*";
     public static final String GUEST_OS_RELEASE =
         "NAME=\"Oronix Linux\"\n"
@@ -60,52 +46,37 @@ public final class MirrorLogic {
         }
     }
 
+    /** A Nix binary cache mirror: {@code store} is the substituter and {@code channels} serves {@code <channel>/git-revision}. */
     public static final class MirrorSpec {
         public final String id;
         public final String name;
-        public final String baseUrl;
-        public final String alpine;
-        public final String nix;
-        public final boolean builtin;
+        public final String store;
+        public final String channels;
+        public final String region;
+        /** The mirror tried after this one, or {@code ""}. */
+        public final String backup;
 
-        public MirrorSpec(String id, String name, String baseUrl, boolean builtin) {
-            this(id, name, baseUrl, "", "", builtin);
-        }
-
-        public MirrorSpec(String id, String name, String baseUrl, String alpine, String nix, boolean builtin) {
+        public MirrorSpec(String id, String name, String store, String channels, String region, String backup) {
             this.id = id != null ? id.trim() : "";
-            this.name = name != null ? name.trim() : this.id;
-            this.baseUrl = normalizeUrl(baseUrl);
-            this.alpine = normalizeUrl(alpine);
-            this.nix = normalizeUrl(nix);
-            this.builtin = builtin;
+            this.name = name != null ? name.trim() : "";
+            this.store = normalizeUrl(store);
+            this.channels = normalizeUrl(channels);
+            this.region = region != null ? region.trim().toLowerCase(Locale.ROOT) : "";
+            this.backup = backup != null ? backup.trim() : "";
         }
 
-        public boolean hasAnyUrl() {
-            return ID_OFFICIAL.equals(id) || !baseUrl.isEmpty() || !alpine.isEmpty() || !nix.isEmpty();
+        /** A mirror the user added. */
+        public MirrorSpec(String id, String name, String store, String channels) {
+            this(id, name, store, channels, "", "");
+        }
+
+        public boolean isComplete() {
+            return !id.isEmpty() && !store.isEmpty() && !channels.isEmpty();
         }
     }
 
-    public static final List<MirrorSpec> BUILTIN = Collections.unmodifiableList(Arrays.asList(
-        new MirrorSpec(ID_NJU, "Nanjing University (NJU)", "https://mirrors.nju.edu.cn", true),
-        new MirrorSpec(ID_CERNET, "CERNET", "https://mirrors.cernet.edu.cn", true),
-        new MirrorSpec(ID_TUNA, "Tsinghua TUNA", "https://mirrors.tuna.tsinghua.edu.cn", true),
-        new MirrorSpec(ID_BFSU, "BFSU", "https://mirrors.bfsu.edu.cn", true),
-        new MirrorSpec(ID_USTC, "USTC", "https://mirrors.ustc.edu.cn", true),
-        new MirrorSpec(ID_OFFICIAL, "Official Upstream", "", true)
-    ));
-
     public static String displayName(MirrorSpec m) {
-        if (m == null) return "";
-        if (m.builtin) {
-            if (ID_NJU.equals(m.id)) return I18n.t(S.mirror_name_nju);
-            if (ID_CERNET.equals(m.id)) return I18n.t(S.mirror_name_cernet);
-            if (ID_TUNA.equals(m.id)) return I18n.t(S.mirror_name_tuna);
-            if (ID_BFSU.equals(m.id)) return I18n.t(S.mirror_name_bfsu);
-            if (ID_USTC.equals(m.id)) return I18n.t(S.mirror_name_ustc);
-            if (ID_OFFICIAL.equals(m.id)) return I18n.t(S.mirror_name_official);
-        }
-        return m.name;
+        return !m.name.isEmpty() ? m.name : m.id;
     }
 
     public static String normalizeUrl(String raw) {
@@ -174,6 +145,125 @@ public final class MirrorLogic {
         }
     }
 
+    /** Returns {@code true} if the IPv4 address octets {@code b0.b1.*.*} are globally routable (non-private/non-special). */
+    public static boolean isPublicIpv4Bytes(int b0, int b1) {
+        if (b0 < 0 || b0 > 255 || b1 < 0 || b1 > 255) return false;
+        if (b0 == 0 || b0 == 127 || b0 == 10 || b0 >= 224) return false;
+        if (b0 == 100 && b1 >= 64 && b1 <= 127) return false; /* CGNAT 100.64.0.0/10 */
+        if (b0 == 169 && b1 == 254) return false;
+        if (b0 == 172 && b1 >= 16 && b1 <= 31) return false;
+        if (b0 == 192 && b1 == 168) return false;
+        if (b0 == 198 && (b1 == 18 || b1 == 19)) return false; /* Benchmarking / Fake-IP 198.18.0.0/15 */
+        return true;
+    }
+
+    /** Returns {@code true} if a 16-byte IPv6 address is globally routable (rejecting ULA, link/site-local, NAT64, 6to4, Teredo, multicast, and non-public IPv4-mapped/compatible). */
+    static boolean isPublicIpv6Bytes(byte[] raw) {
+        if (raw == null || raw.length != 16) return false;
+        int b0 = raw[0] & 0xff;
+        int b1 = raw[1] & 0xff;
+        int b2 = raw[2] & 0xff;
+        int b3 = raw[3] & 0xff;
+        if ((b0 & 0xfe) == 0xfc) return false; /* IPv6 ULA fc00::/7 */
+        if (b0 == 0xfe && (b1 & 0xc0) == 0x80) return false; /* IPv6 link-local fe80::/10 */
+        if (b0 == 0xfe && (b1 & 0xc0) == 0xc0) return false; /* IPv6 deprecated site-local fec0::/10 */
+        if (b0 == 0xff) return false; /* IPv6 multicast ff00::/8 */
+        if (b0 == 0x20 && b1 == 0x02) return false; /* 6to4 2002::/16 */
+        if (b0 == 0x20 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00) return false; /* Teredo 2001::/32 */
+        if (b0 == 0x00 && b1 == 0x64 && b2 == 0xff && b3 == 0x9b) {
+            boolean midZero = true;
+            for (int i = 4; i < 12; i++) {
+                if (raw[i] != 0) { midZero = false; break; }
+            }
+            if (midZero) return false; /* NAT64 64:ff9b::/96 */
+        }
+        boolean first10Zero = true;
+        for (int i = 0; i < 10; i++) {
+            if (raw[i] != 0) { first10Zero = false; break; }
+        }
+        if (first10Zero && (raw[10] & 0xff) == 0xff && (raw[11] & 0xff) == 0xff) {
+            return isPublicIpv4Bytes(raw[12] & 0xff, raw[13] & 0xff);
+        }
+        if (first10Zero && raw[10] == 0 && raw[11] == 0) {
+            return isPublicIpv4Bytes(raw[12] & 0xff, raw[13] & 0xff);
+        }
+        return true;
+    }
+
+    /**
+     * Rejects null, any-local, loopback, link-local, site-local, multicast, non-public IPv4
+     * ({@code 0/8}, {@code 10/8}, {@code 100.64/10}, {@code 127/8}, {@code 169.254/16},
+     * {@code 172.16/12}, {@code 192.168/16}, {@code 198.18/15}, {@code >=224}), IPv6 ULA
+     * ({@code fc00::/7}), link-local ({@code fe80::/10}), site-local ({@code fec0::/10}),
+     * NAT64 ({@code 64:ff9b::/96}), 6to4 ({@code 2002::/16}), Teredo ({@code 2001::/32}),
+     * multicast ({@code ff00::/8}), and private/non-public IPv4-mapped/compatible addresses.
+     */
+    public static boolean isPublicIpAddress(InetAddress addr) {
+        if (addr == null) return false;
+        if (addr.isAnyLocalAddress()
+                || addr.isLoopbackAddress()
+                || addr.isLinkLocalAddress()
+                || addr.isSiteLocalAddress()
+                || addr.isMulticastAddress()) {
+            return false;
+        }
+        byte[] raw = addr.getAddress();
+        if (raw == null) return false;
+        if (raw.length == 4) {
+            return isPublicIpv4Bytes(raw[0] & 0xff, raw[1] & 0xff);
+        }
+        if (raw.length == 16) {
+            return isPublicIpv6Bytes(raw);
+        }
+        return false;
+    }
+
+    /** Returns true if the final dot-separated label is non-empty and all ASCII digits (blocks malformed octal IPv4 like 127.0.0.08 and numeric TLDs). */
+    private static boolean hasAllNumericFinalLabel(String host) {
+        if (host == null || host.isEmpty()) return false;
+        int dot = host.lastIndexOf('.');
+        String last = dot >= 0 ? host.substring(dot + 1) : host;
+        if (last.isEmpty()) return true;
+        for (int i = 0; i < last.length(); i++) {
+            char c = last.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
+    }
+
+    /**
+     * Validates a remote catalog/mirror URL host without performing DNS resolution:
+     * rejects loopback, unspecified, zone-scoped IPv6, non-public IPv4/IPv6 literals,
+     * malformed numeric/octal IPv4 (all-numeric final label), and single-label intranet hostnames.
+     */
+    public static boolean isPublicRemoteHost(String rawHost) {
+        if (rawHost == null) return false;
+        String h = rawHost.trim();
+        if (h.isEmpty() || h.indexOf('%') >= 0) return false;
+        if (h.startsWith("[") && h.endsWith("]") && h.length() >= 2) {
+            h = h.substring(1, h.length() - 1);
+        }
+        h = h.toLowerCase(Locale.ROOT);
+        while (h.endsWith(".")) h = h.substring(0, h.length() - 1);
+        if (h.isEmpty() || "localhost".equals(h) || h.endsWith(".localhost")) return false;
+        if (h.indexOf(':') >= 0) {
+            byte[] ip6 = parseIpv6Bytes(h);
+            return ip6 != null && isPublicIpv6Bytes(ip6);
+        }
+        long ip4 = parseInetAtonIpv4(h);
+        if (ip4 >= 0L) {
+            return isPublicIpv4Bytes((int) ((ip4 >>> 24) & 0xffL), (int) ((ip4 >>> 16) & 0xffL));
+        }
+        if (hasAllNumericFinalLabel(h)) return false;
+        if (h.indexOf('.') < 0 || h.startsWith(".") || h.contains("..")) return false;
+        for (int i = 0; i < h.length(); i++) {
+            char c = h.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.';
+            if (!ok) return false;
+        }
+        return true;
+    }
+
     public static boolean isLoopbackOrUnspecifiedHost(String rawHost) {
         if (rawHost == null) return true;
         String h = rawHost.trim();
@@ -196,7 +286,7 @@ public final class MirrorLogic {
             int firstOctet = (int) ((ip4 >>> 24) & 0xffL);
             return firstOctet == 127 || firstOctet == 0;
         }
-        return false;
+        return hasAllNumericFinalLabel(h); /* fail closed on malformed numeric/octal IPv4 like 127.0.0.08 */
     }
 
     private static boolean isLoopbackOrUnspecifiedIpv6(byte[] b) {
@@ -331,33 +421,21 @@ public final class MirrorLogic {
         return v;
     }
 
-    static MirrorSpec find(List<MirrorSpec> custom, String id) {
-        if (id != null && !id.isEmpty()) {
-            for (MirrorSpec m : BUILTIN) {
-                if (m.id.equals(id)) return m;
-            }
-            if (custom != null) {
-                for (MirrorSpec m : custom) {
-                    if (m.id.equals(id)) return m;
-                }
+    /** The mirror {@code id} names among the published and the user's mirrors, or the default for every language. */
+    public static MirrorSpec find(List<MirrorSpec> custom, String id) {
+        MirrorsLogic.Mirrors mirrors = MirrorsLogic.active();
+        MirrorSpec m = id != null ? mirrors.nix.get(id) : null;
+        if (m != null) return m;
+        if (custom != null && id != null) {
+            for (MirrorSpec c : custom) {
+                if (c.id.equals(id)) return c;
             }
         }
-        for (MirrorSpec m : BUILTIN) {
-            if (ID_TUNA.equals(m.id)) return m;
-        }
-        return BUILTIN.get(0);
+        return mirrors.nix.get(mirrors.defaults.get(MirrorsLogic.ANY_LANGUAGE));
     }
 
     public static boolean isBuiltinId(String id) {
-        if (id == null) return false;
-        for (MirrorSpec m : BUILTIN) if (m.id.equals(id)) return true;
-        return false;
-    }
-
-    public static String alpineBase(MirrorSpec m) {
-        if (m != null && !m.alpine.isEmpty()) return m.alpine;
-        if (m != null && !m.baseUrl.isEmpty()) return m.baseUrl + "/alpine";
-        return OFFICIAL_ALPINE;
+        return id != null && MirrorsLogic.active().nix.containsKey(id);
     }
 
     static String withPriority(String url, int priority) {
@@ -365,91 +443,51 @@ public final class MirrorLogic {
         return url + (url.indexOf('?') >= 0 ? "&priority=" : "?priority=") + priority;
     }
 
-    /** Returns the mirror's own priority-tagged substituter, or "" when using only cache.nixos.org. */
-    public static String nixPrimarySubstituter(MirrorSpec m) {
-        String primary = "";
-        if (m != null && !m.nix.isEmpty()) primary = m.nix;
-        else if (m != null && !m.baseUrl.isEmpty()) primary = m.baseUrl + "/nix-channels/store";
-        if (primary.isEmpty() || primary.equals(OFFICIAL_NIX) || primary.startsWith(OFFICIAL_NIX + "?")) {
-            return "";
-        }
-        /* Mirrors report Priority: 40 like cache.nixos.org; ?priority=10 keeps Nix on the chosen mirror first. */
-        return withPriority(primary, PRIO_MIRROR);
-    }
-
-    /** Returns the paired backup domestic mirror id for built-in CN mirrors, or "" for official/custom mirrors. */
-    static String backupDomesticMirrorId(MirrorSpec m) {
-        if (m == null || !m.builtin) return "";
-        if (ID_TUNA.equals(m.id)) return ID_NJU;
-        if (ID_BFSU.equals(m.id)) return ID_NJU;
-        if (ID_USTC.equals(m.id)) return ID_TUNA;
-        if (ID_NJU.equals(m.id)) return ID_TUNA;
-        if (ID_CERNET.equals(m.id)) return ID_TUNA;
-        return "";
-    }
-
     private static String stripUrlQuery(String url) {
-        if (url == null) return "";
         int q = url.indexOf('?');
         return q >= 0 ? url.substring(0, q) : url;
     }
 
-    /** Returns the paired domestic backup substituter tagged at priority=20, or "" if none / duplicate of primary. */
+    private static boolean isNixosCache(String url) {
+        return NIXOS_CACHE.equals(stripUrlQuery(url));
+    }
+
+    /** Returns the mirror's own priority-tagged substituter, or "" when the mirror is cache.nixos.org itself. */
+    public static String nixPrimarySubstituter(MirrorSpec m) {
+        if (isNixosCache(m.store)) return "";
+        /* Mirrors report Priority: 40 like cache.nixos.org; ?priority=10 keeps Nix on the chosen mirror first. */
+        return withPriority(m.store, PRIO_MIRROR);
+    }
+
+    /** Returns the mirror's backup substituter tagged at priority=20, or "" if it has none or it duplicates another. */
     static String nixBackupSubstituter(MirrorSpec m) {
-        String backupId = backupDomesticMirrorId(m);
-        if (backupId.isEmpty() || backupId.equals(m.id)) return "";
-        MirrorSpec backup = null;
-        for (MirrorSpec b : BUILTIN) {
-            if (backupId.equals(b.id)) { backup = b; break; }
+        MirrorSpec backup = m.backup.isEmpty() ? null : MirrorsLogic.active().nix.get(m.backup);
+        if (backup == null || isNixosCache(backup.store)
+                || stripUrlQuery(backup.store).equals(stripUrlQuery(m.store))) {
+            return "";
         }
-        if (backup == null) return "";
-        String url = !backup.nix.isEmpty() ? backup.nix
-            : (!backup.baseUrl.isEmpty() ? backup.baseUrl + "/nix-channels/store" : "");
-        if (url.isEmpty() || url.equals(OFFICIAL_NIX) || url.startsWith(OFFICIAL_NIX + "?")) return "";
-        String primaryBare = stripUrlQuery(nixPrimarySubstituter(m));
-        if (!primaryBare.isEmpty() && primaryBare.equals(stripUrlQuery(url))) return "";
-        return withPriority(url, PRIO_BACKUP_MIRROR);
+        return withPriority(backup.store, PRIO_BACKUP_MIRROR);
     }
 
     static String nixSubstituters(MirrorSpec m) {
+        String off = withPriority(NIXOS_CACHE, PRIO_NIXOS_CACHE);
         String primary = nixPrimarySubstituter(m);
-        String off = withPriority(OFFICIAL_NIX, PRIO_OFFICIAL);
-        if (primary.isEmpty()) {
-            if (m != null && m.nix.startsWith(OFFICIAL_NIX + "?")) return withPriority(m.nix, PRIO_OFFICIAL);
-            return off;
-        }
+        if (primary.isEmpty()) return off;
         String backup = nixBackupSubstituter(m);
-        if (!backup.isEmpty()) {
-            return primary + " " + backup + " " + off;
-        }
-        return primary + " " + off;
+        return primary + (backup.isEmpty() ? "" : " " + backup) + " " + off;
     }
 
     public static String nixChannelUrl(MirrorSpec m, String channel) {
         String ch = (channel != null && !channel.trim().isEmpty()) ? channel.trim() : DEFAULT_SOURCE_ID;
-        if (m != null && !m.baseUrl.isEmpty()) return m.baseUrl + "/nix-channels/" + ch;
-        if (m != null && !m.nix.isEmpty()) {
-            int q = m.nix.indexOf('?');
-            String bare = q >= 0 ? m.nix.substring(0, q) : m.nix;
-            if (bare.endsWith("/store")) return bare.substring(0, bare.length() - 6) + "/" + ch;
-        }
-        return OFFICIAL_NIX_CHANNELS + "/" + ch;
+        return m.channels + "/" + ch;
     }
 
     public static String nixSystemForAbi(String abi) {
-        if ("arm64-v8a".equals(abi)) return "aarch64-linux";
-        if ("x86_64".equals(abi)) return "x86_64-linux";
-        return null;
-    }
-
-    public static String muslLoaderForAbi(String abi) {
-        if ("arm64-v8a".equals(abi)) return "/lib/ld-musl-aarch64.so.1";
-        if ("x86_64".equals(abi)) return "/lib/ld-musl-x86_64.so.1";
-        return null;
+        return "arm64-v8a".equals(abi) ? "aarch64-linux" : null;
     }
 
     /**
-     * Decides the desired symlink action for a Stage-0/Stage-1 bridged tool (e.g. /usr/bin/ldd, /bin/sh).
+     * Decides the symlink target for a tool provided by the runtime with a fallback (/usr/bin/ldd, /bin/sh).
      * Returns the new symlink target to write, "" to remove a dangling runtime symlink with no fallback,
      * or null when no change should be made.
      */
@@ -470,15 +508,6 @@ public final class MirrorLogic {
         return pointsToRuntime ? "" : null;
     }
 
-    public static final String EXTRA_CACHE_ID_HONKAI = "honkai";
-    public static final ExtraCacheSpec BUILTIN_HONKAI_CACHE = new ExtraCacheSpec(
-        EXTRA_CACHE_ID_HONKAI, "Honkai Cachix",
-        "https://honkai.cachix.org",
-        "honkai.cachix.org-1:pl519y6s+PfkAR9Iqwsy5o5e+wjE2AZZrG9qB0SMrm8=",
-        0, true, true);
-    static final List<ExtraCacheSpec> BUILTIN_EXTRA_CACHES = Collections.unmodifiableList(
-        Collections.singletonList(BUILTIN_HONKAI_CACHE));
-
     public static final class ExtraCacheSpec {
         public final String id;
         public final String name;
@@ -486,20 +515,14 @@ public final class MirrorLogic {
         public final String publicKey;
         public final int priority;
         public final boolean enabled;
-        public final boolean builtin;
 
         public ExtraCacheSpec(String id, String name, String url, String publicKey, int priority, boolean enabled) {
-            this(id, name, url, publicKey, priority, enabled, false);
-        }
-
-        public ExtraCacheSpec(String id, String name, String url, String publicKey, int priority, boolean enabled, boolean builtin) {
             this.id = id != null ? id.trim() : "";
             this.name = name != null ? name.trim() : "";
             this.url = normalizeUrl(url);
             this.publicKey = publicKey != null ? publicKey.trim() : "";
             this.priority = priority > 0 && priority <= 1000 ? priority : 0;
             this.enabled = enabled;
-            this.builtin = builtin;
         }
 
         public String displayName() {
@@ -512,41 +535,6 @@ public final class MirrorLogic {
         public String effectiveUrl() {
             return priority > 0 ? withPriority(url, priority) : url;
         }
-    }
-
-    public static boolean isBuiltinExtraCacheId(String id) {
-        if (id == null || id.isEmpty()) return false;
-        for (ExtraCacheSpec b : BUILTIN_EXTRA_CACHES) if (b.id.equals(id)) return true;
-        return false;
-    }
-
-    /** Merges built-in extra caches ahead of user-defined caches while preserving persisted toggle/priority overrides. */
-    static List<ExtraCacheSpec> mergeExtraCaches(List<ExtraCacheSpec> stored) {
-        List<ExtraCacheSpec> out = new ArrayList<>();
-        List<ExtraCacheSpec> matched = new ArrayList<>();
-        for (ExtraCacheSpec b : BUILTIN_EXTRA_CACHES) {
-            ExtraCacheSpec ov = findExtraCacheById(stored, b.id);
-            if (ov == null) ov = findExtraCacheByUrl(stored, b.url, null);
-            if (ov != null) {
-                matched.add(ov);
-                out.add(new ExtraCacheSpec(b.id, b.name, b.url, b.publicKey, ov.priority, ov.enabled, true));
-            } else {
-                out.add(b);
-            }
-        }
-        if (stored != null) {
-            for (ExtraCacheSpec c : stored) {
-                if (c == null || c.id.isEmpty() || c.url.isEmpty()) continue;
-                boolean consumed = false;
-                for (ExtraCacheSpec m : matched) {
-                    if (m == c) { consumed = true; break; }
-                }
-                if (!consumed && !isBuiltinExtraCacheId(c.id)) {
-                    out.add(new ExtraCacheSpec(c.id, c.name, c.url, c.publicKey, c.priority, c.enabled, false));
-                }
-            }
-        }
-        return out;
     }
 
     public static ExtraCacheSpec findExtraCacheById(List<ExtraCacheSpec> list, String id) {
@@ -585,10 +573,6 @@ public final class MirrorLogic {
         return true;
     }
 
-    static String buildNixConf(MirrorSpec m) {
-        return buildNixConf(m, null);
-    }
-
     public static String buildNixConf(MirrorSpec m, List<ExtraCacheSpec> extraCaches) {
         StringBuilder sb = new StringBuilder();
         sb.append("experimental-features = nix-command flakes\n")
@@ -601,7 +585,8 @@ public final class MirrorLogic {
             .append("download-attempts = 3\n")
             .append("narinfo-cache-negative-ttl = 60\n")
             .append("substituters = ").append(nixSubstituters(m)).append('\n')
-            .append("trusted-public-keys = ").append(OFFICIAL_NIX_KEY).append('\n');
+            .append("trusted-public-keys = ").append(NIXOS_CACHE_KEY).append('\n')
+            .append(ChannelLogic.nixConfLines());
         if (extraCaches != null && !extraCaches.isEmpty()) {
             StringBuilder subs = new StringBuilder();
             StringBuilder keys = new StringBuilder();
@@ -635,7 +620,7 @@ public final class MirrorLogic {
             + "extra-access-tokens = github.com=" + clean + "\n";
     }
 
-    /** Minimal pre-runtime fallback /etc/fonts/oronix-fonts.conf (initialized desktop instances use oronix-packages#bases.desktop.fonts-conf). */
+    /** Minimal pre-runtime fallback /etc/fonts/oronix-fonts.conf (initialized desktop instances use the packages channel's bases.desktop.fonts-conf). */
     public static String buildDefaultFontsConf(String runtimeState) {
         String rt = (runtimeState != null && !runtimeState.isEmpty())
             ? runtimeState : "/root/.local/state/oronix/runtime";
@@ -740,12 +725,19 @@ public final class MirrorLogic {
         return out.toString();
     }
 
-    public static String bootstrapDownloadUrl(MirrorSpec m, String abi) {
-        String arch;
-        if ("arm64-v8a".equals(abi)) arch = "aarch64";
-        else if ("x86_64".equals(abi)) arch = "x86_64";
-        else return null;
-        return alpineBase(m) + "/v3.21/releases/" + arch + "/alpine-minirootfs-3.21.3-" + arch + ".tar.gz";
+    public static final long MAX_SEED_TAR_BYTES = 64L * 1024L * 1024L;
+    static final String SEED_RELEASE_BASE = "https://github.com/Era-Nova/oronix-seed/releases/download/v1/";
+    static final String SEED_SHA256_ARM64 = "58469937448e9ce0d0befc489d5b72d628625c73e140aebaec34886b105a056c";
+
+    /** Empty when no seed is published for {@code abi}. */
+    public static String seedUrl(String abi) {
+        String arch = nixSystemForAbi(abi);
+        return arch == null ? "" : SEED_RELEASE_BASE + "oronix-seed-" + arch + ".tar.gz";
+    }
+
+    /** Empty when no seed is published for {@code abi}. */
+    public static String seedSha256(String abi) {
+        return "arm64-v8a".equals(abi) ? SEED_SHA256_ARM64 : "";
     }
 
     static String buildAcceptLanguage(Locale locale) {
@@ -769,11 +761,7 @@ public final class MirrorLogic {
     }
 
     public static String subtitle(MirrorSpec m) {
-        if (m == null) return "";
-        if (ID_OFFICIAL.equals(m.id)) return I18n.t(S.mirror_sub_official);
-        if (!m.baseUrl.isEmpty()) return m.baseUrl;
-        if (!m.nix.isEmpty()) return m.nix;
-        return !m.alpine.isEmpty() ? m.alpine : I18n.t(S.mirror_sub_custom);
+        return m.store;
     }
 
     static boolean isGzipHeader(byte[] head, int len) {
@@ -798,178 +786,6 @@ public final class MirrorLogic {
 
     public static String nixInstanceGcRootPath(String safeId, String name) {
         return NIX_GCROOTS_ROOT + "/" + safeId + "/" + name;
-    }
-
-    public static final String EXTERNAL_TURNIP_GL_TOKEN = "-oronix-opengl-driver-turnip-";
-    public static final String EXTERNAL_PANVK_GL_TOKEN = "-oronix-opengl-driver-panvk-";
-
-    private static final Pattern SAFE_NIX_ID = Pattern.compile("^[A-Za-z0-9._-]+$");
-    private static final Set<String> BASE_GLUE_DRV_NAMES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-        "oronix-runtime-desktop",
-        "oronix-config-desktop",
-        "oronix-runtime-cli",
-        "oronix-config-cli",
-        "oronix-fonts.conf",
-        "oronix-opengl-driver",
-        "oronix-nix-ld-libraries",
-        "oronix-alsa-pulse",
-        "builder.pl"
-    )));
-
-    /**
-     * Returns true iff every derivation path in {@code toBuild} is a validated {@code /nix/store/<hash>-<name>.drv}
-     * whose base name belongs to the closed zero-compile managed base glue allowlist.
-     */
-    public static boolean isOnlyBaseGlueBuilds(List<String> toBuild) {
-        if (toBuild == null || toBuild.isEmpty()) return true;
-        for (String drv : toBuild) {
-            if (!NixCommonLogic.isValidStorePath(drv) || !drv.endsWith(".drv") || drv.length() <= 48) {
-                return false;
-            }
-            String name = drv.substring(44, drv.length() - 4);
-            if (!BASE_GLUE_DRV_NAMES.contains(name)) return false;
-        }
-        return true;
-    }
-
-    /**
-     * Two-phase zero-compilation managed base builder targeting {@code path:<oronixPackagesStorePath>#bases.<profile>.*}.
-     * <ol>
-     *   <li>Dry-runs the base targets, verifies every derivation to be built is in the closed glue allowlist,
-     *       and fetches all binary paths strictly with {@code --option max-jobs 0}.</li>
-     *   <li>Builds only the tiny allowlisted glue derivations with {@code --max-jobs 1 --offline} (never combining
-     *       {@code --max-jobs 1} with {@code --option fallback true}) and links per-instance GC roots.</li>
-     * </ol>
-     * Preserves externally installed Turnip/PanVK {@code opengl-driver} GC roots on {@code desktop}, and removes
-     * stale {@code fonts-conf} when switching to {@code cli}.
-     */
-    public static String buildManagedBaseInstallCmd(String safeId, String oronixPackagesStorePath,
-                                                    String baseProfile, boolean needNetwork) {
-        if (safeId == null || safeId.isEmpty() || ".".equals(safeId) || "..".equals(safeId)
-                || !SAFE_NIX_ID.matcher(safeId).matches()) {
-            throw new IllegalArgumentException("invalid safeId");
-        }
-        if (!NixCommonLogic.isValidStorePath(oronixPackagesStorePath)) {
-            throw new IllegalArgumentException("invalid oronixPackagesStorePath");
-        }
-        String profile = GuestConfigLogic.normalizeBaseProfile(baseProfile);
-        boolean isCli = GuestConfigLogic.BASE_PROFILE_CLI.equals(profile);
-        String gcDir = GuestConfigLogic.shQuote(NIX_GCROOTS_ROOT + "/" + safeId);
-        String flakeBase = "path:" + oronixPackagesStorePath;
-        /* Always relax binary-cache timeouts even when flake inputs are already local:
-         * --dry-run and nix-store -r still query remote substituters for binary packages. */
-        String timeoutOpts = NixCommonLogic.relaxedFetchTimeoutOpts();
-
-        StringBuilder sb = new StringBuilder();
-        sb.append("set -eu\n")
-            .append("set -f\n")
-            .append(NixCommonLogic.NIX_ENV_PREFIX).append('\n')
-            .append("GC=").append(gcDir).append('\n')
-            .append("mkdir -p \"$GC\"\n");
-
-        if (isCli) {
-            sb.append("set -- ")
-                .append(GuestConfigLogic.shQuote(flakeBase + "#bases.cli.runtime")).append(' ')
-                .append(GuestConfigLogic.shQuote(flakeBase + "#bases.cli.config")).append('\n');
-        } else {
-            sb.append("KEEP_EXT_GL=0\n")
-                .append("if [ -L \"$GC/opengl-driver\" ]; then\n")
-                .append("  GL_TARGET=$(readlink \"$GC/opengl-driver\" 2>/dev/null || true)\n")
-                .append("  case \"$GL_TARGET\" in\n")
-                .append("    *").append(EXTERNAL_TURNIP_GL_TOKEN).append("*|*")
-                .append(EXTERNAL_PANVK_GL_TOKEN).append("*) KEEP_EXT_GL=1 ;;\n")
-                .append("  esac\n")
-                .append("fi\n")
-                .append("if [ \"$KEEP_EXT_GL\" -eq 1 ]; then\n")
-                .append("  set -- ")
-                .append(GuestConfigLogic.shQuote(flakeBase + "#bases.desktop.runtime")).append(' ')
-                .append(GuestConfigLogic.shQuote(flakeBase + "#bases.desktop.config")).append(' ')
-                .append(GuestConfigLogic.shQuote(flakeBase + "#bases.desktop.fonts-conf")).append('\n')
-                .append("else\n")
-                .append("  set -- ")
-                .append(GuestConfigLogic.shQuote(flakeBase + "#bases.desktop.runtime")).append(' ')
-                .append(GuestConfigLogic.shQuote(flakeBase + "#bases.desktop.config")).append(' ')
-                .append(GuestConfigLogic.shQuote(flakeBase + "#bases.desktop.fonts-conf")).append(' ')
-                .append(GuestConfigLogic.shQuote(flakeBase + "#bases.desktop.opengl-driver")).append('\n')
-                .append("fi\n");
-        }
-
-        sb.append("DRY=$(nix build --dry-run --no-link --option flake-registry ''"
-                + " --option always-allow-substitutes true").append(timeoutOpts).append(" \"$@\" 2>&1)"
-                + " || { rc=$?; printf '%s\\n' \"$DRY\" >&2; exit \"$rc\"; }\n")
-            .append("MODE=none\n")
-            .append("FETCH_LIST=\"\"\n")
-            .append("NL='\n'\n")
-            .append("OLD_IFS=$IFS\n")
-            .append("IFS=$NL\n")
-            .append("for LINE in $DRY; do\n")
-            .append("  IFS=$OLD_IFS\n")
-            .append("  case \"$LINE\" in\n")
-            .append("    \"this derivation will be built:\"|\"these \"*\" derivations will be built:\") MODE=build ;;\n")
-            .append("    \"this path will be fetched\"*|\"these \"*\" paths will be fetched\"*) MODE=fetch ;;\n")
-            .append("    \"  /nix/store/\"*)\n")
-            .append("      P=${LINE#  }\n")
-            .append("      BASE=${P#/nix/store/}\n")
-            .append("      case \"$BASE\" in */*|*\" \"*) echo \"invalid store path: $P\" >&2; exit 1 ;; esac\n")
-            .append("      if [ \"$MODE\" = build ]; then\n")
-            .append("        NAME=${BASE#*-}\n")
-            .append("        case \"$NAME\" in\n")
-            .append("          oronix-runtime-desktop.drv|oronix-config-desktop.drv|oronix-runtime-cli.drv|oronix-config-cli.drv|oronix-fonts.conf.drv|oronix-opengl-driver.drv|oronix-nix-ld-libraries.drv|oronix-alsa-pulse.drv|builder.pl.drv) ;;\n")
-            .append("          *) ").append(NixCommonLogic.dryDiagStderrSnippet())
-            .append("; echo \"refusing on-device compilation of $P (prebuilt cache miss; check mirrors)\" >&2; exit 1 ;;\n")
-            .append("        esac\n")
-            .append("      elif [ \"$MODE\" = fetch ]; then\n")
-            .append("        FETCH_LIST=\"$FETCH_LIST$P$NL\"\n")
-            .append("      fi\n")
-            .append("      ;;\n")
-            .append("    *) MODE=none ;;\n")
-            .append("  esac\n")
-            .append("  IFS=$NL\n")
-            .append("done\n")
-            .append("IFS=$OLD_IFS\n")
-            .append("if [ -n \"$FETCH_LIST\" ]; then\n")
-            .append("  TARGETS_SAVE=\"\"\n")
-            .append("  for T in \"$@\"; do TARGETS_SAVE=\"$TARGETS_SAVE$T$NL\"; done\n")
-            .append("  set --\n")
-            .append("  IFS=$NL\n")
-            .append("  for P in $FETCH_LIST; do\n")
-            .append("    [ -n \"$P\" ] && set -- \"$@\" \"$P\"\n")
-            .append("  done\n")
-            .append("  IFS=$OLD_IFS\n")
-            .append("  if [ \"$#\" -gt 0 ]; then\n")
-            .append("    nix-store -r --option max-jobs 0 --option always-allow-substitutes true")
-            .append(timeoutOpts).append(" \"$@\" >/dev/null\n")
-            .append("  fi\n")
-            .append("  set --\n")
-            .append("  IFS=$NL\n")
-            .append("  for T in $TARGETS_SAVE; do\n")
-            .append("    [ -n \"$T\" ] && set -- \"$@\" \"$T\"\n")
-            .append("  done\n")
-            .append("  IFS=$OLD_IFS\n")
-            .append("fi\n")
-            .append("OUT=$(nix build --max-jobs 1 --offline --no-link --print-out-paths --option flake-registry '' \"$@\")\n")
-            .append("set -- $OUT\n");
-
-        if (isCli) {
-            sb.append("[ \"$#\" -eq 2 ] || { echo \"unexpected nix build outputs: $#\" >&2; exit 1; }\n")
-                .append("ln -sfn \"$1\" \"$GC/runtime\"\n")
-                .append("ln -sfn \"$2\" \"$GC/config\"\n")
-                .append("rm -f \"$GC/fonts-conf\"\n");
-        } else {
-            sb.append("if [ \"$KEEP_EXT_GL\" -eq 1 ]; then\n")
-                .append("  [ \"$#\" -eq 3 ] || { echo \"unexpected nix build outputs: $#\" >&2; exit 1; }\n")
-                .append("  ln -sfn \"$1\" \"$GC/runtime\"\n")
-                .append("  ln -sfn \"$2\" \"$GC/config\"\n")
-                .append("  ln -sfn \"$3\" \"$GC/fonts-conf\"\n")
-                .append("else\n")
-                .append("  [ \"$#\" -eq 4 ] || { echo \"unexpected nix build outputs: $#\" >&2; exit 1; }\n")
-                .append("  ln -sfn \"$1\" \"$GC/runtime\"\n")
-                .append("  ln -sfn \"$2\" \"$GC/config\"\n")
-                .append("  ln -sfn \"$3\" \"$GC/fonts-conf\"\n")
-                .append("  ln -sfn \"$4\" \"$GC/opengl-driver\"\n")
-                .append("fi\n");
-        }
-        return sb.toString();
     }
 
     /** Returns the user drop-in profile path ({@code <effectiveHome>/.config/oronix/profile.sh}). */
