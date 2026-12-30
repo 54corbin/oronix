@@ -278,7 +278,7 @@ public final class GuestEnvBuilderTest {
 
         Map<String, String> custom = GuestEnvBuilder.buildDbusActivationEnv(alice, gpu, true, true, null, false,
             "TEST_INSTANCE=old\nunset TEST_INSTANCE\nTEST_INSTANCE=active\nORONIX_DISABLE_ZINK_SHIM=1\n"
-                + "!VK_DRIVER_FILES\nunset GALLIUM_DRIVER\nBAD=bad\0value");
+                + "LD_PRELOAD=/run/user/0/libother.so\n!VK_DRIVER_FILES\nunset GALLIUM_DRIVER\nBAD=bad\0value");
         expect("active", custom.get("TEST_INSTANCE"));
         expect("1", custom.get("ORONIX_DISABLE_ZINK_SHIM"));
         expect(null, custom.get("VK_DRIVER_FILES"));
@@ -286,6 +286,11 @@ public final class GuestEnvBuilderTest {
         expect(null, custom.get("GALLIUM_DRIVER"));
         expect(null, custom.get("LD_PRELOAD"));
         expect(null, custom.get("BAD"));
+
+        Map<String, String> explicitPreload = GuestEnvBuilder.buildDbusActivationEnv(alice, gpu, true, true, null, false,
+            "LD_PRELOAD=/run/user/0/libother.so\nTEST_INSTANCE=active");
+        expect("active", explicitPreload.get("TEST_INSTANCE"));
+        expect(null, explicitPreload.get("LD_PRELOAD"));
     }
 
     private static void testValidation() {

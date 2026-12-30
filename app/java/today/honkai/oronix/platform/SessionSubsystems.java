@@ -264,7 +264,8 @@ final class SessionSubsystems {
                     inst.effectiveUsername(), rtDir(), binds);
             }
             // Startup snapshot only. Later DISPLAY changes and Wayland restarts do not refresh it.
-            // Direct dbus-daemon startup honors structured extraEnv without running ~/.config/oronix/profile.sh.
+            // Applies structured extraEnv without LD_PRELOAD or ~/.config/oronix/profile.sh; unsets omit
+            // snapshot keys but cannot remove base vars inherited from dbus-daemon's minimal environment.
             GuestLaunchSpec spec = GuestLaunchSpec.forDirect(inst.rootfsPath, binds, inst.fakeRoot, inst.effectiveUsername());
             Map<String, String> dbusActivationEnv = GuestEnvBuilder.buildDbusActivationEnv(
                 spec, gpuConfig, wayland != null, wayland != null && WaylandServer.isGpuAvailable(),

@@ -128,7 +128,12 @@ final class GuestEnvBuilder {
         }
     }
 
-    /** Startup environment for services activated by the bus. The exec hook handles the GPU preload. */
+    /**
+     * Startup snapshot for services activated by the bus. Never exports {@code LD_PRELOAD} (the exec
+     * hook handles GPU shim restoration). {@code UpdateActivationEnvironment} only adds/overwrites keys,
+     * so {@code !KEY}/{@code unset KEY} removes snapshot keys but cannot unset base variables inherited
+     * from {@code dbus-daemon}'s own minimal environment.
+     */
     static Map<String, String> buildDbusActivationEnv(GuestLaunchSpec spec, GuestConfigLogic.ResolvedGpuConfig gpuConfig,
                                                       boolean hasWayland, boolean hasWlDmabuf, String pulseServer,
                                                       boolean usbSdlHid, String extraEnv) {
@@ -144,6 +149,7 @@ final class GuestEnvBuilder {
         env.put("NIX_SSL_CERT_FILE", "/etc/ssl/certs/ca-certificates.crt");
         env.putAll(GuestConfigLogic.buildGpuActivationEnv(gpuConfig, hasWayland && hasWlDmabuf));
         GuestConfigLogic.applyInstanceEnvDirectives(env, extraEnv);
+        env.remove("LD_PRELOAD");
         env.entrySet().removeIf(e -> !validEntry(e.getKey(), e.getValue()));
         return Collections.unmodifiableMap(env);
     }
