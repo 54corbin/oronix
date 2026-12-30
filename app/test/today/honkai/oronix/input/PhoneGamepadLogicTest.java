@@ -39,22 +39,33 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         check(pad.down(id, p.x(), p.y()) && p.pressed(), "press " + c);
     }
 
-    private void layouts() {
-        pad.setTarget(7, "Game", true);
+    private void layouts(boolean mapped) {
+        pad.setTarget(7, mapped ? "Minecraft" : "Game", true);
         int[][] sizes = {{360,430,1}, {630,252,1}, {1080,2200,3}, {2200,1080,3},
+            {660,310,1}, {360,572,1}, {400,401,2}, {1920,1080,3}, {1024,768,1},
             {2560,720,2}, {800,800,2}, {1349,1000,3}, {1350,1000,3}, {320,160,2}};
         for (int[] size : sizes) {
             int w = size[0], h = size[1];
             pad.layout(w, h, size[2]);
+            float handleW = PhoneGamepadLogic.handleWidth(w, h, size[2]);
+            float handleH = PhoneGamepadLogic.handleHeight(h, size[2]);
             for (Control c : Control.values()) {
                 Pad p = pad.pad(c);
                 String label = w + "x" + h + " " + c;
-                if (c.isMinecraftOnly()) {
+                if (!mapped && c.isMinecraftOnly()) {
                     check(p.halfW() == 0 && p.halfH() == 0, label);
                     continue;
                 }
                 check(p.halfW() > 0 && p.halfH() > 0 && p.x() >= p.halfW() && p.y() >= p.halfH()
                     && p.x() + p.halfW() <= w && p.y() + p.halfH() <= h, label);
+                check(p.y() - p.halfH() >= handleH || Math.abs(p.x() - w / 2f) >= p.halfW() + handleW / 2,
+                    label + " behind toolbar handle");
+                if (mapped) for (Control other : Control.values()) {
+                    if (other == c) break;
+                    Pad q = pad.pad(other);
+                    check(Math.abs(p.x() - q.x()) >= p.halfW() + q.halfW()
+                        || Math.abs(p.y() - q.y()) >= p.halfH() + q.halfH(), label + " overlaps " + other);
+                }
                 press(c, 3);
                 pad.up(3);
                 for (int sign : new int[]{-1, 1}) {
@@ -69,8 +80,10 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
             check(pad.down(1, hat.x() + .9f * hat.halfW(), hat.y() + .9f * hat.halfH()) && hat.pressed(), "hat corner");
             pad.up(1);
         }
-        pad.layout(0, 0, 1);
-        check(!pad.down(1, 0, 0) && frames == 0, "empty layout or phantom events");
+        for (int[] size : new int[][]{{0,0}, {500,0}, {0,500}}) {
+            pad.layout(size[0], size[1], 1);
+            check(!pad.down(1, size[0] / 2f, 0) && frames == 0 && input.isEmpty(), "empty layout or phantom events");
+        }
     }
 
     private void directions() {
@@ -391,6 +404,27 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         return distance;
     }
 
+    private void quickSwipe() {
+        pad.layout(660, 310, 1);
+        pad.setTarget(7, "Minecraft", true);
+        Pad p = pad.pad(Control.RIGHT_STICK);
+        press(Control.RIGHT_STICK, 1);
+        pad.finishSwipe(2, p.x() + 30, p.y());
+        check(motions == 0, "another pointer finished swipe");
+        pad.finishSwipe(1, p.x() + 8, p.y() - 4);
+        pad.up(1);
+        pad.flush();
+        pad.finishSwipe(1, p.x() + 16, p.y());
+        check(motions == 1 && travelX > 0 && travelY < 0, "missing or repeated lift delta");
+        float x = travelX;
+        press(Control.RIGHT_STICK, 1);
+        pad.move(1, p.x() + 4, p.y());
+        pad.flush();
+        pad.finishSwipe(1, p.x() + 8, p.y());
+        pad.cancel();
+        close(travelX, 2 * x);
+    }
+
     private void lookSettings() {
         pad.layout(1920, 900, 3);
         pad.setTarget(7, "Minecraft", true);
@@ -525,8 +559,46 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         return distance;
     }
 
+    private void steadyStick() {
+        pad.layout(660, 310, 1);
+        pad.setTarget(7, "Minecraft", true);
+        tap(Control.LOOK_MODE);
+        Pad p = pad.pad(Control.RIGHT_STICK);
+        press(Control.RIGHT_STICK, 1);
+        pad.move(1, p.x() + 2, p.y());
+        pad.flush();
+        check(!aiming, "thumb jitter started a turn");
+        long t = 1_000_000_000L;
+        pad.move(1, p.x() + 30, p.y());
+        pad.flush();
+        for (int i = 0; i < 32; i++) pad.aimFrame(t += 10_000_000L);
+        float before = travelX;
+        pad.aimFrame(t += 10_000_000L);
+        float steady = travelX - before;
+        check(steady > 0, "held stick stalled");
+        for (int dt : new int[]{8, 17, 33, 12, 20}) {
+            before = travelX;
+            pad.aimFrame(t += dt * 1_000_000L);
+            close(travelX - before, steady * dt / 10);
+        }
+        for (int i = 0; i < 10; i++) {
+            pad.move(1, p.x() + (i % 2 == 0 ? 34 : 26), p.y());
+            pad.flush();
+            before = travelX;
+            pad.aimFrame(t += 10_000_000L);
+            check(Math.abs(travelX - before - steady) < steady * .04f, "finger jitter changed turn speed abruptly");
+        }
+        pad.move(1, p.x() - 30, p.y());
+        pad.flush();
+        before = travelX;
+        pad.aimFrame(t + 10_000_000L);
+        check(travelX < before, "turn coasted in old direction");
+        pad.cancel();
+    }
+
     public static void main(String[] args) {
-        new PhoneGamepadLogicTest().layouts();
+        new PhoneGamepadLogicTest().layouts(false);
+        new PhoneGamepadLogicTest().layouts(true);
         new PhoneGamepadLogicTest().directions();
         new PhoneGamepadLogicTest().ownership();
         new PhoneGamepadLogicTest().fullFrame();
@@ -537,6 +609,8 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         float swipe = new PhoneGamepadLogicTest().swipe(1, 1);
         close(new PhoneGamepadLogicTest().swipe(1, 32), swipe);
         close(new PhoneGamepadLogicTest().swipe(3, 32), swipe);
+        new PhoneGamepadLogicTest().quickSwipe();
+        new PhoneGamepadLogicTest().steadyStick();
         new PhoneGamepadLogicTest().lookSettings();
         new PhoneGamepadLogicTest().interruptions(true);
         new PhoneGamepadLogicTest().interruptions(false);

@@ -12,14 +12,12 @@ final class MinecraftGamepadLogic {
         Pattern.CASE_INSENSITIVE);
     private static final int KEY_W = 17, KEY_E = 18, KEY_A = 30, KEY_S = 31, KEY_D = 32, KEY_F = 33;
     private static final int KEY_UP = 103, KEY_LEFT = 105, KEY_RIGHT = 106, KEY_DOWN = 108;
-    private static final float LOOK_PER_SECOND = 1200f;
+    private static final int KEY_1 = 2;
 
     private final PhoneGamepadLogic.KeyboardMouse out;
     private final boolean[] held = new boolean[TrackpadLogic.BTN_MIDDLE + 1];
-    private int modifiers;
+    private int modifiers, heldSlot;
     private boolean prevSlot, nextSlot, changed;
-    private float lookX, lookY;
-    private long lastFrame;
 
     MinecraftGamepadLogic(PhoneGamepadLogic.KeyboardMouse out) { this.out = out; }
 
@@ -78,30 +76,12 @@ final class MinecraftGamepadLogic {
         prevSlot = lb;
         nextSlot = rb;
 
-        Pad right = pad.pad(Control.RIGHT_STICK);
-        if (right.dx() != lookX || right.dy() != lookY) {
-            changed = true;
-            boolean wasMoving = moving();
-            lookX = right.dx();
-            lookY = right.dy();
-            if (moving() != wasMoving) {
-                lastFrame = 0;
-                out.setAiming(moving());
-            }
+        int slot = pad.pad(Control.HOTBAR).slot();
+        if (heldSlot != slot) {
+            if (heldSlot != 0) press(winId, KEY_1 + heldSlot - 1, false);
+            if (slot != 0) press(winId, KEY_1 + slot - 1, true);
+            heldSlot = slot;
         }
         return changed;
-    }
-
-    private boolean moving() { return lookX != 0f || lookY != 0f; }
-
-    /** Integrate held deflection, not the number of touch samples. Bound jumps after a stalled frame. */
-    void aimFrame(int winId, long nanos) {
-        if (!moving() || nanos <= lastFrame) return;
-        long elapsed = lastFrame == 0 ? 0 : Math.min(nanos - lastFrame, 50_000_000L);
-        lastFrame = nanos;
-        if (elapsed == 0) return;
-        float speed = LOOK_PER_SECOND * (0.2f + 0.8f * (float) Math.hypot(lookX, lookY));
-        float step = speed * elapsed / 1_000_000_000f;
-        out.move(winId, lookX * step, lookY * step);
     }
 }

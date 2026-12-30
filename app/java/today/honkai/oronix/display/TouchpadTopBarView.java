@@ -19,6 +19,7 @@ import android.widget.TextView;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.R;
 import today.honkai.oronix.S;
+import today.honkai.oronix.input.PhoneGamepadLogic;
 
 /**
  * OLED top status & action bar for TouchpadControllerActivity.
@@ -251,12 +252,10 @@ final class TouchpadTopBarView extends DimWakeContainer {
     static View buildGamepadHandle(Context ctx) {
         ImageButton handle = new ImageButton(ctx) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
-                int available = MeasureSpec.getSize(widthSpec);
-                int width = dp(ctx, 56);
-                if (available > MeasureSpec.getSize(heightSpec) || available < dp(ctx, 320)) {
-                    width = Math.min(width, available / 10);
-                }
-                setMeasuredDimension(resolveSize(width, widthSpec), resolveSize(dp(ctx, 32), heightSpec));
+                int w = MeasureSpec.getSize(widthSpec), h = MeasureSpec.getSize(heightSpec);
+                float density = getResources().getDisplayMetrics().density;
+                setMeasuredDimension(resolveSize(PhoneGamepadLogic.handleWidth(w, h, density), widthSpec),
+                    resolveSize(PhoneGamepadLogic.handleHeight(h, density), heightSpec));
             }
         };
         RotateDrawable arrow = new RotateDrawable();
