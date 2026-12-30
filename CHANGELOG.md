@@ -14,9 +14,20 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - 已挂载的文件直接使用真实路径，其他文件生成真正只读的临时副本，直接保存会报错而不再静默丢失
   - 未安装 `zenity` 或 `kdialog` 时保存会失败并提示；**设置 → 文件选择** 会列出缺少对话框的实例
 - 设置类页面改为原地更新，切换开关、选择选项或保存后不再丢失键盘焦点，开关动画也不会中断
+- 内部守护进程（D-Bus、Xwayland、VTTY）改为直接启动，不再经过用户登录 Shell 或继承宿主环境变量
+  - 改为使用显式最小环境直接执行，避免用户自定义默认 Shell 或登录脚本影响桌面桥接、X11 与虚拟串口；守护进程自身不加载 Zink 垫片，并自动发现 Nix profile 中的 D-Bus 服务
+  - D-Bus 启动时由会话层按已解析的 GPU 配置与实例结构化 `extraEnv` 一次性下发激活环境（剥离 `LD_PRELOAD`，图形子进程按需动态恢复 Zink 垫片），不再执行 `~/.config/oronix/profile.sh`；`unset` 仅省略激活快照中的变量，不清除守护进程已继承的基础环境
+- 解耦 Janux 与 Oronix 启动策略：初始环境、伪装 root、共享状态目录与 x86_64 Box64 解释器改由启动侧显式传入
+  - 统一由 `GuestLaunchSpec` 与 `JanuxArgvBuilder` 构造启动参数与过滤后的宿主环境，Janux 默认使用真实凭据并通过 `--fake-root`、`--state-dir`、`--try-cwd`、`--binfmt` 显式配置（移除旧版 `ORONIX_BINFMT_*` 覆写）
 
 #### Bug 修复
 - 修复带 `:ro`、`:rw` 或使用 `/sdcard` 等别名的挂载目录返回错误路径或多余副本的问题
+- 修复多路径自定义软件 Vulkan ICD 丢失配置及 `VK_DRIVER_FILES` 空值误回退的问题
+  - 分离 Vulkan ICD 导出与 Zink 垫片加载：冒号分隔的多路径自定义软件 ICD 完整保留且不启用 Zink，托管硬件驱动仅在启用 `wl-dmabuf` 时加载垫片
+  - 与真实 Vulkan Loader 保持一致，仅在 `VK_DRIVER_FILES` 未定义时回退到 `VK_ICD_FILENAMES`，显式置空时不再回退
+- 修复运行 32 位 x86（i386）ELF 时误走 Box64 触发循环执行，以及多进程并发初始化状态目录与挂载顺序的边界问题
+  - 频道内置 Box64 仅支持 x86_64，不再默认将 i386 ELF 路由到 Box64（改返回 `ENOEXEC`），同时保留 Janux 通用 `--binfmt i386=<解释器>` 能力
+  - 修复并发初始化 `--state-dir` IPC 目录的竞态，以及相对宿主运行目录路径校验与非 root 重复挂载覆盖顺序
 
 #### 破坏性变更
 - 不再支持通过 Android 文件选择器从 Linux 应用直接保存到网盘或其他应用，请先保存到实例或挂载目录
@@ -28,9 +39,20 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - Mounted files keep their real path and other files become truly read-only temporary copies, so saving over one reports an error instead of silently losing edits
   - Saving fails with a notice when neither `zenity` nor `kdialog` is installed; **Settings → File Dialogs** lists the affected instances
 - Settings-style pages update in place, so flipping a switch, picking an option or saving no longer loses keyboard focus or cuts off the switch animation
+- Launch internal daemons (D-Bus, Xwayland, VTTY) directly without a user login shell or inherited host environment
+  - Uses an explicit minimal environment so custom user shells and login scripts no longer interfere with Portal, X11, or virtual serial daemons; daemons skip loading the Zink shim and discover D-Bus services in Nix profiles
+  - Pushes a startup D-Bus activation snapshot from the session's resolved GPU config and structured instance `extraEnv` (stripping `LD_PRELOAD` while graphical children load the Zink shim dynamically), skipping `~/.config/oronix/profile.sh`; `unset` omits keys from the snapshot without clearing base vars inherited by `dbus-daemon`
+- Decouple Janux from Oronix launch policy by passing initial environment, fake root, shared state dir, and x86_64 Box64 binfmt explicitly
+  - Unifies launch inputs and filtered host environment construction in `GuestLaunchSpec` and `JanuxArgvBuilder`, while Janux defaults to real credentials and accepts explicit `--fake-root`, `--state-dir`, `--try-cwd`, and `--binfmt` options (removing legacy `ORONIX_BINFMT_*` overrides)
 
 #### Fixed
 - Fixed wrong paths or needless copies for mounts that use `:ro`, `:rw` or aliases such as `/sdcard`
+- Fixed custom multi-path software Vulkan ICD configs being dropped and empty `VK_DRIVER_FILES` falling back unexpectedly
+  - Separates Vulkan ICD export from Zink shim loading so colon-separated custom software ICDs stay intact without enabling Zink, and managed hardware drivers preload the shim only when `wl-dmabuf` is active
+  - Matches the Vulkan Loader by falling back to `VK_ICD_FILENAMES` only when `VK_DRIVER_FILES` is unset, not when explicitly set to empty
+- Fixed 32-bit x86 (i386) ELFs looping through Box64 and edge cases in concurrent state-dir init and bind precedence
+  - Drops the default i386-to-Box64 mapping since channel Box64 only supports x86_64 (returning `ENOEXEC` instead), while keeping generic `--binfmt i386=<interp>` support in Janux
+  - Fixes the concurrent `--state-dir` initialization race along with relative host runtime path validation and non-root duplicate runtime bind precedence
 
 #### Breaking Changes
 - Linux apps can no longer save straight to cloud drives or other apps through the Android file picker; save to the instance or a mounted folder first
