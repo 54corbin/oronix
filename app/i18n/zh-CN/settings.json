@@ -356,7 +356,7 @@
   "setsec.ext_mode_pres_title": "强制投屏",
   "setsec.ext_oled_dim_sub": "触控板默认降亮度防烧屏",
   "setsec.ext_oled_dim_title": "OLED 暗屏",
-  "setsec.ext_phone_gamepad_sub": "开启「设置 > 手柄 > 启用手柄桥接」。投屏后点手机触控板的手柄图标进入全屏。Minecraft Java 版自动切换专属手柄，默认全屏滑动看向，菜单中滑到按钮再点「确定」。点顶部箭头可手动切换 Minecraft，或点「布局」调整按钮位置、大小和不透明度。",
+  "setsec.ext_phone_gamepad_sub": "开启「设置 > 手柄 > 启用手柄桥接」。投屏后点手机触控板的手柄图标进入全屏。Minecraft Java 版会自动切换专属手柄，在屏幕任意位置滑动即可转向。在菜单中滑动光标，再点「确定」单击。点顶部箭头可手动切换 Minecraft，或点「布局」调整按键位置、大小和不透明度。",
   "setsec.ext_phone_gamepad_title": "手机手柄",
   "setsec.ext_res_1080p_short": "1080p",
   "setsec.ext_res_1080p_title": "1080p 适配",

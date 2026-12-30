@@ -130,17 +130,21 @@ The standard gamepad has twin analog sticks, an eight-way D-pad, ABXY, LB/RB, L3
 
 #### Customize the controls
 
-Tap the top arrow to expand the toolbar, then tap **Layout**. The game receives no gamepad input while you edit. Select a button and drag it into place. Adjust its size (50–180%) and opacity (30–100%), or use **Reset** to restore the default layout. Tap **Save** to apply changes or press **Back** to cancel. The phone saves separate portrait and landscape layouts for each gamepad (standard and Minecraft).
+Tap the top arrow to expand the toolbar, then tap **Layout**. The game receives no gamepad input while you edit.
+
+1. Drag a control into place. Select it to adjust its size (50–180%) and opacity (30–100%).
+2. Tap **↓ / ↑** on the left to move the toolbar out of the way. If controls overlap, tap **→** to cycle through them, then drag the selected control.
+3. **Reset** restores only the selection. **Reset all** restores the current layout. Tap **✓** to save, or tap **×** or press **Back** to cancel. The phone saves separate portrait and landscape layouts for each gamepad (standard and Minecraft).
 
 #### Minecraft Java Edition (vanilla defaults)
 
 Recognized Minecraft Java Edition windows open a dedicated layout automatically. No mod is needed. If detection fails, open the toolbar and tap **Minecraft**. Tap again to restore standard evdev input. This override applies only to the current projected window in this gamepad session. The layout still requires the bridge and occupies one slot, but sends only Wayland keyboard and mouse input.
 
-In **Swipe** mode (default), swipe anywhere on the screen to look around or move the menu cursor. You can start on a regular action button and slide across any button. Drags starting on the movement stick, D-pad or hotbar control those instead. Movement follows swipe distance without acceleration and stops when your finger stops.
+In **Swipe** mode (default), swipe anywhere on the screen to look around or move the menu cursor. You can slide across any button or hold Mine and drag to turn. Swiping from Menu, Inventory or Confirm won't trigger a tap. Drags starting on the movement stick, D-pad or hotbar control those instead. Movement follows swipe distance without acceleration and stops when your finger stops.
 
 In a menu, swipe until the pointer rests on a button, then tap **Confirm** to click at the pointer’s current position.
 
-Tap **Swipe / Stick** to switch to a right stick. Hold it off center to turn continuously. Speed increases linearly with deflection. The adjacent button cycles through **1× (default) → 1.5× → 0.6×** for both modes. Mode and sensitivity last only for this gamepad session.
+Tap **Swipe / Stick** to switch to a floating stick centered where your finger lands. Hold it off center to turn continuously. Speed increases linearly with deflection. The adjacent button cycles through **1× (default) → 1.5× → 0.6×** for both modes. Mode and sensitivity last only for this gamepad session.
 
 Buttons show actions instead of ABXY:
 
