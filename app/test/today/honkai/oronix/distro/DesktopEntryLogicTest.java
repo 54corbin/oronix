@@ -26,7 +26,7 @@ public final class DesktopEntryLogicTest {
         + "\"firefox\":[\"firefox\",\"firefox-esr\",\"firefox-developer-edition\",\"firefox-nightly\",\"librewolf\",\"waterfox\",\"thunderbird\",\"zen\",\"zen-bin\",\"floorp\"],"
         + "\"paseo\":[\"paseo\",\"paseo-desktop\"],"
         + "\"vscode\":[\"code\",\"code-oss\",\"code-insiders\",\"codium\",\"vscodium\",\"cursor\",\"windsurf\"],"
-        + "\"wine\":[\"wine\",\"wine64\",\"oronix-wine\",\"winecfg\",\"wineboot\",\"wineconsole\",\"box64\",\"oronix-box64\",\"explorer.exe\",\"regedit\",\"msiexec\",\"winefile\",\"notepad\"],"
+        + "\"wine\":[\"wine\",\"wine64\",\"oronix-wine\",\"winecfg\",\"wineboot\",\"wineconsole\",\"explorer.exe\",\"regedit\",\"msiexec\",\"winefile\",\"notepad\"],"
         + "\"x11\":[\"wps\",\"et\",\"wpp\",\"wpspdf\",\"wpsoffice\",\"wps-office-wps\",\"wps-office-et\",\"wps-office-wpp\",\"wps-office-pdf\",\"wps-office-prometheus\"],"
         + "\"zed\":[\"zed\",\"zeditor\",\"zed-editor\",\"zed-preview\",\"dev.zed.zed\",\"dev.zed.zed-preview\"]}}";
 
@@ -290,12 +290,17 @@ public final class DesktopEntryLogicTest {
         /* 6. RECIPE_WINE matching and launch script hygiene */
         for (String w : new String[]{
                 "wine", "wine64", "oronix-wine", "winecfg", "wineboot", "wineconsole",
-                "box64", "oronix-box64",
                 "explorer.exe", "regedit", "msiexec", "winefile", "notepad", "game.exe" }) {
             check(DesktopEntryLogic.matchRecipe(w, "", "") == DesktopEntryLogic.RECIPE_WINE, "wine recipe execBase: " + w);
             check(DesktopEntryLogic.matchRecipe(w.toUpperCase(Locale.US), "", "") == DesktopEntryLogic.RECIPE_WINE,
                 "wine recipe uppercase execBase: " + w);
             check(DesktopEntryLogic.matchRecipe("", w, "") == DesktopEntryLogic.RECIPE_WINE, "wine recipe wmClass: " + w);
+        }
+        for (String cmd : new String[]{ "box64", "oronix-box64" }) {
+            check(DesktopEntryLogic.matchRecipe(cmd, "", "") != DesktopEntryLogic.RECIPE_WINE,
+                cmd + " does not match RECIPE_WINE");
+            check(!DesktopEntryLogic.buildLaunchScript(cmd, cmd, "", "", "", false, true, true, "", "")
+                .contains("unset DISPLAY\n"), cmd + " preserves DISPLAY");
         }
         check(DesktopEntryLogic.matchRecipe(".exe", "", "") == DesktopEntryLogic.RECIPE_NONE,
             "bare .exe does not match RECIPE_WINE");

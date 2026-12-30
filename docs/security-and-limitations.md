@@ -140,7 +140,7 @@ Under **Settings → Rendering & Compatibility** (in the **Compatibility & Secur
   - When Android SAF mode is opted in (or neither `zenity` nor `kdialog` is installed), files are opened with the Android picker. A file inside a mounted folder or the instance home keeps its real path; any other file becomes a read-only temporary copy.
   - Saving and folder selection always use a Linux dialog and fail with a notice when neither `zenity` nor `kdialog` is available. To share files both ways, save into a mounted folder, or open the instance home from Android's file manager.
 
-### Nix, Packaging & Experimental Windows Stack
+### Nix & Packaging
 
 - **Bubblewrap & AppImages**:
   - Standard `bwrap` (`--bind`, `--ro-bind`, `--dev`, `--proc`, `--tmpfs`, `--symlink`, `--remount-ro`, `--overlay`, `--tmp-overlay`, `--ro-overlay`, `--unshare-net`, `--unshare-all --seccomp`) and Nix `buildFHSEnv` are supported via `janux`'s in-process dynamic mount & OverlayFS engine, and `APPIMAGE_EXTRACT_AND_RUN=1` is exported by default for Type-2 AppImages.
@@ -148,9 +148,6 @@ Under **Settings → Rendering & Compatibility** (in the **Compatibility & Secur
 - **Nix builds & GC roots**:
   - Installs run with `--max-jobs 0` (binary caches only) by default. Packages missing from binary caches require explicit opt-in to build locally, and large compilations are constrained by mobile RAM, thermals, and phantom-process limits.
   - Manual indirect GC roots (e.g., `nix build -o /root/result`) are not protected across instances sharing `/nix`.
-- **Experimental Windows stack (`Box64 + Wine + DXVK`)**:
-  - Requires Qualcomm Adreno with Turnip/Zink.
-  - Box64 0.4.4 omits Wayland `data_control` / `wl_data_source` wrappers, and kernel anti-cheat or certain x86_64 titles are unsupported.
 
 ### Host Testing Scope
 
