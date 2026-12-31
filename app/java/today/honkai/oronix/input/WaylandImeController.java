@@ -1,5 +1,9 @@
 package today.honkai.oronix.input;
 
+import android.graphics.Matrix;
+import android.graphics.RectF;
+import android.view.inputmethod.CursorAnchorInfo;
+import android.view.inputmethod.EditorBoundsInfo;
 import android.app.Activity;
 import android.content.Context;
 import android.content.res.Configuration;
@@ -30,6 +34,8 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
     /** The state Android last saw. It lags behind while the window has no focus. */
     private ImeState applied = state;
     private boolean panelRequested;
+    /** The IME asked to follow the caret, or is still owed the one position it asked for. */
+    private boolean cursorMonitor, cursorOwed;
     private final Runnable imeDeferredRestartTask = this::runDeferredRestartInput;
 
     public WaylandImeController(WaylandImeHost host) {
@@ -118,6 +124,41 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
         }
     }
 
+    @Override public boolean requestCursorUpdates(WaylandInputConnection conn, int mode) {
+        if (conn != activeIc || !host.reportsCursorAnchor()) return false;
+        cursorMonitor = (mode & InputConnection.CURSOR_UPDATE_MONITOR) != 0;
+        cursorOwed = (mode & InputConnection.CURSOR_UPDATE_IMMEDIATE) != 0;
+        sendCursorAnchor();
+        return true;
+    }
+
+    /** The target view moved on screen, so the caret did too. */
+    public void onTargetMoved() { sendCursorAnchor(); }
+
+    private void sendCursorAnchor() {
+        ImeEditor editor = getEditor();
+        View target = targetView();
+        InputMethodManager imm = getImm();
+        if (!(cursorMonitor || cursorOwed) || activeIc == null || editor == null || !editor.hasCursor()
+                || target == null || imm == null) return;
+        cursorOwed = false;
+        int[] origin = new int[2];
+        target.getLocationOnScreen(origin);
+        Matrix toScreen = new Matrix();
+        toScreen.setTranslate(origin[0], origin[1]);
+        float bottom = editor.y + editor.height;
+        CursorAnchorInfo.Builder info = new CursorAnchorInfo.Builder()
+            .setMatrix(toScreen)
+            .setSelectionRange(Math.min(surr.getCursor(), surr.getAnchor()), Math.max(surr.getCursor(), surr.getAnchor()))
+            .setInsertionMarkerLocation(editor.x, editor.y, bottom, bottom, CursorAnchorInfo.FLAG_HAS_VISIBLE_REGION);
+        if (Build.VERSION.SDK_INT >= 33) {
+            RectF bounds = new RectF(0, 0, target.getWidth(), target.getHeight());
+            info.setEditorBoundsInfo(new EditorBoundsInfo.Builder()
+                .setEditorBounds(bounds).setHandwritingBounds(bounds).build());
+        }
+        imm.updateCursorAnchorInfo(target, info.build());
+    }
+
     public void onVirtualModifiersCleared() {
         if (!isHostAlive() || activeIc == null || !activeIc.hasSuppressedComposing()) return;
         if (activeIc.isInBatchEdit()) {
@@ -173,6 +214,7 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
         boolean x11 = editor == null && WaylandInputConnection.TextRouter.hasX11BridgeSocket(getWinId());
         WaylandInputConnection.configureEditorInfo(outAttrs, editor, x11, surr);
         activeIc = new WaylandInputConnection(target, this, surr);
+        cursorMonitor = cursorOwed = false;
         return activeIc;
     }
 
@@ -306,6 +348,7 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
         boolean moved = next.hasNewCommit(old) && surr.update(next.editor)
             && next.editor.cause == 1;
         syncPlatform(moved);
+        sendCursorAnchor();
         syncManualImeButton();
     }
 
