@@ -10,6 +10,7 @@ on:
       - app/test/wlcs/**
       - app/test/wl_test_harness.*
       - tools/run-wlcs.py
+      - tools/wayland-lab/**
       - Makefile
       - .github/workflows/wayland-conformance.yml
   pull_request:
@@ -21,6 +22,7 @@ on:
       - app/test/wlcs/**
       - app/test/wl_test_harness.*
       - tools/run-wlcs.py
+      - tools/wayland-lab/**
       - Makefile
       - .github/workflows/wayland-conformance.yml
   schedule:
@@ -38,6 +40,8 @@ jobs:
   wlcs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      WAYLAND_DEPS_SRC: ${{ github.workspace }}/build/wayland-src
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -45,7 +49,14 @@ jobs:
       - name: Install WLCS and Wayland toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc make pkg-config wlcs libwayland-dev
+          sudo apt-get install -y --no-install-recommends \
+            gcc make pkg-config wlcs libwayland-dev libffi-dev libexpat1-dev patch xz-utils curl ca-certificates
+
+      - name: Cache Wayland/wlroots source archives
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/build/wayland-src
+          key: wayland-deps-src-${{ hashFiles('tools/wayland-lab/sources.sh') }}
 
       - name: Run WLCS runner unit tests
         run: python3 -m unittest tools/test_run_wlcs.py -v

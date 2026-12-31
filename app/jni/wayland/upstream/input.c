@@ -47,7 +47,10 @@ static void ti_activate(struct up_ti *u, bool reset_preedit) {
     if (!in->seat || !u->ti->current_enabled || !u->ti->focused_surface ||
         u->ti->focused_surface != in->seat->keyboard_state.focused_surface) return;
     if (in->active_ti && in->active_ti != u->ti) return;
-    if (reset_preedit || in->active_ti != u->ti) in->has_preedit = false;
+    if (reset_preedit || in->active_ti != u->ti) {
+        in->editor++;
+        in->has_preedit = false;
+    }
     in->active_ti = u->ti;
 }
 
@@ -232,7 +235,7 @@ bool up_input_init(struct up_input *in, struct wl_display *display, int keymap_f
     in->ti_mgr_destroy.notify = on_ti_mgr_destroy;
     wl_signal_add(&in->ti_mgr->events.destroy, &in->ti_mgr_destroy);
 
-    wlr_seat_set_capabilities(in->seat, WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
+    wlr_seat_set_capabilities(in->seat, WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD | WL_SEAT_CAPABILITY_TOUCH);
     wlr_seat_set_keyboard(in->seat, &in->kbd);
     return true;
 }

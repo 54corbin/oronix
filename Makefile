@@ -47,28 +47,26 @@ WL_INC = -Iapp/jni/wayland -Iapp/jni/gpu
 PA_INC = -Iapp/jni/audio
 GP_INC = -Iapp/jni/gamepad -Ijanux/include
 
-WLBRIDGE_CORE_SRCS = \
-	app/jni/wayland/wl_log.c app/jni/wayland/wl_wire.c app/jni/wayland/wl_shm_copy.c app/jni/wayland/wlbridge.c app/jni/wayland/wl_cb.c app/jni/wayland/wl_present.c \
-	app/jni/wayland/wl_shell.c app/jni/wayland/wl_subsurface.c app/jni/wayland/wl_popup.c \
-	app/jni/wayland/wl_seat.c app/jni/wayland/wl_pointer.c \
-	app/jni/wayland/wl_cursor.c app/jni/wayland/wl_cursor_raster.c app/jni/wayland/wl_data.c \
-	app/jni/wayland/wl_dispatch.c app/jni/wayland/wl_dispatch_surface.c app/jni/wayland/wl_dispatch_input.c \
-	app/jni/wayland/wl_jni.c app/jni/wayland/wl_jni_input.c app/jni/wayland/wl_jni_data.c \
-	app/jni/wayland/wl_wm_ipc.c
+WLBRIDGE_CORE_SRCS := $(wildcard app/jni/wayland/*.c app/jni/wayland/upstream/*.c)
+WL_DEPS = $(addprefix tools/wayland-lab/,deps.sh sources.sh build-wayland.sh build-wlroots.sh android.patch android-shm.c)
+WL_HOST := $(CURDIR)/build/wayland-host
+WL_ANDROID ?= $(CURDIR)/build/wayland-lab
+WL_LIBS = -lwlroots -lpixman-1 -lwayland-server -lffi -lm
+WL_INC += -DWLR_USE_UNSTABLE -ffunction-sections -fdata-sections
+WL_LINK = -Wl,--no-undefined,--gc-sections,--exclude-libs,ALL
+WL_HOST_LIBS = $(addprefix $(WL_HOST)/lib/lib,wlroots.a pixman-1.a wayland-server.a) \
+    $(if $(wildcard $(WL_HOST)/lib/libffi.a),$(WL_HOST)/lib/libffi.a,-lffi) $(WL_LINK) -pthread -ldl -lm
+WL_CLIENT_LIBS = $(WL_HOST)/lib/libwayland-client.a $(WL_HOST_LIBS)
 WLBRIDGE_GPU_SRCS = app/jni/gpu/wlgpu_vk.c app/jni/gpu/wlgpu_probe.c app/jni/gpu/wlgpu_sc.c app/jni/gpu/wlgpu_present.c app/jni/gpu/wlgpu_stream.c
 WLBRIDGE_SRCS = $(WLBRIDGE_CORE_SRCS) $(WLBRIDGE_GPU_SRCS)
-WLBRIDGE_HDRS = \
-	app/jni/wayland/wl_log.h app/jni/wayland/wl_callbacks.h app/jni/wayland/wl_modifiers.h app/jni/wayland/wlbridge_priv.h app/jni/wayland/wl_types.h app/jni/wayland/wl_wire.h \
-	app/jni/wayland/wl_shell.h app/jni/wayland/wl_seat.h \
-	app/jni/wayland/oronix_wm_proto.h app/jni/wayland/wl_wm_ipc.h \
-	app/jni/gpu/wlgpu.h app/jni/gpu/wlgpu_priv.h
+WLBRIDGE_HDRS := $(wildcard app/jni/wayland/*.h app/jni/wayland/upstream/*.h) app/jni/gpu/wlgpu.h app/jni/gpu/wlgpu_priv.h
 PABRIDGE_SRCS = app/jni/audio/pabridge.c app/jni/audio/pa_proto.c app/jni/audio/pa_aaudio.c app/jni/audio/pa_dsp.c app/jni/audio/pa_cmd.c
 PABRIDGE_HDRS = app/jni/audio/pabridge_priv.h
 GPBRIDGE_SRCS = app/jni/gamepad/gpbridge.c
 GPBRIDGE_HDRS = janux/include/jx_vinput_proto.h
 
 # --- Host C test build caching (.o + -MMD -MP + build/libwlcore_host.a) ---
-HOST_WL_CFLAGS = -O2 -Wall -Wextra -Wno-format-truncation -DWL_TEST_FAKE_SURFACE_CAST -MMD -MP -Iapp/test/stubs $(WL_INC)
+HOST_WL_CFLAGS = -O2 -Wall -Wextra -Wno-format-truncation -DWL_TEST_FAKE_SURFACE_CAST -DWL_HOST_TEST -fPIC -I$(WL_HOST)/include -MMD -MP -Iapp/test/stubs $(WL_INC)
 HOST_WLGPU_SC_CFLAGS = -O2 -Wall -Wextra -DWLGPU_SC_HOST_TEST -MMD -MP -Iapp/test/stubs -Iapp/jni/gpu
 HOST_WLGPU_VK_CFLAGS = -O2 -Wall -Wextra -DWLGPU_VK_HOST_TEST -MMD -MP -Iapp/test/stubs -Iapp/jni/gpu
 HOST_PA_CFLAGS = -O2 -Wall -Wextra -DPABRIDGE_HOST_TEST -MMD -MP -Iapp/test/stubs $(PA_INC)
@@ -79,32 +77,10 @@ HOST_VGBM_CFLAGS = $(HOST_ZINK_CFLAGS) -DVGBM_HOST_TEST -fno-builtin -Wl,-Bsymbo
 
 WL_CORE_OBJS := $(patsubst app/jni/wayland/%.c,build/obj/host/wl/%.o,$(WLBRIDGE_CORE_SRCS))
 WL_HARNESS_OBJ := build/obj/host/wl_test_harness.o
-HOST_WL_PIC_CFLAGS = $(HOST_WL_CFLAGS) -fPIC -DWL_HOST_TEST
-WL_CORE_PIC_OBJS := $(patsubst app/jni/wayland/%.c,build/obj/host/wl_pic/%.o,$(WLBRIDGE_CORE_SRCS))
-WL_HARNESS_PIC_OBJ := build/obj/host/wl_test_harness_pic.o
 WLCS_PLUGIN_OBJ := build/obj/host/wlcs/wlcs_oronix.o
 WLCS_PLUGIN_SO := build/host/libwlcs_oronix.so
-WLCS_DEPS := $(WL_CORE_PIC_OBJS:.o=.d) $(WL_HARNESS_PIC_OBJ:.o=.d) $(WLCS_PLUGIN_OBJ:.o=.d)
-WL_TESTS := \
-	wl_run_test \
-	wl_callback_order_test \
-	wl_pointer_constraints_test \
-	wl_glock_decouple_test \
-	wl_input_gestures_test \
-	wl_xdg_dialog_test \
-	wl_xdg_state_test \
-	wl_hud_test \
-	wl_clipboard_test \
-	wl_primary_selection_test \
-	wl_cursor_test \
-	wl_external_display_test \
-	wl_tablet_cursor_test \
-	wl_log_test \
-	wl_opaque_region_test \
-	wl_desktop_proto_test \
-	wl_desktop_sink_test \
-	wl_wm_ipc_test \
-	wl_protocol_conformance_test
+WLCS_DEPS := $(WLCS_PLUGIN_OBJ:.o=.d)
+WL_TESTS := wl_run_test wl_callback_order_test wl_log_test wl_desktop_sink_test wl_wm_ipc_test
 WL_TEST_OBJS := $(patsubst %,build/obj/host/tests/%.o,$(WL_TESTS))
 WL_TEST_BINS := $(patsubst %,build/%,$(WL_TESTS))
 
@@ -117,7 +93,7 @@ GP_HOST_OBJS := build/obj/host/gp/gpbridge.o build/obj/host/gp/gpbridge_test.o
 ZINK_TEST_OBJ := build/obj/host/gpu/zinkkopper_test.o
 VGBM_TEST_OBJ := build/obj/host/gpu/vgbm_test.o
 
-JNI_TEST_BINS := $(WL_TEST_BINS) build/wlgpu_sc_test build/wlgpu_vk_mode_test build/zinkkopper_test build/vgbm_test build/pabridge_latency_test build/ptybridge_test build/gpbridge_test
+JNI_TEST_BINS := $(WL_TEST_BINS) build/wl_client_test build/wlgpu_sc_test build/wlgpu_vk_mode_test build/zinkkopper_test build/vgbm_test build/pabridge_latency_test build/ptybridge_test build/gpbridge_test
 HOST_ZINK_SO := build/host/libzinkkopper_host.so
 HOST_VGBM_SO := build/host/libvgbm_host.so
 HOST_MOCK_VK_SO := build/host/libmock_vk_test.so
@@ -129,7 +105,7 @@ HOST_MOCK_DRM_SO := build/host/libdrm_mock.so
 HOST_MOCK_DTNEEDED_SO := build/host/libmock_dtneeded_ctor.so
 HOST_DEPS := $(WL_CORE_OBJS:.o=.d) $(WL_HARNESS_OBJ:.o=.d) $(WL_TEST_OBJS:.o=.d) $(WLGPU_SC_HOST_OBJS:.o=.d) $(WLGPU_VK_HOST_OBJS:.o=.d) $(ZINK_TEST_OBJ:.o=.d) $(VGBM_TEST_OBJ:.o=.d) $(PA_HOST_OBJS:.o=.d) $(PTY_HOST_OBJS:.o=.d) $(GP_HOST_OBJS:.o=.d)
 
-.SECONDARY: $(WL_CORE_OBJS) $(WL_HARNESS_OBJ) $(WL_CORE_PIC_OBJS) $(WL_HARNESS_PIC_OBJ) $(WLCS_PLUGIN_OBJ) $(WL_TEST_OBJS) $(WLGPU_SC_HOST_OBJS) $(WLGPU_VK_HOST_OBJS) $(ZINK_TEST_OBJ) $(VGBM_TEST_OBJ) $(PA_HOST_OBJS) $(PTY_HOST_OBJS) $(GP_HOST_OBJS)
+.SECONDARY: $(WL_CORE_OBJS) $(WL_HARNESS_OBJ) $(WLCS_PLUGIN_OBJ) $(WL_TEST_OBJS) $(WLGPU_SC_HOST_OBJS) $(WLGPU_VK_HOST_OBJS) $(ZINK_TEST_OBJ) $(VGBM_TEST_OBJ) $(PA_HOST_OBJS) $(PTY_HOST_OBJS) $(GP_HOST_OBJS)
 .PHONY: all i18n janux test test-janux test-janux-ltp test-jni test-wlcs test-wl-client test-java test-ptybridge-jni bench-janux sync-assets android-bins apk clean
 
 all: janux
@@ -153,6 +129,16 @@ build/janux build/janux-pure build/janux-nobinfmt: $(JANUX_SRCS)
 
 janux: build/janux
 
+# One pinned protocol build per ABI. APK and pilot share the same server objects.
+$(WL_HOST)/.ready: $(WL_DEPS)
+	OUT="$(WL_HOST)" CC="$(CC)" WAYLAND_SCANNER="$(WAYLAND_SCANNER)" bash tools/wayland-lab/deps.sh host
+	touch $@
+
+$(WL_ANDROID)/.ready: $(WL_DEPS)
+	OUT="$(WL_ANDROID)" NDK_BIN="$(NDK_BIN)" WAYLAND_SCANNER="$(WAYLAND_SCANNER)" bash tools/wayland-lab/deps.sh android
+	touch $@
+
+$(WL_CORE_OBJS) $(WL_HARNESS_OBJ) $(WL_TEST_OBJS) $(WLCS_PLUGIN_OBJ): $(WL_HOST)/.ready
 # --- Cached host C test compilation rules ---
 build/obj/host/wl/%.o: app/jni/wayland/%.c
 	@mkdir -p $(dir $@)
@@ -167,74 +153,44 @@ build/libwlcore_host.a: $(WL_CORE_OBJS)
 	@rm -f $@
 	$(AR) rcs $@ $^
 
-build/obj/host/wl_pic/%.o: app/jni/wayland/%.c
-	@mkdir -p $(dir $@)
-	$(CC) $(HOST_WL_PIC_CFLAGS) -c $< -o $@
-
-$(WL_HARNESS_PIC_OBJ): app/test/wl_test_harness.c
-	@mkdir -p $(dir $@)
-	$(CC) $(HOST_WL_PIC_CFLAGS) -c $< -o $@
-
-build/libwlcore_host_pic.a: $(WL_CORE_PIC_OBJS)
-	@mkdir -p $(dir $@)
-	@rm -f $@
-	$(AR) rcs $@ $^
-
 $(WLCS_PLUGIN_OBJ): app/test/wlcs/wlcs_oronix.c
 	@mkdir -p $(dir $@)
 	@pkg-config --exists wlcs wayland-client || { echo "ERROR: pkg-config packages 'wlcs' and 'wayland-client' are required for test-wlcs" >&2; exit 1; }
-	$(CC) $(HOST_WL_PIC_CFLAGS) -Iapp/test $$(pkg-config --cflags wlcs wayland-client) -c $< -o $@
+	$(CC) $(HOST_WL_CFLAGS) -Iapp/test $$(pkg-config --cflags wlcs wayland-client) -c $< -o $@
 
-$(WLCS_PLUGIN_SO): $(WLCS_PLUGIN_OBJ) $(WL_HARNESS_PIC_OBJ) build/libwlcore_host_pic.a
+$(WLCS_PLUGIN_SO): $(WLCS_PLUGIN_OBJ) $(WL_HARNESS_OBJ) build/libwlcore_host.a
 	@mkdir -p $(dir $@)
 	@pkg-config --exists wayland-client || { echo "ERROR: pkg-config package 'wayland-client' is required for test-wlcs" >&2; exit 1; }
-	$(CC) -shared -fPIC -Wl,-Bsymbolic $(WLCS_PLUGIN_OBJ) $(WL_HARNESS_PIC_OBJ) build/libwlcore_host_pic.a $$(pkg-config --libs wayland-client) -pthread -o $@
+	$(CC) -shared -fPIC -Wl,-Bsymbolic $(WLCS_PLUGIN_OBJ) $(WL_HARNESS_OBJ) build/libwlcore_host.a $(WL_HOST_LIBS) $$(pkg-config --libs wayland-client) -o $@
 
-# Standalone experiment. Nothing from this target enters libwlbridge or the Oronix APK.
+# Standalone two-panel laboratory APK.
 .PHONY: wayland-lab
-wayland-lab:
-	NDK_BIN="$(NDK_BIN)" BUILD_TOOLS="$(BUILD_TOOLS)" JAVA_HOME="$(JAVA_HOME)" \
+wayland-lab: $(WL_ANDROID)/.ready
+	OUT="$(WL_ANDROID)" NDK_BIN="$(NDK_BIN)" BUILD_TOOLS="$(BUILD_TOOLS)" JAVA_HOME="$(JAVA_HOME)" \
 	ANDROID_JAR="$(ANDROID_JAR)" WAYLAND_SCANNER="$(WAYLAND_SCANNER)" \
 	bash tools/wayland-lab/build.sh $(WLBRIDGE_GPU_SRCS)
 
-# Full app with a separate application ID and a wlroots-backed libwlbridge.
+# Full app with a separate application ID and shell launcher.
 .PHONY: wayland-pilot
-wayland-pilot:
-	+NDK_BIN="$(NDK_BIN)" WAYLAND_SCANNER="$(WAYLAND_SCANNER)" MAKE="$(MAKE)" bash tools/wayland-lab/pilot.sh
+wayland-pilot: $(WL_ANDROID)/.ready
+	+OUT="$(WL_ANDROID)" NDK_BIN="$(NDK_BIN)" WAYLAND_SCANNER="$(WAYLAND_SCANNER)" MAKE="$(MAKE)" bash tools/wayland-lab/pilot.sh
 
-# Optional real-socket probes. Only this target requires Wayland development files.
+# Real socket against the same pinned client ABI and generated protocols.
 WAYLAND_SCANNER ?= wayland-scanner
-WL_CLIENT_DIR := build/host/wl_client
-WL_CLIENT_PROTOCOLS := xdg-shell presentation-time xdg-decoration
-WL_CLIENT_STUBS := $(addprefix $(WL_CLIENT_DIR)/,$(addsuffix .c,$(WL_CLIENT_PROTOCOLS)))
-
-$(WL_CLIENT_DIR)/%.h $(WL_CLIENT_DIR)/%.c: Makefile
-	@mkdir -p $(dir $@)
-	@set -eu; pkg-config --exists wayland-client wayland-protocols || { echo "test-wl-client requires wayland-client and wayland-protocols" >&2; exit 1; }; \
-	dir="$$(pkg-config --variable=pkgdatadir wayland-protocols)"; \
-	xml="$$dir/stable/$*/$*.xml"; \
-	[ -f "$$xml" ] || xml="$$dir/unstable/$*/$*-unstable-v1.xml"; \
-	[ -f "$$xml" ] || { echo "protocol XML not found for $*" >&2; exit 1; }; \
-	$(WAYLAND_SCANNER) client-header "$$xml" "$(WL_CLIENT_DIR)/$*.h"; \
-	$(WAYLAND_SCANNER) private-code "$$xml" "$(WL_CLIENT_DIR)/$*.c"
-
-build/wl_client_test: app/test/wl_client/client.c app/test/wl_client/host.c app/test/wl_client/host.h $(WL_CLIENT_STUBS) $(WL_CLIENT_STUBS:.c=.h) $(WL_HARNESS_OBJ) build/libwlcore_host.a
-	$(CC) $(filter-out -MMD -MP,$(HOST_WL_CFLAGS)) -Iapp/test -I$(WL_CLIENT_DIR) $(filter-out %.h,$^) $$(pkg-config --cflags --libs wayland-client) -pthread -o $@
+build/wl_client_test: app/test/wl_client/client.c app/test/wl_client/host.c app/test/wl_client/host.h $(WL_HARNESS_OBJ) build/libwlcore_host.a
+	$(CC) $(filter-out -MMD -MP,$(HOST_WL_CFLAGS)) -Iapp/test $(filter-out %.h,$^) $(WL_CLIENT_LIBS) -o $@
 
 test-wl-client: build/wl_client_test
-	./$< $(WL_CLIENT_ARGS)
+	./$<
 
 build/obj/host/tests/%.o: app/test/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(HOST_WL_CFLAGS) -c $< -o $@
 
-build/wl_run_test build/wl_callback_order_test: private WL_WRAP = -Wl,--wrap=poll,--wrap=__poll_chk
-build/wl_run_test: private WL_WRAP += -Wl,--wrap=listen,--wrap=eventfd_write,--wrap=eventfd_read,--wrap=lstat,--wrap=unlink
-build/wl_callback_order_test: private WL_WRAP += -Wl,--wrap=realloc,--wrap=malloc
-build/wl_protocol_conformance_test: private WL_WRAP = -Wl,--wrap=malloc,--wrap=free
+build/wl_run_test: private WL_WRAP = -Wl,--wrap=listen,--wrap=lstat,--wrap=unlink
 $(WL_TEST_BINS): build/%: build/obj/host/tests/%.o $(WL_HARNESS_OBJ) build/libwlcore_host.a
 	@mkdir -p $(dir $@)
-	$(CC) $< $(WL_HARNESS_OBJ) build/libwlcore_host.a $(WL_WRAP) -pthread -o $@
+	$(CC) $< $(WL_HARNESS_OBJ) build/libwlcore_host.a $(WL_WRAP) $(WL_CLIENT_LIBS) -o $@
 
 build/obj/host/gpu/wlgpu_sc.o: app/jni/gpu/wlgpu_sc.c
 	@mkdir -p $(dir $@)
@@ -529,7 +485,7 @@ sync-assets:
 		> app/assets/mirrors/mirrors.json; \
 	echo "Synced $(CHANNEL_PACKAGES_FLAKE) mirrors.json -> app/assets/mirrors/mirrors.json"
 
-android-bins: $(JANUX_SRCS) app/jni/pty/ptybridge.c $(PABRIDGE_SRCS) $(PABRIDGE_HDRS) $(WLBRIDGE_SRCS) $(WLBRIDGE_HDRS) $(GPBRIDGE_SRCS) $(GPBRIDGE_HDRS) app/jni/gpu/hwstub.c app/jni/gpu/zinkkopper.c app/jni/gpu/vgbm.c
+android-bins: $(WL_ANDROID)/.ready $(JANUX_SRCS) app/jni/pty/ptybridge.c $(PABRIDGE_SRCS) $(PABRIDGE_HDRS) $(WLBRIDGE_SRCS) $(WLBRIDGE_HDRS) $(GPBRIDGE_SRCS) $(GPBRIDGE_HDRS) app/jni/gpu/hwstub.c app/jni/gpu/zinkkopper.c app/jni/gpu/vgbm.c
 	@rm -rf build/jni/x86_64
 	@mkdir -p build/jni/arm64-v8a
 	@rm -f build/jni/arm64-v8a/*.so
@@ -537,7 +493,7 @@ android-bins: $(JANUX_SRCS) app/jni/pty/ptybridge.c $(PABRIDGE_SRCS) $(PABRIDGE_
 		$(JANUX_ENTRY) -o build/jni/arm64-v8a/libjanux.so
 	"$(NDK_BIN)/aarch64-linux-android29-clang" $(JNI_FLAGS) app/jni/pty/ptybridge.c -o build/jni/arm64-v8a/libptybridge.so
 	"$(NDK_BIN)/aarch64-linux-android29-clang" $(JNI_FLAGS) $(PA_INC) $(PABRIDGE_SRCS) -laaudio -llog -ldl -o build/jni/arm64-v8a/libpabridge.so
-	"$(NDK_BIN)/aarch64-linux-android29-clang" $(JNI_FLAGS) $(WL_INC) $(WLBRIDGE_SRCS) $(WL_LIBS) -landroid -llog -ldl -o build/jni/arm64-v8a/libwlbridge.so
+	"$(NDK_BIN)/aarch64-linux-android29-clang" $(JNI_FLAGS) $(WL_INC) -I$(WL_ANDROID)/include $(WLBRIDGE_SRCS) -L$(WL_ANDROID)/lib $(WL_LIBS) $(WL_LINK) -landroid -llog -ldl -o build/jni/arm64-v8a/libwlbridge.so
 	"$(NDK_BIN)/aarch64-linux-android29-clang" $(JNI_FLAGS) $(GP_INC) $(GPBRIDGE_SRCS) -llog -o build/jni/arm64-v8a/libgpbridge.so
 	"$(NDK_BIN)/aarch64-linux-android29-clang" $(GUEST_SHIM_ANDROID_FLAGS) -Wl,-soname,libzinkkopper.so app/jni/gpu/zinkkopper.c -o build/jni/arm64-v8a/libzinkkopper.so
 	"$(NDK_BIN)/aarch64-linux-android29-clang" $(GUEST_SHIM_ANDROID_FLAGS) -fno-builtin -Wl,-Bsymbolic-functions -Wl,-soname,libvgbm.so app/jni/gpu/vgbm.c -o build/jni/arm64-v8a/libvgbm.so

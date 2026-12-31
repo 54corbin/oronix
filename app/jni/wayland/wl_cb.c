@@ -3,6 +3,17 @@
  */
 #include "wlbridge_priv.h"
 
+struct java_cb {
+    enum cb_kind kind;
+    int win_id;
+    int32_t i0, i1, i2, i3, i4;
+    int64_t owner_token;
+    char a[256];
+    char b[128];
+    uint8_t *bytes;
+    size_t blen;
+};
+#define CB_BATCH_SIZE 128
 jmethodID g_mid_open, g_mid_close, g_mid_title, g_mid_app_id, g_mid_activate, g_mid_parent, g_mid_vsync, g_mid_client_size;
 jmethodID g_mid_popup_open, g_mid_popup_close;
 jmethodID g_mid_clip_set, g_mid_ime_state, g_mid_ime_surr, g_mid_ime_cursor, g_mid_ptr_lock;
@@ -12,7 +23,7 @@ jmethodID g_mid_wm_client_state, g_mid_wm_focused_win, g_mid_wm_win_action, g_mi
 
 static struct java_cb *g_cbs;
 static int g_cb_cap, g_cb_error;
-int g_ncbs;
+static int g_ncbs;
 
 static int g_desktop_vsync_pending;
 static uint64_t g_desktop_vsync_req_us;

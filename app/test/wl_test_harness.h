@@ -1,11 +1,11 @@
 /*
- * Shared host-side Wayland test harness for all app/test/wl_*_test.c suites.
+ * Shared host-side Wayland test harness for wlroots-backed libwlbridge.so suites.
  *
  * Provides:
- *   - Configurable, hookable wlgpu_* mock backend (zero boilerplate for simple tests;
- *     lock-ordering assertions, leak counters, call logs, and custom hooks for GPU tests).
- *   - Shared mock JNIEnv, callback recording hooks and a host server thread.
- *   - Shared Wayland wire event capture, socketpair client setup, and protocol helpers.
+ *   - Configurable, hookable wlgpu_* mock backend (lock-ordering assertions,
+ *     leak counters, call logs, Desktop compositor/reaper mocks, and hooks).
+ *   - Shared mock JNIEnv, callback recording hooks, and host server thread lifecycle.
+ *   - Host-only window source identity correlation (wl_test_window_open) and memfd helper.
  */
 #ifndef ORONIX_WL_TEST_HARNESS_H
 #define ORONIX_WL_TEST_HARNESS_H
@@ -13,6 +13,36 @@
 #include "wlbridge_priv.h"
 #include "wl_jni_exports.h"
 #include <stdarg.h>
+#include <stdbool.h>
+
+#ifndef MAX_WINS
+#define MAX_WINS 64
+#endif
+#ifndef WIN_FLAG_UNMAXIMIZED
+#define WIN_FLAG_UNMAXIMIZED 1
+#endif
+#ifndef WL_TOPLEVEL_REQ_SET_MAXIMIZED
+#define WL_TOPLEVEL_REQ_SET_MAXIMIZED 4
+#endif
+#ifndef LOGI
+#define LOGI(...) wl_log_write(ANDROID_LOG_INFO, "OronixWL", __VA_ARGS__)
+#define LOGW(...) wl_log_write(ANDROID_LOG_WARN, "OronixWL", __VA_ARGS__)
+#define LOGE(...) wl_log_write(ANDROID_LOG_ERROR, "OronixWL", __VA_ARGS__)
+#endif
+
+static inline uint64_t wl_test_now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+static inline uint64_t wl_test_now_us(void) {
+    return wl_test_now_ns() / 1000ULL;
+}
+
+static inline uint32_t wl_test_now_ms(void) {
+    return (uint32_t)(wl_test_now_ns() / 1000000ULL);
+}
 
 /* ============================================================================
  * 1. Mock wlgpu backend (struct wlgpu_buf / struct wlgpu_win + hooks)
@@ -57,7 +87,7 @@ struct wl_test_gpu_call {
 };
 
 struct wl_test_gpu_ops {
-    /* After a blocking dmabuf submit, before the compositor reacquires g_lock. */
+    /* After a blocking dmabuf submit, before returning to caller. */
     void (*after_present_rect)(void);
 
     /* Invoked inside wlgpu_present_rect_try() while holding gw->op_lock
@@ -86,7 +116,7 @@ struct wl_test_gpu_state {
     int driver_mode;          /* returned by wlgpu_driver_mode() when available != 0 */
     int has_ubwc;
     int has_drm_mod;          /* returned by wlgpu_has_drm_mod() when available != 0 */
-    int has_afbc;             /* returned by wlgpu_has_afbc() when available != 0 (0 in M1) */
+    int has_afbc;             /* returned by wlgpu_has_afbc() when available != 0 */
     int needs_guest_sync;     /* returned by wlgpu_needs_guest_present_sync() when available != 0 */
     int has_dmaheap_import;   /* returned by wlgpu_has_dmaheap_import() when available != 0 */
     int sync_fd_flags;        /* returned by wlgpu_has_sync_fd() when available != 0 */
@@ -95,7 +125,7 @@ struct wl_test_gpu_state {
     int present_try_rc;
     int present_shm_rc;
     int present_rgba_rc;
-    int present_rect_done_fd; /* one-shot sync_fd handed out by wlgpu_present_rect, reset to -1 */
+    int present_rect_done_fd; /* one-shot sync_fd handed out by wlgpu_present_rect[_try], reset to -1 */
 
     /* Strict lock-ordering assertions */
     int check_glock_unlocked;
@@ -187,7 +217,7 @@ extern struct wl_test_gpu_state g_wl_gpu;
 void wl_test_assert_glock_unlocked(const char *where);
 
 /* Reset GPU mock config, counters, last_*, wake_cb, and hooks to minimal defaults
- * (available=0, present_*_rc=0). Preserves live_gws/live_gbufs leak counters. */
+ * (available=0, present_*_rc=0). Preserves live_gws/live_gbufs/live_grefs leak counters. */
 void wl_test_gpu_reset(void);
 
 /* Reset and enable the active GPU mock (available=1, sync_fd_flags=1, present_*_rc=1). */
@@ -203,7 +233,7 @@ int wl_test_wait_desk_frames(int target_frames, int timeout_ms);
 int wl_test_wait_reaper_done(int target_done, int timeout_ms);
 
 /* ============================================================================
- * 2. Shared Mock JNIEnv / server lifecycle
+ * 2. Shared Mock JNIEnv, Desktop/WM JNI exports, and server lifecycle
  * ============================================================================ */
 
 struct wl_test_float_array {
@@ -231,7 +261,17 @@ struct wl_test_direct_buf {
     jlong cap;
 };
 
-/* Desktop JNI exports */
+struct wl_test_long_array {
+    jsize len;
+    jlong data[4];
+};
+
+struct wl_test_byte_array {
+    jsize len;
+    const uint8_t *data;
+};
+
+/* Desktop & WM JNI exports (supplementing app/test/wl_jni_exports.h) */
 JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeStreamSinkCloseToken(
     JNIEnv *, jclass, jlong, jboolean, jint);
 JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeDesktopResizeSink(
@@ -250,20 +290,37 @@ JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeDesktopVsync
     JNIEnv *, jclass, jlong, jlong);
 JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeDesktopUpdateCursor(
     JNIEnv *, jclass, jlong, jint, jfloat, jfloat, jint, jboolean);
-
-struct wl_test_long_array {
-    jsize len;
-    jlong data[4];
-};
-
-struct wl_test_byte_array {
-    jsize len;
-    const uint8_t *data;
-};
+JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeSetAllowDataControl(
+    JNIEnv *, jclass, jboolean);
+JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeWmIpcIsConnected(
+    JNIEnv *, jclass);
+JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeWmIpcWantsVsync(
+    JNIEnv *, jclass);
+JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeWmIpcSendOutput(
+    JNIEnv *, jclass, jint, jint, jint, jint, jint, jint, jint, jint, jint, jint);
+JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeWmIpcSendWinMeta(
+    JNIEnv *, jclass, jboolean, jint, jint, jint, jint, jint, jstring, jstring);
+JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeWmIpcSendWinClose(
+    JNIEnv *, jclass, jint);
+JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeWmIpcSendWinReq(
+    JNIEnv *, jclass, jint, jint, jint, jint);
+JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeWmIpcSendVsync(
+    JNIEnv *, jclass, jlong);
+JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeWmIpcSendKey(
+    JNIEnv *, jclass, jint, jint, jint, jint, jint);
+JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeWmIpcSendBack(
+    JNIEnv *, jclass);
+JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeWmIpcDispatchTouch(
+    JNIEnv *, jclass, jint, jint, jint, jint, jintArray, jfloatArray, jfloatArray);
+JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeWmIpcDispatchPointer(
+    JNIEnv *, jclass, jint, jint, jfloat, jfloat, jint);
 
 struct wl_test_jni_hooks {
     jmethodID (*get_static_mid)(JNIEnv *env, jclass cls, const char *name, const char *sig);
     void (*call_static_void)(JNIEnv *env, jclass cls, jmethodID mid, va_list ap);
+    /* Optional hook invoked on the service thread from wl_test_window_open()
+     * immediately after recording the window origin (outside g_origin_lock). */
+    void (*on_window_open)(int win_id, uint32_t surface_id);
 };
 
 extern JNIEnv g_wl_jni_env;
@@ -274,69 +331,34 @@ void wl_test_jni_set_hooks(const struct wl_test_jni_hooks *hooks);
 /* The host thread owns prepare/loop/finish. Join after a fatal error or stop explicitly. */
 jboolean wl_test_server_start(JNIEnv *env, jclass cls, jstring path, jint w, jint h,
                               jint mm_w, jint mm_h, jint scale, jint refresh_mhz);
+jlong wl_test_server_generation(void);
 int wl_test_server_join(void);
 int wl_test_server_stop(void);
 
 /* ============================================================================
- * 3. Shared Wire Event Capture & Protocol Helpers
+ * 3. Host Test Utilities & Window Source Identity Tracking
  * ============================================================================ */
 
-#define WL_TEST_MAX_EVS 512
-
-struct wl_test_ev {
-    uint32_t obj;
-    uint16_t op;
-    uint32_t args[16];
-    size_t plen;
-    uint8_t raw[256];
+struct wl_test_win_origin {
+    int win_id;
+    uint32_t surface_id;
+    socklen_t addr_len;
+    struct sockaddr_un peer_addr;
 };
 
-extern struct wl_test_ev g_wl_evs[WL_TEST_MAX_EVS];
-extern int g_wl_nevs;
+/* Host-only hook (-DWL_HOST_TEST) invoked by the compositor service thread when
+ * a toplevel opens. fd is wl_client_get_fd(); peer address correlates with the
+ * client socket's bound local address (getsockname). Pure leaf lock; never calls JNI. */
+void wl_test_window_open(int id, int fd, uint32_t surface_id);
 
-void wl_test_clear_evs(void);
-void wl_test_drain_client_out(int cidx, int peer_fd);
-int wl_test_find_ev(uint32_t obj, uint16_t op, int start);
-int wl_test_find_last_ev(uint32_t obj, uint16_t op);
-int wl_test_count_ev(uint32_t obj, uint16_t op);
+void wl_test_win_origins_reset(void);
+void wl_test_win_origin_remove(int win_id);
+int wl_test_win_origin_get(int win_id, struct wl_test_win_origin *out);
+int wl_test_sock_addr_eq(const struct sockaddr_un *a, socklen_t alen,
+                         const struct sockaddr_un *b, socklen_t blen);
+int wl_test_client_local_addr(int client_fd, struct sockaddr_un *out, socklen_t *out_len);
+int wl_test_win_origin_find_by_client_fd(int client_fd, uint32_t surface_id);
 
-/* Dispatch requests WITHOUT calling drain_cbs (for tests inspecting callback timing). */
-void wl_test_dispatch(int cidx, uint32_t oid, uint16_t op, const struct msg_buf *m);
-void wl_test_dispatch_fd(int cidx, uint32_t oid, uint16_t op, const struct msg_buf *m, int fd);
-void wl_test_dispatch_u32_1(int cidx, uint32_t oid, uint16_t op, uint32_t a);
-void wl_test_dispatch_u32_2(int cidx, uint32_t oid, uint16_t op, uint32_t a, uint32_t b);
-void wl_test_dispatch_u32_3(int cidx, uint32_t oid, uint16_t op, uint32_t a, uint32_t b, uint32_t c);
-void wl_test_dispatch_bind(int cidx, uint32_t reg, uint32_t name, const char *iface, uint32_t ver, uint32_t nid);
-
-/* Dispatch requests AND call drain_cbs(&g_wl_jni_env). */
-void wl_test_send_req(int cidx, uint32_t oid, uint16_t op, const struct msg_buf *m);
-void wl_test_send_req_fd(int cidx, uint32_t oid, uint16_t op, const struct msg_buf *m, int fd);
-void wl_test_send_u32_1(int cidx, uint32_t oid, uint16_t op, uint32_t a);
-void wl_test_send_u32_2(int cidx, uint32_t oid, uint16_t op, uint32_t a, uint32_t b);
-void wl_test_send_u32_3(int cidx, uint32_t oid, uint16_t op, uint32_t a, uint32_t b, uint32_t c);
-void wl_test_send_bind(int cidx, uint32_t reg, uint32_t name, const char *iface, uint32_t ver, uint32_t nid);
-
-/* Drain pending surface ops, deferred GPU work, and queued Java callbacks. */
-void wl_test_run_pending(void);
-
-/* Client & server lifecycle helpers. */
-int wl_test_setup_client(int cidx, int *peer_fd_out);
-void wl_test_teardown_client(int cidx, int peer_fd);
-void wl_test_reset_server_state(void);
-
-/* Buffer & surface helpers. */
-void wl_test_map_toplevel(int win_id);
 int wl_test_make_memfd(const char *name, size_t sz, uint32_t fill_px);
-void wl_test_create_shm_buf(int cidx, uint32_t shm_oid, uint32_t pool_id, uint32_t buf_id,
-                            uint32_t w, uint32_t h, uint32_t fmt, uint32_t fill_px,
-                            int destroy_pool, int drain);
-void wl_test_create_dmabuf(int cidx, uint32_t dmabuf_oid, uint32_t params_id, uint32_t buf_id,
-                           uint32_t w, uint32_t h, uint32_t drm_fmt,
-                           int destroy_params, int drain);
-void wl_test_attach_commit(int cidx, uint32_t surf_id, uint32_t buf_id,
-                           int32_t ax, int32_t ay, int drain);
-
-/* Explicit xdg_surface.ack_configure helpers (never auto-acked implicitly). */
-uint32_t wl_test_ack_configure(int cidx, uint32_t surf_id);
 
 #endif /* ORONIX_WL_TEST_HARNESS_H */

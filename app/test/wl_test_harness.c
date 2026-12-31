@@ -1,5 +1,7 @@
 /*
  * Shared host-side Wayland test harness implementation.
+ * Zero dependencies on legacy protocol stack internals; all Wayland objects
+ * remain strictly owned by the compositor service thread.
  */
 #include "wl_test_harness.h"
 #include <assert.h>
@@ -123,12 +125,14 @@ int wlgpu_init_target(const char *p, int target_mode) {
     g_wl_gpu.driver_mode = (target_mode == WLGPU_TARGET_SYSVK) ? WLGPU_MODE_SYSVK : WLGPU_MODE_TURNIP;
     return 1;
 }
+
 int wlgpu_init(const char *p) {
     maybe_assert_glock_unlocked("wlgpu_init");
     __atomic_fetch_add(&g_wl_gpu.cnt_init, 1, __ATOMIC_RELAXED);
     snprintf(g_wl_gpu.last_init_path, sizeof(g_wl_gpu.last_init_path), "%s", p ? p : "");
     return g_wl_gpu.available;
 }
+
 void wlgpu_shutdown(void) {
     maybe_assert_glock_unlocked("wlgpu_shutdown");
     __atomic_fetch_add(&g_wl_gpu.cnt_shutdown, 1, __ATOMIC_RELAXED);
@@ -138,6 +142,7 @@ void wlgpu_shutdown(void) {
     g_wl_gpu.needs_guest_sync = 0;
     g_wl_gpu.has_dmaheap_import = 0;
 }
+
 int wlgpu_available(void) { return g_wl_gpu.available; }
 int wlgpu_driver_mode(void) { return g_wl_gpu.available ? g_wl_gpu.driver_mode : WLGPU_MODE_NONE; }
 int wlgpu_has_ubwc(void) { return g_wl_gpu.available && g_wl_gpu.has_ubwc; }
@@ -147,9 +152,11 @@ int wlgpu_has_sync_fd(void) { return g_wl_gpu.available ? g_wl_gpu.sync_fd_flags
 int wlgpu_needs_guest_present_sync(void) { return g_wl_gpu.available && g_wl_gpu.needs_guest_sync; }
 int wlgpu_has_dmaheap_import(void) { return g_wl_gpu.available && g_wl_gpu.has_dmaheap_import; }
 const char *wlgpu_last_error(void) { return ""; }
+
 void wlgpu_copy_last_error(char *out, size_t cap) {
     if (out && cap > 0) out[0] = '\0';
 }
+
 int wlgpu_probe_system_vulkan(char *out_buf, size_t out_cap) {
     maybe_assert_glock_unlocked("wlgpu_probe_system_vulkan");
     __atomic_fetch_add(&g_wl_gpu.cnt_probe_sysvk, 1, __ATOMIC_RELAXED);
@@ -160,12 +167,13 @@ int wlgpu_probe_system_vulkan(char *out_buf, size_t out_cap) {
     snprintf(out_buf, out_cap, "%s", msg);
     return strncmp(msg, "err=", 4) != 0;
 }
+
 void wlgpu_set_wake_cb(void (*cb)(void)) { __atomic_store_n(&g_wl_gpu.wake_cb, cb, __ATOMIC_RELEASE); }
 void wlgpu_wait_idle(void) { maybe_assert_glock_unlocked("wlgpu_wait_idle"); }
 
 struct wlgpu_buf *wlgpu_import_dmabuf(int fd, uint32_t w, uint32_t h,
                                       uint32_t o, uint32_t s, uint32_t f, uint64_t m) {
-    (void)o; (void)s; (void)f; (void)m;
+    (void)o; (void)s; (void)m;
     maybe_assert_glock_unlocked("wlgpu_import_dmabuf");
     if (!g_wl_gpu.available) {
         if (fd >= 0) close(fd);
@@ -284,7 +292,7 @@ int wlgpu_present_rect(struct wlgpu_win *gw, uint32_t expected_gen, ANativeWindo
         if (!__atomic_load_n(&gw->stream_culled, __ATOMIC_ACQUIRE)) {
             wlgpu_stream_sink_mark_dirty();
         }
-        wl_test_gpu_simulate_tx_complete(gw, now_us());
+        wl_test_gpu_simulate_tx_complete(gw, wl_test_now_us());
     }
     int rc = g_wl_gpu.present_rect_rc;
     leave_op_lock(gw);
@@ -322,7 +330,7 @@ int wlgpu_present_rect_try(struct wlgpu_win *gw, uint32_t expected_gen, ANativeW
             if (!__atomic_load_n(&gw->stream_culled, __ATOMIC_ACQUIRE)) {
                 wlgpu_stream_sink_mark_dirty();
             }
-            wl_test_gpu_simulate_tx_complete(gw, now_us());
+            wl_test_gpu_simulate_tx_complete(gw, wl_test_now_us());
         }
         rc = g_wl_gpu.present_try_rc;
     }
@@ -354,7 +362,7 @@ int wlgpu_present_shm(struct wlgpu_win *gw, uint32_t expected_gen, ANativeWindow
             if (!__atomic_load_n(&gw->stream_culled, __ATOMIC_ACQUIRE)) {
                 wlgpu_stream_sink_mark_dirty();
             }
-            wl_test_gpu_simulate_tx_complete(gw, now_us());
+            wl_test_gpu_simulate_tx_complete(gw, wl_test_now_us());
         }
         rc = g_wl_gpu.present_shm_rc;
     }
@@ -1043,12 +1051,6 @@ static jint harness_sink_vm(JNIEnv *env, JavaVM **vm) {
     return JNI_OK;
 }
 
-/* Keep the fortified bounds check before dispatching to each suite's --wrap=poll. */
-int __wrap___poll_chk(struct pollfd *fds, nfds_t n, int ms, size_t bytes) {
-    if (n > bytes / sizeof(*fds)) abort();
-    return poll(fds, n, ms);
-}
-
 static struct {
     pthread_t thread;
     sem_t ready;
@@ -1063,9 +1065,10 @@ static struct {
 
 static void *test_server_main(void *unused) {
     (void)unused;
+    jlong gen = __atomic_add_fetch(&server.generation, 1, __ATOMIC_ACQ_REL);
     server.prepared = Java_today_honkai_oronix_WaylandServer_nativePrepare(
         server.env, server.cls, server.path, server.w, server.h, server.mm_w, server.mm_h,
-        server.scale, server.refresh_mhz, ++server.generation);
+        server.scale, server.refresh_mhz, gen);
     sem_post(&server.ready);
     if (server.prepared)
         server.result = Java_today_honkai_oronix_WaylandServer_nativeLoop(server.env, server.cls);
@@ -1077,6 +1080,7 @@ static void *test_server_main(void *unused) {
 jboolean wl_test_server_start(JNIEnv *env, jclass cls, jstring path, jint w, jint h,
                               jint mm_w, jint mm_h, jint scale, jint refresh_mhz) {
     assert(!server.env);
+    wl_test_win_origins_reset();
     if (sem_init(&server.ready, 0, 0) != 0) return JNI_FALSE;
     server.env = env;
     server.result = 0;
@@ -1098,10 +1102,15 @@ jboolean wl_test_server_start(JNIEnv *env, jclass cls, jstring path, jint w, jin
     return server.prepared;
 }
 
+jlong wl_test_server_generation(void) {
+    return __atomic_load_n(&server.generation, __ATOMIC_ACQUIRE);
+}
+
 int wl_test_server_join(void) {
     if (pthread_join(server.thread, NULL) != 0) abort();
     sem_destroy(&server.ready);
     server.env = NULL;
+    wl_test_win_origins_reset();
     return server.result;
 }
 
@@ -1210,6 +1219,13 @@ static void harness_set_breg(JNIEnv *e, jbyteArray a, jsize start, jsize len, co
     arr->data = (const uint8_t *)buf; /* Borrowed until the synchronous callback returns. */
 }
 
+static void harness_get_breg(JNIEnv *e, jbyteArray a, jsize start, jsize len, jbyte *buf) {
+    (void)e;
+    struct wl_test_byte_array *ba = (struct wl_test_byte_array *)a;
+    assert(ba && start >= 0 && start + len <= ba->len);
+    if (len > 0) memcpy(buf, ba->data + start, (size_t)len);
+}
+
 static jbyte *harness_get_barr(JNIEnv *e, jbyteArray a, jboolean *isCopy) {
     (void)e;
     if (isCopy) *isCopy = JNI_FALSE;
@@ -1233,6 +1249,7 @@ static const struct JNINativeInterface_ g_harness_jni_vtable = {
     .ReleaseStringUTFChars = harness_rel_str,
     .NewByteArray = harness_new_barr,
     .SetByteArrayRegion = harness_set_breg,
+    .GetByteArrayRegion = harness_get_breg,
     .GetIntArrayRegion = harness_get_iarr,
     .SetLongArrayRegion = harness_set_larr,
     .GetFloatArrayRegion = harness_get_farr,
@@ -1258,301 +1275,135 @@ void wl_test_jni_set_hooks(const struct wl_test_jni_hooks *hooks) {
 }
 
 /* ============================================================================
- * 3. Shared Wire Event Capture & Protocol Helpers
+ * 3. Host Test Utilities & Window Source Identity Tracking
  * ============================================================================ */
 
-struct wl_test_ev g_wl_evs[WL_TEST_MAX_EVS];
-int g_wl_nevs = 0;
+static pthread_mutex_t g_origin_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct wl_test_win_origin g_win_origins[MAX_WINS];
+static uint32_t g_win_origin_evict = 0;
 
-void wl_test_clear_evs(void) { g_wl_nevs = 0; }
+int wl_test_sock_addr_eq(const struct sockaddr_un *a, socklen_t alen,
+                         const struct sockaddr_un *b, socklen_t blen) {
+    if (!a || !b) return 0;
+    if (alen <= (socklen_t)sizeof(sa_family_t) || alen != blen) return 0;
+    if (a->sun_family != AF_UNIX || b->sun_family != AF_UNIX) return 0;
+    return memcmp(a, b, (size_t)alen) == 0;
+}
 
-void wl_test_drain_client_out(int cidx, int peer_fd) {
-    pthread_mutex_lock(&g_lock);
-    client_flush(&g_clients[cidx]);
-    pthread_mutex_unlock(&g_lock);
-    uint8_t buf[65536];
-    for (;;) {
-        ssize_t n = recv(peer_fd, buf, sizeof(buf), MSG_DONTWAIT);
-        if (n <= 0) break;
-        size_t off = 0;
-        while (off + 8 <= (size_t)n) {
-            uint32_t hdr[2];
-            memcpy(hdr, buf + off, 8);
-            uint32_t sz = hdr[1] >> 16;
-            uint16_t op = (uint16_t)(hdr[1] & 0xffffU);
-            assert(sz >= 8 && (sz & 3) == 0 && off + sz <= (size_t)n);
-            if (g_wl_nevs < WL_TEST_MAX_EVS) {
-                struct wl_test_ev *e = &g_wl_evs[g_wl_nevs++];
-                memset(e, 0, sizeof(*e));
-                e->obj = hdr[0];
-                e->op = op;
-                e->plen = sz - 8;
-                size_t copy_len = e->plen < sizeof(e->raw) ? e->plen : sizeof(e->raw);
-                if (copy_len > 0) memcpy(e->raw, buf + off + 8, copy_len);
-                size_t nw = copy_len / 4;
-                if (nw > 16) nw = 16;
-                if (nw > 0) memcpy(e->args, e->raw, nw * 4);
-            }
-            off += sz;
+int wl_test_client_local_addr(int client_fd, struct sockaddr_un *out, socklen_t *out_len) {
+    if (client_fd < 0 || !out || !out_len) return 0;
+    memset(out, 0, sizeof(*out));
+    socklen_t len = (socklen_t)sizeof(*out);
+    if (getsockname(client_fd, (struct sockaddr *)out, &len) != 0) return 0;
+    if (len <= (socklen_t)sizeof(sa_family_t) || len > (socklen_t)sizeof(*out)) return 0;
+    *out_len = len;
+    return 1;
+}
+
+void wl_test_window_open(int id, int fd, uint32_t surface_id) {
+    if (id <= 0) return;
+    struct sockaddr_un peer;
+    memset(&peer, 0, sizeof(peer));
+    socklen_t plen = (socklen_t)sizeof(peer);
+    if (fd < 0 || getpeername(fd, (struct sockaddr *)&peer, &plen) != 0 ||
+        plen > (socklen_t)sizeof(peer)) {
+        memset(&peer, 0, sizeof(peer));
+        plen = 0;
+    }
+
+    pthread_mutex_lock(&g_origin_lock);
+    int slot = -1;
+    for (int i = 0; i < MAX_WINS; i++) {
+        if (g_win_origins[i].win_id == id) {
+            slot = i;
+            break;
         }
-        assert(off == (size_t)n);
+        if (slot < 0 && g_win_origins[i].win_id == 0) {
+            slot = i;
+        }
+    }
+    if (slot < 0) {
+        slot = (int)(g_win_origin_evict++ % MAX_WINS);
+    }
+    g_win_origins[slot] = (struct wl_test_win_origin){
+        .win_id = id,
+        .surface_id = surface_id,
+        .addr_len = plen,
+        .peer_addr = peer,
+    };
+    pthread_mutex_unlock(&g_origin_lock);
+
+    if (g_jni_hooks.on_window_open) {
+        g_jni_hooks.on_window_open(id, surface_id);
     }
 }
 
-int wl_test_find_ev(uint32_t obj, uint16_t op, int start) {
-    for (int i = start; i < g_wl_nevs; i++) {
-        if (g_wl_evs[i].obj == obj && g_wl_evs[i].op == op) return i;
+void wl_test_win_origins_reset(void) {
+    pthread_mutex_lock(&g_origin_lock);
+    memset(g_win_origins, 0, sizeof(g_win_origins));
+    g_win_origin_evict = 0;
+    pthread_mutex_unlock(&g_origin_lock);
+}
+
+void wl_test_win_origin_remove(int win_id) {
+    if (win_id <= 0) return;
+    pthread_mutex_lock(&g_origin_lock);
+    for (int i = 0; i < MAX_WINS; i++) {
+        if (g_win_origins[i].win_id == win_id) {
+            memset(&g_win_origins[i], 0, sizeof(g_win_origins[i]));
+            break;
+        }
     }
-    return -1;
+    pthread_mutex_unlock(&g_origin_lock);
 }
 
-int wl_test_find_last_ev(uint32_t obj, uint16_t op) {
-    for (int i = g_wl_nevs - 1; i >= 0; i--) {
-        if (g_wl_evs[i].obj == obj && g_wl_evs[i].op == op) return i;
+int wl_test_win_origin_get(int win_id, struct wl_test_win_origin *out) {
+    if (win_id <= 0 || !out) return 0;
+    int found = 0;
+    pthread_mutex_lock(&g_origin_lock);
+    for (int i = 0; i < MAX_WINS; i++) {
+        if (g_win_origins[i].win_id == win_id) {
+            *out = g_win_origins[i];
+            found = 1;
+            break;
+        }
     }
-    return -1;
+    pthread_mutex_unlock(&g_origin_lock);
+    return found;
 }
 
-int wl_test_count_ev(uint32_t obj, uint16_t op) {
-    int n = 0;
-    for (int i = 0; i < g_wl_nevs; i++) {
-        if (g_wl_evs[i].obj == obj && g_wl_evs[i].op == op) n++;
+int wl_test_win_origin_find_by_client_fd(int client_fd, uint32_t surface_id) {
+    if (client_fd < 0 || surface_id == 0) return 0;
+    struct sockaddr_un local;
+    socklen_t llen = 0;
+    if (!wl_test_client_local_addr(client_fd, &local, &llen)) return 0;
+
+    int win_id = 0;
+    pthread_mutex_lock(&g_origin_lock);
+    for (int i = 0; i < MAX_WINS; i++) {
+        if (g_win_origins[i].win_id > 0 &&
+            g_win_origins[i].surface_id == surface_id &&
+            wl_test_sock_addr_eq(&g_win_origins[i].peer_addr, g_win_origins[i].addr_len,
+                                 &local, llen)) {
+            win_id = g_win_origins[i].win_id;
+            break;
+        }
     }
-    return n;
-}
-
-void wl_test_dispatch(int cidx, uint32_t oid, uint16_t op, const struct msg_buf *m) {
-    pthread_mutex_lock(&g_lock);
-    dispatch_msg(cidx, oid, op, m ? m->b : NULL, m ? m->n : 0);
-    pthread_mutex_unlock(&g_lock);
-}
-
-void wl_test_dispatch_fd(int cidx, uint32_t oid, uint16_t op, const struct msg_buf *m, int fd) {
-    pthread_mutex_lock(&g_lock);
-    struct wl_client *c = &g_clients[cidx];
-    assert(c->in_nfds < MAX_FDS);
-    c->in_fds[c->in_nfds++] = fd;
-    dispatch_msg(cidx, oid, op, m ? m->b : NULL, m ? m->n : 0);
-    pthread_mutex_unlock(&g_lock);
-}
-
-void wl_test_dispatch_u32_1(int cidx, uint32_t oid, uint16_t op, uint32_t a) {
-    struct msg_buf m = {.n = 0}; mb_u32(&m, a);
-    wl_test_dispatch(cidx, oid, op, &m);
-}
-
-void wl_test_dispatch_u32_2(int cidx, uint32_t oid, uint16_t op, uint32_t a, uint32_t b) {
-    struct msg_buf m = {.n = 0}; mb_u32(&m, a); mb_u32(&m, b);
-    wl_test_dispatch(cidx, oid, op, &m);
-}
-
-void wl_test_dispatch_u32_3(int cidx, uint32_t oid, uint16_t op, uint32_t a, uint32_t b, uint32_t c) {
-    struct msg_buf m = {.n = 0}; mb_u32(&m, a); mb_u32(&m, b); mb_u32(&m, c);
-    wl_test_dispatch(cidx, oid, op, &m);
-}
-
-void wl_test_dispatch_bind(int cidx, uint32_t reg, uint32_t name, const char *iface, uint32_t ver, uint32_t nid) {
-    struct msg_buf m = {.n = 0};
-    mb_u32(&m, name); mb_str(&m, iface); mb_u32(&m, ver); mb_u32(&m, nid);
-    wl_test_dispatch(cidx, reg, 0, &m);
-}
-
-void wl_test_send_req(int cidx, uint32_t oid, uint16_t op, const struct msg_buf *m) {
-    wl_test_dispatch(cidx, oid, op, m);
-    drain_cbs(&g_wl_jni_env);
-}
-
-void wl_test_send_req_fd(int cidx, uint32_t oid, uint16_t op, const struct msg_buf *m, int fd) {
-    wl_test_dispatch_fd(cidx, oid, op, m, fd);
-    drain_cbs(&g_wl_jni_env);
-}
-
-void wl_test_send_u32_1(int cidx, uint32_t oid, uint16_t op, uint32_t a) {
-    struct msg_buf m = {.n = 0}; mb_u32(&m, a);
-    wl_test_send_req(cidx, oid, op, &m);
-}
-
-void wl_test_send_u32_2(int cidx, uint32_t oid, uint16_t op, uint32_t a, uint32_t b) {
-    struct msg_buf m = {.n = 0}; mb_u32(&m, a); mb_u32(&m, b);
-    wl_test_send_req(cidx, oid, op, &m);
-}
-
-void wl_test_send_u32_3(int cidx, uint32_t oid, uint16_t op, uint32_t a, uint32_t b, uint32_t c) {
-    struct msg_buf m = {.n = 0}; mb_u32(&m, a); mb_u32(&m, b); mb_u32(&m, c);
-    wl_test_send_req(cidx, oid, op, &m);
-}
-
-void wl_test_send_bind(int cidx, uint32_t reg, uint32_t name, const char *iface, uint32_t ver, uint32_t nid) {
-    struct msg_buf m = {.n = 0};
-    mb_u32(&m, name); mb_str(&m, iface); mb_u32(&m, ver); mb_u32(&m, nid);
-    wl_test_send_req(cidx, reg, 0, &m);
-}
-
-void wl_test_run_pending(void) {
-    pthread_mutex_lock(&g_lock);
-    drain_pending_surface_ops();
-    pthread_mutex_unlock(&g_lock);
-    drain_deferred_gpu_work();
-    drain_cbs(&g_wl_jni_env);
-}
-
-int wl_test_setup_client(int cidx, int *peer_fd_out) {
-    int sp[2];
-    assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, sp) == 0);
-    pthread_mutex_lock(&g_lock);
-    g_running = 1; /* Manual tests drive the loop one turn at a time. */
-    if (!g_cls) g_cls = (jclass)1;
-    memset(&g_clients[cidx], 0, sizeof(g_clients[cidx]));
-    g_clients[cidx].in_use = 1;
-    g_clients[cidx].fd = sp[0];
-    g_clients[cidx].next_srv_id = WL_SERVER_ID_START;
-    obj_set(&g_clients[cidx], 1, OBJ_DISPLAY, 1, NULL, 0);
-    pthread_mutex_unlock(&g_lock);
-    *peer_fd_out = sp[1];
-    return cidx;
-}
-
-void wl_test_teardown_client(int cidx, int peer_fd) {
-    pthread_mutex_lock(&g_lock);
-    client_destroy(cidx);
-    pthread_mutex_unlock(&g_lock);
-    drain_deferred_gpu_work();
-    drain_cbs(&g_wl_jni_env);
-    close(peer_fd);
-}
-
-void wl_test_reset_server_state(void) {
-    pthread_mutex_lock(&g_lock);
-    g_running = 0;
-    g_cls = NULL;
-    for (int i = 0; i < MAX_CLIENTS; i++) client_destroy(i);
-    for (int i = 0; i < MAX_POPUPS; i++) destroy_popup(&g_popups[i], 0);
-    for (int i = 0; i < MAX_WINS; i++) destroy_win(&g_wins[i], 0);
-    cursor_reset_on_stop();
-    for (int i = 0; i < g_nrels; i++) {
-        buf_unref(g_rels[i].buf);
-        close(g_rels[i].fd);
-    }
-    g_nrels = 0;
-    cb_reset_on_stop();
-    g_disp_w = 1920; g_disp_h = 1080; g_disp_mm_w = 240; g_disp_mm_h = 150;
-    g_disp_scale120 = 120; g_disp_refresh_mhz = 60000;
-    g_next_win_id = 1; g_next_popup_id = 1; g_popup_order = 1;
-    pthread_mutex_unlock(&g_lock);
-    set_wake_fd(-1);
-    drain_deferred_gpu_work();
-    wl_test_clear_evs();
+    pthread_mutex_unlock(&g_origin_lock);
+    return win_id;
 }
 
 int wl_test_make_memfd(const char *name, size_t sz, uint32_t fill_px) {
     int fd = (int)syscall(__NR_memfd_create, name ? name : "wl-test", MFD_CLOEXEC);
-    assert(fd >= 0);
+    if (fd < 0) abort();
     if (sz > 0) {
-        assert(ftruncate(fd, (off_t)sz) == 0);
+        if (ftruncate(fd, (off_t)sz) != 0) abort();
         if (fill_px) {
             uint32_t *p = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-            assert(p != MAP_FAILED);
+            if (p == MAP_FAILED) abort();
             for (size_t i = 0; i < sz / 4; i++) p[i] = fill_px;
             munmap(p, sz);
         }
     }
     return fd;
-}
-
-void wl_test_create_shm_buf(int cidx, uint32_t shm_oid, uint32_t pool_id, uint32_t buf_id,
-                            uint32_t w, uint32_t h, uint32_t fmt, uint32_t fill_px,
-                            int destroy_pool, int drain) {
-    size_t sz = (size_t)w * (size_t)h * 4U;
-    int fd = wl_test_make_memfd("wl-test-shm", sz, fill_px);
-    struct msg_buf cp = {.n = 0};
-    mb_u32(&cp, pool_id); mb_i32(&cp, (int32_t)sz);
-    if (drain) wl_test_send_req_fd(cidx, shm_oid, 0, &cp, fd);
-    else wl_test_dispatch_fd(cidx, shm_oid, 0, &cp, fd);
-
-    struct msg_buf cb = {.n = 0};
-    mb_u32(&cb, buf_id); mb_i32(&cb, 0); mb_i32(&cb, (int32_t)w);
-    mb_i32(&cb, (int32_t)h); mb_i32(&cb, (int32_t)(w * 4U)); mb_u32(&cb, fmt);
-    if (drain) wl_test_send_req(cidx, pool_id, 0, &cb);
-    else wl_test_dispatch(cidx, pool_id, 0, &cb);
-
-    if (destroy_pool) {
-        if (drain) wl_test_send_req(cidx, pool_id, 1, NULL);
-        else wl_test_dispatch(cidx, pool_id, 1, NULL);
-    }
-}
-
-void wl_test_create_dmabuf(int cidx, uint32_t dmabuf_oid, uint32_t params_id, uint32_t buf_id,
-                           uint32_t w, uint32_t h, uint32_t drm_fmt,
-                           int destroy_params, int drain) {
-    if (drain) wl_test_send_u32_1(cidx, dmabuf_oid, 1, params_id);
-    else wl_test_dispatch_u32_1(cidx, dmabuf_oid, 1, params_id);
-
-    int fd = wl_test_make_memfd("wl-test-dma", (size_t)w * (size_t)h * 4U, 0);
-    struct msg_buf add = {.n = 0};
-    mb_u32(&add, 0); mb_u32(&add, 0); mb_u32(&add, w * 4U); mb_u32(&add, 0); mb_u32(&add, 0);
-    if (drain) wl_test_send_req_fd(cidx, params_id, 1, &add, fd);
-    else wl_test_dispatch_fd(cidx, params_id, 1, &add, fd);
-
-    struct msg_buf ci = {.n = 0};
-    mb_u32(&ci, buf_id); mb_i32(&ci, (int32_t)w); mb_i32(&ci, (int32_t)h);
-    mb_u32(&ci, drm_fmt); mb_u32(&ci, 0);
-    if (drain) wl_test_send_req(cidx, params_id, 3, &ci);
-    else wl_test_dispatch(cidx, params_id, 3, &ci);
-
-    if (destroy_params) {
-        if (drain) wl_test_send_req(cidx, params_id, 0, NULL);
-        else wl_test_dispatch(cidx, params_id, 0, NULL);
-    }
-}
-
-void wl_test_attach_commit(int cidx, uint32_t surf_id, uint32_t buf_id,
-                           int32_t ax, int32_t ay, int drain) {
-    struct msg_buf a = {.n = 0};
-    mb_u32(&a, buf_id); mb_i32(&a, ax); mb_i32(&a, ay);
-    if (drain) {
-        wl_test_send_req(cidx, surf_id, 1, &a);
-        wl_test_send_req(cidx, surf_id, 6, NULL);
-    } else {
-        wl_test_dispatch(cidx, surf_id, 1, &a);
-        wl_test_dispatch(cidx, surf_id, 6, NULL);
-    }
-}
-
-uint32_t wl_test_ack_configure(int cidx, uint32_t surf_id) {
-    pthread_mutex_lock(&g_lock);
-    struct wl_surf *s = surf_get(&g_clients[cidx], surf_id);
-    assert(s != NULL && s->xdg.id != 0 && s->xdg.pending_len > 0);
-    uint32_t xdg_id = s->xdg.id;
-    uint32_t last = (s->xdg.pending_head + s->xdg.pending_len - 1U) % s->xdg.pending_cap;
-    uint32_t serial = s->xdg.pending_cfgs[last].serial;
-    pthread_mutex_unlock(&g_lock);
-    wl_test_dispatch_u32_1(cidx, xdg_id, 4, serial);
-    return serial;
-}
-
-/* Input fixtures need real mapped content even without an Android target.
- * Exercise the same configure, ack and SHM commit as an attached client. */
-void wl_test_map_toplevel(int win_id) {
-    pthread_mutex_lock(&g_lock);
-    struct wl_win *w = find_win(win_id);
-    assert(w && !win_is_mapped(w));
-    int ci = w->client_idx;
-    struct wl_client *c = &g_clients[ci];
-    uint32_t sid = w->surf_id, shm = c->objs_hi + 256; /* keep release events outside client sync IDs */
-    if (!w->phys_w || !w->phys_h) {
-        w->phys_w = 800;
-        w->phys_h = 600;
-        send_win_configure(w);
-    }
-    int need_ack = !w->xdg->pending_ack.serial;
-    assert(obj_set(c, shm, OBJ_SHM, 1, NULL, 0));
-    pthread_mutex_unlock(&g_lock);
-    if (need_ack) wl_test_ack_configure(ci, sid);
-    wl_test_create_shm_buf(ci, shm, shm + 1, shm + 2, 800, 600, 1, 0xff334455, 1, 0);
-    wl_test_attach_commit(ci, sid, shm + 2, 0, 0, 0);
-    wl_test_dispatch(ci, shm + 2, 0, NULL);
-    pthread_mutex_lock(&g_lock);
-    obj_del(c, shm, 0);
-    assert(!c->dead && win_is_mapped(w));
-    pthread_mutex_unlock(&g_lock);
 }

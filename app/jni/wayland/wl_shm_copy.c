@@ -1,4 +1,4 @@
-/* Shared by the native compositor and the rendererless wlroots experiment. */
+/* Guarded read-only pixel copy for Android SHM uploads. */
 #include "wlgpu.h"
 
 #include <pthread.h>

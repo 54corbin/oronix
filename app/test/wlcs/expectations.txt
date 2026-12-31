@@ -1,16 +1,17 @@
-# Canonical WLCS Conformance Expectations for Oronix (libwlbridge.so)
+# Canonical WLCS Conformance Expectations for Oronix (wlroots-backed libwlbridge.so)
 #
 # Three explicit sections consumed by tools/run-wlcs.py:
-#   [suites]           -- GTest --gtest_filter whitelist (and '-' exclusions).
+#   [suites]           -- GTest --gtest_filter whitelist (no silent filtering).
 #   [known-xfail]      -- Every entry MUST carry a 1-line source root-cause comment.
 #                         Supports exact names, fnmatch globs, and optional @wlcs<op><ver> / @wlcs-ndebug.
 #                         Unexecuted entries (e.g. absent in Ubuntu 24.04 wlcs 1.6.1) do NOT XPASS.
 #   [flake-quarantine] -- Default empty; temporary quarantine for timing flakes only.
 
 [suites]
-# Core display, output, frame, SHM, and self-test suites
+# Core display, output, xdg-output, frame, SHM, and self-test suites
 SelfTest.*
 WlOutputTest.*
+XdgOutputV1Test.*
 FrameSubmission.*
 BadBufferTest.*
 ClientSurfaceEventsTest.*
@@ -21,9 +22,6 @@ PointerConstraints.*
 PointerCrossingSurfaceCorner/SurfacePointerMotionTest.*
 PointerCrossingSurfaceEdge/SurfacePointerMotionTest.*
 AllSurfaceTypes/TouchTest.*
-# wl_shell.c:404 intentionally calls cancel_win_touches() (wl_touch.cancel, verified by
-# wl_input_gestures_test.c:200) on destroy_win, which aborts WLCS (NULL wl_touch_listener.cancel).
--AllSurfaceTypes/TouchTest.sends_touch_up_on_surface_destroy/*
 
 # Clipboard (wl_data_device) and primary selection (zwp_primary_selection_v1)
 CopyCutPaste.*
@@ -61,7 +59,7 @@ MultiRectCorners/RegionSurfaceInputCombinations.*
 SurfaceInputRegions/SurfaceInputCombinations.*
 ToplevelInputRegions/ToplevelInputCombinations.*
 # Note: Inapplicable suites omitted from whitelist:
-#   zwlr_layer_shell_v1 (LayerSurface*, LayerShellPopup/*), zxdg_output_manager_v1 (XdgOutputV1Test),
+#   zwlr_layer_shell_v1 (LayerSurface*, LayerShellPopup/*),
 #   zwlr_foreign_toplevel_management_v1 (ForeignToplevel*), zwp_input_method_v1/v2 (TextInputV2*,
 #   TextInputV3WithInputMethodV2Test), zwlr_virtual_pointer_v1 (VirtualPointerV1Test),
 #   gtk_primary_selection (GtkPrimarySelection), legacy wl_shell (WlShellSubsurfaces/*),
@@ -74,66 +72,26 @@ BadBufferTest.test_truncated_shm_file @wlcs-ndebug
 # Upstream wlcs <1.7 (Ubuntu 24.04 wlcs 1.6.1) attaches a buffer without initial wl_surface.commit (fixed in canonical/wlcs commit f5b1a921 / v1.7.0)
 XdgSurfaceStableTest.gets_configure_event @wlcs<1.7
 
-# wl_dispatch_input.c:233 rejects wl_data_device.set_selection from clients without keyboard focus (anti-background-clipboard guard)
-CopyCutPaste.given_sink_has_focus_when_source_makes_offer_sink_sees_offer
-
-# wl_dispatch_input.c:335 rejects zwp_primary_selection_device_v1.set_selection from unfocused source after WLCS opens sink window
-PrimarySelection.sink_can_listen
-# wl_dispatch_input.c:335 rejects primary set_selection from unfocused source after WLCS opens sink window
-PrimarySelection.sink_can_request
-# wl_dispatch_input.c:335 rejects primary set_selection from unfocused source after WLCS opens sink window
-PrimarySelection.source_sees_request
-# wl_dispatch_input.c:335 rejects primary set_selection from unfocused source after WLCS opens sink window
-PrimarySelection.source_can_supply_request
-
-# wl_dispatch_surface.c:982 xdg_toplevel.move delegates via CB_TOPLEVEL_REQ (no in-compositor rootless interactive move)
-XdgToplevelStableTest.surface_can_be_moved_interactively
-# wl_dispatch_surface.c:982 rootless interactive move does not take pointer grab or send wl_pointer.leave
-XdgToplevelStableTest.pointer_leaves_surface_during_interactive_move
-# wl_dispatch_surface.c:990 xdg_toplevel.resize delegates via CB_TOPLEVEL_REQ (no in-compositor rootless interactive resize)
-XdgToplevelStableTest.surface_can_be_resized_interactively
-# wl_dispatch_surface.c:990 rootless interactive resize does not take pointer grab or send wl_pointer.leave
-XdgToplevelStableTest.pointer_leaves_surface_during_interactive_resize
-
-# wl_dispatch_surface.c:1030 rootless mode (stream_active==0) delegates set_maximized to Java instead of emitting MAXIMIZED state
-XdgToplevelStableConfigurationTest.window_can_maximize_itself
-# wl_dispatch_surface.c:1038 rootless mode (stream_active==0) delegates unset_maximized to Java without updating configure states
-XdgToplevelStableConfigurationTest.window_can_unmaximize_itself
-# wl_dispatch_surface.c:1046 rootless mode (stream_active==0) delegates set_fullscreen to Java instead of emitting FULLSCREEN state
-XdgToplevelStableConfigurationTest.window_can_fullscreen_itself
-# wl_dispatch_surface.c:1055 rootless mode (stream_active==0) delegates unset_fullscreen to Java without updating configure states
-XdgToplevelStableConfigurationTest.window_can_unfullscreen_itself
-
-# wl_popup.c:135 rootless popup placement clamps to parent bounds [0, phys_w]x[0, phys_h] (Android ASurfaceControl child clip)
-XdgPopupTest.when_parent_surface_is_moved_a_reactive_popup_is_moved
-# wl_popup.c:135 rootless popup placement clamps to parent bounds [0, phys_w]x[0, phys_h] (Android ASurfaceControl child clip)
-XdgPopupTest.when_parent_surface_is_moved_a_nonreactive_popup_is_not_moved
-
-# wl_dispatch_surface.c:927 raises ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED (2) on zxdg_toplevel_decoration_v1 per spec (unit-tested in wl_protocol_conformance_test.c); wlcs 1.8.1 xdg_decoration_v1.cpp:68 erroneously asserts &zxdg_decoration_manager_v1_interface
+# wlroots wlr_xdg_decoration_v1.c:83 posts ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED on zxdg_toplevel_decoration_v1 per spec; wlcs 1.8.1 xdg_decoration_v1.cpp:68 erroneously asserts &zxdg_decoration_manager_v1_interface
 XdgDecorationV1Test.destroying_toplevel_before_decoration_throws_orphaned
 
-# wl_subsurface.c:926 re-hit-tests on parent commit and focuses subsurface (unit-tested in wl_protocol_conformance_test.c); wlcs 1.8.1 subsurfaces.cpp:398 erroneously asserts Ne(subsurface) instead of Eq(subsurface)
-XdgShellStableSubsurfaces/SubsurfaceTest.place_below_simple/0
-# wl_subsurface.c:926 re-hit-tests on parent commit and focuses subsurface (unit-tested in wl_protocol_conformance_test.c); wlcs 1.8.1 subsurfaces.cpp:416 erroneously asserts Ne(subsurface) instead of Eq(subsurface)
-XdgShellStableSubsurfaces/SubsurfaceTest.place_above_simple/0
+# upstream/server.c xdg_toplevel.move delegates via CB_TOPLEVEL_REQ (no in-compositor rootless interactive move)
+XdgToplevelStableTest.surface_can_be_moved_interactively
+# upstream/server.c rootless interactive move delegates to Java without taking a pointer grab or sending wl_pointer.leave
+XdgToplevelStableTest.pointer_leaves_surface_during_interactive_move
+# upstream/server.c xdg_toplevel.resize delegates via CB_TOPLEVEL_REQ (no in-compositor rootless interactive resize)
+XdgToplevelStableTest.surface_can_be_resized_interactively
+# upstream/server.c rootless interactive resize delegates to Java without taking a pointer grab or sending wl_pointer.leave
+XdgToplevelStableTest.pointer_leaves_surface_during_interactive_resize
 
-# wl_popup.c:135 rootless popup constraint slide clamps against parent window [0, phys_w]x[0, phys_h] instead of full output geometry
-ConstraintAdjustmentSlide/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/*
-# wl_popup.c:135 rootless popup constraint flip clamps against parent window [0, phys_w]x[0, phys_h] instead of full output geometry
-ConstraintAdjustmentFlip/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/0
-# wl_popup.c:135 rootless popup constraint flip clamps against parent window [0, phys_w]x[0, phys_h] instead of full output geometry
-ConstraintAdjustmentFlip/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/2
-# wl_popup.c:135 rootless popup constraint flip clamps against parent window [0, phys_w]x[0, phys_h] instead of full output geometry
-ConstraintAdjustmentFlip/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/3
-# wl_popup.c:135 rootless popup constraint flip clamps against parent window [0, phys_w]x[0, phys_h] instead of full output geometry
-ConstraintAdjustmentFlip/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/4
-# wl_popup.c:135 rootless popup constraint resize clamps against parent window [0, phys_w]x[0, phys_h] instead of full output geometry
-ConstraintAdjustmentResize/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/*
-
-# wl_dispatch_surface.c:897 xdg_popup.grab marks p->grabbed=1 without transferring wl_keyboard focus to the popup surface
-XdgPopupStable/XdgPopupTest.grabbed_popup_gets_keyboard_focus/0
-# wl_jni_input.c:246 dismiss_win_grabbed_popups emits xdg_popup.popup_done before wl_pointer.button on the dismissing press
-XdgPopupStable/XdgPopupTest.does_not_get_popup_done_event_before_button_press/0
+# upstream/server.c rootless mode delegates request_maximize via CB_TOPLEVEL_REQ without toggling MAXIMIZED in configure
+XdgToplevelStableConfigurationTest.window_can_maximize_itself
+# upstream/server.c rootless mode delegates unset_maximized via CB_TOPLEVEL_REQ without toggling MAXIMIZED in configure
+XdgToplevelStableConfigurationTest.window_can_unmaximize_itself
+# upstream/server.c rootless mode delegates request_fullscreen via CB_TOPLEVEL_REQ without toggling FULLSCREEN in configure
+XdgToplevelStableConfigurationTest.window_can_fullscreen_itself
+# upstream/server.c rootless mode delegates unset_fullscreen via CB_TOPLEVEL_REQ without toggling FULLSCREEN in configure
+XdgToplevelStableConfigurationTest.window_can_unfullscreen_itself
 
 [flake-quarantine]
 # Default empty. Add entries only for verified timing flakes with tracking reason.

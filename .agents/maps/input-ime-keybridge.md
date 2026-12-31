@@ -40,11 +40,9 @@ The 250 ms locked-modifier `restartInput` debounce coordinates competing edits. 
 # Pure-JVM input/IME/KeyBridge tests + zero-Android and Manifest hygiene checks
 make test-java
 
-# Native Wayland input, pointer-constraints, tablet & cursor C tests
-make test-jni
-make build/wl_input_gestures_test && ./build/wl_input_gestures_test
-make build/wl_pointer_constraints_test && ./build/wl_pointer_constraints_test
-make build/wl_tablet_cursor_test && ./build/wl_tablet_cursor_test
+# Real client focus and modifier routing plus upstream input conformance
+make build/wl_callback_order_test && ./build/wl_callback_order_test
+make test-wlcs
 ```
 
 Run `make check-sync` in `Era-Nova/oronix-keyboard` for the vendored IPC contract. See `docs/keyboard-and-ime.md`.

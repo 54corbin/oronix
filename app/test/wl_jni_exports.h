@@ -1,7 +1,4 @@
-/*
- * Shared host-test declarations for WaylandServer JNI entry points exported by
- * app/jni/wayland/{wl_jni.c,wl_jni_input.c,wl_jni_data.c,wl_cursor.c}.
- */
+/* Shared host declarations for WaylandServer JNI entry points. */
 #ifndef ORONIX_WL_JNI_EXPORTS_H
 #define ORONIX_WL_JNI_EXPORTS_H
 
@@ -56,7 +53,7 @@ JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeSetHudEnable
 JNIEXPORT jlong JNICALL Java_today_honkai_oronix_WaylandServer_nativeWindowHudStats(
     JNIEnv *env, jclass cls, jint winId);
 
-/* wl_cursor.c */
+/* Cursor input */
 JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeSetSoftCursor(
     JNIEnv *env, jclass cls, jint winId, jboolean enabled);
 JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeSetTabletCursorMode(
@@ -115,7 +112,7 @@ JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeImeUpdate(
     JNIEnv *env, jclass cls, jint winId, jint delBefore, jint delAfter,
     jbyteArray jCommit, jbyteArray jPreedit, jint preeditCursor);
 
-/* wl_jni_data.c */
+/* Clipboard and drag-and-drop */
 JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeSetHostClipboard(
     JNIEnv *env, jclass cls, jbyteArray jUtf8);
 JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeSetClipboardDir(

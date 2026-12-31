@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 lab=tools/wayland-lab
-export OUT=$PWD/build/wayland-lab
+export OUT="${OUT:-$PWD/build/wayland-lab}"
 export PATH="$JAVA_HOME/bin:$PATH"
-WAYLAND_SCANNER=$(command -v "$WAYLAND_SCANNER") || { echo "Missing wayland-scanner" >&2; exit 1; }
-source "$lab/sources.sh"
-bash "$lab/build-wayland.sh"
-bash "$lab/build-wlroots.sh"
+WAYLAND_SOURCES_ONLY_VARS=1 source "$lab/sources.sh"
 
 mkdir -p "$OUT"/{classes,dex,lib/arm64-v8a}
 "$NDK_BIN/aarch64-linux-android29-clang" -shared -O2 -fPIC -Wl,-soname,libhardware.so,-z,max-page-size=16384 \

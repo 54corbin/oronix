@@ -74,15 +74,15 @@ LinuxService（foregroundServiceType="specialUse|microphone"）
 
 ### 内置 Wayland 合成器与原生桥接层
 
-Oronix 内置零外部依赖的纯 C Wayland 合成器（`libwlbridge.so`），在多实例间共享，采用非阻塞 GPU / Binder 呈现架构。呈现与 JNI 回调在 `g_lock` 外执行。每个 `xdg_toplevel` 1:1 映射为一个独立的 Android 多任务窗口（`WaylandActivity`）或外接显示器 `WaylandPresentation` 表面，或经延迟 `dlopen` 的 EGL/GLES2 桌面合成槽位（`wlgpu_stream.c`）托管于外部 Linux 桌面窗口管理器（`oronix-wm-v1`）之中。
+Oronix 的多个实例共享 `libwlbridge.so`。libwayland-server 管理连接、资源和协议分发，wlroots 管理窗口、表面树和 seat。Java 服务线程持有协议对象，Android UI 和桌面 WM 提交命令。每个根窗口对应一个 Android 宿主，`wlgpu` 通过 ASurfaceControl 呈现图层。
 
-独立的 [Wayland Lab](../../tools/wayland-lab/README.md) 让 libwayland-server 管理连接和对象，wlroots 管理窗口协议状态。它复用 `wlgpu` 与共享内存拷贝，逐窗提交给 ASurfaceControl。实验代码和上游库只进入实验 APK。
+正式 APK 和 [独立验证包](../../tools/wayland-lab/README.md#full-application-pilot) 使用同一套合成器。验证包使用独立包名，附带调试入口。
 
 顶层窗口只申请一次宿主。提交空缓冲区取消映射后，下一次空提交会复用已有布局，重新发送配置并等待客户端确认。新缓冲区映射后恢复输入和呈现。Android 更换 Surface 时保留 Wayland 映射。帧回调随提交进入同步子表面缓存，生效后按请求顺序完成。
 
 每轮运行由一条 Java 服务线程完成准备、驱动 C 事件循环并在退出时回收资源。首次启动失败仍可使用 CLI。异常退出后保留已有租约，新实例申请、受管图形启动、新建 PTY 或手动重启均可按需恢复。内置桌面要求目标会话具有自己的 Socket 绑定。普通应用仍可使用显式配置的外部显示。
 
-仅服务线程排出原生回调。突发请求分批处理，缓冲区中的完整请求可直接续派。开窗时记录客户端 PID，窗口事件在 Android 主线程按序生效。停机取消本轮待处理事件，在下一轮开窗前统一清理。桌面 WM 事件还要核对原宿主的所有权令牌。
+仅服务线程排出原生回调。开窗时记录客户端 PID，窗口事件在 Android 主线程按序生效。停机取消本轮待处理事件，在下一轮开窗前统一清理。桌面 WM 事件还要核对原宿主的所有权令牌。
 
 未导出的 `GpuProbeService` 在 `:gpu_probe` 进程中执行系统 Vulkan 只读探测和驱动首次加载预检。主进程按自定义 ICD 的 SHA-256 或系统 Vulkan 指纹缓存预检成功结果。所需 IPC 不可用时，主进程跳过本次驱动加载。呈现器保留独立的 `PENDING` 崩溃标记。探测进程空闲后自行退出。`ReliabilityLogic` 在判断主进程是否被终止时会排除这些退出记录。
 
@@ -90,8 +90,8 @@ Oronix 内置零外部依赖的纯 C Wayland 合成器（`libwlbridge.so`），�
 
 | 类别 | 支持协议与核心能力 |
 | :--- | :--- |
-| **表面与窗口外壳** | `wl_compositor` v6（`preferred_buffer_scale` / `preferred_buffer_transform`，以及覆盖 `wl_shm`、`dmabuf` 与同步子表面的严格单矩形 `wl_surface.set_opaque_region` 支持）、`xdg_wm_base` v3（API 29+ 统一子图层 `ASurfaceControl` 渲染 `xdg_popup`）、`xdg_wm_dialog_v1`（三态模态与非模态浮动工具面板 Z-Order 管理）、`xdg_activation_v1`、`wl_subcompositor`、`wp_fractional_scale_v1`、`wp_viewporter`、`wp_presentation` v1（64 位 `CLOCK_MONOTONIC` 高刷 VSync 同步，含 Mailbox 协同 `presented`/`discarded` 与 `O(1)` 空闲零开销快速路径）、`wl_output`（按客户端同步缩放比例并支持动态热更新） |
-| **GPU** | `zwp_linux_dmabuf_v1`（单平面 `create_immed`，支持 UBWC + 异步 `sync_fd`、根窗口与 `wl_subsurface` 统一 1 槽非阻塞 Mailbox 帧合并与 `max_busy = 3` / `pick_slot` 超时隔离 + API 35+ ARR 高刷投票、Mali `auto` 优先 `SysVk` 与宿主 PanVK 锁外 `sync_file` 防护、`SysVk` 纯 GPU AFBC AHB 自检，以及经 Turnip / PanVK / 系统 Vulkan → `AHardwareBuffer` → `ASurfaceControl` 的物理尺寸 `VK_FILTER_LINEAR` 降采样 Blit） |
+| **表面与窗口外壳** | `wl_compositor` v6, `wl_subcompositor`, `xdg_wm_base` v3, `xdg_wm_dialog_v1`, `zxdg_decoration_manager_v1`, `xdg_activation_v1`, `wp_fractional_scale_manager_v1`, `wp_viewporter`, `wp_presentation` v1 |
+| **GPU** | 只读 SHM、单平面 `zwp_linux_dmabuf_v1` v3、按驱动能力启用 UBWC、异步 fence 释放和逐表面待提交帧。 |
 | **输入** | `wl_keyboard`（基于 `O_RDONLY` 已解链文件的 XKB 键位表，兼容 Linux `< 6.7` 的 `MAP_SHARED` 只读映射）、`wl_touch`、`wl_pointer`（基于 `wl_pointer.set_cursor` 的 `ASurfaceControl` 硬件光标、可选相对触控板模式、触控模拟指针回退、鼠标前进/后退侧键）、`zwp_relative_pointer_manager_v1`、`zwp_pointer_constraints_v1`（Android `requestPointerCapture()`）、`zwp_pointer_gestures_v1` v3（捏合 / 滑动）、`zwp_tablet_manager_v2`（手写笔压感 / 倾斜角 / 悬停、`set_cursor`、防误触、笔身侧键 / 橡皮擦）、`zwp_text_input_manager_v3`（输入法 IME） |
 | **剪贴板与选择** | `wl_data_device_manager` v3（聚焦态文本/图片剪贴板与 Android → Linux 拖放）、`zwp_primary_selection_v1`（划词中键选择，严隔 Android 系统剪贴板并对 Box64 自动隐藏）、可选 `ext_data_control_manager_v1` / `zwlr_data_control_manager_v1`（默认关闭） |
 
@@ -170,7 +170,7 @@ Oronix 将软件源（`SourcesActivity`）、主镜像与额外二进制缓存�
 | 路径 | 说明 |
 | :--- | :--- |
 | [`janux/`](../../janux/) | 零 Android 依赖的独立 freestanding `static-pie` Linux 运行时（[README](../../janux/README.md)）：Unity Build 入口 `janux.c`、头文件 `include/jx_*.h`（含 `jx_vinput_proto.h`、`jx_vusb_proto.h` 与 `jx_vtty_proto.h`）、模块化子系统 `src/jx_*.c`、共享 `janux.mk` 与独立 `Makefile` |
-| [`app/jni/`](../../app/jni/) | 按 5 个子系统组织的 Android 原生桥接：[`wayland/`](../../app/jni/wayland/)（模块化 Wayland 合成器 `wlbridge.c`、`wl_*.c`）、[`gpu/`](../../app/jni/gpu/)（多后端宿主 Vulkan / `ASurfaceControl` 呈现器 `wlgpu_*.c`、`zinkkopper.c` 与 `vgbm.c` 客体垫片、`hwstub.c`）、[`audio/`](../../app/jni/audio/)（PulseAudio → AAudio 桥 `pabridge.c`、`pa_*.c`）、[`pty/`](../../app/jni/pty/)（`ptybridge.c`）与 [`gamepad/`](../../app/jni/gamepad/)（`gpbridge.c`，共享 `janux/include/jx_vinput_proto.h`） |
+| [`app/jni/`](../../app/jni/) | 按 5 个子系统组织的 Android 原生桥接：[`wayland/`](../../app/jni/wayland/)（模块化 Wayland 合成器 `upstream/`、`wl_*.c`）、[`gpu/`](../../app/jni/gpu/)（多后端宿主 Vulkan / `ASurfaceControl` 呈现器 `wlgpu_*.c`、`zinkkopper.c` 与 `vgbm.c` 客体垫片、`hwstub.c`）、[`audio/`](../../app/jni/audio/)（PulseAudio → AAudio 桥 `pabridge.c`、`pa_*.c`）、[`pty/`](../../app/jni/pty/)（`ptybridge.c`）与 [`gamepad/`](../../app/jni/gamepad/)（`gpbridge.c`，共享 `janux/include/jx_vinput_proto.h`） |
 | [`app/java/today/honkai/oronix/`](../../app/java/today/honkai/oronix/) | 模块化 Android 应用层（纯 Java 11，无 AndroidX / Compose）：根包 Manifest / JNI / i18n 锚点（`OronixApp`、`MainActivity`、`LinuxService`、`WaylandServer`、`PulseServer`、`PtyBridge`、`GamepadServer`、`I18n` 等）以及 14 个业务子包（`core/`、`distro/`、`store/`、`template/`、`gpu/`、`platform/`、`portal/`、`x11/`、`input/`、`display/`、`desktop/`、`usb/`、`api/`、`ui/`） |
 | [`wm/oronix-wm-niri/`](../../wm/oronix-wm-niri/) | 参考外部 Linux 桌面窗口管理器（`oronix-wm-niri`），经 `/run/user/0/oronix-wm.sock` 使用 `oronix-wm-v1` 协议，作为标记 `X-Oronix-Desktop-WM=true` 的普通桌面应用按需启动 |
 | [`app/i18n/`](../../app/i18n/) | 按语种与业务模块拆分的 JSON 翻译文件（`en/`、`zh-CN/` 各含 `_meta.json` + 10 个模块文件，以及贡献指南 [`app/i18n/README.md`](../../app/i18n/README.md)） |
@@ -178,7 +178,7 @@ Oronix 将软件源（`SourcesActivity`）、主镜像与额外二进制缓存�
 | [`tools/check-arch.sh`](../../tools/check-arch.sh) | 校验 6 项约束，涵盖包目录、根包锚点、纯 JVM 边界、AndroidX 与旧版控件禁用规则、Manifest 与无障碍声明、Agent 文档（[`tools/check-agents.py`](../../tools/check-agents.py)） |
 | [`app/assets/`](../../app/assets/) | 内置离线数据：[`mirrors/mirrors.json`](../../app/assets/mirrors/mirrors.json)（软件包频道的 Nix 镜像、GitHub 加速节点与按语言的默认镜像，在取得频道之前使用） |
 | [`app/assets/term/`](../../app/assets/term/) | 离线 `xterm.js` 5.5.0 终端前端资源 |
-| [`app/test/`](../../app/test/) | 在 [`Makefile`](../../Makefile) 中登记的宿主机 C 桥接测试套件（`wl_pointer_constraints`、`wl_glock_decouple`、`wl_input_gestures`、`wl_xdg_dialog`、`wl_hud`、`wl_clipboard`、`wl_primary_selection`、`wl_cursor`、`wl_external_display`、`wl_tablet_cursor`、`wl_log`、`wl_opaque_region`、`wl_desktop_proto`、`wl_desktop_sink`、`wl_wm_ipc`、`wl_protocol_conformance`、`wlgpu_sc`、`wlgpu_vk_mode`、`zinkkopper`、`vgbm`、`pabridge_latency`、`ptybridge`、`gpbridge`）、Canonical WLCS 合规插件（`app/test/wlcs/`），以及位于 [`app/test/today/honkai/oronix/`](../../app/test/today/honkai/oronix/) 下与应用子包一一对应的纯 JVM Java 单元测试。纯 JVM 生产类仅在 [`tools/pure-jvm-classes.txt`](../../tools/pure-jvm-classes.txt) 中登记。[`PureJvmTestRunner`](../../app/test/today/honkai/oronix/PureJvmTestRunner.java) 自动发现 `*Test` 套件，在同一 JVM 中为每个套件创建独立的类加载器 |
+| [`app/test/`](../../app/test/) | 在 [`Makefile`](../../Makefile) 中登记的宿主机 C 桥接测试套件（`wl_run`, `wl_callback_order`, `wl_client`, `wl_log`, `wl_desktop_sink`, `wl_wm_ipc`, `wlgpu_sc`、`wlgpu_vk_mode`、`zinkkopper`、`vgbm`、`pabridge_latency`、`ptybridge`、`gpbridge`）、Canonical WLCS 合规插件（`app/test/wlcs/`），以及位于 [`app/test/today/honkai/oronix/`](../../app/test/today/honkai/oronix/) 下与应用子包一一对应的纯 JVM Java 单元测试。纯 JVM 生产类仅在 [`tools/pure-jvm-classes.txt`](../../tools/pure-jvm-classes.txt) 中登记。[`PureJvmTestRunner`](../../app/test/today/honkai/oronix/PureJvmTestRunner.java) 自动发现 `*Test` 套件，在同一 JVM 中为每个套件创建独立的类加载器 |
 | [`janux/test/`](../../janux/test/) | 面向 `janux` 的模块化 `x86_64` / `aarch64` C 回归测试、微基准套件（`janux/test/run.sh`）与精选上游 LTP 差分合规套件（`janux/test/conformance/`） |
 | [`AGENTS.md`](../../AGENTS.md) 与 [`.agents/maps/`](../../.agents/maps/) | 精简贡献者与 AI 工程指南（`<= 16 KiB`，附 [`CLAUDE.md`](../../CLAUDE.md) 入口），按需路由至 12 份子系统领域地图，详述包边界、纯 JVM 类清单、锁顺序、Nix 不变量与原生 `.so` ELF 不变量 |
 | [`Makefile`](../../Makefile) | 免 Gradle 构建脚本，统一管理宿主机 `janux`、测试、`arm64-v8a` 原生 `.so` 库及主包（`build/oronix.apk`）打包签名 |

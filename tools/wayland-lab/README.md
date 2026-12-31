@@ -1,10 +1,10 @@
 # Oronix Wayland Lab
 
-This separate debug APK exercises libwayland-server 1.26.0 and wlroots 0.20.3 on Android arm64, API 29+. The normal `make apk` path keeps its existing compositor and dependencies.
+This separate debug APK exercises libwayland-server 1.26.0 and wlroots 0.20.3 on Android arm64, API 29+. The full application links the same server libraries and uses the Android adapter in `app/jni/wayland/upstream/`.
 
 ## Build and run
 
-Use the project's Android build environment, Bash, a host C toolchain, GNU Make, Python 3, curl, tar with gzip and xz, patch, sha256sum and host `wayland-scanner` 1.26.0. The first build fetches the pinned source archives in [sources.sh](sources.sh). For offline builds put the same archives under `build/wayland-lab/src/`.
+Use the project's Android build environment, Bash, a host C toolchain, GNU Make, Python 3, curl, tar with gzip and xz, patch, sha256sum and a host `wayland-scanner` with enum-header support or Expat headers to build it. The first build fetches the pinned source archives in [sources.sh](sources.sh). For offline builds put the same archives under `build/wayland-lab/src/` for Android and `build/wayland-host/src/` for host tests, or use one `WAYLAND_DEPS_SRC` directory for both.
 
 ```sh
 make wayland-lab
@@ -36,11 +36,10 @@ This test has no production session routing, external application launch, deskto
 ## Full application pilot
 
 `make wayland-pilot` builds the full Android application under the separate ID
-`today.honkai.oronix.pilot` with the debug key. The compositor choice is fixed at
-build time. The APK uses the production service, Janux, socket, callback queue,
+`today.honkai.oronix.pilot` with the debug key. It uses the same compositor as `make apk`. The APK uses the production service, Janux, socket, callback queue,
 window registry, Activity and wlgpu. The service thread owns the Wayland display,
 seat, surfaces, layers and fence sources. JNI producers enqueue input and target
-changes. The normal APK still builds without downloading or linking these libraries.
+changes. The production APK excludes the launcher and test clients.
 
 Use the same prerequisites as the lab. Select a device with `ANDROID_SERIAL`.
 The following example starts a fresh pilot with an empty test instance for external
@@ -85,8 +84,7 @@ when the pilot's own host driver supports linear DMA-BUF import. No GPU driver
 or guest rootfs is packaged. PASS covers protocol observations. It does not
 measure physical display timing.
 
-The pilot covers rootless windows, SHM and single-plane linear XRGB/ARGB,
-basic pointer and keyboard input and text-input-v3. Output size and scale come
-from startup. Desktop, Xwayland, Android clipboard/drag and drop, trackpad and
-tablet input, presentation feedback, fractional scaling, live output changes
-and full high-refresh scheduling remain outside this verification path.
+These probes cover rootless presentation and remapping. Additional protocols,
+desktop composition, clipboard transfers, device input and high refresh rates
+need separate checks. `make test-jni` includes the real-socket host probes.
+`make test-wlcs` runs the upstream suite with the system client library.

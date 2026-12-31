@@ -9,5 +9,11 @@ void host_bind(int width);
 void host_vsync(uint64_t ns);
 int host_shm_count(void);
 void host_stop(void);
+void host_focus(void);
+void host_wait_editor(void);
+void host_touch(int kind);
+void host_wait_popup(int open);
+void host_desktop(void);
+void host_wait_damage(void);
 
 #endif

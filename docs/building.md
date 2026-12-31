@@ -2,7 +2,7 @@
 
 # Building from Source & Testing
 
-Oronix builds its ~1.4 MB `arm64-v8a` release APK and all host/native test suites **without Gradle** using a single [`Makefile`](../Makefile).
+Oronix builds its `arm64-v8a` release APK and all host/native test suites **without Gradle** using a single [`Makefile`](../Makefile).
 
 ---
 
@@ -15,6 +15,8 @@ Toolchain requirements depend on which targets you want to build or test:
 | **Host `janux` & C bridge tests** (`make -C janux test`, `make test-janux`, `make test-jni`) | `gcc` (with `-static-pie` support), `readelf` (`binutils`), and `make` on an `x86_64` or `aarch64` glibc Linux host — no JDK or Android SDK required |
 | **i18n & full test suite** (`make i18n`, `make test-java`, `make test`) | **JDK 11+** (`javac` / `java`), in addition to the host C toolchain above |
 | **Android APK** (`make android-bins`, `make apk`) | **JDK 21** (or JDK 11+, compiled with `--release 11`), **Android SDK** (`build-tools`: `aapt2`, `d8`/`R8` via `d8.jar`, `dexdump`, `zipalign`, `apksigner`; `platforms/android-*/android.jar`), **Android NDK Clang** (`aarch64-linux-android29-clang` + `llvm-strip`), and `python3` |
+
+The APK and host Wayland tests share pinned versions of libwayland-server and wlroots. The first build needs Python 3, curl, tar, xz, patch, sha256sum and a host C toolchain. Provide a wayland-scanner with `enum-header` support or Expat development headers to build it automatically. Set `WAYLAND_DEPS_SRC` to share the source cache or prepopulate it with the archives in [sources.sh](../tools/wayland-lab/sources.sh).
 
 > [!NOTE]
 > The default `make test` requires **JDK 11+**. For C tests without a JDK, run `make test-janux` and `make test-jni` from the repository root. Use `make -C janux test` for standalone Janux.
@@ -104,13 +106,13 @@ When invoked directly, `./janux/test/run.sh` prefers an executable `build/janux`
 | `make test-janux` | `gcc`, `readelf`, `make` | Runs the generic suites on `build/janux`, then [`app/test/run_exec_policy_test.sh`](../app/test/run_exec_policy_test.sh) checks pure Janux and the Oronix builds with and without foreign ELF dispatch (`JANUX_ENABLE_BINFMT=0`) |
 | `make -C janux bench` | `gcc`, `readelf`, `make` | Benchmarks standalone Janux. Pass `BENCH_ARGS=--markdown` or `BENCH_ARGS=--json` to select the output format |
 | `make bench-janux` | `gcc`, `readelf`, `make` | Runs the same [microbenchmark](./benchmarks.md) on the Oronix build |
-| `make test-jni` | `gcc`, `readelf`, `make` | Builds and runs all host-side C bridge test suites registered in [`Makefile`](../Makefile) (Wayland compositor suites incl. `wl_protocol_conformance_test`, `wl_log_test`, `wl_opaque_region_test`, `wl_desktop_proto_test`, `wl_desktop_sink_test` & `wl_wm_ipc_test`, plus `wlgpu_sc`, `wlgpu_vk_mode`, `zinkkopper`, `vgbm`, `pabridge_latency`, `ptybridge`, `gpbridge`) and verifies host `libzinkkopper_host.so` & `libvgbm_host.so` have 0 `DT_NEEDED` and 0 Android/RELR relocations |
+| `make test-jni` | GCC, binutils, Make, Python 3, curl, patch, tar, xz | Runs real Wayland clients, window and service lifetime tests, desktop and WM IPC, GPU and other native bridge suites. |
 | `make test-java` | JDK 11+ | Runs the architecture gates, script checks and Python tests, compiles i18n tables, and compiles Java tests with `--release 11 -Xlint:deprecation`. Register pure-JVM production classes once in [`tools/pure-jvm-classes.txt`](../tools/pure-jvm-classes.txt). [`PureJvmTestRunner`](../app/test/today/honkai/oronix/PureJvmTestRunner.java) auto-discovers `*Test` suites and runs each in an isolated class loader within one JVM |
 | `./tools/check-arch.sh` | `bash`, `awk`, `python3` | Runs 6 checks covering package layout, root anchors, pure-JVM boundaries, AndroidX and legacy widget bans, Manifest and accessibility declarations, and agent docs ([`tools/check-agents.py`](../tools/check-agents.py)). |
-| `make test-wl-client` | `gcc`, `pkg-config`, `wayland-scanner`, `wayland-protocols`, `libwayland-dev` | Real-socket tests for frame ordering, offset versions and two remaps. The production APK remains independent of libwayland-client. |
-| `make wayland-lab` | Android build prerequisites, host wayland-scanner 1.26.0, curl, patch | [Standalone experiment](../tools/wayland-lab/README.md) using libwayland-server and wlroots with two Android windows, SHM and DMA-BUF. |
+| `make test-wl-client` | `make test-jni` | Runs the socket probe for frame order, presentation, offset versions and two remaps. |
+| `make wayland-lab` | Android build prerequisites, Python 3, curl, patch | [Standalone experiment](../tools/wayland-lab/README.md) using libwayland-server and wlroots with two Android windows, SHM and DMA-BUF. |
 | `make wayland-pilot` | Same as the lab | [Full debug APK and external clients](../tools/wayland-lab/README.md#full-application-pilot) for wlroots integration through LinuxService and WaylandActivity. |
-| `make test-wlcs` | `gcc`, `pkg-config`, `wlcs`, `libwayland-dev`, `python3` | Optional upstream Canonical WLCS conformance suite against `libwlbridge.so` (`app/test/wlcs/wlcs_oronix.c` + `tools/run-wlcs.py` + `expectations.txt`, zero APK impact; runs in `.github/workflows/wayland-conformance.yml`) |
+| `make test-wlcs` | GCC, pkg-config, wlcs, libwayland-dev, Python 3 | Runs Canonical WLCS with the system libwayland-client. See `build/wlcs-report.json` and `build/wlcs-raw.log`. |
 | `make test-janux-ltp` | `gcc`, `make`, `xz`, `python3` | Optional curated upstream LTP differential conformance suite (`native` vs `build/janux` across `nofakeroot`/`fakeroot`/`overlay`/`robind`/`ro-root`; supports `CASE=` & `MODE=` single-case reproduction; runs in `.github/workflows/janux-conformance.yml`) |
 | `python3 -m unittest tools/test_check_agents.py tools/test_gen_release_manifest.py tools/test_run_wlcs.py tools/test_ltp_diff.py -v` | `python3` | Verifies agent-doc checks, decentralized `release-meta` manifest generation, WLCS runner gating, and LTP differential verdict logic |
 | `make sync-assets` | Nix and `CHANNEL_PACKAGES_FLAKE` (default `../oronix-channel-packages`) | Evaluates the packages channel's `mirrors.json` into `app/assets/mirrors/mirrors.json` |

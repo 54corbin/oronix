@@ -8,7 +8,9 @@
 static struct {
     char dir[64], path[96];
     ANativeWindow target;
-    sem_t opened, closed;
+    sem_t opened, closed, editor, popup, damage;
+    int popup_id, editor_count;
+    jlong token;
     int id;
 } host;
 
@@ -21,10 +23,39 @@ static void event(JNIEnv *env, jclass cls, jmethodID mid, va_list ap) {
         (void)va_arg(ap, jstring);
         assert(host.id > 0 && va_arg(ap, jint) == getpid());
         assert(sem_post(&host.opened) == 0);
+    } else if (mid == g_mid_ime_state) {
+        assert(va_arg(ap, jint) == host.id);
+        int state = va_arg(ap, jint);
+        (void)va_arg(ap, jint);
+        int purpose = va_arg(ap, jint);
+        if (state) {
+            int n = ++host.editor_count;
+            assert(n <= 3 && state == (n == 1 ? 1 : n == 2 ? 6 : 2));
+            assert(purpose == (n == 3 ? 8 : 0));
+            assert(!sem_post(&host.editor));
+        }
+    } else if (mid == g_mid_popup_open) {
+        assert(!host.popup_id);
+        host.popup_id = va_arg(ap, jint);
+        assert(host.popup_id > 0 && va_arg(ap, jint) == host.id);
+        assert(!sem_post(&host.popup));
+    } else if (mid == g_mid_popup_close) {
+        assert(host.popup_id == va_arg(ap, jint));
+        host.popup_id = 0;
+        assert(!sem_post(&host.popup));
+    } else if (mid == g_mid_desktop_vsync) {
+        assert(!sem_post(&host.damage));
     } else if (mid == g_mid_close) {
         assert(host.id && va_arg(ap, jint) == host.id);
         assert(sem_post(&host.closed) == 0);
     }
+}
+
+/* A blocked first popup submission must not cause repeated OPEN events. */
+static int present(struct wlgpu_win *gw, uint32_t gen, const uint8_t *src, uint32_t stride,
+                   uint32_t w, uint32_t h, int opaque) {
+    (void)gw; (void)gen; (void)src; (void)stride; (void)opaque;
+    return w != 40 || h != 40;
 }
 
 const char *host_start(void) {
@@ -32,7 +63,9 @@ const char *host_start(void) {
     assert(mkdtemp(host.dir));
     snprintf(host.path, sizeof(host.path), "%s/w", host.dir);
     assert(!sem_init(&host.opened, 0, 0) && !sem_init(&host.closed, 0, 0));
+    assert(!sem_init(&host.editor, 0, 0) && !sem_init(&host.popup, 0, 0) && !sem_init(&host.damage, 0, 0));
     wl_test_gpu_enable_mock(1);
+    g_wl_gpu.ops.on_present_shm = present;
     wl_test_jni_set_hooks(&(struct wl_test_jni_hooks){ .call_static_void = event });
     assert(wl_test_server_start(&g_wl_jni_env, (jclass)1, (jstring)host.path,
                                 320, 200, 240, 150, 120, 60000));
@@ -69,6 +102,41 @@ void host_stop(void) {
     assert(sem_trywait(&host.closed) == -1 && errno == EAGAIN);
     assert(!sem_destroy(&host.opened) && !sem_destroy(&host.closed));
     assert(!g_wl_gpu.live_gws && !g_wl_gpu.live_gbufs);
+    sem_destroy(&host.editor);
+    sem_destroy(&host.popup);
+    sem_destroy(&host.damage);
     assert(!rmdir(host.dir));
     printf("CLOSE window=%d\n", host.id);
+}
+
+#define JNI(name) Java_today_honkai_oronix_WaylandServer_native##name
+#define ENV &g_wl_jni_env, g_cls
+
+void host_focus(void) { JNI(SetFocus)(ENV, host.id, 1); }
+void host_wait_editor(void) { assert(!sem_wait(&host.editor)); }
+
+void host_touch(int kind) {
+    JNI(Touch)(ENV, host.id, 0, kind, 25, 1, 14, 18);
+    JNI(Touch)(ENV, host.id, 0, 3, 25, 1, 14, 18);
+}
+
+void host_wait_popup(int open) {
+    assert(!sem_wait(&host.popup) && !!host.popup_id == open);
+    if (open) assert(!JNI(DismissPopups)(ENV, host.id)); // ungrabbed
+}
+
+void host_desktop(void) {
+    static ANativeWindow sink;
+    host.token = JNI(StreamSinkOpenEx)(ENV, &sink, NULL, 320, 200, 60, WLGPU_SINK_MODE_DESKTOP,
+                                      0, wl_test_server_generation());
+    int sz[] = {320, 200}, scale = 120, culled = 0;
+    unsigned states = 0;
+    assert(host.token && wl_desktop_set_windows_c(host.token, &host.id, sz, &scale, &states, &culled, 1, 60));
+    assert(!sem_wait(&host.damage));
+    JNI(DesktopVsync)(ENV, host.token, 123456789);
+}
+
+void host_wait_damage(void) {
+    assert(!sem_wait(&host.damage));
+    assert(JNI(StreamSinkCloseToken)(ENV, host.token, 1, 150));
 }

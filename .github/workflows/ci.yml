@@ -21,9 +21,23 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      WAYLAND_DEPS_SRC: ${{ github.workspace }}/build/wayland-src
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Install Wayland/wlroots build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libffi-dev libexpat1-dev patch xz-utils curl ca-certificates
+
+      - name: Cache Wayland/wlroots source archives
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/build/wayland-src
+          key: wayland-deps-src-${{ hashFiles('tools/wayland-lab/sources.sh') }}
 
       - name: Set up JDK & Android SDK/NDK
         uses: ./.github/actions/setup-android
@@ -87,14 +101,23 @@ jobs:
 
   test-janux-arm64:
     runs-on: ubuntu-24.04-arm
+    env:
+      WAYLAND_DEPS_SRC: ${{ github.workspace }}/build/wayland-src
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install native ARM64 toolchains
+      - name: Install native ARM64 toolchains and Wayland/wlroots build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc clang make binutils
+          sudo apt-get install -y --no-install-recommends \
+            gcc clang make binutils pkg-config libffi-dev libexpat1-dev patch xz-utils python3 curl ca-certificates
+
+      - name: Cache Wayland/wlroots source archives
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/build/wayland-src
+          key: wayland-deps-src-${{ hashFiles('tools/wayland-lab/sources.sh') }}
 
       - name: Verify janux ARM64 build matrix (standalone, gcc, clang, feature gates)
         run: |
