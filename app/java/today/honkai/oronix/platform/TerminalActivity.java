@@ -85,10 +85,6 @@ public final class TerminalActivity extends Activity {
         return TerminalSessionManager.listDedicatedTerminals(instIdFilter);
     }
 
-    static int[] dedicatedTerminalPids() {
-        return TerminalSessionManager.dedicatedTerminalPids();
-    }
-
     private static boolean moveActivityTaskToFront(Activity fg, Activity target) {
         if (fg == null || !isAlive(target)) return false;
         try {
@@ -146,14 +142,6 @@ public final class TerminalActivity extends Activity {
         } catch (Throwable ignored) {
             return false;
         }
-    }
-
-    static void closeSharedTerminalUi(String instId) {
-        TerminalSessionManager.closeSharedTerminalUi(instId);
-    }
-
-    static void notifySharedTerminalSigkill(String instId, ReliabilityMonitor.Incident inc) {
-        TerminalSessionManager.notifySharedTerminalSigkill(instId, inc);
     }
 
     public static boolean closeDedicatedTerminal(int termId) {
@@ -275,7 +263,7 @@ public final class TerminalActivity extends Activity {
             if (icon == null) icon = AppCatalog.makeMonogram(app.name, 128);
             applyTaskDescription(app.name, icon);
             dedicatedTermId = resolveDedicatedTermId(savedInstanceState);
-            dedicatedUi = createDedicatedUi(dedicatedTermId);
+            dedicatedUi = createDedicatedUi();
             Uri intentData = getIntent() != null ? getIntent().getData() : null;
             TerminalSessionManager.attachOrStartDedicated(this, dedicatedTermId, inst, app, intentData, dedicatedUi);
         } else {
@@ -286,9 +274,11 @@ public final class TerminalActivity extends Activity {
                 if (url == null) {
                     statusView.setText(I18n.t(S.term_start_failed));
                     Toast.makeText(this, I18n.t(S.term_err_open_session), Toast.LENGTH_SHORT).show();
-                } else {
+                } else if (TerminalSessionManager.attachSharedUi(sharedUi, url)) {
                     statusView.setText(inst.id);
                     loadTerminalUrl(url);
+                } else {
+                    sharedUi.onExited();
                 }
             });
         }
@@ -327,6 +317,13 @@ public final class TerminalActivity extends Activity {
                     if (!isFinishing() && !isDestroyed()) finish();
                 });
             }
+            @Override public void onExited() {
+                runOnUiThread(() -> {
+                    if (sharedUi == this && !isFinishing() && !isDestroyed()) {
+                        statusView.setText(I18n.t(S.term_exited));
+                    }
+                });
+            }
             @Override public void onSigkill(ReliabilityMonitor.Incident inc) {
                 runOnUiThread(() -> {
                     if (!isFinishing() && !isDestroyed()) showSigkillBanner(inc);
@@ -335,9 +332,8 @@ public final class TerminalActivity extends Activity {
         };
     }
 
-    private TerminalSessionManager.DedicatedTerminalUi createDedicatedUi(int tid) {
+    private TerminalSessionManager.DedicatedTerminalUi createDedicatedUi() {
         return new TerminalSessionManager.DedicatedTerminalUi() {
-            @Override public int termId() { return tid; }
             @Override public Activity activity() { return TerminalActivity.this; }
             @Override public boolean isAlive() { return TerminalActivity.isAlive(TerminalActivity.this); }
             @Override public void onReady(String instId, String pageUrl) {

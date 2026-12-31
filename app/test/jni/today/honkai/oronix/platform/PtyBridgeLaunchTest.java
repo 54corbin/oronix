@@ -704,5 +704,8 @@ public final class PtyBridgeLaunchTest {
         testBinfmt();
         testDirectDaemonAndShim();
         testProcessLifetime();
+        Map<String, String> before = launchFds();
+        TerminalSessionTest.run(new GuestLaunchSpec(root, shell, binds, true, null, false, null));
+        checkLaunchFds(before, "terminal manager");
     }
 }

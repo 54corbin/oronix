@@ -40,11 +40,6 @@ public final class GuestProcessLauncher {
         return PtyBridge.spawnPipe(janux, argv, envp);
     }
 
-    static SpawnedProcess spawnPty(Context ctx, GuestLaunchSpec spec, String cmd, int cols, int rows) {
-        GuestProcessLauncher launch = shell(ctx, spec, cmd);
-        return launch == null ? null : normalize(PtyBridge.spawn(launch.janux, launch.argv, launch.envp, cols, rows));
-    }
-
     public static final class SpawnedProcess {
         public final int fd;
         public final int pid;

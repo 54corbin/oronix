@@ -17,13 +17,14 @@
 - `InstanceLifecycleState` publishes only `RUNNING` sessions to launches and notifications; a stop during `STARTING` cancels publication. `SessionSubsystems` builds sessions on `SessionResourceStack` (two-phase LIFO: bridges/dirs, orphan-kill barrier, then daemons) so rollback and stop share one reverse drain. Each instance owns one lease per acquired bridge. USB/API use `BridgeEndpointRegistry`.
 - `WaylandLifecycle` separates holders from live runs. Initial failure withdraws provisional leases and leaves CLI available. The compositor reports shared socket cleanup errors separately from instance teardown and rechecks ownership on the next demand. Existing leases survive loop failure for recovery on demand.
 - Validate the target session and its actual socket binding before launching a built-in desktop or GUI. Ordinary apps with explicit external displays retain their launch path. Gate Xwayland and runtime markers by the successful run.
-- `SessionManager` detaches a running session into `STOPPING` once. Service destruction queues teardown after any in-flight worker command. Only the matching session can finish teardown. If cleanup throws, wake the waiter with failure and retain the busy slot. Never infer filesystem safety from the running count.
+- `SessionManager` detaches a running session into `STOPPING` once. Service destruction queues teardown after any in-flight worker command. Stop terminals and await their cleanup before releasing infrastructure. Only the matching session can finish teardown. If cleanup throws, wake the waiter with failure and retain the busy slot. Never infer filesystem safety from the running count.
 - Reset and delete reserve the next stopped transition through `runExclusiveInstanceMutation`. Abort on contention, interruption or a 15-second stop timeout. Hold `MUTATING` through all rootfs and store changes.
 - Route microphone, audio focus and CPU wake lock writes through `LinuxService`, including notification actions and config imports. `PrefsStore` and `PlatformPrefs` setters only persist values.
 
 ## Terminal and process contracts
 
-- Shared instance terminals and dedicated CLI scripts each pair a PTY with a loopback `TermServer` serving offline `app/assets/term/`. Activity recreation detaches the WebView. Keep the PTY and server alive for reattachment.
+- `GuestProcess` owns signals, reaping and I/O for commands and terminals. Requesting stop leaves the real exit status intact. The reader finishes output independently of exit. Synchronous teardown waits for both.
+- Shared shells and dedicated scripts use a loopback `TermServer` serving offline `app/assets/term/`. Closing transport never announces child exit. Activity recreation detaches the WebView. Reattach to the live terminal or replay the dedicated session’s failure or exit.
 - Bind only `127.0.0.1:0` and require a 128-bit `SecureRandom` token. Reject duplicate Origin headers. WebSocket Origin may be absent or exactly `http://127.0.0.1:<port>` or `http://localhost:<port>`. Reject `null` and cross-origin values.
 - Attribute live children via `/proc` and track guest `SIGKILL` separately from Android `ApplicationExitInfo`. On PTY spawn failure report `execve` errno to stderr using async-signal-safe operations before `_exit(127)`.
 - Count dedicated and shared terminals in diagnostics. Record script open, failure and exit events with bounded ANSI-stripped tails for abnormal exits.
@@ -56,6 +57,7 @@
 ```bash
 # Architecture checks (incl. root anchors) + all pure-JVM Java tests
 make test-java
+make test-ptybridge-jni
 
 # Focused pure-JVM tests
 java -cp build/test-classes today.honkai.oronix.platform.ReliabilityLogicTest

@@ -9,11 +9,11 @@ import java.io.File;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.PtyBridge;
@@ -51,11 +51,11 @@ public final class TerminalSessionManager {
         Activity activity();
         boolean isAlive();
         void closeUi();
+        void onExited();
         void onSigkill(ReliabilityMonitor.Incident inc);
     }
 
     interface DedicatedTerminalUi {
-        int termId();
         Activity activity();
         boolean isAlive();
         void onReady(String instanceId, String pageUrl);
@@ -80,113 +80,52 @@ public final class TerminalSessionManager {
         }
     }
 
-    private static final class SharedSession {
-        final String instanceId;
-        final String instanceLabel;
-        final Object lock = new Object();
-        int ptyFd = -1;
-        int ptyPid = -1;
-        TermServer termServer;
-        AtomicBoolean userStopped;
+    // Both kinds stay registered through rollback or reader completion, including
+    // asynchronous user stops. Only a dedicated UI can retain a settled snapshot.
+    private enum Phase { WAITING, STARTING, OPEN, STOPPING, SETTLED }
 
-        SharedSession(String instanceId, String instanceLabel) {
-            this.instanceId = instanceId;
-            this.instanceLabel = instanceLabel != null ? instanceLabel : "";
-        }
-    }
-
-    private static final class DedicatedSession {
-        final int termId;
-        final String instanceId;
-        final String appKey;
-        final String title;
+    private static final class Session {
+        final int termId; // zero for the shared shell
+        final String instanceId, title, appKey;
         final Uri intentData;
-        final Object lock = new Object();
-        final AtomicBoolean cleaned = new AtomicBoolean(false);
-        final AtomicBoolean reaped = new AtomicBoolean(false);
-        int fd = -1;
-        volatile int pid = -1;
+        final CompletableFuture<Void> done = new CompletableFuture<>();
+        Phase phase = Phase.WAITING;
+        WeakReference<DedicatedTerminalUi> ui = new WeakReference<>(null);
+        Consumer<DedicatedTerminalUi> snapshot;
+        GuestProcess process;
         TermServer server;
-        volatile String pageUrl;
-        volatile String startError;
-        volatile String startErrorToast;
-        volatile ReliabilityMonitor.Incident sigkillIncident;
-        volatile boolean exited;
-        volatile boolean userStopped;
-        WeakReference<DedicatedTerminalUi> uiRef;
 
-        DedicatedSession(int termId, String instanceId, String appKey, String title,
-                         Uri intentData, DedicatedTerminalUi ui) {
+        Session(int termId, String instanceId, String title, String appKey, Uri data) {
             this.termId = termId;
             this.instanceId = instanceId;
-            this.appKey = appKey;
             this.title = title;
-            this.intentData = intentData;
-            this.uiRef = ui != null ? new WeakReference<>(ui) : null;
+            this.appKey = appKey;
+            this.intentData = data;
         }
 
-        DedicatedTerminalUi currentAliveUi() {
-            WeakReference<DedicatedTerminalUi> ref;
-            synchronized (lock) { ref = uiRef; }
-            if (ref == null) return null;
-            DedicatedTerminalUi ui = ref.get();
-            return (ui != null && ui.isAlive()) ? ui : null;
+        int pid() {
+            return process != null && !process.hasExited() ? process.pid() : -1;
         }
 
-        void closeAsync() {
-            if (!cleaned.compareAndSet(false, true)) return;
-            userStopped = true;
-            exited = true;
-            TermServer ts;
-            int p;
-            int f;
-            synchronized (lock) {
-                ts = server;
-                p = pid;
-                f = fd;
-                server = null;
-                pid = -1;
-                fd = -1;
-            }
-            if (p > 0) ReliabilityMonitor.markUserKilledPid(p);
-            if (ts == null && p <= 0 && f < 0) return;
-            Thread t = new Thread(() -> {
-                if (ts != null) ts.close();
-                boolean reapHere = reaped.compareAndSet(false, true);
-                if (p > 0) PtyBridge.killGroup(p, reapHere);
-                if (f >= 0) PtyBridge.closeFd(f);
-            }, "CloseDedicatedTerm");
-            t.setDaemon(true);
-            t.start();
-        }
-
-        void closeSync() {
-            if (!cleaned.compareAndSet(false, true)) return;
-            userStopped = true;
-            exited = true;
-            TermServer ts;
-            int p;
-            int f;
-            synchronized (lock) {
-                ts = server;
-                p = pid;
-                f = fd;
-                server = null;
-                pid = -1;
-                fd = -1;
-            }
-            if (p > 0) ReliabilityMonitor.markUserKilledPid(p);
-            if (ts != null) ts.close();
-            boolean reapHere = reaped.compareAndSet(false, true);
-            if (p > 0) PtyBridge.killGroup(p, reapHere);
-            if (f >= 0) PtyBridge.closeFd(f);
+        // Capture both identities under SESSIONS. A delayed ready event must not
+        // overwrite exit, or target an Activity that has since been replaced.
+        Runnable delivery() {
+            DedicatedTerminalUi target = ui.get();
+            Consumer<DedicatedTerminalUi> event = snapshot;
+            if (target == null || event == null) return () -> {};
+            return () -> target.activity().runOnUiThread(() -> {
+                synchronized (SESSIONS) {
+                    if (ui.get() != target || snapshot != event) return;
+                    if (phase == Phase.OPEN && (pid() <= 0 || !server.isOpen())) return;
+                }
+                if (target.isAlive()) event.accept(target);
+            });
         }
     }
 
     private static final AtomicInteger NEXT_TERM_ID = new AtomicInteger(1);
-    private static final Map<String, SharedSession> SHARED_SESSIONS = new LinkedHashMap<>();
+    private static final List<Session> SESSIONS = new ArrayList<>();
     private static final List<SharedTerminalUi> SHARED_UIS = new ArrayList<>();
-    private static final List<DedicatedSession> DEDICATED_SESSIONS = new ArrayList<>();
 
     private TerminalSessionManager() {}
 
@@ -223,523 +162,366 @@ public final class TerminalSessionManager {
         return found;
     }
 
-    static void closeSharedTerminalUi(String instId) {
-        if (instId == null || instId.isEmpty()) return;
+    private static void sharedUi(String id, Consumer<SharedTerminalUi> action) {
         List<SharedTerminalUi> targets = new ArrayList<>();
         synchronized (SHARED_UIS) {
-            for (Iterator<SharedTerminalUi> it = SHARED_UIS.iterator(); it.hasNext(); ) {
-                SharedTerminalUi ui = it.next();
-                if (!ui.isAlive()) { it.remove(); continue; }
-                if (instId.equals(ui.instanceId())) targets.add(ui);
+            SHARED_UIS.removeIf(ui -> !ui.isAlive());
+            for (SharedTerminalUi ui : SHARED_UIS) {
+                if (id.equals(ui.instanceId())) targets.add(ui);
             }
         }
-        for (SharedTerminalUi ui : targets) ui.closeUi();
+        targets.forEach(action);
     }
 
-    static void notifySharedTerminalSigkill(String instId, ReliabilityMonitor.Incident inc) {
-        if (instId == null || instId.isEmpty() || inc == null) return;
-        List<SharedTerminalUi> targets = new ArrayList<>();
-        synchronized (SHARED_UIS) {
-            for (Iterator<SharedTerminalUi> it = SHARED_UIS.iterator(); it.hasNext(); ) {
-                SharedTerminalUi ui = it.next();
-                if (!ui.isAlive()) { it.remove(); continue; }
-                if (instId.equals(ui.instanceId())) targets.add(ui);
+    // The service worker serializes shared-shell opens. Do not hold the registry
+    // across display recovery, filesystem operations, fork, or socket setup.
+    public static String ensureSharedTerminal(Context ctx, SessionManager.InstanceSession owner) {
+        if (ctx == null || owner == null) return null;
+        Session shell;
+        synchronized (SESSIONS) {
+            if (owner.closed) return null;
+            for (Session s : SESSIONS) {
+                if (s.termId == 0 && owner.id.equals(s.instanceId) && s.phase == Phase.OPEN
+                        && s.pid() > 0) return s.server.pageUrl();
             }
+            shell = new Session(0, owner.id, owner.label, null, null);
+            shell.phase = Phase.STARTING;
+            SESSIONS.add(shell);
         }
-        for (SharedTerminalUi ui : targets) ui.onSigkill(inc);
+        return start(ctx.getApplicationContext(), shell, owner, null, null);
     }
 
-    /* ---------------- Shared Per-Instance Terminal PTY Ownership ---------------- */
-
-    public static String ensureSharedTerminal(Context ctx, SessionManager.InstanceSession sess) {
-        if (ctx == null || sess == null) return null;
-        SharedSession shared;
-        synchronized (SHARED_SESSIONS) {
-            shared = SHARED_SESSIONS.get(sess.id);
-            if (shared == null) {
-                shared = new SharedSession(sess.id, sess.label);
-                SHARED_SESSIONS.put(sess.id, shared);
-            }
-        }
-        final SharedSession s = shared;
-        synchronized (s.lock) {
-            if (sess.closed) return null;
-            if (s.termServer != null && s.termServer.isRunning() && s.ptyFd >= 0) {
-                return s.termServer.pageUrl();
-            }
-        }
-        // A reconnect above needs no recovery. Do not hold the UI-visible lock while waiting.
-        if (!sess.resources.display().prepareTerminal()) return null;
-        synchronized (s.lock) {
-            if (sess.closed) return null;
-            if (s.termServer != null && s.termServer.isRunning() && s.ptyFd >= 0) {
-                return s.termServer.pageUrl();
-            }
-            try {
-                TermServer prevTs = s.termServer;
-                AtomicBoolean prevStop = s.userStopped;
-                s.termServer = null;
-                s.userStopped = null;
-                if (prevStop != null) prevStop.set(true);
-                if (s.ptyPid > 0) ReliabilityMonitor.markUserKilledPid(s.ptyPid);
-                if (prevTs != null) prevTs.close();
-                if (s.ptyPid > 0) { PtyBridge.killGroup(s.ptyPid, true); s.ptyPid = -1; }
-                if (s.ptyFd >= 0) { PtyBridge.closeFd(s.ptyFd); s.ptyFd = -1; }
-
-                Context appCtx = ctx.getApplicationContext();
-                GuestLaunchSpec spec = sess.captureLaunchSpec(appCtx);
-                if (spec == null) return null;
-                GuestFsSync.syncGuestTimezone(appCtx, new File(spec.rootfsPath));
-                GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPty(appCtx, spec, null, 80, 24);
-                if (proc == null) return null;
-                s.ptyFd = proc.fd;
-                s.ptyPid = proc.pid;
-                final AtomicBoolean termStop = new AtomicBoolean(false);
-                final TermServer ts = new TermServer(appCtx.getAssets(), s.ptyFd);
-                ts.setOnExit(() -> {
-                    int pid = -1;
-                    int fd = -1;
-                    boolean changed = false;
-                    synchronized (s.lock) {
-                        if (s.termServer == ts) {
-                            s.termServer = null;
-                            s.userStopped = null;
-                            pid = s.ptyPid; s.ptyPid = -1;
-                            fd = s.ptyFd; s.ptyFd = -1;
-                            changed = true;
-                        }
-                    }
-                    if (!changed) return;
-                    ts.close();
-                    long detailed = pid > 0 ? PtyBridge.waitPidDetailed(pid) : 0L;
-                    if (fd >= 0) PtyBridge.closeFd(fd);
-                    int rc = PtyBridge.exitCodeOf(detailed);
-                    boolean userStop = termStop.get() || sess.closed || ReliabilityMonitor.wasRecentlyUserKilled(pid);
-                    if (rc == 137 && !userStop) {
-                        ReliabilityMonitor.Incident inc = ReliabilityMonitor.recordSigkill(
-                            appCtx, I18n.t(S.rel_src_terminal), sess.id, detailed, true, false, ts.recentTextTail(2048));
-                        if (inc != null && inc.diagnosis.verdict != ReliabilityLogic.Verdict.USER_STOPPED) {
-                            notifySharedTerminalSigkill(sess.id, inc);
-                        }
-                    }
-                    SessionManager.notifyStateChanged();
+    /** Called on MAIN after the service posts an open result. A URL identifies
+     * one transport, including when another shell already replaced it. */
+    static boolean attachSharedUi(SharedTerminalUi ui, String url) {
+        synchronized (SESSIONS) {
+            for (Session s : SESSIONS) {
+                if (s.termId != 0 || s.phase != Phase.OPEN || !s.instanceId.equals(ui.instanceId())
+                        || s.pid() <= 0 || !s.server.isOpen() || !s.server.pageUrl().equals(url)) continue;
+                WeakReference<SharedTerminalUi> ref = new WeakReference<>(ui);
+                s.done.thenRun(() -> {
+                    SharedTerminalUi target = ref.get();
+                    if (target != null && target.isAlive()) target.onExited();
                 });
-                s.termServer = ts;
-                s.userStopped = termStop;
-                AppLogStore.append(sess.id, AppLogStore.CAT_EVENT, "terminal",
-                    "Opened terminal session (pid=" + s.ptyPid + ")");
-                SessionManager.notifyStateChanged();
-                return ts.pageUrl();
-            } catch (Throwable t) {
-                Log.e(TAG, "ensureTerminal failed", t);
-                AppLogStore.append(sess.id, AppLogStore.CAT_EVENT, "terminal",
-                    "Terminal start failed: " + t.getMessage());
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static void attachOrStartDedicated(Context ctx, int termId, Instance inst, AppCatalog.LinuxApp app,
+                                       Uri intentData, DedicatedTerminalUi ui) {
+        if (ctx == null || inst == null || app == null || ui == null || termId <= 0) return;
+        Session target;
+        Runnable replay;
+        synchronized (SESSIONS) {
+            target = dedicated(termId);
+            if (target == null) {
+                target = new Session(termId, inst.id, app.name, app.key, intentData);
+                replay = null;
+                SESSIONS.add(target);
+                target.ui = new WeakReference<>(ui);
+            } else {
+                target.ui = new WeakReference<>(ui);
+                replay = target.phase == Phase.STOPPING ? ui::closeFromManager : target.delivery();
+            }
+        }
+        if (replay != null) {
+            replay.run();
+            return;
+        }
+        Session s = target;
+        Context appCtx = ctx.getApplicationContext();
+        SessionManager.notifyStateChanged();
+        try {
+            ReliabilityUi.maybeWarnHeavyWorkload(ctx);
+            LinuxService.ensureInstanceRunning(appCtx, inst.id, ok -> {
+                SessionManager.InstanceSession owner = ok ? SessionManager.getRunningSession(inst.id) : null;
+                synchronized (SESSIONS) {
+                    if (s.phase != Phase.WAITING) return;
+                    s.phase = Phase.STARTING;
+                }
+                if (owner == null) {
+                    failed(s, null, I18n.t(S.term_err_open_instance));
+                    return;
+                }
+                try {
+                    Thread worker = new Thread(() -> start(appCtx, s, owner, inst, app),
+                        "StartDedicatedTerm-" + termId);
+                    worker.setDaemon(true);
+                    worker.start();
+                } catch (Throwable error) {
+                    failed(s, error, null);
+                }
+            });
+        } catch (Throwable error) {
+            failed(s, error, null);
+        }
+    }
+
+    private static String start(Context ctx, Session s, SessionManager.InstanceSession owner,
+                                Instance inst, AppCatalog.LinuxApp app) {
+        GuestProcess child = null;
+        TermServer server = null;
+        String url;
+        Runnable ready;
+        try {
+            String script = app == null ? null : AppCatalog.buildLaunchScript(ctx, inst, app);
+            String command = app == null ? "" : DesktopEntryLogic.extractExecLine(script, app.execClean);
+            GuestLaunchSpec spec = owner.resources.display().prepareTerminal() ? owner.captureLaunchSpec(ctx) : null;
+            if (spec != null) GuestFsSync.syncGuestTimezone(ctx, new File(spec.rootfsPath));
+            Supplier<GuestProcess> launch = spec == null ? null
+                : GuestProcessLauncher.preparePty(ctx, spec, script, 80, 24);
+            if (launch != null && SessionManager.getRunningSession(s.instanceId) == owner && starting(s)) {
+                child = launch.get();
+            }
+            if (child == null) {
+                failed(s, null, null);
                 return null;
             }
+            GuestProcess process = child;
+            server = new TermServer(ctx.getAssets()::open, new TermServer.InputSink() {
+                @Override public void onInput(byte[] data) { process.write(data); }
+                @Override public void onResize(int cols, int rows) { process.resize(cols, rows); }
+            });
+            TermServer transport = server;
+            process.onExit(transport::endOutput);
+            url = server.pageUrl();
+            long started = SystemClock.elapsedRealtime();
+            Thread reader = new Thread(() -> readTerminal(ctx, s, owner, process, transport, started, command),
+                "Terminal-" + process.pid());
+            reader.setDaemon(true);
+            synchronized (SESSIONS) {
+                if (s.phase == Phase.STARTING && !owner.closed) {
+                    s.process = process;
+                    s.server = server;
+                    s.phase = Phase.OPEN;
+                    s.snapshot = ui -> ui.onReady(s.instanceId, url);
+                    ready = s.delivery();
+                    reader.start();
+                } else {
+                    ready = null;
+                }
+            }
+        } catch (Throwable error) {
+            if (server != null) server.close();
+            if (child != null) child.close();
+            failed(s, error, null);
+            return null;
+        }
+        if (ready == null) {
+            server.close();
+            child.close();
+            failed(s, null, null);
+            return null;
+        }
+        AppLogStore.append(s.instanceId, AppLogStore.CAT_EVENT, "terminal",
+            (s.termId == 0 ? "Opened terminal session" : "Opened dedicated terminal: " + s.title)
+                + " (pid=" + child.pid() + ")");
+        SessionManager.notifyStateChanged();
+        ready.run();
+        return url;
+    }
+
+    private static boolean starting(Session s) {
+        synchronized (SESSIONS) { return s.phase == Phase.STARTING; }
+    }
+
+    private static void failed(Session s, Throwable error, String toast) {
+        if (error != null) Log.e(TAG, "Terminal start failed", error);
+        String status = error == null ? I18n.t(S.term_start_failed)
+            : I18n.t(S.term_start_failed_detail, error.getMessage());
+        settle(s, ui -> ui.onStartFailed(status, toast));
+        AppLogStore.append(s.instanceId, AppLogStore.CAT_EVENT, "terminal", status);
+    }
+
+    private static void readTerminal(Context ctx, Session s, SessionManager.InstanceSession owner,
+                                     GuestProcess process, TermServer server, long started, String command) {
+        ReliabilityMonitor.Incident incident = null;
+        try {
+            try {
+                byte[] buffer = new byte[8192];
+                int n;
+                while ((n = process.read(buffer)) > 0) {
+                    server.publishOutput(buffer, 0, n);
+                    ReliabilityMonitor.sampleIfStale(ctx);
+                }
+            } catch (Throwable failure) {
+                process.requestStop();
+                Log.e(TAG, "Terminal output failed", failure);
+            } finally {
+                process.finishOutput();
+            }
+            long status = process.awaitExit();
+            boolean stopped;
+            synchronized (SESSIONS) { stopped = s.phase == Phase.STOPPING; }
+            incident = recordExit(ctx, s, process.pid(), server, started, command, status,
+                stopped || owner.closed || ReliabilityMonitor.wasRecentlyUserKilled(process.pid()));
+        } finally {
+            server.close();
+            ReliabilityMonitor.Incident result = incident;
+            settle(s, ui -> ui.onExited(result));
         }
     }
 
-    public static List<SharedTerminalInfo> listSharedTerminals(String instIdFilter) {
-        List<SharedSession> copy;
-        synchronized (SHARED_SESSIONS) { copy = new ArrayList<>(SHARED_SESSIONS.values()); }
-        List<SharedTerminalInfo> out = new ArrayList<>();
-        for (SharedSession s : copy) {
-            if (instIdFilter != null && !instIdFilter.isEmpty() && !instIdFilter.equals(s.instanceId)) continue;
-            synchronized (s.lock) {
-                if (s.termServer != null && s.termServer.isRunning()) {
-                    out.add(new SharedTerminalInfo(s.instanceId, s.instanceLabel, s.ptyPid));
+    private static ReliabilityMonitor.Incident recordExit(Context ctx, Session s, int pid,
+            TermServer server, long started, String command, long status, boolean userStop) {
+        int rc = PtyBridge.exitCodeOf(status);
+        String label = s.termId == 0 || s.title == null || s.title.isEmpty()
+            ? I18n.t(S.rel_src_terminal) : s.title;
+        if (s.termId != 0) {
+            boolean signaled = PtyBridge.wasSignaled(status);
+            int sig = AppLogStore.signalNumberOf(rc, signaled);
+            long uptime = Math.max(0L, SystemClock.elapsedRealtime() - started);
+            AppLogStore.append(s.instanceId, AppLogStore.CAT_EVENT, "terminal",
+                "Dedicated terminal exited: " + label + " ("
+                + AppLogStore.formatExitDetails(pid, rc, signaled, sig, uptime, userStop) + ")");
+            if (rc != 0 && !userStop) {
+                List<String> tail = DiagnosticsLogic.extractBoundedTailLines(server.recentTextTail(4096),
+                    AppLogStore.MAX_ABNORMAL_EXIT_TAIL_LINES, AppLogStore.MAX_ABNORMAL_EXIT_LINE_CHARS);
+                AppLogStore.recordAbnormalExit(s.instanceId, label, pid, rc, signaled, sig, uptime, command, tail);
+                for (int i = Math.max(0, tail.size() - 15); i < tail.size(); i++) {
+                    AppLogStore.append(s.instanceId, AppLogStore.CAT_APP, label, tail.get(i));
                 }
             }
+        } else if (userStop) {
+            AppLogStore.append(s.instanceId, AppLogStore.CAT_EVENT, "terminal", "Closed terminal session");
         }
-        return out;
+        if (rc != 137 || userStop) return null;
+        ReliabilityMonitor.Incident inc = ReliabilityMonitor.recordSigkill(
+            ctx, label, s.instanceId, status, true, false, server.recentTextTail(2048));
+        if (s.termId == 0 && inc != null && inc.diagnosis.verdict != ReliabilityLogic.Verdict.USER_STOPPED) {
+            sharedUi(s.instanceId, ui -> ui.onSigkill(inc));
+        }
+        return inc;
     }
 
-    static int[] sharedTerminalPids() {
-        List<SharedSession> copy;
-        synchronized (SHARED_SESSIONS) { copy = new ArrayList<>(SHARED_SESSIONS.values()); }
-        List<Integer> pids = new ArrayList<>();
-        for (SharedSession s : copy) {
-            synchronized (s.lock) {
-                if (s.termServer != null && s.termServer.isRunning() && s.ptyPid > 0) {
-                    pids.add(s.ptyPid);
-                }
+    private static void settle(Session s, Consumer<DedicatedTerminalUi> result) {
+        Runnable delivery;
+        synchronized (SESSIONS) {
+            s.process = null;
+            s.server = null;
+            if (s.termId == 0 || s.phase == Phase.STOPPING) {
+                SESSIONS.remove(s);
+                s.snapshot = null;
+            } else {
+                s.snapshot = result;
             }
+            s.phase = Phase.SETTLED;
+            delivery = s.delivery();
         }
-        int[] out = new int[pids.size()];
-        for (int i = 0; i < pids.size(); i++) out[i] = pids.get(i);
-        return out;
+        s.done.complete(null);
+        SessionManager.notifyStateChanged();
+        delivery.run();
+    }
+
+    private static boolean stop(Session s) {
+        GuestProcess process;
+        TermServer server;
+        DedicatedTerminalUi ui;
+        synchronized (SESSIONS) {
+            if (s.phase == Phase.STOPPING || !SESSIONS.contains(s)) return false;
+            // A queued instance callback owns no resources. Waiting for it here
+            // would block the very service worker that must dispatch it.
+            if (s.phase == Phase.WAITING || s.phase == Phase.SETTLED) {
+                SESSIONS.remove(s);
+                s.done.complete(null);
+            }
+            s.phase = Phase.STOPPING;
+            process = s.process;
+            server = s.server;
+            ui = s.ui.get();
+            s.snapshot = null;
+        }
+        if (process != null && process.requestStop()) ReliabilityMonitor.markUserKilledPid(process.pid());
+        if (server != null) CompletableFuture.runAsync(server::close);
+        if (ui != null && ui.isAlive()) ui.closeFromManager();
+        SessionManager.notifyStateChanged();
+        return true;
     }
 
     public static boolean closeSharedTerminal(String instanceId) {
-        if (instanceId == null || instanceId.isEmpty()) return false;
-        SharedSession s;
-        synchronized (SHARED_SESSIONS) { s = SHARED_SESSIONS.get(instanceId); }
-        if (s == null) return false;
-        TermServer ts;
-        AtomicBoolean termStop;
-        int pid, fd;
-        synchronized (s.lock) {
-            ts = s.termServer;
-            termStop = s.userStopped;
-            pid = s.ptyPid;
-            fd = s.ptyFd;
-            s.termServer = null;
-            s.userStopped = null;
-            s.ptyPid = -1;
-            s.ptyFd = -1;
+        Session target = null;
+        synchronized (SESSIONS) {
+            for (Session s : SESSIONS) {
+                if (s.termId == 0 && s.instanceId.equals(instanceId) && s.phase != Phase.STOPPING) target = s;
+            }
         }
-        if (termStop != null) termStop.set(true);
-        if (pid > 0) ReliabilityMonitor.markUserKilledPid(pid);
-        if (ts == null && pid <= 0 && fd < 0) return false;
-        closeSharedTerminalUi(instanceId);
-        SessionManager.notifyStateChanged();
-        Thread t = new Thread(() -> {
-            if (ts != null) ts.close();
-            if (pid > 0) PtyBridge.killGroup(pid, true);
-            if (fd >= 0) PtyBridge.closeFd(fd);
-            AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "terminal", "Closed terminal session");
-            SessionManager.notifyStateChanged();
-        }, "CloseTerm-" + instanceId);
-        t.setDaemon(true);
-        t.start();
+        if (target == null || !stop(target)) return false;
+        sharedUi(instanceId, SharedTerminalUi::closeUi);
         return true;
     }
 
     static void closeInstanceTerminals(String instanceId) {
         if (instanceId == null || instanceId.isEmpty()) return;
-        closeSharedTerminalUi(instanceId);
-        SharedSession s;
-        synchronized (SHARED_SESSIONS) { s = SHARED_SESSIONS.remove(instanceId); }
-        if (s != null) {
-            TermServer ts;
-            AtomicBoolean termStop;
-            int ptyPid, ptyFd;
-            synchronized (s.lock) {
-                ts = s.termServer;
-                termStop = s.userStopped;
-                s.termServer = null;
-                s.userStopped = null;
-                ptyPid = s.ptyPid;
-                s.ptyPid = -1;
-                ptyFd = s.ptyFd;
-                s.ptyFd = -1;
-            }
-            if (termStop != null) termStop.set(true);
-            if (ptyPid > 0) ReliabilityMonitor.markUserKilledPid(ptyPid);
-            if (ts != null) ts.close();
-            if (ptyPid > 0) PtyBridge.killGroup(ptyPid, true);
-            if (ptyFd >= 0) PtyBridge.closeFd(ptyFd);
+        List<Session> targets = new ArrayList<>();
+        synchronized (SESSIONS) {
+            for (Session s : SESSIONS) if (instanceId.equals(s.instanceId)) targets.add(s);
         }
-
-        List<DedicatedSession> toClose = new ArrayList<>();
-        synchronized (DEDICATED_SESSIONS) {
-            for (Iterator<DedicatedSession> it = DEDICATED_SESSIONS.iterator(); it.hasNext(); ) {
-                DedicatedSession ds = it.next();
-                if (instanceId.equals(ds.instanceId)) {
-                    it.remove();
-                    toClose.add(ds);
-                }
-            }
-        }
-        for (DedicatedSession ds : toClose) {
-            DedicatedTerminalUi ui = ds.currentAliveUi();
-            ds.closeSync();
-            if (ui != null) ui.closeFromManager();
-        }
+        for (Session s : targets) stop(s);
+        sharedUi(instanceId, SharedTerminalUi::closeUi);
+        for (Session s : targets) s.done.join();
     }
 
-    /* ---------------- Dedicated CLI PTY Session Ownership ---------------- */
-
-    static void attachOrStartDedicated(Context ctx, int termId, Instance inst, AppCatalog.LinuxApp app,
-                                       Uri intentData, DedicatedTerminalUi ui) {
-        if (ctx == null || inst == null || app == null || ui == null) return;
-        DedicatedSession existing = null;
-        DedicatedSession created = null;
-        synchronized (DEDICATED_SESSIONS) {
-            for (DedicatedSession ds : DEDICATED_SESSIONS) {
-                if (ds.termId == termId && !ds.cleaned.get()) {
-                    existing = ds;
-                    break;
-                }
-            }
-            if (existing == null) {
-                created = new DedicatedSession(termId, inst.id, app.key, app.name, intentData, ui);
-                DEDICATED_SESSIONS.add(created);
-            }
-        }
-
-        if (existing != null) {
-            String url;
-            boolean exited;
-            String err;
-            String errToast;
-            ReliabilityMonitor.Incident inc;
-            synchronized (existing.lock) {
-                existing.uiRef = new WeakReference<>(ui);
-                url = existing.pageUrl;
-                exited = existing.exited;
-                err = existing.startError;
-                errToast = existing.startErrorToast;
-                inc = existing.sigkillIncident;
-            }
-            if (url != null && !exited) {
-                ui.onReady(existing.instanceId, url);
-            }
-            if (exited) {
-                ui.onExited(inc);
-            } else if (err != null) {
-                ui.onStartFailed(err, errToast);
-            }
-            return;
-        }
-
-        SessionManager.notifyStateChanged();
-        ReliabilityUi.maybeWarnHeavyWorkload(ctx);
-        String script = AppCatalog.buildLaunchScript(ctx, inst, app);
-        String launchCmd = DesktopEntryLogic.extractExecLine(script, app.execClean);
-        startDedicatedScript(ctx.getApplicationContext(), created, inst, script, launchCmd);
-    }
-
-    private static void startDedicatedScript(Context appCtx, DedicatedSession sess, Instance inst,
-                                             String script, String launchCmd) {
-        final String srcLabel = (sess.title != null && !sess.title.isEmpty())
-            ? sess.title
-            : ((sess.appKey != null && !sess.appKey.isEmpty()) ? sess.appKey : I18n.t(S.rel_src_terminal));
-        LinuxService.ensureInstanceRunning(appCtx, inst.id, ok -> {
-            if (sess.cleaned.get()) return;
-            SessionManager.InstanceSession runningSess = ok ? SessionManager.getRunningSession(inst.id) : null;
-            if (runningSess == null) {
-                String status = I18n.t(S.term_start_failed);
-                String toast = I18n.t(S.term_err_open_instance);
-                synchronized (sess.lock) {
-                    sess.exited = true;
-                    sess.startError = status;
-                    sess.startErrorToast = toast;
-                }
-                AppLogStore.append(inst.id, AppLogStore.CAT_EVENT, "terminal",
-                    "Dedicated terminal failed to open instance: " + srcLabel);
-                SessionManager.notifyStateChanged();
-                DedicatedTerminalUi ui = sess.currentAliveUi();
-                if (ui != null) ui.onStartFailed(status, toast);
-                return;
-            }
-            Thread spawner = new Thread(() -> {
-                if (sess.cleaned.get()) return;
-                try {
-                    GuestLaunchSpec spec = runningSess.resources.display().prepareTerminal()
-                        ? runningSess.captureLaunchSpec(appCtx) : null;
-                    if (sess.cleaned.get()) return;
-                    if (spec != null) GuestFsSync.syncGuestTimezone(appCtx, new File(spec.rootfsPath));
-                    GuestProcessLauncher.SpawnedProcess proc = spec != null && !sess.cleaned.get()
-                            && SessionManager.getRunningSession(inst.id) == runningSess
-                        ? GuestProcessLauncher.spawnPty(appCtx, spec, script, 80, 24) : null;
-                    if (proc == null) {
-                        String status = I18n.t(S.term_start_failed);
-                        synchronized (sess.lock) {
-                            sess.exited = true;
-                            sess.startError = status;
-                        }
-                        AppLogStore.append(inst.id, AppLogStore.CAT_EVENT, "terminal",
-                            "Dedicated terminal spawn failed: " + srcLabel);
-                        SessionManager.notifyStateChanged();
-                        DedicatedTerminalUi ui = sess.currentAliveUi();
-                        if (ui != null) ui.onStartFailed(status, null);
-                        return;
-                    }
-
-                    int fd = proc.fd;
-                    int pid = proc.pid;
-                    final long startElapsedMs = SystemClock.elapsedRealtime();
-                    final TermServer ts;
-                    synchronized (sess.lock) {
-                        if (sess.cleaned.get()) {
-                            PtyBridge.killGroup(pid, true);
-                            PtyBridge.closeFd(fd);
-                            return;
-                        }
-                        ts = new TermServer(appCtx.getAssets(), fd);
-                        sess.fd = fd;
-                        sess.pid = pid;
-                        sess.server = ts;
-                        sess.pageUrl = ts.pageUrl();
-                        sess.reaped.set(false);
-                        sess.userStopped = false;
-                    }
-
-                    AppLogStore.append(inst.id, AppLogStore.CAT_EVENT, "terminal",
-                        "Opened dedicated terminal: " + srcLabel + " (pid=" + pid + ")");
-                    ts.setOnExit(() -> {
-                        int fdToClose = -1;
-                        TermServer srvToClose = null;
-                        synchronized (sess.lock) {
-                            sess.exited = true;
-                            if (sess.server == ts) {
-                                srvToClose = sess.server;
-                                sess.server = null;
-                                fdToClose = sess.fd;
-                                sess.fd = -1;
-                            }
-                        }
-                        if (srvToClose != null) srvToClose.close();
-                        long detailed = (sess.reaped.compareAndSet(false, true) && pid > 0)
-                            ? PtyBridge.waitPidDetailed(pid) : 0L;
-                        if (fdToClose >= 0) PtyBridge.closeFd(fdToClose);
-                        long uptimeMs = Math.max(0L, SystemClock.elapsedRealtime() - startElapsedMs);
-                        int rc = PtyBridge.exitCodeOf(detailed);
-                        boolean wasSignaled = PtyBridge.wasSignaled(detailed);
-                        int sig = AppLogStore.signalNumberOf(rc, wasSignaled);
-                        boolean userStop = sess.userStopped || ReliabilityMonitor.wasRecentlyUserKilled(pid);
-                        AppLogStore.append(inst.id, AppLogStore.CAT_EVENT, "terminal",
-                            "Dedicated terminal exited: " + srcLabel + " ("
-                            + AppLogStore.formatExitDetails(pid, rc, wasSignaled, sig, uptimeMs, userStop) + ")");
-                        if (rc != 0 && !userStop) {
-                            List<String> tailLines = DiagnosticsLogic.extractBoundedTailLines(
-                                ts.recentTextTail(4096), AppLogStore.MAX_ABNORMAL_EXIT_TAIL_LINES,
-                                AppLogStore.MAX_ABNORMAL_EXIT_LINE_CHARS);
-                            AppLogStore.recordAbnormalExit(
-                                inst.id, srcLabel, pid, rc, wasSignaled, sig, uptimeMs, launchCmd, tailLines);
-                            int appLogStart = Math.max(0, tailLines.size() - 15);
-                            for (int i = appLogStart; i < tailLines.size(); i++) {
-                                AppLogStore.append(inst.id, AppLogStore.CAT_APP, srcLabel, tailLines.get(i));
-                            }
-                        }
-                        ReliabilityMonitor.Incident inc = null;
-                        if (rc == 137 && !userStop) {
-                            inc = ReliabilityMonitor.recordSigkill(
-                                appCtx, srcLabel, inst.id, detailed, true, false, ts.recentTextTail(2048));
-                        }
-                        synchronized (sess.lock) { sess.sigkillIncident = inc; }
-                        SessionManager.notifyStateChanged();
-                        DedicatedTerminalUi curUi = sess.currentAliveUi();
-                        if (curUi != null) {
-                            curUi.onExited(inc);
-                        }
-                    });
-
-                    SessionManager.notifyStateChanged();
-                    DedicatedTerminalUi ui = sess.currentAliveUi();
-                    if (ui != null && !sess.exited) ui.onReady(inst.id, sess.pageUrl);
-                } catch (Throwable t) {
-                    Log.e(TAG, "startDedicatedScript failed for " + srcLabel, t);
-                    String errMsg = (t.getMessage() != null && !t.getMessage().isEmpty())
-                        ? t.getMessage() : t.getClass().getSimpleName();
-                    AppLogStore.append(inst.id, AppLogStore.CAT_EVENT, "terminal",
-                        "Dedicated terminal start failed (" + srcLabel + "): " + errMsg);
-                    String status = I18n.t(S.term_start_failed_detail, t.getMessage());
-                    synchronized (sess.lock) {
-                        sess.exited = true;
-                        sess.startError = status;
-                    }
-                    SessionManager.notifyStateChanged();
-                    DedicatedTerminalUi ui = sess.currentAliveUi();
-                    if (ui != null) ui.onStartFailed(status, null);
-                }
-            }, "StartDedicatedTerm-" + sess.termId);
-            spawner.setDaemon(true);
-            spawner.start();
-        });
-    }
-
-    /**
-     * Detaches a {@link TerminalActivity} instance from its dedicated CLI session.
-     * When {@code userFinished} is false (e.g. hardware keyboard hotplug / configuration change /
-     * Activity recreation), the PTY process and {@link TermServer} remain alive for reattachment.
-     */
-    static void detachDedicatedUi(int termId, DedicatedTerminalUi ui, boolean userFinished) {
-        if (termId <= 0) return;
-        if (userFinished) {
-            closeDedicatedTerminal(termId);
-            return;
-        }
-        synchronized (DEDICATED_SESSIONS) {
-            for (DedicatedSession ds : DEDICATED_SESSIONS) {
-                if (ds.termId == termId) {
-                    synchronized (ds.lock) {
-                        if (ds.uiRef != null && ds.uiRef.get() == ui) {
-                            ds.uiRef = null;
-                        }
-                    }
-                    break;
-                }
-            }
-        }
-    }
-
-    static List<TerminalActivity.DedicatedTerminalInfo> listDedicatedTerminals(String instIdFilter) {
-        List<TerminalActivity.DedicatedTerminalInfo> out = new ArrayList<>();
-        synchronized (DEDICATED_SESSIONS) {
-            for (Iterator<DedicatedSession> it = DEDICATED_SESSIONS.iterator(); it.hasNext(); ) {
-                DedicatedSession e = it.next();
-                if (e.cleaned.get()) {
-                    it.remove();
-                    continue;
-                }
-                if (e.exited) {
-                    if (e.currentAliveUi() == null) it.remove();
-                    continue;
-                }
-                if (instIdFilter != null && !instIdFilter.isEmpty() && !instIdFilter.equals(e.instanceId)) continue;
-                out.add(new TerminalActivity.DedicatedTerminalInfo(e.termId, e.instanceId, e.appKey, e.title, e.pid));
-            }
-        }
-        return out;
-    }
-
-    static int[] dedicatedTerminalPids() {
-        List<Integer> pids = new ArrayList<>();
-        synchronized (DEDICATED_SESSIONS) {
-            for (Iterator<DedicatedSession> it = DEDICATED_SESSIONS.iterator(); it.hasNext(); ) {
-                DedicatedSession e = it.next();
-                if (e.cleaned.get()) {
-                    it.remove();
-                    continue;
-                }
-                if (!e.exited && e.pid > 0) pids.add(e.pid);
-            }
-        }
-        int[] out = new int[pids.size()];
-        for (int i = 0; i < pids.size(); i++) out[i] = pids.get(i);
-        return out;
-    }
-
-    static DedicatedLaunchTarget findDedicatedForBringToFront(int termId) {
-        if (termId <= 0) return null;
-        synchronized (DEDICATED_SESSIONS) {
-            for (Iterator<DedicatedSession> it = DEDICATED_SESSIONS.iterator(); it.hasNext(); ) {
-                DedicatedSession e = it.next();
-                if (e.cleaned.get()) { it.remove(); continue; }
-                if (e.termId == termId) {
-                    DedicatedTerminalUi ui = e.currentAliveUi();
-                    Activity act = ui != null ? ui.activity() : null;
-                    if (e.exited && act == null) {
-                        it.remove();
-                        return null;
-                    }
-                    return new DedicatedLaunchTarget(e.termId, e.instanceId, e.appKey, e.intentData, act);
-                }
-            }
-        }
+    private static Session dedicated(int termId) {
+        if (termId > 0) for (Session s : SESSIONS) if (s.termId == termId) return s;
         return null;
     }
 
+    static void detachDedicatedUi(int termId, DedicatedTerminalUi ui, boolean userFinished) {
+        Session s;
+        synchronized (SESSIONS) {
+            s = dedicated(termId);
+            if (s == null || s.ui.get() != ui) return;
+            s.ui.clear();
+        }
+        if (userFinished) stop(s);
+    }
+
     static boolean closeDedicatedTerminal(int termId) {
-        if (termId <= 0) return false;
-        DedicatedSession removed = null;
-        synchronized (DEDICATED_SESSIONS) {
-            for (Iterator<DedicatedSession> it = DEDICATED_SESSIONS.iterator(); it.hasNext(); ) {
-                DedicatedSession e = it.next();
-                if (e.termId == termId) {
-                    removed = e;
-                    it.remove();
-                    break;
-                }
+        Session s;
+        synchronized (SESSIONS) { s = dedicated(termId); }
+        return s != null && stop(s);
+    }
+
+    static DedicatedLaunchTarget findDedicatedForBringToFront(int termId) {
+        synchronized (SESSIONS) {
+            Session s = dedicated(termId);
+            if (s == null || s.phase == Phase.STOPPING) return null;
+            DedicatedTerminalUi ui = s.ui.get();
+            Activity act = ui != null && ui.isAlive() ? ui.activity() : null;
+            return new DedicatedLaunchTarget(termId, s.instanceId, s.appKey, s.intentData, act);
+        }
+    }
+
+    public static List<SharedTerminalInfo> listSharedTerminals(String filter) {
+        List<SharedTerminalInfo> out = new ArrayList<>();
+        synchronized (SESSIONS) {
+            for (Session s : SESSIONS) {
+                if (s.termId != 0 || s.phase != Phase.OPEN) continue;
+                if (filter != null && !filter.isEmpty() && !filter.equals(s.instanceId)) continue;
+                int pid = s.pid();
+                if (pid > 0) out.add(new SharedTerminalInfo(s.instanceId, s.title, pid));
             }
         }
-        if (removed == null) return false;
-        DedicatedTerminalUi ui = removed.currentAliveUi();
-        removed.closeAsync();
-        if (ui != null) ui.closeFromManager();
-        SessionManager.notifyStateChanged();
-        return true;
+        return out;
+    }
+
+    static List<TerminalActivity.DedicatedTerminalInfo> listDedicatedTerminals(String filter) {
+        List<TerminalActivity.DedicatedTerminalInfo> out = new ArrayList<>();
+        synchronized (SESSIONS) {
+            for (Session s : SESSIONS) {
+                if (s.termId == 0 || s.phase == Phase.STOPPING || s.phase == Phase.SETTLED) continue;
+                if (filter != null && !filter.isEmpty() && !filter.equals(s.instanceId)) continue;
+                out.add(new TerminalActivity.DedicatedTerminalInfo(s.termId, s.instanceId, s.appKey, s.title, s.pid()));
+            }
+        }
+        return out;
+    }
+
+    static int[] terminalPids() {
+        synchronized (SESSIONS) {
+            return SESSIONS.stream().mapToInt(Session::pid).filter(pid -> pid > 0).toArray();
+        }
     }
 }
