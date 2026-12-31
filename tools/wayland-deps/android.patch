@@ -83,13 +83,29 @@
 @@ -215 +226 @@
 -	} else {
 +	} else if (prev_action.sa_handler != SIG_IGN) {
-@@ -223,0 +235,7 @@
+@@ -219,0 +231,7 @@
++static void buffer_post_invalid_fd(struct wlr_shm_buffer *buffer) {
++	if (buffer->resource) {
++		wl_resource_post_error(buffer->resource, WL_SHM_ERROR_INVALID_FD,
++			"error accessing SHM buffer");
++	}
++}
++
+@@ -223,0 +242,11 @@
 +	// A short final page reads as zeros and never triggers SIGBUS.
 +	struct stat st;
-+	if ((flags & WLR_BUFFER_DATA_PTR_ACCESS_WRITE) || buffer->pool->mapping->faulted ||
++	if (flags & WLR_BUFFER_DATA_PTR_ACCESS_WRITE) {
++		return false;
++	}
++	if (buffer->pool->mapping->faulted ||
 +			fstat(buffer->pool->fd, &st) < 0 || (S_ISREG(st.st_mode) &&
 +			st.st_size < buffer->offset + (off_t)buffer->stride * buffer->base.height)) {
++		buffer_post_invalid_fd(buffer);
 +		return false;
++	}
+@@ -279,0 +309,3 @@
++	if (buffer->sigbus_data.mapping->faulted) {
++		buffer_post_invalid_fd(buffer);
 +	}
 --- wlr_shm.h
 +++ wlr_shm.h

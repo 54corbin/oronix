@@ -73,7 +73,6 @@ static void cursor_commit(struct wl_listener *l, void *data) {
                                            b->width, b->height, format == DRM_FORMAT_XRGB8888)) {
             cursor_pix_unref(d->pixels);
             d->pixels = NULL;
-            wl_client_post_implementation_error(wl_resource_get_client(s->resource), "unreadable cursor");
         }
     }
     wlr_buffer_end_data_ptr_access(b);

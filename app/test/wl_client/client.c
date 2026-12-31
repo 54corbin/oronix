@@ -601,7 +601,9 @@ static void transitions(struct client *c, struct xdg_surface *parent, struct xdg
     sync_client(c);
 }
 
-static void run(int truncate_shm) {
+enum shm_case { VALID, SHORT_LAST_PAGE, TRUNCATED_DURING_UPLOAD };
+
+static void run(enum shm_case truncate_shm) {
     static const struct xdg_surface_listener xdg_listener = { .configure = configure };
     static const struct xdg_toplevel_listener top_listener = { .configure = size };
     static const struct zxdg_toplevel_decoration_v1_listener deco_listener = { .configure = deco_configure };
@@ -641,11 +643,19 @@ static void run(int truncate_shm) {
         struct wl_shm_pool *pool = wl_shm_create_pool(c.shm, fd, bytes);
         struct wl_buffer *b = wl_shm_pool_create_buffer(pool, 1, 320, 200, 1280, WL_SHM_FORMAT_XRGB8888);
         wl_shm_pool_destroy(pool);
-        host_truncate_during_upload(fd);
+        if (truncate_shm == SHORT_LAST_PAGE) {
+            assert(!ftruncate(fd, bytes - 1));
+        } else {
+            host_truncate_during_upload(fd);
+        }
         wl_surface_attach(c.surface, b, 0, 0);
         wl_surface_commit(c.surface);
         while (wl_display_roundtrip(c.display) >= 0) {}
         assert(wl_display_get_error(c.display) == EPROTO);
+        const struct wl_interface *iface = NULL;
+        uint32_t id = 0;
+        assert(wl_display_get_protocol_error(c.display, &iface, &id) == WL_SHM_ERROR_INVALID_FD);
+        assert(iface == &wl_buffer_interface && id == wl_proxy_get_id((struct wl_proxy *)b));
         close(fd);
         wl_buffer_destroy(b);
     } else {
@@ -675,7 +685,8 @@ static void run(int truncate_shm) {
 }
 
 int main(void) {
-    run(1);
-    run(0);
+    run(SHORT_LAST_PAGE);
+    run(TRUNCATED_DURING_UPLOAD);
+    run(VALID);
     return 0;
 }
