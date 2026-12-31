@@ -9,7 +9,6 @@ import android.util.SparseIntArray;
 import android.view.Choreographer;
 import android.view.Surface;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.display.WaylandWindowRegistry;
@@ -39,9 +38,7 @@ public final class DesktopSessionHost implements
     private final SparseBooleanArray hostedWinIds = new SparseBooleanArray();
     private final SparseIntArray popupToWin = new SparseIntArray();
 
-    /* Pure leaf lock for atomic ownerToken handoff during sink open/close. */
-    private final Object sinkTokenLock = new Object();
-    private volatile long ownerToken = 0L;
+    private final DesktopSink sink = new DesktopSink(this::stopWmAndIpc);
 
     private int canvasW, canvasH;
     private int densityDpi = 160;
@@ -54,7 +51,7 @@ public final class DesktopSessionHost implements
     private boolean paused = true;
     private boolean destroyed = false;
     private boolean bridgeRegistered = false;
-    private final AtomicBoolean ipcStarted = new AtomicBoolean(false);
+    private boolean ipcStarted;
     private boolean wmConnected = false;
     private String wmClientName = "";
     private DesktopWmSupervisor.State lastSupState = DesktopWmSupervisor.State.IDLE;
@@ -77,8 +74,7 @@ public final class DesktopSessionHost implements
     int getEffectiveImeWinId() { return imeTargetWinId > 0 ? imeTargetWinId : focusedWinId; }
     boolean isWmConnected() { return !destroyed && wmConnected; }
     boolean hasOpenPopups() { return popupToWin.size() > 0; }
-    @Override public long ownerToken() { return ownerToken; }
-    boolean isSinkOpen() { return ownerToken > 0L; }
+    @Override public long ownerToken() { return sink.token(); }
 
     boolean belongsToThisInstance(String winInstId) {
         if (instanceId.isEmpty()) return false;
@@ -97,20 +93,10 @@ public final class DesktopSessionHost implements
         }
         WaylandWindowRegistry.detachAllLocalActivitiesForDesktop(instanceId);
         int fps = Math.max(30, Math.min(240, Math.round(refreshHz > 0f ? refreshHz : 60f)));
-        long prevTok;
-        synchronized (sinkTokenLock) { prevTok = ownerToken; }
         long tok = WaylandServer.openStreamSinkEx(
             desktopSurface, cursorParentSurface, width, height, fps,
-            WaylandServer.SINK_MODE_DESKTOP, prevTok);
-        if (tok <= 0L) {
-            if (prevTok > 0L) {
-                synchronized (sinkTokenLock) {
-                    if (ownerToken == prevTok) ownerToken = 0L;
-                }
-            }
-            return false;
-        }
-        synchronized (sinkTokenLock) { ownerToken = tok; }
+            WaylandServer.SINK_MODE_DESKTOP, sink.token());
+        if (!sink.opened(tok)) return false;
         canvasW = width;
         canvasH = height;
         densityDpi = dpi > 0 ? dpi : 160;
@@ -134,13 +120,12 @@ public final class DesktopSessionHost implements
             tok, hostSockPath, canvasW, canvasH, densityDpi, refreshMhz,
             safeL, safeT, safeR, safeB, imeBottom, outFlags);
         if (!ok) {
-            ipcStarted.set(false);
             lastSupState = DesktopWmSupervisor.State.FAILED;
             lastSupDetail = "ipc_bind_failed";
             act.onWmOverlayState(false, "", lastSupState, lastSupDetail);
             return;
         }
-        ipcStarted.set(true);
+        ipcStarted = true;
         supervisor.start();
     }
 
@@ -150,7 +135,7 @@ public final class DesktopSessionHost implements
         canvasH = height;
         if (dpi > 0) densityDpi = dpi;
         if (refreshHz > 0f) refreshMhz = Math.max(30000, Math.round(refreshHz * 1000f));
-        long tok = ownerToken;
+        long tok = sink.token();
         if (tok > 0L) WaylandServer.desktopResizeSink(tok, width, height);
         sendOutputToWm();
         kickVsync();
@@ -177,7 +162,7 @@ public final class DesktopSessionHost implements
     }
 
     private void sendOutputToWm() {
-        if (destroyed || !ipcStarted.get() || canvasW <= 0 || canvasH <= 0) return;
+        if (destroyed || !ipcStarted || canvasW <= 0 || canvasH <= 0) return;
         int flags = imeVisible ? DesktopWmLogic.OUT_FLAG_IME_VISIBLE : 0;
         WaylandServer.wmIpcSendOutput(
             canvasW, canvasH, densityDpi, refreshMhz, safeL, safeT, safeR, safeB, imeBottom, flags);
@@ -185,7 +170,7 @@ public final class DesktopSessionHost implements
 
     void setPaused(boolean isPaused) {
         paused = isPaused;
-        long tok = ownerToken;
+        long tok = sink.token();
         if (isPaused) {
             cancelScheduledFrame();
             if (tok > 0L) WaylandServer.desktopSetPaused(tok, true);
@@ -197,8 +182,9 @@ public final class DesktopSessionHost implements
 
     void retryWm() {
         if (destroyed) return;
-        long tok = ownerToken;
-        if (!ipcStarted.get() && tok > 0L) {
+        long tok = sink.token();
+        if (tok <= 0L) return;
+        if (!ipcStarted) {
             startIpcAndSupervisor(tok);
         } else {
             supervisor.retry();
@@ -206,28 +192,17 @@ public final class DesktopSessionHost implements
     }
 
     boolean closeSinkBounded(boolean notifyRestore, int maxWaitMs) {
-        cancelScheduledFrame();
-        long tok;
-        synchronized (sinkTokenLock) {
-            tok = ownerToken;
-            ownerToken = 0L;
-        }
+        long tok = sink.close();
         return tok <= 0L || WaylandServer.closeStreamSinkTokenBounded(tok, notifyRestore, maxWaitMs);
     }
 
-    private void stopIpc() {
-        if (ipcStarted.compareAndSet(true, false)) {
-            WaylandServer.wmIpcStop(ownerToken);
-        }
-        wmConnected = false;
-        wmClientName = "";
-    }
-
-    /** Stops WM child process and IPC server before closing the GPU sink (anti-ANR order). */
-    void stopWmAndIpc() {
+    private void stopWmAndIpc(long tok) {
         cancelScheduledFrame();
         supervisor.stop();
-        stopIpc();
+        if (ipcStarted) WaylandServer.wmIpcStop(tok);
+        ipcStarted = false;
+        wmConnected = false;
+        wmClientName = "";
         hostedWinIds.clear();
         clearFocusState();
     }
@@ -242,13 +217,8 @@ public final class DesktopSessionHost implements
     void destroy() {
         if (destroyed) return;
         destroyed = true;
-        cancelScheduledFrame();
-        supervisor.stop();
-        stopIpc();
         unregisterBridgeForExit();
         closeSinkBounded(false, 150);
-        clearFocusState();
-        hostedWinIds.clear();
         decoCache.clear();
         popupToWin.clear();
     }
@@ -275,13 +245,13 @@ public final class DesktopSessionHost implements
     }
 
     private void scheduleFrame() {
-        if (destroyed || paused || frameScheduled || ownerToken <= 0L) return;
+        if (destroyed || paused || frameScheduled || sink.token() <= 0L) return;
         frameScheduled = true;
         Choreographer.getInstance().postFrameCallback(this);
     }
 
     void kickVsync() {
-        if (destroyed || paused || ownerToken <= 0L) return;
+        if (destroyed || paused || sink.token() <= 0L) return;
         if (wmKickFrames < 2) wmKickFrames = 2;
         scheduleFrame();
     }
@@ -290,7 +260,7 @@ public final class DesktopSessionHost implements
     public void doFrame(long nowNs) {
         frameScheduled = false;
         if (destroyed || paused) return;
-        long tok = ownerToken;
+        long tok = sink.token();
         if (tok <= 0L) return;
 
         boolean clientNeeds = clientVsyncRequested;
@@ -304,7 +274,7 @@ public final class DesktopSessionHost implements
         }
 
         if (wmKickFrames > 0) wmKickFrames--;
-        if (!destroyed && !paused && ownerToken == tok
+        if (!destroyed && !paused && sink.token() == tok
                 && (wmWants || clientVsyncRequested || wmKickFrames > 0)) {
             scheduleFrame();
         }
@@ -530,7 +500,7 @@ public final class DesktopSessionHost implements
     public void onDesktopVsyncRequest() {
         if (destroyed) return;
         clientVsyncRequested = true;
-        if (paused || ownerToken <= 0L) return;
+        if (paused || sink.token() <= 0L) return;
         scheduleFrame();
     }
 

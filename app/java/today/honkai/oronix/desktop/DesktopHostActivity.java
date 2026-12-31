@@ -616,7 +616,6 @@ public final class DesktopHostActivity extends Activity implements
         SurfaceControl sc = desktopSc;
         Surface surf = desktopSurface;
         detachChildSurfaceRefs(sc);
-        if (sessionHost != null) sessionHost.stopWmAndIpc();
         boolean drained = sessionHost == null || sessionHost.closeSinkBounded(notifyRestore, 150);
         if (drained) releaseChildSurface(surf, sc);
     }
@@ -645,7 +644,6 @@ public final class DesktopHostActivity extends Activity implements
         int preferredWinId = sessionHost != null ? sessionHost.focusedWinId : 0;
         String instId = sessionHost != null ? sessionHost.instanceId : "";
         if (sessionHost != null) {
-            sessionHost.stopWmAndIpc();
             sessionHost.unregisterBridgeForExit();
             teardownSurfaceSink(false);
             sessionHost.destroy();
