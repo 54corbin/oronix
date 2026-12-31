@@ -56,12 +56,18 @@ static const struct cb_mid_entry k_cb_mids[] = {
     { &g_mid_wm_host_action,  "onWmHostAction",           "(II)V" },
 };
 
-void cb_init_mids(JNIEnv *env, jclass cls) {
-    if (!env || !cls || !(*env)->GetStaticMethodID) return;
+int cb_init_mids(JNIEnv *env, jclass cls) {
+    if (!env || !cls || !(*env)->GetStaticMethodID) return 0;
     for (size_t i = 0; i < sizeof(k_cb_mids) / sizeof(k_cb_mids[0]); i++) {
-        jmethodID mid = (*env)->GetStaticMethodID(env, cls, k_cb_mids[i].name, k_cb_mids[i].sig);
-        __atomic_store_n(k_cb_mids[i].slot, mid, __ATOMIC_RELEASE);
+        const struct cb_mid_entry *m = &k_cb_mids[i];
+        *m->slot = (*env)->GetStaticMethodID(env, cls, m->name, m->sig);
+        if (!*m->slot || (*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+            LOGE("Missing Wayland callback %s%s", m->name, m->sig);
+            return 0;
+        }
     }
+    return 1;
 }
 
 void cb_reset_on_stop(void) {
@@ -70,7 +76,7 @@ void cb_reset_on_stop(void) {
     g_desktop_vsync_pending = 0;
     g_desktop_vsync_req_us = 0;
     for (size_t i = 0; i < sizeof(k_cb_mids) / sizeof(k_cb_mids[0]); i++) {
-        __atomic_store_n(k_cb_mids[i].slot, NULL, __ATOMIC_RELEASE);
+        *k_cb_mids[i].slot = NULL;
     }
 }
 

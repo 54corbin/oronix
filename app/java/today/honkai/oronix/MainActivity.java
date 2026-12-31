@@ -974,16 +974,21 @@ public final class MainActivity extends OronixActivity {
     }
 
     private void confirmRestartWayland() {
-        if (!WaylandServer.isRunning()) {
+        if (!WaylandServer.hasHolders()) {
             Toast.makeText(this, I18n.t(S.main_wl_not_running), Toast.LENGTH_SHORT).show();
             return;
         }
-        UiKit.styledConfirmDialog(this, p, I18n.t(S.main_restart_wl_title),
-            I18n.t(S.main_restart_wl_msg),
-            I18n.t(S.main_restart_btn), true, () -> AsyncActionRunner.runAsync(this,
-                () -> WaylandServer.restart(getApplicationContext()),
-                ok -> renderCurrentTab(true),
-                error -> AsyncActionRunner.showError(this, p, null, error)));
+        long observedGeneration = WaylandServer.currentGeneration();
+        Runnable restart = () -> AsyncActionRunner.runAsync(this,
+            () -> WaylandServer.restart(getApplicationContext(), observedGeneration),
+            ok -> {
+                if (!ok) Toast.makeText(this, I18n.t(S.svc_err_wayland), Toast.LENGTH_SHORT).show();
+                renderCurrentTab(true);
+            },
+            error -> AsyncActionRunner.showError(this, p, I18n.t(S.svc_err_wayland), error));
+        if (observedGeneration == 0) restart.run();
+        else UiKit.styledConfirmDialog(this, p, I18n.t(S.main_restart_wl_title),
+            I18n.t(S.main_restart_wl_msg), I18n.t(S.main_restart_btn), true, restart);
     }
 
     private void openSettingsSearchTarget(String targetId) {

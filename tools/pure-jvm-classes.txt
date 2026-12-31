@@ -1,5 +1,6 @@
 # Pure-JVM production sources for check 3 of tools/check-arch.sh and javac, sorted by repo-relative path.
 app/java/today/honkai/oronix/I18n.java
+app/java/today/honkai/oronix/WaylandLifecycle.java
 app/java/today/honkai/oronix/api/ApiBridgeLogic.java
 app/java/today/honkai/oronix/api/ApiHostPolicy.java
 app/java/today/honkai/oronix/api/ApiServerLogic.java

@@ -86,6 +86,7 @@ WLCS_PLUGIN_OBJ := build/obj/host/wlcs/wlcs_oronix.o
 WLCS_PLUGIN_SO := build/host/libwlcs_oronix.so
 WLCS_DEPS := $(WL_CORE_PIC_OBJS:.o=.d) $(WL_HARNESS_PIC_OBJ:.o=.d) $(WLCS_PLUGIN_OBJ:.o=.d)
 WL_TESTS := \
+	wl_run_test \
 	wl_pointer_constraints_test \
 	wl_glock_decouple_test \
 	wl_input_gestures_test \
@@ -191,9 +192,11 @@ build/obj/host/tests/%.o: app/test/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(HOST_WL_CFLAGS) -c $< -o $@
 
+build/wl_run_test: private WL_WRAP = -Wl,--wrap=poll,--wrap=__poll_chk
+build/wl_run_test: private WL_WRAP += -Wl,--wrap=listen,--wrap=eventfd,--wrap=write,--wrap=read,--wrap=__read_chk,--wrap=lstat,--wrap=unlink
 $(WL_TEST_BINS): build/%: build/obj/host/tests/%.o $(WL_HARNESS_OBJ) build/libwlcore_host.a
 	@mkdir -p $(dir $@)
-	$(CC) $< $(WL_HARNESS_OBJ) build/libwlcore_host.a -pthread -o $@
+	$(CC) $< $(WL_HARNESS_OBJ) build/libwlcore_host.a $(WL_WRAP) -pthread -o $@
 
 build/obj/host/gpu/wlgpu_sc.o: app/jni/gpu/wlgpu_sc.c
 	@mkdir -p $(dir $@)

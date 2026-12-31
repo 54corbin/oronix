@@ -40,12 +40,18 @@ static void clear_cb_recs(void) { g_ncb_recs = 0; }
 
 static jmethodID proto_get_mid(JNIEnv *e, jclass c, const char *name, const char *sig) {
     (void)e; (void)c; (void)sig;
+    if (strcmp(name, "onWindowOpen") == 0) return (jmethodID)MID_OPEN;
+    if (strcmp(name, "onWindowClose") == 0) return (jmethodID)MID_CLOSE;
+    if (strcmp(name, "onRequestVsync") == 0) return (jmethodID)MID_VSYNC;
+    if (strcmp(name, "onPopupOpen") == 0) return (jmethodID)MID_POPUP_OPEN;
+    if (strcmp(name, "onPopupClose") == 0) return (jmethodID)MID_POPUP_CLOSE;
+    if (strcmp(name, "onPointerLock") == 0) return (jmethodID)MID_PTR_LOCK;
     if (strcmp(name, "onWindowDecoration") == 0) return (jmethodID)MID_DECO;
     if (strcmp(name, "onWindowToplevelRequest") == 0) return (jmethodID)MID_TOPLEVEL_REQ;
     if (strcmp(name, "onWindowLimits") == 0) return (jmethodID)MID_TOPLEVEL_LIMITS;
     if (strcmp(name, "onDesktopVsyncRequest") == 0) return (jmethodID)MID_DESKTOP_VSYNC;
     if (strcmp(name, "onWindowModal") == 0) return (jmethodID)MID_MODAL;
-    return NULL;
+    return (jmethodID)99;
 }
 
 static void proto_call_void(JNIEnv *e, jclass c, jmethodID mid, va_list ap) {
@@ -101,17 +107,7 @@ static void init_proto_env(void) {
     };
     wl_test_jni_set_hooks(&h);
     g_cls = (jclass)1;
-    g_mid_open = (jmethodID)MID_OPEN;
-    g_mid_close = (jmethodID)MID_CLOSE;
-    g_mid_vsync = (jmethodID)MID_VSYNC;
-    g_mid_popup_open = (jmethodID)MID_POPUP_OPEN;
-    g_mid_popup_close = (jmethodID)MID_POPUP_CLOSE;
-    g_mid_ptr_lock = (jmethodID)MID_PTR_LOCK;
-    g_mid_modal = (jmethodID)MID_MODAL;
-    g_mid_deco_mode = (jmethodID)MID_DECO;
-    g_mid_toplevel_req = (jmethodID)MID_TOPLEVEL_REQ;
-    g_mid_toplevel_limits = (jmethodID)MID_TOPLEVEL_LIMITS;
-    g_mid_desktop_vsync = (jmethodID)MID_DESKTOP_VSYNC;
+    assert(cb_init_mids(&g_wl_jni_env, g_cls));
     g_disp_w = 1920; g_disp_h = 1080; g_disp_scale120 = 240; g_disp_refresh_mhz = 120000;
     clear_cb_recs();
 }

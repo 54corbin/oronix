@@ -4,15 +4,15 @@
 #include "wlbridge_priv.h"
 
 pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-JavaVM *g_jvm;
 jclass g_cls;
 
-int g_running;
+jlong g_running;
 int g_hud_enabled = 0;
 int g_allow_data_control = 0;
 int g_listen_fd = -1;
 int g_wake_fd = -1;
-pthread_t g_thread;
+/* Leaf lock. GPU callbacks can wake without holding g_lock. Pin the fd through write. */
+static pthread_mutex_t g_wake_lock = PTHREAD_MUTEX_INITIALIZER;
 char g_sock_path[256];
 int32_t g_disp_w = 1920, g_disp_h = 1080, g_disp_mm_w = 240, g_disp_mm_h = 150;
 int32_t g_disp_scale120 = 240, g_disp_refresh_mhz = 60000;
@@ -44,8 +44,8 @@ static uint8_t detect_box64_pid(pid_t pid) {
     return (strcmp(base, "box64") == 0 || strcmp(base, "oronix-box64") == 0) ? 1 : 0;
 }
 
-/* nativeStop joins this thread before closing the listener. Keep each new fd
- * private until the peer probe is complete and we can publish a whole client. */
+/* The loop owner closes the listener after return. Keep each new fd private
+ * until the peer probe is complete and we can publish a whole client. */
 static void accept_clients(int listener) {
     for (;;) {
         int fd = accept4(listener, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
@@ -73,13 +73,26 @@ static void accept_clients(int listener) {
     }
 }
 
+int set_wake_fd(int fd) {
+    pthread_mutex_lock(&g_wake_lock);
+    int old = g_wake_fd;
+    g_wake_fd = fd;
+    pthread_mutex_unlock(&g_wake_lock);
+    return old >= 0 && close(old) != 0 ? errno : 0;
+}
+
 void wake_server(void) {
-    int fd = __atomic_load_n(&g_wake_fd, __ATOMIC_ACQUIRE);
-    if (fd >= 0) {
+    int error = 0;
+    pthread_mutex_lock(&g_wake_lock);
+    if (g_wake_fd >= 0) {
         uint64_t one = 1;
-        ssize_t r = write(fd, &one, sizeof(one));
-        (void)r;
+        ssize_t n;
+        do n = write(g_wake_fd, &one, sizeof(one)); while (n < 0 && errno == EINTR);
+        /* EAGAIN means there is already a wake pending. */
+        if (n < 0 && errno != EAGAIN) error = errno;
     }
+    pthread_mutex_unlock(&g_wake_lock);
+    if (error) LOGE("Wayland wake failed: %s", strerror(error));
 }
 
 void wl_server_set_allow_data_control(int allow) {
@@ -389,22 +402,15 @@ static void client_read(int cidx) {
     client_flush(c);
 }
 
-void *server_loop(void *arg) {
-    (void)arg;
-    JNIEnv *env = NULL;
-    if ((*g_jvm)->AttachCurrentThread(g_jvm, &env, NULL) != JNI_OK) return NULL;
-    LOGI("Wayland server loop started on %s (%dx%d scale=%.3f %.1fHz)",
-         g_sock_path, g_disp_w, g_disp_h, (double)g_disp_scale120 / 120.0,
-         (double)g_disp_refresh_mhz / 1000.0);
-
-    for (;;) {
+int server_loop(JNIEnv *env) {
+    int error = 0;
+    pthread_mutex_lock(&g_lock);
+    while (g_running) {
         struct pollfd pfds[3 + MAX_CLIENTS + MAX_PENDING_RELS + MAX_CLIP_WRITES];
         int map[MAX_CLIENTS];
         int rel_map[MAX_PENDING_RELS];
         int cw_map[MAX_CLIP_WRITES];
         int nfds = 0, ncli = 0, nr = 0, ncw = 0, cr_idx = -1;
-        pthread_mutex_lock(&g_lock);
-        if (!g_running) { pthread_mutex_unlock(&g_lock); break; }
         pfds[nfds++] = (struct pollfd){ .fd = g_listen_fd, .events = POLLIN };
         pfds[nfds++] = (struct pollfd){ .fd = g_wake_fd, .events = POLLIN };
         for (int i = 0; i < MAX_CLIENTS; i++) {
@@ -430,7 +436,7 @@ void *server_loop(void *arg) {
             pfds[nfds++] = (struct pollfd){ .fd = g_clip_writes[i].fd, .events = POLLOUT };
         }
         int poll_ms = -1;
-        if (has_immediate_work_locked()) {
+        if (g_ncbs || has_immediate_work_locked()) {
             poll_ms = 0;
         } else {
             if (g_nsub_mbs > 0) {
@@ -455,20 +461,29 @@ void *server_loop(void *arg) {
         }
         pthread_mutex_unlock(&g_lock);
         drain_deferred_gpu_work();
-        drain_cbs(env);
 
         int pr = poll(pfds, (nfds_t)nfds, poll_ms);
+        int poll_error = errno;
+        pthread_mutex_lock(&g_lock);
+        if (!g_running) break;
         if (pr < 0) {
-            if (errno == EINTR) continue;
+            if (poll_error == EINTR) continue;
+            error = poll_error;
             break;
         }
-
-        pthread_mutex_lock(&g_lock);
-        if (!g_running) { pthread_mutex_unlock(&g_lock); break; }
+        short events = pfds[0].revents | pfds[1].revents;
+        if (events & (POLLNVAL | POLLERR | POLLHUP)) {
+            error = events & POLLNVAL ? EBADF : events & POLLHUP ? EPIPE : EIO;
+            break;
+        }
         if (pfds[1].revents & POLLIN) {
             uint64_t tmp;
-            ssize_t r = read(g_wake_fd, &tmp, sizeof(tmp));
-            (void)r;
+            ssize_t n;
+            do n = read(g_wake_fd, &tmp, sizeof(tmp)); while (n < 0 && errno == EINTR);
+            if (n != sizeof(tmp) && !(n < 0 && errno == EAGAIN)) {
+                error = n < 0 ? errno : EIO;
+                break;
+            }
         }
         /* Reap completed async GPU blit fences in reverse order before processing new reads */
         for (int i = nr - 1; i >= 0; i--) {
@@ -526,15 +541,16 @@ void *server_loop(void *arg) {
         }
         drain_pending_surface_ops();
         drain_external_vsyncs_locked(now_us());
+        if (!g_running) break;
         pthread_mutex_unlock(&g_lock);
         drain_deferred_gpu_work();
         drain_cbs(env);
         if (pfds[0].revents & POLLIN) accept_clients(pfds[0].fd);
+        pthread_mutex_lock(&g_lock);
     }
 
-    drain_deferred_gpu_work();
-    drain_cbs(env);
-    (*g_jvm)->DetachCurrentThread(g_jvm);
-    LOGI("Wayland server loop stopped");
-    return NULL;
+    g_running = 0;
+    pthread_mutex_unlock(&g_lock);
+    if (error) LOGE("Wayland server loop failed: %s", strerror(error));
+    return error;
 }

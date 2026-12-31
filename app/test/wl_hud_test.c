@@ -4,7 +4,7 @@
  * non-sticky mode switches (DMABUF -> SC_SHM -> DMABUF), subsurface dmabuf/SC-SHM
  * counted & popup/popup-subsurface excluded, wlgpu_has_sync_fd() bitmask states,
  * trylock busy returning -1L without blocking, invalid/destroyed winId returning 0L,
- * slot reuse zeroing, 0->1 mode clear, and nativeStop() disable.
+ * slot reuse zeroing, 0->1 mode clear, and nativeFinish() disable.
  */
 #include "wl_test_harness.h"
 #include <assert.h>
@@ -409,7 +409,7 @@ int main(void) {
     send_req(cidx, TL, 0, NULL); /* xdg_toplevel.destroy */
     assert(Java_today_honkai_oronix_WaylandServer_nativeWindowHudStats(&g_mock_env, g_cls, win_id) == (jlong)0);
 
-    /* === TEST 8: Slot reuse zeroing & 0->1 mode clear & nativeStop disable === */
+    /* === TEST 8: Slot reuse zeroing & 0->1 mode clear & nativeFinish disable === */
     const uint32_t SURF2 = 60, XSURF2 = 61, TL2 = 62;
     send_u32_1(cidx, COMP, 0, SURF2);
     send_u32_2(cidx, XDG, 2, XSURF2, SURF2);
@@ -529,11 +529,11 @@ int main(void) {
         assert(((gs >> 10) & 1) == 0);
     }
 
-    /* nativeStop() resets g_hud_enabled to 0 */
-    Java_today_honkai_oronix_WaylandServer_nativeStop(&g_mock_env, g_cls);
+    teardown_client(cidx, peer_fd);
+    wl_test_reset_server_state();
+    assert(Java_today_honkai_oronix_WaylandServer_nativeFinish(&g_mock_env, (jclass)1) == 0);
     assert(__atomic_load_n(&g_hud_enabled, __ATOMIC_ACQUIRE) == 0);
 
-    teardown_client(cidx, peer_fd);
     printf("wl_hud_test: all checks passed\n");
     return 0;
 }

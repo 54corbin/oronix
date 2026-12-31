@@ -364,8 +364,8 @@ final class SessionSubsystems {
             }
 
             void ensureHealthy(Context ctx, String instanceId, File dir) {
-                boolean restarted = (!WaylandServer.isRunning() || !isWaylandSocketPresent(ctx))
-                    && WaylandServer.restartIfUnhealthy(ctx, instanceId);
+                long previous = WaylandServer.currentGeneration();
+                boolean restarted = WaylandServer.ensureRunning(ctx, instanceId) != previous;
                 if (dir == null) return;
                 boolean missing = WaylandServer.isGpuAvailable()
                     && (!new File(dir, GuestConfigLogic.WL_DMABUF_MARKER).isFile()

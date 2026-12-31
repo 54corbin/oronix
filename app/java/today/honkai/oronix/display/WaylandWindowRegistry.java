@@ -162,7 +162,7 @@ public final class WaylandWindowRegistry {
     public static void removeWindowListener(WaylandServer.WindowListener l) { if (l != null) WIN_LISTENERS.remove(l); }
     public static void notifyWindowChanged(int winId) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            WaylandServer.MAIN.post(() -> notifyWindowChanged(winId));
+            WaylandServer.WINDOW_EVENTS.execute(() -> notifyWindowChanged(winId));
             return;
         }
         for (WaylandServer.WindowListener l : WIN_LISTENERS) {
@@ -174,7 +174,6 @@ public final class WaylandWindowRegistry {
     static void notifyWindowActivated(int winId, String appKey, String appId, String instanceId) { for (WaylandServer.WindowListener l : WIN_LISTENERS) { try { l.onWindowActivated(winId, appKey, appId, instanceId); } catch (Throwable ignored) {} } }
 
     public static int windowCount() { return openWindowCount; }
-    public static void resetWindowCount() { openWindowCount = 0; }
     static void syncWindowCount() { openWindowCount = WINDOWS.size(); }
     static WindowEntry getWindowEntry(int winId) { return winId > 0 ? WINDOWS.get(winId) : null; }
     static boolean hasWindow(int winId) { return winId > 0 && WINDOWS.get(winId) != null; }
@@ -611,7 +610,7 @@ public final class WaylandWindowRegistry {
     static void removePendingLaunch(PendingLaunch pl) { synchronized (PENDING_LAUNCHES) { PENDING_LAUNCHES.remove(pl); } }
 
     public static void onServerStarted() {
-        WaylandServer.MAIN.post(() -> ExternalDisplayController.getInstance().onWaylandServerStarted());
+        ExternalDisplayController.getInstance().onWaylandServerStarted();
     }
 
     public static void clearAllOnStop() {
@@ -630,6 +629,7 @@ public final class WaylandWindowRegistry {
             if (e.activity != null) e.activity.closeFromServer();
         }
         WINDOWS.clear();
+        syncWindowCount();
         if (dh != null) {
             try { dh.onDesktopServerStopped(); } catch (Throwable ignored) {}
         }
@@ -638,6 +638,7 @@ public final class WaylandWindowRegistry {
     public static String registerActivity(int winId, WaylandActivity act) {
         if (ExternalDisplayController.isProjecting() || isDesktopHosted(winId)) return null;
         WindowEntry e = WINDOWS.get(winId);
+        if (!WaylandServer.isRunning()) return null;
         if (e == null) return WaylandTaskController.tryRegisterHandoffActivity(winId, act);
         if (e.externalHost != null) return null;
         WaylandTaskController.cancelLaunchWatchdog(e);
@@ -732,7 +733,7 @@ public final class WaylandWindowRegistry {
     }
 
     public static void onWindowTitle(int winId, String title) {
-        WaylandServer.MAIN.post(() -> {
+        WaylandServer.WINDOW_EVENTS.execute(() -> {
             WindowEntry e = WINDOWS.get(winId);
             if (e == null) return;
             e.title = (title != null && !title.isEmpty()) ? title : ("Linux #" + winId);
@@ -741,7 +742,7 @@ public final class WaylandWindowRegistry {
     }
 
     public static void onWindowAppId(int winId, String appId) {
-        WaylandServer.MAIN.post(() -> {
+        WaylandServer.WINDOW_EVENTS.execute(() -> {
             WindowEntry e = WINDOWS.get(winId);
             if (e == null) return;
             e.appId = appId != null ? appId : "";
@@ -759,7 +760,7 @@ public final class WaylandWindowRegistry {
     }
 
     public static void onWindowClientSize(int winId, int w, int h) {
-        WaylandServer.MAIN.post(() -> {
+        WaylandServer.WINDOW_EVENTS.execute(() -> {
             WindowEntry e = WINDOWS.get(winId);
             if (e == null) return;
             int cw = Math.max(0, w), ch = Math.max(0, h);
@@ -781,7 +782,7 @@ public final class WaylandWindowRegistry {
     }
 
     public static void onRequestVsync(int winId) {
-        WaylandServer.MAIN.post(() -> {
+        WaylandServer.WINDOW_EVENTS.execute(() -> {
             WindowEntry e = WINDOWS.get(winId);
             if (e == null) return;
             WaylandWindowHost host = resolveHost(e);
@@ -791,7 +792,7 @@ public final class WaylandWindowRegistry {
     }
 
     public static void onPopupOpen(int popupId, int winId, int x, int y, int w, int h) {
-        WaylandServer.MAIN.post(() -> {
+        WaylandServer.WINDOW_EVENTS.execute(() -> {
             WindowEntry e = WINDOWS.get(winId);
             WaylandWindowHost host = resolveHost(e);
             if (host != null) {
@@ -808,7 +809,7 @@ public final class WaylandWindowRegistry {
     }
 
     public static void onPopupClose(int popupId) {
-        WaylandServer.MAIN.post(() -> {
+        WaylandServer.WINDOW_EVENTS.execute(() -> {
             Integer wid = POPUP_WIN.get(popupId);
             POPUP_WIN.remove(popupId);
             if (wid == null) return;
@@ -824,7 +825,7 @@ public final class WaylandWindowRegistry {
     }
 
     public static void onImeState(int winId, int state, int hint, int purpose, int curLogW, int curLogH) {
-        WaylandServer.MAIN.post(() -> {
+        WaylandServer.WINDOW_EVENTS.execute(() -> {
             WindowEntry e = WINDOWS.get(winId);
             if (e == null) return;
             int st = state & 3;
@@ -847,7 +848,7 @@ public final class WaylandWindowRegistry {
     }
 
     public static void onImeSurrounding(int winId, byte[] utf8, int cursorByte, int anchorByte, int cause) {
-        WaylandServer.MAIN.post(() -> {
+        WaylandServer.WINDOW_EVENTS.execute(() -> {
             WindowEntry e = WINDOWS.get(winId);
             WaylandWindowHost host = resolveHost(e);
             if (host != null) {
@@ -862,7 +863,7 @@ public final class WaylandWindowRegistry {
     }
 
     public static void onImeCursor(int winId, int x, int y, int w, int h) {
-        WaylandServer.MAIN.post(() -> {
+        WaylandServer.WINDOW_EVENTS.execute(() -> {
             WindowEntry e = WINDOWS.get(winId);
             WaylandWindowHost host = resolveHost(e);
             if (host != null) {
@@ -877,7 +878,7 @@ public final class WaylandWindowRegistry {
     }
 
     public static void onPointerLock(int winId, boolean locked) {
-        WaylandServer.MAIN.post(() -> {
+        WaylandServer.WINDOW_EVENTS.execute(() -> {
             WindowEntry e = WINDOWS.get(winId);
             if (e == null) return;
             e.pointerLocked = locked;
@@ -894,7 +895,7 @@ public final class WaylandWindowRegistry {
     }
 
     public static void onWindowModal(int winId, int modalMode) {
-        WaylandServer.MAIN.post(() -> {
+        WaylandServer.WINDOW_EVENTS.execute(() -> {
             WindowEntry e = WINDOWS.get(winId);
             if (e == null) return;
             int mode = modalMode == WaylandServer.MODAL_EXPLICIT_TRUE ? WaylandServer.MODAL_EXPLICIT_TRUE

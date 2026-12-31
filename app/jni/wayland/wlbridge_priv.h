@@ -14,7 +14,6 @@
 #pragma GCC visibility push(hidden)
 
 extern pthread_mutex_t g_lock;
-extern JavaVM *g_jvm;
 extern jclass g_cls;
 extern jmethodID g_mid_open, g_mid_close, g_mid_title, g_mid_app_id, g_mid_activate, g_mid_parent, g_mid_vsync, g_mid_client_size;
 extern jmethodID g_mid_popup_open, g_mid_popup_close;
@@ -22,12 +21,11 @@ extern jmethodID g_mid_clip_set, g_mid_ime_state, g_mid_ime_surr, g_mid_ime_curs
 extern jmethodID g_mid_modal, g_mid_clip_file;
 extern jmethodID g_mid_deco_mode, g_mid_toplevel_req, g_mid_toplevel_limits, g_mid_desktop_vsync;
 extern jmethodID g_mid_wm_client_state, g_mid_wm_focused_win, g_mid_wm_win_action, g_mid_wm_host_action;
-extern int g_running;
+extern jlong g_running; /* Protocol generation under g_lock, 0 when revoked. Java owns readiness. */
 extern int g_hud_enabled;
 extern int g_allow_data_control;
 extern int g_listen_fd;
 extern int g_wake_fd;
-extern pthread_t g_thread;
 extern char g_sock_path[256];
 extern int32_t g_disp_w, g_disp_h, g_disp_mm_w, g_disp_mm_h;
 extern int32_t g_disp_scale120, g_disp_refresh_mhz;
@@ -126,16 +124,17 @@ static inline uint64_t clip_now_ms(void) {
 }
 
 void wake_server(void);
+int set_wake_fd(int fd);
 void wl_server_set_allow_data_control(int allow);
 void win_request_vsync_locked(struct wl_win *w);
 void fire_win_vsync_locked(struct wl_win *win, uint32_t time_ms, uint64_t pres_ns, uint32_t pres_flags);
 void drain_external_vsyncs_locked(uint64_t now);
 int ext_vsync_poll_timeout_locked(uint64_t now);
 void client_destroy(int cidx);
-void *server_loop(void *arg);
+int server_loop(JNIEnv *env);
 
 /* wl_cb.c */
-void cb_init_mids(JNIEnv *env, jclass cls);
+int cb_init_mids(JNIEnv *env, jclass cls);
 void cb_reset_on_stop(void);
 void queue_cb(enum cb_kind kind, int win_id, const char *a, const char *b);
 void queue_cb_ints(enum cb_kind kind, int win_id, int32_t i0, int32_t i1, int32_t i2, int32_t i3, int32_t i4);

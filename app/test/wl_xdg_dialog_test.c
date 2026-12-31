@@ -27,7 +27,7 @@ static jmethodID mock_get_static_mid(JNIEnv *env, jclass cls, const char *name, 
         g_modal_mid_lookups++;
         return MOCK_MID_MODAL;
     }
-    return NULL;
+    return (jmethodID)name;
 }
 
 static void mock_call_static_void(JNIEnv *env, jclass cls, jmethodID mid, va_list ap) {
@@ -81,9 +81,7 @@ int main(void) {
         .call_static_void = mock_call_static_void,
     });
     g_cls = (jclass)1;
-    g_mid_open = (jmethodID)1;
-    g_mid_close = (jmethodID)2;
-    g_mid_parent = (jmethodID)15;
+    assert(cb_init_mids(&g_wl_jni_env, g_cls));
     g_disp_w = 1920; g_disp_h = 1080; g_disp_scale120 = 240;
 
     /* 1. Verify registry advertises xdg_wm_dialog_v1 (v1) as G_XDG_DIALOG (18),
@@ -323,7 +321,7 @@ int main(void) {
            g_cb_log[0].win_id == new_wid && g_cb_log[0].arg0 == WL_MODAL_EXPLICIT_FALSE);
     wl_test_teardown_client(c3, peer3);
 
-    /* Verify drain_cbs resolved WaylandServer.onWindowModal(II)V once and cached it */
+    /* Verify cb_init_mids resolved WaylandServer.onWindowModal(II)V once and cached it */
     assert(g_modal_mid_lookups == 1);
 
     printf("ALL wl_xdg_dialog tests passed!\n");

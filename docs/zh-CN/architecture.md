@@ -74,7 +74,9 @@ LinuxService（foregroundServiceType="specialUse|microphone"）
 
 ### 内置 Wayland 合成器与原生桥接层
 
-Oronix 内置零外部依赖的纯 C Wayland 合成器（`libwlbridge.so`），在多实例间共享，并采用解耦的非阻塞 GPU / Binder 呈现架构（持有 `g_lock` 期间绝不执行 GPU、Binder 或阻塞调用）。每个 `xdg_toplevel` 1:1 映射为一个独立的 Android 多任务窗口（`WaylandActivity`）或外接显示器 `WaylandPresentation` 表面，或经延迟 `dlopen` 的 EGL/GLES2 桌面合成槽位（`wlgpu_stream.c`）托管于外部 Linux 桌面窗口管理器（`oronix-wm-v1`）之中。
+Oronix 内置零外部依赖的纯 C Wayland 合成器（`libwlbridge.so`），在多实例间共享，采用非阻塞 GPU / Binder 呈现架构。呈现与 JNI 回调在 `g_lock` 外执行。每个 `xdg_toplevel` 1:1 映射为一个独立的 Android 多任务窗口（`WaylandActivity`）或外接显示器 `WaylandPresentation` 表面，或经延迟 `dlopen` 的 EGL/GLES2 桌面合成槽位（`wlgpu_stream.c`）托管于外部 Linux 桌面窗口管理器（`oronix-wm-v1`）之中。
+
+每轮运行由一条 Java 服务线程完成准备、驱动 C 事件循环并在退出时回收资源。首次启动失败仍可使用 CLI。异常退出后保留已有租约，新实例申请、受管图形启动、新建 PTY 或手动重启均可按需恢复。
 
 未导出的 `GpuProbeService` 在 `:gpu_probe` 进程中执行系统 Vulkan 只读探测和驱动首次加载预检。主进程按自定义 ICD 的 SHA-256 或系统 Vulkan 指纹缓存预检成功结果。所需 IPC 不可用时，主进程跳过本次驱动加载。呈现器保留独立的 `PENDING` 崩溃标记。探测进程空闲后自行退出。`ReliabilityLogic` 在判断主进程是否被终止时会排除这些退出记录。
 

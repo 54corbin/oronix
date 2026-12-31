@@ -7,7 +7,6 @@ import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.system.Os;
-import android.system.OsConstants;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Display;
@@ -18,11 +17,11 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.Executor;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
-import today.honkai.oronix.core.SharedServiceLease;
 import today.honkai.oronix.display.ViewportLayoutLogic;
 import today.honkai.oronix.display.WaylandActivity;
 import today.honkai.oronix.display.WaylandTaskController;
@@ -140,12 +139,14 @@ public final class WaylandServer {
         }
     }
 
-    private static Context appCtx;
+    private static volatile Context appCtx;
     private static volatile int dispScale120 = 120;
     private static volatile float targetRefreshHz = 60f;
-    private static volatile long startGeneration = 0L;
     private static volatile int lastGpuFlags = -1;
-    private static final SharedServiceLease LEASE = new SharedServiceLease();
+    private static final WaylandLifecycle RUNS = new WaylandLifecycle(task -> {
+        if (!MAIN.post(task)) throw new IllegalStateException("Wayland main queue closed");
+    }, SessionManager::acceptsWayland);
+    public static final Executor WINDOW_EVENTS = RUNS::post;
     private static volatile String lastSocketPath;
 
     private static volatile boolean nativeLoaded = false;
@@ -184,18 +185,13 @@ public final class WaylandServer {
     }
 
     static float targetRefreshHz() { return targetRefreshHz; }
-    public static boolean isRunning() { return LEASE.isRunning(); }
-    public static long startGeneration() { return startGeneration; }
-    public static String socketPath() { return lastSocketPath; }
-
-    private static boolean isUnixSocketPresent(File f) {
-        if (f == null) return false;
-        try {
-            return OsConstants.S_ISSOCK(Os.lstat(f.getPath()).st_mode);
-        } catch (Throwable ignored) {
-            return false;
-        }
+    public static boolean isRunning() {
+        return Looper.myLooper() == Looper.getMainLooper() ? RUNS.visibleOnMain() : RUNS.current() != 0;
     }
+    public static long startGeneration() { return RUNS.lastGeneration(); }
+    public static long currentGeneration() { return RUNS.current(); }
+    public static boolean hasHolders() { return RUNS.hasHolders(); }
+    public static String socketPath() { return lastSocketPath; }
 
     private static void ensureSocketParentDir(String socketPath) {
         if (socketPath == null || socketPath.isEmpty()) return;
@@ -264,14 +260,10 @@ public final class WaylandServer {
     /** Empty on success, otherwise the native initialization error. Never starts a compositor. */
     public static String preflightHostGpuForProbe(String driverPath, int targetMode) {
         Native.ensureLoaded();
-        try {
-            if (nativeInitGpu(driverPath, targetMode)) return "";
-            String error = nativeGpuError();
-            return error == null || error.isEmpty() ? "__LOAD__" : error;
-        } finally {
-            // With g_running == 0 this returns before wlgpu_shutdown. Process exit releases the HAL.
-            nativeStop();
-        }
+        // Only the isolated probe process loads this HAL. Process exit releases it.
+        if (nativeInitGpu(driverPath, targetMode)) return "";
+        String error = nativeGpuError();
+        return error == null || error.isEmpty() ? "__LOAD__" : error;
     }
 
     /**
@@ -371,65 +363,97 @@ public final class WaylandServer {
         return backend + " dmabuf (" + tiling + ", " + sync + ")";
     }
 
-    public static synchronized boolean acquire(String holderId, Context ctx, String socketPath) {
+    public static boolean acquire(String holderId, Context ctx, String socketPath) {
         lastSocketPath = socketPath;
-        return LEASE.acquire(holderId, () -> {
-            if (!startInternal(ctx, socketPath)) return false;
-            AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland",
-                "Wayland compositor started (" + gpuStatusLabel(ctx) + ")");
-            return true;
-        });
+        return demand(ctx, holderId, true) != 0;
     }
 
-    public static synchronized void release(String holderId) {
-        LEASE.release(holderId, () -> {
-            stopInternal();
-            AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland", "Wayland compositor stopped");
-        });
+    public static void release(String holderId) {
+        RUNS.release(holderId);
     }
 
-    private static boolean restartLocked(Context ctx) {
-        SessionManager.onBeforeWaylandRestart();
-        if (isRunning()) {
-            LEASE.markStopped();
-            stopInternal();
+    public static boolean restart(Context ctx, long observedGeneration) {
+        String path = lastSocketPath;
+        return path != null && RUNS.demand(null, false, observedGeneration,
+            new Compositor(ctx.getApplicationContext(), path)) != 0;
+    }
+
+    public static long ensureRunning(Context ctx, String holderId) {
+        return demand(ctx, holderId, false);
+    }
+
+    private static long demand(Context ctx, String holder, boolean acquire) {
+        String path = lastSocketPath;
+        if (path == null || path.isEmpty()) return 0;
+        long observed = RUNS.current();
+        long replace = observed != 0 && !PosixFs.isSocketNoFollow(new File(path)) ? observed : 0;
+        return RUNS.demand(holder, acquire, replace, new Compositor(ctx.getApplicationContext(), path));
+    }
+
+    private static final class Compositor implements WaylandLifecycle.Driver {
+        final Context context;
+        final String path;
+        private int loopError;
+
+        Compositor(Context context, String path) {
+            this.context = context;
+            this.path = path;
         }
-        return startInternal(ctx, lastSocketPath);
-    }
 
-    public static boolean restart(Context ctx) {
-        boolean ok;
-        synchronized (WaylandServer.class) {
-            if (!LEASE.hasHolders() || lastSocketPath == null) return false;
-            ok = restartLocked(ctx);
-            AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland",
-                ok ? "Wayland compositor restarted" : "Wayland compositor restart failed");
+        @Override public boolean prepare(long generation) {
+            try {
+                return prepareServer(context, path, generation);
+            } catch (Throwable failure) {
+                Log.e(TAG, "Wayland preparation failed", failure);
+                throw failure;
+            }
         }
-        if (ok) SessionManager.onWaylandRestarted();
-        return ok;
-    }
 
-    /**
-     * Atomically checks under {@code WaylandServer.class} whether the compositor is stopped or its
-     * host Unix socket file is missing while instances hold leases; restarts at most once if unhealthy.
-     */
-    public static boolean restartIfUnhealthy(Context ctx, String instId) {
-        boolean ok;
-        synchronized (WaylandServer.class) {
-            if (!LEASE.hasHolders() || lastSocketPath == null || lastSocketPath.isEmpty()) return false;
-            boolean socketMissing = !isUnixSocketPresent(new File(lastSocketPath));
-            if (isRunning() && !socketMissing) return false;
-            String reason = !isRunning()
-                ? "Wayland compositor stopped unexpectedly; restarting"
-                : "Wayland socket missing on host; restarting Wayland compositor";
-            Log.w(TAG, reason + " (" + lastSocketPath + ")");
-            AppLogStore.append(instId != null ? instId : "", AppLogStore.CAT_EVENT, "wayland", reason);
-            ok = restartLocked(ctx);
-            AppLogStore.append(instId != null ? instId : "", AppLogStore.CAT_EVENT, "wayland",
-                ok ? "Wayland compositor restarted" : "Wayland compositor restart failed");
+        @Override public void recovered(long generation) {
+            try {
+                SessionManager.onWaylandRestarted();
+                AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland",
+                    "Wayland started #" + generation + " (" + gpuStatusLabel(context) + ")");
+            } catch (Throwable failure) {
+                // A post-commit refresh failure cannot undo an acquired lease.
+                Log.w(TAG, "Wayland session refresh failed", failure);
+            }
         }
-        if (ok) SessionManager.onWaylandRestarted();
-        return ok;
+
+        @Override public void startedOnMain() {
+            WaylandClipboardBridge.registerListener();
+            WaylandWindowRegistry.onServerStarted();
+        }
+
+        @Override public void loop() { loopError = nativeLoop(); }
+
+        @Override public void requestStop() { nativeRequestStop(); }
+
+        @Override public void finish(long generation) {
+            try {
+                if (generation != 0) {
+                    WaylandClipboardBridge.cancelTransfers();
+                    SessionManager.onBeforeWaylandRestart();
+                    synchronized (HUD_LOCK) { hudActiveCount = 0; }
+                }
+            } finally {
+                int error = nativeLoaded ? nativeFinish() : 0;
+                if (error != 0) {
+                    Log.e(TAG, "Wayland cleanup failed #" + generation + " errno=" + error);
+                    throw new IllegalStateException("Wayland cleanup failed, errno=" + error);
+                }
+            }
+            String reason = generation == 0 ? "Wayland preparation failed or cancelled"
+                : "Wayland stopped #" + generation + (loopError == 0 ? "" : " errno=" + loopError);
+            AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland", reason);
+        }
+
+        @Override public void stoppedOnMain(long generation) {
+            WaylandClipboardBridge.resetOnStop();
+            WaylandWindowRegistry.clearAllOnStop();
+            WaylandTaskController.resetOnStop();
+            WaylandWindowRegistry.notifyWindowChanged(0);
+        }
     }
 
     public static Activity foregroundActivity() {
@@ -441,7 +465,7 @@ public final class WaylandServer {
     }
 
     @SuppressWarnings("deprecation")
-    private static boolean startInternal(Context ctx, String socketPath) {
+    private static boolean prepareServer(Context ctx, String socketPath, long generation) {
         appCtx = ctx.getApplicationContext();
         WindowManager wm = (WindowManager) appCtx.getSystemService(Context.WINDOW_SERVICE);
         DisplayMetrics dm = new DisplayMetrics();
@@ -465,46 +489,23 @@ public final class WaylandServer {
         dispScale120 = s120;
         targetRefreshHz = refreshChoice.refreshHz;
         String hostMode = PrefsStore.getHostGpuMode(appCtx);
-        boolean ok = false;
         Native.ensureLoaded();
         nativeSetAllowDataControl(PrefsStore.isAllowDataControl(appCtx));
-        boolean gpuReady = false;
         if (GuestConfigLogic.HOST_GPU_MODE_CUSTOM.equals(hostMode)) {
-            gpuReady = initCustomHostGpu(appCtx);
+            initCustomHostGpu(appCtx);
         } else if (GuestConfigLogic.HOST_GPU_MODE_SYSTEM.equals(hostMode)) {
-            gpuReady = initSystemVulkanHostGpu(appCtx);
-        } else if (GuestConfigLogic.HOST_GPU_MODE_AUTO.equals(hostMode)) {
-            // The installed host driver, else Android System Vulkan.
-            gpuReady = initCustomHostGpu(appCtx) || initSystemVulkanHostGpu(appCtx);
+            initSystemVulkanHostGpu(appCtx);
+        } else if (GuestConfigLogic.HOST_GPU_MODE_AUTO.equals(hostMode) && !initCustomHostGpu(appCtx)) {
+            initSystemVulkanHostGpu(appCtx);
         }
-
-        /* Step 3: Ensure socket parent dir exists (0700) and start Wayland compositor */
         ensureSocketParentDir(socketPath);
-        try {
-            ok = nativeStart(socketPath, w, h, mmW, mmH, s120, refreshMhz, null);
-        } finally {
-            if (!ok) nativeSetAllowDataControl(false);
-        }
-        if (ok) {
-            startGeneration++;
-            LEASE.markStarted();
-            try {
-                lastGpuFlags = nativeGpuStatus();
-                nativeSetTabletCursorMode(
-                    GraphicsTabletLogic.cursorStyleToNativeInt(InputPrefs.getExtTabletCursorStyle(appCtx)));
-                boolean wantHud;
-                synchronized (HUD_LOCK) { wantHud = hudActiveCount > 0; }
-                if (wantHud) nativeSetHudEnabled(true);
-                WaylandClipboardBridge.onServerStarted(appCtx);
-                WaylandClipboardBridge.registerListener();
-                WaylandWindowRegistry.onServerStarted();
-            } catch (Throwable failure) {
-                LEASE.markStopped();
-                stopInternal();
-                throw failure;
-            }
-        }
-        return ok;
+        if (!nativePrepare(socketPath, w, h, mmW, mmH, s120, refreshMhz, generation)) return false;
+        lastGpuFlags = nativeGpuStatus();
+        nativeSetTabletCursorMode(
+            GraphicsTabletLogic.cursorStyleToNativeInt(InputPrefs.getExtTabletCursorStyle(appCtx)));
+        if (hudActiveCount > 0) nativeSetHudEnabled(true);
+        nativeSetClipboardDir(WaylandClipboardBridge.prepareDirectory(appCtx));
+        return true;
     }
 
     /** Loads the installed host driver unless it crashed the app while loading before. */
@@ -525,7 +526,7 @@ public final class WaylandServer {
         return loaded;
     }
 
-    /** Loads Android System Vulkan unless this build's driver crashed while loading before (WaylandServer.class -> HOST_SYSVK_LOCK). */
+    /** Loads Android System Vulkan unless this build's driver crashed while loading before. */
     private static boolean initSystemVulkanHostGpu(Context ctx) {
         boolean loaded = false;
         String event;
@@ -545,18 +546,6 @@ public final class WaylandServer {
         }
         if (event != null) AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland", event);
         return loaded;
-    }
-
-    private static void stopInternal() {
-        synchronized (HUD_LOCK) { hudActiveCount = 0; }
-        nativeStop();
-        WaylandWindowRegistry.resetWindowCount();
-        MAIN.post(() -> {
-            WaylandClipboardBridge.resetOnStop();
-            WaylandWindowRegistry.clearAllOnStop();
-            WaylandTaskController.resetOnStop();
-            WaylandWindowRegistry.notifyWindowChanged(0);
-        });
     }
 
     public static Bitmap getWindowIcon(int winId) {
@@ -835,13 +824,14 @@ public final class WaylandServer {
     }
 
     public static void requestClose(int winId) {
-        if (isRunning()) nativeRequestClose(winId);
+        if (!isRunning()) return;
+        nativeRequestClose(winId);
         if (Looper.myLooper() == Looper.getMainLooper()) {
             if (WaylandWindowRegistry.markCloseRequested(winId)) {
                 WaylandWindowRegistry.notifyWindowChanged(winId);
             }
         } else {
-            MAIN.post(() -> {
+            RUNS.post(() -> {
                 if (WaylandWindowRegistry.markCloseRequested(winId)) {
                     WaylandWindowRegistry.notifyWindowChanged(winId);
                 }
@@ -1021,10 +1011,6 @@ public final class WaylandServer {
         if (isRunning()) nativeSetHostClipboard(utf8);
     }
 
-    public static void setClipboardDirNative(String dir) {
-        if (isRunning()) nativeSetClipboardDir(dir);
-    }
-
     public static int selectionGen() {
         return isRunning() ? nativeSelectionGen() : 0;
     }
@@ -1187,9 +1173,11 @@ public final class WaylandServer {
     private static native int nativeGpuStatus();
     private static native String nativeGpuError();
     private static native String nativeRecentLogs(int maxLines);
-    private static native boolean nativeStart(String path, int w, int h, int mmW, int mmH,
-                                              int scale120, int refreshMhz, String customTurnipPath);
-    private static native void nativeStop();
+    private static native boolean nativePrepare(String path, int w, int h, int mmW, int mmH,
+                                              int scale120, int refreshMhz, long generation);
+    private static native int nativeLoop();
+    private static native void nativeRequestStop();
+    private static native int nativeFinish();
     private static native boolean nativeAttachSurface(
         int winId, Surface surface, int dispW, int dispH,
         int virtW, int virtH, int scale120, int flags);

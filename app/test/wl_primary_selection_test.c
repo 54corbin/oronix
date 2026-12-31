@@ -90,18 +90,8 @@ static int get_clip_cb_count(void) {
 
 static const struct JNINativeInterface_ g_mock_jni_vtable;
 static JNIEnv g_mock_env = &g_mock_jni_vtable;
-static const struct JNIInvokeInterface_ g_mock_vm_vtable;
-static JavaVM g_mock_vm = &g_mock_vm_vtable;
-
-static jint mock_attach(JavaVM *vm, JNIEnv **penv, void *args) { (void)vm; (void)args; *penv = &g_mock_env; return JNI_OK; }
-static jint mock_detach(JavaVM *vm) { (void)vm; return JNI_OK; }
-static const struct JNIInvokeInterface_ g_mock_vm_vtable = {
-    .AttachCurrentThread = mock_attach,
-    .DetachCurrentThread = mock_detach,
-};
-
-static jint mock_get_vm(JNIEnv *e, JavaVM **pvm) { (void)e; *pvm = &g_mock_vm; return JNI_OK; }
 static jobject mock_new_gref(JNIEnv *e, jobject o) { (void)e; return o; }
+static void mock_del_gref(JNIEnv *e, jobject o) { (void)e; (void)o; }
 static void mock_del_lref(JNIEnv *e, jobject o) {
     (void)e;
     if (!o) return;
@@ -181,8 +171,8 @@ static void mock_exc_desc(JNIEnv *e) { (void)e; }
 static void mock_exc_clr(JNIEnv *e) { (void)e; }
 
 static const struct JNINativeInterface_ g_mock_jni_vtable = {
-    .GetJavaVM = mock_get_vm,
     .NewGlobalRef = mock_new_gref,
+    .DeleteGlobalRef = mock_del_gref,
     .DeleteLocalRef = mock_del_lref,
     .GetStaticMethodID = mock_get_smid,
     .CallStaticVoidMethod = mock_call_sv,
@@ -783,8 +773,8 @@ static void test_e2e_primary_selection(void) {
     g_clip_cb_count = 0;
 
     struct mock_obj j_sock = make_static_str(sock_path);
-    CHECK(Java_today_honkai_oronix_WaylandServer_nativeStart(
-        &g_mock_env, (jclass)1, (jstring)&j_sock, 1920, 1080, 240, 150, 120, 60000, NULL) == JNI_TRUE);
+    CHECK(wl_test_server_start(
+        &g_mock_env, (jclass)1, (jstring)&j_sock, 1920, 1080, 240, 150, 120, 60000) == JNI_TRUE);
 
     struct test_cli cA, cB, cDC;
     int cur_focus = 0;
@@ -1030,7 +1020,7 @@ static void test_e2e_primary_selection(void) {
     close(pfd[0]);
     CHECK(rxn == 0);
 
-    /* Set primary selection on cB and verify nativeStop() resets g_prim_sel cleanly */
+    /* Set primary selection on cB and verify nativeFinish() resets g_prim_sel cleanly */
     uint32_t srcB = cB.next_id++;
     m.n = 0; mb_u32(&m, srcB); cli_send(&cB, cB.pmgr_id, 0, &m, -1);
     m.n = 0; mb_str(&m, "text/plain"); cli_send(&cB, srcB, 0, &m, -1);
@@ -1039,7 +1029,7 @@ static void test_e2e_primary_selection(void) {
     CHECK(g_prim_sel.kind == 1);
     CHECK(get_clip_cb_count() == 0);
 
-    Java_today_honkai_oronix_WaylandServer_nativeStop(&g_mock_env, (jclass)1);
+    CHECK(wl_test_server_stop() == 0);
     cli_disconnect(&cB);
 
     CHECK(g_prim_sel.kind == 0 && g_prim_sel.nmimes == 0 && g_prim_sel.src_id == 0);
@@ -1047,7 +1037,7 @@ static void test_e2e_primary_selection(void) {
     CHECK(get_clip_cb_count() == 0);
     rmdir(tmp_root);
 
-    /* Exclude memfd g_keymap_fd created once in nativeStart if it wasn't open yet */
+    /* Exclude the process-wide keymap cache if it wasn't open yet */
     int allowed_delta = (g_keymap_fd >= 0) ? 1 : 0;
     CHECK(count_open_fds() <= fds_base + allowed_delta);
 }

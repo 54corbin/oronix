@@ -3,6 +3,7 @@
  */
 #include "wl_test_harness.h"
 #include <assert.h>
+#include <semaphore.h>
 
 #define WLGPU_TEST_BUF_MAGIC 0x574C4742
 
@@ -997,25 +998,78 @@ uint64_t wlgpu_stream_sink_submitted_count(void) {
 }
 
 /* ============================================================================
- * 2. Shared Mock JNIEnv / JavaVM
+ * 2. Shared Mock JNIEnv / server lifecycle
  * ============================================================================ */
 
 static struct wl_test_jni_hooks g_jni_hooks;
 
-static jint harness_attach_thread(JavaVM *vm, JNIEnv **penv, void *args) {
-    (void)vm; (void)args;
-    *penv = &g_wl_jni_env;
-    return JNI_OK;
+/* Keep the fortified bounds check before dispatching to each suite's --wrap=poll. */
+int __wrap___poll_chk(struct pollfd *fds, nfds_t n, int ms, size_t bytes) {
+    if (n > bytes / sizeof(*fds)) abort();
+    return poll(fds, n, ms);
 }
-static jint harness_detach_thread(JavaVM *vm) { (void)vm; return JNI_OK; }
 
-static const struct JNIInvokeInterface_ g_harness_vm_vtable = {
-    .AttachCurrentThread = harness_attach_thread,
-    .DetachCurrentThread = harness_detach_thread,
-};
-JavaVM g_wl_jvm = &g_harness_vm_vtable;
+static struct {
+    pthread_t thread;
+    sem_t ready;
+    JNIEnv *env;
+    jclass cls;
+    jstring path;
+    jint w, h, mm_w, mm_h, scale, refresh_mhz;
+    jlong generation;
+    jboolean prepared;
+    int result;
+} server;
 
-static jint harness_get_vm(JNIEnv *e, JavaVM **pvm) { (void)e; *pvm = &g_wl_jvm; return JNI_OK; }
+static void *test_server_main(void *unused) {
+    (void)unused;
+    server.prepared = Java_today_honkai_oronix_WaylandServer_nativePrepare(
+        server.env, server.cls, server.path, server.w, server.h, server.mm_w, server.mm_h,
+        server.scale, server.refresh_mhz, ++server.generation);
+    sem_post(&server.ready);
+    if (server.prepared)
+        server.result = Java_today_honkai_oronix_WaylandServer_nativeLoop(server.env, server.cls);
+    int error = Java_today_honkai_oronix_WaylandServer_nativeFinish(server.env, server.cls);
+    if (error) server.result = error;
+    return NULL;
+}
+
+jboolean wl_test_server_start(JNIEnv *env, jclass cls, jstring path, jint w, jint h,
+                              jint mm_w, jint mm_h, jint scale, jint refresh_mhz) {
+    assert(!server.env);
+    if (sem_init(&server.ready, 0, 0) != 0) return JNI_FALSE;
+    server.env = env;
+    server.result = 0;
+    server.cls = cls;
+    server.path = path;
+    server.w = w;
+    server.h = h;
+    server.mm_w = mm_w;
+    server.mm_h = mm_h;
+    server.scale = scale;
+    server.refresh_mhz = refresh_mhz;
+    if (pthread_create(&server.thread, NULL, test_server_main, NULL) != 0) {
+        sem_destroy(&server.ready);
+        server.env = NULL;
+        return JNI_FALSE;
+    }
+    while (sem_wait(&server.ready) != 0) if (errno != EINTR) abort();
+    if (!server.prepared) wl_test_server_join();
+    return server.prepared;
+}
+
+int wl_test_server_join(void) {
+    if (pthread_join(server.thread, NULL) != 0) abort();
+    sem_destroy(&server.ready);
+    server.env = NULL;
+    return server.result;
+}
+
+int wl_test_server_stop(void) {
+    Java_today_honkai_oronix_WaylandServer_nativeRequestStop(server.env, server.cls);
+    return wl_test_server_join();
+}
+
 static jobject harness_new_gref(JNIEnv *e, jobject o) {
     (void)e;
     if (o) __atomic_fetch_add(&g_wl_gpu.live_grefs, 1, __ATOMIC_ACQ_REL);
@@ -1045,7 +1099,7 @@ static void harness_exc_clear(JNIEnv *e) { (void)e; }
 
 static jmethodID harness_get_static_mid(JNIEnv *e, jclass c, const char *name, const char *sig) {
     if (g_jni_hooks.get_static_mid) return g_jni_hooks.get_static_mid(e, c, name, sig);
-    return NULL;
+    return (jmethodID)name;
 }
 
 static void harness_call_static_void(JNIEnv *e, jclass c, jmethodID mid, ...) {
@@ -1103,12 +1157,17 @@ static jlong harness_get_dbuf_cap(JNIEnv *e, jobject buf) {
 }
 
 static jbyteArray harness_new_barr(JNIEnv *e, jsize len) {
-    (void)e; (void)len;
-    return NULL;
+    (void)e;
+    static _Thread_local struct wl_test_byte_array arr;
+    arr = (struct wl_test_byte_array){ .len = len };
+    return (jbyteArray)&arr;
 }
 
 static void harness_set_breg(JNIEnv *e, jbyteArray a, jsize start, jsize len, const jbyte *buf) {
-    (void)e; (void)a; (void)start; (void)len; (void)buf;
+    (void)e;
+    struct wl_test_byte_array *arr = (struct wl_test_byte_array *)a;
+    assert(start == 0 && len == arr->len);
+    arr->data = (const uint8_t *)buf; /* Borrowed until the synchronous callback returns. */
 }
 
 static jbyte *harness_get_barr(JNIEnv *e, jbyteArray a, jboolean *isCopy) {
@@ -1123,7 +1182,6 @@ static void harness_rel_barr(JNIEnv *e, jbyteArray a, jbyte *elems, jint mode) {
 }
 
 static const struct JNINativeInterface_ g_harness_jni_vtable = {
-    .GetJavaVM = harness_get_vm,
     .NewGlobalRef = harness_new_gref,
     .DeleteGlobalRef = harness_del_gref,
     .DeleteLocalRef = harness_del_lref,
@@ -1301,6 +1359,8 @@ int wl_test_setup_client(int cidx, int *peer_fd_out) {
     int sp[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, sp) == 0);
     pthread_mutex_lock(&g_lock);
+    g_running = 1; /* Manual tests drive the loop one turn at a time. */
+    if (!g_cls) g_cls = (jclass)1;
     memset(&g_clients[cidx], 0, sizeof(g_clients[cidx]));
     g_clients[cidx].in_use = 1;
     g_clients[cidx].fd = sp[0];
@@ -1322,6 +1382,8 @@ void wl_test_teardown_client(int cidx, int peer_fd) {
 
 void wl_test_reset_server_state(void) {
     pthread_mutex_lock(&g_lock);
+    g_running = 0;
+    g_cls = NULL;
     for (int i = 0; i < MAX_CLIENTS; i++) client_destroy(i);
     for (int i = 0; i < MAX_POPUPS; i++) destroy_popup(&g_popups[i], 0);
     for (int i = 0; i < MAX_WINS; i++) destroy_win(&g_wins[i], 0);
@@ -1331,14 +1393,12 @@ void wl_test_reset_server_state(void) {
         close(g_rels[i].fd);
     }
     g_nrels = 0;
-    for (int i = 0; i < g_ncbs; i++) free(g_cbs[i].bytes);
-    g_ncbs = 0;
-    int wfd = __atomic_exchange_n(&g_wake_fd, -1, __ATOMIC_ACQ_REL);
-    if (wfd >= 0) close(wfd);
+    cb_reset_on_stop();
     g_disp_w = 1920; g_disp_h = 1080; g_disp_mm_w = 240; g_disp_mm_h = 150;
     g_disp_scale120 = 120; g_disp_refresh_mhz = 60000;
     g_next_win_id = 1; g_next_popup_id = 1; g_popup_order = 1;
     pthread_mutex_unlock(&g_lock);
+    set_wake_fd(-1);
     drain_deferred_gpu_work();
     wl_test_clear_evs();
 }

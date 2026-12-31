@@ -820,9 +820,10 @@ int main(void) {
         assert(g_cb_vsync_cnt == MAX_CBS);
         for (int i = 0; i < MAX_CBS; i++) assert(g_cb_vsync_log[i] == 100 + i);
         g_cb_record_vsync = 0;
+        wl_test_reset_server_state();
     }
 
-    /* 10. nativeInitGpu / nativeProbeSystemVulkan / nativeStart g_lock decoupling & reuse */
+    /* 10. nativeInitGpu / nativeProbeSystemVulkan / nativePrepare g_lock decoupling & reuse */
     {
         int sh_before = g_wl_gpu.cnt_shutdown;
         int it_before = g_wl_gpu.cnt_init_target;
@@ -852,20 +853,20 @@ int main(void) {
         assert(pstr != NULL && strncmp((const char *)pstr, "dev=", 4) == 0);
         assert(g_wl_gpu.cnt_probe_sysvk == pr_before + 1);
 
-        /* nativeStart with legacyTurnipPath==NULL reuses pre-initialized GPU (zero extra init/shutdown) */
+        /* nativePrepare reuses pre-initialized GPU (zero extra init/shutdown) */
         char tmp_dir[] = "/tmp/oronix-glock-test-XXXXXX";
         assert(mkdtemp(tmp_dir) != NULL);
         char sock_path[256];
         snprintf(sock_path, sizeof(sock_path), "%s/wl.sock", tmp_dir);
         int init_before_start = g_wl_gpu.cnt_init;
         int sh_before_start = g_wl_gpu.cnt_shutdown;
-        assert(Java_today_honkai_oronix_WaylandServer_nativeStart(
-            &g_mock_env, g_cls, (jstring)sock_path, 1920, 1080, 240, 150, 120, 60000, NULL) == JNI_TRUE);
+        assert(wl_test_server_start(
+            &g_mock_env, (jclass)1, (jstring)sock_path, 1920, 1080, 240, 150, 120, 60000) == JNI_TRUE);
         assert(g_wl_gpu.cnt_init == init_before_start);
         assert(g_wl_gpu.cnt_shutdown == sh_before_start);
         assert(wlgpu_available() == 1 && wlgpu_driver_mode() == WLGPU_MODE_SYSVK);
 
-        /* g_running == 1 guard rejects nativeInitGpu without touching active GPU */
+        /* Reject nativeInitGpu without touching the active GPU */
         int it_running = g_wl_gpu.cnt_init_target;
         int sh_running = g_wl_gpu.cnt_shutdown;
         assert(Java_today_honkai_oronix_WaylandServer_nativeInitGpu(
@@ -881,30 +882,28 @@ int main(void) {
         pthread_mutex_unlock(&g_lock);
         g_wl_gpu.check_glock_unlocked = 1;
 
-        /* nativeStop cleans up outside g_lock */
-        Java_today_honkai_oronix_WaylandServer_nativeStop(&g_mock_env, g_cls);
+        /* nativeFinish cleans up outside g_lock */
+        assert(wl_test_server_stop() == 0);
         assert(g_wl_gpu.cnt_shutdown == sh_running + 1);
         assert(wlgpu_available() == 0);
 
-        /* nativeStart failure shuts down pre-initialized GPU outside g_lock */
+        /* Failed preparation releases the pre-initialized GPU outside g_lock */
         assert(Java_today_honkai_oronix_WaylandServer_nativeInitGpu(
             &g_mock_env, g_cls, NULL, WLGPU_TARGET_SYSVK) == JNI_TRUE);
         assert(wlgpu_available() == 1);
         int sh_fail_before = g_wl_gpu.cnt_shutdown;
-        assert(Java_today_honkai_oronix_WaylandServer_nativeStart(
-            &g_mock_env, g_cls, (jstring)"/nonexistent-oronix-dir-999/wl.sock",
-            1920, 1080, 240, 150, 120, 60000, NULL) == JNI_FALSE);
+        assert(wl_test_server_start(
+            &g_mock_env, (jclass)1, (jstring)"/nonexistent-oronix-dir-999/wl.sock",
+            1920, 1080, 240, 150, 120, 60000) == JNI_FALSE);
         assert(g_wl_gpu.cnt_shutdown == sh_fail_before + 1);
         assert(wlgpu_available() == 0);
 
-        /* Legacy nativeStart with non-NULL turnip path calls wlgpu_init outside g_lock */
-        int init_legacy_before = g_wl_gpu.cnt_init;
-        assert(Java_today_honkai_oronix_WaylandServer_nativeStart(
-            &g_mock_env, g_cls, (jstring)sock_path, 1920, 1080, 240, 150, 120, 60000,
-            (jstring)"/fake/libvulkan_freedreno.so") == JNI_TRUE);
-        assert(g_wl_gpu.cnt_init == init_legacy_before + 1);
-        assert(strcmp(g_wl_gpu.last_init_path, "/fake/libvulkan_freedreno.so") == 0);
-        Java_today_honkai_oronix_WaylandServer_nativeStop(&g_mock_env, g_cls);
+        /* Without a selected backend the bridge still initializes wl_shm outside g_lock. */
+        int init_before_fallback = g_wl_gpu.cnt_init;
+        assert(wl_test_server_start(
+            &g_mock_env, (jclass)1, (jstring)sock_path, 1920, 1080, 240, 150, 120, 60000) == JNI_TRUE);
+        assert(g_wl_gpu.cnt_init == init_before_fallback + 1);
+        assert(wl_test_server_stop() == 0);
         rmdir(tmp_dir);
     }
 

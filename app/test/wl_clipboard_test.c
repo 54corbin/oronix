@@ -10,7 +10,7 @@
  * - Guest -> Host: 1.5 MiB multi-tick file streaming, >16 MiB abort + tmp unlink,
  *   idle timeout abort + tmp unlink, preemption by host/guest, on_data_source_gone
  *   persistence (both after EOF and disconnect-before-EOF)
- * - nativeStop() cleanup and lazy s_mid_clip_file reset across restart
+ * - nativeFinish() cleanup and callback method lookup across restart
  */
 #include "wl_test_harness.h"
 #include <assert.h>
@@ -106,20 +106,8 @@ static int wait_cb(enum cb_kind kind, int from_idx, int timeout_ms, struct cb_ev
 
 static const struct JNINativeInterface_ g_mock_jni_vtable;
 static JNIEnv g_mock_env = &g_mock_jni_vtable;
-static const struct JNIInvokeInterface_ g_mock_vm_vtable;
-static JavaVM g_mock_vm = &g_mock_vm_vtable;
-
-static jint mock_attach(JavaVM *vm, JNIEnv **penv, void *args) {
-    (void)vm; (void)args; *penv = &g_mock_env; return JNI_OK;
-}
-static jint mock_detach(JavaVM *vm) { (void)vm; return JNI_OK; }
-static const struct JNIInvokeInterface_ g_mock_vm_vtable = {
-    .AttachCurrentThread = mock_attach,
-    .DetachCurrentThread = mock_detach,
-};
-
-static jint mock_get_vm(JNIEnv *e, JavaVM **pvm) { (void)e; *pvm = &g_mock_vm; return JNI_OK; }
 static jobject mock_new_gref(JNIEnv *e, jobject o) { (void)e; return o; }
+static void mock_del_gref(JNIEnv *e, jobject o) { (void)e; (void)o; }
 static void mock_del_lref(JNIEnv *e, jobject o) {
     (void)e;
     if (!o) return;
@@ -252,8 +240,8 @@ static void mock_exc_desc(JNIEnv *e) { (void)e; }
 static void mock_exc_clr(JNIEnv *e) { (void)e; }
 
 static const struct JNINativeInterface_ g_mock_jni_vtable = {
-    .GetJavaVM = mock_get_vm,
     .NewGlobalRef = mock_new_gref,
+    .DeleteGlobalRef = mock_del_gref,
     .DeleteLocalRef = mock_del_lref,
     .GetStaticMethodID = mock_get_smid,
     .CallStaticVoidMethod = mock_call_sv,
@@ -745,8 +733,8 @@ int main(void) {
 
     struct mock_obj j_sock = make_static_str(sock_path);
     struct mock_obj j_dir = make_static_str(clip_dir);
-    CHECK(Java_today_honkai_oronix_WaylandServer_nativeStart(
-        &g_mock_env, (jclass)1, (jstring)&j_sock, 1920, 1080, 240, 150, 240, 60000, NULL) == JNI_TRUE);
+    CHECK(wl_test_server_start(
+        &g_mock_env, (jclass)1, (jstring)&j_sock, 1920, 1080, 240, 150, 240, 60000) == JNI_TRUE);
     Java_today_honkai_oronix_WaylandServer_nativeSetClipboardDir(&g_mock_env, (jclass)1, (jstring)&j_dir);
 
     /* === 1. Default-off data_control: NOT advertised and bind attempts fail with protocol error === */
@@ -1256,8 +1244,7 @@ int main(void) {
     Java_today_honkai_oronix_WaylandServer_nativeSetAllowDataControl(&g_mock_env, (jclass)1, JNI_TRUE);
     cli_roundtrip(&c_dc);
 
-    /* === 13. nativeStop() cleanup & s_mid_clip_file reset === */
-    /* Start an in-flight guest image read so .tmp exists at nativeStop() time */
+    /* === 13. Stop with a guest image read in flight and a .tmp file on disk. === */
     cli_close_ev_fds(&c_dc);
     uint32_t src_inflight = cli_create_source_and_select(&c_dc, c_dc.wlr_dc_mgr_id, c_dc.wlr_dc_dev_id, 1, m_png1, 1);
     send_fd = cli_wait_send(&c_dc, src_inflight, 1, send_mime);
@@ -1267,7 +1254,7 @@ int main(void) {
     int lookups_before_stop = g_clip_file_mid_lookups;
     CHECK(lookups_before_stop == 1);
 
-    Java_today_honkai_oronix_WaylandServer_nativeStop(&g_mock_env, (jclass)1);
+    CHECK(wl_test_server_stop() == 0);
     close(send_fd);
     cli_disconnect(&c1);
     cli_disconnect(&c2);
@@ -1281,9 +1268,10 @@ int main(void) {
     CHECK(g_sel.kind == 0 && g_sel.nmimes == 0);
     CHECK(count_tmp_files(clip_dir) == 0);
 
-    /* Restart server and verify s_mid_clip_file was cleared (re-looked up once on next CB_CLIP_FILE) */
-    CHECK(Java_today_honkai_oronix_WaylandServer_nativeStart(
-        &g_mock_env, (jclass)1, (jstring)&j_sock, 1920, 1080, 240, 150, 240, 60000, NULL) == JNI_TRUE);
+    /* Each successful prepare resolves onGuestClipboardFile once. */
+    CHECK(wl_test_server_start(
+        &g_mock_env, (jclass)1, (jstring)&j_sock, 1920, 1080, 240, 150, 240, 60000) == JNI_TRUE);
+    CHECK(g_clip_file_mid_lookups == lookups_before_stop + 1);
     Java_today_honkai_oronix_WaylandServer_nativeSetClipboardDir(&g_mock_env, (jclass)1, (jstring)&j_dir);
 
     struct test_cli c_re;
@@ -1291,7 +1279,7 @@ int main(void) {
     c_re.reg_id = c_re.next_id++;
     gm.n = 0; mb_u32(&gm, c_re.reg_id); cli_send(&c_re, 1, 1, &gm, -1);
     cli_roundtrip(&c_re);
-    /* Verify nativeStop() reset allow_data_control back to default-off (0) */
+    /* Verify nativeFinish() reset allow_data_control back to default-off (0) */
     int re_saw_dc = 0;
     for (int i = 0; i < c_re.nevs; i++) {
         if (c_re.evs[i].obj == c_re.reg_id && c_re.evs[i].op == 0) {
@@ -1321,7 +1309,7 @@ int main(void) {
     CHECK(wait_cb(CB_CLIP_FILE, 0, 3000, &file_ev) >= 0);
     CHECK(g_clip_file_mid_lookups == lookups_before_stop + 1);
 
-    Java_today_honkai_oronix_WaylandServer_nativeStop(&g_mock_env, (jclass)1);
+    CHECK(wl_test_server_stop() == 0);
     cli_disconnect(&c_re);
     clear_cb_log();
     free(png_2m);

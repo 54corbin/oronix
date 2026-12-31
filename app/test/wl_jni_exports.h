@@ -16,10 +16,12 @@ JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeInitGpu(
     JNIEnv *env, jclass cls, jstring jDriverPath, jint targetMode);
 JNIEXPORT jstring JNICALL Java_today_honkai_oronix_WaylandServer_nativeProbeSystemVulkan(
     JNIEnv *env, jclass cls);
-JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeStart(
+JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativePrepare(
     JNIEnv *env, jclass cls, jstring jPath, jint w, jint h, jint mmW, jint mmH,
-    jint scale, jint refreshMhz, jstring jTurnipPath);
-JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeStop(JNIEnv *env, jclass cls);
+    jint scale, jint refreshMhz, jlong generation);
+JNIEXPORT jint JNICALL Java_today_honkai_oronix_WaylandServer_nativeLoop(JNIEnv *env, jclass cls);
+JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeRequestStop(JNIEnv *env, jclass cls);
+JNIEXPORT jint JNICALL Java_today_honkai_oronix_WaylandServer_nativeFinish(JNIEnv *env, jclass cls);
 JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
     JNIEnv *env, jclass cls, jint winId, jobject jSurface,
     jint dispW, jint dispH, jint virtW, jint virtH, jint scale, jint flags);

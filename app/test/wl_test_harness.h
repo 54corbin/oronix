@@ -4,7 +4,7 @@
  * Provides:
  *   - Configurable, hookable wlgpu_* mock backend (zero boilerplate for simple tests;
  *     lock-ordering assertions, leak counters, call logs, and custom hooks for GPU tests).
- *   - Shared mock JNIEnv / JavaVM with per-test callback recording hooks.
+ *   - Shared mock JNIEnv, callback recording hooks and a host server thread.
  *   - Shared Wayland wire event capture, socketpair client setup, and protocol helpers.
  */
 #ifndef ORONIX_WL_TEST_HARNESS_H
@@ -198,7 +198,7 @@ int wl_test_wait_desk_frames(int target_frames, int timeout_ms);
 int wl_test_wait_reaper_done(int target_done, int timeout_ms);
 
 /* ============================================================================
- * 2. Shared Mock JNIEnv / JavaVM
+ * 2. Shared Mock JNIEnv / server lifecycle
  * ============================================================================ */
 
 struct wl_test_float_array {
@@ -264,10 +264,15 @@ struct wl_test_jni_hooks {
 };
 
 extern JNIEnv g_wl_jni_env;
-extern JavaVM g_wl_jvm;
 
 void wl_test_jni_reset(void);
 void wl_test_jni_set_hooks(const struct wl_test_jni_hooks *hooks);
+
+/* The host thread owns prepare/loop/finish. Join after a fatal error or stop explicitly. */
+jboolean wl_test_server_start(JNIEnv *env, jclass cls, jstring path, jint w, jint h,
+                              jint mm_w, jint mm_h, jint scale, jint refresh_mhz);
+int wl_test_server_join(void);
+int wl_test_server_stop(void);
 
 /* ============================================================================
  * 3. Shared Wire Event Capture & Protocol Helpers

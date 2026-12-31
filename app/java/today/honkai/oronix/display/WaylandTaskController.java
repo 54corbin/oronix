@@ -979,7 +979,7 @@ public final class WaylandTaskController {
         if (!e.isX11 && e.clientPid > 0 && Looper.myLooper() != Looper.getMainLooper()) {
             e.setProcessGroup(ProcInstanceMapper.readProcPgidSid(e.clientPid));
         }
-        WaylandServer.MAIN.post(() -> {
+        WaylandServer.WINDOW_EVENTS.execute(() -> {
             e.lastActiveSeq = ++activeSeq;
             String logInst = WaylandWindowRegistry.resolveWindowInstanceFast(e);
             String label = e.title;
@@ -1021,7 +1021,7 @@ public final class WaylandTaskController {
     }
 
     public static void onWindowClose(int winId) {
-        WaylandServer.MAIN.post(() -> {
+        WaylandServer.WINDOW_EVENTS.execute(() -> {
             SparseArray<WaylandWindowRegistry.WindowEntry> windows = WaylandWindowRegistry.WINDOWS;
             WaylandWindowRegistry.WindowEntry e = windows.get(winId);
             int closedParent = e != null ? e.parentWinId : 0;
@@ -1078,7 +1078,7 @@ public final class WaylandTaskController {
     }
 
     public static void onWindowActivate(int winId) {
-        WaylandServer.MAIN.post(() -> {
+        WaylandServer.WINDOW_EVENTS.execute(() -> {
             WaylandWindowRegistry.WindowEntry e = WaylandWindowRegistry.WINDOWS.get(winId);
             if (e == null) return;
             if (bringToFront(foregroundActivity(), e)) {
@@ -1088,7 +1088,7 @@ public final class WaylandTaskController {
     }
 
     public static void onWindowParent(int winId, int parentWinId) {
-        WaylandServer.MAIN.post(() -> {
+        WaylandServer.WINDOW_EVENTS.execute(() -> {
             SparseArray<WaylandWindowRegistry.WindowEntry> windows = WaylandWindowRegistry.WINDOWS;
             WaylandWindowRegistry.WindowEntry e = windows.get(winId);
             if (e == null) return;

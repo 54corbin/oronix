@@ -78,6 +78,8 @@ static void create_dmabuf_buf(int cidx, uint32_t dmabuf_mgr_id, uint32_t params_
 
 static void reset_server_state(void) {
     wl_test_reset_server_state();
+    g_cls = (jclass)1;
+    assert(cb_init_mids(&g_mock_env, g_cls));
     wl_test_gpu_enable_mock(1);
     g_cb_vsync_cnt = g_cb_vsync_last_wid = 0;
 }
@@ -88,16 +90,8 @@ static void reset_server_state(void) {
  *  13=rel_ptr, 14=ptr_constr, 15=dmabuf_mgr
  */
 static int setup_base_client(int cidx, uint32_t out_ver) {
-    int sp[2];
-    assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, sp) == 0);
-    pthread_mutex_lock(&g_lock);
-    struct wl_client *c = &g_clients[cidx];
-    memset(c, 0, sizeof(*c));
-    c->in_use = 1;
-    c->fd = sp[0];
-    c->next_srv_id = WL_SERVER_ID_START;
-    obj_set(c, 1, OBJ_DISPLAY, 1, NULL, 0);
-    pthread_mutex_unlock(&g_lock);
+    int peer;
+    wl_test_setup_client(cidx, &peer);
 
     send_u32_1(cidx, 1, 1, 2); /* get_registry(2) */
     send_bind(cidx, 2, G_COMPOSITOR, "wl_compositor", 6, 3);
@@ -113,7 +107,7 @@ static int setup_base_client(int cidx, uint32_t out_ver) {
     send_u32_2(cidx, 12, 1, 13, 8); /* get_relative_pointer(13, 8) */
     send_bind(cidx, 2, G_PTR_CONSTR, "zwp_pointer_constraints_v1", 1, 14);
     if (g_stub_available) send_bind(cidx, 2, G_DMABUF, "zwp_linux_dmabuf_v1", 3, 15);
-    return sp[1];
+    return peer;
 }
 
 static int create_toplevel_win(int cidx, uint32_t surf_id, uint32_t xdg_id, uint32_t top_id, uint32_t frac_id) {
@@ -872,7 +866,7 @@ static void test_suite7_real_eventfd_wakeup_and_lock_order(void) {
 
     int efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     assert(efd >= 0);
-    __atomic_store_n(&g_wake_fd, efd, __ATOMIC_RELEASE);
+    assert(set_wake_fd(efd) == 0);
     wlgpu_set_wake_cb(wake_server);
 
     int fd = setup_base_client(0, 4);
@@ -1996,22 +1990,6 @@ int main(void) {
     wl_test_jni_set_hooks(&(struct wl_test_jni_hooks){
         .call_static_void = mock_call_static_void,
     });
-    g_cls = (jclass)1;
-    g_mid_open = (jmethodID)1;
-    g_mid_close = (jmethodID)2;
-    g_mid_title = (jmethodID)3;
-    g_mid_app_id = (jmethodID)4;
-    g_mid_activate = (jmethodID)5;
-    g_mid_parent = (jmethodID)6;
-    g_mid_client_size = (jmethodID)7;
-    g_mid_vsync = (jmethodID)8;
-    g_mid_popup_open = (jmethodID)9;
-    g_mid_popup_close = (jmethodID)10;
-    g_mid_clip_set = (jmethodID)13;
-    g_mid_ime_state = (jmethodID)14;
-    g_mid_ime_surr = (jmethodID)15;
-    g_mid_ime_cursor = (jmethodID)16;
-    g_mid_ptr_lock = (jmethodID)17;
 
     printf("Running wl_external_display_test...\n");
     test_suite1_output_hot_update();

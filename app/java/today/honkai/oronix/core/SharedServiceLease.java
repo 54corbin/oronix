@@ -6,7 +6,7 @@ import java.util.function.BooleanSupplier;
 
 /**
  * One lease per instance, retained across native service restarts. Lifecycle callbacks run
- * under the lease monitor. Input, audio and display hot paths only read the volatile state.
+ * under the lease monitor. Audio and gamepad hot paths only read the volatile state.
  */
 public final class SharedServiceLease {
     private final LinkedHashSet<String> holders = new LinkedHashSet<>();

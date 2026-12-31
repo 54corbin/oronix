@@ -951,10 +951,10 @@ static void wlcs_server_start(WlcsDisplayServer *server) {
     snprintf(srv->sock_path, sizeof(srv->sock_path),
              "/tmp/ow-%ld-%u.sock", (long)getpid(), seq);
 
-    jboolean ok = Java_today_honkai_oronix_WaylandServer_nativeStart(
+    jboolean ok = wl_test_server_start(
         &g_wl_jni_env, k_fake_cls, (jstring)srv->sock_path,
         WLCS_STAGE_W, WLCS_STAGE_H, WLCS_STAGE_MM_W, WLCS_STAGE_MM_H,
-        WLCS_STAGE_SCALE120, WLCS_STAGE_REFRESH_MHZ, NULL);
+        WLCS_STAGE_SCALE120, WLCS_STAGE_REFRESH_MHZ);
     srv->started = (ok == JNI_TRUE) ? 1 : 0;
 }
 
@@ -962,7 +962,7 @@ static void wlcs_server_stop(WlcsDisplayServer *server) {
     struct wlcs_oronix_server *srv = (struct wlcs_oronix_server *)server;
     if (!srv) return;
     if (srv->started) {
-        Java_today_honkai_oronix_WaylandServer_nativeStop(&g_wl_jni_env, k_fake_cls);
+        if (wl_test_server_stop() != 0) abort();
         srv->started = 0;
     }
 

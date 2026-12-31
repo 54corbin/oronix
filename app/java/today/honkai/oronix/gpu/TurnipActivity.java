@@ -1433,11 +1433,12 @@ public final class TurnipActivity extends OronixActivity {
     }
 
     private static int evaluateAndMaybeRestartWayland(Context app, InstanceProvisioner.InstallListener progress) {
-        if (!WaylandServer.isRunning()) return HOST_IDLE;
+        long observed = WaylandServer.currentGeneration();
+        if (observed == 0) return HOST_IDLE;
         if (WaylandServer.windowCount() != 0) return HOST_WINDOWS_OPEN;
         if (!AppProcessRunner.listRunningApps(null).isEmpty()) return HOST_WINDOWS_OPEN;
         if (progress != null) progress.onStage(I18n.t(S.turnip_stage_restart_wl), 98);
-        return WaylandServer.restart(app) ? HOST_RESTARTED_OK : HOST_RESTART_FAILED;
+        return WaylandServer.restart(app, observed) ? HOST_RESTARTED_OK : HOST_RESTART_FAILED;
     }
 
     private void promptRestartWayland(String title, String message) {
@@ -1446,10 +1447,11 @@ public final class TurnipActivity extends OronixActivity {
             sd.dismiss();
             Context app = getApplicationContext();
             String[] st = { "" };
+            long observed = WaylandServer.currentGeneration();
             runOp(I18n.t(S.turnip_restarting_wl), false, (cancel, progress) -> {
                 progress.onStage(I18n.t(S.turnip_stage_restart_wl), 50);
-                WaylandServer.restart(app);
-                st[0] = WaylandServer.gpuStatusLabel(app);
+                st[0] = WaylandServer.restart(app, observed)
+                    ? WaylandServer.gpuStatusLabel(app) : I18n.t(S.svc_err_wayland);
                 progress.onStage(I18n.t(S.turnip_stage_done), 100);
             }, () -> {
                 UpdateHubStore.refreshSnapshotAsync(getApplicationContext());

@@ -124,6 +124,12 @@ public final class SessionManager {
         return getRunningSession(instanceId) != null;
     }
 
+    /** A cancelled startup and a detached session can no longer authorize compositor publication. */
+    public static boolean acceptsWayland(String id) {
+        InstanceLifecycleState.State state = SESSIONS.state(id);
+        return state == InstanceLifecycleState.State.STARTING || state == InstanceLifecycleState.State.RUNNING;
+    }
+
     public static int runningCount() { return SESSIONS.runningCount(); }
 
     public static InstanceSession getRunningSession(String instanceId) {
@@ -607,17 +613,6 @@ public final class SessionManager {
         }
     }
 
-    /**
-     * Marks active {@code xwayland-satellite} processes as intentionally stopped before
-     * {@code WaylandServer} tears down client sockets during a compositor restart, preventing
-     * benign {@code BrokenPipe} ({@code code=101}) exits from logging false-alarm warnings or
-     * incrementing crash backoff.
-     *
-     * <p>Lock order: invoked under {@code WaylandServer.class}; acquires {@code SESSIONS} briefly
-     * (snapshot only, released before iterating), then {@code XwaylandSupervisor.lock} ->
-     * {@code ReliabilityMonitor.USER_KILL_LOCK}. None of those locks ever acquire
-     * {@code WaylandServer.class}.
-     */
     public static void onBeforeWaylandRestart() {
         for (InstanceSession sess : SESSIONS.snapshotRunning()) {
             if (!sess.closed) sess.resources.onBeforeWaylandRestart();

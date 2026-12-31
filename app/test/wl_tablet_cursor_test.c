@@ -57,6 +57,8 @@ static int find_ev(uint32_t obj, uint16_t op) { return wl_test_find_ev(obj, op, 
 
 static void reset_server_state(void) {
     wl_test_reset_server_state();
+    g_cls = (jclass)1;
+    assert(cb_init_mids(&g_mock_env, g_cls));
     wl_test_gpu_enable_mock(1);
     g_cb_vsync_cnt = 0;
     g_cb_vsync_last_wid = 0;
@@ -78,16 +80,8 @@ struct test_client {
  *  20=win_surf, 21=win_xdg, 22=win_top, 23=win_frac
  */
 static struct test_client setup_tablet_client(int cidx) {
-    int sv[2];
-    assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, sv) == 0);
-    pthread_mutex_lock(&g_lock);
-    struct wl_client *c = &g_clients[cidx];
-    memset(c, 0, sizeof(*c));
-    c->in_use = 1;
-    c->fd = sv[0];
-    c->next_srv_id = WL_SERVER_ID_START;
-    obj_set(c, 1, OBJ_DISPLAY, 1, NULL, 0);
-    pthread_mutex_unlock(&g_lock);
+    int peer;
+    wl_test_setup_client(cidx, &peer);
 
     send_u32_1(cidx, 1, 1, 2); /* get_registry(2) */
     struct { uint32_t g; const char *n; uint32_t v; uint32_t id; } binds[] = {
@@ -139,10 +133,10 @@ static struct test_client setup_tablet_client(int cidx) {
     assert(pen_id >= WL_SERVER_ID_START && eraser_id >= WL_SERVER_ID_START);
 
     drain_cbs(&g_mock_env);
-    drain_client_out(cidx, sv[1]);
+    drain_client_out(cidx, peer);
     clear_evs();
     return (struct test_client){
-        .cidx = cidx, .peer_fd = sv[1], .win_id = wid, .win_idx = wi,
+        .cidx = cidx, .peer_fd = peer, .win_id = wid, .win_idx = wi,
         .pen_id = pen_id, .eraser_id = eraser_id,
     };
 }
@@ -1159,8 +1153,6 @@ int main(void) {
     wl_test_jni_set_hooks(&(struct wl_test_jni_hooks){
         .call_static_void = mock_call_static_void,
     });
-    g_cls = (jclass)1;
-    g_mid_vsync = (jmethodID)4;
 
     printf("Running wl_tablet_cursor_test (8 suites)...\n");
     test_suite1_tablet_set_cursor_protocol();
