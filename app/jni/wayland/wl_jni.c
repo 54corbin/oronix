@@ -843,7 +843,7 @@ Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
     jobject cur_gref = NULL;
     pthread_mutex_lock(&g_stream_ctl_lock);
     pthread_mutex_lock(&g_lock);
-    int current = g_running == generation;
+    int current = g_running == generation && !cb_fatal_locked();
     pthread_mutex_unlock(&g_lock);
     if (!current || g_sink_active_token != replaceToken) goto fail;
 
@@ -1636,32 +1636,20 @@ Java_today_honkai_oronix_WaylandServer_nativeWindowHudStats(JNIEnv *env, jclass 
 
 /* --- External Desktop WM v1 (oronix-wm-v1) thin JNI bindings --- */
 
-static void jni_wm_on_client_state(int connected, const char *name) {
-    pthread_mutex_lock(&g_lock);
-    queue_cb(CB_WM_CLIENT_STATE, connected ? 1 : 0, name ? name : "", NULL);
-    wake_server();
-    pthread_mutex_unlock(&g_lock);
+static void jni_wm_on_client_state(int64_t owner, int connected, const char *name) {
+    queue_cb_wm(CB_WM_CLIENT_STATE, owner, connected, 0, name);
 }
 
-static void jni_wm_on_focused_win(int win_id) {
-    pthread_mutex_lock(&g_lock);
-    queue_cb(CB_WM_FOCUSED_WIN, win_id, NULL, NULL);
-    wake_server();
-    pthread_mutex_unlock(&g_lock);
+static void jni_wm_on_focused_win(int64_t owner, int win_id) {
+    queue_cb_wm(CB_WM_FOCUSED_WIN, owner, win_id, 0, NULL);
 }
 
-static void jni_wm_on_win_action(int win_id, int action) {
-    pthread_mutex_lock(&g_lock);
-    queue_cb_ints(CB_WM_WIN_ACTION, win_id, (int32_t)action, 0, 0, 0, 0);
-    wake_server();
-    pthread_mutex_unlock(&g_lock);
+static void jni_wm_on_win_action(int64_t owner, int win_id, int action) {
+    queue_cb_wm(CB_WM_WIN_ACTION, owner, win_id, action, NULL);
 }
 
-static void jni_wm_on_host_action(int action, uint32_t arg) {
-    pthread_mutex_lock(&g_lock);
-    queue_cb_ints(CB_WM_HOST_ACTION, action, (int32_t)arg, 0, 0, 0, 0);
-    wake_server();
-    pthread_mutex_unlock(&g_lock);
+static void jni_wm_on_host_action(int64_t owner, int action, uint32_t arg) {
+    queue_cb_wm(CB_WM_HOST_ACTION, owner, action, (int32_t)arg, NULL);
 }
 
 JNIEXPORT jboolean JNICALL
@@ -1708,9 +1696,9 @@ Java_today_honkai_oronix_WaylandServer_nativeWmIpcStart(
 }
 
 JNIEXPORT void JNICALL
-Java_today_honkai_oronix_WaylandServer_nativeWmIpcStop(JNIEnv *env, jclass cls) {
+Java_today_honkai_oronix_WaylandServer_nativeWmIpcStop(JNIEnv *env, jclass cls, jlong ownerToken) {
     (void)env; (void)cls;
-    wl_wm_ipc_stop();
+    wl_wm_ipc_stop_owner(ownerToken);
 }
 
 JNIEXPORT jboolean JNICALL

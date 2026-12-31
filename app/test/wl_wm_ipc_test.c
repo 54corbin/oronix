@@ -5,6 +5,7 @@
 #include "wl_wm_ipc.h"
 #include <assert.h>
 #include <math.h>
+#include <semaphore.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,7 +44,8 @@ static void reset_cbs(void) {
     pthread_mutex_unlock(&g_cb_mu);
 }
 
-static void cb_client_state(int connected, const char *name) {
+static void cb_client_state(int64_t owner, int connected, const char *name) {
+    assert(owner > 0);
     pthread_mutex_lock(&g_cb_mu);
     g_cb_last_conn = connected;
     if (connected) g_cb_conn_count++;
@@ -52,14 +54,16 @@ static void cb_client_state(int connected, const char *name) {
     pthread_mutex_unlock(&g_cb_mu);
 }
 
-static void cb_focused_win(int win_id) {
+static void cb_focused_win(int64_t owner, int win_id) {
+    assert(owner > 0);
     pthread_mutex_lock(&g_cb_mu);
     g_cb_focus_count++;
     g_cb_last_focus_win = win_id;
     pthread_mutex_unlock(&g_cb_mu);
 }
 
-static void cb_win_action(int win_id, int action) {
+static void cb_win_action(int64_t owner, int win_id, int action) {
+    assert(owner > 0);
     pthread_mutex_lock(&g_cb_mu);
     g_cb_win_act_count++;
     g_cb_last_win_act_id = win_id;
@@ -67,7 +71,8 @@ static void cb_win_action(int win_id, int action) {
     pthread_mutex_unlock(&g_cb_mu);
 }
 
-static void cb_host_action(int action, uint32_t arg) {
+static void cb_host_action(int64_t owner, int action, uint32_t arg) {
+    assert(owner > 0);
     pthread_mutex_lock(&g_cb_mu);
     g_cb_host_act_count++;
     g_cb_last_host_act_kind = action;
@@ -869,10 +874,12 @@ static void test_suite6_validation_and_wedged_overflow(void) {
 
     /* Case C: Oversized payload len > ORWM_MAX_PAYLOAD -> disconnects & resets wants_vsync */
     {
-        int prev_disc = g_cb_disconn_count;
         int c = connect_wm_client(g_test_sock);
         assert(do_handshake(c, "bad-len", NULL));
         assert(wait_connected(1, 500));
+        pthread_mutex_lock(&g_cb_mu);
+        int prev_disc = g_cb_disconn_count;
+        pthread_mutex_unlock(&g_cb_mu);
 
         /* Arm wants_vsync = 1 first so we verify disconnect resets it */
         struct orwm_c2h_scene_hdr sh = { .flags = ORWM_SCENE_WANTS_VSYNC, .layer_count = 0 };
@@ -946,10 +953,12 @@ static void test_suite6_validation_and_wedged_overflow(void) {
 
     /* Case I: Wedged WM client (stops reading) -> H2C ring overflows & disconnects without blocking host */
     {
-        int prev_disc = g_cb_disconn_count;
         int c = connect_wm_client(g_test_sock);
         assert(do_handshake(c, "wedged-wm", NULL));
         assert(wait_connected(1, 500));
+        pthread_mutex_lock(&g_cb_mu);
+        int prev_disc = g_cb_disconn_count;
+        pthread_mutex_unlock(&g_cb_mu);
 
         /* Shrink receive buffer so kernel socket fills rapidly, then blast non-blocking H2C frames */
         int rcv = 4096;
@@ -976,14 +985,107 @@ static void test_suite6_validation_and_wedged_overflow(void) {
     printf("  [PASS] Suite 6: Malformed/oversized rejection & wedged client ring overflow disconnect\n");
 }
 
+/* JNI delivery must retain the producer's token even during replacement. */
+static sem_t wm_delivered;
+static jlong old_owner, new_owner;
+static int wm_step;
+
+static void check_wm_event(JNIEnv *env, jclass cls, jmethodID mid, va_list ap) {
+    (void)env; (void)cls;
+    int i = wm_step++;
+    assert(va_arg(ap, jlong) == (i < 5 ? old_owner : new_owner));
+    int arg = va_arg(ap, jint);
+    switch (i) {
+    case 0: case 4: case 5: case 7: case 8:
+        assert(mid == g_mid_wm_client_state && arg == (i == 0 || i == 5 || i == 8));
+        assert(!strcmp((const char *)va_arg(ap, jstring), arg ? "desktop" : ""));
+        break;
+    case 1: case 6:
+        assert(mid == g_mid_wm_focused_win && arg == 41);
+        break;
+    case 2:
+        assert(mid == g_mid_wm_win_action && arg == 41 && va_arg(ap, jint) == ORWM_WIN_ACT_FOCUS);
+        break;
+    case 3:
+        assert(mid == g_mid_wm_host_action && arg == ORWM_HOST_ACT_HAPTIC_TAP && va_arg(ap, jint) == 73);
+        break;
+    default: assert(0);
+    }
+    sem_post(&wm_delivered);
+}
+
+static jboolean start_ipc(jlong owner) {
+    return Java_today_honkai_oronix_WaylandServer_nativeWmIpcStart(
+        &g_wl_jni_env, g_cls, owner, (jstring)g_test_sock, 1920, 1080, 160, 60000, 0, 0, 0, 0, 0, 0);
+}
+
+static int start_desktop(jlong owner) {
+    assert(start_ipc(owner));
+    int fd = connect_wm_client(g_test_sock);
+    assert(do_handshake(fd, "desktop", NULL));
+    return fd;
+}
+
+static void test_wm_owner(void) {
+    alarm(10);
+    wl_test_reset_server_state();
+    wl_test_gpu_enable_mock(0);
+    wl_test_jni_set_hooks(&(struct wl_test_jni_hooks){ .call_static_void = check_wm_event });
+    assert(!sem_init(&wm_delivered, 0, 0));
+    make_sock_path("server");
+    assert(wl_test_server_start(&g_wl_jni_env, (jclass)1, (jstring)g_test_sock,
+                                1920, 1080, 240, 150, 120, 60000));
+    make_sock_path("owner");
+    pthread_mutex_lock(&g_lock);
+    jlong generation = g_running;
+    pthread_mutex_unlock(&g_lock);
+    ANativeWindow first = {1}, second = {2};
+    old_owner = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
+        &g_wl_jni_env, g_cls, (jobject)&first, NULL, 1920, 1080, 60, WLGPU_SINK_MODE_DESKTOP, 0, generation);
+    assert(old_owner > 0);
+    int a = start_desktop(old_owner);
+    struct orwm_c2h_scene_hdr scene = { .focused_win_id = 41 };
+    struct orwm_c2h_win_action win = { .win_id = 41, .action = ORWM_WIN_ACT_FOCUS };
+    struct orwm_c2h_host_action host = { .action = ORWM_HOST_ACT_HAPTIC_TAP, .arg = 73 };
+    send_frame(a, ORWM_C2H_SUBMIT_SCENE, &scene, sizeof(scene));
+    send_frame(a, ORWM_C2H_WIN_ACTION, &win, sizeof(win));
+    send_frame(a, ORWM_C2H_HOST_ACTION, &host, sizeof(host));
+    for (int i = 0; i < 4; i++) assert(!sem_wait(&wm_delivered));
+
+    new_owner = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
+        &g_wl_jni_env, g_cls, (jobject)&second, NULL, 1920, 1080, 60, WLGPU_SINK_MODE_DESKTOP, old_owner, generation);
+    assert(new_owner > old_owner);
+    int b = start_desktop(new_owner);
+    assert(!sem_wait(&wm_delivered) && !sem_wait(&wm_delivered)); /* A offline, B online */
+    assert(!start_ipc(old_owner) && wl_wm_ipc_is_connected());
+    Java_today_honkai_oronix_WaylandServer_nativeWmIpcStop(&g_wl_jni_env, g_cls, old_owner);
+    assert(wl_wm_ipc_is_connected());
+    send_frame(b, ORWM_C2H_SUBMIT_SCENE, &scene, sizeof(scene));
+    assert(!sem_wait(&wm_delivered));
+    Java_today_honkai_oronix_WaylandServer_nativeWmIpcStop(&g_wl_jni_env, g_cls, new_owner);
+    assert(!sem_wait(&wm_delivered) && !wl_wm_ipc_is_connected());
+    close(a);
+    close(b);
+    int c = start_desktop(new_owner);
+    assert(!sem_wait(&wm_delivered));
+    assert(!wl_test_server_stop() && wm_step == 9); /* finish cancels disconnect */
+    assert(wait_eof(c, 500) && !wl_wm_ipc_is_connected());
+    assert(!g_wl_gpu.live_grefs && !g_wl_gpu.sink_open);
+    close(c);
+    sem_destroy(&wm_delivered);
+    alarm(0);
+    puts("  [PASS] Suite 7: WM JNI owner token and conditional stop");
+}
+
 int main(void) {
-    printf("Running wl_wm_ipc_test (6 suites)...\n");
+    printf("Running wl_wm_ipc_test (7 suites)...\n");
     test_suite1_handshake_and_reconnect();
     test_suite2_submit_scene_and_vsync_gating();
     test_suite3_configure_wins_routing_and_actions();
     test_suite4_hit_rect_fast_path();
     test_suite5_overlay_scm_rights();
     test_suite6_validation_and_wedged_overflow();
-    printf("ALL wl_wm_ipc_test checks passed! (6/6 suites)\n");
+    test_wm_owner();
+    printf("ALL wl_wm_ipc_test checks passed! (7/7 suites)\n");
     return 0;
 }

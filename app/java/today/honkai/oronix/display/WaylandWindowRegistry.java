@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.input.ImePolicyLogic;
@@ -38,8 +39,15 @@ public final class WaylandWindowRegistry {
         return t;
     });
 
-    public interface DesktopHostBridge {
-        boolean isDesktopHostAlive();
+    public interface DesktopHostBridge extends DesktopHostSlot.Host {
+        void onWmClientState(boolean connected, String name);
+        void onWmFocusedWinChanged(int winId);
+        void onWmWinAction(int winId, int action);
+        void onWmHostAction(int action, int arg);
+        void onWindowDecoration(int winId, boolean bound, int clientReqMode, int activeMode);
+        void onWindowToplevelRequest(int winId, int reqKind, int arg0, int arg1);
+        default void onWindowLimits(int winId, int minWLog, int minHLog, int maxWLog, int maxHLog) {}
+        void onDesktopVsyncRequest();
         default boolean isDesktopResumed() { return false; }
         Activity getDesktopHostActivity();
         default String getDesktopInstanceId() { return ""; }
@@ -100,7 +108,8 @@ public final class WaylandWindowRegistry {
     }
 
     private static volatile int openWindowCount = 0;
-    private static volatile DesktopHostBridge desktopHost = null;
+    private static final DesktopHostSlot<DesktopHostBridge> DESKTOP =
+        new DesktopHostSlot<>(WaylandServer.WINDOW_EVENTS);
     private static final ConcurrentHashMap<Integer, WinX11Meta> WIN_X11_CACHE = new ConcurrentHashMap<>();
     private static long nextSurfaceGen = 0L;
 
@@ -196,19 +205,18 @@ public final class WaylandWindowRegistry {
     public static boolean isWindowImeSuppressAuto(int winId) { WindowEntry e = WINDOWS.get(winId); return e != null && e.imeSuppressAuto; }
 
     public static void registerDesktopHost(DesktopHostBridge host) {
-        desktopHost = host;
+        DESKTOP.register(host);
     }
 
     public static void unregisterDesktopHost(DesktopHostBridge host) {
-        if (host == null || desktopHost == host) {
-            desktopHost = null;
-        }
+        DESKTOP.unregister(host);
     }
 
-    public static DesktopHostBridge activeDesktopHost() {
-        DesktopHostBridge h = desktopHost;
-        return (h != null && h.isDesktopHostAlive()) ? h : null;
+    public static void postDesktop(long token, Consumer<DesktopHostBridge> event) {
+        DESKTOP.post(token, event);
     }
+
+    public static DesktopHostBridge activeDesktopHost() { return DESKTOP.active(); }
 
     public static boolean isDesktopHostActive() {
         return activeDesktopHost() != null;
@@ -583,7 +591,7 @@ public final class WaylandWindowRegistry {
 
     public static void clearAllOnStop(long generation) {
         PENDING_LAUNCHES.clear(generation);
-        DesktopHostBridge dh = desktopHost;
+        DesktopHostBridge dh = activeDesktopHost();
         WIN_X11_CACHE.clear();
         ExternalDisplayController.getInstance().onWaylandServerStopped();
         ICON_RESOLVER.clearCache();

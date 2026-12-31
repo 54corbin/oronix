@@ -24,6 +24,12 @@ JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeRequestStop(
 JNIEXPORT jint JNICALL Java_today_honkai_oronix_WaylandServer_nativeFinish(JNIEnv *env, jclass cls);
 JNIEXPORT jlong JNICALL Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
     JNIEnv *, jclass, jobject, jobject, jint, jint, jint, jint, jlong replaceToken, jlong generation);
+JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeWmIpcStart(
+    JNIEnv *env, jclass cls, jlong ownerToken, jstring jSockPath,
+    jint canvasW, jint canvasH, jint densityDpi, jint refreshMhz,
+    jint safeL, jint safeT, jint safeR, jint safeB, jint imeBottom, jint flags);
+JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeWmIpcStop(
+    JNIEnv *env, jclass cls, jlong ownerToken);
 JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
     JNIEnv *env, jclass cls, jint winId, jobject jSurface,
     jint dispW, jint dispH, jint virtW, jint virtH, jint scale, jint flags);

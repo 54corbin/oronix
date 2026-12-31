@@ -49,10 +49,10 @@ static const struct cb_mid_entry k_cb_mids[] = {
     { &g_mid_toplevel_req,    "onWindowToplevelRequest",  "(IIII)V" },
     { &g_mid_toplevel_limits, "onWindowLimits",           "(IIIII)V" },
     { &g_mid_desktop_vsync,   "onDesktopVsyncRequest",    "()V" },
-    { &g_mid_wm_client_state, "onWmClientState",          "(ZLjava/lang/String;)V" },
-    { &g_mid_wm_focused_win,  "onWmFocusedWinChanged",    "(I)V" },
-    { &g_mid_wm_win_action,   "onWmWinAction",            "(II)V" },
-    { &g_mid_wm_host_action,  "onWmHostAction",           "(II)V" },
+    { &g_mid_wm_client_state, "onWmClientState",          "(JZLjava/lang/String;)V" },
+    { &g_mid_wm_focused_win,  "onWmFocusedWinChanged",    "(JI)V" },
+    { &g_mid_wm_win_action,   "onWmWinAction",            "(JII)V" },
+    { &g_mid_wm_host_action,  "onWmHostAction",           "(JII)V" },
 };
 
 int cb_init_mids(JNIEnv *env, jclass cls) {
@@ -131,6 +131,18 @@ void queue_cb_open(const struct wl_win *w, pid_t pid) {
     snprintf(cb->a, sizeof(cb->a), "%s", w->title[0] ? w->title : "Linux");
     snprintf(cb->b, sizeof(cb->b), "%s", w->app_id);
     cb->i0 = pid;
+}
+
+/* WM notifications originate on the IPC thread, outside g_lock. */
+void queue_cb_wm(enum cb_kind kind, int64_t owner_token, int arg, int32_t value, const char *name) {
+    pthread_mutex_lock(&g_lock);
+    struct java_cb *cb = alloc_cb(kind, arg);
+    if (cb) {
+        cb->owner_token = owner_token;
+        cb->i0 = value;
+        if (name) snprintf(cb->a, sizeof(cb->a), "%s", name);
+    }
+    pthread_mutex_unlock(&g_lock);
 }
 
 void queue_cb_ints(enum cb_kind kind, int win_id, int32_t i0, int32_t i1, int32_t i2, int32_t i3, int32_t i4) {
@@ -303,16 +315,16 @@ static int deliver_cb(JNIEnv *env, const struct java_cb *cb) {
         break;
     case CB_WM_CLIENT_STATE:
         (*env)->CallStaticVoidMethod(env, g_cls, g_mid_wm_client_state,
-                                     id ? JNI_TRUE : JNI_FALSE, a);
+                                     (jlong)cb->owner_token, id ? JNI_TRUE : JNI_FALSE, a);
         break;
     case CB_WM_FOCUSED_WIN:
-        (*env)->CallStaticVoidMethod(env, g_cls, g_mid_wm_focused_win, id);
+        (*env)->CallStaticVoidMethod(env, g_cls, g_mid_wm_focused_win, (jlong)cb->owner_token, id);
         break;
     case CB_WM_WIN_ACTION:
-        (*env)->CallStaticVoidMethod(env, g_cls, g_mid_wm_win_action, id, cb->i0);
+        (*env)->CallStaticVoidMethod(env, g_cls, g_mid_wm_win_action, (jlong)cb->owner_token, id, cb->i0);
         break;
     case CB_WM_HOST_ACTION:
-        (*env)->CallStaticVoidMethod(env, g_cls, g_mid_wm_host_action, id, cb->i0);
+        (*env)->CallStaticVoidMethod(env, g_cls, g_mid_wm_host_action, (jlong)cb->owner_token, id, cb->i0);
         break;
     }
     if ((*env)->ExceptionCheck(env)) error = EIO;

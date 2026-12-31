@@ -25,6 +25,7 @@ app/java/today/honkai/oronix/core/StoreCatalogLogic.java
 app/java/today/honkai/oronix/core/TarGzLogic.java
 app/java/today/honkai/oronix/core/UpdateManifestLogic.java
 app/java/today/honkai/oronix/desktop/DesktopWmLogic.java
+app/java/today/honkai/oronix/display/DesktopHostSlot.java
 app/java/today/honkai/oronix/display/ExternalDisplayLogic.java
 app/java/today/honkai/oronix/display/HudLogic.java
 app/java/today/honkai/oronix/display/ViewportLayoutLogic.java

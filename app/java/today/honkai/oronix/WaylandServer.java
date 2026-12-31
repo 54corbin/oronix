@@ -56,32 +56,6 @@ public final class WaylandServer {
     public static final int GPU_FLAG_DMAHEAP_IMPORT = 1 << 10;
     public static final int SINK_MODE_DESKTOP = 1;
 
-    public interface DesktopCallbackListener {
-        default void onWindowDecoration(int winId, boolean bound, int clientReqMode, int activeMode) {}
-        default void onWindowToplevelRequest(int winId, int reqKind, int arg0, int arg1) {}
-        default void onWindowLimits(int winId, int minWLog, int minHLog, int maxWLog, int maxHLog) {}
-        default void onDesktopVsyncRequest() {}
-    }
-
-    private static volatile DesktopCallbackListener desktopCallbackListener;
-
-    public static void setDesktopCallbackListener(DesktopCallbackListener listener) {
-        desktopCallbackListener = listener;
-    }
-
-    public interface WmIpcListener {
-        default void onWmClientState(boolean connected, String name) {}
-        default void onWmFocusedWinChanged(int winId) {}
-        default void onWmWinAction(int winId, int action) {}
-        default void onWmHostAction(int action, int arg) {}
-    }
-
-    private static volatile WmIpcListener wmIpcListener;
-
-    public static void setWmIpcListener(WmIpcListener listener) {
-        wmIpcListener = listener;
-    }
-
     public interface WindowListener {
         void onWindowOpened(int winId, String title, String appId, String instanceId);
         void onWindowClosed(int winId);
@@ -714,8 +688,8 @@ public final class WaylandServer {
                                 safeL, safeT, safeR, safeB, imeBottom, flags);
     }
 
-    public static void wmIpcStop() {
-        if (nativeLoaded) nativeWmIpcStop();
+    public static void wmIpcStop(long ownerToken) {
+        if (nativeLoaded && ownerToken > 0) nativeWmIpcStop(ownerToken);
     }
 
     public static boolean wmIpcIsConnected() {
@@ -1124,43 +1098,35 @@ public final class WaylandServer {
     }
 
     static void onWindowDecoration(int winId, boolean bound, int clientReqMode, int activeMode) {
-        DesktopCallbackListener l = desktopCallbackListener;
-        if (l != null) l.onWindowDecoration(winId, bound, clientReqMode, activeMode);
+        WaylandWindowRegistry.postDesktop(0, host -> host.onWindowDecoration(winId, bound, clientReqMode, activeMode));
     }
 
     static void onWindowToplevelRequest(int winId, int reqKind, int arg0, int arg1) {
-        DesktopCallbackListener l = desktopCallbackListener;
-        if (l != null) l.onWindowToplevelRequest(winId, reqKind, arg0, arg1);
+        WaylandWindowRegistry.postDesktop(0, host -> host.onWindowToplevelRequest(winId, reqKind, arg0, arg1));
     }
 
     static void onWindowLimits(int winId, int minWLog, int minHLog, int maxWLog, int maxHLog) {
-        DesktopCallbackListener l = desktopCallbackListener;
-        if (l != null) l.onWindowLimits(winId, minWLog, minHLog, maxWLog, maxHLog);
+        WaylandWindowRegistry.postDesktop(0, host -> host.onWindowLimits(winId, minWLog, minHLog, maxWLog, maxHLog));
     }
 
     static void onDesktopVsyncRequest() {
-        DesktopCallbackListener l = desktopCallbackListener;
-        if (l != null) l.onDesktopVsyncRequest();
+        WaylandWindowRegistry.postDesktop(0, host -> host.onDesktopVsyncRequest());
     }
 
-    static void onWmClientState(boolean connected, String name) {
-        WmIpcListener l = wmIpcListener;
-        if (l != null) l.onWmClientState(connected, name != null ? name : "");
+    static void onWmClientState(long ownerToken, boolean connected, String name) {
+        WaylandWindowRegistry.postDesktop(ownerToken, host -> host.onWmClientState(connected, name != null ? name : ""));
     }
 
-    static void onWmFocusedWinChanged(int winId) {
-        WmIpcListener l = wmIpcListener;
-        if (l != null) l.onWmFocusedWinChanged(winId);
+    static void onWmFocusedWinChanged(long ownerToken, int winId) {
+        WaylandWindowRegistry.postDesktop(ownerToken, host -> host.onWmFocusedWinChanged(winId));
     }
 
-    static void onWmWinAction(int winId, int action) {
-        WmIpcListener l = wmIpcListener;
-        if (l != null) l.onWmWinAction(winId, action);
+    static void onWmWinAction(long ownerToken, int winId, int action) {
+        WaylandWindowRegistry.postDesktop(ownerToken, host -> host.onWmWinAction(winId, action));
     }
 
-    static void onWmHostAction(int action, int arg) {
-        WmIpcListener l = wmIpcListener;
-        if (l != null) l.onWmHostAction(action, arg);
+    static void onWmHostAction(long ownerToken, int action, int arg) {
+        WaylandWindowRegistry.postDesktop(ownerToken, host -> host.onWmHostAction(action, arg));
     }
 
     private static native boolean nativeInitGpu(String driverPath, int targetMode);
@@ -1202,7 +1168,7 @@ public final class WaylandServer {
     private static native boolean nativeWmIpcStart(
         long ownerToken, String sockPath, int canvasW, int canvasH, int densityDpi, int refreshMhz,
         int safeL, int safeT, int safeR, int safeB, int imeBottom, int flags);
-    private static native void nativeWmIpcStop();
+    private static native void nativeWmIpcStop(long ownerToken);
     private static native boolean nativeWmIpcIsConnected();
     private static native boolean nativeWmIpcWantsVsync();
     private static native void nativeWmIpcSendOutput(

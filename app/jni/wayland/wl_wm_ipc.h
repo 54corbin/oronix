@@ -14,10 +14,10 @@
 #pragma GCC visibility push(hidden)
 
 struct wl_wm_ipc_cbs {
-    void (*on_client_state)(int connected, const char *name);
-    void (*on_focused_win_changed)(int win_id);
-    void (*on_win_action)(int win_id, int action);
-    void (*on_host_action)(int action, uint32_t arg);
+    void (*on_client_state)(int64_t owner_token, int connected, const char *name);
+    void (*on_focused_win_changed)(int64_t owner_token, int win_id);
+    void (*on_win_action)(int64_t owner_token, int win_id, int action);
+    void (*on_host_action)(int64_t owner_token, int action, uint32_t arg);
 };
 
 /* Lifecycle (never call while holding g_lock or g_stream_ctl_lock). */
@@ -25,6 +25,7 @@ int  wl_wm_ipc_start(uint64_t owner_token, const char *sock_path,
                      const struct orwm_h2c_hello *initial_hello,
                      const struct wl_wm_ipc_cbs *cbs);
 void wl_wm_ipc_stop(void);
+void wl_wm_ipc_stop_owner(int64_t owner_token);
 
 /* Lock-free state queries. */
 int  wl_wm_ipc_is_connected(void);

@@ -98,9 +98,36 @@ public final class WindowTaskMatcherTest {
         check(queue.take(2, "A", "Editor", 211) == null, "cleanup retires its generation");
     }
 
+    private static void testDesktopHandoff() {
+        class Host implements DesktopHostSlot.Host {
+            long token;
+            int calls;
+            Host(long token) { this.token = token; }
+            @Override public long ownerToken() { return token; }
+            @Override public boolean isDesktopHostAlive() { return true; }
+        }
+        List<Runnable> main = new ArrayList<>();
+        DesktopHostSlot<Host> slot = new DesktopHostSlot<>(main::add);
+        Host a = new Host(1), b = new Host((1L << 32) + 1);
+        slot.register(a);
+        slot.post(0, h -> h.calls++);
+        slot.register(b);
+        slot.post(a.token, h -> h.calls++);
+        slot.unregister(a);
+        slot.post(b.token, h -> h.calls++);
+        main.forEach(Runnable::run);
+        check(slot.active() == b && a.calls == 0 && b.calls == 1, "stale listener, WM event and unregister ignored");
+        main.clear();
+        slot.post(b.token, h -> h.calls++);
+        b.token++;
+        main.forEach(Runnable::run);
+        check(b.calls == 1, "same listener reopens with new owner token");
+    }
+
     public static void main(String[] args) {
         testWindowAttribution();
         testPendingGenerations();
+        testDesktopHandoff();
 
         /* 1. Existing window matching for single-instance relaunch */
         int sKey = WindowTaskMatcher.matchWindowScore("archarm", "wps-office-wps.desktop", "wps",

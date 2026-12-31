@@ -799,6 +799,7 @@ struct java_cb {
     enum cb_kind kind;
     int win_id;
     int32_t i0, i1, i2, i3, i4;
+    int64_t owner_token;
     char a[256];
     char b[128];
     uint8_t *bytes;

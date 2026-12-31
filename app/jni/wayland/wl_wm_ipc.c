@@ -92,8 +92,8 @@ static void ipc_wake(void) {
     int fd = __atomic_load_n(&g_ipc.wake_fd, __ATOMIC_ACQUIRE);
     if (fd >= 0) {
         uint64_t one = 1ULL;
-        ssize_t r = write(fd, &one, sizeof(one));
-        (void)r;
+        ssize_t r;
+        do { r = write(fd, &one, sizeof(one)); } while (r < 0 && errno == EINTR);
     }
 }
 
@@ -220,7 +220,7 @@ static void ipc_disconnect_client(void) {
     ipc_reset_hit_state();
 
     if (was_hello && g_ipc.cbs.on_client_state) {
-        g_ipc.cbs.on_client_state(0, "");
+        g_ipc.cbs.on_client_state(g_ipc.owner_token, 0, "");
     }
 }
 
@@ -324,7 +324,7 @@ static int ipc_handle_frame(uint16_t type, uint16_t flags, const uint8_t *body, 
         g_ipc.client_hello_ok = 1;
         __atomic_store_n(&g_ipc.connected, 1, __ATOMIC_RELEASE);
         if (g_ipc.cbs.on_client_state) {
-            g_ipc.cbs.on_client_state(1, name);
+            g_ipc.cbs.on_client_state(g_ipc.owner_token, 1, name);
         }
         return 1;
     }
@@ -356,7 +356,7 @@ static int ipc_handle_frame(uint16_t type, uint16_t flags, const uint8_t *body, 
         if (sh.focused_win_id != g_ipc.last_focused_win_id) {
             g_ipc.last_focused_win_id = sh.focused_win_id;
             if (g_ipc.cbs.on_focused_win_changed) {
-                g_ipc.cbs.on_focused_win_changed((int)sh.focused_win_id);
+                g_ipc.cbs.on_focused_win_changed(g_ipc.owner_token, (int)sh.focused_win_id);
             }
         }
         return 1;
@@ -418,7 +418,7 @@ static int ipc_handle_frame(uint16_t type, uint16_t flags, const uint8_t *body, 
         memcpy(&wa, body, sizeof(wa));
         if (wa.action < ORWM_WIN_ACT_CLOSE || wa.action > ORWM_WIN_ACT_HIDE_IME) return 0;
         if (g_ipc.cbs.on_win_action) {
-            g_ipc.cbs.on_win_action((int)wa.win_id, (int)wa.action);
+            g_ipc.cbs.on_win_action(g_ipc.owner_token, (int)wa.win_id, (int)wa.action);
         }
         return 1;
     }
@@ -462,7 +462,7 @@ static int ipc_handle_frame(uint16_t type, uint16_t flags, const uint8_t *body, 
             return 0;
         }
         if (g_ipc.cbs.on_host_action) {
-            g_ipc.cbs.on_host_action((int)ha.action, ha.arg);
+            g_ipc.cbs.on_host_action(g_ipc.owner_token, (int)ha.action, ha.arg);
         }
         return 1;
     }
@@ -847,6 +847,12 @@ int wl_wm_ipc_start(uint64_t owner_token, const char *sock_path,
 void wl_wm_ipc_stop(void) {
     pthread_mutex_lock(&g_ipc.ctl_lock);
     wl_wm_ipc_stop_locked();
+    pthread_mutex_unlock(&g_ipc.ctl_lock);
+}
+
+void wl_wm_ipc_stop_owner(int64_t owner_token) {
+    pthread_mutex_lock(&g_ipc.ctl_lock);
+    if (owner_token > 0 && owner_token == g_ipc.owner_token) wl_wm_ipc_stop_locked();
     pthread_mutex_unlock(&g_ipc.ctl_lock);
 }
 

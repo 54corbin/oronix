@@ -38,10 +38,10 @@
     static void onWindowToplevelRequest(int, int, int, int);
     static void onWindowLimits(int, int, int, int, int);
     static void onDesktopVsyncRequest();
-    static void onWmClientState(boolean, java.lang.String);
-    static void onWmFocusedWinChanged(int);
-    static void onWmWinAction(int, int);
-    static void onWmHostAction(int, int);
+    static void onWmClientState(long, boolean, java.lang.String);
+    static void onWmFocusedWinChanged(long, int);
+    static void onWmWinAction(long, int, int);
+    static void onWmHostAction(long, int, int);
 }
 
 # app/jni/audio/pabridge.c (libpabridge.so)
