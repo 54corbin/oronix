@@ -24,6 +24,12 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - 统一由 `GuestLaunchSpec` 与 `JanuxArgvBuilder` 构造启动参数与过滤后的宿主环境，Janux 默认使用真实凭据并通过 `--fake-root`、`--state-dir`、`--try-cwd`、`--binfmt` 显式配置（移除旧版 `ORONIX_BINFMT_*` 覆写）
 
 #### Bug 修复
+- 修复取消启动后应用仍可能运行、重启实例后旧终端可能重复执行脚本的问题
+  - 应用在排队或准备期间就能取消。停止实例会等待终端、应用和桌面窗口管理器清理完成，旧终端和桌面的延迟回调不会附着到新会话
+  - 终端和应用保留真实退出码。图形应用启动器退出后，即使后台进程仍在写日志，也会及时报告退出结果
+- 修复桌面拖放和文件选择在实例停止或重启时的清理问题
+  - 拖入文件时，即使来源应用迟迟不返回数据，也能停止桌面和实例
+  - 取消 Android 文件选择后，未完成的副本不会写入重启后的实例。D-Bus 意外退出时，已交付的只读副本会保留到实例停止
 - 修复 Wayland 窗口在自定尺寸模式下最大化或全屏时显示区域偏小的问题
   - 可用区域变化时同步更新窗口布局和输入坐标。桌面窗口管理器重连后会重新收到仍有效的最大化和全屏请求
 - 修复在 Wayland 应用中复制后立即切换窗口，目标应用可能收不到新内容的问题
@@ -58,6 +64,12 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - Unifies launch inputs and filtered host environment construction in `GuestLaunchSpec` and `JanuxArgvBuilder`, while Janux defaults to real credentials and accepts explicit `--fake-root`, `--state-dir`, `--try-cwd`, and `--binfmt` options (removing legacy `ORONIX_BINFMT_*` overrides)
 
 #### Fixed
+- Fixed apps starting after cancellation and old terminal windows rerunning scripts after an instance restart
+  - Apps can be cancelled while queued or preparing to start. Instance shutdown waits for terminal, app and desktop window manager cleanup. Delayed terminal and desktop callbacks cannot attach to the next session
+  - Terminals and apps retain their actual exit codes. GUI launchers report exit promptly even when a background process keeps writing logs
+- Fixed file transfer cleanup when stopping or restarting an instance
+  - A stalled file provider during a desktop drop no longer blocks desktop or instance shutdown
+  - Cancelling the Android file picker prevents unfinished copies from reaching a restarted instance. Delivered read-only copies remain available until instance shutdown if D-Bus exits unexpectedly
 - Fixed Wayland windows appearing too small when maximized or fullscreen in client-sized modes
   - Window layout and input coordinates now track changes to the available area. A reconnecting desktop window manager receives outstanding maximize and fullscreen requests
 - Fixed copies getting lost when switching Wayland apps immediately after copying
