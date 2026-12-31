@@ -116,14 +116,20 @@ public final class ViewportLayoutLogicTest {
         check(sClientFit.isClientSize() && sClientFit.aspectFit && "client@fit".equals(sClientFit.toCanonicalString()),
             "parse client@fit");
 
-        check(ViewportLayoutLogic.imePan(2400, 1323, 0, 2400, 1100, 24) == 47,
+        check(ViewportLayoutLogic.imePan(2400, 1323, 0, 2400, 1100, 24, 0) == 47,
             "only lift the obscured part of the caret");
-        check(ViewportLayoutLogic.imePan(2400, 1323, 300, 1800, 750, 24) == 0
-            && ViewportLayoutLogic.imePan(2400, 1323, 300, 1800, 800, 24) == 47,
+        check(ViewportLayoutLogic.imePan(2400, 1323, 300, 1800, 750, 24, 0) == 0
+            && ViewportLayoutLogic.imePan(2400, 1323, 300, 1800, 800, 24, 0) == 47,
             "pan uses the centered view's unshifted origin");
-        check(ViewportLayoutLogic.imePan(2400, 0, 0, 2400, 2300, 24) == 0
-            && ViewportLayoutLogic.imePan(2400, 1323, 0, 2400, 2700, 24) == 0,
+        check(ViewportLayoutLogic.imePan(2400, 0, 0, 2400, 2300, 24, 0) == 0
+            && ViewportLayoutLogic.imePan(2400, 1323, 0, 2400, 2700, 24, 0) == 0,
             "keyboard hidden or stale offscreen caret restores the view");
+        check(ViewportLayoutLogic.imePan(2400, 1323, 0, 2400, 1000, 24, 96) == 43
+            && ViewportLayoutLogic.imePan(2400, 1323, 0, 2400, 900, 24, 96) == 0,
+            "the margin keeps the caret clear of the keyboard edge");
+        check(ViewportLayoutLogic.imePan(2400, 1323, 0, 2400, 2390, 24, 96) == 1323
+            && ViewportLayoutLogic.imePan(2400, 1323, 300, 1800, 1790, 24, 96) == 1023,
+            "the view's bottom edge stays at or below the keyboard");
 
         ViewportLayoutLogic.ViewportLayout lFull = ViewportLayoutLogic.computeViewportLayout(sFull, 3392, 2400, 800, 600, 120);
         check(lFull.fillParent && !lFull.unmaximized && lFull.viewW == 3392 && lFull.viewH == 2400
