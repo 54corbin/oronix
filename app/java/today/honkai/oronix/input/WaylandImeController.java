@@ -28,7 +28,8 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
     private final WaylandInputConnection.TextRouter textRouter = new WaylandInputConnection.TextRouter();
     private final HardwareKeyboardObserver hwKbdObserver;
     private FloatingImeButton kbdBtn;
-    private WaylandInputConnection activeIc;
+    /** One per binding. Android asks for it several times and may serve any of the answers. */
+    private WaylandInputConnection connection;
 
     private ImeState state = new ImeState();
     /** The state Android last saw. It lags behind while the window has no focus. */
@@ -56,7 +57,7 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
     @Override public ImeEditor getEditor() { return state.winId == getWinId() ? state.editor : null; }
     public boolean isWaylandImeEnabled() { return getEditor() != null; }
     @Override public boolean isCurrent(WaylandInputConnection conn) {
-        return activeIc == conn && isTextEditor();
+        return connection == conn && isTextEditor();
     }
     @Override public int getActiveVirtualModMask() { return host.getActiveVirtualModMask(); }
     @Override public void sendSyntheticKey(int evdev, boolean shift) {
@@ -107,7 +108,7 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
     }
     @Override public void sendManualText(String s) { textRouter.sendManualText(this, s); }
     @Override public void scheduleDeferredRestartInput(WaylandInputConnection conn) {
-        if (conn == null || conn != activeIc || !isHostAlive()) return;
+        if (conn == null || conn != connection || !isHostAlive()) return;
         View target = targetView();
         if (target == null || !target.isAttachedToWindow() || target.getWindowToken() == null) return;
         target.removeCallbacks(imeDeferredRestartTask);
@@ -118,14 +119,13 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
         }
     }
     @Override public void onConnectionClosed(WaylandInputConnection conn) {
-        if (activeIc == conn) {
-            cancelDeferredRestartInput();
-            activeIc = null;
-        }
+        if (connection != conn) return;
+        cancelDeferredRestartInput();
+        cursorMonitor = cursorOwed = false;
     }
 
     @Override public boolean requestCursorUpdates(WaylandInputConnection conn, int mode) {
-        if (conn != activeIc || !host.reportsCursorAnchor()) return false;
+        if (conn != connection || !host.reportsCursorAnchor()) return false;
         cursorMonitor = (mode & InputConnection.CURSOR_UPDATE_MONITOR) != 0;
         cursorOwed = (mode & InputConnection.CURSOR_UPDATE_IMMEDIATE) != 0;
         sendCursorAnchor();
@@ -139,7 +139,7 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
         ImeEditor editor = getEditor();
         View target = targetView();
         InputMethodManager imm = getImm();
-        if (!(cursorMonitor || cursorOwed) || activeIc == null || editor == null || !editor.hasCursor()
+        if (!(cursorMonitor || cursorOwed) || connection == null || editor == null || !editor.hasCursor()
                 || target == null || imm == null) return;
         cursorOwed = false;
         int[] origin = new int[2];
@@ -160,12 +160,12 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
     }
 
     public void onVirtualModifiersCleared() {
-        if (!isHostAlive() || activeIc == null || !activeIc.hasSuppressedComposing()) return;
-        if (activeIc.isInBatchEdit()) {
+        if (!isHostAlive() || connection == null || !connection.hasSuppressedComposing()) return;
+        if (connection.isInBatchEdit()) {
             cancelDeferredRestartInput();
-            activeIc.markPendingRestartAfterBatch();
+            connection.markPendingRestartAfterBatch();
         } else {
-            scheduleDeferredRestartInput(activeIc);
+            scheduleDeferredRestartInput(connection);
         }
     }
 
@@ -181,12 +181,12 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
         if (!isHostAlive()) return;
         View target = targetView();
         if (target == null || !target.isAttachedToWindow() || target.getWindowToken() == null) return;
-        if (activeIc == null || !activeIc.hasSuppressedComposing() || activeIc.hasComposing()) return;
-        if (activeIc.isInBatchEdit()) {
-            activeIc.markPendingRestartAfterBatch();
+        if (connection == null || !connection.hasSuppressedComposing() || connection.hasComposing()) return;
+        if (connection.isInBatchEdit()) {
+            connection.markPendingRestartAfterBatch();
             return;
         }
-        activeIc.clearSuppressedComposing();
+        connection.clearSuppressedComposing();
         restartInput(target);
     }
     private void restartInput(View target) {
@@ -200,7 +200,7 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
     }
 
     public boolean isImeComposing() {
-        return activeIc != null && activeIc.hasComposing();
+        return connection != null && connection.hasComposing();
     }
 
     public boolean isTextEditor() {
@@ -213,9 +213,8 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
         ImeEditor editor = state.editor;
         boolean x11 = editor == null && WaylandInputConnection.TextRouter.hasX11BridgeSocket(getWinId());
         WaylandInputConnection.configureEditorInfo(outAttrs, editor, x11, surr);
-        activeIc = new WaylandInputConnection(target, this, surr);
-        cursorMonitor = cursorOwed = false;
-        return activeIc;
+        if (connection == null) connection = new WaylandInputConnection(target, this, surr);
+        return connection;
     }
 
     public void commitKeyChars(String s) {
@@ -275,7 +274,6 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
 
     public void onWindowFocusGainedPost() {
         panelRequested = state.visible;
-        if (activeIc == null) applied = new ImeState();
         syncHardwareKeyboardPolicy(hostConfig());
     }
 
@@ -310,7 +308,7 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
     public void onDestroy() {
         hwKbdObserver.unregister();
         cancelDeferredRestartInput();
-        activeIc = null;
+        connection = null;
         state = applied = new ImeState();
         surr.clear();
     }
@@ -340,9 +338,10 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
         state = next;
         if (next.needsRestart(old)) {
             // Flush preedit only into the editor it was typed in.
-            if (activeIc != null && next.sameEditor(old)) activeIc.closeConnection();
+            if (connection != null && next.sameEditor(old)) connection.closeConnection();
             cancelDeferredRestartInput();
-            activeIc = null;
+            connection = null;
+            cursorMonitor = cursorOwed = false;
         }
         // Compare with the locally edited copy: replaying a commit must not undo an edit in flight.
         boolean moved = next.hasNewCommit(old) && surr.update(next.editor)
@@ -389,12 +388,12 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
     }
 
     private void updateSelection(View target) {
-        if (activeIc != null && activeIc.hasSuppressedComposing()) {
-            if (host.getActiveVirtualModMask() != 0 || activeIc.isInBatchEdit()) return;
-            activeIc.clearSuppressedComposing();
+        if (connection != null && connection.hasSuppressedComposing()) {
+            if (host.getActiveVirtualModMask() != 0 || connection.isInBatchEdit()) return;
+            connection.clearSuppressedComposing();
             restartInput(target);
-        } else if (activeIc != null && activeIc.hasComposing()) {
-            activeIc.resetLocal();
+        } else if (connection != null && connection.hasComposing()) {
+            connection.resetLocal();
             restartInput(target);
         } else {
             InputMethodManager imm = getImm();
