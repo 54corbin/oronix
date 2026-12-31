@@ -27,7 +27,7 @@ struct cb_mid_entry {
 };
 
 static const struct cb_mid_entry k_cb_mids[] = {
-    { &g_mid_open,        "onWindowOpen",         "(ILjava/lang/String;Ljava/lang/String;)V" },
+    { &g_mid_open,        "onWindowOpen",         "(ILjava/lang/String;Ljava/lang/String;I)V" },
     { &g_mid_close,       "onWindowClose",        "(I)V" },
     { &g_mid_title,       "onWindowTitle",        "(ILjava/lang/String;)V" },
     { &g_mid_app_id,      "onWindowAppId",        "(ILjava/lang/String;)V" },
@@ -96,6 +96,14 @@ void queue_cb(enum cb_kind kind, int win_id, const char *a, const char *b) {
     if (!cb) return;
     if (a) snprintf(cb->a, sizeof(cb->a), "%s", a);
     if (b) snprintf(cb->b, sizeof(cb->b), "%s", b);
+}
+
+void queue_cb_open(const struct wl_win *w, pid_t pid) {
+    struct java_cb *cb = alloc_cb(CB_OPEN, w->win_id);
+    if (!cb) return;
+    snprintf(cb->a, sizeof(cb->a), "%s", w->title[0] ? w->title : "Linux");
+    snprintf(cb->b, sizeof(cb->b), "%s", w->app_id);
+    cb->i0 = pid;
 }
 
 void queue_cb_ints(enum cb_kind kind, int win_id, int32_t i0, int32_t i1, int32_t i2, int32_t i3, int32_t i4) {
@@ -218,7 +226,7 @@ void drain_cbs(JNIEnv *env) {
             case CB_OPEN: {
                 jstring jt = (*env)->NewStringUTF(env, local[i].a);
                 jstring ja = (*env)->NewStringUTF(env, local[i].b);
-                (*env)->CallStaticVoidMethod(env, g_cls, g_mid_open, (jint)local[i].win_id, jt, ja);
+                (*env)->CallStaticVoidMethod(env, g_cls, g_mid_open, (jint)local[i].win_id, jt, ja, (jint)local[i].i0);
                 (*env)->DeleteLocalRef(env, jt);
                 (*env)->DeleteLocalRef(env, ja);
                 break;

@@ -38,7 +38,6 @@ import today.honkai.oronix.desktop.DesktopWmLogic;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.platform.AppProcessRunner;
-import today.honkai.oronix.platform.ProcInstanceMapper;
 import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.TerminalActivity;
 import today.honkai.oronix.ui.SettingsSectionActivity;
@@ -452,7 +451,7 @@ public final class WaylandTaskController {
         }
         Runnable task = () -> {
             WaylandWindowRegistry.WindowEntry cur = WaylandWindowRegistry.WINDOWS.get(e.winId);
-            if (cur != e) return;
+            if (cur != e || !e.current()) return;
             cur.balNotifTask = null;
             if (!cur.pendingBal || cur.activity != null || cur.externalHost != null
                     || WaylandWindowRegistry.isDesktopHosted(cur.winId)) {
@@ -802,7 +801,7 @@ public final class WaylandTaskController {
 
     private static void launchWindow(Activity fg, WaylandWindowRegistry.WindowEntry e) {
         Context ctx = WaylandServer.appContext();
-        if (ctx == null) return;
+        if (ctx == null || !e.current()) return;
         cancelLaunchWatchdog(e);
         WaylandClipboardBridge.syncClipboardFromAndroid(fg);
         Intent intent = buildWindowIntent(ctx, e.winId);
@@ -826,7 +825,7 @@ public final class WaylandTaskController {
             Log.i(WaylandServer.TAG, "Opened window id=" + e.winId + " title=" + e.title);
             Runnable wd = () -> {
                 WaylandWindowRegistry.WindowEntry cur = WaylandWindowRegistry.WINDOWS.get(e.winId);
-                if (cur != e || cur.activity != null) return;
+                if (cur != e || !e.current() || cur.activity != null) return;
                 cur.launchWatchdog = null;
                 if (!cur.pendingBal) {
                     cur.pendingBal = true;
@@ -970,15 +969,8 @@ public final class WaylandTaskController {
         }
     }
 
-    public static void onWindowOpen(int winId, String title, String appId) {
-        WaylandWindowRegistry.WindowEntry e = new WaylandWindowRegistry.WindowEntry(winId, title, appId);
-        e.clientPid = WaylandServer.clientPid(winId);
-        e.resolvedInstanceId = ProcInstanceMapper.xwaylandInstanceForPid(e.clientPid);
-        e.isX11 = !e.resolvedInstanceId.isEmpty();
-        // JNI normally drains callbacks on the Wayland thread. Leave UI-thread reads to the resolver.
-        if (!e.isX11 && e.clientPid > 0 && Looper.myLooper() != Looper.getMainLooper()) {
-            e.setProcessGroup(ProcInstanceMapper.readProcPgidSid(e.clientPid));
-        }
+    public static void onWindowOpen(int winId, String title, String appId, int pid) {
+        WaylandWindowRegistry.WindowEntry e = new WaylandWindowRegistry.WindowEntry(winId, title, appId, pid);
         WaylandServer.WINDOW_EVENTS.execute(() -> {
             e.lastActiveSeq = ++activeSeq;
             String logInst = WaylandWindowRegistry.resolveWindowInstanceFast(e);

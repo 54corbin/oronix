@@ -247,7 +247,7 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
                     if (!w->configured) send_frac_scale(c, s);
                     send_win_configure(w);
                 } else {
-                    queue_cb(CB_OPEN, w->win_id, w->title[0] ? w->title : "Linux", w->app_id);
+                    queue_cb_open(w, c->pid);
                     if (w->parent_win_id > 0) {
                         queue_cb_ints(CB_PARENT, w->win_id, w->parent_win_id, 0, 0, 0, 0);
                     }

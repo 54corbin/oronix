@@ -1061,8 +1061,8 @@ public final class WaylandServer {
 
     /* --- Called from native libwlbridge.so --- */
 
-    static void onWindowOpen(int winId, String title, String appId) {
-        WaylandTaskController.onWindowOpen(winId, title, appId);
+    static void onWindowOpen(int winId, String title, String appId, int pid) {
+        WaylandTaskController.onWindowOpen(winId, title, appId, pid);
     }
 
     static void onWindowClose(int winId) {

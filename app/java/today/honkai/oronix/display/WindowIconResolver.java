@@ -99,7 +99,7 @@ final class WindowIconResolver {
         final String reqKey = effKey;
         final String reqAppId = e.appId;
         AppCatalog.resolveRealIconAsync(appCtx, reqInst, reqKey, reqAppId, bmp -> {
-            if (bmp == null || bmp.isRecycled()) return;
+            if (bmp == null || bmp.isRecycled() || !e.current() || host.getWindow(wid) != e) return;
             AppCatalog.LinuxApp matched = AppCatalog.findCachedAppByWindow(reqInst, reqKey, reqAppId);
             String matchedKey = (matched != null && matched.key != null) ? matched.key : reqKey;
             iconCache.put(lookupKey, new CachedIcon(bmp, matchedKey));

@@ -17,7 +17,7 @@
 
 # app/jni/wayland/wl_cb.c (libwlbridge.so)
 -keep class today.honkai.oronix.WaylandServer {
-    static void onWindowOpen(int, java.lang.String, java.lang.String);
+    static void onWindowOpen(int, java.lang.String, java.lang.String, int);
     static void onWindowClose(int);
     static void onWindowTitle(int, java.lang.String);
     static void onWindowAppId(int, java.lang.String);

@@ -119,6 +119,7 @@ public final class WaylandWindowRegistry {
 
     static final class WindowEntry {
         final int winId;
+        final long generation = WaylandServer.currentGeneration();
         String instanceId = "", appKey = "";
         final long openTimeMs = SystemClock.uptimeMillis();
         final WindowDisplayOverrides display = new WindowDisplayOverrides();
@@ -134,8 +135,9 @@ public final class WaylandWindowRegistry {
         boolean legacyLiftDismissed, vsyncPending, pendingBal, userInteracted, closeRequested;
         boolean isX11, instLookupStarted, imeSuppressAuto;
         long lastLegacyLiftMs, lastActiveSeq, surfaceGen;
-        int clientPid, imeHint, imePurpose;
-        private int[] processGroup; // null before reading /proc/<pid>/stat, {0, 0} if unavailable.
+        int imeHint, imePurpose;
+        final int clientPid;
+        private final int[] processGroup;
         volatile int imeState;
         volatile boolean pointerLocked;
         WaylandActivity activity;
@@ -143,16 +145,19 @@ public final class WaylandWindowRegistry {
         Runnable launchWatchdog;
         Runnable balNotifTask;
 
-        WindowEntry(int winId, String title, String appId) {
+        /** Constructed by the service thread, before OPEN enters the main queue. */
+        WindowEntry(int winId, String title, String appId, int pid) {
             this.winId = winId;
+            clientPid = pid;
+            resolvedInstanceId = ProcInstanceMapper.xwaylandInstanceForPid(pid);
+            isX11 = !resolvedInstanceId.isEmpty();
+            processGroup = !isX11 && pid > 0 ? ProcInstanceMapper.readProcPgidSid(pid) : null;
             this.appId = appId != null ? appId : "";
             this.title = title != null && !title.isEmpty() ? title
                 : (!this.appId.isEmpty() ? this.appId : "Linux #" + winId);
         }
 
-        void setProcessGroup(int[] stat) {
-            processGroup = stat != null ? stat : new int[2];
-        }
+        boolean current() { return generation != 0 && generation == WaylandServer.currentGeneration(); }
 
         int clientPgid() { return processGroup != null ? processGroup[0] : 0; }
         int clientSid() { return processGroup != null ? processGroup[1] : 0; }
@@ -391,12 +396,7 @@ public final class WaylandWindowRegistry {
     static String resolveWindowInstanceFast(WindowEntry e) {
         if (e == null) return "";
         if (!e.instanceId.isEmpty()) return e.instanceId;
-        if (e.clientPid <= 0) e.clientPid = WaylandServer.clientPid(e.winId);
         String xwl = e.isX11 ? e.resolvedInstanceId : ProcInstanceMapper.xwaylandInstanceForPid(e.clientPid);
-        if (xwl.isEmpty() && e.clientPid > 0 && e.processGroup == null) {
-            resolveProcessAsync(e);
-            return "";
-        }
         String sidXwl = xwl.isEmpty() ? ProcInstanceMapper.xwaylandInstanceForPid(e.clientSid()) : "";
         e.isX11 = !xwl.isEmpty() || !sidXwl.isEmpty();
         AppProcessRunner.RunningAppMatch app = e.isX11 ? null
@@ -416,23 +416,13 @@ public final class WaylandWindowRegistry {
     private static void resolveProcessAsync(WindowEntry e) {
         if (e.instLookupStarted) return;
         e.instLookupStarted = true;
-        int pid = e.clientPid;
-        boolean needGroup = e.processGroup == null;
         INST_RESOLVE_EXEC.execute(() -> {
-            // A callback drained on the UI thread still needs the cheap PGID/SID lookup first.
-            int[] stat = needGroup ? ProcInstanceMapper.readProcPgidSid(pid) : null;
-            String found = needGroup ? "" : ProcInstanceMapper.instanceIdForPid(pid);
-            if (!needGroup && found.isEmpty()) return;
+            String found = ProcInstanceMapper.instanceIdForPid(e.clientPid);
+            if (found.isEmpty()) return;
             WaylandServer.MAIN.post(() -> {
-                WindowEntry latest = WINDOWS.get(e.winId);
-                if (latest != e || !latest.instanceId.isEmpty()) return;
-                if (needGroup) {
-                    latest.setProcessGroup(stat);
-                    latest.instLookupStarted = false;
-                } else {
-                    latest.resolvedInstanceId = found;
-                }
-                resolveWindowInstanceFast(latest);
+                if (!e.current() || WINDOWS.get(e.winId) != e || !e.instanceId.isEmpty()) return;
+                e.resolvedInstanceId = found;
+                resolveWindowInstanceFast(e);
             });
         });
     }
@@ -516,7 +506,7 @@ public final class WaylandWindowRegistry {
             syncX11WindowCache(e);
             return true;
         }
-        int pid = (e != null && e.clientPid > 0) ? e.clientPid : WaylandServer.clientPid(winId);
+        int pid = e != null ? e.clientPid : WaylandServer.clientPid(winId);
         String xwlInst = pid > 0 ? ProcInstanceMapper.xwaylandInstanceForPid(pid) : "";
         boolean x11 = !xwlInst.isEmpty();
         if (!x11 && e != null && e.clientSid() > 0) {

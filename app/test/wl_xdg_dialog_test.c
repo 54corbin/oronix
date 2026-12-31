@@ -36,6 +36,7 @@ static void mock_call_static_void(JNIEnv *env, jclass cls, jmethodID mid, va_lis
         int wid = va_arg(ap, int);
         (void)va_arg(ap, jstring);
         (void)va_arg(ap, jstring);
+        assert(va_arg(ap, jint) == 0); /* Unknown peer PID remains unknown. */
         assert(g_ncb_log < 64);
         g_cb_log[g_ncb_log++] = (struct cb_rec){ CB_OPEN, wid, 0 };
     } else if (mid == g_mid_close) {
