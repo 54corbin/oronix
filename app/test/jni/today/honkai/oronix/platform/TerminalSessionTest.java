@@ -2,6 +2,7 @@ package today.honkai.oronix.platform;
 
 import android.app.Activity;
 import android.content.res.AssetManager;
+import android.net.Uri;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -39,10 +40,11 @@ final class TerminalSessionTest {
         @Override public void closeFromManager() { events.add("closed"); }
         @Override public void closeUi() { events.add("closed"); }
 
-        void attach(int id, String script) {
-            TerminalSessionManager.attachOrStartDedicated(
-                this, id, instance, new AppCatalog.LinuxApp(script), null, this);
+        int start(String script) {
+            return TerminalSessionManager.startDedicated(this, instance, new AppCatalog.LinuxApp(script), null, this);
         }
+
+        boolean reattach(int id) { return TerminalSessionManager.attachDedicatedUi(id, null, this); }
 
         String next() throws Exception {
             String event = events.poll(3, TimeUnit.SECONDS);
@@ -56,8 +58,7 @@ final class TerminalSessionTest {
         String instance = first.instanceId();
         InstanceSession owner = new InstanceSession(instance, spec);
         try {
-            int id = TerminalSessionManager.allocateTermId();
-            first.attach(id, "printf last-part; exit 37");
+            int id = first.start("printf last-part; exit 37");
             String event = first.next();
             if (event.startsWith("http:")) event = first.next();
             check("exit".equals(event), "fast child stayed ready");
@@ -66,29 +67,28 @@ final class TerminalSessionTest {
             TerminalSessionManager.detachDedicatedUi(id, first, false);
             TerminalSessionManager.listDedicatedTerminals(instance);
             Ui next = new Ui();
-            next.attach(id, "read -r input");
+            check(next.reattach(id), "original document could not reattach");
             check("exit".equals(next.next()), "lost exit during recreation");
             TerminalSessionManager.detachDedicatedUi(id, next, true);
 
             Ui failed = new Ui() {
                 @Override public AssetManager getAssets() { throw new IllegalStateException("injected"); }
             };
-            id = TerminalSessionManager.allocateTermId();
-            failed.attach(id, "read -r input");
+            id = failed.start("read -r input");
             check("failed".equals(failed.next()), "post-fork failure was not reported");
             TerminalSessionManager.detachDedicatedUi(id, failed, false);
-            next.attach(id, "read -r input");
+            check(next.reattach(id), "original document could not reattach");
             check("failed".equals(next.next()), "failure became a normal exit");
             TerminalSessionManager.detachDedicatedUi(id, next, true);
 
-            id = TerminalSessionManager.allocateTermId();
-            first.attach(id, "read -r input");
+            id = first.start("read -r input");
             String url = first.next();
             check(url.startsWith("http:"), "terminal did not start");
             int pid = TerminalSessionManager.terminalPids()[0];
             TerminalSessionManager.detachDedicatedUi(id, first, false);
-            next.attach(id, "exit 1");
+            check(next.reattach(id), "original document could not reattach");
             check(url.equals(next.next()), "reconnect opened a different terminal");
+            check(!TerminalSessionManager.attachDedicatedUi(id, new Uri(), first), "wrong document took session");
             TerminalSessionManager.detachDedicatedUi(id, first, true);
             String shared = TerminalSessionManager.ensureSharedTerminal(first, owner);
             check(shared != null && shared.equals(
@@ -102,11 +102,9 @@ final class TerminalSessionTest {
             Ui delayed = new Ui() {
                 @Override public void runOnUiThread(Runnable event) { posted.add(event); }
             };
-            int pending = TerminalSessionManager.allocateTermId();
-            delayed.attach(pending, "read -r input");
+            int pending = delayed.start("read -r input");
             Runnable stale = posted.take();
-            int cancelled = TerminalSessionManager.allocateTermId();
-            delayed.attach(cancelled, "exit 1");
+            int cancelled = delayed.start("exit 1");
             Runnable cancelledStart = posted.take();
             check(TerminalSessionManager.closeDedicatedTerminal(cancelled), "queued close rejected");
             check("closed".equals(delayed.next()), "queued UI not closed");
@@ -124,6 +122,7 @@ final class TerminalSessionTest {
 
             InstanceSession replacement = new InstanceSession(instance, spec);
             Ui fresh = new Ui();
+            check(!fresh.reattach(id), "restoring a closed document relaunched the old script");
             String newUrl = TerminalSessionManager.ensureSharedTerminal(fresh, replacement);
             check(newUrl != null && TerminalSessionManager.attachSharedUi(fresh, newUrl), "replacement shell missing");
             check(!TerminalSessionManager.attachSharedUi(first, shared), "accepted expired shared URL");
@@ -146,7 +145,7 @@ final class TerminalSessionTest {
                     return super.getAssets();
                 }
             };
-            starting.attach(TerminalSessionManager.allocateTermId(), "read -r input");
+            starting.start("read -r input");
             created.get(3, TimeUnit.SECONDS);
             AppLaunchLifecycle<GuestProcess> gui = SessionManager.SESSIONS.submit(new AppLaunchLifecycle<>(
                 SessionManager.SESSIONS, instance, "gui", GuestProcess::requestStop,

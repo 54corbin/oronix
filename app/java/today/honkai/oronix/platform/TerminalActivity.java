@@ -26,6 +26,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.util.List;
+import java.util.UUID;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.R;
@@ -45,7 +46,7 @@ import today.honkai.oronix.widget.UiKit;
 public final class TerminalActivity extends Activity {
     public static final String EXTRA_INSTANCE_ID = "instance_id";
     static final String EXTRA_APP_KEY = "app_key";
-    static final String EXTRA_TERM_ID = "term_id";
+    private static final String EXTRA_TERM_ID = "term_id";
     private static final String STATE_TERM_ID = "dedicated_term_id";
 
     public static final class DedicatedTerminalInfo {
@@ -65,12 +66,11 @@ public final class TerminalActivity extends Activity {
     }
 
     public static Intent buildDedicatedIntent(Context ctx, String instId, String appKey) {
-        int termId = TerminalSessionManager.allocateTermId();
         Intent ti = new Intent(ctx, TerminalActivity.class);
-        ti.setData(Uri.parse("oronix-term://app/" + Uri.encode(instId) + "/" + Uri.encode(appKey) + "/" + termId));
+        ti.setData(Uri.parse("oronix-term://app/" + Uri.encode(instId) + "/"
+            + Uri.encode(appKey) + "/" + UUID.randomUUID()));
         ti.putExtra(EXTRA_INSTANCE_ID, instId);
         ti.putExtra(EXTRA_APP_KEY, appKey);
-        ti.putExtra(EXTRA_TERM_ID, termId);
         ti.addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT
             | Intent.FLAG_ACTIVITY_MULTIPLE_TASK
             | Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -191,6 +191,14 @@ public final class TerminalActivity extends Activity {
             return;
         }
         AppCatalog.LinuxApp app = (appKey != null && !appKey.isEmpty()) ? AppCatalog.findApp(inst, appKey) : null;
+        if (getIntent() != null) dedicatedTermId = getIntent().getIntExtra(EXTRA_TERM_ID, 0);
+        if (savedInstanceState != null) {
+            dedicatedTermId = savedInstanceState.getInt(STATE_TERM_ID, dedicatedTermId);
+        }
+        if (app == null && dedicatedTermId <= 0 && appKey != null && !appKey.isEmpty()) {
+            finishAndRemoveTask();
+            return;
+        }
         if (app != null) WaylandServer.applyOrientation(this, inst.effectiveAppOrientation(app.key), false);
 
         LinearLayout root = new LinearLayout(this);
@@ -262,10 +270,17 @@ public final class TerminalActivity extends Activity {
             Bitmap icon = AppCatalog.getCachedIcon(this, inst, app);
             if (icon == null) icon = AppCatalog.makeMonogram(app.name, 128);
             applyTaskDescription(app.name, icon);
-            dedicatedTermId = resolveDedicatedTermId(savedInstanceState);
+        }
+        if (dedicatedTermId > 0 || app != null) {
             dedicatedUi = createDedicatedUi();
-            Uri intentData = getIntent() != null ? getIntent().getData() : null;
-            TerminalSessionManager.attachOrStartDedicated(this, dedicatedTermId, inst, app, intentData, dedicatedUi);
+            Uri document = getIntent().getData();
+            if (dedicatedTermId > 0) {
+                if (!TerminalSessionManager.attachDedicatedUi(dedicatedTermId, document, dedicatedUi)) {
+                    finishAndRemoveTask();
+                }
+            } else {
+                dedicatedTermId = TerminalSessionManager.startDedicated(this, inst, app, document, dedicatedUi);
+            }
         } else {
             sharedUi = createSharedUi(inst.id);
             LinuxService.ensureTerminal(this, inst.id, url -> {
@@ -281,29 +296,6 @@ public final class TerminalActivity extends Activity {
                 }
             });
         }
-    }
-
-    private int resolveDedicatedTermId(Bundle savedInstanceState) {
-        if (savedInstanceState != null) {
-            int saved = savedInstanceState.getInt(STATE_TERM_ID, 0);
-            if (saved > 0) return saved;
-        }
-        Intent intent = getIntent();
-        if (intent != null) {
-            int extra = intent.getIntExtra(EXTRA_TERM_ID, 0);
-            if (extra > 0) return extra;
-            Uri data = intent.getData();
-            if (data != null) {
-                String last = data.getLastPathSegment();
-                if (last != null) {
-                    try {
-                        int parsed = Integer.parseInt(last);
-                        if (parsed > 0) return parsed;
-                    } catch (NumberFormatException ignored) {}
-                }
-            }
-        }
-        return TerminalSessionManager.allocateTermId();
     }
 
     private TerminalSessionManager.SharedTerminalUi createSharedUi(String instId) {

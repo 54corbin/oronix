@@ -12,7 +12,6 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
-import java.util.function.Supplier;
 
 /**
  * Per-instance ownership. The starter owns rollback until commit, then exactly one stopper
@@ -147,38 +146,22 @@ public final class InstanceLifecycleState<T> {
         void signal(T session);
     }
 
-    /** Close admission immediately, even if the worker is in a launch. A stop directed at
-     * a starting or running generation never looks up that ID again. Unstarted commands
-     * ahead of this stop in the FIFO can only be detached on the original service worker. */
+    /** Detach on receipt to cancel in-flight work. Only the original worker can
+     * also drain starts queued ahead of STOP. Later commands are behind it in FIFO. */
     void scheduleStop(String id, Executor worker, BooleanSupplier active, StopBatch<T> batch) {
-        List<T> now;
-        Supplier<List<T>> queued;
-        synchronized (this) {
-            if (id == null) {
-                now = beginStopAll();
-                queued = this::beginStopAll;
-            } else if (state(id) == State.STOPPED || state(id) == State.STOPPING) {
-                // An earlier START or RESTART can still publish before our FIFO turn.
-                // The prior stopper alone owns the session currently being drained.
-                now = Collections.emptyList();
-                queued = () -> detachOne(id);
-            } else {
-                now = detachOne(id);
-                queued = Collections::emptyList;
-            }
-        }
-        now.forEach(batch::signal);
+        detach(id).forEach(batch::signal);
         worker.execute(() -> {
             List<T> earlier;
             synchronized (this) {
-                earlier = active.getAsBoolean() ? queued.get() : Collections.emptyList();
+                earlier = active.getAsBoolean() ? detach(id) : Collections.emptyList();
             }
             earlier.forEach(batch::signal);
             batch.run();
         });
     }
 
-    private List<T> detachOne(String id) {
+    private synchronized List<T> detach(String id) {
+        if (id == null) return beginStopAll();
         T session = beginStop(id);
         return session == null ? Collections.emptyList() : Collections.singletonList(session);
     }

@@ -210,12 +210,18 @@ public final class InstanceLifecycleStateTest {
             "STOP following RESTART left the replacement running");
 
         state.beginStart(ID);
+        worker.add(() -> start(state, ID)); // second START already queued
         state.scheduleStop(ID, worker::add, () -> true, new Batch());
+        worker.add(() -> start(state, ID)); // third START submitted after STOP
         check(!state.commitStart(ID, new Object()), "stop during startup allowed publication");
         state.abortStart(ID);
-        Object fresh = start(state, ID);
         worker.remove().run();
-        check(state.getRunningSession(ID) == fresh, "startup cancellation retargeted a later generation");
+        Object earlier = state.getRunningSession(ID);
+        worker.remove().run();
+        check(earlier != null && state.state(ID) == State.STOPPED, "queued start survived STOP");
+        worker.remove().run();
+        Object fresh = state.getRunningSession(ID);
+        check(fresh != null && fresh != earlier, "later start cancelled by earlier STOP");
 
         state.scheduleStop(null, worker::add, () -> false, new Batch());
         Object other = start(state, "B");
@@ -226,7 +232,7 @@ public final class InstanceLifecycleStateTest {
         state.scheduleStop(ID, worker::add, () -> true, new Batch());
         Object queued = start(state, ID);
         worker.remove().run();
-        check(signals.equals(List.of(old, replacement, fresh, queued)), "queued start escaped FIFO stop");
+        check(signals.equals(List.of(old, replacement, earlier, fresh, queued)), "queued start escaped FIFO stop");
     }
 
     public static void main(String[] args) throws Exception {
