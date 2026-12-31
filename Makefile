@@ -129,7 +129,7 @@ HOST_MOCK_DTNEEDED_SO := build/host/libmock_dtneeded_ctor.so
 HOST_DEPS := $(WL_CORE_OBJS:.o=.d) $(WL_HARNESS_OBJ:.o=.d) $(WL_TEST_OBJS:.o=.d) $(WLGPU_SC_HOST_OBJS:.o=.d) $(WLGPU_VK_HOST_OBJS:.o=.d) $(ZINK_TEST_OBJ:.o=.d) $(VGBM_TEST_OBJ:.o=.d) $(PA_HOST_OBJS:.o=.d) $(PTY_HOST_OBJS:.o=.d) $(GP_HOST_OBJS:.o=.d)
 
 .SECONDARY: $(WL_CORE_OBJS) $(WL_HARNESS_OBJ) $(WL_CORE_PIC_OBJS) $(WL_HARNESS_PIC_OBJ) $(WLCS_PLUGIN_OBJ) $(WL_TEST_OBJS) $(WLGPU_SC_HOST_OBJS) $(WLGPU_VK_HOST_OBJS) $(ZINK_TEST_OBJ) $(VGBM_TEST_OBJ) $(PA_HOST_OBJS) $(PTY_HOST_OBJS) $(GP_HOST_OBJS)
-.PHONY: all i18n janux test test-janux test-janux-ltp test-jni test-wlcs test-java test-ptybridge-jni bench-janux sync-assets android-bins apk clean
+.PHONY: all i18n janux test test-janux test-janux-ltp test-jni test-wlcs test-wl-client test-java test-ptybridge-jni bench-janux sync-assets android-bins apk clean
 
 all: janux
 
@@ -188,6 +188,26 @@ $(WLCS_PLUGIN_SO): $(WLCS_PLUGIN_OBJ) $(WL_HARNESS_PIC_OBJ) build/libwlcore_host
 	@mkdir -p $(dir $@)
 	@pkg-config --exists wayland-client || { echo "ERROR: pkg-config package 'wayland-client' is required for test-wlcs" >&2; exit 1; }
 	$(CC) -shared -fPIC -Wl,-Bsymbolic $(WLCS_PLUGIN_OBJ) $(WL_HARNESS_PIC_OBJ) build/libwlcore_host_pic.a $$(pkg-config --libs wayland-client) -pthread -o $@
+
+# Optional real-socket probes. Only this target requires Wayland development files.
+WAYLAND_SCANNER ?= wayland-scanner
+WL_CLIENT_DIR := build/host/wl_client
+WL_CLIENT_PROTOCOLS := xdg-shell presentation-time
+WL_CLIENT_STUBS := $(addprefix $(WL_CLIENT_DIR)/,$(addsuffix .c,$(WL_CLIENT_PROTOCOLS)))
+WL_CLIENT_ARGS ?= --baseline
+
+$(WL_CLIENT_DIR)/%.h $(WL_CLIENT_DIR)/%.c: Makefile
+	@mkdir -p $(dir $@)
+	@set -eu; pkg-config --exists wayland-client wayland-protocols || { echo "test-wl-client requires wayland-client and wayland-protocols" >&2; exit 1; }; \
+	xml="$$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/$*/$*.xml"; \
+	$(WAYLAND_SCANNER) client-header "$$xml" "$(@:.c=.h)"; \
+	$(WAYLAND_SCANNER) private-code "$$xml" "$(@:.h=.c)"
+
+build/wl_client_test: app/test/wl_client/client.c app/test/wl_client/host.c app/test/wl_client/host.h $(WL_CLIENT_STUBS) $(WL_CLIENT_STUBS:.c=.h) $(WL_HARNESS_OBJ) build/libwlcore_host.a
+	$(CC) $(filter-out -MMD -MP,$(HOST_WL_CFLAGS)) -Iapp/test -I$(WL_CLIENT_DIR) $(filter-out %.h,$^) $$(pkg-config --cflags --libs wayland-client) -pthread -o $@
+
+test-wl-client: build/wl_client_test
+	./$< $(WL_CLIENT_ARGS)
 
 build/obj/host/tests/%.o: app/test/%.c
 	@mkdir -p $(dir $@)
