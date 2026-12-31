@@ -24,7 +24,7 @@ Oronix includes a built-in pure-C Wayland compositor, on-demand rootless X11 (`X
 Oronix's shared Wayland compositor maps every Linux top-level window 1:1 to an Android multitasking window, supporting:
 
 - **Android split-screen & freeform windows**, **Multi-Resume foreground stacking** (without spurious background-launch notifications), **secondary-display targeting**, **desktop/XR wide layouts** (with pointer/ray hover), and standard Android Recents.
-- **Per-window viewport & virtual resolution**: switch between **`1:1` centered**, **`aspect-fit`** (HWC hardware upscaling), and **unmaximized client-chosen size** — either saved per app or live-switched from the **Running Tasks** dialog.
+- **Per-window viewport and virtual resolution** support centered `1:1`, aspect-fit and client-chosen sizes. Save a default per app or switch in **Running Tasks**. In `client` and `client@fit` modes, resizable windows can still request maximization or fullscreen on the available canvas.
 - **Per-app display & launch overrides**: long-press any app card inside an instance to customize DPI scaling, window size & virtual resolution, orientation, IME layout & auto-popup, Back action, launch recipe, arguments, and environment variables.
 
 ### On-Demand Rootless X11
