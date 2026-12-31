@@ -1064,10 +1064,15 @@ static void test_wm_owner(void) {
     new_owner = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
         &g_wl_jni_env, g_cls, (jobject)&second, NULL, 1920, 1080, 60, WLGPU_SINK_MODE_DESKTOP, old_owner, generation);
     assert(new_owner > old_owner);
+    assert(!wl_wm_ipc_is_connected() && wait_eof(a, 500));
+    assert(!sem_wait(&wm_delivered)); /* A offline before any B start or A stop. */
+    assert(access(g_test_sock, F_OK) < 0 && errno == ENOENT);
     int b = start_desktop(new_owner);
-    assert(!sem_wait(&wm_delivered) && !sem_wait(&wm_delivered)); /* A offline, B online */
+    assert(!sem_wait(&wm_delivered)); /* B online */
     assert(!start_ipc(old_owner) && wl_wm_ipc_is_connected());
     assert(!wl_wm_ipc_start(old_owner, g_test_sock, NULL, NULL) && wl_wm_ipc_is_connected());
+    assert(!Java_today_honkai_oronix_WaylandServer_nativeStreamSinkCloseToken(
+        &g_wl_jni_env, g_cls, old_owner, JNI_FALSE, 150));
     Java_today_honkai_oronix_WaylandServer_nativeWmIpcStop(&g_wl_jni_env, g_cls, old_owner);
     assert(wl_wm_ipc_is_connected());
     send_frame(b, ORWM_C2H_SUBMIT_SCENE, &scene, sizeof(scene));
@@ -1132,8 +1137,32 @@ static void test_revoke_during_join(int stop_run) {
     alarm(0);
 }
 
+static void test_sink_retirement(int replace) {
+    init_env();
+    make_sock_path("retire");
+    ANativeWindow a = {1}, b = {2};
+    jlong owner = open_sink(&a, 0);
+    assert(owner > 0 && wl_wm_ipc_start(owner, g_test_sock, NULL, &k_test_cbs));
+    int fd = connect_wm_client(g_test_sock);
+    assert(do_handshake(fd, "retire", NULL) && wait_connected(1, 500));
+    if (replace) {
+        g_wl_gpu.sink_open_fail = 1; /* Replacement failed after retiring A. */
+        assert(!open_sink(&b, owner));
+        g_wl_gpu.sink_open_fail = 0;
+    } else {
+        assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSinkCloseToken(
+            &g_wl_jni_env, g_cls, owner, JNI_FALSE, 150));
+    }
+    assert(!g_wl_gpu.sink_open && !wl_wm_ipc_is_connected());
+    assert(wait_eof(fd, 500) && wait_cb_cond(&g_cb_disconn_count, 1, 500));
+    assert(access(g_test_sock, F_OK) < 0 && errno == ENOENT);
+    assert(!start_ipc(owner));
+    wl_wm_ipc_stop_owner(owner);
+    close(fd);
+}
+
 int main(void) {
-    printf("Running wl_wm_ipc_test (8 suites)...\n");
+    printf("Running wl_wm_ipc_test (9 suites)...\n");
     test_suite1_handshake_and_reconnect();
     test_suite2_submit_scene_and_vsync_gating();
     test_suite3_configure_wins_routing_and_actions();
@@ -1144,6 +1173,9 @@ int main(void) {
     test_revoke_during_join(0);
     test_revoke_during_join(1);
     puts("  [PASS] Suite 8: sink close and run stop during WM restart");
-    printf("ALL wl_wm_ipc_test checks passed! (8/8 suites)\n");
+    test_sink_retirement(0);
+    test_sink_retirement(1);
+    puts("  [PASS] Suite 9: sink close and failed replacement revoke active WM");
+    printf("ALL wl_wm_ipc_test checks passed! (9/9 suites)\n");
     return 0;
 }

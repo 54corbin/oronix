@@ -794,6 +794,7 @@ static int stream_sink_close_ctl_locked(JNIEnv *env, int notify_restore, int max
     ANativeWindow *old_nws[MAX_WINS];
     int n_old_nws = 0;
 
+    if (g_sink_active_token) wl_wm_ipc_request_stop();
     g_sink_active_token = 0;
     g_sink_active_mode = -1;
     ANativeWindow *old_cur_nw = g_desk_cursor_parent_nw;
