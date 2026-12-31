@@ -10,6 +10,8 @@
 - Keep `libwlbridge.so` 16 KB aligned with no static `DT_NEEDED` on EGL, GLESv2 or Vulkan. Load the EGL/GLES2 desktop sink on demand.
 - `app/jni/wayland/oronix_wm_proto.h` defines `oronix-wm-v1` at `/run/user/0/oronix-wm.sock`. Use read/write for frames to avoid Janux SIGSYS traps. Send SCM_RIGHTS only once per `ORWM_C2H_OVERLAY_ATTACH`.
 
+`make wayland-pilot` builds a separate debug app with the wlroots adapter in `app/jni/wayland/upstream/`. The service thread owns its display, seat and buffer references. MAIN enqueues changes by window ID. See `tools/wayland-lab/README.md` for real socket and guest checks. Default builds retain the existing compositor.
+
 ## Lock order and presentation
 
 - Serialize GPU init, `nativePrepare` and `nativeFinish` with `g_lifecycle_lock` outside `g_lock`. WM startup and shutdown use `g_ipc.ctl_lock`. Never hold `g_stream_ctl_lock` or `g_lock` while joining IPC. Never hold `g_lock` across GPU, EGL, Vulkan, Binder, ASurfaceControl, JNI callbacks, blocking I/O or per-layer `op_lock`.

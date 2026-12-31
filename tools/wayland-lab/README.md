@@ -32,3 +32,61 @@ A single worker owns the wlroots objects. Its poll loop handles the Wayland even
 [android.patch](android.patch) applies to temporary copies of the pinned sources. It supports read-only pools and rejects writable data access. For DMA-BUF v3 it permits a zero main device on Android, which has no DRM render node. The presenter handles import. [android-shm.c](android-shm.c) supplies the format table file pair using the app cache in place of POSIX shm_open.
 
 This test has no production session routing, external application launch, desktop shell, popup placement, IME, or high-refresh scheduling policy. A passing run does not establish production parity.
+
+## Full application pilot
+
+`make wayland-pilot` builds the full Android application under the separate ID
+`today.honkai.oronix.pilot` with the debug key. The compositor choice is fixed at
+build time. The APK uses the production service, Janux, socket, callback queue,
+window registry, Activity and wlgpu. The service thread owns the Wayland display,
+seat, surfaces, layers and fence sources. JNI producers enqueue input and target
+changes. The normal APK still builds without downloading or linking these libraries.
+
+Use the same prerequisites as the lab. Select a device with `ANDROID_SERIAL`.
+The following example starts a fresh pilot with an empty test instance for external
+clients. It needs no installed distro or root access. The instance file is written
+only on first use. The two binaries run in the debug app's cache directory.
+
+```sh
+make wayland-pilot
+dir=build/wayland-pilot
+pkg=today.honkai.oronix.pilot
+entry=$pkg/today.honkai.oronix.PilotActivity
+socket=/data/user/0/$pkg/no_backup/wl/wayland-0
+adb install -r "$dir/build/oronix.apk"
+adb shell "run-as $pkg mkdir -p files/instances/pilot cache"
+adb shell -T "run-as $pkg sh -c 'test -e files/instances.json || cat >files/instances.json'" <<JSON
+[{"id":"pilot","distroId":"nix","rootfsPath":"/data/user/0/$pkg/files/instances/pilot"}]
+JSON
+for name in probe rounds; do
+    adb shell -T "run-as $pkg sh -c 'cat >cache/$name && chmod 700 cache/$name'" < "$dir/$name"
+done
+adb shell am start -W --activity-clear-task -n "$entry"
+adb shell "run-as $pkg sh -c 'for i in \$(seq 1 100); do test -S no_backup/wl/wayland-0 && exit 0; sleep .1; done; exit 1'"
+adb shell "run-as $pkg sh -c 'cd cache && ./probe $socket 240 5'"
+adb shell "run-as $pkg sh -c 'cd cache && ./rounds $socket shm'"
+adb shell am start -W --activity-clear-task -n "$entry" --ez stop true
+```
+
+The shell-only activity requires Android's DUMP permission. It starts an existing
+instance through LinuxService. To run a guest application, supply its instance ID
+and desktop entry key, for example `--es instance gtk-demo --es app oronix-gtk-demo.desktop`
+when that fixture is installed. Stop the chosen session with `--es instance gtk-demo
+--ez stop true`. Closing the launcher leaves session ownership with the service.
+Check `adb logcat -s OronixWL` for ready, open, first frame, close and stopped.
+
+`probe` takes a socket, frame count, hold time in seconds and optional SHM offset
+(default 4352). It checks a synchronized child before and after parent commit,
+popup configuration, callbacks and releases. Verify the blue root, green child
+and orange popup separately in a screenshot. `rounds` exercises initial mapping,
+two remaps, 33 ordered callbacks per mapping, early buffer destruction, and 120
+paced frames. The SHM run includes an O_RDONLY file. Use `dma` in place of `shm`
+when the pilot's own host driver supports linear DMA-BUF import. No GPU driver
+or guest rootfs is packaged. PASS covers protocol observations. It does not
+measure physical display timing.
+
+The pilot covers rootless windows, SHM and single-plane linear XRGB/ARGB,
+basic pointer and keyboard input and text-input-v3. Output size and scale come
+from startup. Desktop, Xwayland, Android clipboard/drag and drop, trackpad and
+tablet input, presentation feedback, fractional scaling, live output changes
+and full high-refresh scheduling remain outside this verification path.

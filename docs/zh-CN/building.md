@@ -109,6 +109,7 @@ Janux 默认使用调用者的真实 UID 和 GID，传入 `--fake-root` 可模�
 | `./tools/check-arch.sh` | `bash`、`awk`、`python3` | 校验 6 项约束，涵盖包目录、根包锚点、纯 JVM 边界、AndroidX 与旧版控件禁用规则、Manifest 与无障碍声明、Agent 文档（[`tools/check-agents.py`](../../tools/check-agents.py)） |
 | `make test-wl-client` | `gcc`、`pkg-config`、`wayland-scanner`、`wayland-protocols`、`libwayland-dev` | 经真实 Socket 验证帧回调顺序、偏移版本和两轮重映射。正式 APK 不依赖 libwayland-client。 |
 | `make wayland-lab` | Android 构建环境、host wayland-scanner 1.26.0、curl、patch | [独立实验 APK](../../tools/wayland-lab/README.md)，使用 libwayland-server 和 wlroots 在两个 Android 窗口测试 SHM 及 DMA-BUF。 |
+| `make wayland-pilot` | 同上 | [完整调试 APK 和外部客户端](../../tools/wayland-lab/README.md#full-application-pilot)，经 LinuxService 与 WaylandActivity 验证 wlroots 集成。 |
 | `make test-wlcs` | `gcc`、`pkg-config`、`wlcs`、`libwayland-dev`、`python3` | 可选 Canonical 上游 WLCS Wayland 协议一致性套件（`app/test/wlcs/wlcs_oronix.c` + `tools/run-wlcs.py` + `expectations.txt`，零 APK 增量，独立运行于 `.github/workflows/wayland-conformance.yml`） |
 | `make test-janux-ltp` | `gcc`、`make`、`xz`、`python3` | 可选精选上游 LTP 同机差分合规套件（覆盖 `nofakeroot`/`fakeroot`/`overlay`/`robind`/`ro-root`，支持 `CASE=` 与 `MODE=` 秒级单点复现，双架构运行于 `.github/workflows/janux-conformance.yml`） |
 | `python3 -m unittest tools/test_check_agents.py tools/test_gen_release_manifest.py tools/test_run_wlcs.py tools/test_ltp_diff.py -v` | `python3` | 校验 Agent 文档检查、`release-meta` 清单生成、WLCS 三态门禁解析与 LTP 差分裁决逻辑 |

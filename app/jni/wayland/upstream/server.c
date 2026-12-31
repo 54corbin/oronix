@@ -410,6 +410,8 @@ void up_apply(struct up_cmd *cmd) {
                 if (cmd->a != UP_PTR_AXIS && cmd->a != UP_PTR_LEAVE)
                     hit = wlr_xdg_surface_surface_at(base, base->geometry.x + sx * w->client_w / w->w,
                         base->geometry.y + sy * w->client_h / w->h, &sx, &sy);
+                struct wlr_surface *under_pointer = hit;
+                double local_x = sx, local_y = sy;
                 // Implicit button grabs keep the original target, even across child edges.
                 struct wlr_seat_pointer_state *ps = &server.input.seat->pointer_state;
                 if (cmd->a <= UP_PTR_BTN_UP && ps->button_count && ps->focused_surface) {
@@ -420,6 +422,8 @@ void up_apply(struct up_cmd *cmd) {
                     sy = (cmd->y - l->y) * hit->current.height / l->h;
                 }
                 up_pointer(&server.input, hit, cmd->a, cmd->ms, sx, sy, cmd->b);
+                if (cmd->a == UP_PTR_BTN_UP && !ps->button_count && hit != under_pointer)
+                    up_pointer(&server.input, under_pointer, UP_PTR_MOTION, cmd->ms, local_x, local_y, 0);
             }
             break;
         }
