@@ -179,10 +179,15 @@ public final class PhoneGamepadLogic {
         return true;
     }
 
+    void place(Control c, float x, float y, float radius) {
+        place(c, x, y, radius, radius);
+    }
+
     void place(Control c, float x, float y, float halfW, float halfH) {
         Pad p = pad(c);
         p.x = x; p.y = y; p.halfW = halfW; p.halfH = halfH;
-        p.round = c == Control.LEFT_STICK || (!mapped && c != Control.DPAD && halfW == halfH);
+        // Keep diagonal D-pad taps, continuous hotbar drags and the full-screen look surface.
+        p.round = c != Control.DPAD && c != Control.HOTBAR && !(mapped && c == Control.RIGHT_STICK);
     }
 
     /** The floating toolbar handle and the touch layout share the same central exclusion. */
@@ -220,15 +225,15 @@ public final class PhoneGamepadLogic {
         float handle = handleHeight(height, density);
         boolean wide = w >= h * 1.35f;
         float s = Math.min(cap, wide ? Math.min(w / 630f, h / 252f) : Math.min(w / 360f, (h - handle) / 430f));
-        float outer, inner, upper, lower, shoulder, trigger, bumper, shoulderW, menu, click, clickX;
+        float outer, inner, upper, lower, shoulder, trigger, bumper, menu, click, clickX;
         if (wide) {
             // Keep each thumb's controls together even on ultrawide displays.
             float edge = Math.min(36 * s, (w - 594 * s) / 2f);
             outer = edge + 70 * s; inner = edge + 210 * s;
             upper = h * 0.52f; lower = h * 0.69f;
             shoulder = h * 0.12f;
-            menu = Math.max(shoulder, handle + 20 * s);
-            trigger = edge + 50 * s; bumper = edge + 160 * s; shoulderW = 50 * s;
+            menu = Math.max(shoulder, handle + 21 * s);
+            trigger = edge + 50 * s; bumper = edge + 160 * s;
             click = h * 0.36f; clickX = w / 2f - 28 * s;
         } else {
             // Two rows for narrow/portrait windows, biased toward the thumbs on tall phones.
@@ -236,25 +241,25 @@ public final class PhoneGamepadLogic {
             outer = inner = Math.min(w * 0.25f, 110 * s);
             upper = top + span * 0.32f; lower = top + span * 0.81f;
             shoulder = top + span * 0.07f;
-            trigger = outer - 43 * s; bumper = outer + 43 * s; shoulderW = 38 * s;
+            trigger = outer - 43 * s; bumper = outer + 43 * s;
             menu = click = top + span * 0.565f; clickX = outer - 35 * s;
         }
-        place(Control.LT, trigger, shoulder, shoulderW, 21 * s);
-        place(Control.LB, bumper, shoulder, shoulderW, 21 * s);
-        place(Control.RT, w - trigger, shoulder, shoulderW, 21 * s);
-        place(Control.RB, w - bumper, shoulder, shoulderW, 21 * s);
-        place(Control.SELECT, w / 2f - 44 * s, menu, 38 * s, 19 * s);
-        place(Control.START, w / 2f + 44 * s, menu, 38 * s, 19 * s);
-        place(Control.L3, clickX, click, 21 * s, 21 * s);
-        place(Control.R3, w - clickX, click, 21 * s, 21 * s);
-        place(Control.LEFT_STICK, outer, upper, 64 * s, 64 * s);
-        place(Control.RIGHT_STICK, w - inner, lower, 64 * s, 64 * s);
+        place(Control.LT, trigger, shoulder, 25 * s);
+        place(Control.LB, bumper, shoulder, 25 * s);
+        place(Control.RT, w - trigger, shoulder, 25 * s);
+        place(Control.RB, w - bumper, shoulder, 25 * s);
+        place(Control.SELECT, w / 2f - 44 * s, menu, 20 * s);
+        place(Control.START, w / 2f + 44 * s, menu, 20 * s);
+        place(Control.L3, clickX, click, 21 * s);
+        place(Control.R3, w - clickX, click, 21 * s);
+        place(Control.LEFT_STICK, outer, upper, 64 * s);
+        place(Control.RIGHT_STICK, w - inner, lower, 64 * s);
         place(Control.DPAD, inner, lower, 58 * s, 58 * s);
         float face = w - outer, gap = 44 * s, r = 26 * s;
-        place(Control.A, face, upper + gap, r, r);
-        place(Control.B, face + gap, upper, r, r);
-        place(Control.X, face - gap, upper, r, r);
-        place(Control.Y, face, upper - gap, r, r);
+        place(Control.A, face, upper + gap, r);
+        place(Control.B, face + gap, upper, r);
+        place(Control.X, face - gap, upper, r);
+        place(Control.Y, face, upper - gap, r);
     }
 
     /** Last drawn wins. The Minecraft gesture plane is not an editable button. */

@@ -261,8 +261,14 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         canvas.restore();
         if (selected) {
             float d = getResources().getDisplayMetrics().density;
-            canvas.drawRoundRect(p.x() - p.halfW() - d, p.y() - p.halfH() - d,
-                p.x() + p.halfW() + d, p.y() + p.halfH() + d, 7*d, 7*d, line(ACCENT, 2*d));
+            float r = p.halfH() + d;
+            if (p.control == Control.HOTBAR) {
+                // The nine slots move and resize as one strip.
+                float w = p.halfW() + d;
+                canvas.drawRoundRect(p.x() - w, p.y() - r, p.x() + w, p.y() + r, r, r, line(ACCENT, 2*d));
+            } else {
+                canvas.drawCircle(p.x(), p.y(), r, line(ACCENT, 2*d));
+            }
         }
     }
 
@@ -285,18 +291,36 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     }
 
     private void drawButton(Canvas canvas, Pad p, int color) {
-        float w = p.halfW(), h = p.halfH();
         boolean active = p.pressed(), face = color != ACCENT;
-        boolean menu = p.control == Control.SELECT || p.control == Control.START;
-        float r = w == h || menu ? h : h * 0.55f;
-        canvas.drawRoundRect(-w, -h, w, h, r, r, fill(active ? color : SURFACE));
-        canvas.drawRoundRect(-w, -h, w, h, r, r, line(active || face ? color : EDGE, h * 0.065f));
-        label(canvas, p.control.name(), active ? WELL : (face ? color : LIGHT),
-            h * (face ? 0.88f : menu ? 0.58f : 0.72f));
+        drawKey(canvas, p.halfW(), active ? color : SURFACE, active || face ? color : EDGE,
+            p.control.name(), active ? WELL : (face ? color : LIGHT), face ? .88f : .72f);
+    }
+
+    private void drawKey(Canvas canvas, float r, int bg, int edge, String text, int color, float scale) {
+        canvas.drawCircle(0, 0, r, fill(bg));
+        canvas.drawCircle(0, 0, r, line(edge, r * .06f));
+        float size = r * scale;
+        if (text.length() == 1) {
+            label(canvas, text, color, size);
+            return;
+        }
+        ink.setTextSize(size);
+        int split = text.indexOf(' ');
+        if (split < 0) {
+            label(canvas, text, color, size * Math.min(1f, r * 1.7f / ink.measureText(text)));
+            return;
+        }
+        // Stack paired actions and slot labels without allocating substrings on each frame.
+        int next = split + (text.startsWith(" / ", split) ? 3 : 1);
+        float width = Math.max(ink.measureText(text, 0, split), ink.measureText(text, next, text.length()));
+        size = Math.min(r * .56f, size * r * 1.5f / width);
+        ink.setTextSize(size);
+        float center = -(ink.ascent() + ink.descent()) * .5f;
+        canvas.drawText(text, 0, split, 0, center - size * .6f, fill(color));
+        canvas.drawText(text, next, text.length(), 0, center + size * .6f, ink);
     }
 
     private void drawMinecraft(Canvas canvas, Pad p) {
-        float w = p.halfW(), h = p.halfH();
         int color = LIGHT, bg = SURFACE;
         String text = actions[p.control.ordinal()];
         switch (p.control) {
@@ -318,24 +342,18 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
                 break;
             default: break;
         }
-        float r = h * .36f;
         boolean active = p.pressed() || (p.control == Control.RT && pad.isMining());
-        canvas.drawRoundRect(-w, -h, w, h, r, r, fill(active ? color : bg));
-        canvas.drawRoundRect(-w, -h, w, h, r, r, line(bg == SURFACE ? EDGE : color, h * .055f));
-        float size = h * .68f;
-        ink.setTextSize(size);
-        label(canvas, text, active ? WELL : color, size * Math.min(1f, w * 1.75f / ink.measureText(text)));
+        drawKey(canvas, p.halfW(), active ? color : bg, bg == SURFACE ? EDGE : color,
+            text, active ? WELL : color, .68f);
     }
 
     private void drawHotbar(Canvas canvas, Pad p) {
-        float half = p.halfW() / 9, h = p.halfH(), r = Math.min(half, h) * .2f;
+        float half = p.halfW() / 9, r = Math.min(half * .90f, p.halfH());
         canvas.translate(-8 * half, 0);
         for (int i = 0; i < SLOTS.length; i++) {
             boolean down = p.slot() == i + 1;
-            float w = half - r * .42f;
-            canvas.drawRoundRect(-w, -h, w, h, r, r, fill(down ? AMBER : 0xFF211E19));
-            canvas.drawRoundRect(-w, -h, w, h, r, r, line(down ? LIGHT : 0xFF655435, r * .29f));
-            label(canvas, SLOTS[i], down ? WELL : AMBER, Math.min(h * .82f, half));
+            drawKey(canvas, r, down ? AMBER : 0xFF211E19, down ? LIGHT : 0xFF655435,
+                SLOTS[i], down ? WELL : AMBER, .9f);
             canvas.translate(half * 2, 0);
         }
     }
@@ -397,8 +415,7 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         canvas.drawCircle(0, 0, r * 0.19f, fill(SURFACE));
         for (int i = 0; i < 4; i++) {
             boolean active = i == 0 ? p.dy() < 0 : i == 1 ? p.dx() > 0 : i == 2 ? p.dy() > 0 : p.dx() < 0;
-            canvas.drawRoundRect(-r * 0.30f, -r, r * 0.30f, -r * 0.32f,
-                r * 0.10f, r * 0.10f, fill(active ? ACCENT : SURFACE));
+            canvas.drawCircle(0, -r * 0.66f, r * 0.32f, fill(active ? ACCENT : SURFACE));
             line(active ? WELL : LIGHT, r * 0.055f);
             canvas.drawLine(-r * 0.12f, -r * 0.61f, 0, -r * 0.73f, ink);
             canvas.drawLine(0, -r * 0.73f, r * 0.12f, -r * 0.61f, ink);
