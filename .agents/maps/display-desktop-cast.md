@@ -31,6 +31,10 @@
 
 ## Known Debt (Do Not Imitate)
 
+`RunningTasksDialog` uses the heuristic matches from `WindowTaskMatcher` to select a launch token for termination. A window started from a terminal can share metadata with an unrelated managed application. A display match alone cannot establish process ownership.
+
+`ShortcutLaunchActivity` checks the instance and app on window activation, but accepts any window-open event. A window from another instance can complete a pending shortcut launch.
+
 The 600 ms background activity launch grace period masks false alerts when secondary dialogs arrive during another window’s pause/resume transition. Preserve that behavior. If races recur, model the in-flight launch and its outcome explicitly before adjusting timers.
 
 ## Verification
