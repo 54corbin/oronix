@@ -35,6 +35,8 @@ public final class WaylandLifecycleTest {
         final CountDownLatch finished = new CountDownLatch(1);
         int prepares, closes, refreshes;
         boolean success = true;
+        Throwable failure;
+        @Override public void failed(String phase, Throwable error) { failure = error; }
 
         @Override public boolean prepare(long generation) {
             prepares++;
@@ -160,32 +162,31 @@ public final class WaylandLifecycleTest {
         check(runs.demand(null, false, 1, b) == 2, "restart replaces observed run");
         Driver c = new Driver();
         check(runs.demand(null, false, 1, c) == 2 && c.prepares == 0, "late restart joins replacement");
-        try {
-            runs.release("A");
-            throw new AssertionError("cleanup error lost");
-        } catch (IllegalStateException expected) {
-            check(runs.current() == 0 && b.closes == 1, "failed cleanup visible and unavailable");
-        }
-        try {
-            runs.demand("B", true, 0, c);
-            throw new AssertionError("started over uncertain resources");
-        } catch (IllegalStateException expected) {
-            check(c.prepares == 0 && !runs.hasHolders(), "no overwrite after cleanup failure");
-        }
+        runs.release("A");
+        check(runs.current() == 0 && b.closes == 1 && b.failure instanceof IllegalStateException,
+            "shared cleanup failure reported without failing instance teardown");
+        check(runs.demand("A", true, 0, c) == 3 && c.prepares == 1,
+            "same instance can recover on the next demand");
+        runs.release("A");
     }
 
     private void publicationFailures() {
+        Driver unavailable = new Driver() {
+            @Override public boolean prepare(long generation) {
+                throw new UnsatisfiedLinkError("no compositor");
+            }
+        };
+        check(runs.demand("A", true, 0, unavailable) == 0 && unavailable.closes == 1
+            && unavailable.failure instanceof UnsatisfiedLinkError && !runs.hasHolders(),
+            "optional graphics failure leaves CLI available without a lease");
         WaylandLifecycle rejecting = new WaylandLifecycle(task -> {
             throw new java.util.concurrent.RejectedExecutionException();
         }, id -> true);
         Driver failed = new Driver();
-        try {
-            rejecting.demand("A", true, 0, failed);
-            throw new AssertionError("rejected activation");
-        } catch (IllegalStateException expected) {
-            check(!rejecting.hasHolders() && rejecting.lastGeneration() == 0 && failed.closes == 1,
-                "cannot publish without MAIN activation");
-        }
+        check(rejecting.demand("A", true, 0, failed) == 0 && !rejecting.hasHolders()
+            && rejecting.lastGeneration() == 0 && failed.closes == 1
+            && failed.failure instanceof java.util.concurrent.RejectedExecutionException,
+            "rejected activation rolls back the provisional lease");
 
         Driver cancelled = new Driver() {
             @Override public boolean prepare(long generation) {

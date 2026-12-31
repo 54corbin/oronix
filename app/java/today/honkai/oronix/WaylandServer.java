@@ -369,12 +369,11 @@ public final class WaylandServer {
         }
 
         @Override public boolean prepare(long generation) {
-            try {
-                return prepareServer(context, path, generation);
-            } catch (Throwable failure) {
-                Log.e(TAG, "Wayland preparation failed", failure);
-                throw failure;
-            }
+            return prepareServer(context, path, generation);
+        }
+
+        @Override public void failed(String phase, Throwable error) {
+            Log.e(TAG, "Wayland " + phase + " failed", error);
         }
 
         @Override public void recovered(long generation) {
@@ -398,6 +397,7 @@ public final class WaylandServer {
         @Override public void requestStop() { nativeRequestStop(); }
 
         @Override public void finish(long generation) {
+            int error;
             try {
                 if (generation != 0) {
                     WaylandClipboardBridge.cancelTransfers();
@@ -405,14 +405,11 @@ public final class WaylandServer {
                     synchronized (HUD_LOCK) { hudActiveCount = 0; }
                 }
             } finally {
-                int error = nativeLoaded ? nativeFinish() : 0;
-                if (error != 0) {
-                    Log.e(TAG, "Wayland cleanup failed #" + generation + " errno=" + error);
-                    throw new IllegalStateException("Wayland cleanup failed, errno=" + error);
-                }
+                error = nativeLoaded ? nativeFinish() : 0;
             }
             String reason = generation == 0 ? "Wayland preparation failed or cancelled"
                 : "Wayland stopped #" + generation + (loopError == 0 ? "" : " errno=" + loopError);
+            if (error != 0) reason += " (cleanup errno=" + error + ")";
             AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland", reason);
         }
 

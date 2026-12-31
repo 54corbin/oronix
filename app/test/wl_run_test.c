@@ -163,16 +163,17 @@ static void early_stop(void) {
     fault = UNLINK;
     assert(JNI(Finish)(ENV) == EACCES);
     fault = NORMAL;
-    assert(JNI(Finish)(ENV) == 0);
-    clean();
-
+    /* No extra finish call between runs. The next demand reclaims our socket. */
     assert(JNI(Prepare)(ARGS, 3));
     assert(unlink(addr.sun_path) == 0);
     int replacement = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     assert(replacement >= 0 && bind(replacement, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+    assert(JNI(Finish)(ENV) == ESTALE);
+    assert(!JNI(Prepare)(ARGS, 4));
     assert(JNI(Finish)(ENV) == ESTALE && access(addr.sun_path, F_OK) == 0);
     close(replacement);
-    assert(unlink(addr.sun_path) == 0 && JNI(Finish)(ENV) == 0);
+    assert(unlink(addr.sun_path) == 0 && JNI(Prepare)(ARGS, 4));
+    assert(JNI(Finish)(ENV) == 0);
     clean();
 }
 

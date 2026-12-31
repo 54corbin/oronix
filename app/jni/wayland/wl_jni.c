@@ -243,6 +243,21 @@ Java_today_honkai_oronix_WaylandServer_nativeProbeSystemVulkan(JNIEnv *env, jcla
     return (*env)->NewStringUTF(env, buf);
 }
 
+static int unlink_bound_socket(void) {
+    if (!g_sock_path[0]) return 0;
+    struct stat current;
+    if (lstat(g_sock_path, &current) == 0) {
+        if (!S_ISSOCK(g_bound_socket.st_mode) || !S_ISSOCK(current.st_mode) ||
+            current.st_dev != g_bound_socket.st_dev || current.st_ino != g_bound_socket.st_ino) return ESTALE;
+        if (unlink(g_sock_path) != 0 && errno != ENOENT) return errno;
+    } else if (errno != ENOENT) {
+        return errno;
+    }
+    g_sock_path[0] = '\0';
+    g_bound_socket = (struct stat){0};
+    return 0;
+}
+
 /* Java serializes runs and calls finish in finally, including partial preparation. */
 JNIEXPORT jboolean JNICALL
 Java_today_honkai_oronix_WaylandServer_nativePrepare(JNIEnv *env, jclass cls, jstring jPath,
@@ -256,7 +271,7 @@ Java_today_honkai_oronix_WaylandServer_nativePrepare(JNIEnv *env, jclass cls, js
     }
 
     pthread_mutex_lock(&g_lifecycle_lock);
-    if (g_cls || g_sock_path[0]) goto fail;
+    if (g_cls) goto fail;
     g_cls = (*env)->NewGlobalRef(env, cls);
     if (!g_cls || (*env)->ExceptionCheck(env) || !cb_init_mids(env, g_cls)) goto fail;
 
@@ -265,7 +280,12 @@ Java_today_honkai_oronix_WaylandServer_nativePrepare(JNIEnv *env, jclass cls, js
 
     g_listen_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (g_listen_fd < 0) goto io_error;
-    if (unlink(un.sun_path) != 0 && errno != ENOENT) goto io_error;
+    /* A failed finish retains the bound identity. Recheck it on demand before
+     * binding again. Do not unlink a replacement at the same path. */
+    if (g_sock_path[0]) {
+        int error = unlink_bound_socket();
+        if (error) { errno = error; goto io_error; }
+    } else if (unlink(un.sun_path) != 0 && errno != ENOENT) goto io_error;
     socklen_t len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + strlen(un.sun_path) + 1);
     if (bind(g_listen_fd, (struct sockaddr *)&un, len) != 0) goto io_error;
     /* From bind onwards finish must either verify ownership or report an error. */
@@ -316,21 +336,6 @@ Java_today_honkai_oronix_WaylandServer_nativeRequestStop(JNIEnv *env, jclass cls
     g_running = 0;
     pthread_mutex_unlock(&g_lock);
     wake_server();
-}
-
-static int unlink_bound_socket(void) {
-    if (!g_sock_path[0]) return 0;
-    struct stat current;
-    if (lstat(g_sock_path, &current) == 0) {
-        if (!S_ISSOCK(g_bound_socket.st_mode) || current.st_dev != g_bound_socket.st_dev ||
-            current.st_ino != g_bound_socket.st_ino) return ESTALE;
-        if (unlink(g_sock_path) != 0 && errno != ENOENT) return errno;
-    } else if (errno != ENOENT) {
-        return errno;
-    }
-    g_sock_path[0] = '\0';
-    g_bound_socket = (struct stat){0};
-    return 0;
 }
 
 JNIEXPORT jint JNICALL

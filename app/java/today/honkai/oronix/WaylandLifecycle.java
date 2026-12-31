@@ -14,6 +14,7 @@ final class WaylandLifecycle {
         void recovered(long generation);
         void requestStop();
         void finish(long generation);
+        void failed(String phase, Throwable error);
         void startedOnMain();
         void stoppedOnMain(long generation);
     }
@@ -26,8 +27,6 @@ final class WaylandLifecycle {
         final CountDownLatch done = new CountDownLatch(1);
         Phase phase = Phase.PREPARING;
         long generation;
-        Throwable failure;
-        Throwable cleanupFailure;
 
         Run(Driver driver) { this.driver = driver; }
     }
@@ -95,14 +94,14 @@ final class WaylandLifecycle {
                 if (previous != null) stopAndWait(previous, signal);
                 new Thread(() -> serve(run), "Wayland").start();
             } catch (Throwable t) {
-                complete(run, t, previous == null ? null : previous.cleanupFailure);
+                complete(run);
+                driver.failed("starting thread", t);
             }
         }
         await(run.ready);
         // Filesystem and Xwayland refresh belong to the requesting worker, outside the loop.
         if (start && run.generation != 0 && run.generation == live) driver.recovered(run.generation);
         synchronized (this) {
-            if (run.failure != null) throw new IllegalStateException("Wayland startup failed", run.failure);
             if (holder != null && holders.get(holder) != lease) return 0;
             // An acquired lease survives an exit immediately after the readiness commit.
             return acquire || run.generation == live ? run.generation : 0;
@@ -134,11 +133,9 @@ final class WaylandLifecycle {
             if (run.done.getCount() != 0) run.driver.requestStop();
         }
         await(run.done);
-        if (run.cleanupFailure != null) throw new IllegalStateException("Wayland cleanup failed", run.cleanupFailure);
     }
 
     private void serve(Run run) {
-        Throwable failure = null;
         try {
             long candidate;
             synchronized (this) {
@@ -160,25 +157,18 @@ final class WaylandLifecycle {
             }
             run.driver.loop();
         } catch (Throwable t) {
-            failure = t;
+            run.driver.failed(run.generation == 0 ? "preparation" : "loop", t);
         } finally {
             synchronized (this) { retire(run); }
+            // A shared compositor failure does not make any instance rootfs busy.
             synchronized (run) {
-                Throwable cleanupFailure = null;
                 try {
                     run.driver.finish(run.generation);
                 } catch (Throwable t) {
-                    cleanupFailure = t;
+                    run.driver.failed("cleanup", t);
+                } finally {
+                    complete(run);
                 }
-                try {
-                    if (run.generation != 0) main.execute(() -> {
-                        onMain = 0;
-                        run.driver.stoppedOnMain(run.generation);
-                    });
-                } catch (Throwable t) {
-                    cleanupFailure = t;
-                }
-                complete(run, failure, cleanupFailure);
             }
         }
     }
@@ -191,13 +181,22 @@ final class WaylandLifecycle {
         run.driver.startedOnMain();
     }
 
-    private synchronized void complete(Run run, Throwable failure, Throwable cleanupFailure) {
-        retire(run);
-        if (tail == run && cleanupFailure == null) tail = null;
-        if (run.ready.getCount() != 0) run.failure = failure != null ? failure : cleanupFailure;
-        run.cleanupFailure = cleanupFailure;
-        run.ready.countDown();
-        run.done.countDown();
+    private void complete(Run run) {
+        try {
+            if (run.generation != 0) main.execute(() -> {
+                onMain = 0;
+                run.driver.stoppedOnMain(run.generation);
+            });
+        } catch (Throwable t) {
+            run.driver.failed("posting cleanup", t);
+        } finally {
+            synchronized (this) {
+                retire(run);
+                if (tail == run) tail = null;
+                run.ready.countDown();
+                run.done.countDown();
+            }
+        }
     }
 
     private static void await(CountDownLatch latch) {
