@@ -19,12 +19,16 @@ public final class LabActivity extends Activity implements SurfaceHolder.Callbac
     private final SurfaceView[] panels = new SurfaceView[2];
     private ParcelFileDescriptor stop;
     private TextView status;
+    private Thread worker;
 
     // The presenter has a process-wide completion callback. Serialize activity recreation.
     private native void runLab(Surface left, Surface right, String path, int cancel, boolean dma, String driver);
 
     private void result(String text) {
-        runOnUiThread(() -> status.setText(text));
+        Thread sender = Thread.currentThread();
+        runOnUiThread(() -> {
+            if (worker == sender) status.setText(text);
+        });
     }
 
     @Override protected void onCreate(Bundle saved) {
@@ -64,12 +68,13 @@ public final class LabActivity extends Activity implements SurfaceHolder.Callbac
         try {
             pipe = ParcelFileDescriptor.createPipe();
         } catch (IOException e) {
-            result("Cannot create cancellation pipe");
+            status.setText("Cannot create cancellation pipe");
             return;
         }
         stop = pipe[1];
         boolean dma = getIntent().getBooleanExtra("dmabuf", false);
-        new Thread(() -> {
+        status.setText("Running   Wayland Lab");
+        worker = new Thread(() -> {
             try (ParcelFileDescriptor read = pipe[0]) {
                 synchronized (LabActivity.class) {
                     java.io.File driver = new java.io.File(getCacheDir(), "driver.so");
@@ -79,11 +84,14 @@ public final class LabActivity extends Activity implements SurfaceHolder.Callbac
             } catch (IOException e) {
                 result("Cancellation pipe failed");
             }
-        }, "wl-lab").start();
+        }, "wl-lab");
+        worker.start();
     }
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
         if (stop == null) return;
+        worker = null;
+        status.setText("Stopped");
         try { stop.close(); } catch (IOException ignored) {}
         stop = null;
     }

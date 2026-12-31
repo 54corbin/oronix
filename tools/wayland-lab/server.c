@@ -108,7 +108,12 @@ static bool present(struct window *w, struct wlr_buffer *buffer) {
     w->reading = wlr_buffer_lock(buffer);
     int rc = wlgpu_present_rect_try(w->layer, generation, w->target, 0, 0, width, height,
                                     1, 120, 1, 0, 0, 0, 0, w->imported, 3, &w->fence);
-    if (w->fence < 0) release_import(w);
+    if (w->fence < 0) {
+        // A missing sync FD can also mean a wait timed out after submission.
+        // Finish the queue before returning storage to the client in that case.
+        wlgpu_wait_idle();
+        release_import(w);
+    }
     return rc == 1;
 }
 
@@ -233,8 +238,8 @@ static bool dispatch(struct server *s, int cancel, struct exercise *test, JNIEnv
         }
         for (int i = 0; i < WINDOWS; ++i) {
             struct window *w = &s->windows[i];
+            if (fds[3+i].revents & (POLLERR | POLLHUP | POLLNVAL)) return false;
             if (fds[3+i].revents & POLLIN) release_import(w);
-            else if (fds[3+i].revents) return false;
             if (!w->top || !w->layer || w->reading) continue;
             uint64_t us;
             uint32_t seq = wlgpu_win_tx_done_seq(w->layer, &us);

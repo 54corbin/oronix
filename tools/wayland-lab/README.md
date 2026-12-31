@@ -19,10 +19,9 @@ The default run uses SHM in both panels. Pass `--ez dmabuf true` to the start co
 ```sh
 adb shell -T "run-as $pkg sh -c 'mkdir -p cache && cat >cache/driver.tmp && chmod 400 cache/driver.tmp && mv cache/driver.tmp cache/driver.so'" < "$HOST_ICD"
 adb shell am start -S -W -n "$pkg/.LabActivity" --ez dmabuf true
-adb shell run-as "$pkg" rm -f cache/driver.so
 ```
 
-Remove the cached driver after the run. No driver is packaged. A driver failure fails the DMA-BUF test.
+After the result appears, press Back and wait for the `stopped` log before clearing the cache with `adb shell run-as "$pkg" rm -f cache/driver.so`. No driver is packaged. A driver failure fails the DMA-BUF test.
 
 ## What counts as a pass
 
