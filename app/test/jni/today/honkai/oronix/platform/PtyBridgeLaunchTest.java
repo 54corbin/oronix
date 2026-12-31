@@ -16,7 +16,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.PulseServer;
 import today.honkai.oronix.platform.GuestProcessLauncher.SpawnedProcess;
@@ -122,21 +125,35 @@ public final class PtyBridgeLaunchTest {
         System.out.println("PASS Layer 2: AF_UNIX, marker types, vk-icd size limit and writerless FIFO (" + elapsed + " ms)");
     }
 
+    private static GuestProcess pty(GuestLaunchSpec spec, String command, int cols, int rows) {
+        Supplier<GuestProcess> launch = GuestProcessLauncher.preparePty(ctx, spec, command, cols, rows);
+        return launch == null ? null : launch.get();
+    }
+
+    private static GuestProcess pipe(GuestLaunchSpec spec, String command) {
+        Supplier<GuestProcess> launch = GuestProcessLauncher.preparePipe(ctx, spec, command);
+        return launch == null ? null : launch.get();
+    }
+
     private static String output(SpawnedProcess proc, String input, int exit) {
+        return output(GuestProcess.adopt(new int[]{proc.fd, proc.pid}), input, exit);
+    }
+
+    private static String output(GuestProcess proc, String input, int exit) {
         check(proc != null, "launch failed");
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         int status;
         try {
             if (input != null) {
                 byte[] data = input.getBytes(StandardCharsets.UTF_8);
-                check(PtyBridge.writeFd(proc.fd, data, data.length) == data.length, "short PTY write");
+                check(proc.write(data) == data.length, "short PTY write");
             }
             byte[] buffer = new byte[4096];
             int n;
-            while ((n = PtyBridge.readFd(proc.fd, buffer)) > 0) bytes.write(buffer, 0, n);
+            while ((n = proc.read(buffer)) > 0) bytes.write(buffer, 0, n);
         } finally {
-            PtyBridge.closeFd(proc.fd);
-            status = PtyBridge.waitPid(proc.pid);
+            proc.finishOutput();
+            status = PtyBridge.exitCodeOf(proc.awaitExit());
         }
         String text = bytes.toString(StandardCharsets.UTF_8).replace("\r", "");
         check(status == exit, "expected exit " + exit + ", got " + status + "\n" + text);
@@ -144,7 +161,7 @@ public final class PtyBridgeLaunchTest {
     }
 
     private static Map<String, String> pipeEnv(GuestLaunchSpec spec) {
-        SpawnedProcess proc = GuestProcessLauncher.spawnPipe(ctx, spec,
+        GuestProcess proc = pipe(spec,
             "printf 'UID=%s\\nCWD=' \"$UID\" && pwd -P && exec /bin/env");
         return env(output(proc, null, 0).split("\n"));
     }
@@ -239,7 +256,7 @@ public final class PtyBridgeLaunchTest {
                 mounts[slot - 1] = binds[0];
                 GuestLaunchSpec spec = new GuestLaunchSpec(root, shell, mounts, true, null, true, () -> ":7");
                 checkSession(spec, slot == 128);
-                SpawnedProcess pty = GuestProcessLauncher.spawnPty(ctx, spec,
+                GuestProcess pty = pty(spec,
                     "printf '%s %s\\n' \"${DISPLAY-<unset>}\" \"${_JAVA_AWT_WM_NONREPARENTING-<unset>}\"", 80, 24);
                 String expected = slot == 128 ? ":7 1\n" : "<unset> <unset>\n";
                 String actual = output(pty, null, 0);
@@ -286,7 +303,7 @@ public final class PtyBridgeLaunchTest {
             checkDirect(direct, null, Map.of("WAYLAND_DISPLAY", "wayland-0", "RUST_LOG", "info"));
 
             GuestLaunchSpec login = new GuestLaunchSpec(root, shell, binds, true, null, false, null);
-            String text = output(GuestProcessLauncher.spawnPipe(ctx, login,
+            String text = output(pipe(login,
                 "unset LD_PRELOAD; exec /bin/policy --zink-child"), null, 0);
             check(text.startsWith("login-profile\nPRELOAD=/run/user/0/libzinkkopper.so|ZINK=0x5a1c|"),
                 "graphical login missed profile or Zink constructor\n" + text);
@@ -320,14 +337,14 @@ public final class PtyBridgeLaunchTest {
 
     private static void testShellAndMounts() throws Exception {
         GuestLaunchSpec spec = new GuestLaunchSpec(root, shell, binds, true, null, true, null);
-        SpawnedProcess login = GuestProcessLauncher.spawnPty(ctx, spec, null, 80, 24);
+        GuestProcess login = pty(spec, null, 80, 24);
         String text = output(login, "shopt login_shell\nexit\n", 0);
         check(text.matches("(?s).*login_shell\\s+on\\b.*"), "PTY -l failed\n" + text);
-        SpawnedProcess command = GuestProcessLauncher.spawnPty(ctx, spec,
+        GuestProcess command = pty(spec,
             "shopt -q login_shell && [[ -t 1 ]] && echo PTY-$TERM-$WAYLAND_DISPLAY-$XDG_RUNTIME_DIR"
                 + "-$APPIMAGE_EXTRACT_AND_RUN-$SDL_HINT_HIDAPI_LIBUSB", 80, 24);
         check(output(command, null, 0).contains("PTY-xterm-256color-wayland-0-/run/user/0-0-1\n"), "PTY -lc env failed");
-        SpawnedProcess pipe = GuestProcessLauncher.spawnPipe(ctx, spec,
+        GuestProcess pipe = pipe(spec,
             "shopt -q login_shell && [[ ! -t 1 ]] && exit 37");
         output(pipe, null, 37);
 
@@ -337,17 +354,17 @@ public final class PtyBridgeLaunchTest {
         String read = "read -r marker < %s/source-marker && echo \"$marker\" && ";
         String write = "echo payload > /mnt/check/written";
         GuestLaunchSpec ro = new GuestLaunchSpec(root, shell, new String[] {host + ":/mnt/check:ro"}, true, null, false, null);
-        text = output(GuestProcessLauncher.spawnPipe(ctx, ro, String.format(read, "/mnt/check") + write), null, 1);
+        text = output(pipe(ro, String.format(read, "/mnt/check") + write), null, 1);
         check(text.startsWith("expected-bind-source\n"), "wrong :ro bind source\n" + text);
         check(Files.notExists(file), ":ro bind allowed a write");
         GuestLaunchSpec rw = new GuestLaunchSpec(root, shell, new String[] {host + ":/mnt/check:rw"}, true, null, false, null);
-        output(GuestProcessLauncher.spawnPipe(ctx, rw, write), null, 0);
+        output(pipe(rw, write), null, 0);
         check(Files.readString(file).equals("payload\n"), "writable bind failed");
         Files.delete(file);
 
         GuestLaunchSpec work = new GuestLaunchSpec(root, shell, new String[] {host + ":/work:rw"}, false, null, false, null);
         write = "echo payload > /work/written";
-        text = output(GuestProcessLauncher.spawnPipe(ctx, work, String.format(read, "/work") + write), null, 0);
+        text = output(pipe(work, String.format(read, "/work") + write), null, 0);
         check(text.startsWith("expected-bind-source\n"), "wrong /work bind source\n" + text);
         Files.delete(marker);
         check(Files.readString(file).equals("payload\n"), "/work:rw failed");
@@ -361,7 +378,7 @@ public final class PtyBridgeLaunchTest {
         argv.subList(index - 1, index + 1).clear();
         int[] pair = PtyBridge.spawnPipe(exe, argv.toArray(new String[0]), GuestEnvProbe.buildLaunchEnv(work));
         check(pair != null, "negative control launch failed");
-        output(new SpawnedProcess(pair[0], pair[1]), null, 1);
+        output(GuestProcess.adopt(pair), null, 1);
         check(Files.notExists(file), "write succeeded without -w /work");
         System.out.println("PASS 3D: PTY -l/-lc, pipe exit 37, :ro/:rw and -w controls");
     }
@@ -369,7 +386,7 @@ public final class PtyBridgeLaunchTest {
     private static void testToolPath() throws IOException {
         String base = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
         GuestLaunchSpec unbound = new GuestLaunchSpec(root, shell, null, false, null, false, null);
-        String text = output(GuestProcessLauncher.spawnPipe(ctx, unbound,
+        String text = output(pipe(unbound,
             "exec /bin/bash -c '! shopt -q login_shell && echo \"$PATH\"'"), null, 0);
         check(text.equals(base + "\n"), "unexpected unbound PATH\n" + text);
 
@@ -381,7 +398,7 @@ public final class PtyBridgeLaunchTest {
         String[] mounts = {tmp.resolve("api-tools") + ":/run/oronix/api-tools/:ro",
                            tmp.resolve("usb-tools") + ":/run/oronix/usb-tools:ro"};
         GuestLaunchSpec bound = new GuestLaunchSpec(root, shell, mounts, false, null, false, null);
-        text = output(GuestProcessLauncher.spawnPipe(ctx, bound,
+        text = output(pipe(bound,
             "exec /bin/bash -c '! shopt -q login_shell && echo \"$PATH\" && usb-probe && api-probe'"), null, 0);
         check(text.equals(base + ":/run/oronix/usb-tools:/run/oronix/api-tools\nusb-ok\napi-ok\n"),
             "unexpected tool PATH or probe output\n" + text);
@@ -396,26 +413,26 @@ public final class PtyBridgeLaunchTest {
         check(pathBox64.toFile().setExecutable(true) && nixBox64.toFile().setExecutable(true), "binfmt chmod failed");
 
         GuestLaunchSpec spec = new GuestLaunchSpec(root, shell, null, true, null, false, null);
-        output(GuestProcessLauncher.spawnPipe(ctx, spec,
+        output(pipe(spec,
             "/bin/policy --emit-foreign /tmp/i386 /tmp/x86_64"), null, 0);
 
-        String i386Out = output(GuestProcessLauncher.spawnPipe(ctx, spec,
+        String i386Out = output(pipe(spec,
             "export PATH=/tmp && exec /bin/policy --exec-foreign /tmp/i386 'two words' ''"), null, 0);
         check("ENOEXEC_OK\n".equals(i386Out), "expected ENOEXEC for unmapped i386, got\n" + i386Out);
 
         String arch = System.getProperty("os.arch", "");
         if ("aarch64".equals(arch) || "arm64".equals(arch)) {
-            String pathOut = output(GuestProcessLauncher.spawnPipe(ctx, spec,
+            String pathOut = output(pipe(spec,
                 "export PATH=/tmp && exec /bin/policy --exec-foreign /tmp/x86_64 'two words' ''"), null, 0);
             check("</tmp/box64>\n</tmp/x86_64>\n<two words>\n<>\n".equals(pathOut),
                 "unexpected x86_64 PATH binfmt argv\n" + pathOut);
-            String fallbackOut = output(GuestProcessLauncher.spawnPipe(ctx, spec,
+            String fallbackOut = output(pipe(spec,
                 "export PATH=/bin && exec /bin/policy --exec-foreign /tmp/x86_64 'two words' ''"), null, 0);
             check("</run/current-system/sw/bin/box64>\n</tmp/x86_64>\n<two words>\n<>\n".equals(fallbackOut),
                 "unexpected x86_64 fallback binfmt argv\n" + fallbackOut);
             System.out.println("PASS 3I: x86_64 Box64 PATH/fallback dispatch and i386 ENOEXEC");
         } else {
-            String nativeOut = output(GuestProcessLauncher.spawnPipe(ctx, spec,
+            String nativeOut = output(pipe(spec,
                 "export PATH=/tmp && exec /bin/policy --print-args native"), null, 0);
             check("--print-args|native\n".equals(nativeOut), "native x86_64 hijacked\n" + nativeOut);
             System.out.println("PASS 3I: unmapped i386 ENOEXEC and native x86_64 bypass");
@@ -467,9 +484,9 @@ public final class PtyBridgeLaunchTest {
             () -> { throw new AssertionError("display read for invalid user"); });
         GuestLaunchSpec direct = GuestLaunchSpec.forDirect(root, binds, true, null);
         for (GuestLaunchSpec spec : new GuestLaunchSpec[] {null, nulBind, reserved, direct}) {
-            check(GuestProcessLauncher.spawnPty(ctx, spec, null, 80, 24) == null, "PTY accepted invalid spec");
+            check(pty(spec, null, 80, 24) == null, "PTY accepted invalid spec");
             checkLaunchFds(before, "PTY launch fds changed for invalid spec");
-            check(GuestProcessLauncher.spawnPipe(ctx, spec, "true") == null, "pipe accepted invalid spec");
+            check(pipe(spec, "true") == null, "pipe accepted invalid spec");
             checkLaunchFds(before, "pipe launch fds changed for invalid spec");
         }
         check(GuestProcessLauncher.spawnDirectPipe(ctx, direct, new String[0], null, null) == null,
@@ -505,7 +522,7 @@ public final class PtyBridgeLaunchTest {
             for (boolean fakeRoot : new boolean[] {true, false}) {
                 GuestLaunchSpec spec = new GuestLaunchSpec(root, shell, new String[] {relSpec},
                     fakeRoot, fakeRoot ? null : "alice", false, null);
-                String text = output(GuestProcessLauncher.spawnPipe(ctx, spec,
+                String text = output(pipe(spec,
                     "read -r t < /run/user/0/tag && printf '%s|%s\\n' \"$t\" \"${VK_DRIVER_FILES-<unset>}\""), null, 0);
                 check(("rel-ok|" + hw + "\n").equals(text),
                     "relative runtime failed (fakeRoot=" + fakeRoot + "): " + text);
@@ -526,7 +543,7 @@ public final class PtyBridgeLaunchTest {
                 sub + ":/run/user/0/sub:ro"
             };
             GuestLaunchSpec nonRootDup = new GuestLaunchSpec(root, shell, dupMounts, false, "alice", false, null);
-            String dupOut = output(GuestProcessLauncher.spawnPipe(ctx, nonRootDup,
+            String dupOut = output(pipe(nonRootDup,
                 "read -r a < /run/user/0/tag && cd /run/user/0 && read -r b < tag"
                     + " && read -r c < /run/user/0/sub/child"
                     + " && printf '%s|%s|%s|%s\\n' \"$a\" \"$b\" \"$c\" \"${VK_DRIVER_FILES-<unset>}\""), null, 0);
@@ -540,7 +557,7 @@ public final class PtyBridgeLaunchTest {
             Files.createFile(roFirst.resolve("wl-dmabuf"));
             String[] roDupMounts = {roFirst + ":/run/user/0:ro", second + ":/run/user/0:rw"};
             GuestLaunchSpec nonRootRoDup = new GuestLaunchSpec(root, shell, roDupMounts, false, "alice", false, null);
-            String roOut = output(GuestProcessLauncher.spawnPipe(ctx, nonRootRoDup,
+            String roOut = output(pipe(nonRootRoDup,
                 "read -r a < /run/user/0/tag && ! (echo x > /run/user/0/blocked) 2>/dev/null"
                     + " && printf '%s|%s\\n' \"$a\" \"${VK_DRIVER_FILES-<unset>}\""), null, 0);
             check("ro-first|<unset>\n".equals(roOut), "non-root :ro duplicate runtime diverged: " + roOut);
@@ -550,6 +567,129 @@ public final class PtyBridgeLaunchTest {
             Files.deleteIfExists(icd);
         }
         System.out.println("PASS 3H: relative runtime bind and non-root duplicate runtime precedence");
+    }
+
+    // Wait for the actual blocking JNI call, not merely task submission.
+    private static void awaitIo(CompletableFuture<Thread> worker, String method) throws Exception {
+        Thread thread = worker.get(2, TimeUnit.SECONDS);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (System.nanoTime() < deadline) {
+            for (StackTraceElement frame : thread.getStackTrace()) {
+                if (frame.isNativeMethod() && frame.getClassName().equals(PtyBridge.class.getName())
+                        && frame.getMethodName().equals(method)) return;
+            }
+            Thread.yield();
+        }
+        throw new AssertionError("worker did not reach " + method);
+    }
+
+    private static void testProcessLifetime() throws Exception {
+        GuestLaunchSpec spec = new GuestLaunchSpec(root, shell, binds, true, null, false, null);
+        Map<String, String> before = launchFds();
+        byte[] buf = new byte[256];
+
+        // Force the exit-before-reader order. The direct child must already be reaped.
+        try (GuestProcess fast = pty(spec, "printf tail; exit 37", 80, 24)) {
+            check(fast.awaitExit() == 37 && fast.awaitExit() == 37, "lost fast exit");
+            check(!fast.requestStop(), "accepted stop after reap");
+            check(Files.notExists(Path.of("/proc/" + fast.pid())), "unreaped PTY child");
+            check("tail".equals(output(fast, null, 37)), "lost PTY tail after wait");
+            check(fast.write(new byte[]{1}) < 0 && fast.read(buf) < 0, "I/O on released PTY");
+        }
+
+        // Conversely, EOF cannot disable cancellation of a still running child.
+        try (GuestProcess silent = pipe(spec,
+                "trap 'exit 37' TERM; exec 1>&- 2>&-; while :; do :; done")) {
+            check(silent.read(buf) <= 0, "expected EOF before exit");
+            silent.finishOutput();
+            check(silent.requestStop(), "cannot stop silent child");
+            silent.awaitCompletion();
+            check(silent.awaitExit() == 37, "TERM trap exit lost after EOF");
+        }
+
+        try (GuestProcess app = pipe(spec,
+                "trap 'printf last-part; exit 37' TERM; printf R; while :; do :; done")) {
+            check(app.read(buf) == 1 && buf[0] == 'R', "trap was not ready");
+            CompletableFuture<Long> observer = CompletableFuture.supplyAsync(app::awaitExit);
+            check(app.requestStop() && !app.requestStop(), "duplicate stop accepted");
+            check("last-part".equals(output(app, null, 37)), "lost TERM handler output");
+            check(observer.get(2, TimeUnit.SECONDS) == 37, "observers disagree on exit");
+        }
+
+        try (GuestProcess normal = pipe(spec, "exit 137")) {
+            check(normal.awaitExit() == 137, "exit 137 mistaken for SIGKILL");
+        }
+        try (GuestProcess term = pty(spec,
+                "trap '' TERM; printf R; read -r value", 80, 24)) {
+            check(term.read(buf) == 1, "PTY did not reach read");
+            term.resize(132, 42);
+            CompletableFuture<Integer> read = CompletableFuture.supplyAsync(() -> term.read(buf));
+            check(term.requestStop(), "cannot stop blocked PTY");
+            long status = term.awaitExit();
+            check(PtyBridge.exitCodeOf(status) == 137 && PtyBridge.wasSignaled(status), "lost SIGKILL");
+            check(read.get(2, TimeUnit.SECONDS) <= 0, "blocked PTY did not wake");
+        }
+
+        // The launcher exits first. Its background child writes only after
+        // the host has delivered exit and consumed the initial output.
+        try (GuestProcess gui = pipe(spec,
+                "(read -r go < /tmp/log-release; printf late) & printf first; exit 0")) {
+            check(gui.awaitExit() == 0, "background launcher failed");
+            ByteArrayOutputStream log = new ByteArrayOutputStream();
+            int n;
+            while ((n = gui.read(buf)) > 0) log.write(buf, 0, n);
+            check("first".equals(log.toString(StandardCharsets.UTF_8)), "missing launcher output");
+            Files.writeString(Path.of(root, "tmp/log-release"), "go\n");
+            gui.drainInherited(buf, count -> log.write(buf, 0, count));
+            check("firstlate".equals(log.toString(StandardCharsets.UTF_8)), "background pipe closed early");
+        }
+
+        // A second background writer keeps the inherited stream open until
+        // after the instance has cancelled its log reader.
+        try (GuestProcess gui = pipe(spec, "(read -r go < /tmp/log-release) & exit 0")) {
+            check(gui.awaitExit() == 0, "launcher did not exit");
+            CompletableFuture<Thread> worker = new CompletableFuture<>();
+            CompletableFuture<Void> reader = CompletableFuture.runAsync(() -> {
+                worker.complete(Thread.currentThread());
+                try {
+                    gui.drainInherited(buf, count -> {});
+                } finally {
+                    gui.finishOutput();
+                }
+            });
+            try {
+                awaitIo(worker, "readProcess");
+                gui.cancelOutput();
+                reader.get(2, TimeUnit.SECONDS);
+                gui.awaitCompletion();
+            } finally {
+                Files.writeString(Path.of(root, "tmp/log-release"), "go\n");
+            }
+        }
+
+        try (GuestProcess blocked = pty(spec, "trap '' TERM; printf R; while :; do :; done", 80, 24)) {
+            check(blocked.read(buf) == 1, "PTY writer not ready");
+            CompletableFuture<Thread> worker = new CompletableFuture<>();
+            CompletableFuture<Integer> writer = CompletableFuture.supplyAsync(() -> {
+                worker.complete(Thread.currentThread());
+                return blocked.write(new byte[4 * 1024 * 1024]);
+            });
+            awaitIo(worker, "writeProcess");
+            check(blocked.requestStop(), "cannot stop with write in flight");
+            check(writer.get(2, TimeUnit.SECONDS) < 0, "PTY write did not unblock");
+            blocked.awaitExit();
+        }
+
+        // A failed post-fork initializer must roll back even before setsid.
+        GuestProcess rollback = pty(spec, "read -r value", 80, 24);
+        try (rollback) {
+            throw new IOException("setup");
+        } catch (IOException expected) {
+            check("setup".equals(expected.getMessage()), "unexpected setup failure");
+        }
+        check(Files.notExists(Path.of("/proc/" + rollback.pid())), "rollback leaked child");
+        checkLaunchFds(before, "managed guest lifecycle");
+        System.out.println("PASS 3K: PTY and pipe exit/EOF orders, cancellation, signals, rollback and FD balance");
     }
 
     public static void main(String[] args) throws Exception {
@@ -563,5 +703,6 @@ public final class PtyBridgeLaunchTest {
         testRuntimePathAndPrecedence();
         testBinfmt();
         testDirectDaemonAndShim();
+        testProcessLifetime();
     }
 }

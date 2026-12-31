@@ -406,7 +406,7 @@ HOST_JNI_CFLAGS = -D_GNU_SOURCE -O2 -Wall -Wextra -Werror -U_FORTIFY_SOURCE -D_F
 PTY_JAVA_SRCS := $(addprefix app/java/today/honkai/oronix/, \
 	I18n.java PulseServer.java PtyBridge.java \
 	core/PosixFs.java core/AppLogStore.java core/SharedServiceLease.java core/GuestConfigLogic.java \
-	platform/GuestLaunchSpec.java platform/GuestProcessLauncher.java platform/JanuxBinary.java platform/JanuxArgvBuilder.java \
+	platform/GuestLaunchSpec.java platform/GuestProcess.java platform/GuestProcessLauncher.java platform/JanuxBinary.java platform/JanuxArgvBuilder.java \
 	platform/GuestEnvProbe.java platform/GuestEnvBuilder.java)
 
 build/gen/today/honkai/oronix/S.java: $(I18N_INPUTS)
@@ -453,7 +453,7 @@ test-ptybridge-jni: build/host/libjanux.so build/gen/today/honkai/oronix/S.java
 			cp -L "$$lib" "$$root$$lib"; \
 		done; \
 	done; \
-	mkfifo "$$root/etc/oronix/vk-icd"; \
+	mkfifo "$$root/etc/oronix/vk-icd" "$$root/tmp/log-release"; \
 	env -i PATH="$$PATH" TERM=dumb DISPLAY=:99 DBUS_SESSION_BUS_ADDRESS=unix:path=/stale \
 		ANDROID_ROOT=/host/android LD_LIBRARY_PATH=/host/lib NIX_PATH=/host/nix BOOTCLASSPATH=/host/classes \
 		TMPDIR=/host/tmp HOME=/host/home USER=host-user LOGNAME=host-login \

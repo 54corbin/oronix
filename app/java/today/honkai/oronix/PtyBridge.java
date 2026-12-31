@@ -24,7 +24,12 @@ public final class PtyBridge {
     public static native int sendUnixPacketNoWait(int clientFd, byte[] buf, int off, int len);
     public static native void killGroup(int pid, boolean reap);
     public static native int killInstanceProcesses(String rootfsPath, String runtimeDir);
-    public static native int waitPid(int pid);
+    public static native void awaitChildExit(int pid);
+    public static native void terminateChild(int pid);
+    public static native boolean setNonBlocking(int fd);
+    public static native int drainLimit(int fd);
+    public static native int readProcess(int fd, int wakeFd, byte[] buffer, int limit);
+    public static native int writeProcess(int fd, int wakeFd, byte[] data);
     public static native int countLiveChildProcesses();
     public static native String getSystemProperty(String key);
     public static native long waitPidDetailed(int pid);
