@@ -26,7 +26,7 @@ Each rootless xdg_toplevel has one Android host. A null attachment unmaps conten
 
 - Stage the XKB keymap beside the socket, chmod 0400, reopen read-only with O_NOFOLLOW, verify its inode and unlink. Preserve the sealed memfd fallback. On Linux before 6.7, F_SEAL_WRITE on an O_RDWR memfd can break read-only shared mappings.
 - `app/jni/wayland/upstream/input.c` owns keyboard focus, modifiers and text-input-v3. Route keys to the currently focused surface, preserve the negative modifier sentinel and keep preedit offsets on UTF-8 boundaries. `app/jni/wayland/upstream/devices.c` handles additional seat devices and cursor state.
-- `app/jni/wayland/upstream/data.c` owns selections, asynchronous clipboard pipes and Android drops. Preserve focused wl_data_device, isolate primary selection from Android and hide primary and data-control globals from Box64. Gate data control on explicit opt-in.
+- `app/jni/wayland/upstream/data.c` routes commands and owns shared pipe writers. The clipboard module handles selections and global visibility. The drag module owns hover, drop and completion. Use the seat client passed by wlroots for selection requests. Preserve focused wl_data_device, isolate primary selection from Android and hide primary and data-control globals from Box64. Gate data control on explicit opt-in.
 - Keep the native diagnostic ring available without loading the bridge. Retain the 16 KB ELF alignment and zero static EGL, GLES and Vulkan dependencies.
 
 ## Verification

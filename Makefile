@@ -93,7 +93,8 @@ GP_HOST_OBJS := build/obj/host/gp/gpbridge.o build/obj/host/gp/gpbridge_test.o
 ZINK_TEST_OBJ := build/obj/host/gpu/zinkkopper_test.o
 VGBM_TEST_OBJ := build/obj/host/gpu/vgbm_test.o
 
-JNI_TEST_BINS := $(WL_TEST_BINS) build/wl_client_test build/wl_device_test build/wlgpu_sc_test build/wlgpu_vk_mode_test build/zinkkopper_test build/vgbm_test build/pabridge_latency_test build/ptybridge_test build/gpbridge_test
+WL_CLIENT_BINS := build/wl_client_test build/wl_device_test build/wl_data_test
+JNI_TEST_BINS := $(WL_TEST_BINS) $(WL_CLIENT_BINS) build/wlgpu_sc_test build/wlgpu_vk_mode_test build/zinkkopper_test build/vgbm_test build/pabridge_latency_test build/ptybridge_test build/gpbridge_test
 HOST_ZINK_SO := build/host/libzinkkopper_host.so
 HOST_VGBM_SO := build/host/libvgbm_host.so
 HOST_MOCK_VK_SO := build/host/libmock_vk_test.so
@@ -165,15 +166,14 @@ $(WLCS_PLUGIN_SO): $(WLCS_PLUGIN_OBJ) $(WL_HARNESS_OBJ) build/libwlcore_host.a
 
 # Real socket against the same pinned client ABI and generated protocols.
 WAYLAND_SCANNER ?= wayland-scanner
-build/wl_client_test: app/test/wl_client/client.c app/test/wl_client/host.c app/test/wl_client/host.h $(WL_HARNESS_OBJ) build/libwlcore_host.a
-	$(CC) $(filter-out -MMD -MP,$(HOST_WL_CFLAGS)) -Iapp/test $(filter-out %.h,$^) $(WL_CLIENT_LIBS) -o $@
+build/wl_client_test: app/test/wl_client/client.c app/test/wl_client/host.c app/test/wl_client/host.h
+build/wl_device_test: app/test/wl_client/device.c app/test/wl_client/device_host.c app/test/wl_client/device_host.h
+build/wl_data_test: app/test/wl_client/data_test.c app/test/wl_client/data_host.c app/test/wl_client/data_host.h
+$(WL_CLIENT_BINS): $(WL_HARNESS_OBJ) build/libwlcore_host.a
+	$(CC) $(filter-out -MMD -MP,$(HOST_WL_CFLAGS)) -Iapp/test $(filter %.c,$^) $(WL_HARNESS_OBJ) build/libwlcore_host.a $(WL_CLIENT_LIBS) -o $@
 
-build/wl_device_test: app/test/wl_client/device.c app/test/wl_client/device_host.c app/test/wl_client/device_host.h $(WL_HARNESS_OBJ) build/libwlcore_host.a
-	$(CC) $(filter-out -MMD -MP,$(HOST_WL_CFLAGS)) -Iapp/test $(filter-out %.h,$^) $(WL_CLIENT_LIBS) -o $@
-
-test-wl-client: build/wl_client_test build/wl_device_test
-	./build/wl_client_test
-	./build/wl_device_test
+test-wl-client: $(WL_CLIENT_BINS)
+	@set -eu; for t in $^; do ./$$t; done
 
 build/obj/host/tests/%.o: app/test/%.c
 	@mkdir -p $(dir $@)
