@@ -166,7 +166,7 @@ static void test_suite1_deco_lifecycle_and_safe_lookup(void) {
     assert(w1->deco_bound == 1 && w1->deco_client_req == WL_DECO_MODE_CLIENT);
     assert(count_cb(MID_DECO) == 0); /* not mapped yet */
 
-    wl_test_send_req(cidx, 20, 6, NULL); /* initial commit -> map */
+    wl_test_send_req(cidx, 20, 6, NULL); /* initial commit -> request host */
     const struct cb_rec *dc = last_cb(MID_DECO);
     assert(dc && dc->a0 == wid1 && dc->a1 == 1 &&
            dc->a2 == WL_DECO_MODE_CLIENT && dc->a3 == WL_DECO_MODE_SERVER);
@@ -265,11 +265,13 @@ static void test_suite2_toplevel_ops_4_to_13(void) {
         &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok > 0);
     set_desk_win(tok, wid, 600, 400, 240, WL_DESK_STATE_ACTIVATED, 0);
+    wl_test_ack_configure(cidx, 20);
+    wl_test_create_dmabuf(cidx, 9, 100, 101, 600, 400, 0x34325241, 1, 1);
     {
         struct msg_buf gm = {.n = 0};
         mb_i32(&gm, 10); mb_i32(&gm, 20); mb_i32(&gm, 600); mb_i32(&gm, 400);
         wl_test_send_req(cidx, 21, 3, &gm); /* set_window_geometry */
-        wl_test_send_req(cidx, 20, 6, NULL);
+        wl_test_attach_commit(cidx, 20, 101, 0, 0, 1); /* map toplevel */
     }
 
     /* op 4: show_window_menu(seat, serial, x=60, y=50) -> rel=(50,30) logical * 2.0x = (100,60) phys px */
@@ -480,6 +482,7 @@ static void test_suite5_a2_fixes_and_0x0_restore(void) {
     }
 
     /* Commit oversized CSD buffer (548x448 with window geometry (24,24,500,400)) on w_pre */
+    wl_test_ack_configure(cidx, 20);
     wl_test_create_dmabuf(cidx, 9, 100, 101, 548, 448, 0x34325241, 1, 1);
     {
         struct msg_buf gm = {.n = 0};
@@ -513,6 +516,17 @@ static void test_suite5_a2_fixes_and_0x0_restore(void) {
     assert(w_pre->desk_x == 120 && w_pre->desk_y == 80 && w_pre->desk_w == 1920 && w_pre->desk_h == 1080);
     wlgpu_win_unref(out[0].gw);
 
+    /* Reuse the WM layout and cached scene without another CONFIGURE_WINS. */
+    wl_test_attach_commit(cidx, 20, 0, 0, 0, 1);
+    assert(w_pre->stream_active && !win_is_mapped(w_pre));
+    assert(wl_desktop_expand_scene_cb(ints, floats, 1, out, 8, 1920, 1080, NULL) == 0);
+    wl_test_send_req(cidx, 20, 6, NULL);
+    wl_test_ack_configure(cidx, 20);
+    wl_test_attach_commit(cidx, 20, 101, 0, 0, 1);
+    assert(win_is_mapped(w_pre) && w_pre->stream_active);
+    assert(wl_desktop_expand_scene_cb(ints, floats, 1, out, 8, 1920, 1080, NULL) == 1);
+    wlgpu_win_unref(out[0].gw);
+
     /* Exit Desktop (notifyRestore=true): w_pre restores 1080x2400@360, w_born restores g_disp (1920x1080@240), NOT 0x0! */
     wl_test_drain_client_out(cidx, peer);
     wl_test_clear_evs();
@@ -543,6 +557,8 @@ static void test_suite6_ptr_lock_vsync_and_coalesced_cb(void) {
     assert(tok > 0);
     set_desk_win(tok, wid, 800, 600, 120, WL_DESK_STATE_ACTIVATED, 0);
 
+    wl_test_map_toplevel(wid);
+    Java_today_honkai_oronix_WaylandServer_nativeDesktopVsync(&g_wl_jni_env, g_cls, tok, 1000000LL);
     /* Enter pointer on surface 20, then request lock_pointer -> activates IMMEDIATELY */
     Java_today_honkai_oronix_WaylandServer_nativePointer(&g_wl_jni_env, g_cls, wid, 0, 0, 1, 100.0f, 100.0f, 0);
     wl_test_drain_client_out(cidx, peer);

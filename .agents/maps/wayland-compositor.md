@@ -29,10 +29,12 @@
 | Surface tree | Splice pending frame callbacks into the synchronized cache or committed FIFO. Only applied commits can fire. Cancel without done on destruction. Flush nested caches on ancestor commit or desync. Reject nonpositive scale with `INVALID_SCALE`. Use attach offsets through v4 and only `wl_surface.offset` from v5. |
 | Region and pointer | Honor input regions in tree hit tests (16 fixed rectangles, four-way subtract, bounding-box fallback). Clamp confinement to `(x1 - 1) * 256`. Preserve implicit drag grabs and re-hit-test stationary pointers on commit. |
 | `wp_viewporter` | Source coordinates are surface-local 24.8. Avoid dividing by scale twice. Enforce `BAD_SIZE` and `OUT_OF_BUFFER`. |
-| xdg shell and decoration | Validate existing role and buffer, reject cyclic parents, handle `ORPHANED` and configure decorations immediately. |
+| xdg shell and decoration | Start each map with a bufferless commit and role configure. Track all configure serials per xdg_surface, including decoration and popup changes. An old ack cannot authorize a new map. Reject cyclic parents and handle `ORPHANED`. |
 | `zwp_pointer_constraints_v1` | Coordinate locked/confined relative motion with Android pointer capture. Invalidate cached view geometry on scale or layout changes. |
 | `zwp_text_input_v3` | Floor cursor offsets to UTF-8 boundaries. Clear preedit with `preedit_string(NULL, 0, 0)`. |
 | Clipboard | Keep ext and zwlr data-control managers off unless explicitly enabled. Preserve focused `wl_data_device`. Isolate `zwp_primary_selection_v1` from Android and hide it from Box64. Never issue `CB_CLIP_*` for primary selection. |
+
+A NULL attachment followed by commit retires mapped content, input and presentation feedback. Keep the host identity and layout for remapping. Losing an Android target preserves the protocol mapping. Pair a single OPEN with CLOSE on role teardown.
 
 ## Kernel and OEM pitfalls
 
@@ -60,4 +62,4 @@ make build/wl_desktop_sink_test && ./build/wl_desktop_sink_test
 make build/wl_wm_ipc_test && ./build/wl_wm_ipc_test
 ```
 
-Optional `make test-wlcs` runs upstream conformance through `app/test/wlcs/`. Run `make android-bins` for dependency and alignment checks and `make apk` for `tools/verify-dex-contracts.py`.
+Optional `make test-wl-client` exercises the real socket with libwayland-client. `make test-wlcs` runs upstream conformance through `app/test/wlcs/`. Run `make android-bins` for dependency and alignment checks and `make apk` for `tools/verify-dex-contracts.py`.

@@ -237,7 +237,7 @@ int main(void) {
     send_u32_1(cidx, 3, 0, 10);       /* create_surface(10) */
     send_u32_2(cidx, 5, 2, 11, 10);   /* get_xdg_surface(11, 10) */
     send_u32_1(cidx, 11, 1, 12);      /* get_toplevel(12) */
-    send_req(cidx, 10, 6, NULL);      /* initial commit -> maps window */
+    send_req(cidx, 10, 6, NULL);      /* initial commit -> request host */
 
     struct wl_surf *root = surf_get(&g_clients[cidx], 10);
     assert(root && root->win_idx >= 0);
@@ -250,6 +250,7 @@ int main(void) {
     /* 1. UI-thread nativeAttachSurface must NOT call blocking present or set_rect */
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, wid, (jobject)&fake_nw1, 800, 600, 800, 600, 120, 0) == JNI_TRUE);
+    wl_test_ack_configure(cidx, 10);
     assert(g_cnt_present_rect == 0 && g_cnt_present_try == 0 && g_cnt_present_shm == 0 && g_cnt_set_rect == 0);
     assert(win->needs_attach_flush == 1 && win->needs_resync == 1);
     run_server_pending_ops();
@@ -320,6 +321,7 @@ int main(void) {
     /* Re-attach nw1 for SHM tests */
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, wid, (jobject)&fake_nw1, 800, 600, 800, 600, 120, 0) == JNI_TRUE);
+    wl_test_ack_configure(cidx, 10);
     run_server_pending_ops();
 
     /* 3(b). wl_shm_pool.resize concurrent with unlocked SHM snapshot present (NO UAF on old shm_map!) */
@@ -363,6 +365,7 @@ int main(void) {
     /* 4(c). geom_gen resync after in-flight resize */
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, wid, (jobject)&fake_nw1, 800, 600, 800, 600, 120, 0) == JNI_TRUE);
+    wl_test_ack_configure(cidx, 10);
     run_server_pending_ops();
     create_dmabuf(cidx, 7, 103, 203, 1280, 720);
     g_geom_race = (struct geom_race_ctx){ .win_id = wid, .nw = &fake_nw1, .triggered = 0 };
@@ -401,8 +404,9 @@ int main(void) {
     }
     send_u32_3(cidx, 51, 2, 53, 11, 52); /* get_popup(53, parent=11, pos=52) */
     send_u32_2(cidx, 53, 1, 0, 1);       /* grab */
-    send_req(cidx, 50, 6, NULL);         /* map popup */
-    attach_and_commit(cidx, 50, 301);    /* held until parent window nw attaches */
+    send_req(cidx, 50, 6, NULL);         /* initial commit -> popup configure */
+    wl_test_ack_configure(cidx, 50);
+    attach_and_commit(cidx, 50, 301);    /* maps popup; held until parent window nw attaches */
 
     struct wl_surf *pop_surf = surf_get(&g_clients[cidx], 50);
     assert(pop_surf && pop_surf->popup_idx >= 0);
@@ -414,6 +418,7 @@ int main(void) {
     sr_before = g_cnt_set_rect;
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, wid, (jobject)&fake_nw1, 800, 600, 800, 600, 120, 0) == JNI_TRUE);
+    wl_test_ack_configure(cidx, 10);
     assert(g_cnt_present_rect + g_cnt_present_try + g_cnt_present_shm == p_before);
     assert(g_cnt_set_rect == sr_before);
     assert(win->needs_attach_flush == 1 && win->needs_resync == 1);
@@ -582,6 +587,10 @@ int main(void) {
         int wid2 = win2->win_id;
         assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
             &g_mock_env, g_cls, wid2, (jobject)&fake_nw1, 800, 600, 800, 600, 120, 0) == JNI_TRUE);
+        wl_test_ack_configure(c2, 10);
+        create_dmabuf(c2, 7, 99, 199, 800, 600);
+        attach_and_commit(c2, 10, 199);    /* map root toplevel so child subsurfaces can present */
+        send_req(c2, 199, 0, NULL);
         run_server_pending_ops();
 
         /* 8b-1: Subsurface coalescing releases overwritten DMA1 immediately & DMA2 on drain (zero extra present_try) */
@@ -711,6 +720,10 @@ int main(void) {
         /* 8b-4b: drain_sub_mailboxes() gets WLGPU_PRESENT_BUSY while UI thread detaches win2->nw */
         assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
             &g_mock_env, g_cls, wid2, (jobject)&fake_nw1, 800, 600, 800, 600, 120, 0) == JNI_TRUE);
+        wl_test_ack_configure(c2, 10);
+        create_dmabuf(c2, 7, 99, 199, 800, 600);
+        attach_and_commit(c2, 10, 199);    /* map root toplevel so child subsurfaces can present */
+        send_req(c2, 199, 0, NULL);
         run_server_pending_ops();
         drain_client_out(c2, peer2);
         clear_evs();

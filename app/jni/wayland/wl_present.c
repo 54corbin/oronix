@@ -737,7 +737,7 @@ int wl_desktop_expand_scene_cb(const int32_t *ints, const float *floats, int ncm
 
         case WLGPU_SCENE_TYPE_WAYLAND_WINDOW: {
             struct wl_win *w = find_win(iv[WLGPU_SCENE_I_TARGET_ID]);
-            if (!w || !w->in_use || !w->stream_active || w->stream_culled) {
+            if (!win_is_mapped(w) || !w->stream_active || w->stream_culled) {
                 break;
             }
             /* Sync canvas geometry for cross-parent place_popup() bounds. */
@@ -773,7 +773,7 @@ int wl_desktop_expand_scene_cb(const int32_t *ints, const float *floats, int ncm
 
         case WLGPU_SCENE_TYPE_WAYLAND_POPUP: {
             struct wl_win *w = find_win(iv[WLGPU_SCENE_I_TARGET_ID]);
-            if (!w || !w->in_use || !w->stream_active || w->stream_culled) {
+            if (!win_is_mapped(w) || !w->stream_active || w->stream_culled) {
                 break;
             }
             struct wl_client *c = &g_clients[w->client_idx];

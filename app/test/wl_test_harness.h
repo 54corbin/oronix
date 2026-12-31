@@ -322,6 +322,7 @@ void wl_test_teardown_client(int cidx, int peer_fd);
 void wl_test_reset_server_state(void);
 
 /* Buffer & surface helpers. */
+void wl_test_map_toplevel(int win_id);
 int wl_test_make_memfd(const char *name, size_t sz, uint32_t fill_px);
 void wl_test_create_shm_buf(int cidx, uint32_t shm_oid, uint32_t pool_id, uint32_t buf_id,
                             uint32_t w, uint32_t h, uint32_t fmt, uint32_t fill_px,
@@ -331,5 +332,8 @@ void wl_test_create_dmabuf(int cidx, uint32_t dmabuf_oid, uint32_t params_id, ui
                            int destroy_params, int drain);
 void wl_test_attach_commit(int cidx, uint32_t surf_id, uint32_t buf_id,
                            int32_t ax, int32_t ay, int drain);
+
+/* Explicit xdg_surface.ack_configure helpers (never auto-acked implicitly). */
+uint32_t wl_test_ack_configure(int cidx, uint32_t surf_id);
 
 #endif /* ORONIX_WL_TEST_HARNESS_H */

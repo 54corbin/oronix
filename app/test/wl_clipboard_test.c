@@ -493,6 +493,7 @@ static void cli_setup_focused_window(struct test_cli *c, const char *sock_path) 
     c->win_id = open_ev.i0;
 
     Java_today_honkai_oronix_WaylandServer_nativeSetFocus(&g_mock_env, (jclass)1, c->win_id, JNI_FALSE);
+    wl_test_map_toplevel(c->win_id);
     Java_today_honkai_oronix_WaylandServer_nativeSetFocus(&g_mock_env, (jclass)1, c->win_id, JNI_TRUE);
     cli_roundtrip(c);
 }

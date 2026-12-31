@@ -68,6 +68,7 @@ static struct wl_win *create_mapped_toplevel(int cidx, uint32_t sid, uint32_t xi
     struct wl_win *w = &g_wins[s->win_idx];
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_wl_jni_env, g_cls, w->win_id, (jobject)nw, w_px, h_px, w_px, h_px, 120, 0) == JNI_TRUE);
+    wl_test_ack_configure(cidx, sid);
     return w;
 }
 

@@ -56,7 +56,7 @@ static int cursor_is_active_surf_locked(struct wl_client *c, uint32_t sid) {
 
 int cursor_compute_visible_locked(const struct wl_win *win, struct wl_client *c) {
     if (!win || !win->in_use || !c || !c->in_use || c->dead) return 0;
-    if (!win->focused) return 0;
+    if (!win->focused || !win_is_mapped(win)) return 0;
     int wi = (int)(win - g_wins);
     if (win->ptr_locked || ptr_active_lock_for_win(c, wi) != NULL) return 0;
     if (g_cursor.active_src == WL_CURSOR_SRC_TABLET) {
@@ -205,14 +205,7 @@ void cursor_set_surface_locked(struct wl_client *c, uint32_t err_oid,
     }
     s->is_cursor = 1;
     s->has_role = 1;
-    if (!s->cursor_output_entered) {
-        s->cursor_output_entered = 1;
-        for (uint32_t i = 1; i < c->objs_hi; i++) {
-            if (c->objs[i].type == OBJ_OUTPUT) {
-                wl_send_raw(c, s->id, 0, &i, 4, -1); /* wl_surface.enter */
-            }
-        }
-    }
+    surf_enter_output(c, s);
     int same_surf = (*dst_mode == WL_CURSOR_CUSTOM && *dst_surf_id == sid);
     int hs_changed = (*dst_hx != hx || *dst_hy != hy);
     uint32_t old_csid = (!same_surf) ? *dst_surf_id : 0;

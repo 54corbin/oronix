@@ -76,6 +76,8 @@ For module-level C internals, memory layouts, and compile-time feature flags (`J
 
 Oronix ships a zero-dependency pure-C Wayland compositor (`libwlbridge.so`) shared across instances, with non-blocking GPU/Binder presentation. Presentation and JNI callbacks run outside `g_lock`. Each `xdg_toplevel` maps 1:1 to an Android multitasking window (`WaylandActivity`) or external `WaylandPresentation` surface, or can be hosted inside an external Linux Desktop WM (`oronix-wm-v1`) via the lazy-`dlopen` EGL/GLES2 desktop compositor sink (`wlgpu_stream.c`).
 
+A toplevel requests its host once. After a null-buffer commit, the next empty commit starts a new configure and acknowledgement cycle using the existing layout. Input and presentation resume when the new buffer maps. Android surface replacement preserves the Wayland mapping. Frame callbacks follow the surface commit through synchronized child caches and run in request order.
+
 One Java service thread prepares each run, drives its blocking C event loop and releases its resources on exit. Initial startup failure leaves the CLI available. Existing leases survive an unexpected exit. A new instance, managed graphical launch, new PTY or manual restart can restore service. A built-in desktop requires the target session’s own socket binding. Ordinary apps can still use explicitly configured external displays.
 
 Only the service thread drains the native callback queue. It processes bursts in batches, resumes complete buffered requests and captures the client PID when a window opens. Android commits window events in order on the main thread. Shutdown cancels pending events from that run and queues a single cleanup before the next run’s windows. Desktop WM events also carry the original host token.

@@ -93,7 +93,7 @@ static inline float win_target_refresh_hz(const struct wl_win *w) {
 }
 
 static inline int win_can_present_vsync(const struct wl_win *w) {
-    return w && w->in_use && w->nw != NULL && !(w->stream_active && w->stream_culled);
+    return win_is_mapped(w) && w->nw && !(w->stream_active && w->stream_culled);
 }
 
 static inline uint64_t win_vsync_period_us(const struct wl_win *w) {

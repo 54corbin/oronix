@@ -45,6 +45,79 @@ void frame_cb_queue_cancel(struct wl_client *c, struct wl_frame_cb_queue *q) {
     frame_cb_drain(c, q, NULL);
 }
 
+static void begin_toplevel(struct wl_client *c, struct wl_surf *s, struct wl_win *w) {
+    if (!w->host_opened) {
+        w->host_opened = 1;
+        queue_cb_open(w, c->pid);
+        if (w->parent_win_id > 0) {
+            queue_cb_ints(CB_PARENT, w->win_id, w->parent_win_id, 0, 0, 0, 0);
+        }
+        queue_cb_ints(CB_MODAL, w->win_id, win_effective_modal(c, w), 0, 0, 0, 0);
+        if (w->deco_bound) {
+            queue_cb_ints(CB_DECO_MODE, w->win_id, 1,
+                          (int32_t)w->deco_client_req, (int32_t)win_negotiate_deco_mode(w), 0, 0);
+        }
+        if (w->min_w > 0 || w->min_h > 0 || w->max_w > 0 || w->max_h > 0) {
+            queue_cb_ints(CB_TOPLEVEL_LIMITS, w->win_id,
+                          w->min_w, w->min_h, w->max_w, w->max_h, 0);
+        }
+    }
+    /* An existing host may already have the right size. No resize is
+     * required to start a fresh configure/ack cycle. */
+    if (win_has_valid_layout(w)) {
+        surf_enter_output(c, s);
+        send_frac_scale(c, s);
+        send_win_configure(w);
+    }
+}
+
+static int commit_xdg_surface(struct wl_client *c, struct wl_surf *s) {
+    struct wl_xdg_surface *xs = &s->xdg;
+    struct wl_win *w = s->win_idx >= 0 ? &g_wins[s->win_idx] : NULL;
+    struct wl_popup *p = s->popup_idx >= 0 ? &g_popups[s->popup_idx] : NULL;
+    if ((!w && !p) || (p && p->done_sent)) return 1;
+
+    if (xs->pending_ack.serial) {
+        xs->committed_ack = xs->pending_ack;
+        xs->pending_ack = (struct wl_xdg_cfg_entry){0};
+    }
+
+    if (xs->stage == WL_XDG_STAGE_INITIAL) {
+        xs->stage = WL_XDG_STAGE_AWAITING_CONFIGURE;
+        if (w) begin_toplevel(c, s, w);
+        else {
+            surf_enter_output(c, s);
+            send_frac_scale(c, s);
+            send_popup_configure(c, p);
+        }
+    } else if (s->has_pending_buf && !s->pending_buf && xdg_surface_is_mapped(xs)) {
+        xdg_surface_unmap_reset_locked(xs);
+        s->c_gx = s->c_gy = s->c_gw = s->c_gh = 0;
+        if (w) win_unmap_content_locked(w);
+        else xdg_popup_unmap_content_locked(p);
+    } else if (s->pending_buf && !xdg_surface_is_mapped(xs)) {
+        if (!xdg_surface_has_configured(xs) || xs->committed_ack.cycle != xs->map_cycle) {
+            send_error(c, xs->id, XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER, "unconfigured_buffer");
+            return 0;
+        }
+        xs->stage = WL_XDG_STAGE_MAPPED;
+        if (w) win_map_content_locked(w);
+        else {
+            sync_win_popup_z_orders(p->win_idx);
+            if (!p->host_opened) {
+                int wid = (p->win_idx >= 0 && p->win_idx < MAX_WINS && g_wins[p->win_idx].in_use)
+                          ? g_wins[p->win_idx].win_id : 0;
+                if (wid > 0) {
+                    p->host_opened = 1;
+                    queue_cb_ints(CB_POPUP_OPEN, p->popup_id, wid,
+                                  p->phys_x, p->phys_y, p->phys_w, p->phys_h);
+                }
+            }
+        }
+    }
+    return !c->dead;
+}
+
 void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o, uint16_t op, struct rd *r) {
     struct wl_surf *s = (struct wl_surf *)o->ptr;
     if (op == 0) { /* destroy */
@@ -102,10 +175,11 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
         pres_discard_list(c, s->c_pres_fb, &s->c_pres_n);
         frame_cb_queue_cancel(c, &s->pending_frame_cbs);
         frame_cb_queue_cancel(c, &s->committed_frame_cbs);
-        if (s->xdg_surf_id) {
-            struct wl_obj *xo = obj_get(c, s->xdg_surf_id);
+        if (s->xdg.id) {
+            struct wl_obj *xo = obj_get(c, s->xdg.id);
             if (xo && xo->type == OBJ_XDG_SURFACE && xo->ptr == s) xo->ptr = NULL;
         }
+        xdg_surface_reset_queue(&s->xdg);
         free(s->p_stack.ids);
         free(s->c_stack.ids);
         buf_unref(s->pending_buf);
@@ -129,16 +203,16 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
             send_error(c, oid, WL_SURFACE_ERROR_INVALID_OFFSET, "nonzero attach offset on wl_surface v5+");
             return;
         }
+        if (bid && s->xdg.id && !xdg_surface_has_configured(&s->xdg) &&
+            !(s->popup_idx >= 0 && g_popups[s->popup_idx].done_sent)) {
+            send_error(c, s->xdg.id, XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER, "unconfigured_buffer");
+            return;
+        }
         buf_unref(s->pending_buf);
         s->pending_buf = NULL;
         s->pending_buf_id = 0;
         s->has_pending_buf = 1;
         if (bid != 0) {
-            if (s->xdg_surf_id != 0 && s->win_idx < 0 && s->popup_idx < 0) {
-                send_error(c, s->xdg_surf_id,
-                           XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER, "unconfigured_buffer");
-                return;
-            }
             struct wl_obj *bo = obj_get(c, bid);
             if (bo && bo->type == OBJ_BUFFER && bo->ptr) {
                 s->pending_buf = (struct shm_buf *)bo->ptr;
@@ -267,17 +341,12 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
             s->c_gx = s->p_gx; s->c_gy = s->p_gy; s->c_gw = s->p_gw; s->c_gh = s->p_gh;
             s->has_pending_geom = 0;
         }
-        if (s->has_pending_buf && s->pending_buf != NULL &&
-            s->win_idx < 0 && s->popup_idx < 0 && s->xdg_surf_id != 0) {
-            send_error(c, s->xdg_surf_id,
-                       XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER, "unconfigured_buffer");
-            return;
-        }
         {
             uint32_t eff_bw = s->has_pending_buf ? (s->pending_buf ? s->pending_buf->w : 0U) : s->c_bw;
             uint32_t eff_bh = s->has_pending_buf ? (s->pending_buf ? s->pending_buf->h : 0U) : s->c_bh;
             if (!surf_validate_viewport(c, s, eff_bw, eff_bh)) return;
         }
+        if (s->xdg.id && !commit_xdg_surface(c, s)) return;
         ptr_constraints_on_surface_commit(c, s->id);
 
         if (s->win_idx >= 0) {
@@ -285,27 +354,6 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
             uint32_t snap_sid = s->id;
             struct wl_win *w = &g_wins[snap_wi];
             int snap_wid = w->win_id;
-            if (!w->mapped) {
-                w->mapped = 1;
-                if (w->nw && w->phys_w > 0 && w->phys_h > 0) {
-                    if (!w->configured) send_frac_scale(c, s);
-                    send_win_configure(w);
-                } else {
-                    queue_cb_open(w, c->pid);
-                    if (w->parent_win_id > 0) {
-                        queue_cb_ints(CB_PARENT, w->win_id, w->parent_win_id, 0, 0, 0, 0);
-                    }
-                    queue_cb_ints(CB_MODAL, w->win_id, win_effective_modal(c, w), 0, 0, 0, 0);
-                    if (w->deco_bound) {
-                        queue_cb_ints(CB_DECO_MODE, w->win_id, 1,
-                                      (int32_t)w->deco_client_req, (int32_t)win_negotiate_deco_mode(w), 0, 0);
-                    }
-                    if (w->min_w > 0 || w->min_h > 0 || w->max_w > 0 || w->max_h > 0) {
-                        queue_cb_ints(CB_TOPLEVEL_LIMITS, w->win_id,
-                                      w->min_w, w->min_h, w->max_w, w->max_h, 0);
-                    }
-                }
-            }
             uint32_t pfb[MAX_PRES_FBS];
             int pn = 0;
             pres_take_list(pfb, &pn, s->p_pres_fb, &s->p_pres_n);
@@ -505,7 +553,7 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
             if (!w->in_use || w->win_id != snap_wid) return;
             s = surf_get(c, snap_sid);
             if (!s) return;
-            {
+            if (win_is_mapped(w)) {
                 int32_t clw = 0, clh = 0;
                 if (s->c_gw > 0 && s->c_gh > 0) {
                     clw = s->c_gw; clh = s->c_gh;
@@ -529,7 +577,7 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
             if (!w->in_use || w->win_id != snap_wid) return;
             s = surf_get(c, snap_sid);
             if (!s) return;
-            if (geom_changed || (!presented && dst_changed)) {
+            if ((geom_changed || (!presented && dst_changed))) {
                 restack_and_sync_tree(c, s, 0);
                 if (!c->in_use || c->dead) return;
                 w = &g_wins[snap_wi];
@@ -554,20 +602,6 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
             uint32_t snap_sid = s->id;
             struct wl_popup *p = &g_popups[snap_pi];
             int snap_pid = p->popup_id;
-            if (!p->done_sent && !p->mapped) {
-                p->mapped = 1;
-                sync_win_popup_z_orders(p->win_idx);
-                for (uint32_t i = 1; i < c->objs_hi; i++) {
-                    if (c->objs[i].type == OBJ_OUTPUT) wl_send_raw(c, s->id, 0, &i, 4, -1);
-                }
-                send_frac_scale(c, s);
-                send_popup_configure(c, p);
-                int wid = g_wins[p->win_idx].in_use ? g_wins[p->win_idx].win_id : 0;
-                if (wid > 0) {
-                    queue_cb_ints(CB_POPUP_OPEN, p->popup_id, wid,
-                                  p->phys_x, p->phys_y, p->phys_w, p->phys_h);
-                }
-            }
             uint32_t pfb[MAX_PRES_FBS];
             int pn = 0;
             pres_take_list(pfb, &pn, s->p_pres_fb, &s->p_pres_n);
@@ -642,9 +676,9 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
                 struct wl_win *pw = (p->win_idx >= 0 && p->win_idx < MAX_WINS && g_wins[p->win_idx].in_use)
                                     ? &g_wins[p->win_idx] : NULL;
                 int host_culled = (pw && pw->stream_active && pw->stream_culled);
-                if (!p->done_sent && p->mapped && p->has_held && !host_culled) {
+                if (popup_is_mapped(p) && p->has_held && !host_culled) {
                     pres_move_list(c, p->held_pres_fb, &p->held_pres_n, pfb, &pn);
-                } else if (!p->done_sent && p->mapped && popup_host_nw(p) &&
+                } else if (popup_is_mapped(p) && popup_host_nw(p) &&
                            win_can_present_vsync(pw) && s->c_bw > 0 && s->c_bh > 0) {
                     pres_move_list(c, s->c_pres_fb, &s->c_pres_n, pfb, &pn);
                     need_pres_vsync = 1;
@@ -663,7 +697,7 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
             if (!p->in_use || p->popup_id != snap_pid) return;
             s = surf_get(c, snap_sid);
             if (!s) return;
-            if (geom_changed || (!presented && dst_changed)) {
+            if ((geom_changed || (!presented && dst_changed))) {
                 restack_and_sync_tree(c, s, 0);
                 if (!c->in_use || c->dead) return;
                 p = &g_popups[snap_pi];
@@ -775,6 +809,14 @@ static int win_has_active_interactive_input(struct wl_client *c, const struct wl
     return 0;
 }
 
+static struct wl_win *toplevel_win_get(struct wl_client *c, int cidx, uint32_t tid) {
+    struct wl_obj *to = obj_get(c, tid);
+    if (!to || to->type != OBJ_XDG_TOPLEVEL) return NULL;
+    struct wl_win *w = find_win((int)to->aux);
+    if (w && w->in_use && w->client_idx == cidx && w->toplevel_id == tid) return w;
+    return NULL;
+}
+
 void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o, uint16_t op, struct rd *r) {
     switch (o->type) {
     case OBJ_XDG_BASE:
@@ -794,7 +836,7 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
                 return;
             }
             struct wl_surf *s = (struct wl_surf *)so->ptr;
-            if (s->has_role || s->xdg_surf_id != 0) {
+            if (s->has_role || s->xdg.id != 0) {
                 send_error(c, oid, XDG_WM_BASE_ERROR_ROLE, "surface already has a role");
                 return;
             }
@@ -804,7 +846,10 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
                 return;
             }
             if (obj_set(c, xid, OBJ_XDG_SURFACE, o->ver, s, sid)) {
-                s->xdg_surf_id = xid;
+                xdg_surface_reset_queue(&s->xdg);
+                s->xdg.id = xid;
+                s->xdg.stage = WL_XDG_STAGE_INITIAL;
+                s->xdg.map_cycle = 1;
             }
         }
         break;
@@ -849,13 +894,22 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
     case OBJ_XDG_SURFACE: {
         struct wl_surf *s = (struct wl_surf *)o->ptr;
         if (op == 0) { /* destroy */
-            if (s && s->win_idx >= 0) destroy_win(&g_wins[s->win_idx], 1);
-            if (s && s->popup_idx >= 0) destroy_popup(&g_popups[s->popup_idx], 1);
-            if (s && s->xdg_surf_id == oid) s->xdg_surf_id = 0;
+            if (s && s->xdg.id == oid) {
+                if (s->win_idx >= 0 || s->popup_idx >= 0) {
+                    send_error(c, oid, XDG_SURFACE_ERROR_DEFUNCT_ROLE_OBJECT, "defunct_role_object");
+                    return;
+                }
+                xdg_surface_reset_queue(&s->xdg);
+                s->xdg.id = 0;
+                s->xdg.stage = WL_XDG_STAGE_INITIAL;
+            }
             obj_del(c, oid, 1);
         } else if (op == 1) { /* get_toplevel(id) */
             uint32_t tid = rd_u32(r);
-            if (!r->ok || !s || s->has_role) { send_error(c, oid, 2, "already has role"); return; }
+            if (!r->ok || !tid || !s || s->has_role) {
+                send_error(c, oid, XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED, "already has role");
+                return;
+            }
             int wi = -1;
             for (int i = 0; i < MAX_WINS; i++) if (!g_wins[i].in_use) { wi = i; break; }
             if (wi < 0) { send_error(c, 1, 2, "too many windows"); return; }
@@ -865,17 +919,24 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
             w->win_id = g_next_win_id++;
             w->client_idx = cidx;
             w->surf_id = s->id;
-            w->xdg_surf_id = oid;
             w->toplevel_id = tid;
+            w->xdg = &s->xdg;
             w->scale120 = g_disp_scale120;
             w->focused = 1;
+            /* Store monotonic win_id in aux (never raw struct wl_win *) to prevent slot-reuse aliasing. */
+            if (!obj_set(c, tid, OBJ_XDG_TOPLEVEL, o->ver, NULL, (uint32_t)w->win_id)) {
+                memset(w, 0, sizeof(*w));
+                return;
+            }
             cursor_surf_clear_staging(c, s);
             s->win_idx = wi;
             s->has_role = 1;
-            obj_set(c, tid, OBJ_XDG_TOPLEVEL, o->ver, w, (uint32_t)wi);
         } else if (op == 2) { /* get_popup(id, parent?, positioner) */
             uint32_t pid = rd_u32(r), parent_xid = rd_u32(r), pos_id = rd_u32(r);
-            if (!r->ok || !pid || !s || s->has_role) { send_error(c, oid, 2, "already has role"); return; }
+            if (!r->ok || !pid || !s || s->has_role) {
+                send_error(c, oid, XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED, "already has role");
+                return;
+            }
             struct wl_obj *pxo = parent_xid ? obj_get(c, parent_xid) : NULL;
             struct wl_obj *pso = obj_get(c, pos_id);
             struct wl_surf *ps = (pxo && pxo->type == OBJ_XDG_SURFACE) ? (struct wl_surf *)pxo->ptr : NULL;
@@ -906,20 +967,38 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
             p->win_idx = wi;
             p->parent_popup_idx = ppi;
             p->surf_id = s->id;
-            p->xdg_surf_id = oid;
             p->popup_obj_id = pid;
+            p->xdg = &s->xdg;
             p->order = g_popup_order++;
+            if (!obj_set(c, pid, OBJ_XDG_POPUP, o->ver, p, (uint32_t)pi)) {
+                memset(p, 0, sizeof(*p));
+                return;
+            }
             place_popup(p, pos);
             cursor_surf_clear_staging(c, s);
             s->popup_idx = pi;
             s->has_role = 1;
-            obj_set(c, pid, OBJ_XDG_POPUP, o->ver, p, (uint32_t)pi);
             send_frac_scale(c, s);
-        } else if (op == 3 && s) { /* set_window_geometry(x, y, w, h) */
+        } else if (op == 3) { /* set_window_geometry(x, y, w, h) */
             int32_t gx = rd_i32(r), gy = rd_i32(r), gw = rd_i32(r), gh = rd_i32(r);
-            if (r->ok && gw > 0 && gh > 0) {
-                s->p_gx = gx; s->p_gy = gy; s->p_gw = gw; s->p_gh = gh; s->has_pending_geom = 1;
+            if (!r->ok) return;
+            if (!s || !s->has_role) {
+                send_error(c, oid, XDG_SURFACE_ERROR_NOT_CONSTRUCTED, "not_constructed");
+                return;
             }
+            if (gw <= 0 || gh <= 0) {
+                send_error(c, oid, XDG_SURFACE_ERROR_INVALID_SIZE, "invalid_size");
+                return;
+            }
+            s->p_gx = gx; s->p_gy = gy; s->p_gw = gw; s->p_gh = gh; s->has_pending_geom = 1;
+        } else if (op == 4) { /* ack_configure(serial) */
+            uint32_t serial = rd_u32(r);
+            if (!r->ok) return;
+            if (!s || !s->has_role) {
+                send_error(c, oid, XDG_SURFACE_ERROR_NOT_CONSTRUCTED, "not_constructed");
+                return;
+            }
+            xdg_surface_ack_configure_locked(c, &s->xdg, serial);
         }
         break;
     }
@@ -935,6 +1014,10 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
         } else if (op == 1) { /* grab(seat, serial) */
             (void)rd_u32(r); (void)rd_u32(r);
             if (r->ok && p && !p->done_sent) {
+                if (popup_is_mapped(p)) {
+                    send_error(c, oid, XDG_POPUP_ERROR_INVALID_GRAB, "invalid_grab");
+                    return;
+                }
                 struct wl_win *w = &g_wins[p->win_idx];
                 int recent_dnd = w->has_dnd_drop && w->nw != NULL &&
                                  (uint32_t)(now_ms() - w->last_dnd_drop_ms) < 2000U;
@@ -956,7 +1039,7 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
             place_popup(p, pos);
             wl_send_raw(c, p->popup_obj_id, 2, &token, 4, -1); /* xdg_popup.repositioned */
             send_popup_configure(c, p);
-            if (p->mapped) {
+            if (popup_is_mapped(p)) {
                 p->geom_gen++;
                 p->needs_resync = 1;
                 wake_server();
@@ -966,21 +1049,20 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
     }
 
     case OBJ_XDG_TOPLEVEL: {
-        struct wl_win *w = (struct wl_win *)o->ptr;
+        struct wl_win *w = toplevel_win_get(c, cidx, oid);
         if (op == 0) { /* destroy */
-            if (w && w->in_use && w->deco_id != 0) {
+            if (w && w->deco_id != 0) {
                 send_error(c, w->deco_id, ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED, "orphaned");
             }
-            destroy_win(w, 1);
+            if (w) destroy_win(w, 1);
             obj_del(c, oid, 1);
         } else if (op == 1) { /* set_parent(parent?) */
             uint32_t ptid = rd_u32(r);
-            if (!r->ok || !w || !w->in_use) break;
+            if (!r->ok || !w) break;
             int new_pid = 0;
             if (ptid) {
-                struct wl_obj *po = obj_get(c, ptid);
-                struct wl_win *pw = (po && po->type == OBJ_XDG_TOPLEVEL) ? (struct wl_win *)po->ptr : NULL;
-                if (!pw || !pw->in_use) {
+                struct wl_win *pw = toplevel_win_get(c, cidx, ptid);
+                if (!pw) {
                     send_error(c, oid, XDG_TOPLEVEL_ERROR_INVALID_PARENT, "invalid_parent");
                     return;
                 }
@@ -998,24 +1080,24 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
             }
             if (w->parent_win_id != new_pid) {
                 w->parent_win_id = new_pid;
-                if (w->mapped) queue_cb_ints(CB_PARENT, w->win_id, new_pid, 0, 0, 0, 0);
+                if (win_host_opened(w)) queue_cb_ints(CB_PARENT, w->win_id, new_pid, 0, 0, 0, 0);
             }
         } else if (op == 2) { /* set_title */
             const char *t = rd_str(r);
-            if (r->ok && w && w->in_use) {
+            if (r->ok && w) {
                 snprintf(w->title, sizeof(w->title), "%s", t);
-                if (w->mapped) queue_cb(CB_TITLE, w->win_id, w->title, NULL);
+                if (win_host_opened(w)) queue_cb(CB_TITLE, w->win_id, w->title, NULL);
             }
         } else if (op == 3) { /* set_app_id */
             const char *a = rd_str(r);
-            if (r->ok && w && w->in_use) {
+            if (r->ok && w) {
                 snprintf(w->app_id, sizeof(w->app_id), "%s", a);
-                if (w->mapped) queue_cb(CB_APP_ID, w->win_id, w->app_id, NULL);
+                if (win_host_opened(w)) queue_cb(CB_APP_ID, w->win_id, w->app_id, NULL);
             }
         } else if (op == 4) { /* show_window_menu(seat, serial, x, y) */
             (void)rd_u32(r); (void)rd_u32(r);
             int32_t lx = rd_i32(r), ly = rd_i32(r);
-            if (r->ok && w && w->in_use && w->mapped && w->focused) {
+            if (r->ok && win_is_mapped(w) && w->focused) {
                 struct wl_surf *rs = surf_get(c, w->surf_id);
                 int32_t rel_lx = lx - (rs ? rs->c_gx : 0);
                 int32_t rel_ly = ly - (rs ? rs->c_gy : 0);
@@ -1027,7 +1109,7 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
         } else if (op == 5) { /* move(seat, serial) */
             (void)rd_u32(r);
             uint32_t serial = rd_u32(r);
-            if (r->ok && w && w->in_use && w->mapped && w->focused &&
+            if (r->ok && win_is_mapped(w) && w->focused &&
                 win_has_active_interactive_input(c, w)) {
                 queue_cb_ints(CB_TOPLEVEL_REQ, w->win_id, WL_TOPLEVEL_REQ_MOVE,
                               0, (int32_t)serial, 0, 0);
@@ -1036,7 +1118,7 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
             (void)rd_u32(r);
             uint32_t serial = rd_u32(r);
             uint32_t edges = rd_u32(r);
-            if (r->ok && w && w->in_use && w->mapped && w->focused &&
+            if (r->ok && win_is_mapped(w) && w->focused &&
                 win_has_active_interactive_input(c, w)) {
                 if (edges != 0 && (edges & ~0xFU) == 0 &&
                     (edges & 3U) != 3U && (edges & 12U) != 12U) {
@@ -1046,13 +1128,13 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
             }
         } else if (op == 7) { /* set_max_size(w, h) */
             int32_t mw = rd_i32(r), mh = rd_i32(r);
-            if (r->ok && w && w->in_use) {
+            if (r->ok && w) {
                 if (mw < 0) mw = 0;
                 if (mh < 0) mh = 0;
                 if (w->max_w != mw || w->max_h != mh) {
                     w->max_w = mw;
                     w->max_h = mh;
-                    if (w->mapped) {
+                    if (win_host_opened(w)) {
                         queue_cb_ints(CB_TOPLEVEL_LIMITS, w->win_id,
                                       w->min_w, w->min_h, w->max_w, w->max_h, 0);
                     }
@@ -1060,53 +1142,53 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
             }
         } else if (op == 8) { /* set_min_size(w, h) */
             int32_t mw = rd_i32(r), mh = rd_i32(r);
-            if (r->ok && w && w->in_use) {
+            if (r->ok && w) {
                 if (mw < 0) mw = 0;
                 if (mh < 0) mh = 0;
                 if (w->min_w != mw || w->min_h != mh) {
                     w->min_w = mw;
                     w->min_h = mh;
-                    if (w->mapped) {
+                    if (win_host_opened(w)) {
                         queue_cb_ints(CB_TOPLEVEL_LIMITS, w->win_id,
                                       w->min_w, w->min_h, w->max_w, w->max_h, 0);
                     }
                 }
             }
         } else if (op == 9) { /* set_maximized */
-            if (w && w->in_use) {
-                if (w->mapped && w->stream_active) {
+            if (w) {
+                if (win_host_opened(w) && w->stream_active) {
                     queue_cb_ints(CB_TOPLEVEL_REQ, w->win_id,
                                   WL_TOPLEVEL_REQ_SET_MAXIMIZED, 0, 0, 0, 0);
                 }
-                if (w->configured) send_win_configure(w);
+                if (win_has_configured(w)) send_win_configure(w);
             }
         } else if (op == 10) { /* unset_maximized */
-            if (w && w->in_use) {
-                if (w->mapped && w->stream_active) {
+            if (w) {
+                if (win_host_opened(w) && w->stream_active) {
                     queue_cb_ints(CB_TOPLEVEL_REQ, w->win_id,
                                   WL_TOPLEVEL_REQ_UNSET_MAXIMIZED, 0, 0, 0, 0);
                 }
-                if (w->configured) send_win_configure(w);
+                if (win_has_configured(w)) send_win_configure(w);
             }
         } else if (op == 11) { /* set_fullscreen(output?) */
             (void)rd_u32(r);
-            if (r->ok && w && w->in_use) {
-                if (w->mapped && w->stream_active) {
+            if (r->ok && w) {
+                if (win_host_opened(w) && w->stream_active) {
                     queue_cb_ints(CB_TOPLEVEL_REQ, w->win_id,
                                   WL_TOPLEVEL_REQ_SET_FULLSCREEN, 0, 0, 0, 0);
                 }
-                if (w->configured) send_win_configure(w);
+                if (win_has_configured(w)) send_win_configure(w);
             }
         } else if (op == 12) { /* unset_fullscreen */
-            if (w && w->in_use) {
-                if (w->mapped && w->stream_active) {
+            if (w) {
+                if (win_host_opened(w) && w->stream_active) {
                     queue_cb_ints(CB_TOPLEVEL_REQ, w->win_id,
                                   WL_TOPLEVEL_REQ_UNSET_FULLSCREEN, 0, 0, 0, 0);
                 }
-                if (w->configured) send_win_configure(w);
+                if (win_has_configured(w)) send_win_configure(w);
             }
         } else if (op == 13) { /* set_minimized */
-            if (w && w->in_use && w->mapped && w->stream_active) {
+            if (w && win_host_opened(w) && w->stream_active) {
                 queue_cb_ints(CB_TOPLEVEL_REQ, w->win_id,
                               WL_TOPLEVEL_REQ_SET_MINIMIZED, 0, 0, 0, 0);
             }
@@ -1120,9 +1202,8 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
         } else if (op == 1) { /* get_xdg_dialog(new_id id, object toplevel) */
             uint32_t did = rd_u32(r), tid = rd_u32(r);
             if (!r->ok || !did) return;
-            struct wl_obj *to = obj_get(c, tid);
-            struct wl_win *w = (to && to->type == OBJ_XDG_TOPLEVEL) ? (struct wl_win *)to->ptr : NULL;
-            if (!w || !w->in_use || w->client_idx != cidx || w->toplevel_id != tid) {
+            struct wl_win *w = toplevel_win_get(c, cidx, tid);
+            if (!w) {
                 send_error(c, 1, 0, "invalid toplevel for xdg_dialog_v1");
                 return;
             }
@@ -1136,7 +1217,7 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
             w->dialog_id = did;
             w->dialog_modal = 0;
             int new_modal = win_effective_modal(c, w);
-            if (w->mapped && new_modal != prev_modal) {
+            if (win_host_opened(w) && new_modal != prev_modal) {
                 queue_cb_ints(CB_MODAL, w->win_id, new_modal, 0, 0, 0, 0);
             }
         }
@@ -1149,7 +1230,7 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
             if (w) {
                 w->dialog_id = 0;
                 w->dialog_modal = 0;
-                if (w->mapped) {
+                if (win_host_opened(w)) {
                     queue_cb_ints(CB_MODAL, w->win_id, win_effective_modal(c, w), 0, 0, 0, 0);
                 }
             }
@@ -1157,14 +1238,14 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
         } else if (op == 1) { /* set_modal */
             if (w) {
                 w->dialog_modal = 1;
-                if (w->mapped) {
+                if (win_host_opened(w)) {
                     queue_cb_ints(CB_MODAL, w->win_id, WL_MODAL_EXPLICIT_TRUE, 0, 0, 0, 0);
                 }
             }
         } else if (op == 2) { /* unset_modal */
             if (w) {
                 w->dialog_modal = 0;
-                if (w->mapped) {
+                if (win_host_opened(w)) {
                     queue_cb_ints(CB_MODAL, w->win_id, win_effective_modal(c, w), 0, 0, 0, 0);
                 }
             }
@@ -1178,9 +1259,8 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
         } else if (op == 1) { /* get_toplevel_decoration(id, toplevel) */
             uint32_t did = rd_u32(r), tid = rd_u32(r);
             if (!r->ok || !did) return;
-            struct wl_obj *to = obj_get(c, tid);
-            struct wl_win *w = (to && to->type == OBJ_XDG_TOPLEVEL) ? (struct wl_win *)to->ptr : NULL;
-            if (!w || !w->in_use || w->client_idx != cidx || w->toplevel_id != tid) {
+            struct wl_win *w = toplevel_win_get(c, cidx, tid);
+            if (!w) {
                 send_error(c, 1, 0, "invalid toplevel for decoration");
                 return;
             }
@@ -1194,16 +1274,14 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
             w->deco_bound = 1;
             w->deco_client_req = WL_DECO_MODE_UNSET;
             uint8_t mode = win_negotiate_deco_mode(w);
-            if (w->configured) {
+            if (win_has_configured(w)) {
                 struct msg_buf dm = {.n = 0};
                 mb_u32(&dm, (uint32_t)mode);
                 wl_send_raw(c, did, 0, dm.b, dm.n, -1); /* zxdg_toplevel_decoration_v1.configure */
                 w->deco_mode_sent = mode;
-                struct msg_buf sm = {.n = 0};
-                mb_u32(&sm, next_serial());
-                wl_send_raw(c, w->xdg_surf_id, 0, sm.b, sm.n, -1); /* xdg_surface.configure */
+                xdg_surface_send_configure_locked(c, w->xdg);
             }
-            if (w->mapped) {
+            if (win_host_opened(w)) {
                 queue_cb_ints(CB_DECO_MODE, w->win_id, 1,
                               (int32_t)w->deco_client_req, (int32_t)mode, 0, 0);
             }
@@ -1219,48 +1297,32 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
                 w->deco_bound = 0;
                 w->deco_client_req = WL_DECO_MODE_UNSET;
                 w->deco_mode_sent = WL_DECO_MODE_UNSET;
-                if (w->mapped) {
+                if (win_host_opened(w)) {
                     queue_cb_ints(CB_DECO_MODE, w->win_id, 0,
                                   WL_DECO_MODE_UNSET, WL_DECO_MODE_UNSET, 0, 0);
                 }
             }
             obj_del(c, oid, 1);
-        } else if (op == 1) { /* set_mode(mode) */
-            uint32_t req = rd_u32(r);
+        } else if (op == 1 || op == 2) { /* set_mode / unset_mode */
+            uint32_t req = op == 1 ? rd_u32(r) : WL_DECO_MODE_UNSET;
             if (!r->ok) return;
-            if (req != WL_DECO_MODE_CLIENT && req != WL_DECO_MODE_SERVER) {
-                send_error(c, 1, 0, "invalid decoration mode");
+            if (op == 1 && req != WL_DECO_MODE_CLIENT && req != WL_DECO_MODE_SERVER) {
+                send_error(c, oid, ZXDG_TOPLEVEL_DECORATION_V1_ERROR_BAD_MODE, "invalid decoration mode");
                 return;
             }
             if (w) {
                 w->deco_client_req = (uint8_t)req;
                 uint8_t mode = win_negotiate_deco_mode(w);
-                struct msg_buf dm = {.n = 0};
-                mb_u32(&dm, (uint32_t)mode);
-                wl_send_raw(c, oid, 0, dm.b, dm.n, -1);
-                w->deco_mode_sent = mode;
-                struct msg_buf sm = {.n = 0};
-                mb_u32(&sm, next_serial());
-                wl_send_raw(c, w->xdg_surf_id, 0, sm.b, sm.n, -1);
-                if (w->mapped) {
-                    queue_cb_ints(CB_DECO_MODE, w->win_id, 1,
-                                  (int32_t)w->deco_client_req, (int32_t)mode, 0, 0);
+                /* Before initial layout the role configure carries this mode. */
+                if (win_has_configured(w)) {
+                    struct msg_buf dm = {.n = 0};
+                    mb_u32(&dm, mode);
+                    wl_send_raw(c, oid, 0, dm.b, dm.n, -1);
+                    w->deco_mode_sent = mode;
+                    xdg_surface_send_configure_locked(c, w->xdg);
                 }
-            }
-        } else if (op == 2) { /* unset_mode */
-            if (w) {
-                w->deco_client_req = WL_DECO_MODE_UNSET;
-                uint8_t mode = win_negotiate_deco_mode(w);
-                struct msg_buf dm = {.n = 0};
-                mb_u32(&dm, (uint32_t)mode);
-                wl_send_raw(c, oid, 0, dm.b, dm.n, -1);
-                w->deco_mode_sent = mode;
-                struct msg_buf sm = {.n = 0};
-                mb_u32(&sm, next_serial());
-                wl_send_raw(c, w->xdg_surf_id, 0, sm.b, sm.n, -1);
-                if (w->mapped) {
-                    queue_cb_ints(CB_DECO_MODE, w->win_id, 1,
-                                  WL_DECO_MODE_UNSET, (int32_t)mode, 0, 0);
+                if (win_host_opened(w)) {
+                    queue_cb_ints(CB_DECO_MODE, w->win_id, 1, (int32_t)req, (int32_t)mode, 0, 0);
                 }
             }
         }
@@ -1282,7 +1344,7 @@ void dispatch_subcomp(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
             if (!r->ok || !id) return;
             struct wl_surf *s = surf_get(c, sid);
             struct wl_surf *ps = surf_get(c, pid);
-            if (!s || s->has_role || s->xdg_surf_id != 0 || sid == pid) { send_error(c, oid, 0, "bad_surface"); return; }
+            if (!s || s->has_role || s->xdg.id != 0 || sid == pid) { send_error(c, oid, 0, "bad_surface"); return; }
             if (!ps) { send_error(c, oid, 1, "bad_parent"); return; }
             /* Reject cycles where parent is already a descendant of surface */
             struct wl_surf *anc = ps;

@@ -166,6 +166,7 @@ static void test_suite2_scene_decode_and_validation(void) {
     }
 
     /* Commit buffer on root + 1 child subsurface + 1 mapped popup */
+    wl_test_ack_configure(cidx, 20);
     wl_test_create_dmabuf(cidx, 5, 100, 101, 600, 400, 0x34325241, 1, 1);
     wl_test_attach_commit(cidx, 20, 101, 0, 0, 1);
 
@@ -182,6 +183,8 @@ static void test_suite2_scene_decode_and_validation(void) {
     wl_test_send_u32_1(cidx, 3, 0, 41);
     wl_test_send_u32_2(cidx, 4, 2, 42, 41);
     wl_test_send_u32_3(cidx, 42, 2, 43, 21, 40);
+    wl_test_send_req(cidx, 41, 6, NULL); /* initial commit -> popup configure */
+    wl_test_ack_configure(cidx, 41);
     wl_test_create_dmabuf(cidx, 5, 104, 105, 120, 80, 0x34325241, 1, 1);
     wl_test_attach_commit(cidx, 41, 105, 0, 0, 1);
 
@@ -273,6 +276,7 @@ static void test_suite3_16_windows_192_layer_cap(void) {
     wl_test_create_dmabuf(cidx, 5, 800, 801, 300, 200, 0x34325241, 1, 1);
     for (int i = 0; i < 16; i++) {
         uint32_t root_sid = (uint32_t)(100 + i * 10);
+        wl_test_ack_configure(cidx, root_sid);
         wl_test_attach_commit(cidx, root_sid, 801, 0, 0, 1);
         for (int s = 0; s < 2; s++) {
             uint32_t sub_s = root_sid + 4 + (uint32_t)(s * 2);
@@ -623,6 +627,8 @@ static void test_suite8_external_vsync_and_mid_attach_non_preemption(void) {
         &g_wl_jni_env, g_cls, wid_ext, (jobject)&ext_nw,
         1920, 1080, 1920, 1080, 120, WIN_FLAG_EXTERNAL_VSYNC) == JNI_TRUE);
     wl_test_run_pending();
+    wl_test_ack_configure(cidx, 20);
+    wl_test_ack_configure(cidx, 70);
     wl_test_attach_commit(cidx, 20, 201, 0, 0, 1);
     wl_test_attach_commit(cidx, 70, 201, 0, 0, 1);
     assert(win_ext->nw == &ext_nw && win_ext->external_vsync == 1 && win_ext->stream_active == 0);

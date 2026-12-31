@@ -126,7 +126,7 @@ static struct test_client setup_client(int cidx, uint32_t comp_ver) {
     send_u32_2(cidx, 5, 2, 21, 20);
     send_u32_1(cidx, 21, 1, 22);
     send_u32_2(cidx, 10, 1, 23, 20);
-    send_req(cidx, 20, 6, NULL); /* initial commit -> map */
+    send_req(cidx, 20, 6, NULL); /* initial commit -> request host */
 
     pthread_mutex_lock(&g_lock);
     struct wl_surf *ws = surf_get(&g_clients[cidx], 20);
@@ -134,6 +134,7 @@ static struct test_client setup_client(int cidx, uint32_t comp_ver) {
     int wi = ws->win_idx;
     int wid = g_wins[wi].win_id;
     pthread_mutex_unlock(&g_lock);
+    wl_test_map_toplevel(wid);
 
     drain_cbs(&g_mock_env);
     drain_client_out(cidx, peer);
@@ -179,7 +180,7 @@ static void create_popup(int cidx, uint32_t parent_xdg, uint32_t surf_id, uint32
     send_u32_1(cidx, pos_id, 4, 8); /* gravity BOTTOM_RIGHT */
     send_u32_3(cidx, xdg_id, 2, pop_id, parent_xdg, pos_id);
     if (grab) send_u32_2(cidx, pop_id, 1, 7, 1);
-    send_req(cidx, surf_id, 6, NULL); /* initial commit -> map */
+    send_req(cidx, surf_id, 6, NULL); /* initial commit -> popup configure */
 }
 
 /* ============================================================================
@@ -938,19 +939,22 @@ static void test_suite8_unified_sc_popups(void) {
     struct wl_popup *p1 = &g_popups[surf_get(&g_clients[0], 50)->popup_idx];
     struct wl_popup *p2 = &g_popups[surf_get(&g_clients[0], 60)->popup_idx];
     struct wl_popup *p3 = &g_popups[surf_get(&g_clients[0], 70)->popup_idx];
+    assert(popup_host_nw(p1) == &nw1);
+
+    /* Ack configure & commit buffer on P1..P3 -> mapped with dense ranks 20000, 20512, 21024 */
+    wl_test_ack_configure(0, 50);
+    send_attach_commit(0, 50, 201, 0, 0);
+    assert(g_last_shm.nw == &nw1 && g_last_shm.dx == 100 && g_last_shm.dy == 80 && g_last_shm.z == 20000);
+    wl_test_ack_configure(0, 60);
+    send_attach_commit(0, 60, 201, 0, 0);
+    assert(g_last_shm.nw == &nw1 && g_last_shm.dx == 150 && g_last_shm.dy == 120 && g_last_shm.z == 20512);
+    wl_test_ack_configure(0, 70);
+    send_attach_commit(0, 70, 201, 0, 0);
+    assert(g_last_shm.nw == &nw1 && g_last_shm.dx == 200 && g_last_shm.dy == 160 && g_last_shm.z == 21024);
     assert(p1->z_base == POPUP_BASE_Z + 0 * POPUP_Z_STRIDE);
     assert(p2->z_base == POPUP_BASE_Z + 1 * POPUP_Z_STRIDE);
     assert(p3->z_base == POPUP_BASE_Z + 2 * POPUP_Z_STRIDE);
     assert(p3->z_base < CURSOR_Z);
-    assert(popup_host_nw(p1) == &nw1);
-
-    /* Commit buffer on P1 -> presented onto parent nw1 at (100, 80) with z=20000 */
-    send_attach_commit(0, 50, 201, 0, 0);
-    assert(g_last_shm.nw == &nw1 && g_last_shm.dx == 100 && g_last_shm.dy == 80 && g_last_shm.z == 20000);
-    send_attach_commit(0, 60, 201, 0, 0);
-    assert(g_last_shm.nw == &nw1 && g_last_shm.dx == 150 && g_last_shm.dy == 120 && g_last_shm.z == 20512);
-    send_attach_commit(0, 70, 201, 0, 0);
-    assert(g_last_shm.nw == &nw1 && g_last_shm.dx == 200 && g_last_shm.dy == 160 && g_last_shm.z == 21024);
 
     /* 8b. Subsurface S(80) inside P1 at logical (20, 15) -> disp (120, 95), z=20001, no double-subtract in surf_local_fixed! */
     send_u32_1(0, 3, 0, 80);          /* create_surface(80) */
@@ -1224,6 +1228,7 @@ static void test_suite9_ctrl_wheel_at_cursor(void) {
         send_u32_1(1, 21, 1, 22);
         send_req(1, 20, 6, NULL);
         int wid1 = g_wins[surf_get(&g_clients[1], 20)->win_idx].win_id;
+        wl_test_map_toplevel(wid1);
         ANativeWindow nw2 = {2};
         assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
             &g_mock_env, g_cls, wid1, (jobject)&nw2, 800, 600, 800, 600, 120, 0) == JNI_TRUE);

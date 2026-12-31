@@ -13,7 +13,7 @@
  *   Suite 6: wp_viewporter scaled set_source surface-local sizing, BAD_SIZE (1), and
  *            OUT_OF_BUFFER (2) commit validation.
  *   Suite 7: xdg_surface role/buffer/unconfigured validation, cyclic xdg_toplevel.set_parent
- *            INVALID_PARENT (1), and xdg_decoration immediate configure + ORPHANED (2).
+ *            INVALID_PARENT (1), and xdg_decoration configure ordering + ORPHANED (2).
  *   Suite 8: Subsurface pointer drag grab (nptr_btns > 0) and commit re-hit-test for
  *            place_below, place_above, and set_position.
  */
@@ -79,7 +79,7 @@ static void bind_globals(int cidx) {
     wl_test_send_bind(cidx, OID_REG, G_DECO_MGR, "zxdg_decoration_manager_v1", 1, OID_DECO_MGR);
 }
 
-static struct wl_win *create_mapped_toplevel(int cidx, uint32_t sid, uint32_t xid, uint32_t tid,
+static struct wl_win *create_configured_toplevel(int cidx, uint32_t sid, uint32_t xid, uint32_t tid,
                                              ANativeWindow *nw, int32_t w_px, int32_t h_px) {
     wl_test_send_u32_1(cidx, OID_COMP, 0, sid);          /* create_surface */
     wl_test_send_u32_2(cidx, OID_XDG_BASE, 2, xid, sid); /* get_xdg_surface */
@@ -90,6 +90,7 @@ static struct wl_win *create_mapped_toplevel(int cidx, uint32_t sid, uint32_t xi
     struct wl_win *w = &g_wins[s->win_idx];
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_wl_jni_env, g_cls, w->win_id, (jobject)nw, w_px, h_px, w_px, h_px, 120, 0) == JNI_TRUE);
+    wl_test_ack_configure(cidx, sid);
     return w;
 }
 
@@ -285,7 +286,7 @@ static void test_suite1_shm_pool_bounds_and_errors(void) {
     /* 1g. SIGBUS on SHM present reports WL_SHM_ERROR_INVALID_FD (2) on live wl_buffer */
     wl_test_gpu_enable_mock(1);
     ANativeWindow nw = { .dummy = 1 };
-    create_mapped_toplevel(cidx, 20, 21, 22, &nw, 64, 64);
+    create_configured_toplevel(cidx, 20, 21, 22, &nw, 64, 64);
     wl_test_drain_client_out(cidx, peer);
     wl_test_clear_evs();
     g_wl_gpu.present_shm_rc = -1;
@@ -302,7 +303,7 @@ static void test_suite1_shm_pool_bounds_and_errors(void) {
     cidx = wl_test_setup_client(0, &peer);
     bind_globals(cidx);
     ANativeWindow nw_cur = { .dummy = 2 };
-    create_mapped_toplevel(cidx, 20, 21, 22, &nw_cur, 64, 64);
+    create_configured_toplevel(cidx, 20, 21, 22, &nw_cur, 64, 64);
     int trunc_fd = wl_test_make_memfd("shm-trunc-cur", 4096, 0xFFFFFFFFU);
     int trunc_dup = fcntl(trunc_fd, F_DUPFD_CLOEXEC, 0);
     assert(trunc_dup >= 0);
@@ -333,7 +334,7 @@ static void test_suite2_nested_subsurface_commits(void) {
     bind_globals(cidx);
 
     ANativeWindow nw = { .dummy = 10 };
-    struct wl_win *w = create_mapped_toplevel(cidx, 20, 21, 22, &nw, 800, 600);
+    struct wl_win *w = create_configured_toplevel(cidx, 20, 21, 22, &nw, 800, 600);
     assert(w != NULL);
 
     /* Create SHM buffers with distinct dimensions to verify exactly which buffer was applied */
@@ -521,8 +522,9 @@ static void test_suite3_multi_frame_callbacks(void) {
     bind_globals(cidx);
 
     ANativeWindow nw = { .dummy = 20 };
-    struct wl_win *w = create_mapped_toplevel(cidx, 20, 21, 22, &nw, 800, 600);
+    struct wl_win *w = create_configured_toplevel(cidx, 20, 21, 22, &nw, 800, 600);
     assert(w != NULL);
+    wl_test_map_toplevel(w->win_id);
     wl_test_drain_client_out(cidx, peer);
     wl_test_clear_evs();
 
@@ -777,7 +779,7 @@ static void test_suite3_multi_frame_callbacks(void) {
     wl_test_gpu_enable_mock(1);
     cidx = wl_test_setup_client(0, &peer);
     bind_globals(cidx);
-    w = create_mapped_toplevel(cidx, 20, 21, 22, &nw, 800, 600);
+    w = create_configured_toplevel(cidx, 20, 21, 22, &nw, 800, 600);
     wl_test_create_shm_buf(cidx, OID_SHM, 100, 101, 16, 16, 0, 0xFF112233U, 1, 1);
     wl_test_send_u32_1(cidx, OID_COMP, 0, 30);
     wl_test_send_u32_3(cidx, OID_SUBCOMP, 1, 31, 30, 20);
@@ -800,7 +802,8 @@ static void test_suite3_multi_frame_callbacks(void) {
     wl_test_gpu_enable_mock(1);
     cidx = wl_test_setup_client(0, &peer);
     bind_globals(cidx);
-    w = create_mapped_toplevel(cidx, 20, 21, 22, &nw, 800, 600);
+    w = create_configured_toplevel(cidx, 20, 21, 22, &nw, 800, 600);
+    wl_test_map_toplevel(w->win_id);
     wl_test_create_shm_buf(cidx, OID_SHM, 100, 101, 16, 16, 0, 0xFF112233U, 1, 1);
     wl_test_send_u32_1(cidx, OID_COMP, 0, 30);
     wl_test_send_u32_3(cidx, OID_SUBCOMP, 1, 31, 30, 20);
@@ -824,7 +827,7 @@ static void test_suite3_multi_frame_callbacks(void) {
     wl_test_gpu_enable_mock(1);
     cidx = wl_test_setup_client(0, &peer);
     bind_globals(cidx);
-    w = create_mapped_toplevel(cidx, 20, 21, 22, &nw, 800, 600);
+    w = create_configured_toplevel(cidx, 20, 21, 22, &nw, 800, 600);
     wl_test_send_u32_1(cidx, OID_COMP, 0, 30);
     wl_test_send_u32_3(cidx, OID_SUBCOMP, 1, 31, 30, 20); /* sub id 31 > surf id 30 */
     wl_test_send_u32_1(cidx, OID_COMP, 0, 45);
@@ -849,7 +852,7 @@ static void test_suite3_multi_frame_callbacks(void) {
     wl_test_gpu_enable_mock(1);
     cidx = wl_test_setup_client(0, &peer);
     bind_globals(cidx);
-    w = create_mapped_toplevel(cidx, 20, 21, 22, &nw, 800, 600);
+    w = create_configured_toplevel(cidx, 20, 21, 22, &nw, 800, 600);
     for (uint32_t i = 0; i < 5U; i++) wl_test_send_u32_1(cidx, 20, 3, 2300U + i);
     wl_test_send_req(cidx, 20, 6, NULL); /* 5 committed */
     for (uint32_t i = 0; i < 17U; i++) wl_test_send_u32_1(cidx, 20, 3, 2310U + i); /* 17 pending */
@@ -973,7 +976,7 @@ static void test_suite5_multi_rect_input_regions(void) {
 
     /* 5d. Subsurface partial cutout input region falls through to parent surface */
     ANativeWindow nw = { .dummy = 50 };
-    struct wl_win *w = create_mapped_toplevel(cidx, 20, 21, 22, &nw, 200, 200);
+    struct wl_win *w = create_configured_toplevel(cidx, 20, 21, 22, &nw, 200, 200);
     wl_test_create_shm_buf(cidx, OID_SHM, 100, 101, 200, 200, 1, 0xFF111111U, 1, 1);
     wl_test_create_shm_buf(cidx, OID_SHM, 102, 103, 100, 100, 0, 0xFF222222U, 1, 1);
     wl_test_attach_commit(cidx, 20, 101, 0, 0, 1);
@@ -1023,7 +1026,7 @@ static void test_suite6_wp_viewporter_conformance(void) {
     bind_globals(cidx);
 
     ANativeWindow nw = { .dummy = 60 };
-    create_mapped_toplevel(cidx, 20, 21, 22, &nw, 400, 300);
+    create_configured_toplevel(cidx, 20, 21, 22, &nw, 400, 300);
     wl_test_create_shm_buf(cidx, OID_SHM, 100, 101, 200, 100, 1, 0xFF112233U, 1, 1);
     wl_test_send_u32_2(cidx, OID_VIEWPORTER, 1, 50, 20); /* get_viewport(50, 20) */
     send_set_buffer_scale(cidx, 20, 2);
@@ -1053,7 +1056,7 @@ static void test_suite6_wp_viewporter_conformance(void) {
     wl_test_gpu_enable_mock(1);
     cidx = wl_test_setup_client(0, &peer);
     bind_globals(cidx);
-    create_mapped_toplevel(cidx, 20, 21, 22, &nw, 200, 200);
+    create_configured_toplevel(cidx, 20, 21, 22, &nw, 200, 200);
     wl_test_create_shm_buf(cidx, OID_SHM, 100, 101, 100, 100, 1, 0xFF112233U, 1, 1);
     wl_test_send_u32_2(cidx, OID_VIEWPORTER, 1, 50, 20);
     send_viewport_source(cidx, 50, 0, 0, 10 * 256 + 128, 10 * 256);
@@ -1069,7 +1072,7 @@ static void test_suite6_wp_viewporter_conformance(void) {
     wl_test_gpu_enable_mock(1);
     cidx = wl_test_setup_client(0, &peer);
     bind_globals(cidx);
-    create_mapped_toplevel(cidx, 20, 21, 22, &nw, 200, 200);
+    create_configured_toplevel(cidx, 20, 21, 22, &nw, 200, 200);
     wl_test_create_shm_buf(cidx, OID_SHM, 100, 101, 200, 200, 1, 0xFF112233U, 1, 1);
     wl_test_send_u32_2(cidx, OID_VIEWPORTER, 1, 50, 20);
     send_set_buffer_scale(cidx, 20, 2); /* logical buffer size is 100x100 */
@@ -1148,7 +1151,7 @@ static void test_suite7_xdg_and_decoration_validation(void) {
     cidx = wl_test_setup_client(0, &peer);
     bind_globals(cidx);
     ANativeWindow nw1 = { .dummy = 71 };
-    create_mapped_toplevel(cidx, 20, 21, 22, &nw1, 200, 200);
+    create_configured_toplevel(cidx, 20, 21, 22, &nw1, 200, 200);
     wl_test_drain_client_out(cidx, peer);
     wl_test_clear_evs();
     wl_test_send_u32_1(cidx, 22, 1, 22); /* set_parent(self) */
@@ -1161,9 +1164,9 @@ static void test_suite7_xdg_and_decoration_validation(void) {
     cidx = wl_test_setup_client(0, &peer);
     bind_globals(cidx);
     ANativeWindow nw2 = { .dummy = 72 }, nw3 = { .dummy = 73 };
-    create_mapped_toplevel(cidx, 20, 21, 22, &nw1, 200, 200); /* A = 22 */
-    create_mapped_toplevel(cidx, 30, 31, 32, &nw2, 200, 200); /* B = 32 */
-    create_mapped_toplevel(cidx, 40, 41, 42, &nw3, 200, 200); /* C = 42 */
+    create_configured_toplevel(cidx, 20, 21, 22, &nw1, 200, 200); /* A = 22 */
+    create_configured_toplevel(cidx, 30, 31, 32, &nw2, 200, 200); /* B = 32 */
+    create_configured_toplevel(cidx, 40, 41, 42, &nw3, 200, 200); /* C = 42 */
     wl_test_send_u32_1(cidx, 32, 1, 22); /* B.parent = A */
     wl_test_send_u32_1(cidx, 42, 1, 32); /* C.parent = B */
     assert(g_clients[cidx].dead == 0);
@@ -1173,7 +1176,7 @@ static void test_suite7_xdg_and_decoration_validation(void) {
     assert_protocol_error(cidx, peer, 22, XDG_TOPLEVEL_ERROR_INVALID_PARENT);
     wl_test_teardown_client(cidx, peer);
 
-    /* 7g. xdg_decoration set_mode / unset_mode emit immediate configure BEFORE initial attach,
+    /* 7g. Decoration changes join the first role configure, then use the same serial queue,
      *     and xdg_toplevel.destroy with live deco raises ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED (2) */
     wl_test_reset_server_state();
     cidx = wl_test_setup_client(0, &peer);
@@ -1187,9 +1190,17 @@ static void test_suite7_xdg_and_decoration_validation(void) {
 
     wl_test_send_u32_1(cidx, 25, 1, WL_DECO_MODE_CLIENT); /* set_mode(CLIENT) */
     wl_test_drain_client_out(cidx, peer);
+    assert(wl_test_count_ev(21, 0) == 0 && wl_test_count_ev(25, 0) == 0);
+    wl_test_send_req(cidx, 20, 6, NULL);
+    struct wl_win *w = &g_wins[surf_get(&g_clients[cidx], 20)->win_idx];
+    ANativeWindow nw = { .dummy = 1 };
+    assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
+        &g_wl_jni_env, g_cls, w->win_id, (jobject)&nw, 320, 200, 320, 200, 120, 0));
+    wl_test_drain_client_out(cidx, peer);
     int d_ev = wl_test_find_ev(25, 0, 0); /* zxdg_toplevel_decoration_v1.configure */
     int x_ev = wl_test_find_ev(21, 0, 0); /* xdg_surface.configure */
     assert(d_ev >= 0 && x_ev > d_ev);
+    assert(wl_test_ack_configure(cidx, 20) == g_wl_evs[x_ev].args[0]);
 
     wl_test_clear_evs();
     wl_test_send_req(cidx, 25, 2, NULL); /* unset_mode */
@@ -1197,6 +1208,7 @@ static void test_suite7_xdg_and_decoration_validation(void) {
     d_ev = wl_test_find_ev(25, 0, 0);
     x_ev = wl_test_find_ev(21, 0, 0);
     assert(d_ev >= 0 && x_ev > d_ev);
+    assert(wl_test_ack_configure(cidx, 20) == g_wl_evs[x_ev].args[0]);
 
     wl_test_clear_evs();
     wl_test_send_req(cidx, 22, 0, NULL); /* xdg_toplevel.destroy while deco 25 is still alive! */
@@ -1219,7 +1231,7 @@ static void test_suite8_subsurface_pointer_tracking(void) {
     bind_globals(cidx);
 
     ANativeWindow nw = { .dummy = 80 };
-    struct wl_win *w = create_mapped_toplevel(cidx, 20, 21, 22, &nw, 200, 200);
+    struct wl_win *w = create_configured_toplevel(cidx, 20, 21, 22, &nw, 200, 200);
     wl_test_create_shm_buf(cidx, OID_SHM, 100, 101, 200, 200, 1, 0xFF111111U, 1, 1);
     wl_test_create_shm_buf(cidx, OID_SHM, 102, 103, 50,  50,  0, 0xFF222222U, 1, 1);
     wl_test_create_shm_buf(cidx, OID_SHM, 104, 105, 50,  50,  0, 0xFF333333U, 1, 1);

@@ -694,7 +694,7 @@ void dispatch_msg(int cidx, uint32_t oid, uint16_t op, const uint8_t *payload, s
                 s->frac_scale_id = fid;
                 s->last_frac_scale = 0;
                 send_frac_scale(c, s);
-                if (w && w->configured && win_eff_scale120(c, w) != old_eff) {
+                if (w && win_has_configured(w) && win_eff_scale120(c, w) != old_eff) {
                     on_win_eff_scale_changed(c, w, s);
                 }
             }
@@ -712,7 +712,7 @@ void dispatch_msg(int cidx, uint32_t oid, uint16_t op, const uint8_t *payload, s
                     int32_t old_eff = w ? win_eff_scale120(c, w) : 0;
                     s->frac_scale_id = 0;
                     s->last_frac_scale = 0;
-                    if (w && w->configured && win_eff_scale120(c, w) != old_eff) {
+                    if (w && win_has_configured(w) && win_eff_scale120(c, w) != old_eff) {
                         on_win_eff_scale_changed(c, w, s);
                     }
                 }

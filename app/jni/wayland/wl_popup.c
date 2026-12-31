@@ -24,7 +24,7 @@ void sync_win_popup_z_orders(int wi) {
     int list[MAX_POPUPS], n = 0;
     for (int i = 0; i < MAX_POPUPS; i++) {
         struct wl_popup *p = &g_popups[i];
-        if (p->in_use && p->win_idx == wi && p->mapped && !p->done_sent) {
+        if (popup_is_mapped(p) && p->win_idx == wi) {
             list[n++] = i;
         }
     }
@@ -177,22 +177,7 @@ void popup_release_held(struct wl_client *c, struct wl_popup *p) {
     p->has_held = 0;
 }
 
-void dismiss_popup_tree_collect(int pidx, struct gw_list *det) {
-    if (pidx < 0 || pidx >= MAX_POPUPS || !g_popups[pidx].in_use) return;
-    /* Dismiss descendant popups topmost-first per xdg-shell spec */
-    for (;;) {
-        int best = -1;
-        for (int i = 0; i < MAX_POPUPS; i++) {
-            if (g_popups[i].in_use && g_popups[i].parent_popup_idx == pidx && !g_popups[i].done_sent) {
-                if (best < 0 || g_popups[i].order > g_popups[best].order) best = i;
-            }
-        }
-        if (best < 0) break;
-        dismiss_popup_tree_collect(best, det);
-    }
-    struct wl_popup *p = &g_popups[pidx];
-    if (p->done_sent) return;
-    p->done_sent = 1;
+static void retire_popup_content(struct wl_popup *p, struct gw_list *det) {
     p->grabbed = 0;
     p->needs_attach_flush = 0;
     p->needs_resync = 0;
@@ -218,12 +203,47 @@ void dismiss_popup_tree_collect(int pidx, struct gw_list *det) {
         }
         ptr_constraints_deactivate_root(c, p->surf_id, !c->dead);
         tablet_leave_root(c, p->surf_id, !c->dead);
+    }
+}
+
+void xdg_popup_unmap_content_locked(struct wl_popup *p) {
+    defer_destroy_gpu_win(&p->gpu);
+    retire_popup_content(p, NULL);
+    sync_win_popup_z_orders(p->win_idx);
+    if (p->win_idx >= 0 && g_wins[p->win_idx].stream_active) {
+        wlgpu_stream_sink_mark_dirty();
+        queue_cb_desktop_vsync_locked();
+    }
+}
+
+void dismiss_popup_tree_collect(int pidx, struct gw_list *det) {
+    if (pidx < 0 || pidx >= MAX_POPUPS || !g_popups[pidx].in_use) return;
+    /* Dismiss descendant popups topmost-first per xdg-shell spec */
+    for (;;) {
+        int best = -1;
+        for (int i = 0; i < MAX_POPUPS; i++) {
+            if (g_popups[i].in_use && g_popups[i].parent_popup_idx == pidx && !g_popups[i].done_sent) {
+                if (best < 0 || g_popups[i].order > g_popups[best].order) best = i;
+            }
+        }
+        if (best < 0) break;
+        dismiss_popup_tree_collect(best, det);
+    }
+    struct wl_popup *p = &g_popups[pidx];
+    if (p->done_sent) return;
+    p->done_sent = 1;
+    retire_popup_content(p, det);
+    struct wl_client *c = &g_clients[p->client_idx];
+    if (c->in_use) {
         if (!c->dead && p->popup_obj_id) {
             wl_send_raw(c, p->popup_obj_id, 1, NULL, 0, -1); /* xdg_popup.popup_done */
         }
     }
-    if (p->mapped) {
-        p->mapped = 0;
+    int was_mapped = xdg_surface_is_mapped(p->xdg);
+    int was_host_opened = p->host_opened;
+    if (p->xdg) xdg_surface_unmap_reset_locked(p->xdg);
+    p->host_opened = 0;
+    if (was_mapped) {
         sync_win_popup_z_orders(p->win_idx);
         if (p->win_idx >= 0 && p->win_idx < MAX_WINS &&
             g_wins[p->win_idx].in_use && g_wins[p->win_idx].stream_active &&
@@ -231,6 +251,8 @@ void dismiss_popup_tree_collect(int pidx, struct gw_list *det) {
             wlgpu_stream_sink_mark_dirty();
             queue_cb_desktop_vsync_locked();
         }
+    }
+    if (was_host_opened) {
         queue_cb(CB_POPUP_CLOSE, p->popup_id, NULL, NULL);
     }
 }
@@ -248,22 +270,21 @@ static int popup_is_ancestor_or_self(int pidx, int anc_idx) {
 }
 
 void send_popup_configure(struct wl_client *c, struct wl_popup *p) {
+    if (!c || !c->in_use || c->dead || !popup_can_configure(p)) return;
     struct msg_buf pm = {.n = 0};
     mb_i32(&pm, p->rel_x); mb_i32(&pm, p->rel_y);
     mb_i32(&pm, p->log_w); mb_i32(&pm, p->log_h);
     wl_send_raw(c, p->popup_obj_id, 0, pm.b, pm.n, -1); /* xdg_popup.configure */
-    struct msg_buf sm = {.n = 0};
-    mb_u32(&sm, next_serial());
-    wl_send_raw(c, p->xdg_surf_id, 0, sm.b, sm.n, -1); /* xdg_surface.configure */
+    xdg_surface_send_configure_locked(c, p->xdg);
 }
 
-int dismiss_win_grabbed_popups_collect(int win_idx, int keep_pidx, struct gw_list *det) {
+static int dismiss_popups(int win_idx, int keep_pidx, int grabbed_only, struct gw_list *det) {
     int count = 0;
     for (;;) {
         int best = -1;
         for (int i = 0; i < MAX_POPUPS; i++) {
             struct wl_popup *p = &g_popups[i];
-            if (!p->in_use || p->win_idx != win_idx || p->done_sent || !p->grabbed) continue;
+            if (!p->in_use || p->win_idx != win_idx || p->done_sent || (grabbed_only && !p->grabbed)) continue;
             if (keep_pidx >= 0 && popup_is_ancestor_or_self(keep_pidx, i)) continue;
             if (best < 0 || p->order > g_popups[best].order) best = i;
         }
@@ -274,6 +295,14 @@ int dismiss_win_grabbed_popups_collect(int win_idx, int keep_pidx, struct gw_lis
     return count;
 }
 
+void dismiss_win_popups(int win_idx) {
+    dismiss_popups(win_idx, -1, 0, NULL);
+}
+
+int dismiss_win_grabbed_popups_collect(int win_idx, int keep_pidx, struct gw_list *det) {
+    return dismiss_popups(win_idx, keep_pidx, 1, det);
+}
+
 int dismiss_win_grabbed_popups(int win_idx, int keep_pidx) {
     return dismiss_win_grabbed_popups_collect(win_idx, keep_pidx, NULL);
 }
@@ -282,11 +311,11 @@ int dismiss_win_grabbed_popups(int win_idx, int keep_pidx) {
 void raise_popup_if_occluded(int pidx) {
     if (pidx < 0 || pidx >= MAX_POPUPS) return;
     struct wl_popup *p = &g_popups[pidx];
-    if (!p->in_use || !p->mapped || p->done_sent || p->grabbed) return;
+    if (!popup_is_mapped(p) || p->grabbed) return;
     int wi = p->win_idx, occluded = 0;
     for (int i = 0; i < MAX_POPUPS; i++) {
         struct wl_popup *q = &g_popups[i];
-        if (q->in_use && q->win_idx == wi && q->mapped && !q->done_sent
+        if (popup_is_mapped(q) && q->win_idx == wi
             && q->order > p->order && !popup_is_ancestor_or_self(i, pidx)) {
             occluded = 1;
             break;
@@ -296,7 +325,7 @@ void raise_popup_if_occluded(int pidx) {
     int list[MAX_POPUPS], n = 0;
     for (int i = 0; i < MAX_POPUPS; i++) {
         struct wl_popup *q = &g_popups[i];
-        if (q->in_use && q->win_idx == wi && q->mapped && !q->done_sent
+        if (popup_is_mapped(q) && q->win_idx == wi
             && popup_is_ancestor_or_self(i, pidx)) {
             list[n++] = i;
         }
@@ -326,7 +355,8 @@ void destroy_popup(struct wl_popup *p, int notify_java) {
     }
     int pid = p->popup_id;
     int wi = p->win_idx;
-    int was_mapped = p->mapped;
+    int was_mapped = popup_is_mapped(p);
+    int was_host_opened = p->host_opened;
     struct wl_client *c = &g_clients[p->client_idx];
     if (c->in_use) {
         if (c->ptr_grab_popup_id == p->popup_id) c->ptr_grab_popup_id = 0;
@@ -347,7 +377,8 @@ void destroy_popup(struct wl_popup *p, int notify_java) {
             pres_discard_tree(c, s, 1, 0);
             detach_sub_tree(c, s, 0);
             s->popup_idx = -1;
-            s->has_role = 0;
+            s->xdg.stage = WL_XDG_STAGE_INITIAL;
+            xdg_surface_reset_queue(&s->xdg);
         }
     }
     defer_destroy_gpu_win(&p->gpu);
@@ -359,8 +390,8 @@ void destroy_popup(struct wl_popup *p, int notify_java) {
             wlgpu_stream_sink_mark_dirty();
             queue_cb_desktop_vsync_locked();
         }
-        if (notify_java) queue_cb(CB_POPUP_CLOSE, pid, NULL, NULL);
     }
+    if (was_host_opened && notify_java) queue_cb(CB_POPUP_CLOSE, pid, NULL, NULL);
 }
 
 int present_popup_buf(struct wl_client *c, int cidx, struct wl_popup *p,
@@ -439,7 +470,7 @@ void sync_win_popups_scale(struct wl_client *c, struct wl_win *w, int send_scale
     int any_resync = 0;
     for (int i = 0; i < MAX_POPUPS; i++) {
         struct wl_popup *p = &g_popups[i];
-        if (!p->in_use || p->win_idx != wi || !p->mapped || p->done_sent) continue;
+        if (!popup_is_mapped(p) || p->win_idx != wi) continue;
         int32_t nx = log_to_phys(p->abs_x, eff_s120);
         int32_t ny = log_to_phys(p->abs_y, eff_s120);
         int32_t nw = log_to_phys(p->log_w, eff_s120); if (nw < 1) nw = 1;

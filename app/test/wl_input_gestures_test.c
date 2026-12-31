@@ -46,12 +46,13 @@ static void test_focus_and_cleanup(void) {
     send_u32_2(cidx, 4, 2, 11, 10);   /* xdg_surface 11 */
     send_u32_1(cidx, 11, 1, 12);      /* toplevel 12 */
     send_u32_2(cidx, 6, 1, 13, 10);   /* frac_scale 13 */
-    send_req(cidx, 10, 6, NULL);      /* commit -> maps win */
+    send_req(cidx, 10, 6, NULL);      /* commit -> request host */
 
     struct wl_surf *surf = surf_get(&g_clients[cidx], 10);
     assert(surf && surf->win_idx >= 0);
     struct wl_win *win = &g_wins[surf->win_idx];
     int wid = win->win_id;
+    wl_test_map_toplevel(wid);
     win->disp_w = 1920; win->disp_h = 1080;
     win->phys_w = 1920; win->phys_h = 1080;
     win->scale120 = 120;
@@ -177,7 +178,11 @@ static void test_focus_and_cleanup(void) {
     }
     send_u32_3(cidx, 51, 2, 53, 11, 52); /* get_popup(53, parent=11, pos=52) */
     send_u32_2(cidx, 53, 1, 5, 1);       /* grab(seat=5, serial=1) */
-    send_req(cidx, 50, 6, NULL);         /* commit -> maps popup */
+    send_req(cidx, 50, 6, NULL);         /* initial commit -> popup configure */
+    wl_test_ack_configure(cidx, 50);
+    wl_test_send_bind(cidx, 2, G_SHM, "wl_shm", 1, 54);
+    wl_test_create_shm_buf(cidx, 54, 55, 56, 200, 100, 0, 0xFF112233U, 1, 1);
+    wl_test_attach_commit(cidx, 50, 56, 0, 0, 1); /* map popup */
     drain_client_out(cidx, peer);
 
     Java_today_honkai_oronix_WaylandServer_nativeTouch(&g_mock_env, g_cls, wid, 0, 0, 240, 2, 15.0f, 15.0f);
@@ -246,12 +251,13 @@ static void test_pointer_gestures(void) {
     send_u32_2(cidx, 4, 2, 11, 10);   /* xdg_surface 11 */
     send_u32_1(cidx, 11, 1, 12);      /* toplevel 12 */
     send_u32_2(cidx, 7, 1, 13, 10);   /* frac_scale 13 */
-    send_req(cidx, 10, 6, NULL);      /* commit -> maps win */
+    send_req(cidx, 10, 6, NULL);      /* commit -> request host */
 
     struct wl_surf *surf = surf_get(&g_clients[cidx], 10);
     assert(surf && surf->win_idx >= 0);
     struct wl_win *win = &g_wins[surf->win_idx];
     int wid = win->win_id;
+    wl_test_map_toplevel(wid);
     /* Virtual 1920x1280 in 3000x2000 view at 2.0x (scale120=240) => disp-to-log factor = 0.32 */
     win->disp_w = 3000; win->disp_h = 2000;
     win->phys_w = 1920; win->phys_h = 1280;
@@ -446,7 +452,11 @@ static void test_pointer_gestures(void) {
     }
     send_u32_3(cidx, 51, 2, 53, 11, 52); /* get_popup */
     send_u32_2(cidx, 53, 1, 5, 1);       /* grab */
-    send_req(cidx, 50, 6, NULL);         /* commit -> maps popup */
+    send_req(cidx, 50, 6, NULL);         /* initial commit -> popup configure */
+    wl_test_ack_configure(cidx, 50);
+    wl_test_send_bind(cidx, 2, G_SHM, "wl_shm", 1, 54);
+    wl_test_create_shm_buf(cidx, 54, 55, 56, 200, 100, 0, 0xFF112233U, 1, 1);
+    wl_test_attach_commit(cidx, 50, 56, 0, 0, 1); /* map popup */
     struct wl_surf *pop_s = surf_get(&g_clients[cidx], 50);
     assert(pop_s && pop_s->popup_idx >= 0);
     int pid = g_popups[pop_s->popup_idx].popup_id;
@@ -681,12 +691,13 @@ static void test_virtual_modifiers_and_locked_mmb(void) {
     send_u32_1(cidx, 3, 0, 10);     /* surface 10 */
     send_u32_2(cidx, 4, 2, 11, 10); /* xdg_surface 11 */
     send_u32_1(cidx, 11, 1, 12);    /* toplevel 12 */
-    send_req(cidx, 10, 6, NULL);    /* commit -> maps win */
+    send_req(cidx, 10, 6, NULL);    /* commit -> request host */
 
     struct wl_surf *surf = surf_get(&g_clients[cidx], 10);
     assert(surf && surf->win_idx >= 0);
     struct wl_win *win = &g_wins[surf->win_idx];
     int wid = win->win_id;
+    wl_test_map_toplevel(wid);
     win->disp_w = 1920; win->disp_h = 1080;
     win->phys_w = 1920; win->phys_h = 1080;
     win->scale120 = 120;
@@ -1044,6 +1055,7 @@ static void test_virtual_modifiers_and_locked_mmb(void) {
         struct wl_surf *s2 = surf_get(&g_clients[cidx2], 10);
         assert(s2 && s2->win_idx >= 0);
         int wid2 = g_wins[s2->win_idx].win_id;
+        wl_test_map_toplevel(wid2);
         drain_client_out(cidx2, peer2);
 
         /* Client 2 takes keyboard focus while win1->focused is still 1 (e.g. concurrent multi-window open) */
@@ -1165,11 +1177,12 @@ static void test_text_input_ime(void) {
     send_u32_1(cidx, 3, 0, 10);       /* surface 10 */
     send_u32_2(cidx, 4, 2, 11, 10);   /* xdg_surface 11 */
     send_u32_1(cidx, 11, 1, 12);      /* toplevel 12 */
-    send_req(cidx, 10, 6, NULL);      /* commit -> maps win */
+    send_req(cidx, 10, 6, NULL);      /* commit -> request host */
 
     struct wl_surf *surf = surf_get(&g_clients[cidx], 10);
     assert(surf && surf->win_idx >= 0);
     int wid = g_wins[surf->win_idx].win_id;
+    wl_test_map_toplevel(wid);
 
     /* Before binding text_input object: neither hasTextInput nor hasActiveTextInput */
     assert(Java_today_honkai_oronix_WaylandServer_nativeHasTextInput(&g_mock_env, g_cls, wid) == JNI_FALSE);

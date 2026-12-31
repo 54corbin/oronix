@@ -122,6 +122,7 @@ static void capture(JNIEnv *env, jclass cls, jmethodID mid, va_list ap) {
         ev->kind = mid == g_mid_parent ? CB_PARENT : mid == g_mid_modal ? CB_MODAL : CB_POPUP_OPEN;
         ev->arg = va_arg(ap, jint);
     } else if (mid == g_mid_popup_close) ev->kind = CB_POPUP_CLOSE;
+    else if (mid == g_mid_client_size) ev->kind = CB_CLIENT_SIZE;
     else if (mid == g_mid_vsync) ev->kind = CB_VSYNC;
     else if (mid == g_mid_activate) ev->kind = CB_ACTIVATE;
     else assert(0);
@@ -226,6 +227,7 @@ static void test_order(void) {
     Java_today_honkai_oronix_WaylandServer_nativePointer(env, g_cls, id, 0, 0, 1, 1, 1, 0);
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         env, g_cls, id, (jobject)&window, 800, 600, 800, 600, 120, 0));
+    wl_test_map_toplevel(id);
     assert(Java_today_honkai_oronix_WaylandServer_nativeDndEnter(env, g_cls, id, 1, 1, NULL));
     Java_today_honkai_oronix_WaylandServer_nativeDetachSurface(env, g_cls, id);
     close(fd);
@@ -233,8 +235,8 @@ static void test_order(void) {
     sem_post(&resume_loop);
     wait_for(&closed);
     assert(!wl_test_server_stop());
-    enum cb_kind order[] = {CB_OPEN, CB_MODAL, CB_VSYNC, CB_ACTIVATE, CB_CLOSE};
-    assert(count == 5);
+    enum cb_kind order[] = {CB_OPEN, CB_MODAL, CB_VSYNC, CB_CLIENT_SIZE, CB_ACTIVATE, CB_CLOSE};
+    assert(count == 6);
     for (int i = 0; i < count; i++) assert(events[i].kind == order[i] && events[i].id == id);
 }
 
@@ -256,30 +258,82 @@ static void preload(int fd, const struct requests *r) {
     pthread_mutex_unlock(&g_lock);
 }
 
+static void send_with_fd(int fd, const void *data, size_t n, int send_fd) {
+    struct iovec iov = { .iov_base = (void *)data, .iov_len = n };
+    char cbuf[CMSG_SPACE(sizeof(int))];
+    memset(cbuf, 0, sizeof(cbuf));
+    struct msghdr msg = {
+        .msg_iov = &iov, .msg_iovlen = 1,
+        .msg_control = cbuf, .msg_controllen = sizeof(cbuf),
+    };
+    struct cmsghdr *cm = CMSG_FIRSTHDR(&msg);
+    cm->cmsg_level = SOL_SOCKET;
+    cm->cmsg_type = SCM_RIGHTS;
+    cm->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(cm), &send_fd, sizeof(int));
+    ssize_t sent = sendmsg(fd, &msg, MSG_NOSIGNAL);
+    assert(sent == (ssize_t)n);
+}
+
+static uint32_t expect_xdg_configure(int fd, uint32_t xdg_id) {
+    for (;;) {
+        uint32_t h[2], body[64];
+        assert(recv(fd, h, sizeof(h), MSG_WAITALL) == sizeof(h));
+        uint32_t sz = h[1] >> 16;
+        assert(sz >= 8 && !(sz & 3) && sz - 8 <= sizeof(body));
+        if (sz > 8) assert(recv(fd, body, sz - 8, MSG_WAITALL) == (ssize_t)(sz - 8));
+        if (h[0] == xdg_id && (h[1] & 0xffff) == 0) {
+            assert(sz == 12);
+            return body[0];
+        }
+        assert(h[0] != 1 || (h[1] & 0xffff) != 0);
+    }
+}
+
 static void test_short_lived(void) {
     start();
     int fd = connect_peer();
+    /* Set up SHM 1x1 buffer and popup initial configure so the burst can legally map & destroy it. */
+    struct requests pre = {0};
+    setup(&pre);
+    bind_global(&pre, G_SHM, "wl_shm", 17);
+    bind_global(&pre, G_XDG_DIALOG, "xdg_wm_dialog_v1", 15);
+    send_all(fd, pre.data, pre.n * 4);
+    int mfd = wl_test_make_memfd("cb-short-shm", 16, 0xFF112233U);
+    struct requests pool_req = {0};
+    REQ(&pool_req, 17, 0, 18, 16);     /* wl_shm.create_pool(18, fd, 16) */
+    send_with_fd(fd, pool_req.data, pool_req.n * 4, mfd);
+    close(mfd);
+
+    struct requests pre2 = {0};
+    REQ(&pre2, 18, 0, 19, 0, 1, 1, 4, 0); /* wl_shm_pool.create_buffer(19, 0, 1, 1, 4, ARGB8888) */
+    REQ(&pre2, 5, 6);
+    toplevel(&pre2, 8);
+    REQ(&pre2, 10, 1, 7);                 /* parent */
+    REQ(&pre2, 10, 2, 4, 0x636261);       /* title "abc" */
+    REQ(&pre2, 10, 3, 4, 0x707061);       /* app_id "app" */
+    REQ(&pre2, 15, 1, 16, 10);
+    REQ(&pre2, 16, 1);                    /* set_modal */
+    REQ(&pre2, 8, 6);
+    REQ(&pre2, 4, 1, 11);                 /* positioner */
+    REQ(&pre2, 11, 1, 36, 24);
+    REQ(&pre2, 3, 0, 12);
+    REQ(&pre2, 4, 2, 13, 12);
+    REQ(&pre2, 13, 2, 14, 9, 11);         /* popup on child */
+    REQ(&pre2, 12, 6);                    /* popup initial bufferless commit */
+    send_all(fd, pre2.data, pre2.n * 4);
+    uint32_t pop_serial = expect_xdg_configure(fd, 13);
+
+    /* Now preload title + popup ack/attach/commit/destroy + child/parent destroy in one burst
+     * and pause on CB_TITLE so all live objects are destroyed before Java consumes the burst. */
     struct requests r = {0};
-    setup(&r);
-    bind_global(&r, G_XDG_DIALOG, "xdg_wm_dialog_v1", 15);
-    REQ(&r, 5, 6);
-    toplevel(&r, 8);
-    REQ(&r, 10, 1, 7);                 /* parent */
-    REQ(&r, 10, 2, 4, 0x636261);       /* title "abc" */
-    REQ(&r, 10, 3, 4, 0x707061);       /* app_id "app" */
-    REQ(&r, 15, 1, 16, 10);
-    REQ(&r, 16, 1);                    /* set_modal */
-    REQ(&r, 8, 6);
-    REQ(&r, 10, 2, 4, 0x333231);
-    REQ(&r, 4, 1, 11);                 /* positioner */
-    REQ(&r, 11, 1, 36, 24);
-    REQ(&r, 3, 0, 12);
-    REQ(&r, 4, 2, 13, 12);
-    REQ(&r, 13, 2, 14, 9, 11);         /* popup on child */
-    REQ(&r, 12, 6);
-    REQ(&r, 14, 0);
-    REQ(&r, 10, 0);
-    REQ(&r, 7, 0);
+    REQ(&r, 10, 2, 4, 0x333231);          /* title "123" */
+    REQ(&r, 13, 4, pop_serial);           /* xdg_surface.ack_configure(pop_serial) */
+    REQ(&r, 12, 1, 19, 0, 0);             /* wl_surface.attach(19, 0, 0) */
+    REQ(&r, 12, 6);                       /* wl_surface.commit -> maps popup (CB_POPUP_OPEN) */
+    REQ(&r, 14, 0);                       /* xdg_popup.destroy (CB_POPUP_CLOSE) */
+    REQ(&r, 10, 0);                       /* child xdg_toplevel.destroy (CB_CLOSE) */
+    REQ(&r, 7, 0);                        /* parent xdg_toplevel.destroy (CB_CLOSE) */
     preload(fd, &r);
     pause_string = 1;
     wake_server();

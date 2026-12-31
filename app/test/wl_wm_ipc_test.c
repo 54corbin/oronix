@@ -519,6 +519,7 @@ static void test_suite3_configure_wins_routing_and_actions(void) {
         usleep(1000);
     }
     assert(configured == 1);
+    wl_test_map_toplevel(wid);
 
     wl_test_drain_client_out(cidx, peer);
     int ev_cfg = wl_test_find_last_ev(22, 0); /* xdg_toplevel.configure */
@@ -678,6 +679,8 @@ static void test_suite4_hit_rect_fast_path(void) {
     wl_test_drain_client_out(cidx, peer);
     wl_test_clear_evs();
 
+    wl_test_map_toplevel(wid1);
+    wl_test_map_toplevel(wid2);
     /* 1. 1-finger TOUCH_DOWN inside focused wid2 -> fast-path bypasses WM socket! */
     struct orwm_touch_pt pt1 = { .id = 0, .x = 700.0f, .y = 250.0f };
     assert(wl_wm_ipc_dispatch_touch(ORWM_TOUCH_DOWN, 1000, 0, 1, &pt1) == 1);

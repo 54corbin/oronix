@@ -92,6 +92,7 @@ WL_TESTS := \
 	wl_glock_decouple_test \
 	wl_input_gestures_test \
 	wl_xdg_dialog_test \
+	wl_xdg_state_test \
 	wl_hud_test \
 	wl_clipboard_test \
 	wl_primary_selection_test \
@@ -194,7 +195,6 @@ WAYLAND_SCANNER ?= wayland-scanner
 WL_CLIENT_DIR := build/host/wl_client
 WL_CLIENT_PROTOCOLS := xdg-shell presentation-time
 WL_CLIENT_STUBS := $(addprefix $(WL_CLIENT_DIR)/,$(addsuffix .c,$(WL_CLIENT_PROTOCOLS)))
-WL_CLIENT_ARGS ?= frames offset
 
 $(WL_CLIENT_DIR)/%.h $(WL_CLIENT_DIR)/%.c: Makefile
 	@mkdir -p $(dir $@)

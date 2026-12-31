@@ -7,15 +7,72 @@
 
 extern struct wl_win g_wins[MAX_WINS];
 
+/* --- xdg_surface / toplevel / popup state predicates --- */
+
+static inline int xdg_surface_is_mapped(const struct wl_xdg_surface *xs) {
+    return xs != NULL && xs->stage == WL_XDG_STAGE_MAPPED;
+}
+
+static inline int xdg_surface_can_configure(const struct wl_xdg_surface *xs) {
+    return xs != NULL && xs->stage >= WL_XDG_STAGE_AWAITING_CONFIGURE;
+}
+
+static inline int xdg_surface_has_configured(const struct wl_xdg_surface *xs) {
+    return xs != NULL && xs->stage >= WL_XDG_STAGE_CONFIGURED;
+}
+
+static inline int xdg_surface_needs_initial_configure(const struct wl_xdg_surface *xs) {
+    return xs != NULL && xs->stage == WL_XDG_STAGE_AWAITING_CONFIGURE;
+}
+
+static inline int win_host_opened(const struct wl_win *w) {
+    return w != NULL && w->in_use && w->host_opened != 0;
+}
+
+static inline int win_can_configure(const struct wl_win *w) {
+    return w != NULL && w->in_use && xdg_surface_can_configure(w->xdg);
+}
+
+static inline int win_needs_initial_configure(const struct wl_win *w) {
+    return w != NULL && w->in_use && xdg_surface_needs_initial_configure(w->xdg);
+}
+
+static inline int win_has_configured(const struct wl_win *w) {
+    return w != NULL && w->in_use && xdg_surface_has_configured(w->xdg);
+}
+
+static inline int win_is_mapped(const struct wl_win *w) {
+    return w != NULL && w->in_use && xdg_surface_is_mapped(w->xdg);
+}
+
+static inline int win_has_valid_layout(const struct wl_win *w) {
+    return w != NULL && w->in_use && w->phys_w > 0 && w->phys_h > 0;
+}
+
+static inline int popup_can_configure(const struct wl_popup *p) {
+    return p != NULL && p->in_use && !p->done_sent && xdg_surface_can_configure(p->xdg);
+}
+
+static inline int popup_is_mapped(const struct wl_popup *p) {
+    return p != NULL && p->in_use && !p->done_sent && xdg_surface_is_mapped(p->xdg);
+}
+
 static inline ANativeWindow *popup_host_nw(const struct wl_popup *p) {
-    if (!p || !p->in_use) return NULL;
-    if (p->win_idx >= 0 && p->win_idx < MAX_WINS && g_wins[p->win_idx].in_use) {
-        return g_wins[p->win_idx].nw;
-    }
-    return NULL;
+    if (!p || !p->in_use || p->win_idx < 0 || p->win_idx >= MAX_WINS) return NULL;
+    struct wl_win *w = &g_wins[p->win_idx];
+    return win_is_mapped(w) ? w->nw : NULL;
 }
 
 /* wl_shell.c */
+struct wl_win *find_mapped_win(int win_id);
+void xdg_surface_reset_queue(struct wl_xdg_surface *xs);
+void xdg_surface_send_configure_locked(struct wl_client *c, struct wl_xdg_surface *xs);
+void xdg_surface_ack_configure_locked(struct wl_client *c, struct wl_xdg_surface *xs, uint32_t serial);
+void xdg_surface_unmap_reset_locked(struct wl_xdg_surface *xs);
+void win_map_content_locked(struct wl_win *w);
+void win_unmap_content_locked(struct wl_win *w);
+void xdg_popup_unmap_content_locked(struct wl_popup *p);
+int surf_enter_output(struct wl_client *c, struct wl_surf *s);
 struct wl_win *find_win(int win_id);
 struct wl_popup *find_popup(int popup_id);
 int find_win_idx_for_surf(struct wl_client *c, uint32_t sid);
@@ -107,6 +164,7 @@ void popup_release_held(struct wl_client *c, struct wl_popup *p);
 void dismiss_popup_tree_collect(int pidx, struct gw_list *det);
 void dismiss_popup_tree(int pidx);
 void send_popup_configure(struct wl_client *c, struct wl_popup *p);
+void dismiss_win_popups(int win_idx);
 int dismiss_win_grabbed_popups_collect(int win_idx, int keep_pidx, struct gw_list *det);
 int dismiss_win_grabbed_popups(int win_idx, int keep_pidx);
 void raise_popup_if_occluded(int pidx);

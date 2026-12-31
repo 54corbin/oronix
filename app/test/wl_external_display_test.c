@@ -115,7 +115,7 @@ static int create_toplevel_win(int cidx, uint32_t surf_id, uint32_t xdg_id, uint
     send_u32_2(cidx, 5, 2, xdg_id, surf_id); /* get_xdg_surface */
     send_u32_1(cidx, xdg_id, 1, top_id);     /* get_toplevel */
     if (frac_id) send_u32_2(cidx, 10, 1, frac_id, surf_id);
-    send_req(cidx, surf_id, 6, NULL);        /* initial commit -> mapped */
+    send_req(cidx, surf_id, 6, NULL);        /* initial commit -> request host */
     drain_cbs(&g_mock_env);
     pthread_mutex_lock(&g_lock);
     struct wl_surf *s = surf_get(&g_clients[cidx], surf_id);
@@ -140,7 +140,7 @@ static int create_popup_on(int cidx, uint32_t parent_xdg_id, uint32_t pos_id,
     send_u32_1(cidx, 3, 0, surf_id);
     send_u32_2(cidx, 5, 2, xdg_id, surf_id);
     send_u32_3(cidx, xdg_id, 2, pop_id, parent_xdg_id, pos_id);
-    send_req(cidx, surf_id, 6, NULL); /* initial commit -> mapped */
+    send_req(cidx, surf_id, 6, NULL); /* initial commit -> popup configure */
     drain_cbs(&g_mock_env);
     pthread_mutex_lock(&g_lock);
     struct wl_surf *s = surf_get(&g_clients[cidx], surf_id);
@@ -288,6 +288,7 @@ static void test_suite2_zero_cb_vsync_all_9_sites(void) {
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, w_ext, (jobject)&nw_ext, 1920, 1080, 1920, 1080, 120,
         WIN_FLAG_EXTERNAL_VSYNC) == JNI_TRUE);
+    wl_test_ack_configure(0, 20);
     struct wl_win *we = find_win(w_ext);
     assert(we && we->external_vsync == 1);
 
@@ -313,6 +314,7 @@ static void test_suite2_zero_cb_vsync_all_9_sites(void) {
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, w_dma, (jobject)&nw_dma, 1920, 1080, 1920, 1080, 120,
         WIN_FLAG_EXTERNAL_VSYNC) == JNI_TRUE);
+    wl_test_ack_configure(0, 25);
     create_dmabuf_buf(0, 15, 210, 211, 64, 64);
     send_attach_commit(0, 25, 211);
     run_pending();
@@ -323,6 +325,8 @@ static void test_suite2_zero_cb_vsync_all_9_sites(void) {
 
     /* Site 2: popup commit with frame_cb (parent-SC mode) */
     (void)create_popup_on(0, 21, 30, 31, 32, 33, 200, 120);
+    wl_test_ack_configure(0, 31);
+    send_attach_commit(0, 31, 201);
     send_u32_1(0, 31, 3, 502);
     send_req(0, 31, 6, NULL);
     run_pending();
@@ -418,6 +422,7 @@ static void test_suite2_zero_cb_vsync_all_9_sites(void) {
     int w_d0 = create_toplevel_win(0, 70, 71, 72, 73);
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, w_d0, (jobject)&nw_d0, 1080, 2400, 1080, 2400, 360, 0) == JNI_TRUE);
+    wl_test_map_toplevel(w_d0);
     send_u32_1(0, 70, 3, 510);
     send_req(0, 70, 6, NULL);
     drain_cbs(&g_mock_env);
@@ -452,6 +457,7 @@ static void test_suite3_pacing_latch_antispin_idle(void) {
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, wid, (jobject)&nw1, 1920, 1080, 1920, 1080, 120,
         WIN_FLAG_EXTERNAL_VSYNC) == JNI_TRUE);
+    wl_test_ack_configure(0, 20);
     Java_today_honkai_oronix_WaylandServer_nativeSetWindowRefreshRate(&g_mock_env, g_cls, wid, 60.0f);
     create_shm_buf(0, 200, 201, 32, 32, 0, 0xFFFFFFFFU);
     send_attach_commit(0, 20, 201); /* creates w->gpu */
@@ -586,6 +592,7 @@ static void test_suite4_detach_if_match_and_phase1_race(void) {
 
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, wid, (jobject)&nwA, 1080, 2400, 1080, 2400, 360, 0) == JNI_TRUE);
+    wl_test_ack_configure(0, 20);
     create_shm_buf(0, 200, 201, 32, 32, 0, 0xFFFFFFFFU);
     send_attach_commit(0, 20, 201); /* ensures w->gpu exists so Phase 1 invokes wlgpu_win_detach */
     run_pending();
@@ -655,6 +662,7 @@ static void test_suite5_phone_3x_4k_1080p_fit_roundtrip(void) {
     int wid = create_toplevel_win(0, 20, 21, 22, 23);
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, wid, (jobject)&nw_phone, 2400, 1080, 2400, 1080, 360, 0) == JNI_TRUE);
+    wl_test_map_toplevel(wid);
     drain_client_out(0, fd);
     clear_evs();
 
@@ -747,6 +755,8 @@ static void test_suite6_cursor_cross_dpi_hover_and_constraints(void) {
         &g_mock_env, g_cls, w2, (jobject)&nw_ext, 1920, 1080, 1920, 1080, 120,
         WIN_FLAG_EXTERNAL_VSYNC) == JNI_TRUE);
 
+    wl_test_map_toplevel(w1);
+    wl_test_map_toplevel(w2);
     /* Enable soft cursor on w1 and bind custom cursor surface 100 with wp_fractional_scale 101 */
     Java_today_honkai_oronix_WaylandServer_nativeSetSoftCursor(&g_mock_env, g_cls, w1, JNI_TRUE);
     run_pending();
@@ -875,6 +885,7 @@ static void test_suite7_real_eventfd_wakeup_and_lock_order(void) {
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, wid, (jobject)&nw1, 1920, 1080, 1920, 1080, 120,
         WIN_FLAG_EXTERNAL_VSYNC) == JNI_TRUE);
+    wl_test_ack_configure(0, 20);
     Java_today_honkai_oronix_WaylandServer_nativeSetWindowRefreshRate(&g_mock_env, g_cls, wid, 60.0f);
     create_shm_buf(0, 200, 201, 32, 32, 0, 0xFFFFFFFFU);
     send_attach_commit(0, 20, 201);
@@ -959,6 +970,7 @@ static void test_suite8_wp_presentation_v1(void) {
     assert(g_clients[0].pres_fb_inflight == 0);
 
     /* Attach an initial SHM buffer so surface 20 is mapped with c_bw/c_bh > 0 for bufferless commits below */
+    wl_test_ack_configure(0, 20);
     create_shm_buf(0, 200, 201, 64, 64, 0, 0xFF112233U);
     send_attach_commit(0, 20, 201);
     run_pending();
@@ -1089,6 +1101,7 @@ static void test_suite9_wp_presentation_discards_and_mailbox(void) {
     int wid = create_toplevel_win(0, 20, 21, 22, 23);
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, wid, (jobject)&nw, 1080, 2400, 1080, 2400, 240, 0) == JNI_TRUE);
+    wl_test_ack_configure(0, 20);
     create_shm_buf(0, 200, 201, 64, 64, 0, 0xFF112233U);
     create_dmabuf_buf(0, 15, 210, 211, 64, 64);
     create_dmabuf_buf(0, 15, 212, 213, 64, 64);
@@ -1116,6 +1129,7 @@ static void test_suite9_wp_presentation_discards_and_mailbox(void) {
 
     /* 1b. Popup (attached) */
     (void)create_popup_on(0, 21, 30, 31, 32, 33, 200, 120);
+    wl_test_ack_configure(0, 31);
     clear_evs();
     send_u32_2(0, 61, 1, 31, 303);
     send_attach_commit(0, 31, 201);
@@ -1166,9 +1180,19 @@ static void test_suite9_wp_presentation_discards_and_mailbox(void) {
     send_u32_2(0, 61, 1, 20, 310);
     send_attach_commit(0, 20, 201);
     send_u32_2(0, 61, 1, 20, 311);
-    send_attach_commit(0, 20, 0); /* NULL buffer -> both 310 and 311 discarded */
+    send_attach_commit(0, 20, 0); /* NULL buffer -> unmaps 20, both 310 and 311 discarded */
     drain_client_out(0, fd);
     assert(find_ev(310, 2) >= 0 && find_ev(311, 2) >= 0 && g_clients[0].pres_fb_inflight == 0);
+    /* Remap toplevel 20 via protocol handshake before subsequent subsurface/root tests */
+    send_req(0, 20, 6, NULL);
+    wl_test_ack_configure(0, 20);
+    send_attach_commit(0, 20, 201);
+
+    /* Unmapping the parent dismissed the old popup. */
+    assert(count_ev(33, 1) == 1);
+    send_req(0, 33, 0, NULL); send_req(0, 32, 0, NULL); send_req(0, 31, 0, NULL); send_req(0, 30, 0, NULL);
+    (void)create_popup_on(0, 21, 30, 31, 32, 33, 200, 120);
+    wl_test_ack_configure(0, 31);
 
     /* 2b. Popup attach(NULL) discards c_pres_fb and p_pres_fb */
     clear_evs();
@@ -1178,6 +1202,9 @@ static void test_suite9_wp_presentation_discards_and_mailbox(void) {
     send_attach_commit(0, 31, 0);
     drain_client_out(0, fd);
     assert(find_ev(309, 2) >= 0 && find_ev(308, 2) >= 0 && g_clients[0].pres_fb_inflight == 0);
+    /* Remap popup 31 via protocol handshake */
+    send_req(0, 31, 6, NULL);
+    wl_test_ack_configure(0, 31);
 
     /* 2c. Desync subsurface attach(NULL) + unmapped protection */
     clear_evs();
@@ -1261,7 +1288,17 @@ static void test_suite9_wp_presentation_discards_and_mailbox(void) {
     assert(g_clients[0].pres_fb_inflight == 0);
 
     /* 3b. dismiss_popup & destroy_popup emit discarded */
-    send_u32_2(0, 33, 1, 7, 1); /* grab popup 33 so nativeDismissPopups dismisses it */
+    /* Replace ungrabbed popup 33 with a grabbed popup (grab must precede mapping per xdg_popup spec) */
+    send_req(0, 33, 0, NULL); send_req(0, 32, 0, NULL); send_req(0, 31, 0, NULL); send_req(0, 30, 0, NULL);
+    send_u32_1(0, 5, 1, 30);
+    { struct msg_buf m = {.n = 0}; mb_i32(&m, 200); mb_i32(&m, 120); send_req(0, 30, 1, &m); }
+    { struct msg_buf m = {.n = 0}; mb_i32(&m, 10); mb_i32(&m, 10); mb_i32(&m, 20); mb_i32(&m, 20); send_req(0, 30, 2, &m); }
+    send_u32_1(0, 3, 0, 31);
+    send_u32_2(0, 5, 2, 32, 31);
+    send_u32_3(0, 32, 2, 33, 21, 30);
+    send_u32_2(0, 33, 1, 7, 1); /* grab popup 33 BEFORE map */
+    send_req(0, 31, 6, NULL);
+    wl_test_ack_configure(0, 31);
     clear_evs();
     send_u32_2(0, 61, 1, 31, 326);
     send_attach_commit(0, 31, 201);
@@ -1280,6 +1317,7 @@ static void test_suite9_wp_presentation_discards_and_mailbox(void) {
 
     /* Second popup destroyed via xdg_popup.destroy */
     (void)create_popup_on(0, 21, 30, 31, 32, 33, 200, 120);
+    wl_test_ack_configure(0, 31);
     clear_evs();
     send_u32_2(0, 61, 1, 31, 329);
     send_attach_commit(0, 31, 201);
@@ -1582,6 +1620,7 @@ static void test_suite10_wp_presentation_audit_hardening(void) {
     int wid = create_toplevel_win(0, 20, 21, 22, 23);
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, wid, (jobject)&nw_d0, 1080, 2400, 1080, 2400, 240, 0) == JNI_TRUE);
+    wl_test_ack_configure(0, 20);
     create_shm_buf(0, 200, 201, 64, 64, 0, 0xFF112233U);
     create_dmabuf_buf(0, 15, 210, 211, 64, 64);
     create_dmabuf_buf(0, 15, 212, 213, 64, 64);
@@ -1589,6 +1628,7 @@ static void test_suite10_wp_presentation_audit_hardening(void) {
 
     /* Create mapped popup (31) and committed desync subsurface (40) on root 20 */
     (void)create_popup_on(0, 21, 30, 31, 32, 33, 200, 120);
+    wl_test_ack_configure(0, 31);
     send_u32_1(0, 3, 0, 40);
     send_u32_3(0, 6, 1, 41, 40, 20);
     send_req(0, 41, 5, NULL); /* set_desync */
@@ -1944,6 +1984,7 @@ static void test_suite10_wp_presentation_audit_hardening(void) {
     assert(find_ev(650, 1) < 0 && find_ev(651, 1) < 0 && g_clients[0].pres_fb_inflight == 0);
 
     /* 5b. Popup attach real buffer -> presented; attach(NULL) -> clears c_bw/c_bh -> bufferless discarded! */
+    wl_test_ack_configure(0, 71);
     clear_evs();
     send_u32_2(0, 61, 1, 71, 652);
     send_attach_commit(0, 71, 201);
@@ -1962,18 +2003,19 @@ static void test_suite10_wp_presentation_audit_hardening(void) {
     assert(find_ev(653, 2) >= 0 && find_ev(653, 1) < 0 && g_clients[0].pres_fb_inflight == 0);
     send_req(0, 73, 0, NULL); send_req(0, 72, 0, NULL); send_req(0, 71, 0, NULL); send_req(0, 70, 0, NULL);
 
-    /* 5c. Toplevel attach(NULL) -> clears c_bw/c_bh -> bufferless commit discarded! */
+    /* 5c. Toplevel attach(NULL) -> unmaps & clears c_bw/c_bh -> bufferless remap commit discarded! */
     send_attach_commit(0, 20, 0);
     pthread_mutex_lock(&g_lock);
     assert(surf_get(&g_clients[0], 20)->c_bw == 0 && surf_get(&g_clients[0], 20)->c_bh == 0);
     pthread_mutex_unlock(&g_lock);
     clear_evs();
     send_u32_2(0, 61, 1, 20, 654);
-    send_req(0, 20, 6, NULL);
+    send_req(0, 20, 6, NULL); /* remap initial bufferless commit -> emits new configure, discards 654 */
     drain_client_out(0, fd);
     assert(find_ev(654, 2) >= 0 && find_ev(654, 1) < 0 && g_clients[0].pres_fb_inflight == 0);
 
-    /* Re-attaching a buffer restores normal presentation */
+    /* Acking the new configure and re-attaching a buffer remaps and restores normal presentation */
+    wl_test_ack_configure(0, 20);
     clear_evs();
     send_u32_2(0, 61, 1, 20, 655);
     send_attach_commit(0, 20, 201);

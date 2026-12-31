@@ -109,6 +109,7 @@ int main(void) {
     ANativeWindow fake_nw = { .dummy = 1 };
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, win_id, (jobject)&fake_nw, 1920, 1080, 1920, 1080, 120, 0) == JNI_TRUE);
+    wl_test_ack_configure(cidx, SURF);
 
     /* Create reusable buffers (dmabuf & shm) */
     const uint32_t DMA1 = 20, DMA2 = 21, SHM1 = 22;
@@ -333,7 +334,8 @@ int main(void) {
     send_u32_1(cidx, COMP, 0, POP_SURF);
     send_u32_2(cidx, XDG, 2, POP_XSURF, POP_SURF);
     send_u32_3(cidx, POP_XSURF, 2, POP_OBJ, XSURF, POS); /* get_popup */
-    send_req(cidx, POP_SURF, 6, NULL); /* initial map commit */
+    send_req(cidx, POP_SURF, 6, NULL); /* initial commit -> popup configure */
+    wl_test_ack_configure(cidx, POP_SURF);
     struct wl_surf *psurf = surf_get(&g_clients[cidx], POP_SURF);
     assert(psurf && psurf->popup_idx >= 0);
 
@@ -428,6 +430,7 @@ int main(void) {
 
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, win2_id, (jobject)&fake_nw, 1920, 1080, 1920, 1080, 120, 0) == JNI_TRUE);
+    wl_test_ack_configure(cidx, SURF2);
     attach_and_commit(cidx, SURF2, DMA1);
     st = Java_today_honkai_oronix_WaylandServer_nativeWindowHudStats(&g_mock_env, g_cls, win2_id);
     assert(unpack_top_frames(st) == 1U && unpack_top_mode(st) == WL_HUD_MODE_DMABUF);

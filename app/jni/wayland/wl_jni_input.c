@@ -118,7 +118,7 @@ static void dispatch_pointer_locked(struct wl_win *win, int popupId, int kind,
     float rx = x, ry = y;
     if (popupId > 0) {
         struct wl_popup *p = find_popup(popupId);
-        if (!p || p->win_idx != wi || !p->mapped || p->done_sent) return;
+        if (!popup_is_mapped(p) || p->win_idx != wi) return;
         root_sid = p->surf_id;
         hit_pi = (int)(p - g_popups);
     } else if (kind == 0 || kind == 1 || kind == 2) {
@@ -126,7 +126,7 @@ static void dispatch_pointer_locked(struct wl_win *win, int popupId, int kind,
         int pi = -1;
         if (c->nptr_btns > 0 && c->ptr_grab_popup_id > 0) {
             struct wl_popup *gp = find_popup(c->ptr_grab_popup_id);
-            if (gp && gp->win_idx == wi && gp->mapped && !gp->done_sent) {
+            if (popup_is_mapped(gp) && gp->win_idx == wi) {
                 pi = (int)(gp - g_popups);
             }
         } else if (c->nptr_btns == 0) {
@@ -320,7 +320,7 @@ void wl_input_route_pointer_logical_c(int win_id, int popup_id, int orwm_kind,
     struct cursor_fast_move_snap fast_move;
     int do_fast_move = 0;
     pthread_mutex_lock(&g_lock);
-    struct wl_win *win = find_win(win_id);
+    struct wl_win *win = find_mapped_win(win_id);
     if (win && win->in_use) {
         struct wl_client *c = &g_clients[win->client_idx];
         if (c->in_use && !c->dead) {
@@ -377,7 +377,7 @@ Java_today_honkai_oronix_WaylandServer_nativePointer(JNIEnv *env, jclass cls, ji
     struct cursor_fast_move_snap fast_move;
     int do_fast_move = 0;
     pthread_mutex_lock(&g_lock);
-    struct wl_win *win = find_win(winId);
+    struct wl_win *win = find_mapped_win(winId);
     if (win && win->in_use) {
         struct wl_client *c = &g_clients[win->client_idx];
         if (c->in_use && !c->dead) {
@@ -397,7 +397,7 @@ Java_today_honkai_oronix_WaylandServer_nativePointerRelative(JNIEnv *env, jclass
                                                              jfloat dx, jfloat dy, jlong timeUs) {
     (void)env; (void)cls;
     pthread_mutex_lock(&g_lock);
-    struct wl_win *win = find_win(winId);
+    struct wl_win *win = find_mapped_win(winId);
     if (win && win->in_use) {
         struct wl_client *c = &g_clients[win->client_idx];
         if (c->in_use && !c->dead) {
@@ -482,7 +482,7 @@ Java_today_honkai_oronix_WaylandServer_nativePointerGesture(
     (void)env; (void)cls;
     /* kind: 1=swipe, 2=pinch, 3=hold; phase: 0=begin, 1=update, 2=end, 3=cancel */
     pthread_mutex_lock(&g_lock);
-    struct wl_win *win = find_win(winId);
+    struct wl_win *win = find_mapped_win(winId);
     if (win && win->in_use) {
         int wi = (int)(win - g_wins);
         struct wl_client *c = &g_clients[win->client_idx];
@@ -497,7 +497,7 @@ Java_today_honkai_oronix_WaylandServer_nativePointerGesture(
                         float rx = x, ry = y;
                         if (popupId > 0) {
                             struct wl_popup *p = find_popup(popupId);
-                            if (!p || p->win_idx != wi || !p->mapped || p->done_sent) {
+                            if (!popup_is_mapped(p) || p->win_idx != wi) {
                                 ok = 0;
                             } else {
                                 root_sid = p->surf_id;
@@ -691,7 +691,7 @@ static void dispatch_tablet_locked(struct wl_win *win, int popupId, int kind, in
         int hit_pi = -1;
         if (popupId > 0) {
             struct wl_popup *p = find_popup(popupId);
-            if (!p || p->win_idx != wi || !p->mapped || p->done_sent) return;
+            if (!popup_is_mapped(p) || p->win_idx != wi) return;
             root_sid = p->surf_id;
             hit_pi = (int)(p - g_popups);
             disp_x = x + (float)p->phys_x;
@@ -819,7 +819,7 @@ Java_today_honkai_oronix_WaylandServer_nativeTablet(JNIEnv *env, jclass cls, jin
     struct cursor_fast_move_snap fast_move;
     int do_fast_move = 0;
     pthread_mutex_lock(&g_lock);
-    struct wl_win *win = find_win(winId);
+    struct wl_win *win = find_mapped_win(winId);
     if (win && win->in_use) {
         struct wl_client *c = &g_clients[win->client_idx];
         if (c->in_use && !c->dead) {
@@ -850,7 +850,7 @@ static int dispatch_touch_locked(struct wl_win *win, int popupId, int kind,
         float base_x = 0.0f, base_y = 0.0f;
         if (popupId > 0) {
             struct wl_popup *p = find_popup(popupId);
-            if (!p || p->win_idx != wi || !p->mapped || p->done_sent) {
+            if (!popup_is_mapped(p) || p->win_idx != wi) {
                 return 0;
             }
             root_sid = p->surf_id;
@@ -947,7 +947,7 @@ void wl_input_route_touch_logical_c(int win_id, int popup_id, int orwm_action,
                                     uint32_t time_ms, int32_t pid,
                                     float local_x, float local_y) {
     pthread_mutex_lock(&g_lock);
-    struct wl_win *win = find_win(win_id);
+    struct wl_win *win = find_mapped_win(win_id);
     if (win && win->in_use) {
         struct wl_client *c = &g_clients[win->client_idx];
         if (c->in_use && !c->dead) {
@@ -1005,7 +1005,7 @@ Java_today_honkai_oronix_WaylandServer_nativeTouch(JNIEnv *env, jclass cls, jint
                                                    jint kind, jint timeMs, jint pid, jfloat x, jfloat y) {
     (void)env; (void)cls;
     pthread_mutex_lock(&g_lock);
-    struct wl_win *win = find_win(winId);
+    struct wl_win *win = find_mapped_win(winId);
     if (win && win->in_use) {
         struct wl_client *c = &g_clients[win->client_idx];
         if (c->in_use && !c->dead) {
@@ -1092,7 +1092,7 @@ static void kb_temp_ctrl_end_locked(struct wl_client *c, uint32_t time_ms, uint3
 void wl_input_route_key_c(int win_id, uint32_t time_ms, int evdev_key, int state,
                           int mods_depressed, int mods_locked) {
     pthread_mutex_lock(&g_lock);
-    struct wl_win *win = find_win(win_id);
+    struct wl_win *win = find_mapped_win(win_id);
     if (win && win->in_use) {
         struct wl_client *c = &g_clients[win->client_idx];
         if (c->in_use && !c->dead) {
@@ -1167,7 +1167,7 @@ Java_today_honkai_oronix_WaylandServer_nativeSetVirtualModifiers(JNIEnv *env, jc
     (void)env; (void)cls;
     uint32_t new_virt = (uint32_t)virtMask & WL_VIRT_MOD_MASK;
     pthread_mutex_lock(&g_lock);
-    struct wl_win *win = find_win(winId);
+    struct wl_win *win = find_mapped_win(winId);
     if (win && win->in_use) {
         struct wl_client *c = &g_clients[win->client_idx];
         if (c->in_use && !c->dead) {
@@ -1230,7 +1230,7 @@ Java_today_honkai_oronix_WaylandServer_nativeImeUpdate(JNIEnv *env, jclass cls, 
     }
 
     pthread_mutex_lock(&g_lock);
-    struct wl_win *win = find_win(winId);
+    struct wl_win *win = find_mapped_win(winId);
     if (win && win->in_use) {
         struct wl_client *c = &g_clients[win->client_idx];
         if (c->in_use && !c->dead) {
@@ -1307,7 +1307,7 @@ static void cursor_hit_test_locked(struct wl_win *win, struct wl_client *c, floa
     int pi = find_popup_at(wi, x, y);
     if (pi < 0 && c->nptr_btns > 0 && c->ptr_grab_popup_id > 0) {
         struct wl_popup *gp = find_popup(c->ptr_grab_popup_id);
-        if (gp && gp->win_idx == wi && gp->mapped && !gp->done_sent) {
+        if (popup_is_mapped(gp) && gp->win_idx == wi) {
             pi = (int)(gp - g_popups);
         }
     }
@@ -1423,7 +1423,7 @@ Java_today_honkai_oronix_WaylandServer_nativeSetSoftCursor(JNIEnv *env, jclass c
         g_cursor.active_tool_id = 0;
     }
 
-    struct wl_win *win = find_win(winId);
+    struct wl_win *win = find_mapped_win(winId);
     if (win && win->in_use) {
         int wi = (int)(win - g_wins);
         struct wl_client *c = &g_clients[win->client_idx];
@@ -1494,7 +1494,7 @@ Java_today_honkai_oronix_WaylandServer_nativePointerMoveDelta(JNIEnv *env, jclas
     if (dxLog == 0.0f && dyLog == 0.0f) return;
 
     pthread_mutex_lock(&g_lock);
-    struct wl_win *win = find_win(winId);
+    struct wl_win *win = find_mapped_win(winId);
     if (!win || !win->in_use) {
         pthread_mutex_unlock(&g_lock);
         return;
@@ -1593,7 +1593,7 @@ Java_today_honkai_oronix_WaylandServer_nativePointerButtonAtCursor(JNIEnv *env, 
                                                                    jint button, jboolean down) {
     (void)env; (void)cls;
     pthread_mutex_lock(&g_lock);
-    struct wl_win *win = find_win(winId);
+    struct wl_win *win = find_mapped_win(winId);
     if (win && win->in_use) {
         int wi = (int)(win - g_wins);
         struct wl_client *c = &g_clients[win->client_idx];
@@ -1617,7 +1617,7 @@ Java_today_honkai_oronix_WaylandServer_nativePointerAxisAtCursor(JNIEnv *env, jc
                                                                  jint axisFlags) {
     (void)env; (void)cls;
     pthread_mutex_lock(&g_lock);
-    struct wl_win *win = find_win(winId);
+    struct wl_win *win = find_mapped_win(winId);
     if (win && win->in_use) {
         struct wl_client *c = &g_clients[win->client_idx];
         if (c->in_use && !c->dead) {
@@ -1654,7 +1654,7 @@ Java_today_honkai_oronix_WaylandServer_nativePointerCtrlWheelAtCursor(
     else if (steps > 4) steps = 4;
 
     pthread_mutex_lock(&g_lock);
-    struct wl_win *win = find_win(winId);
+    struct wl_win *win = find_mapped_win(winId);
     if (win && win->in_use) {
         struct wl_client *c = &g_clients[win->client_idx];
         if (c->in_use && !c->dead) {
@@ -1702,7 +1702,7 @@ Java_today_honkai_oronix_WaylandServer_nativePointerGestureAtCursor(
     jfloat scale, jfloat rotation) {
     (void)env; (void)cls;
     pthread_mutex_lock(&g_lock);
-    struct wl_win *win = find_win(winId);
+    struct wl_win *win = find_mapped_win(winId);
     if (win && win->in_use) {
         int wi = (int)(win - g_wins);
         struct wl_client *c = &g_clients[win->client_idx];

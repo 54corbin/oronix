@@ -493,7 +493,7 @@ void dispatch_activation(struct wl_client *c, uint32_t oid, struct wl_obj *o, ui
             if (matched < 0) break;
             g_act_tokens[matched][0] = '\0';
             int wi = find_win_idx_for_surf(c, sid);
-            if (wi >= 0 && g_wins[wi].in_use && g_wins[wi].mapped && !g_wins[wi].focused) {
+            if (wi >= 0 && win_host_opened(&g_wins[wi]) && !g_wins[wi].focused) {
                 queue_cb(CB_ACTIVATE, g_wins[wi].win_id, NULL, NULL);
             }
         }

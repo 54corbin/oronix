@@ -211,7 +211,7 @@ void restack_and_sync_tree(struct wl_client *c, struct wl_surf *root, int send_s
     if (host_win_idx >= 0) {
         struct wl_win *w = &g_wins[host_win_idx];
         int32_t dx, dy, dw, dh;
-        if (w->gpu && w->nw && !w->stream_active && win_root_disp_rect(c, w, root, &dx, &dy, &dw, &dh)) {
+        if (h.mapped && w->gpu && w->nw && !w->stream_active && win_root_disp_rect(c, w, root, &dx, &dy, &dw, &dh)) {
             struct rect_op *op = &ops[nops++];
             op->gw = w->gpu;
             wlgpu_win_ref(op->gw);
@@ -1103,7 +1103,7 @@ void collect_desktop_popups_locked(struct wl_client *c, const struct wl_win *w,
     int np = 0;
     for (int pi = 0; pi < MAX_POPUPS; pi++) {
         struct wl_popup *p = &g_popups[pi];
-        if (!p->in_use || p->win_idx != wi || !p->mapped || p->done_sent) continue;
+        if (!popup_is_mapped(p) || p->win_idx != wi) continue;
         if (popup_id_filter > 0 && p->popup_id != popup_id_filter) continue;
         plist[np++] = pi;
     }

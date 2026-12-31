@@ -130,6 +130,7 @@ static struct test_client setup_tablet_client(int cidx) {
         }
     }
     pthread_mutex_unlock(&g_lock);
+    wl_test_map_toplevel(wid);
     assert(pen_id >= WL_SERVER_ID_START && eraser_id >= WL_SERVER_ID_START);
 
     drain_cbs(&g_mock_env);
@@ -581,6 +582,9 @@ static void test_suite4_dual_source_handoff(void) {
 
     /* 4b. Popup-local coordinates (popupId > 0) add popup phys_x/phys_y */
     create_popup(0, 21, 50, 51, 52, 53, 100, 80, 200, 150);
+    wl_test_ack_configure(0, 50);
+    create_shm_buf(0, 260, 261, 200, 150, 0, 0xFF112233U);
+    send_attach_commit(0, 50, 261, 0, 0);
     int pop_id = g_popups[surf_get(&g_clients[0], 50)->popup_idx].popup_id;
     Java_today_honkai_oronix_WaylandServer_nativeTablet(
         &g_mock_env, g_cls, tc.win_id, pop_id, 0, 0, 14, 25.0f, 35.0f, 0.0f, 0.3f, 0.0f, 0.0f, 0);

@@ -528,20 +528,16 @@ Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
     }
     if (c->in_use && !c->dead) {
         sync_client_output_scale(c);
-        int need_scale = (scale_changed || !win->configured);
-        if (!win->configured) {
-            for (uint32_t i = 1; i < c->objs_hi; i++) {
-                if (c->objs[i].type == OBJ_OUTPUT) {
-                    wl_send_raw(c, win->surf_id, 0, &i, 4, -1); /* wl_surface.enter */
-                }
-            }
-        }
+        int needs_init = win_needs_initial_configure(win);
         struct wl_surf *root = surf_get(c, win->surf_id);
+        int first_enter = surf_enter_output(c, root);
+        int need_scale = (scale_changed || first_enter || needs_init);
+
         if (need_scale && root) {
             send_frac_scale(c, root);
             send_tree_frac_scale(c, root, 0);
         }
-        if (!win->configured || !win->unmaximized || scale_changed || unmax_changed) {
+        if (needs_init || (win_has_configured(win) && (!win->unmaximized || scale_changed || unmax_changed))) {
             send_win_configure(win);
         }
         if (win->focused) focus_win_keyboard(win);
@@ -776,7 +772,7 @@ static void detach_stream_win_locked(struct wl_win *win, struct gw_list *det,
             send_frac_scale(c, root);
             send_tree_frac_scale(c, root, 0);
         }
-        if (win->configured && win->phys_w > 0 && win->phys_h > 0) {
+        if (win_can_configure(win) && win_has_valid_layout(win)) {
             send_win_configure(win);
         }
         sync_win_popups_scale(c, win, 1);
@@ -1103,20 +1099,16 @@ int wl_desktop_set_windows_c(int64_t owner_token,
                 }
             }
             invalidate_client_ptr_view_locked(c, win->win_id);
-            if (!win->configured) {
+            if (!win_has_configured(win)) {
                 win->disp_w = pw; win->disp_h = ph;
                 win->phys_w = pw; win->phys_h = ph;
                 win->scale120 = s120;
                 win->unmaximized = (new_wm & WL_DESK_STATE_MAXIMIZED) ? 0 : 1;
                 win->geom_gen++;
-                if (c->in_use && !c->dead) {
+                if (win_needs_initial_configure(win) && c->in_use && !c->dead) {
                     sync_client_output_scale(c);
-                    for (uint32_t oi = 1; oi < c->objs_hi; oi++) {
-                        if (c->objs[oi].type == OBJ_OUTPUT) {
-                            wl_send_raw(c, win->surf_id, 0, &oi, 4, -1);
-                        }
-                    }
                     struct wl_surf *root = surf_get(c, win->surf_id);
+                    surf_enter_output(c, root);
                     if (root) {
                         send_frac_scale(c, root);
                         send_tree_frac_scale(c, root, 0);
@@ -1137,12 +1129,14 @@ int wl_desktop_set_windows_c(int64_t owner_token,
         int wm_changed = (win->wm_states != new_wm);
         int deco_changed = (win->deco_id != 0 && win->deco_mode_sent != win_negotiate_deco_mode(win));
         int new_unmax = (new_wm & WL_DESK_STATE_MAXIMIZED) ? 0 : 1;
+        int needs_init = win_needs_initial_configure(win);
+        int has_cfg = win_has_configured(win);
 
-        if (entering || was_culled || scale_changed || geom_changed || !win->configured) {
+        if (entering || was_culled || scale_changed || geom_changed || !has_cfg) {
             invalidate_client_ptr_view_locked(c, win->win_id);
         }
         win->wm_states = new_wm;
-        if (entering || scale_changed || geom_changed || win->unmaximized != new_unmax || !win->configured) {
+        if (entering || scale_changed || geom_changed || win->unmaximized != new_unmax || !has_cfg) {
             win->disp_w = pw; win->disp_h = ph;
             win->phys_w = pw; win->phys_h = ph;
             win->scale120 = s120;
@@ -1151,21 +1145,16 @@ int wl_desktop_set_windows_c(int64_t owner_token,
         }
 
         if (c->in_use && !c->dead) {
-            int need_scale = (entering || scale_changed || !win->configured);
-            if (scale_changed || entering) sync_client_output_scale(c);
-            if (!win->configured) {
-                for (uint32_t oi = 1; oi < c->objs_hi; oi++) {
-                    if (c->objs[oi].type == OBJ_OUTPUT) {
-                        wl_send_raw(c, win->surf_id, 0, &oi, 4, -1);
-                    }
-                }
-            }
             struct wl_surf *root = surf_get(c, win->surf_id);
+            int first_enter = surf_enter_output(c, root);
+            int need_scale = (entering || scale_changed || first_enter || needs_init);
+            if (scale_changed || entering) sync_client_output_scale(c);
+
             if (need_scale && root) {
                 send_frac_scale(c, root);
                 send_tree_frac_scale(c, root, 0);
             }
-            if (!win->configured || geom_changed || scale_changed || wm_changed || deco_changed) {
+            if (needs_init || (has_cfg && (geom_changed || scale_changed || wm_changed || deco_changed))) {
                 send_win_configure(win);
             }
             if (entering || was_culled || geom_changed || scale_changed) {
@@ -1463,7 +1452,7 @@ Java_today_honkai_oronix_WaylandServer_nativeSetFocus(JNIEnv *env, jclass cls, j
             if (c->in_use && !c->dead) {
                 if (f) {
                     focus_win_keyboard(win);
-                    if (!c->focused_ptr_surf && win->has_saved_ptr &&
+                    if (win_is_mapped(win) && !c->focused_ptr_surf && win->has_saved_ptr &&
                         win->saved_ptr_surf && surf_get(c, win->saved_ptr_surf) &&
                         surf_in_root(c, win->saved_ptr_surf, win->surf_id)) {
                         uint32_t sid = win->saved_ptr_surf;
@@ -1502,7 +1491,7 @@ Java_today_honkai_oronix_WaylandServer_nativeSetFocus(JNIEnv *env, jclass cls, j
                     }
                     tablet_leave_root(c, win->surf_id, 1);
                 }
-                if (win->configured) send_win_configure(win);
+                if (win_has_configured(win)) send_win_configure(win);
                 flush_or_wake(c);
             }
             cursor_on_win_focus_change(win);

@@ -285,7 +285,7 @@ void sync_client_ptr_locks(struct wl_client *c) {
         }
         if (active_lock != w->ptr_lock_reported) {
             w->ptr_lock_reported = active_lock;
-            if (w->mapped) queue_cb_ints(CB_PTR_LOCK, w->win_id, active_lock, 0, 0, 0, 0);
+            if (win_host_opened(w)) queue_cb_ints(CB_PTR_LOCK, w->win_id, active_lock, 0, 0, 0, 0);
         }
     }
 }

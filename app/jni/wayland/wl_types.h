@@ -261,9 +261,14 @@ enum obj_type {
 #define WP_VIEWPORT_ERROR_NO_SURFACE                 3U
 #define XDG_WM_BASE_ERROR_ROLE                       0U
 #define XDG_WM_BASE_ERROR_INVALID_SURFACE_STATE      4U
+#define XDG_SURFACE_ERROR_NOT_CONSTRUCTED            1U
 #define XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED        2U
 #define XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER        3U
+#define XDG_SURFACE_ERROR_INVALID_SERIAL             4U
+#define XDG_SURFACE_ERROR_INVALID_SIZE               5U
+#define XDG_SURFACE_ERROR_DEFUNCT_ROLE_OBJECT        6U
 #define XDG_TOPLEVEL_ERROR_INVALID_PARENT            1U
+#define XDG_POPUP_ERROR_INVALID_GRAB                 0U
 #define ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ALREADY    1U
 #define ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED   2U
 #define ZXDG_TOPLEVEL_DECORATION_V1_ERROR_BAD_MODE   3U
@@ -411,6 +416,30 @@ struct wl_sub {
     int mb_pres_n;
 };
 
+enum wl_xdg_stage {
+    WL_XDG_STAGE_INITIAL            = 0,
+    WL_XDG_STAGE_AWAITING_CONFIGURE = 1,
+    WL_XDG_STAGE_CONFIGURED         = 2,
+    WL_XDG_STAGE_MAPPED             = 3,
+};
+
+struct wl_xdg_cfg_entry {
+    uint32_t serial; /* 0 = none */
+    uint32_t cycle;  /* Mapping cycle in which this configure was sent */
+};
+
+struct wl_xdg_surface {
+    uint32_t id;          /* OBJ_XDG_SURFACE id (0 = none) */
+    uint8_t  stage;       /* enum wl_xdg_stage */
+    uint32_t map_cycle;   /* Starts at 1; incremented (skipping 0) on every unmap */
+    struct wl_xdg_cfg_entry *pending_cfgs;
+    uint32_t pending_head;
+    uint32_t pending_len;
+    uint32_t pending_cap;
+    struct wl_xdg_cfg_entry pending_ack;
+    struct wl_xdg_cfg_entry committed_ack;
+};
+
 struct wl_surf {
     uint32_t id;
     int win_idx;   /* -1 if no toplevel */
@@ -455,11 +484,11 @@ struct wl_surf {
     int32_t p_scale;
     struct wl_sub_list p_stack, c_stack;
     int stack_dirty;
-    uint32_t xdg_surf_id;
+    struct wl_xdg_surface xdg;
     int has_role;
     uint8_t has_committed_buf;
     uint8_t is_cursor;
-    uint8_t cursor_output_entered;
+    uint8_t output_entered; /* wl_surface.enter for the shared output */
     uint8_t cursor_has_buf;
     int32_t p_off_x, p_off_y;
     struct cursor_pix *cursor_pix;
@@ -482,13 +511,12 @@ struct wl_win {
     int parent_win_id;
     int client_idx;
     uint32_t surf_id;
-    uint32_t xdg_surf_id;
     uint32_t toplevel_id;
     uint32_t deco_id;
     uint32_t dialog_id;
     uint8_t dialog_modal;
-    int mapped;      /* initial commit received, Activity requested */
-    int configured;  /* first xdg_surface.configure sent */
+    struct wl_xdg_surface *xdg;
+    uint8_t host_opened;    /* CB_OPEN queued; preserved across unmap/remap until destroy_win */
     int focused;
     int ptr_locked;           /* active zwp_locked_pointer_v1 targeting this window */
     int ptr_lock_reported;    /* last state emitted via CB_PTR_LOCK */
@@ -557,9 +585,9 @@ struct wl_popup {
     int win_idx;
     int parent_popup_idx;
     uint32_t surf_id;
-    uint32_t xdg_surf_id;
     uint32_t popup_obj_id;
-    int mapped;
+    struct wl_xdg_surface *xdg;
+    uint8_t host_opened;    /* CB_POPUP_OPEN queued; cleared on CB_POPUP_CLOSE */
     int done_sent;
     int grabbed;
     uint32_t order;

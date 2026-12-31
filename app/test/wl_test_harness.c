@@ -1516,3 +1516,42 @@ void wl_test_attach_commit(int cidx, uint32_t surf_id, uint32_t buf_id,
         wl_test_dispatch(cidx, surf_id, 6, NULL);
     }
 }
+
+uint32_t wl_test_ack_configure(int cidx, uint32_t surf_id) {
+    pthread_mutex_lock(&g_lock);
+    struct wl_surf *s = surf_get(&g_clients[cidx], surf_id);
+    assert(s != NULL && s->xdg.id != 0 && s->xdg.pending_len > 0);
+    uint32_t xdg_id = s->xdg.id;
+    uint32_t last = (s->xdg.pending_head + s->xdg.pending_len - 1U) % s->xdg.pending_cap;
+    uint32_t serial = s->xdg.pending_cfgs[last].serial;
+    pthread_mutex_unlock(&g_lock);
+    wl_test_dispatch_u32_1(cidx, xdg_id, 4, serial);
+    return serial;
+}
+
+/* Input fixtures need real mapped content even without an Android target.
+ * Exercise the same configure, ack and SHM commit as an attached client. */
+void wl_test_map_toplevel(int win_id) {
+    pthread_mutex_lock(&g_lock);
+    struct wl_win *w = find_win(win_id);
+    assert(w && !win_is_mapped(w));
+    int ci = w->client_idx;
+    struct wl_client *c = &g_clients[ci];
+    uint32_t sid = w->surf_id, shm = c->objs_hi + 256; /* keep release events outside client sync IDs */
+    if (!w->phys_w || !w->phys_h) {
+        w->phys_w = 800;
+        w->phys_h = 600;
+        send_win_configure(w);
+    }
+    int need_ack = !w->xdg->pending_ack.serial;
+    assert(obj_set(c, shm, OBJ_SHM, 1, NULL, 0));
+    pthread_mutex_unlock(&g_lock);
+    if (need_ack) wl_test_ack_configure(ci, sid);
+    wl_test_create_shm_buf(ci, shm, shm + 1, shm + 2, 800, 600, 1, 0xff334455, 1, 0);
+    wl_test_attach_commit(ci, sid, shm + 2, 0, 0, 0);
+    wl_test_dispatch(ci, shm + 2, 0, NULL);
+    pthread_mutex_lock(&g_lock);
+    obj_del(c, shm, 0);
+    assert(!c->dead && win_is_mapped(w));
+    pthread_mutex_unlock(&g_lock);
+}

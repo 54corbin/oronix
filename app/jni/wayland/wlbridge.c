@@ -318,6 +318,7 @@ void client_destroy(int cidx) {
                 buf_unref(s->cursor_dmabuf);
                 free(s->p_stack.ids);
                 free(s->c_stack.ids);
+                xdg_surface_reset_queue(&s->xdg);
                 buf_unref(s->pending_buf);
                 frame_cb_queue_cancel(NULL, &s->pending_frame_cbs);
                 frame_cb_queue_cancel(NULL, &s->committed_frame_cbs);

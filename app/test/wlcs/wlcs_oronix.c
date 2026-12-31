@@ -400,7 +400,7 @@ static void wlcs_jni_call_static_void(JNIEnv *env, jclass cls, jmethodID mid, va
             w->desk_h = ch;
             /* Mirror Mir/GNOME post-map configure on first buffer commit so wlcs <1.8
              * ConfigurationWindow::dispatch_until_configure() does not time out. */
-            if (first_buf_commit && w->mapped && w->configured &&
+            if (first_buf_commit && win_is_mapped(w) &&
                 w->client_idx >= 0 && w->client_idx < MAX_CLIENTS) {
                 struct wl_client *c = &g_clients[w->client_idx];
                 if (c->in_use && !c->dead) {
@@ -455,7 +455,7 @@ static int stage_hit_test(struct wlcs_oronix_server *srv, double gx, double gy,
     uint32_t best_pord = 0;
     for (int i = 0; i < MAX_POPUPS; i++) {
         struct wl_popup *p = &g_popups[i];
-        if (!p->in_use || !p->mapped || p->done_sent) continue;
+        if (!popup_is_mapped(p)) continue;
         if (p->win_idx < 0 || p->win_idx >= MAX_WINS || !g_wins[p->win_idx].in_use) continue;
         if (p->client_idx < 0 || p->client_idx >= MAX_CLIENTS) continue;
         struct wl_client *c = &g_clients[p->client_idx];
@@ -502,7 +502,7 @@ static int stage_hit_test(struct wlcs_oronix_server *srv, double gx, double gy,
     int best_wid = 0;
     for (int i = 0; i < MAX_WINS; i++) {
         struct wl_win *w = &g_wins[i];
-        if (!w->in_use || !w->mapped) continue;
+        if (!win_is_mapped(w)) continue;
         if (w->client_idx < 0 || w->client_idx >= MAX_CLIENTS) continue;
         struct wl_client *c = &g_clients[w->client_idx];
         if (!c->in_use || c->dead) continue;
@@ -587,7 +587,7 @@ static int stage_query_ptr_hold(struct wlcs_oronix_server *srv, int *out_win_id,
                 int eff_pid = 0;
                 if (!locked && !confined && pid > 0) {
                     struct wl_popup *p = find_popup(pid);
-                    if (p && p->in_use && p->win_idx == wi && p->mapped && !p->done_sent) {
+                    if (p && p->in_use && p->win_idx == wi && popup_is_mapped(p)) {
                         eff_pid = pid;
                         bx += (double)p->phys_x;
                         by += (double)p->phys_y;

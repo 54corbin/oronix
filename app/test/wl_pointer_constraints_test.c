@@ -89,12 +89,13 @@ int main(void) {
     send_u32_2(cidx, 4, 2, 11, 10); /* get_xdg_surface(11, 10) */
     send_u32_1(cidx, 11, 1, 12); /* get_toplevel(12) */
     send_u32_2(cidx, 8, 1, 13, 10); /* get_fractional_scale(13, 10) */
-    send_req(cidx, 10, 6, NULL); /* wl_surface.commit -> maps window */
+    send_req(cidx, 10, 6, NULL); /* wl_surface.commit -> request host */
 
     struct wl_surf *surf = surf_get(&g_clients[cidx], 10);
     assert(surf && surf->win_idx >= 0);
     struct wl_win *win = &g_wins[surf->win_idx];
     int wid = win->win_id;
+    wl_test_map_toplevel(wid);
     /* Virtual resolution 1920x1280 rendered in 3000x2000 view at 2.0x fractional scale (scale120=240)
      * => logical size 960x640; view_to_log factor = (1920/3000) * (120/240) = 0.32 */
     win->disp_w = 3000; win->disp_h = 2000;
@@ -479,7 +480,7 @@ int main(void) {
     send_u32_2(cidx4, 4, 2, 11, 10);
     send_u32_1(cidx4, 11, 1, 12);
     send_u32_2(cidx4, 8, 1, 13, 10);
-    send_req(cidx4, 10, 6, NULL); /* initial commit maps window */
+    send_req(cidx4, 10, 6, NULL); /* initial commit requests host */
     send_u32_1(cidx4, 5, 0, 20);  /* wl_pointer */
     send_u32_2(cidx4, 6, 1, 21, 20); /* zwp_relative_pointer_v1 */
     drain_client_out(cidx4, peer4);
@@ -488,6 +489,7 @@ int main(void) {
     assert(s4 && s4->win_idx >= 0);
     struct wl_win *w4 = &g_wins[s4->win_idx];
     int wid4 = w4->win_id;
+    wl_test_map_toplevel(wid4);
     s4->c_dw = 1080; s4->c_dh = 1920;
 
     ANativeWindow local_nw = { .dummy = 41 };
@@ -531,6 +533,7 @@ int main(void) {
     struct wl_surf *s4b = surf_get(&g_clients[cidx4], 50);
     assert(s4b && s4b->win_idx >= 0);
     int wid4b = g_wins[s4b->win_idx].win_id;
+    wl_test_map_toplevel(wid4b);
     assert(g_clients[cidx4].focused_ptr_surf == 10U); /* currently on window A */
     clear_evs();
     Java_today_honkai_oronix_WaylandServer_nativePointer(&g_mock_env, g_cls, wid4b, 0, 5, 220, 0.0f, 0.0f, 0x110);

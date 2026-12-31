@@ -146,6 +146,7 @@ void cancel_win_touches(struct wl_client *c, struct wl_win *win) {
 }
 
 void focus_win_keyboard(struct wl_win *win) {
+    if (!win_is_mapped(win)) return;
     struct wl_client *c = &g_clients[win->client_idx];
     for (int i = 0; i < MAX_CLIENTS; i++) {
         if (i == win->client_idx || !g_clients[i].in_use || !g_clients[i].focused_kb_surf) continue;
@@ -255,7 +256,7 @@ int wl_surf_tree_hit_test(struct wl_client *c, struct wl_surf *s,
 void pointer_rehit_test_surf_tree_locked(struct wl_client *c, struct wl_surf *s) {
     if (!c || !c->in_use || c->dead || !s || !c->focused_ptr_surf || c->nptr_btns > 0) return;
     struct surf_host h;
-    if (!find_surf_host(c, s, &h) || !h.root || !h.win || !h.win->in_use || !h.win->has_last_ptr) return;
+    if (!find_surf_host(c, s, &h) || !h.mapped || !h.root || !h.win || !h.win->in_use || !h.win->has_last_ptr) return;
     if (!surf_in_root(c, c->focused_ptr_surf, h.root->id)) return;
     int wi = (int)(h.win - g_wins);
     if (ptr_active_lock_for_win(c, wi) != NULL || ptr_active_confine_for_win(c, wi) != NULL) return;
@@ -320,7 +321,7 @@ int find_popup_at(int win_idx, float px, float py) {
     int best = -1;
     for (int i = 0; i < MAX_POPUPS; i++) {
         struct wl_popup *p = &g_popups[i];
-        if (!p->in_use || p->win_idx != win_idx || !p->mapped || p->done_sent) continue;
+        if (!popup_is_mapped(p) || p->win_idx != win_idx) continue;
         if (px >= (float)p->phys_x && px < (float)(p->phys_x + p->phys_w) &&
             py >= (float)p->phys_y && py < (float)(p->phys_y + p->phys_h)) {
             if (best < 0 || p->order > g_popups[best].order) best = i;

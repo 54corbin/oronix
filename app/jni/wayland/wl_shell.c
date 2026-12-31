@@ -9,6 +9,11 @@ struct wl_win *find_win(int win_id) {
     return NULL;
 }
 
+struct wl_win *find_mapped_win(int win_id) {
+    struct wl_win *w = find_win(win_id);
+    return win_is_mapped(w) ? w : NULL;
+}
+
 struct wl_popup *find_popup(int popup_id) {
     for (int i = 0; i < MAX_POPUPS; i++) {
         if (g_popups[i].in_use && g_popups[i].popup_id == popup_id) return &g_popups[i];
@@ -147,7 +152,7 @@ int find_surf_host(struct wl_client *c, struct wl_surf *s, struct surf_host *h) 
             h->raw_s120 = w->scale120 > 0 ? w->scale120 : g_disp_scale120;
             h->s120 = win_eff_scale120(c, w);
             h->win_id = w->win_id; h->ox = ox - cur->c_gx; h->oy = oy - cur->c_gy;
-            h->base_z = DMABUF_BASE_Z; h->mapped = w->mapped;
+            h->base_z = DMABUF_BASE_Z; h->mapped = win_is_mapped(w);
             return 1;
         }
         if (cur->popup_idx >= 0) {
@@ -162,7 +167,7 @@ int find_surf_host(struct wl_client *c, struct wl_surf *s, struct surf_host *h) 
             h->disp_ox = p->phys_x;
             h->disp_oy = p->phys_y;
             h->base_z = p->z_base > 0 ? p->z_base : POPUP_BASE_Z;
-            h->mapped = p->mapped && !p->done_sent;
+            h->mapped = popup_is_mapped(p);
             return 1;
         }
         if (!cur->sub || !cur->sub->parent_id) return 0;
@@ -304,6 +309,131 @@ void send_frac_scale(struct wl_client *c, struct wl_surf *s) {
     }
 }
 
+/* --- Unified xdg_surface configure / ack / map / unmap state machine --- */
+
+void xdg_surface_reset_queue(struct wl_xdg_surface *xs) {
+    if (!xs) return;
+    free(xs->pending_cfgs);
+    xs->pending_cfgs = NULL;
+    xs->pending_head = 0;
+    xs->pending_len = 0;
+    xs->pending_cap = 0;
+    xs->pending_ack = (struct wl_xdg_cfg_entry){0};
+    xs->committed_ack = (struct wl_xdg_cfg_entry){0};
+}
+
+static int xdg_cfg_push(struct wl_client *c, struct wl_xdg_surface *xs,
+                        struct wl_xdg_cfg_entry ent) {
+    if (xs->pending_len >= xs->pending_cap) {
+        uint32_t nc = xs->pending_cap ? xs->pending_cap * 2U : 8U;
+        if (nc < xs->pending_cap) {
+            send_error(c, 1, WL_DISPLAY_ERROR_NO_MEMORY, "xdg configure queue");
+            return 0;
+        }
+        struct wl_xdg_cfg_entry *na = malloc((size_t)nc * sizeof(*na));
+        if (!na) {
+            send_error(c, 1, WL_DISPLAY_ERROR_NO_MEMORY, "xdg configure queue");
+            return 0;
+        }
+        for (uint32_t i = 0; i < xs->pending_len; i++) {
+            na[i] = xs->pending_cfgs[(xs->pending_head + i) % xs->pending_cap];
+        }
+        free(xs->pending_cfgs);
+        xs->pending_cfgs = na;
+        xs->pending_head = 0;
+        xs->pending_cap = nc;
+    }
+    uint32_t tail = (xs->pending_head + xs->pending_len) % xs->pending_cap;
+    xs->pending_cfgs[tail] = ent;
+    xs->pending_len++;
+    return 1;
+}
+
+void xdg_surface_send_configure_locked(struct wl_client *c, struct wl_xdg_surface *xs) {
+    uint32_t serial = next_serial();
+    if (!xdg_cfg_push(c, xs, (struct wl_xdg_cfg_entry){ serial, xs->map_cycle })) return;
+    struct msg_buf sm = {.n = 0};
+    mb_u32(&sm, serial);
+    wl_send_raw(c, xs->id, 0, sm.b, sm.n, -1); /* xdg_surface.configure */
+    if (xs->stage == WL_XDG_STAGE_AWAITING_CONFIGURE) {
+        xs->stage = WL_XDG_STAGE_CONFIGURED;
+    }
+}
+
+void xdg_surface_ack_configure_locked(struct wl_client *c, struct wl_xdg_surface *xs,
+                                     uint32_t serial) {
+    /* Match in send order. Comparing serial values fails at uint32_t wrap. */
+    for (uint32_t i = 0; i < xs->pending_len; i++) {
+        uint32_t slot = (xs->pending_head + i) % xs->pending_cap;
+        if (xs->pending_cfgs[slot].serial != serial) continue;
+        xs->pending_ack = xs->pending_cfgs[slot];
+        xs->pending_head = (slot + 1U) % xs->pending_cap;
+        xs->pending_len -= i + 1U;
+        return;
+    }
+    send_error(c, xs->id, XDG_SURFACE_ERROR_INVALID_SERIAL, "invalid_serial");
+}
+
+void xdg_surface_unmap_reset_locked(struct wl_xdg_surface *xs) {
+    if (!xs) return;
+    xs->stage = WL_XDG_STAGE_INITIAL;
+    xs->map_cycle++;
+    if (xs->map_cycle == 0) xs->map_cycle = 1;
+    /* Retain pending_cfgs from prior cycles so in-flight configures can still be acked
+     * without INVALID_SERIAL, while their older cycle prevents authorizing the next map. */
+    xs->pending_ack = (struct wl_xdg_cfg_entry){0};
+    xs->committed_ack = (struct wl_xdg_cfg_entry){0};
+}
+
+static void reset_toplevel(struct wl_win *w) {
+    int wi = (int)(w - g_wins);
+    int wid = w->win_id;
+    int old_parent = w->parent_win_id;
+    int was_modal = w->dialog_modal;
+    int had_title = (w->title[0] != '\0');
+    int had_app_id = (w->app_id[0] != '\0');
+    int had_limits = (w->min_w != 0 || w->min_h != 0 || w->max_w != 0 || w->max_h != 0);
+
+    w->title[0] = '\0';
+    w->app_id[0] = '\0';
+    w->min_w = w->min_h = w->max_w = w->max_h = 0;
+    w->parent_win_id = 0;
+    w->last_client_w = 0;
+    w->last_client_h = 0;
+    w->deco_mode_sent = WL_DECO_MODE_UNSET;
+    /* The WM owns the current desktop layout, including activation and tiling. */
+    w->dialog_modal = 0;
+
+    /* Per xdg_toplevel spec: reparent children of an unmapped toplevel to its parent. */
+    for (int i = 0; i < MAX_WINS; i++) {
+        if (i != wi && g_wins[i].in_use && g_wins[i].parent_win_id == wid) {
+            g_wins[i].parent_win_id = old_parent;
+            if (win_host_opened(&g_wins[i])) {
+                queue_cb_ints(CB_PARENT, g_wins[i].win_id, old_parent, 0, 0, 0, 0);
+            }
+        }
+    }
+
+    if (win_host_opened(w)) {
+        if (old_parent != 0) queue_cb_ints(CB_PARENT, wid, 0, 0, 0, 0, 0);
+        if (was_modal) queue_cb_ints(CB_MODAL, wid, win_effective_modal(&g_clients[w->client_idx], w), 0, 0, 0, 0);
+        if (had_title) queue_cb(CB_TITLE, wid, "", NULL);
+        if (had_app_id) queue_cb(CB_APP_ID, wid, "", NULL);
+        if (had_limits) queue_cb_ints(CB_TOPLEVEL_LIMITS, wid, 0, 0, 0, 0, 0);
+    }
+}
+
+int surf_enter_output(struct wl_client *c, struct wl_surf *s) {
+    if (!s || s->output_entered) return 0;
+    for (uint32_t i = 1; i < c->objs_hi; i++) {
+        if (c->objs[i].type == OBJ_OUTPUT) {
+            wl_send_raw(c, s->id, 0, &i, 4, -1);
+            s->output_entered = 1;
+        }
+    }
+    return s->output_entered;
+}
+
 uint8_t win_negotiate_deco_mode(const struct wl_win *w) {
     if (!w || !w->in_use) return WL_DECO_MODE_SERVER;
     if (!w->stream_active) return WL_DECO_MODE_SERVER;
@@ -311,19 +441,19 @@ uint8_t win_negotiate_deco_mode(const struct wl_win *w) {
 }
 
 void send_win_configure(struct wl_win *w) {
-    if (!w || !w->in_use || !w->mapped || w->phys_w <= 0 || w->phys_h <= 0) return;
+    if (!win_can_configure(w) || !win_has_valid_layout(w)) return;
     struct wl_client *c = &g_clients[w->client_idx];
     if (!c->in_use || c->dead) return;
 
     if (w->deco_id) {
         uint8_t mode = win_negotiate_deco_mode(w);
-        if (!w->configured || w->deco_mode_sent != mode) {
+        if (!win_has_configured(w) || w->deco_mode_sent != mode) {
             struct msg_buf dm = {.n = 0};
             mb_u32(&dm, (uint32_t)mode);
             wl_send_raw(c, w->deco_id, 0, dm.b, dm.n, -1); /* zxdg_toplevel_decoration_v1.configure */
             uint8_t prev_mode = w->deco_mode_sent;
             w->deco_mode_sent = mode;
-            if (prev_mode != mode) {
+            if (prev_mode != mode && win_host_opened(w)) {
                 queue_cb_ints(CB_DECO_MODE, w->win_id, w->deco_bound ? 1 : 0,
                               (int32_t)w->deco_client_req, (int32_t)mode, 0, 0);
             }
@@ -369,10 +499,7 @@ void send_win_configure(struct wl_win *w) {
     mb_arr(&tm, states, ns * sizeof(uint32_t));
     wl_send_raw(c, w->toplevel_id, 0, tm.b, tm.n, -1); /* xdg_toplevel.configure */
 
-    struct msg_buf sm = {.n = 0};
-    mb_u32(&sm, next_serial());
-    wl_send_raw(c, w->xdg_surf_id, 0, sm.b, sm.n, -1); /* xdg_surface.configure */
-    w->configured = 1;
+    xdg_surface_send_configure_locked(c, w->xdg);
 }
 
 void win_mailbox_discard(struct wl_client *c, struct wl_win *w, int send_release) {
@@ -392,7 +519,7 @@ void win_mailbox_discard(struct wl_client *c, struct wl_win *w, int send_release
 }
 
 void on_win_eff_scale_changed(struct wl_client *c, struct wl_win *w, struct wl_surf *root) {
-    if (!c || !c->in_use || c->dead || !w || !w->in_use || !w->configured) return;
+    if (!c || !c->in_use || c->dead || !win_has_configured(w)) return;
     w->geom_gen++;
     invalidate_client_ptr_view_locked(c, w->win_id);
     send_win_configure(w);
@@ -402,24 +529,35 @@ void on_win_eff_scale_changed(struct wl_client *c, struct wl_win *w, struct wl_s
     cursor_on_win_geom_change(w, 0, 1, 0);
 }
 
-void destroy_win(struct wl_win *w, int notify_java) {
-    if (!w || !w->in_use) return;
-    int wi = (int)(w - g_wins);
-    for (int i = 0; i < MAX_POPUPS; i++) {
-        if (g_popups[i].in_use && g_popups[i].win_idx == wi) destroy_popup(&g_popups[i], notify_java);
-    }
-    int wid = w->win_id;
-    int was_mapped = w->mapped;
-    w->stream_active = 0;
-    w->stream_culled = 0;
-    cursor_on_win_destroy(wid);
+void win_map_content_locked(struct wl_win *w) {
     struct wl_client *c = &g_clients[w->client_idx];
-    win_mailbox_discard(c, w, c->in_use && !c->dead);
-    defer_destroy_gpu_win(&w->gpu);
-    if (w->nw) {
-        ANativeWindow_release(w->nw);
-        w->nw = NULL;
+    struct wl_surf *root = surf_get(c, w->surf_id);
+    if (w->focused) focus_win_keyboard(w);
+    cursor_on_win_focus_change(w);
+    if (!w->nw || !root) return;
+    /* Desynchronized children can commit while the parent is hidden. */
+    if (root->c_stack.n || root->p_stack.n) {
+        w->needs_attach_flush = 1;
+        w->needs_resync = 1;
     }
+    if (surf_tree_has_frame_cb(c, root, 0)) win_request_vsync_locked(w);
+}
+
+/* Client unmap and role destruction end the same content lifetime. The
+ * Android target, its attach sequence and its focus belong to the host. */
+static void retire_win_content_locked(struct wl_win *w, int destroying) {
+    struct wl_client *c = &g_clients[w->client_idx];
+    int wi = (int)(w - g_wins);
+    win_mailbox_discard(c, w, c->in_use && !c->dead);
+    /* Detach keeps last_slot for Android surface recreation. Retire the
+     * layer itself here so a late transaction cannot reach the next map. */
+    if (w->gpu) wlgpu_win_set_tx_wake(w->gpu, 0, 0);
+    defer_destroy_gpu_win(&w->gpu);
+    w->ext_vsync_armed = 0;
+    w->ext_vsync_last_us = w->ext_vsync_next_us = 0;
+    w->ext_tx_seen_seq = 0;
+    w->needs_attach_flush = w->needs_resync = 0;
+    w->geom_gen++;
     if (c->in_use) {
         cancel_win_touches(c, w);
         ptr_gesture_cancel_for_root(c, w->surf_id, now_ms());
@@ -429,27 +567,61 @@ void destroy_win(struct wl_win *w, int notify_java) {
         }
         ptr_constraints_deactivate_root(c, w->surf_id, !c->dead);
         sync_client_ptr_locks(c);
-        invalidate_client_ptr_view_locked(c, wid);
+        invalidate_client_ptr_view_locked(c, w->win_id);
         if (c->focused_ptr_surf && surf_in_root(c, c->focused_ptr_surf, w->surf_id)) {
-            release_client_ptr_buttons(c, now_ms());
+            send_pointer_leave(c, c->focused_ptr_surf);
             c->focused_ptr_surf = 0;
-            c->ptr_pos_valid = 0;
-            c->ptr_view_valid = 0;
         }
+        w->has_saved_ptr = w->has_last_ptr = 0;
+        w->saved_ptr_surf = 0;
         tablet_leave_root(c, w->surf_id, !c->dead);
-        struct wl_surf *s = surf_get(c, w->surf_id);
-        if (s) {
-            pres_discard_tree(c, s, 1, 0);
-            detach_sub_tree(c, s, 0);
-            s->win_idx = -1;
-            s->has_role = 0;
-        }
+        struct wl_surf *root = surf_get(c, w->surf_id);
+        pres_discard_tree(c, root, destroying, 0);
+        detach_sub_tree(c, root, 0);
     }
     dnd_on_win_destroy(wi, c->in_use && !c->dead);
+}
+
+void win_unmap_content_locked(struct wl_win *w) {
+    reset_toplevel(w);
+    dismiss_win_popups((int)(w - g_wins));
+    retire_win_content_locked(w, 0);
+    cursor_on_win_focus_change(w);
+    if (w->stream_active && !w->stream_culled) {
+        wlgpu_stream_sink_mark_dirty();
+        queue_cb_desktop_vsync_locked();
+    }
+}
+
+void destroy_win(struct wl_win *w, int notify_java) {
+    if (!w || !w->in_use) return;
+    int wi = (int)(w - g_wins);
+    for (int i = 0; i < MAX_POPUPS; i++) {
+        if (g_popups[i].in_use && g_popups[i].win_idx == wi) destroy_popup(&g_popups[i], notify_java);
+    }
+    int wid = w->win_id;
+    int was_host_opened = w->host_opened;
+    w->stream_active = 0;
+    w->stream_culled = 0;
+    cursor_on_win_destroy(wid);
+    struct wl_client *c = &g_clients[w->client_idx];
+    retire_win_content_locked(w, 1);
+    if (w->nw) {
+        ANativeWindow_release(w->nw);
+        w->nw = NULL;
+    }
+    if (c->in_use) {
+        struct wl_surf *s = surf_get(c, w->surf_id);
+        if (s) {
+            s->win_idx = -1;
+            s->xdg.stage = WL_XDG_STAGE_INITIAL;
+            xdg_surface_reset_queue(&s->xdg);
+        }
+    }
     for (int i = 0; i < MAX_WINS; i++) {
         if (i != wi && g_wins[i].in_use && g_wins[i].parent_win_id == wid) {
             g_wins[i].parent_win_id = 0;
-            if (notify_java && g_wins[i].mapped) {
+            if (notify_java && win_host_opened(&g_wins[i])) {
                 queue_cb_ints(CB_PARENT, g_wins[i].win_id, 0, 0, 0, 0, 0);
             }
         }
@@ -458,7 +630,7 @@ void destroy_win(struct wl_win *w, int notify_java) {
     w->dialog_modal = 0;
     memset(w, 0, sizeof(*w));
     if (c->in_use && !c->dead) sync_client_output_scale(c);
-    if (notify_java && was_mapped) queue_cb(CB_CLOSE, wid, NULL, NULL);
+    if (notify_java && was_host_opened) queue_cb(CB_CLOSE, wid, NULL, NULL);
 }
 
 static void send_output_geom_mode(struct wl_client *c, uint32_t oid) {

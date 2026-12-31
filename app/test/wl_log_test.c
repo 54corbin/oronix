@@ -306,6 +306,7 @@ static void test_send_error_and_first_frame_logging(void) {
     ANativeWindow nw1 = { .dummy = 10 };
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_wl_jni_env, g_cls, wid1, (jobject)&nw1, 320, 240, 320, 240, 120, 0) == JNI_TRUE);
+    wl_test_ack_configure(cidx, 20);
 
     wl_test_create_shm_buf(cidx, 4, 100, 101, 320, 240, 0, 0x00112233U, 1, 1);
     wl_test_send_u32_1(cidx, 3, 1, 40); /* create_region(40) */
@@ -350,6 +351,7 @@ static void test_send_error_and_first_frame_logging(void) {
     ANativeWindow nw2 = { .dummy = 11 };
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_wl_jni_env, g_cls, wid2, (jobject)&nw2, 640, 480, 640, 480, 120, 0) == JNI_TRUE);
+    wl_test_ack_configure(cidx, 30);
 
     wl_test_create_dmabuf(cidx, 6, 110, 111, 640, 480, 0x34325241U /* ARGB8888 */, 1, 1);
     /* Force first frame through mailbox drain to verify deferred path also logs once */

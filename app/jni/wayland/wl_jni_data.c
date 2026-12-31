@@ -179,7 +179,7 @@ Java_today_honkai_oronix_WaylandServer_nativeDndEnter(JNIEnv *env, jclass cls, j
     }
 
     pthread_mutex_lock(&g_lock);
-    struct wl_win *win = find_win(winId);
+    struct wl_win *win = find_mapped_win(winId);
     struct wl_client *c = (win && win->in_use && win->client_idx >= 0 && win->client_idx < MAX_CLIENTS)
                           ? &g_clients[win->client_idx] : NULL;
     uint8_t dev_ver = 0;
@@ -247,7 +247,7 @@ Java_today_honkai_oronix_WaylandServer_nativeDndMotion(JNIEnv *env, jclass cls, 
     jboolean accepted = JNI_FALSE;
     pthread_mutex_lock(&g_lock);
     if (g_dnd.active && g_dnd.win_id == winId) {
-        struct wl_win *win = find_win(winId);
+        struct wl_win *win = find_mapped_win(winId);
         struct wl_client *c = (win && win->in_use && win->client_idx == g_dnd.client_idx)
                               ? &g_clients[g_dnd.client_idx] : NULL;
         struct wl_obj *dev = (c && c->in_use && !c->dead) ? obj_get(c, g_dnd.data_dev_id) : NULL;
@@ -385,7 +385,7 @@ Java_today_honkai_oronix_WaylandServer_nativeDndDrop(JNIEnv *env, jclass cls, ji
     }
 
     pthread_mutex_lock(&g_lock);
-    struct wl_win *win = find_win(winId);
+    struct wl_win *win = find_mapped_win(winId);
     struct wl_client *c = (win && win->in_use && win->client_idx >= 0 && win->client_idx < MAX_CLIENTS)
                           ? &g_clients[win->client_idx] : NULL;
     uint8_t dev_ver = 0;
