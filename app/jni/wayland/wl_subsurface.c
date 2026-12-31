@@ -226,7 +226,7 @@ void restack_and_sync_tree(struct wl_client *c, struct wl_surf *root, int send_s
         struct wl_popup *p = &g_popups[host_popup_idx];
         ANativeWindow *pnw = popup_host_nw(p);
         int32_t dx, dy, dw, dh;
-        if (p->gpu && pnw && popup_root_disp_rect(h.win, p, root, h.s120, &dx, &dy, &dw, &dh)) {
+        if (h.mapped && p->gpu && pnw && popup_root_disp_rect(h.win, p, root, h.s120, &dx, &dy, &dw, &dh)) {
             struct rect_op *op = &ops[nops++];
             op->gw = p->gpu;
             wlgpu_win_ref(op->gw);
@@ -293,6 +293,33 @@ void detach_sub_tree(struct wl_client *c, struct wl_surf *s, int depth) {
     collect_detach_sub_tree(c, s, NULL, depth);
 }
 
+void sub_release_held(struct wl_client *c, struct wl_sub *sub, const struct shm_buf *replacement) {
+    if (!sub->held_buf) return;
+    if (sub->held_buf != replacement) release_buf_if_live(c, sub->held_buf_id, sub->held_buf);
+    buf_unref(sub->held_buf);
+    sub->held_buf = NULL;
+    sub->held_buf_id = 0;
+    pres_discard_list(c, sub->held_pres_fb, &sub->held_pres_n);
+}
+
+static void flush_held_sub(struct wl_client *c, int cidx, struct wl_surf *s) {
+    struct surf_host h;
+    if (!find_surf_host(c, s, &h) || !h.mapped || !h.nw) return;
+    struct wl_sub *sub = s->sub;
+    uint32_t sid = s->id, bid = sub->held_buf_id;
+    struct shm_buf *buf = sub->held_buf;
+    sub->held_buf = NULL;
+    sub->held_buf_id = 0;
+    uint32_t fb[MAX_PRES_FBS];
+    int n = 0, need_vsync = 0;
+    pres_take_list(fb, &n, sub->held_pres_fb, &sub->held_pres_n);
+    enum sub_pres_rc rc = present_sub_buffer(c, cidx, s, buf, bid);
+    buf_unref(buf);
+    s = c->in_use && !c->dead ? surf_get(c, sid) : NULL;
+    sub_finish_pres_commit(c, s, 1, rc, fb, &n, &need_vsync);
+    if (need_vsync && find_surf_host(c, s, &h) && h.mapped) win_request_vsync_locked(h.win);
+}
+
 void flush_attached_subs(struct wl_client *c, int cidx, struct wl_surf *s, int depth) {
     if (!c || !c->in_use || c->dead || !s || depth >= MAX_SUB_DEPTH) return;
     uint32_t snap_sid = s->id;
@@ -301,8 +328,8 @@ void flush_attached_subs(struct wl_client *c, int cidx, struct wl_surf *s, int d
         if (cid == s->id) continue;
         struct wl_surf *cs = surf_get(c, cid);
         if (!cs || !cs->sub) continue;
-        if (cs->sub->has_cached && !cs->sub->has_sync_cached) {
-            apply_sub_cached(c, cidx, cs, depth + 1);
+        if (cs->sub->held_buf) {
+            flush_held_sub(c, cidx, cs);
             if (!c->in_use || c->dead) return;
             s = surf_get(c, snap_sid);
             if (!s) return;
@@ -347,6 +374,8 @@ void pres_discard_tree(struct wl_client *c, struct wl_surf *s, int include_pendi
     if (s->c_pres_n > 0) pres_discard_list(c, s->c_pres_fb, &s->c_pres_n);
     if (include_pending && s->p_pres_n > 0) pres_discard_list(c, s->p_pres_fb, &s->p_pres_n);
     if (s->sub) {
+        if (include_pending) sub_release_held(c, s->sub, NULL);
+        else if (s->sub->held_pres_n > 0) pres_discard_list(c, s->sub->held_pres_fb, &s->sub->held_pres_n);
         if (s->sub->cached_pres_n > 0) {
             pres_discard_list(c, s->sub->cached_pres_fb, &s->sub->cached_pres_n);
         }
@@ -378,7 +407,7 @@ static void sub_free_cached(struct wl_client *c, struct wl_sub *sub) {
     if (sub->cached_pres_n > 0) {
         pres_discard_list(c, sub->cached_pres_fb, &sub->cached_pres_n);
     }
-    sub->has_cached = sub->has_sync_cached = sub->has_cached_src = sub->has_cached_dst =
+    sub->has_cached = sub->has_cached_src = sub->has_cached_dst =
         sub->has_cached_scale = sub->has_cached_input = sub->has_cached_opaque = 0;
 }
 
@@ -408,6 +437,7 @@ void sub_detach_and_free(struct wl_client *c, struct wl_sub *sub) {
         dnd_on_surface_destroy((int)(c - g_clients), s->id, !c->dead);
     }
     sub_mailbox_discard(c, sub, !c->dead);
+    sub_release_held(c, sub, NULL);
     sub_free_cached(c, sub);
     free(sub);
     if (ps) {
@@ -421,11 +451,12 @@ enum sub_pres_rc present_sub_buffer(struct wl_client *c, int cidx, struct wl_sur
     if (!c || !c->in_use || c->dead || !s) return SUB_PRES_FAILED;
     int deferred = 0;
     uint32_t snap_sid = s->id;
+    if (s->sub) sub_release_held(c, s->sub, buf);
     if (!buf) {
         if (s->sub) sub_mailbox_discard(c, s->sub, 1);
         s->sub_mapped = 0;
         s->c_bw = s->c_bh = 0;
-        s->has_committed_buf = 0;
+        s->buffer_state = WL_BUF_NONE;
         if (s->sub_layer) {
             struct wlgpu_win *gw = s->sub_layer;
             wlgpu_win_ref(gw);
@@ -445,7 +476,7 @@ enum sub_pres_rc present_sub_buffer(struct wl_client *c, int cidx, struct wl_sur
     }
     s->c_bw = buf->w;
     s->c_bh = buf->h;
-    s->has_committed_buf = 1;
+    s->buffer_state = WL_BUF_COMMITTED;
     s->sub_mapped = 1;
     struct surf_host h;
     int32_t lw = 0, lh = 0;
@@ -494,7 +525,6 @@ enum sub_pres_rc present_sub_buffer(struct wl_client *c, int cidx, struct wl_sur
                 .nonblock = 1, .max_busy = 3, .flush_on_release = 0,
                 .skip_release_on_busy = 1,
                 .stream_culled = sub_culled,
-                .live_win_idx = -1, .live_popup_idx = -1,
             };
             rc = present_dmabuf_unlocked(&req);
             deferred = req.out_released;
@@ -568,17 +598,10 @@ enum sub_pres_rc present_sub_buffer(struct wl_client *c, int cidx, struct wl_sur
         return res;
     } else if (s->sub) {
         sub_mailbox_discard(c, s->sub, 1);
-        /* Hold latest buffer until host ANativeWindow attaches (e.g. popup or unattached toplevel) */
-        if (s->sub->has_cached_buf) {
-            release_buf_if_live(c, s->sub->cached_buf_id, s->sub->cached_buf);
-            buf_unref(s->sub->cached_buf);
-        }
+        s->sub->held_buf = buf;
+        s->sub->held_buf_id = buf_id;
         buf->refs++;
-        s->sub->cached_buf = buf;
-        s->sub->cached_buf_id = buf_id;
-        s->sub->has_cached_buf = 1;
-        s->sub->has_cached = 1;
-        return SUB_PRES_CACHED;
+        return SUB_PRES_HELD;
     }
     if (!deferred && c->in_use && !c->dead) release_buf_if_live(c, buf_id, buf);
     return SUB_PRES_FAILED;
@@ -611,19 +634,16 @@ void sub_finish_pres_commit(struct wl_client *c, struct wl_surf *s, int has_buf,
             }
             break;
         }
-        case SUB_PRES_CACHED:
+        case SUB_PRES_HELD:
             pres_discard_list(c, s->c_pres_fb, &s->c_pres_n);
-            if (s->sub && s->sub->has_cached_buf) {
-                if (*pn > 0) {
-                    pres_move_list(c, s->sub->cached_pres_fb, &s->sub->cached_pres_n, pfb, pn);
-                } else {
-                    pres_discard_list(c, s->sub->cached_pres_fb, &s->sub->cached_pres_n);
-                }
+            if (s->sub && s->sub->held_buf) {
+                pres_take_list(s->sub->held_pres_fb, &s->sub->held_pres_n, pfb, pn);
             } else {
                 pres_discard_list(c, pfb, pn);
             }
             break;
         case SUB_PRES_OK: {
+            s->buffer_state = WL_BUF_ACCEPTED;
             struct surf_host h;
             if (s->sub_mapped && sub_in_committed_tree(c, s) &&
                 find_surf_host(c, s, &h) && h.mapped && win_can_present_vsync(h.win)) {
@@ -644,15 +664,19 @@ void sub_finish_pres_commit(struct wl_client *c, struct wl_surf *s, int has_buf,
             pres_discard_list(c, pfb, pn);
             break;
         }
+    } else if (*pn > 0 && s->sub && s->sub->held_buf) {
+        pres_move_list(c, s->sub->held_pres_fb, &s->sub->held_pres_n, pfb, pn);
     } else if (*pn > 0) {
         struct surf_host h;
         if (s->sub_mapped && sub_in_committed_tree(c, s) &&
             find_surf_host(c, s, &h) && h.mapped && win_can_present_vsync(h.win)) {
             if (s->sub && s->sub->mb_buf) {
                 pres_move_list(c, s->sub->mb_pres_fb, &s->sub->mb_pres_n, pfb, pn);
-            } else {
+            } else if (s->buffer_state == WL_BUF_ACCEPTED) {
                 pres_move_list(c, s->c_pres_fb, &s->c_pres_n, pfb, pn);
                 if (need_pres_vsync) *need_pres_vsync = 1;
+            } else {
+                pres_discard_list(c, pfb, pn);
             }
         } else {
             pres_discard_list(c, pfb, pn);
@@ -725,7 +749,6 @@ void drain_sub_mailboxes(void) {
                 .nonblock = (age < 500U), .max_busy = 3,
                 .flush_on_release = 1, .skip_release_on_busy = 1,
                 .stream_culled = sub_culled,
-                .live_win_idx = -1, .live_popup_idx = -1,
             };
             int rc = present_dmabuf_unlocked(&req);
 
@@ -772,6 +795,7 @@ void drain_sub_mailboxes(void) {
                     }
                 }
                 struct surf_host h2;
+                if (s && s->sub && s->sub_mapped) s->buffer_state = WL_BUF_ACCEPTED;
                 if (s && s->sub && s->sub_mapped && sub_in_committed_tree(c, s) &&
                     find_surf_host(c, s, &h2) && h2.mapped && win_can_present_vsync(h2.win)) {
                     int prev_pres = s->c_pres_n;
@@ -819,7 +843,7 @@ static void flush_sync_child_caches(struct wl_client *c, int cidx, struct wl_sur
         if (cid == s->id) continue;
         struct wl_surf *cs = surf_get(c, cid);
         if (!cs || !cs->sub) continue;
-        if (cs->sub->has_sync_cached) {
+        if (cs->sub->has_cached) {
             apply_sub_cached(c, cidx, cs, depth + 1);
             if (need_geom) *need_geom = 1;
         } else {
@@ -840,7 +864,7 @@ static void flush_desync_child_caches_rec(struct wl_client *c, int cidx, struct 
         if (cid == s->id) continue;
         struct wl_surf *cs = surf_get(c, cid);
         if (!cs || !cs->sub || cs->sub->sync) continue;
-        if (cs->sub->has_sync_cached) {
+        if (cs->sub->has_cached) {
             apply_sub_cached(c, cidx, cs, depth + 1);
             if (need_geom) *need_geom = 1;
             if (!c->in_use || c->dead) return;
@@ -913,6 +937,14 @@ void commit_child_subsurfaces(struct wl_client *c, int cidx, struct wl_surf *s, 
             s = surf_get(c, snap_sid);
             if (!s) return;
         }
+    }
+    /* Attachment may already have drained before a new desynchronized
+     * child and its descendants entered the committed stack. */
+    if (need_restack) {
+        flush_attached_subs(c, cidx, s, depth);
+        if (!c->in_use || c->dead) return;
+        s = surf_get(c, snap_sid);
+        if (!s) return;
     }
     if (need_geom || need_restack) {
         struct surf_host h;
@@ -1165,7 +1197,6 @@ void apply_sub_cached(struct wl_client *c, int cidx, struct wl_surf *s, int dept
         sub->has_cached_opaque = 0;
     }
     ptr_constraints_on_surface_commit(c, s->id);
-    int was_sync_cached = sub->has_sync_cached;
     int has_buf = sub->has_cached_buf;
     struct shm_buf *buf = sub->cached_buf;
     uint32_t buf_id = sub->cached_buf_id;
@@ -1178,7 +1209,6 @@ void apply_sub_cached(struct wl_client *c, int cidx, struct wl_surf *s, int dept
     int pn = 0;
     pres_take_list(pfb, &pn, sub->cached_pres_fb, &sub->cached_pres_n);
     sub->has_cached = 0;
-    sub->has_sync_cached = 0;
 
     {
         uint32_t eff_bw = has_buf ? (buf ? buf->w : 0U) : s->c_bw;
@@ -1220,7 +1250,5 @@ void apply_sub_cached(struct wl_client *c, int cidx, struct wl_surf *s, int dept
         struct surf_host h;
         if (find_surf_host(c, s, &h) && h.nw && h.win && h.win->in_use) win_request_vsync_locked(h.win);
     }
-    if (was_sync_cached) {
-        commit_child_subsurfaces(c, cidx, s, depth + 1);
-    }
+    commit_child_subsurfaces(c, cidx, s, depth + 1);
 }

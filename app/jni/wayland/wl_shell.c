@@ -397,8 +397,19 @@ void xdg_surface_unmap_reset_locked(struct wl_xdg_surface *xs) {
     xs->committed_ack = (struct wl_xdg_cfg_entry){0};
 }
 
+static void reparent_children(const struct wl_win *w, int notify_java) {
+    for (int i = 0; i < MAX_WINS; i++) {
+        struct wl_win *child = &g_wins[i];
+        if (!child->in_use || child->parent_win_id != w->win_id) continue;
+        child->parent_win_id = w->parent_win_id;
+        if (notify_java && win_host_opened(child)) {
+            queue_cb_ints(CB_PARENT, child->win_id, child->parent_win_id, 0, 0, 0, 0);
+        }
+    }
+}
+
 static void reset_toplevel(struct wl_win *w) {
-    int wi = (int)(w - g_wins);
+    reparent_children(w, 1);
     int wid = w->win_id;
     int old_parent = w->parent_win_id;
     int was_modal = w->dialog_modal;
@@ -415,16 +426,6 @@ static void reset_toplevel(struct wl_win *w) {
     w->deco_mode_sent = WL_DECO_MODE_UNSET;
     /* The WM owns the current desktop layout, including activation and tiling. */
     w->dialog_modal = 0;
-
-    /* Per xdg_toplevel spec: reparent children of an unmapped toplevel to its parent. */
-    for (int i = 0; i < MAX_WINS; i++) {
-        if (i != wi && g_wins[i].in_use && g_wins[i].parent_win_id == wid) {
-            g_wins[i].parent_win_id = old_parent;
-            if (win_host_opened(&g_wins[i])) {
-                queue_cb_ints(CB_PARENT, g_wins[i].win_id, old_parent, 0, 0, 0, 0);
-            }
-        }
-    }
 
     if (win_host_opened(w)) {
         if (old_parent != 0) queue_cb_ints(CB_PARENT, wid, 0, 0, 0, 0, 0);
@@ -630,14 +631,7 @@ void destroy_win(struct wl_win *w, int notify_java) {
             xdg_surface_reset_queue(&s->xdg);
         }
     }
-    for (int i = 0; i < MAX_WINS; i++) {
-        if (i != wi && g_wins[i].in_use && g_wins[i].parent_win_id == wid) {
-            g_wins[i].parent_win_id = 0;
-            if (notify_java && win_host_opened(&g_wins[i])) {
-                queue_cb_ints(CB_PARENT, g_wins[i].win_id, 0, 0, 0, 0, 0);
-            }
-        }
-    }
+    reparent_children(w, notify_java);
     w->dialog_id = 0;
     w->dialog_modal = 0;
     memset(w, 0, sizeof(*w));

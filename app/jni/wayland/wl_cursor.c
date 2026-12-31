@@ -639,11 +639,11 @@ void cursor_commit_surface(int cidx, struct wl_client *c, struct wl_surf *s,
             cursor_surf_clear_staging(c, s);
             s->c_bw = 0;
             s->c_bh = 0;
-            s->has_committed_buf = 0;
+            s->buffer_state = WL_BUF_NONE;
             s->cursor_buf_ver++;
             if (is_active_cur) cursor_on_client_change(c, 1);
         } else if (pbuf->is_dmabuf) {
-            s->has_committed_buf = 1;
+            s->buffer_state = WL_BUF_COMMITTED;
             struct wl_win *cwin = (g_cursor.enabled && g_cursor.win_id > 0) ? find_win(g_cursor.win_id) : NULL;
             int forced_reticle = (g_cursor.active_src == WL_CURSOR_SRC_TABLET &&
                                   g_cursor.tablet_cursor_mode == WL_TABLET_CURSOR_RETICLE);
@@ -682,7 +682,7 @@ void cursor_commit_surface(int cidx, struct wl_client *c, struct wl_surf *s,
             }
         } else {
             /* SHM buffer: copy to immutable premultiplied RGBA8888 outside g_lock, then release immediately */
-            s->has_committed_buf = 1;
+            s->buffer_state = WL_BUF_COMMITTED;
             struct shm_map *map = (pbuf->pool && pbuf->pool->map && pbuf->pool->map->data)
                                   ? pbuf->pool->map : NULL;
             int32_t bsx = 0, bsy = 0, bsw = 0, bsh = 0;
@@ -896,7 +896,6 @@ static int cursor_upload_dmabuf_unlocked(int snap_wid, int cidx, struct wl_clien
         .z_order = CURSOR_Z, .hz = 0.0f,
         .sx = bsx, .sy = bsy, .sw = bsw, .sh = bsh,
         .nonblock = 0, .flush_on_release = 1,
-        .live_win_idx = -1, .live_popup_idx = -1,
     };
     int rc = present_dmabuf_unlocked(&req);
     buf_unref(db);

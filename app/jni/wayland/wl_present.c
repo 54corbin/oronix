@@ -230,6 +230,18 @@ void present_shm_layer(struct wl_client *c, struct wlgpu_win **layer, ANativeWin
                                sx, sy, sw, sh);
 }
 
+void complete_pending_rel(int index) {
+    struct pending_rel entry = g_rels[index];
+    g_rels[index] = g_rels[--g_nrels];
+    if (entry.cidx >= 0) {
+        struct wl_client *c = &g_clients[entry.cidx];
+        release_buf_if_live(c, entry.buf_id, entry.buf);
+        if (c->in_use && !c->dead) client_flush(c);
+    }
+    buf_unref(entry.buf);
+    close(entry.fd);
+}
+
 int add_pending_rel(int fd, int cidx, uint32_t buf_id, struct shm_buf *buf) {
     if (g_nrels < MAX_PENDING_RELS) {
         buf->refs++;
@@ -299,15 +311,9 @@ int present_dmabuf_unlocked(struct dmabuf_present_req *req) {
 
     struct wl_client *c = &g_clients[req->cidx];
     int live = (c->in_use && !c->dead);
-    if (live && req->live_win_idx >= 0) {
-        struct wl_win *lw = &g_wins[req->live_win_idx];
-        live = (lw->in_use && lw->win_id == req->live_id);
-    }
-    if (live && req->live_popup_idx >= 0) {
-        struct wl_popup *lp = &g_popups[req->live_popup_idx];
-        live = (lp->in_use && lp->popup_id == req->live_id && !lp->done_sent);
-    }
-
+    /* wl_buffer.release belongs to the original client and buffer, even
+     * when the role disappears while the presentation lock is dropped.
+     * The fence completion checks both the resource ID and pointer. */
     int deferred = 0;
     if (done_fd >= 0) {
         deferred = add_pending_rel(done_fd, live ? req->cidx : -1, req->buf_id, req->buf);
@@ -321,48 +327,60 @@ int present_dmabuf_unlocked(struct dmabuf_present_req *req) {
     return rc;
 }
 
-static void drain_win_mailboxes(void) {
-    for (int i = 0; i < MAX_WINS; i++) {
-        struct wl_win *w = &g_wins[i];
-        if (!w->in_use || !w->mb_buf) continue;
-        int cidx = w->client_idx;
-        struct wl_client *c = &g_clients[cidx];
-        if (!c->in_use || c->dead) {
-            win_mailbox_discard(c, w, 0);
-            continue;
+/* The same slot holds the current root commit until a target is available
+ * or a busy dmabuf can be retried. Pop before dropping g_lock. A NULL
+ * need_vsync means the server loop is draining a deferred submission. */
+static int present_root(struct wl_win *w, int *need_vsync) {
+    int flush = !need_vsync;
+    int i = (int)(w - g_wins);
+    int cidx = w->client_idx;
+    struct wl_client *c = &g_clients[cidx];
+    int snap_win_id = w->win_id;
+    uint32_t snap_surf_id = w->surf_id;
+    uint32_t snap_geom = w->geom_gen;
+    uint32_t snap_attach_seq = w->attach_seq;
+    struct wl_surf *s = surf_get(c, w->surf_id);
+    int had_gpu = (w->gpu != NULL);
+    int32_t dx, dy, dw, dh;
+    win_root_disp_rect(c, w, s, &dx, &dy, &dw, &dh);
+    float hz = win_target_refresh_hz(w);
+    uint32_t ts_ms = w->mb_ts_ms;
+    if (s->buffer_state == WL_BUF_WAITING_TARGET) {
+        /* No previous target owns this buffer. Start the busy interval now. */
+        ts_ms = now_ms();
+        s->buffer_state = WL_BUF_COMMITTED;
+    }
+    uint32_t age = (uint32_t)(now_ms() - ts_ms);
+
+    /* Pop mailbox entry under g_lock so concurrent nativeDetachSurface cannot double-release it. */
+    struct shm_buf *mb = w->mb_buf;
+    uint32_t mb_id = w->mb_buf_id;
+    int32_t sx = w->mb_sx, sy = w->mb_sy, sw = w->mb_sw, sh = w->mb_sh;
+    uint32_t mb_pfb[MAX_PRES_FBS];
+    int mb_pn = 0;
+    pres_take_list(mb_pfb, &mb_pn, w->mb_pres_fb, &w->mb_pres_n);
+    w->mb_buf = NULL;
+    w->mb_buf_id = 0;
+    w->mb_sx = w->mb_sy = w->mb_sw = w->mb_sh = 0;
+    w->mb_ts_ms = 0;
+
+    int surf_opaque = surf_is_fully_opaque(s);
+    int eff_opaque = (buf_format_is_opaque(mb) || surf_opaque) ? 1 : 0;
+
+    int rc;
+    if (!mb->is_dmabuf) {
+        struct wlgpu_win *gw = wlgpu_win_ensure(&w->gpu);
+        if (gw) {
+            wlgpu_win_set_tx_wake(gw, w->external_vsync, w->ext_vsync_armed);
+            wlgpu_win_set_stream_culled(gw, w->stream_active && w->stream_culled);
         }
-        if (!w->nw) {
-            win_mailbox_discard(c, w, 1);
-            client_flush(c);
-            continue;
+        rc = present_shm_opaque_unlocked(c, &w->gpu, w->nw, dx, dy, dw, dh,
+                                         DMABUF_BASE_Z, hz, mb, sx, sy, sw, sh, surf_opaque);
+        if (c->in_use && !c->dead) {
+            release_buf_if_live(c, mb_id, mb);
+            if (flush) client_flush(c);
         }
-        int snap_win_id = w->win_id;
-        uint32_t snap_surf_id = w->surf_id;
-        uint32_t snap_geom = w->geom_gen;
-        uint32_t snap_attach_seq = w->attach_seq;
-        struct wl_surf *s = surf_get(c, w->surf_id);
-        int had_gpu = (w->gpu != NULL);
-        int32_t dx, dy, dw, dh;
-        win_root_disp_rect(c, w, s, &dx, &dy, &dw, &dh);
-        float hz = win_target_refresh_hz(w);
-        uint32_t ts_ms = w->mb_ts_ms;
-        uint32_t age = (uint32_t)(now_ms() - ts_ms);
-
-        /* Pop mailbox entry under g_lock so concurrent nativeDetachSurface cannot double-release it. */
-        struct shm_buf *mb = w->mb_buf;
-        uint32_t mb_id = w->mb_buf_id;
-        int32_t sx = w->mb_sx, sy = w->mb_sy, sw = w->mb_sw, sh = w->mb_sh;
-        uint32_t mb_pfb[MAX_PRES_FBS];
-        int mb_pn = 0;
-        pres_take_list(mb_pfb, &mb_pn, w->mb_pres_fb, &w->mb_pres_n);
-        w->mb_buf = NULL;
-        w->mb_buf_id = 0;
-        w->mb_sx = w->mb_sy = w->mb_sw = w->mb_sh = 0;
-        w->mb_ts_ms = 0;
-
-        int surf_opaque = surf_is_fully_opaque(s);
-        int eff_opaque = (buf_format_is_opaque(mb) || surf_opaque) ? 1 : 0;
-
+    } else {
         struct dmabuf_present_req req = {
             .c = c, .cidx = cidx, .layer = &w->gpu, .nw = w->nw,
             .buf = mb, .buf_id = mb_id,
@@ -373,78 +391,125 @@ static void drain_win_mailboxes(void) {
             .nonblock = (age < 500U), .max_busy = 3,
             .ext_vsync = w->external_vsync, .ext_vsync_armed = w->ext_vsync_armed,
             .stream_culled = (w->stream_active && w->stream_culled) ? 1 : 0,
-            .flush_on_release = 1, .skip_release_on_busy = 1,
-            .live_win_idx = i, .live_popup_idx = -1, .live_id = snap_win_id,
+            .flush_on_release = flush, .skip_release_on_busy = 1,
         };
-        int rc = present_dmabuf_unlocked(&req);
+        rc = present_dmabuf_unlocked(&req);
+    }
 
-        w = &g_wins[i];
-        c = &g_clients[cidx];
-        int win_live = (c->in_use && !c->dead && w->in_use && w->win_id == snap_win_id);
-        int same_attach = (win_live && w->attach_seq == snap_attach_seq);
-        if (rc == WLGPU_PRESENT_BUSY) {
-            if (win_live && w->nw && same_attach && !w->mb_buf) {
-                w->mb_buf = mb;
-                w->mb_buf_id = mb_id;
-                w->mb_sx = sx; w->mb_sy = sy; w->mb_sw = sw; w->mb_sh = sh;
-                w->mb_ts_ms = ts_ms;
-                if (mb_pn > 0) {
-                    if (win_can_present_vsync(w)) {
-                        pres_move_list(c, w->mb_pres_fb, &w->mb_pres_n, mb_pfb, &mb_pn);
-                    } else {
-                        pres_discard_list(c, mb_pfb, &mb_pn);
-                        client_flush(c);
-                    }
-                }
-                continue;
-            }
-            pres_discard_list(c, mb_pfb, &mb_pn);
-            if (c->in_use && !c->dead) {
-                release_buf_if_live(c, mb_id, mb);
-                client_flush(c);
-            }
-            buf_unref(mb);
-            continue;
-        }
-
-        if (rc == 1 && win_live && same_attach) {
-            win_log_first_frame_locked(w, mb, eff_opaque);
-            wl_hud_record_frame(w, 0, WL_HUD_MODE_DMABUF);
-            if (w->stream_active && !w->stream_culled) {
-                queue_cb_desktop_vsync_locked();
-            }
-            s = surf_get(c, snap_surf_id);
-            if (s && win_can_present_vsync(w)) {
-                int prev_pres = s->c_pres_n;
-                if (mb_pn > 0) {
-                    pres_move_list(c, s->c_pres_fb, &s->c_pres_n, mb_pfb, &mb_pn);
+    w = &g_wins[i];
+    c = &g_clients[cidx];
+    int win_live = (c->in_use && !c->dead && w->in_use && w->win_id == snap_win_id);
+    int same_attach = (win_live && w->attach_seq == snap_attach_seq);
+    if (mb->is_dmabuf && rc == WLGPU_PRESENT_BUSY) {
+        if (win_live && w->nw && same_attach && !w->mb_buf) {
+            w->mb_buf = mb;
+            w->mb_buf_id = mb_id;
+            w->mb_sx = sx; w->mb_sy = sy; w->mb_sw = sw; w->mb_sh = sh;
+            w->mb_ts_ms = ts_ms;
+            if (mb_pn > 0) {
+                if (win_can_present_vsync(w)) {
+                    pres_move_list(c, w->mb_pres_fb, &w->mb_pres_n, mb_pfb, &mb_pn);
                 } else {
-                    pres_discard_list(c, s->c_pres_fb, &s->c_pres_n);
+                    pres_discard_list(c, mb_pfb, &mb_pn);
+                    client_flush(c);
                 }
-                if (s->c_pres_n > 0) win_request_vsync_locked(w);
-                if (prev_pres > 0) client_flush(c);
-            } else {
-                int had_pres = (mb_pn > 0) || (s && s->c_pres_n > 0);
-                if (s) pres_discard_list(c, s->c_pres_fb, &s->c_pres_n);
-                pres_discard_list(c, mb_pfb, &mb_pn);
-                if (had_pres && c->in_use && !c->dead) client_flush(c);
             }
-            if (!had_gpu && w->gpu && s && (s->c_stack.n > 0 || s->p_stack.n > 0)) {
-                s->stack_dirty = 1;
-                w->needs_resync = 1;
-            }
-            if (w->geom_gen != snap_geom) {
-                w->needs_resync = 1;
-            }
-        } else {
-            int had_mb_pres = (mb_pn > 0);
-            pres_discard_list(c, mb_pfb, &mb_pn);
-            if (had_mb_pres && c->in_use && !c->dead) client_flush(c);
-            if ((rc == 1 || rc == WLGPU_PRESENT_ABORTED) && win_live && w->geom_gen != snap_geom && w->nw) {
-                w->needs_resync = 1;
-            }
+            return 0;
+        }
+        pres_discard_list(c, mb_pfb, &mb_pn);
+        if (c->in_use && !c->dead) {
+            release_buf_if_live(c, mb_id, mb);
+            client_flush(c);
         }
         buf_unref(mb);
+        return 0;
+    }
+
+    int accepted = rc == 1 && win_live && same_attach;
+    if (accepted) {
+        win_log_first_frame_locked(w, mb, eff_opaque);
+        wl_hud_record_frame(w, 0, mb->is_dmabuf ? WL_HUD_MODE_DMABUF : WL_HUD_MODE_SC_SHM);
+        if (w->stream_active && !w->stream_culled) {
+            queue_cb_desktop_vsync_locked();
+        }
+        s = surf_get(c, snap_surf_id);
+        if (s) s->buffer_state = WL_BUF_ACCEPTED;
+        if (s && win_can_present_vsync(w)) {
+            int prev_pres = s->c_pres_n;
+            if (mb_pn > 0) {
+                pres_move_list(c, s->c_pres_fb, &s->c_pres_n, mb_pfb, &mb_pn);
+            } else {
+                pres_discard_list(c, s->c_pres_fb, &s->c_pres_n);
+            }
+            if (s->c_pres_n > 0) {
+                if (flush) win_request_vsync_locked(w);
+                else *need_vsync = 1;
+            }
+            if (prev_pres > 0) client_flush(c);
+        } else {
+            int had_pres = (mb_pn > 0) || (s && s->c_pres_n > 0);
+            if (s) pres_discard_list(c, s->c_pres_fb, &s->c_pres_n);
+            pres_discard_list(c, mb_pfb, &mb_pn);
+            if (had_pres && c->in_use && !c->dead) client_flush(c);
+        }
+        if (!had_gpu && w->gpu && s && (s->c_stack.n > 0 || s->p_stack.n > 0)) {
+            s->stack_dirty = 1;
+            w->needs_resync = 1;
+        }
+        if (w->geom_gen != snap_geom) {
+            w->needs_resync = 1;
+        }
+    } else {
+        int had_mb_pres = (mb_pn > 0);
+        pres_discard_list(c, mb_pfb, &mb_pn);
+        if (had_mb_pres && c->in_use && !c->dead) client_flush(c);
+        if ((rc == 1 || rc == WLGPU_PRESENT_ABORTED) && win_live && w->geom_gen != snap_geom && w->nw) {
+            w->needs_resync = 1;
+        }
+    }
+    buf_unref(mb);
+    return accepted;
+}
+
+int commit_root_buffer(struct wl_client *c, struct wl_win *w, struct wl_surf *s,
+                       uint32_t *feedback, int *count, int *need_vsync) {
+    struct shm_buf *buf = s->pending_buf;
+    int coalesce = buf && buf->is_dmabuf && w->mb_buf;
+    uint32_t since = coalesce ? w->mb_ts_ms : now_ms();
+    win_mailbox_discard(c, w, w->mb_buf != buf);
+    s->has_pending_buf = 0;
+    s->buffer_state = buf ? WL_BUF_COMMITTED : WL_BUF_NONE;
+    s->c_bw = buf ? buf->w : 0;
+    s->c_bh = buf ? buf->h : 0;
+    if (!buf) {
+        pres_discard_list(c, s->c_pres_fb, &s->c_pres_n);
+        pres_discard_list(c, feedback, count);
+        return 0;
+    }
+    w->mb_buf = buf;
+    w->mb_buf_id = s->pending_buf_id;
+    s->pending_buf = NULL;
+    s->pending_buf_id = 0;
+    surf_buf_src_rect(s, &w->mb_sx, &w->mb_sy, &w->mb_sw, &w->mb_sh);
+    w->mb_ts_ms = since;
+    if (w->stream_active && w->stream_culled) pres_discard_list(c, feedback, count);
+    else pres_take_list(w->mb_pres_fb, &w->mb_pres_n, feedback, count);
+    if (!w->nw) {
+        s->buffer_state = WL_BUF_WAITING_TARGET;
+        /* This new commit supersedes any slot retained across Android detach. */
+        defer_destroy_gpu_win(&w->gpu);
+        return 0;
+    }
+    return coalesce ? 0 : present_root(w, need_vsync);
+}
+
+static void drain_win_mailboxes(void) {
+    for (int i = 0; i < MAX_WINS; i++) {
+        struct wl_win *w = &g_wins[i];
+        if (!w->in_use || !w->mb_buf) continue;
+        struct wl_client *c = &g_clients[w->client_idx];
+        if (!c->in_use || c->dead) win_mailbox_discard(c, w, 0);
+        else if (w->nw) present_root(w, NULL);
     }
 }
 
@@ -488,7 +553,9 @@ void drain_pending_surface_ops(void) {
                                       g_wins[snap_pwi].in_use && g_wins[snap_pwi].win_id == snap_pwid)
                                      ? &g_wins[snap_pwi] : NULL;
                 int same_attach = (pw2 && pw2->attach_seq == snap_attach_seq);
-                if (rc == 1 && live && ps && popup_host_nw(p) && same_attach && win_can_present_vsync(pw2)) {
+                int accepted = rc == 1 && live && ps && popup_host_nw(p) && same_attach;
+                if (accepted) ps->buffer_state = WL_BUF_ACCEPTED;
+                if (accepted && win_can_present_vsync(pw2)) {
                     if (held_pn > 0) {
                         pres_move_list(c, ps->c_pres_fb, &ps->c_pres_n, held_pfb, &held_pn);
                     } else {

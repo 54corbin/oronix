@@ -206,18 +206,7 @@ static void retire_popup_content(struct wl_popup *p, struct gw_list *det) {
     }
 }
 
-void xdg_popup_unmap_content_locked(struct wl_popup *p) {
-    defer_destroy_gpu_win(&p->gpu);
-    retire_popup_content(p, NULL);
-    sync_win_popup_z_orders(p->win_idx);
-    if (p->win_idx >= 0 && g_wins[p->win_idx].stream_active) {
-        wlgpu_stream_sink_mark_dirty();
-        queue_cb_desktop_vsync_locked();
-    }
-}
-
-void dismiss_popup_tree_collect(int pidx, struct gw_list *det) {
-    if (pidx < 0 || pidx >= MAX_POPUPS || !g_popups[pidx].in_use) return;
+static void dismiss_popup_children(int pidx, struct gw_list *det) {
     /* Dismiss descendant popups topmost-first per xdg-shell spec */
     for (;;) {
         int best = -1;
@@ -229,6 +218,22 @@ void dismiss_popup_tree_collect(int pidx, struct gw_list *det) {
         if (best < 0) break;
         dismiss_popup_tree_collect(best, det);
     }
+}
+
+void xdg_popup_unmap_content_locked(struct wl_popup *p) {
+    dismiss_popup_children((int)(p - g_popups), NULL);
+    defer_destroy_gpu_win(&p->gpu);
+    retire_popup_content(p, NULL);
+    sync_win_popup_z_orders(p->win_idx);
+    if (p->win_idx >= 0 && g_wins[p->win_idx].stream_active) {
+        wlgpu_stream_sink_mark_dirty();
+        queue_cb_desktop_vsync_locked();
+    }
+}
+
+void dismiss_popup_tree_collect(int pidx, struct gw_list *det) {
+    if (pidx < 0 || pidx >= MAX_POPUPS || !g_popups[pidx].in_use) return;
+    dismiss_popup_children(pidx, det);
     struct wl_popup *p = &g_popups[pidx];
     if (p->done_sent) return;
     p->done_sent = 1;
@@ -426,7 +431,6 @@ int present_popup_buf(struct wl_client *c, int cidx, struct wl_popup *p,
                 .sx = sx, .sy = sy, .sw = sw, .sh = sh,
                 .nonblock = 0, .flush_on_release = 0,
                 .stream_culled = pop_culled,
-                .live_win_idx = -1, .live_popup_idx = pidx, .live_id = snap_pid,
             };
             rc = present_dmabuf_unlocked(&req);
             deferred = req.out_released;

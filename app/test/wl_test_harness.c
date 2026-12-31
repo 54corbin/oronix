@@ -288,6 +288,7 @@ int wlgpu_present_rect(struct wlgpu_win *gw, uint32_t expected_gen, ANativeWindo
     }
     int rc = g_wl_gpu.present_rect_rc;
     leave_op_lock(gw);
+    if (g_wl_gpu.ops.after_present_rect) g_wl_gpu.ops.after_present_rect();
     return rc;
 }
 

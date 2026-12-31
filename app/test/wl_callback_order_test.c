@@ -145,7 +145,7 @@ static void send_all(int fd, const void *data, size_t n) {
     }
 }
 
-static void expect_done(int fd, uint32_t id) {
+static uint32_t expect_serial(int fd, uint32_t id) {
     for (;;) {
         uint32_t h[2], body[256];
         assert(recv(fd, h, sizeof(h), MSG_WAITALL) == sizeof(h));
@@ -153,8 +153,8 @@ static void expect_done(int fd, uint32_t id) {
         assert(len <= sizeof(body));
         assert(recv(fd, body, len, MSG_WAITALL) == (ssize_t)len);
         if (h[0] == id) {
-            assert(h[1] == (12U << 16)); /* wl_callback.done */
-            return;
+            assert(h[1] == (12U << 16)); /* wl_callback.done or xdg_surface.configure */
+            return body[0];
         }
         assert(h[0] != 1 || (h[1] & 0xffff) != 0);
     }
@@ -165,7 +165,7 @@ static int connect_peer(void) {
     assert(fd >= 0 && !connect(fd, (struct sockaddr *)&addr, sizeof(addr)));
     uint32_t sync[] = {1, 12U << 16, 101};
     send_all(fd, sync, sizeof(sync));
-    expect_done(fd, 101);
+    expect_serial(fd, 101);
     return fd;
 }
 
@@ -275,21 +275,6 @@ static void send_with_fd(int fd, const void *data, size_t n, int send_fd) {
     assert(sent == (ssize_t)n);
 }
 
-static uint32_t expect_xdg_configure(int fd, uint32_t xdg_id) {
-    for (;;) {
-        uint32_t h[2], body[64];
-        assert(recv(fd, h, sizeof(h), MSG_WAITALL) == sizeof(h));
-        uint32_t sz = h[1] >> 16;
-        assert(sz >= 8 && !(sz & 3) && sz - 8 <= sizeof(body));
-        if (sz > 8) assert(recv(fd, body, sz - 8, MSG_WAITALL) == (ssize_t)(sz - 8));
-        if (h[0] == xdg_id && (h[1] & 0xffff) == 0) {
-            assert(sz == 12);
-            return body[0];
-        }
-        assert(h[0] != 1 || (h[1] & 0xffff) != 0);
-    }
-}
-
 static void test_short_lived(void) {
     start();
     int fd = connect_peer();
@@ -308,6 +293,11 @@ static void test_short_lived(void) {
     struct requests pre2 = {0};
     REQ(&pre2, 18, 0, 19, 0, 1, 1, 4, 0); /* wl_shm_pool.create_buffer(19, 0, 1, 1, 4, ARGB8888) */
     REQ(&pre2, 5, 6);
+    REQ(&pre2, 1, 0, 20);
+    send_all(fd, pre2.data, pre2.n * 4);
+    expect_serial(fd, 20);
+    wl_test_map_toplevel(g_wins[0].win_id);
+    pre2.n = 0;
     toplevel(&pre2, 8);
     REQ(&pre2, 10, 1, 7);                 /* parent */
     REQ(&pre2, 10, 2, 4, 0x636261);       /* title "abc" */
@@ -315,6 +305,11 @@ static void test_short_lived(void) {
     REQ(&pre2, 15, 1, 16, 10);
     REQ(&pre2, 16, 1);                    /* set_modal */
     REQ(&pre2, 8, 6);
+    REQ(&pre2, 1, 0, 21);
+    send_all(fd, pre2.data, pre2.n * 4);
+    expect_serial(fd, 21);
+    wl_test_map_toplevel(g_wins[1].win_id);
+    pre2.n = 0;
     REQ(&pre2, 4, 1, 11);                 /* positioner */
     REQ(&pre2, 11, 1, 36, 24);
     REQ(&pre2, 3, 0, 12);
@@ -322,7 +317,7 @@ static void test_short_lived(void) {
     REQ(&pre2, 13, 2, 14, 9, 11);         /* popup on child */
     REQ(&pre2, 12, 6);                    /* popup initial bufferless commit */
     send_all(fd, pre2.data, pre2.n * 4);
-    uint32_t pop_serial = expect_xdg_configure(fd, 13);
+    uint32_t pop_serial = expect_serial(fd, 13);
 
     /* Now preload title + popup ack/attach/commit/destroy + child/parent destroy in one burst
      * and pause on CB_TITLE so all live objects are destroyed before Java consumes the burst. */
@@ -345,16 +340,17 @@ static void test_short_lived(void) {
     pause_poll = 1;
     wake_server();
     wait_for(&paused);
-    assert(count == 10);
-    int parent = events[0].id, child = events[2].id;
+    assert(count == 12);
+    int parent = events[0].id, child = events[3].id;
     assert(parent != child && events[0].kind == CB_OPEN && events[1].kind == CB_MODAL);
-    assert(events[2].kind == CB_OPEN && events[2].arg && events[3].kind == CB_PARENT && events[3].arg == parent);
-    assert(events[4].kind == CB_MODAL && events[4].arg == WL_MODAL_EXPLICIT_TRUE);
-    assert(events[5].kind == CB_TITLE && events[5].arg == 123);
-    assert(events[6].kind == CB_POPUP_OPEN && events[6].arg == child);
-    assert(events[7].kind == CB_POPUP_CLOSE && events[7].id == events[6].id);
-    assert(events[8].kind == CB_CLOSE && events[8].id == child);
-    assert(events[9].kind == CB_CLOSE && events[9].id == parent);
+    assert(events[2].kind == CB_CLIENT_SIZE && events[6].kind == CB_CLIENT_SIZE);
+    assert(events[3].kind == CB_OPEN && events[3].arg && events[4].kind == CB_PARENT && events[4].arg == parent);
+    assert(events[5].kind == CB_MODAL && events[5].arg == WL_MODAL_EXPLICIT_TRUE);
+    assert(events[7].kind == CB_TITLE && events[7].arg == 123);
+    assert(events[8].kind == CB_POPUP_OPEN && events[8].arg == child);
+    assert(events[9].kind == CB_POPUP_CLOSE && events[9].id == events[8].id);
+    assert(events[10].kind == CB_CLOSE && events[10].id == child);
+    assert(events[11].kind == CB_CLOSE && events[11].id == parent);
     sem_post(&resume_loop);
     close(fd);
     assert(!wl_test_server_stop());
@@ -381,7 +377,7 @@ static void test_burst(int n) {
     send_all(other, sync, sizeof(sync));
     sem_post(&resume_loop);
     wait_for(&paused);
-    expect_done(other, 103); /* Must make progress in the very first batch. */
+    expect_serial(other, 103); /* Must make progress in the very first batch. */
     if (n >= 126) assert(g_clients[0].in_len > 8);
     pause_poll = 1;
     sem_post(&resume_loop);
@@ -397,7 +393,7 @@ static void test_burst(int n) {
     watch_input = 0;
     sem_post(&resume_loop);
     send_all(fd, &r.data[r.n], 4);
-    expect_done(fd, 102);
+    expect_serial(fd, 102);
     close(other);
     close(fd);
     assert(!wl_test_server_stop());
@@ -417,7 +413,7 @@ static void test_disconnect(void) {
     }
     REQ(&r, 1, 0, 300);
     send_all(fd, r.data, r.n * 4);
-    expect_done(fd, 300);
+    expect_serial(fd, 300);
     close(fd);
     wait_for(&closed);
     pause_poll = 1;

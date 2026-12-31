@@ -369,7 +369,7 @@ static void test_suite2_nested_subsurface_commits(void) {
     wl_test_attach_commit(cidx, 40, 105, 0, 0, 1);
     assert(g_wl_gpu.cnt_present_shm == shm_before);
     assert(sg->sub_mapped == 0 && sg->c_bw == 0 && sg->c_bh == 0);
-    assert(sg->sub->has_cached == 1 && sg->sub->has_sync_cached == 1);
+    assert(sg->sub->has_cached == 1);
     assert(sg->sub->c_x == 0 && sg->sub->c_y == 0);
 
     /* 2b. Sync parent P commits: STILL must NOT apply P or G until root T commits */
@@ -1164,9 +1164,9 @@ static void test_suite7_xdg_and_decoration_validation(void) {
     cidx = wl_test_setup_client(0, &peer);
     bind_globals(cidx);
     ANativeWindow nw2 = { .dummy = 72 }, nw3 = { .dummy = 73 };
-    create_configured_toplevel(cidx, 20, 21, 22, &nw1, 200, 200); /* A = 22 */
-    create_configured_toplevel(cidx, 30, 31, 32, &nw2, 200, 200); /* B = 32 */
-    create_configured_toplevel(cidx, 40, 41, 42, &nw3, 200, 200); /* C = 42 */
+    wl_test_map_toplevel(create_configured_toplevel(cidx, 20, 21, 22, &nw1, 200, 200)->win_id); /* A = 22 */
+    wl_test_map_toplevel(create_configured_toplevel(cidx, 30, 31, 32, &nw2, 200, 200)->win_id); /* B = 32 */
+    wl_test_map_toplevel(create_configured_toplevel(cidx, 40, 41, 42, &nw3, 200, 200)->win_id); /* C = 42 */
     wl_test_send_u32_1(cidx, 32, 1, 22); /* B.parent = A */
     wl_test_send_u32_1(cidx, 42, 1, 32); /* C.parent = B */
     assert(g_clients[cidx].dead == 0);

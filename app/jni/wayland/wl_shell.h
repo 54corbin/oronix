@@ -130,10 +130,11 @@ enum sub_pres_rc {
     SUB_PRES_FAILED = 0,
     SUB_PRES_OK,
     SUB_PRES_MAILBOX,
-    SUB_PRES_CACHED,
+    SUB_PRES_HELD,
     SUB_PRES_UNMAPPED,
 };
 extern int g_nsub_mbs;
+void sub_release_held(struct wl_client *c, struct wl_sub *sub, const struct shm_buf *replacement);
 void sub_mailbox_discard(struct wl_client *c, struct wl_sub *sub, int send_release);
 void drain_sub_mailboxes(void);
 void slist_remove(struct wl_sub_list *l, uint32_t id);

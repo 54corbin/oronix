@@ -57,6 +57,9 @@ struct wl_test_gpu_call {
 };
 
 struct wl_test_gpu_ops {
+    /* After a blocking dmabuf submit, before the compositor reacquires g_lock. */
+    void (*after_present_rect)(void);
+
     /* Invoked inside wlgpu_present_rect_try() while holding gw->op_lock
      * (after detach_gen/destroyed check). Return value becomes the present rc. */
     int (*on_present_rect_try)(struct wlgpu_win *gw, uint32_t expected_gen, int *out_done_fd);

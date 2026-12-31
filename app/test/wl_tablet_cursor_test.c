@@ -711,7 +711,7 @@ static void test_suite5_zero_overhead_invariant(void) {
     assert(g_cursor.active_src == WL_CURSOR_SRC_POINTER && g_cursor.active_tool_id == 0);
     assert(g_cursor.pos_init == 0 && g_cursor.pos_seq == 0 && g_cursor.visible == 0);
     assert(g_cursor.needs_sync == 0 && g_cursor.needs_move == 0);
-    assert(g_cursor.gpu == NULL && g_live_gws == 0);
+    assert(g_cursor.gpu == NULL && g_live_gws == 2); /* only the two roots */
     assert(g_cnt_present_rgba == 0 && g_cnt_cursor_move == 0 && g_cnt_present_rect == 0);
 
     /* Soft cursor enabled on win1: tablet events on win2 must NOT disturb win1's g_cursor */

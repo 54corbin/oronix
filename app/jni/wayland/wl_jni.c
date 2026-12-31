@@ -394,6 +394,15 @@ Java_today_honkai_oronix_WaylandServer_nativeFinish(JNIEnv *env, jclass cls) {
     return error;
 }
 
+/* Only a submission to the old target is invalidated. A detached client
+ * commit remains owned by the surface until the loop can submit it. */
+static void discard_target_mailbox(struct wl_client *c, struct wl_win *w) {
+    if (!w->mb_buf) return;
+    struct wl_surf *s = surf_get(c, w->surf_id);
+    if (!s || s->buffer_state != WL_BUF_WAITING_TARGET)
+        win_mailbox_discard(c, w, c->in_use && !c->dead);
+}
+
 JNIEXPORT jboolean JNICALL
 Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
     JNIEnv *env, jclass cls, jint winId, jobject jSurface,
@@ -415,7 +424,7 @@ Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         /* Phase 1: detach old layers OUTSIDE g_lock before installing the new ANativeWindow. */
         int wi = (int)(win - g_wins);
         struct wl_client *oc = &g_clients[win->client_idx];
-        win_mailbox_discard(oc, win, oc->in_use && !oc->dead);
+        discard_target_mailbox(oc, win);
         if (oc->in_use) {
             struct wl_surf *root = surf_get(oc, win->surf_id);
             if (root) pres_discard_tree(oc, root, 0, 0);
@@ -631,7 +640,7 @@ static jboolean detach_surface_impl(jint winId, ANativeWindow *expected_nw, int 
             }
             invalidate_client_ptr_view_locked(c, win->win_id);
         }
-        win_mailbox_discard(c, win, c->in_use && !c->dead);
+        discard_target_mailbox(c, win);
         if (c->in_use) {
             struct wl_surf *root = surf_get(c, win->surf_id);
             if (root) pres_discard_tree(c, root, 0, 0);
@@ -698,7 +707,7 @@ static void detach_stream_win_locked(struct wl_win *win, struct gw_list *det,
     if (!win || !win->in_use || !win->stream_active) return;
     int wi = (int)(win - g_wins);
     struct wl_client *c = &g_clients[win->client_idx];
-    win_mailbox_discard(c, win, c->in_use && !c->dead);
+    discard_target_mailbox(c, win);
     if (c->in_use) {
         struct wl_surf *root = surf_get(c, win->surf_id);
         if (root) pres_discard_tree(c, root, 0, 0);
@@ -970,7 +979,7 @@ int wl_desktop_set_windows_c(int64_t owner_token,
             win->external_vsync || win->attach_pending > 0) continue;
         int wi = (int)(win - g_wins);
         struct wl_client *oc = &g_clients[win->client_idx];
-        win_mailbox_discard(oc, win, oc->in_use && !oc->dead);
+        discard_target_mailbox(oc, win);
         if (oc->in_use) {
             struct wl_surf *root = surf_get(oc, win->surf_id);
             if (root) pres_discard_tree(oc, root, 0, 0);

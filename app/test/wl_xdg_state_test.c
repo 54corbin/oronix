@@ -1,6 +1,7 @@
 /* Configure serials, mapping cycles and the independent Android target lifetime. */
 #include "wl_test_harness.h"
 #include <assert.h>
+#include <sys/eventfd.h>
 
 enum { SURF = 20, XDG = 21, TOP = 22, BUF = 31 };
 
@@ -156,7 +157,12 @@ static void test_content_lifetime(void) {
     struct wl_client *c = &g_clients[0];
     struct wl_win *parent = toplevel(40), *child = toplevel(50);
     wl_test_dispatch_u32_1(0, TOP, 1, 42);
-    wl_test_dispatch_u32_1(0, 52, 1, TOP);
+    assert(w->parent_win_id == 0); /* unmapped parent */
+    wl_test_dispatch(0, 40, 6, NULL);
+    Java_today_honkai_oronix_WaylandServer_nativeSetFocus(&g_wl_jni_env, g_cls, parent->win_id, 0);
+    wl_test_map_toplevel(parent->win_id);
+    wl_test_dispatch_u32_1(0, TOP, 1, 42);
+    assert(w->parent_win_id == parent->win_id);
     struct msg_buf text = {0};
     mb_str(&text, "Example");
     wl_test_dispatch(0, TOP, 2, &text);
@@ -173,6 +179,7 @@ static void test_content_lifetime(void) {
     assert(wl_test_count_ev(SURF, 0) == 1);
     wl_test_dispatch_u32_2(0, 10, 1, SURF, 60);
     submit(BUF);
+    wl_test_dispatch_u32_1(0, 52, 1, TOP);
     pointer(wid);
     assert(c->focused_kb_surf == SURF && c->focused_ptr_surf == SURF);
     assert(w->min_w == 12 && w->title[0] && w->app_id[0] && child->parent_win_id == wid);
@@ -209,14 +216,239 @@ static void test_content_lifetime(void) {
     assert(win_is_mapped(w) && !w->nw);
     bind_target(w, &replacement, flags);
     assert(win_is_mapped(w) && w->nw == &replacement);
+    wl_test_dispatch_u32_1(0, TOP, 1, 42);
+    wl_test_dispatch_u32_1(0, 52, 1, TOP);
+    wl_test_dispatch(0, TOP, 0, NULL);
+    assert(child->parent_win_id == parent->win_id);
     wl_test_teardown_client(0, peer);
     assert(!g_wl_gpu.live_gws && !g_wl_gpu.live_gbufs);
+}
+
+static struct wl_win *map_window(int *peer, ANativeWindow *nw) {
+    struct wl_win *w = setup(peer);
+    commit();
+    bind_target(w, nw, WIN_FLAG_UNMAXIMIZED);
+    ack(last_configure(*peer));
+    submit(BUF);
+    wl_test_run_pending();
+    assert(win_is_mapped(w));
+    wl_test_drain_client_out(0, *peer);
+    wl_test_clear_evs();
+    return w;
+}
+
+static void test_remap_before_rebind(void) {
+    int peer;
+    ANativeWindow nw = {1}, next = {2};
+    struct wl_win *w = map_window(&peer, &nw);
+    submit(0);
+    Java_today_honkai_oronix_WaylandServer_nativeDetachSurface(&g_wl_jni_env, g_cls, w->win_id);
+    commit();
+    ack(last_configure(peer));
+    wl_test_dispatch_u32_2(0, 10, 1, SURF, 60);
+    submit(BUF);
+    wl_test_run_pending();
+    assert(w->mb_buf && !w->gpu && w->mb_pres_n == 1);
+    assert(g_wl_gpu.cnt_present_shm == 1);
+    bind_target(w, &nw, WIN_FLAG_UNMAXIMIZED);
+    bind_target(w, &next, WIN_FLAG_UNMAXIMIZED); /* replaced before the service loop drained */
+    assert(w->mb_buf_id == BUF);
+    wl_test_run_pending();
+    assert(!w->mb_buf && w->gpu && g_wl_gpu.cnt_present_shm == 2);
+    assert(g_wl_gpu.last_shm.nw == &next);
+    wl_test_drain_client_out(0, peer);
+    assert(wl_test_count_ev(BUF, 0) == 1 && !wl_test_count_ev(60, 1));
+    Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, w->win_id, 1234000000);
+    wl_test_drain_client_out(0, peer);
+    assert(wl_test_count_ev(60, 1) == 1 && !wl_test_count_ev(60, 2));
+    wl_test_teardown_client(0, peer);
+}
+
+static void test_failed_rebind_feedback(void) {
+    int peer;
+    ANativeWindow nw = {1};
+    struct wl_win *w = map_window(&peer, &nw);
+    submit(0);
+    Java_today_honkai_oronix_WaylandServer_nativeDetachSurface(&g_wl_jni_env, g_cls, w->win_id);
+    commit();
+    wl_test_ack_configure(0, SURF);
+    submit(BUF);
+    submit(BUF);
+    wl_test_drain_client_out(0, peer);
+    assert(wl_test_count_ev(BUF, 0) == 0); /* still in use */
+    bind_target(w, &nw, WIN_FLAG_UNMAXIMIZED);
+    g_wl_gpu.present_shm_rc = 0;
+    wl_test_run_pending();
+    wl_test_dispatch_u32_2(0, 10, 1, SURF, 60);
+    commit();
+    Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, w->win_id, 1234000000);
+    wl_test_drain_client_out(0, peer);
+    assert(wl_test_count_ev(BUF, 0) == 1);
+    assert(!wl_test_count_ev(60, 1) && wl_test_count_ev(60, 2) == 1);
+    wl_test_teardown_client(0, peer);
+}
+
+static void test_child_joins_after_rebind(void) {
+    int peer;
+    ANativeWindow nw = {1};
+    struct wl_win *w = map_window(&peer, &nw);
+    Java_today_honkai_oronix_WaylandServer_nativeDetachSurface(&g_wl_jni_env, g_cls, w->win_id);
+    wl_test_dispatch_bind(0, 2, G_SUBCOMP, "wl_subcompositor", 1, 14);
+    wl_test_dispatch_u32_1(0, 3, 0, 40);
+    wl_test_dispatch_u32_3(0, 14, 1, 41, 40, SURF);
+    wl_test_dispatch(0, 41, 5, NULL);
+    wl_test_dispatch_u32_2(0, 10, 1, 40, 60);
+    wl_test_dispatch_u32_1(0, 40, 3, 61);
+    wl_test_attach_commit(0, 40, BUF, 0, 0, 0);
+    bind_target(w, &nw, WIN_FLAG_UNMAXIMIZED);
+    wl_test_run_pending();
+    assert(g_wl_gpu.cnt_present_shm == 1);
+    commit(); /* pending child joins the committed tree */
+    wl_test_run_pending();
+    assert(g_wl_gpu.cnt_present_shm == 2);
+    Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, w->win_id, 1234000000);
+    wl_test_drain_client_out(0, peer);
+    assert(wl_test_count_ev(BUF, 0) == 1 && wl_test_count_ev(60, 1) == 1);
+    assert(wl_test_count_ev(61, 0) == 1 && !g_clients[0].pres_fb_inflight);
+    wl_test_teardown_client(0, peer);
+}
+
+static void test_grandchild_replaces_held_buffer(void) {
+    int peer;
+    ANativeWindow nw = {1};
+    struct wl_win *w = map_window(&peer, &nw);
+    wl_test_dispatch_bind(0, 2, G_SUBCOMP, "wl_subcompositor", 1, 14);
+    wl_test_create_shm_buf(0, 5, 70, 71, 15, 15, 1, 0xffaa2233, 1, 0);
+    wl_test_create_shm_buf(0, 5, 74, 75, 64, 64, 1, 0xffaa3344, 1, 0);
+    for (int id = 40; id <= 50; id += 10) {
+        wl_test_dispatch_u32_1(0, 3, 0, id);
+        wl_test_dispatch_u32_3(0, 14, 1, id + 1, id, id == 40 ? SURF : 40);
+        wl_test_dispatch(0, id + 1, 5, NULL); /* set_desync */
+    }
+    wl_test_attach_commit(0, 50, BUF, 0, 0, 0);
+    wl_test_attach_commit(0, 40, BUF, 0, 0, 0);
+    commit();
+    submit(0);
+    wl_test_run_pending();
+    wl_test_dispatch_u32_2(0, 10, 1, 50, 60);
+    wl_test_attach_commit(0, 50, 75, 0, 0, 0);
+    struct wl_surf *s = surf_get(&g_clients[0], 50);
+    assert(s->sub->held_buf_id == 75 && !s->sub->has_cached);
+    commit();
+    wl_test_ack_configure(0, SURF);
+    submit(BUF);
+    wl_test_dispatch_u32_2(0, 10, 1, 50, 61);
+    wl_test_attach_commit(0, 50, 71, 0, 0, 0);
+    wl_test_run_pending();
+    assert(!s->sub->held_buf && s->c_bw == 15 && g_wl_gpu.last_shm.w_px == 15);
+    Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, w->win_id, 1234000000);
+    wl_test_drain_client_out(0, peer);
+    assert(wl_test_count_ev(75, 0) == 1 && wl_test_count_ev(71, 0) == 1);
+    assert(wl_test_count_ev(60, 2) == 1 && !wl_test_count_ev(60, 1));
+    assert(wl_test_count_ev(61, 1) == 1 && !wl_test_count_ev(61, 2));
+    wl_test_teardown_client(0, peer);
+}
+
+static struct wl_popup *popup(int sid, int parent, int grab) {
+    wl_test_dispatch_u32_1(0, 4, 1, sid + 3);
+    wl_test_dispatch_u32_2(0, sid + 3, 1, 24, 24);
+    struct msg_buf rect = {0};
+    mb_i32(&rect, 10); mb_i32(&rect, 10); mb_i32(&rect, 20); mb_i32(&rect, 20);
+    wl_test_dispatch(0, sid + 3, 2, &rect);
+    wl_test_dispatch_u32_1(0, 3, 0, sid);
+    wl_test_dispatch_u32_2(0, 4, 2, sid + 1, sid);
+    wl_test_dispatch_u32_3(0, sid + 1, 2, sid + 2, parent, sid + 3);
+    if (grab) wl_test_dispatch_u32_2(0, sid + 2, 1, 6, 10);
+    wl_test_dispatch(0, sid, 6, NULL);
+    wl_test_ack_configure(0, sid);
+    return &g_popups[surf_get(&g_clients[0], sid)->popup_idx];
+}
+
+static void dismiss_during_submit(void) {
+    assert(Java_today_honkai_oronix_WaylandServer_nativeDismissPopups(
+        &g_wl_jni_env, g_cls, g_wins[0].win_id));
+}
+
+static void test_popup_retirement(void) {
+    int peer;
+    ANativeWindow nw = {1};
+    struct wl_win *w = map_window(&peer, &nw);
+    struct wl_popup *p = popup(40, XDG, 0);
+    wl_test_attach_commit(0, 40, BUF, 0, 0, 0);
+    struct wl_popup *q = popup(50, 41, 0);
+    wl_test_attach_commit(0, 50, BUF, 0, 0, 0);
+    wl_test_run_pending();
+    assert(popup_is_mapped(q) && q->gpu->attached);
+    wl_test_attach_commit(0, 40, 0, 0, 0, 0);
+    wl_test_run_pending();
+    assert(!popup_is_mapped(p) && !popup_is_mapped(q) && !q->gpu->attached);
+    assert(find_popup_at((int)(w - g_wins), q->phys_x + 1, q->phys_y + 1) == -1);
+    wl_test_dispatch_u32_1(0, 40, 3, 63);
+    wl_test_dispatch(0, 40, 6, NULL);
+    Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, w->win_id, 1234000000);
+    wl_test_drain_client_out(0, peer);
+    assert(!wl_test_count_ev(63, 0));
+    wl_test_ack_configure(0, 40);
+    wl_test_attach_commit(0, 40, BUF, 0, 0, 0);
+    Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, w->win_id, 1250000000);
+    wl_test_drain_client_out(0, peer);
+    assert(wl_test_count_ev(63, 0) == 1);
+    wl_test_teardown_client(0, peer);
+
+    map_window(&peer, &nw);
+    wl_test_dispatch_bind(0, 2, G_DMABUF, "zwp_linux_dmabuf_v1", 3, 15);
+    wl_test_create_dmabuf(0, 15, 71, 72, 32, 32, 0x34325258U, 1, 0);
+    p = popup(40, XDG, 1);
+    g_wl_gpu.ops.after_present_rect = dismiss_during_submit;
+    g_wl_gpu.present_rect_done_fd = eventfd(1, EFD_CLOEXEC);
+    wl_test_attach_commit(0, 40, 72, 0, 0, 0);
+    g_wl_gpu.ops.after_present_rect = NULL;
+    assert(p->done_sent && g_nrels == 1 && g_rels[0].cidx == 0);
+    wl_test_drain_client_out(0, peer);
+    assert(!wl_test_count_ev(72, 0));
+    pthread_mutex_lock(&g_lock);
+    complete_pending_rel(0);
+    pthread_mutex_unlock(&g_lock);
+    struct msg_buf geom = {0};
+    mb_i32(&geom, 1); mb_i32(&geom, 1); mb_i32(&geom, 30); mb_i32(&geom, 30);
+    wl_test_dispatch(0, 41, 3, &geom);
+    wl_test_dispatch(0, 40, 6, NULL);
+    wl_test_drain_client_out(0, peer);
+    assert(!g_nrels && wl_test_count_ev(72, 0) == 1);
+    assert(g_wl_gpu.last_set_rect.gw != p->gpu || !g_wl_gpu.last_set_rect.visible);
+    wl_test_teardown_client(0, peer);
+}
+
+static void test_decoration_v1(void) {
+    for (int committed = 0; committed <= 1; committed++) {
+        int peer;
+        ANativeWindow nw = {1};
+        struct wl_win *w = setup(&peer);
+        commit();
+        bind_target(w, &nw, 0);
+        ack(last_configure(peer));
+        wl_test_dispatch_u32_3(0, SURF, 1, BUF, 0, 0);
+        if (committed) commit();
+        wl_test_dispatch_bind(0, 2, G_DECO_MGR, "zxdg_decoration_manager_v1", 1, 24);
+        wl_test_dispatch_u32_2(0, 24, 1, 25, TOP);
+        wl_test_drain_client_out(0, peer);
+        int i = wl_test_find_ev(1, 0, 0);
+        assert(g_clients[0].dead && i >= 0);
+        assert(g_wl_evs[i].args[0] == 25 && g_wl_evs[i].args[1] == 0);
+        wl_test_teardown_client(0, peer);
+    }
 }
 
 int main(void) {
     test_ack_order();
     test_handshake();
     test_content_lifetime();
+    test_remap_before_rebind();
+    test_failed_rebind_feedback();
+    test_child_joins_after_rebind();
+    test_grandchild_replaces_held_buffer();
+    test_popup_retirement();
+    test_decoration_v1();
     puts("xdg_surface serials, mapping and host lifetime passed");
     return 0;
 }

@@ -192,8 +192,7 @@ void fire_win_vsync_locked(struct wl_win *win, uint32_t time_ms,
     }
     fire_tree_frames(c, surf_get(c, win->surf_id), time_ms, pip, 0);
     for (int i = 0; i < MAX_POPUPS; i++) {
-        if (g_popups[i].in_use && g_popups[i].win_idx == wi &&
-            popup_host_nw(&g_popups[i]) && !g_popups[i].done_sent) {
+        if (popup_is_mapped(&g_popups[i]) && g_popups[i].win_idx == wi) {
             fire_tree_frames(c, surf_get(c, g_popups[i].surf_id), time_ms, pip, 0);
         }
     }
@@ -305,6 +304,7 @@ void client_destroy(int cidx) {
                 struct wl_sub *sub = (struct wl_sub *)p;
                 sub_mailbox_discard(c, sub, 0);
                 buf_unref(sub->cached_buf);
+                buf_unref(sub->held_buf);
                 frame_cb_queue_cancel(NULL, &sub->cached_frame_cbs);
                 free(sub);
             } else if (t == OBJ_TEXT_INPUT && p) {
@@ -462,7 +462,7 @@ int server_loop(JNIEnv *env) {
                 poll_ms = 50;
             } else {
                 for (int i = 0; i < MAX_WINS; i++) {
-                    if (g_wins[i].in_use && g_wins[i].mb_buf) { poll_ms = 50; break; }
+                    if (g_wins[i].in_use && g_wins[i].nw && g_wins[i].mb_buf) { poll_ms = 50; break; }
                 }
             }
             int ext_ms = ext_vsync_poll_timeout_locked(now_us());
@@ -509,21 +509,7 @@ int server_loop(JNIEnv *env) {
         for (int i = nr - 1; i >= 0; i--) {
             if (!(pfds[rel_base + i].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL))) continue;
             int ri = rel_map[i];
-            if (ri >= g_nrels) continue;
-            struct pending_rel pr_ent = g_rels[ri];
-            if (pr_ent.cidx >= 0) {
-                struct wl_client *rc = &g_clients[pr_ent.cidx];
-                if (rc->in_use && !rc->dead && pr_ent.buf_id) {
-                    struct wl_obj *bo = obj_get(rc, pr_ent.buf_id);
-                    if (bo && bo->type == OBJ_BUFFER && bo->ptr == pr_ent.buf) {
-                        wl_send_raw(rc, pr_ent.buf_id, 0, NULL, 0, -1); /* wl_buffer.release */
-                        client_flush(rc);
-                    }
-                }
-            }
-            buf_unref(pr_ent.buf);
-            close(pr_ent.fd);
-            g_rels[ri] = g_rels[--g_nrels];
+            if (ri < g_nrels) complete_pending_rel(ri);
         }
         drain_pending_surface_ops();
         drain_external_vsyncs_locked(now_us());

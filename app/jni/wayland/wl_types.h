@@ -269,6 +269,7 @@ enum obj_type {
 #define XDG_SURFACE_ERROR_DEFUNCT_ROLE_OBJECT        6U
 #define XDG_TOPLEVEL_ERROR_INVALID_PARENT            1U
 #define XDG_POPUP_ERROR_INVALID_GRAB                 0U
+#define ZXDG_TOPLEVEL_DECORATION_V1_ERROR_UNCONFIGURED_BUFFER 0U
 #define ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ALREADY    1U
 #define ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED   2U
 #define ZXDG_TOPLEVEL_DECORATION_V1_ERROR_BAD_MODE   3U
@@ -388,8 +389,13 @@ struct wl_sub {
     int sync;
     int32_t p_x, p_y, c_x, c_y;
     int has_p_pos;
+    /* An applied buffer waiting for its parent to become visible is
+     * independent of the next synchronized protocol commit. */
+    struct shm_buf *held_buf;
+    uint32_t held_buf_id;
+    uint32_t held_pres_fb[MAX_PRES_FBS];
+    int held_pres_n;
     int has_cached;
-    int has_sync_cached;
     int has_cached_buf;
     struct shm_buf *cached_buf;
     uint32_t cached_buf_id;
@@ -440,6 +446,15 @@ struct wl_xdg_surface {
     struct wl_xdg_cfg_entry committed_ack;
 };
 
+/* Protocol mapping requires a committed buffer. Presentation feedback
+ * additionally requires backend acceptance of that particular content. */
+enum wl_buffer_state {
+    WL_BUF_NONE,
+    WL_BUF_COMMITTED,
+    WL_BUF_WAITING_TARGET,
+    WL_BUF_ACCEPTED,
+};
+
 struct wl_surf {
     uint32_t id;
     int win_idx;   /* -1 if no toplevel */
@@ -486,7 +501,7 @@ struct wl_surf {
     int stack_dirty;
     struct wl_xdg_surface xdg;
     int has_role;
-    uint8_t has_committed_buf;
+    uint8_t buffer_state; /* enum wl_buffer_state */
     uint8_t is_cursor;
     uint8_t output_entered; /* wl_surface.enter for the shared output */
     uint8_t cursor_has_buf;

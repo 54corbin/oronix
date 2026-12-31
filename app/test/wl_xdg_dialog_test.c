@@ -120,6 +120,8 @@ int main(void) {
     assert(g_cb_log[1].kind == CB_MODAL && g_cb_log[1].win_id == wid_leg1 &&
            g_cb_log[1].arg0 == WL_MODAL_LEGACY_UNKNOWN);
 
+    wl_test_map_toplevel(wid_leg1);
+    drain_cbs(&g_wl_jni_env);
     /* Legacy child with set_parent before commit: CB_OPEN -> CB_PARENT -> CB_MODAL(0) */
     clear_cbs();
     struct wl_win *w_leg2 = create_toplevel(c0, 3, 4, 13, 14, 15);

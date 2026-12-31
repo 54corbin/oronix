@@ -731,7 +731,7 @@ static void test_suite6_zero_overhead_and_lifecycle(void) {
     det_before = g_cnt_detach;
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, tc2.win_id, (jobject)&nw3, 800, 600, 800, 600, 120, 0) == JNI_TRUE);
-    assert(g_cnt_detach == det_before + 1);
+    assert(g_cnt_detach == det_before + 2);
     assert(g_cursor.attached_nw == NULL);
     run_pending();
     assert(g_cursor.attached_nw == &nw3 && g_last_rgba.nw == &nw3);
@@ -739,20 +739,20 @@ static void test_suite6_zero_overhead_and_lifecycle(void) {
     /* Detach surface detaches cursor gpu outside g_lock */
     det_before = g_cnt_detach;
     Java_today_honkai_oronix_WaylandServer_nativeDetachSurface(&g_mock_env, g_cls, tc2.win_id);
-    assert(g_cnt_detach == det_before + 1 && g_cursor.attached_nw == NULL);
+    assert(g_cnt_detach == det_before + 2 && g_cursor.attached_nw == NULL);
 
-    /* Disable destroys gpu win -> zero live wlgpu_win */
+    /* Disabling the cursor leaves only the two mapped root layers */
     Java_today_honkai_oronix_WaylandServer_nativeSetSoftCursor(&g_mock_env, g_cls, tc2.win_id, JNI_FALSE);
     run_pending();
-    assert(g_cursor.enabled == 0 && g_cursor.gpu == NULL && g_live_gws == 0);
+    assert(g_cursor.enabled == 0 && g_cursor.gpu == NULL && g_live_gws == 2);
 
     /* Re-enable on win1 then destroy_win cleans up cleanly */
     Java_today_honkai_oronix_WaylandServer_nativeSetSoftCursor(&g_mock_env, g_cls, tc1.win_id, JNI_TRUE);
     run_pending();
-    assert(g_live_gws == 1);
+    assert(g_live_gws == 3);
     send_req(0, 22, 0, NULL); /* xdg_toplevel.destroy */
     run_pending();
-    assert(g_cursor.enabled == 0 && g_cursor.gpu == NULL && g_live_gws == 0);
+    assert(g_cursor.enabled == 0 && g_cursor.gpu == NULL && g_live_gws == 1);
 
     close(tc1.peer_fd);
     close(tc2.peer_fd);

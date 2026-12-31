@@ -172,14 +172,13 @@ struct dmabuf_present_req {
     int stream_culled;
     int flush_on_release;
     int skip_release_on_busy;
-    int live_win_idx;
-    int live_popup_idx;
-    int live_id;
     struct wlgpu_win *out_gw;
     uint32_t out_snap_gen;
     int out_released;
 };
 
+int commit_root_buffer(struct wl_client *c, struct wl_win *w, struct wl_surf *s,
+                       uint32_t *feedback, int *count, int *need_vsync);
 int surf_is_fully_opaque(const struct wl_surf *s);
 int present_dmabuf_unlocked(struct dmabuf_present_req *req);
 int present_shm_opaque_unlocked(struct wl_client *c, struct wlgpu_win **layer, ANativeWindow *nw,
@@ -208,6 +207,7 @@ static inline void win_log_first_frame_locked(struct wl_win *w, const struct shm
              w->win_id, b->w, b->h, b->format, eff_opaque ? 1 : 0);
     }
 }
+void complete_pending_rel(int index);
 int add_pending_rel(int fd, int cidx, uint32_t buf_id, struct shm_buf *buf);
 int has_immediate_work_locked(void);
 void present_reset_on_stop(void);
