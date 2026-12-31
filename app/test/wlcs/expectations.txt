@@ -66,7 +66,7 @@ ToplevelInputRegions/ToplevelInputCombinations.*
 #   legacy zxdg_shell_v6 (*V6*, *UnstableV6*, TouchInputSubsurfaces/*), and SecondBadBufferTest.
 
 [known-xfail]
-# Upstream wlcs test_bad_buffer.cpp:62 wraps ftruncate(fd, 12) in assert(); -DNDEBUG builds (e.g. NixOS) strip it so no SIGBUS occurs (passes on Ubuntu CI)
+# WLCS 1.8.1 test_bad_buffer.cpp puts ftruncate inside assert(). NDEBUG removes the truncation.
 BadBufferTest.test_truncated_shm_file @wlcs-ndebug
 
 # Upstream wlcs <1.7 (Ubuntu 24.04 wlcs 1.6.1) attaches a buffer without initial wl_surface.commit (fixed in canonical/wlcs commit f5b1a921 / v1.7.0)
@@ -75,13 +75,13 @@ XdgSurfaceStableTest.gets_configure_event @wlcs<1.7
 # wlroots wlr_xdg_decoration_v1.c:83 posts ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED on zxdg_toplevel_decoration_v1 per spec; wlcs 1.8.1 xdg_decoration_v1.cpp:68 erroneously asserts &zxdg_decoration_manager_v1_interface
 XdgDecorationV1Test.destroying_toplevel_before_decoration_throws_orphaned
 
-# upstream/server.c xdg_toplevel.move delegates via CB_TOPLEVEL_REQ (no in-compositor rootless interactive move)
+# WLCS 1.8.1 xdg_toplevel_stable.cpp attaches before initial commit/ack, before the move request reaches the test WM.
 XdgToplevelStableTest.surface_can_be_moved_interactively
-# upstream/server.c rootless interactive move delegates to Java without taking a pointer grab or sending wl_pointer.leave
+# WLCS 1.8.1 xdg_toplevel_stable.cpp attaches before initial commit/ack, before the move request reaches the test WM.
 XdgToplevelStableTest.pointer_leaves_surface_during_interactive_move
-# upstream/server.c xdg_toplevel.resize delegates via CB_TOPLEVEL_REQ (no in-compositor rootless interactive resize)
+# WLCS 1.8.1 xdg_toplevel_stable.cpp attaches before initial commit/ack, before the resize request reaches the test WM.
 XdgToplevelStableTest.surface_can_be_resized_interactively
-# upstream/server.c rootless interactive resize delegates to Java without taking a pointer grab or sending wl_pointer.leave
+# WLCS 1.8.1 xdg_toplevel_stable.cpp attaches before initial commit/ack, before the resize request reaches the test WM.
 XdgToplevelStableTest.pointer_leaves_surface_during_interactive_resize
 
 [flake-quarantine]

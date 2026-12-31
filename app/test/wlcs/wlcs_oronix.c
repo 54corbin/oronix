@@ -14,6 +14,7 @@
 #include <wlcs/pointer.h>
 #include <wlcs/touch.h>
 #include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/util/edges.h>
 #include <math.h>
 
 #define WLCS_STAGE_W 1920
@@ -24,10 +25,6 @@
 #define WLCS_STAGE_REFRESH_MHZ 60000
 #define WLCS_MAX_PENDING_POS 64
 #define WLCS_MAX_PTR_BTNS 8
-
-#define WLCS_MID_VSYNC       ((jmethodID)(uintptr_t)4)
-#define WLCS_MID_PTR_LOCK    ((jmethodID)(uintptr_t)17)
-#define WLCS_MID_OTHER       ((jmethodID)(uintptr_t)99)
 
 static const jclass k_fake_cls = (jclass)(uintptr_t)1;
 
@@ -60,6 +57,15 @@ static const WlcsIntegrationDescriptor k_integration_descriptor = {
     .version = WLCS_INTEGRATION_DESCRIPTOR_VERSION,
     .num_extensions = sizeof(k_supported_extensions) / sizeof(k_supported_extensions[0]),
     .supported_extensions = k_supported_extensions,
+};
+
+// The test WM owns the interaction. Only a committed buffer updates the
+// input region and target size. Zero edges denotes a move.
+struct stage_grab {
+    int id;
+    uint32_t edges;
+    double start_x, start_y;
+    struct wlr_box original;
 };
 
 struct wlcs_stage_win {
@@ -96,6 +102,7 @@ struct wlcs_oronix_server {
     int ptr_nbtns;
     double ptr_x, ptr_y;
     int ptr_pos_init;
+    struct stage_grab grab;
     int32_t next_touch_id;
     struct wlcs_stage_win stage[MAX_WINS];
     struct wlcs_pending_pos pending_pos[WLCS_MAX_PENDING_POS];
@@ -255,13 +262,52 @@ static int wlcs_on_present_shm(struct wlgpu_win *gw, uint32_t expected_gen,
 static void pointer_move_to(struct wlcs_oronix_server *srv, double gx, double gy);
 static void pointer_sync_hover(struct wlcs_oronix_server *srv, double gx, double gy, int force_motion);
 
-static jmethodID wlcs_jni_get_static_mid(JNIEnv *env, jclass cls,
-                                         const char *name, const char *sig) {
-    (void)env; (void)cls; (void)sig;
-    if (!name) return WLCS_MID_OTHER;
-    if (strcmp(name, "onRequestVsync") == 0) return WLCS_MID_VSYNC;
-    if (strcmp(name, "onPointerLock") == 0) return WLCS_MID_PTR_LOCK;
-    return WLCS_MID_OTHER;
+static void stage_begin_grab(int id, int request, uint32_t edges) {
+    if (request == WL_TOPLEVEL_REQ_MOVE) edges = 0;
+    else if (request != WL_TOPLEVEL_REQ_RESIZE || !edges) return;
+
+    pthread_mutex_lock(&g_stage_lock);
+    struct wlcs_oronix_server *srv = g_active_srv;
+    struct wlcs_stage_win *sw = stage_find_win_locked(srv, id);
+    bool start = sw && !srv->grab.id && !srv->locked_win_id &&
+        srv->cur_ptr_win_id == id && srv->ptr_nbtns == 1 && sw->w && sw->h;
+    if (start) {
+        srv->grab = (struct stage_grab){
+            .id = id, .edges = edges, .start_x = srv->ptr_x, .start_y = srv->ptr_y,
+            .original = { sw->x - sw->offset_x, sw->y - sw->offset_y, sw->w, sw->h },
+        };
+        srv->cur_ptr_win_id = 0;
+    }
+    pthread_mutex_unlock(&g_stage_lock);
+    if (start) Java_today_honkai_oronix_WaylandServer_nativePointer(
+        &g_wl_jni_env, k_fake_cls, id, 0, 4 /* leave */, wl_test_now_ms(), 0, 0, 0);
+}
+
+static int stage_extent(int value, int min, int max) {
+    if (max > 0 && value > max) return max;
+    if (value < min) return min;
+    return value > 0 ? value : 1;
+}
+
+static struct wlr_box stage_drag(const struct stage_grab *grab, double x, double y,
+                                 const struct wlr_xdg_toplevel_state *limits) {
+    struct wlr_box box = grab->original;
+    int dx = lround(x - grab->start_x), dy = lround(y - grab->start_y);
+    uint32_t edges = grab->edges;
+    if (!edges) {
+        box.x += dx;
+        box.y += dy;
+    } else {
+        if (edges & WLR_EDGE_LEFT) box.width -= dx;
+        if (edges & WLR_EDGE_RIGHT) box.width += dx;
+        if (edges & WLR_EDGE_TOP) box.height -= dy;
+        if (edges & WLR_EDGE_BOTTOM) box.height += dy;
+        box.width = stage_extent(box.width, limits->min_width, limits->max_width);
+        box.height = stage_extent(box.height, limits->min_height, limits->max_height);
+        if (edges & WLR_EDGE_LEFT) box.x += grab->original.width - box.width;
+        if (edges & WLR_EDGE_TOP) box.y += grab->original.height - box.height;
+    }
+    return box;
 }
 
 // The stage chooses the Android target. wlroots still resolves the exact
@@ -287,7 +333,11 @@ static void stage_close(int id) {
     if (sw) {
         pixman_region32_fini(&sw->input);
         sw->in_use = 0;
-        if (srv->cur_ptr_win_id == id) {
+        if (srv->grab.id == id || srv->cur_ptr_win_id == id) {
+            srv->grab = (struct stage_grab){0};
+            hover = srv->ptr_pos_init;
+            px = srv->ptr_x;
+            py = srv->ptr_y;
             srv->cur_ptr_win_id = 0;
             srv->ptr_nbtns = 0;
         }
@@ -311,8 +361,8 @@ static void stage_close(int id) {
     if (restore) {
         Java_today_honkai_oronix_WaylandServer_nativeSetFocus(
             &g_wl_jni_env, k_fake_cls, restore, JNI_TRUE);
-        if (hover) pointer_sync_hover(srv, px, py, 1);
     }
+    if (hover) pointer_sync_hover(srv, px, py, 1);
 }
 
 static void stage_window(int id, struct wlr_xdg_surface *base) {
@@ -320,6 +370,9 @@ static void stage_window(int id, struct wlr_xdg_surface *base) {
         stage_close(id);
         return;
     }
+    // Complete the test WM's synchronous response before flushing a client's
+    // sync reply. Calling JNI from here only queues work for the service loop.
+    drain_cbs(&g_wl_jni_env);
     // Copy the committed tree before flush. A null attachment keeps the host,
     // but contributes no input. Include CSD margins and extending subsurfaces.
     pixman_region32_t input;
@@ -330,6 +383,7 @@ static void stage_window(int id, struct wlr_xdg_surface *base) {
         wlr_xdg_surface_for_each_surface(base, collect_input, &input);
         pixman_region32_translate(&input, -box.x, -box.y);
     }
+    struct wlr_xdg_toplevel_state limits = base->toplevel->current;
     bool automatic = wlr_box_empty(&base->current.geometry);
     pthread_mutex_lock(&g_stage_lock);
     struct wlcs_oronix_server *srv = g_active_srv;
@@ -361,6 +415,25 @@ static void stage_window(int id, struct wlr_xdg_surface *base) {
     sw->offset_y = oy;
     bool resize = mapped && (sw->w != box.width || sw->h != box.height);
     bool rehit = srv->ptr_pos_init && (moved || !pixman_region32_equal(&sw->input, &input));
+    struct wlr_box proposal = {0};
+    bool resizing = false;
+    if (srv->grab.id == id) {
+        if (mapped) {
+            struct wlr_box next = stage_drag(&srv->grab, srv->ptr_x, srv->ptr_y, &limits);
+            moved |= sw->x != next.x + ox || sw->y != next.y + oy;
+            sw->x = next.x + ox;
+            sw->y = next.y + oy;
+            if (srv->grab.edges) {
+                proposal = next;
+                resizing = srv->ptr_nbtns > 0;
+            }
+        }
+        if (!mapped || !srv->ptr_nbtns) {
+            srv->grab = (struct stage_grab){0};
+            srv->ptr_nbtns = 0;
+            rehit = true;
+        }
+    }
     pixman_region32_fini(&sw->input);
     sw->input = input;
     if (resize) {
@@ -371,6 +444,12 @@ static void stage_window(int id, struct wlr_xdg_surface *base) {
     double px = srv->ptr_x, py = srv->ptr_y;
     pthread_mutex_unlock(&g_stage_lock);
 
+    if (proposal.width) {
+        struct wlr_xdg_toplevel *top = base->toplevel;
+        if (top->scheduled.width != proposal.width || top->scheduled.height != proposal.height)
+            wlr_xdg_toplevel_set_size(top, proposal.width, proposal.height);
+        if (top->scheduled.resizing != resizing) wlr_xdg_toplevel_set_resizing(top, resizing);
+    }
     if (opened || moved) wl_test_set_window_stage(id, x, y, WLCS_STAGE_W, WLCS_STAGE_H);
     if (opened) Java_today_honkai_oronix_WaylandServer_nativeSetFocus(
         &g_wl_jni_env, k_fake_cls, id, JNI_TRUE);
@@ -386,7 +465,11 @@ static void stage_window(int id, struct wlr_xdg_surface *base) {
 
 static void wlcs_jni_call_static_void(JNIEnv *env, jclass cls, jmethodID mid, va_list ap) {
     (void)cls;
-    if (mid == WLCS_MID_PTR_LOCK) {
+    if (mid == g_mid_toplevel_req) {
+        int id = va_arg(ap, jint);
+        int request = va_arg(ap, jint);
+        stage_begin_grab(id, request, va_arg(ap, jint));
+    } else if (mid == g_mid_ptr_lock) {
         int win_id = (int)va_arg(ap, jint);
         int locked = (int)va_arg(ap, jint);
         pthread_mutex_lock(&g_stage_lock);
@@ -395,7 +478,7 @@ static void wlcs_jni_call_static_void(JNIEnv *env, jclass cls, jmethodID mid, va
             else if (g_active_srv->locked_win_id == win_id) g_active_srv->locked_win_id = 0;
         }
         pthread_mutex_unlock(&g_stage_lock);
-    } else if (mid == WLCS_MID_VSYNC) {
+    } else if (mid == g_mid_vsync) {
         int win_id = (int)va_arg(ap, jint);
         Java_today_honkai_oronix_WaylandServer_nativeVsync(
             env, k_fake_cls, (jint)win_id, (jlong)wl_test_now_ns());
@@ -403,7 +486,6 @@ static void wlcs_jni_call_static_void(JNIEnv *env, jclass cls, jmethodID mid, va
 }
 
 static const struct wl_test_jni_hooks k_wlcs_jni_hooks = {
-    .get_static_mid = wlcs_jni_get_static_mid,
     .call_static_void = wlcs_jni_call_static_void,
     .window = stage_window,
 };
@@ -498,6 +580,15 @@ static int stage_query_ptr_hold(struct wlcs_oronix_server *srv, int *out_win_id,
  * ============================================================================ */
 
 static void pointer_move_to(struct wlcs_oronix_server *srv, double gx, double gy) {
+    pthread_mutex_lock(&g_stage_lock);
+    if (srv->grab.id) {
+        srv->ptr_x = gx;
+        srv->ptr_y = gy;
+        pthread_mutex_unlock(&g_stage_lock);
+        wake_server();
+        return;
+    }
+    pthread_mutex_unlock(&g_stage_lock);
     uint32_t tms = wl_test_now_ms();
     int hold_wid = 0, locked = 0, constrained = 0, btn_grab = 0;
     double hbx = 0.0, hby = 0.0;
@@ -557,6 +648,10 @@ static void pointer_move_to(struct wlcs_oronix_server *srv, double gx, double gy
 }
 
 static void pointer_sync_hover(struct wlcs_oronix_server *srv, double gx, double gy, int force_motion) {
+    pthread_mutex_lock(&g_stage_lock);
+    bool grabbing = srv->grab.id != 0;
+    pthread_mutex_unlock(&g_stage_lock);
+    if (grabbing) return;
     int hold_wid = 0, locked = 0, constrained = 0, btn_grab = 0;
     double hbx = 0.0, hby = 0.0;
     if (stage_query_ptr_hold(srv, &hold_wid, &hbx, &hby,
@@ -634,6 +729,11 @@ static void wlcs_pointer_button_down(WlcsPointer *ptr, int button) {
     uint32_t tms = wl_test_now_ms();
 
     pthread_mutex_lock(&g_stage_lock);
+    if (srv->grab.id) {
+        stage_ptr_btn_add_locked(srv, (uint32_t)button);
+        pthread_mutex_unlock(&g_stage_lock);
+        return;
+    }
     double gx = srv->ptr_x;
     double gy = srv->ptr_y;
     pthread_mutex_unlock(&g_stage_lock);
@@ -684,6 +784,13 @@ static void wlcs_pointer_button_up(WlcsPointer *ptr, int button) {
     int remaining = 0;
 
     pthread_mutex_lock(&g_stage_lock);
+    stage_ptr_btn_remove_locked(srv, (uint32_t)button);
+    remaining = srv->ptr_nbtns;
+    if (srv->grab.id) {
+        pthread_mutex_unlock(&g_stage_lock);
+        if (!remaining) wake_server();
+        return;
+    }
     gx = srv->ptr_x;
     gy = srv->ptr_y;
     cur_wid = srv->cur_ptr_win_id > 0 ? srv->cur_ptr_win_id : srv->locked_win_id;
@@ -694,8 +801,6 @@ static void wlcs_pointer_button_up(WlcsPointer *ptr, int button) {
     } else {
         cur_wid = 0;
     }
-    stage_ptr_btn_remove_locked(srv, (uint32_t)button);
-    remaining = srv->ptr_nbtns;
     pthread_mutex_unlock(&g_stage_lock);
 
     if (cur_wid <= 0) return;
@@ -818,6 +923,7 @@ static void wlcs_server_start(WlcsDisplayServer *server) {
     srv->ptr_x = 0.0;
     srv->ptr_y = 0.0;
     srv->ptr_pos_init = 0;
+    srv->grab = (struct stage_grab){0};
     srv->next_touch_id = 0;
     g_active_srv = srv;
     pthread_mutex_unlock(&g_stage_lock);
@@ -922,6 +1028,7 @@ static void wlcs_server_position_window_absolute(WlcsDisplayServer *server,
             y += sw->offset_y;
             sw->x = x;
             sw->y = y;
+            if (srv->grab.id == moved_wid) srv->grab = (struct stage_grab){0};
             break;
         }
     }
