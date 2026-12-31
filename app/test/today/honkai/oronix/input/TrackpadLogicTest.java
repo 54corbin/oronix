@@ -32,7 +32,6 @@ public final class TrackpadLogicTest {
         int actionEnds = 0;
         int mmbStarts = 0;
         int mmbEnds = 0;
-        int singleTapCompletions = 0;
         float sumMoveX = 0f, sumMoveY = 0f;
         float sumScrollV = 0f, sumScrollH = 0f;
         int sumWheelSteps = 0;
@@ -53,7 +52,6 @@ public final class TrackpadLogicTest {
             actionEnds = 0;
             mmbStarts = 0;
             mmbEnds = 0;
-            singleTapCompletions = 0;
             sumMoveX = 0f;
             sumMoveY = 0f;
             sumScrollV = 0f;
@@ -105,12 +103,6 @@ public final class TrackpadLogicTest {
                 : (button == TrackpadLogic.BTN_RIGHT ? "R"
                     : (button == TrackpadLogic.BTN_MIDDLE ? "M" : Integer.toHexString(button)));
             events.add("BTN:" + name + ":" + (pressed ? "DOWN" : "UP"));
-        }
-
-        @Override
-        public void onSingleLeftTapCompleted(long timeMs) {
-            singleTapCompletions++;
-            events.add("SINGLE_TAP");
         }
 
         @Override
@@ -301,9 +293,8 @@ public final class TrackpadLogicTest {
         tp.onFingerUp(0, 140L);
         check(sink.actionStarts == 0 && sink.actionEnds == 0, "hover move fires zero action start/end");
         check(sink.countEventsPrefix("BTN:") == 0, "hover move emits zero buttons");
-        check(sink.singleTapCompletions == 0, "hover move emits zero singleTapCompletions");
 
-        /* Single tap emits BTN_LEFT down+up + onSingleLeftTapCompleted immediately on lift */
+        /* Single tap emits BTN_LEFT down+up immediately on lift */
         sink.clear();
         tp.onFingerDown(0, mm(50f), mm(50f), 500L);
         tp.onFingerMotion(0, mm(50.5f), mm(50.2f), 530L);
@@ -311,7 +302,6 @@ public final class TrackpadLogicTest {
         tp.onFingerUp(0, 560L);
         check(sink.actionStarts == 1 && sink.actionEnds == 1 && sink.mmbStarts == 0, "single tap wraps in std action");
         check(sink.events.contains("BTN:L:DOWN") && sink.events.contains("BTN:L:UP"), "single tap emits BTN_LEFT down+up");
-        check(sink.singleTapCompletions == 1, "single tap fires onSingleLeftTapCompleted");
         check(sink.moves.isEmpty(), "single tap within dead-zone emits zero moves");
 
         /* Long motionless hold > 280ms does not click */
@@ -1352,7 +1342,7 @@ public final class TrackpadLogicTest {
             "twoFingerOnly 1F 25mm move stays 1F_PENDING and never engages");
         tp.onFingerUp(0, 1020L);
         check(tp.getState() == TrackpadLogic.STATE_IDLE && !tp.isGestureEngaged(), "lift returns to IDLE");
-        check(sink.events.isEmpty() && sink.singleTapCompletions == 0,
+        check(sink.events.isEmpty(),
             "twoFingerOnly 1F move/tap emits ZERO events");
 
         /* Rapid double-tap-drag attempt in twoFingerOnly -> ZERO events */
@@ -1364,7 +1354,7 @@ public final class TrackpadLogicTest {
         tp.onFingerMotion(0, mm(30f), mm(20f), 1200L);
         tp.onFrame(1200L);
         tp.onFingerUp(0, 1220L);
-        check(sink.events.isEmpty() && sink.singleTapCompletions == 0,
+        check(sink.events.isEmpty(),
             "twoFingerOnly double-tap-drag emits ZERO events");
 
         /* mmbArmed == true in twoFingerOnly -> ignored, stays 1F_PENDING, ZERO events */

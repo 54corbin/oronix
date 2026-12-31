@@ -101,6 +101,7 @@
   "distro.hud_pos_top_end": "右上角",
   "distro.hud_pos_top_start": "左上角",
   "distro.ime_overlay": "悬浮覆盖",
+  "distro.ime_pan": "光标避让",
   "distro.ime_resize": "压缩窗口",
   "distro.input_3f_mmb_short": "三指中键",
   "distro.input_rail_short": "修饰条",

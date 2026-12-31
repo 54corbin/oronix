@@ -137,12 +137,6 @@ public final class ExternalDisplayLogic {
             int ph = effectivePhysH();
             return ph > 0 ? Math.max(1, (int) (((long) ph * 120L + scale120 / 2L) / scale120)) : 0;
         }
-
-        float dispPxPerLogicalPx() {
-            float scale = Math.max(120, scale120) / 120.0f;
-            float stretch = (virtW > 0 && viewW > 0) ? ((float) viewW / (float) virtW) : 1.0f;
-            return Math.max(0.5f, scale * stretch);
-        }
     }
 
     static final class WindowNode {

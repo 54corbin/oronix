@@ -271,7 +271,7 @@ public final class SettingsSearchLogic {
         entries.add(new Entry(
             TARGET_IME_MODE, secInput, I18n.t(S.main_set_ime_mode),
             I18n.t(S.main_set_ime_mode_sub),
-            "ime soft keyboard on-screen virtual resize overlay layout 软键盘 屏幕键盘 输入法 压缩窗口 悬浮覆盖"));
+            "ime soft keyboard on-screen virtual pan to cursor caret resize overlay layout 软键盘 屏幕键盘 输入法 光标避让 平移 压缩窗口 悬浮覆盖"));
         entries.add(new Entry(
             TARGET_BACK_MODE, secInput, I18n.t(S.main_set_back_mode),
             I18n.t(S.main_set_back_mode_sub),

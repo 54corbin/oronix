@@ -157,6 +157,8 @@ public final class SettingsSearchLogicTest {
             { "热键", SettingsSearchLogic.TARGET_KEYBINDINGS },
             { "keybridge", SettingsSearchLogic.TARGET_KEYBINDINGS },
             { "软键盘", SettingsSearchLogic.TARGET_IME_MODE },
+            { "光标避让", SettingsSearchLogic.TARGET_IME_MODE },
+            { "pan to cursor", SettingsSearchLogic.TARGET_IME_MODE },
             { "soft keyboard", SettingsSearchLogic.TARGET_IME_MODE },
             { "zink", SettingsSearchLogic.TARGET_COMPAT },
             { "vgbm", SettingsSearchLogic.TARGET_COMPAT },

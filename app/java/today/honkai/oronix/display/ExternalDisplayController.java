@@ -14,6 +14,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import today.honkai.oronix.ShortcutLaunchActivity;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.input.ImeEditor;
 import today.honkai.oronix.portal.PortalBridge;
 import today.honkai.oronix.x11.WaylandClipboardBridge;
 
@@ -43,17 +44,12 @@ public final class ExternalDisplayController implements WaylandWindowHost {
     }
 
     interface TouchpadHostCallback {
-        void onProjectedWindowChanged(int winId, String title,
-                                      int cachedImeState, int cachedImeHint,
-                                      int cachedImePurpose, boolean cachedImeSuppressAuto,
-                                      boolean cachedPointerLocked);
+        void onProjectedWindowChanged(int winId, String title, ImeEditor editor, boolean cachedPointerLocked);
         void onProjectedWindowTitleChanged(int winId, String title);
         void onExternalMetricsChanged(ExternalDisplayLogic.DisplaySpec display,
                                       ExternalDisplayLogic.ExternalViewport viewport,
                                       float refreshHz);
-        void onProjectedImeState(int winId, int state, int hint, int purpose, boolean suppressAuto);
-        void onProjectedImeSurrounding(int winId, byte[] utf8, int cursorByte, int anchorByte, int cause);
-        void onProjectedImeCursor(int winId, int x, int y, int w, int h);
+        void onProjectedEditorChanged(int winId, ImeEditor editor);
         void onProjectedPointerLockChanged(int winId, boolean locked);
         void onProjectionEnded(boolean disconnected);
         default String[] getIdleBannerLabels() { return null; }
@@ -235,7 +231,6 @@ public final class ExternalDisplayController implements WaylandWindowHost {
     boolean hasProjectedPopups() { return projectionHost.hasProjectedPopups(); }
     int externalDispWidth() { return projectionHost.externalDispWidth(); }
     int externalDispHeight() { return projectionHost.externalDispHeight(); }
-    float externalDispPxPerLogicalPx() { return projectionHost.externalDispPxPerLogicalPx(); }
 
     public String connectedDisplayLabel() {
         ExternalDisplayLogic.DisplaySpec d = projectionHost.getActiveDisplay();
@@ -499,11 +494,11 @@ public final class ExternalDisplayController implements WaylandWindowHost {
         if (cb == null) return;
         WaylandWindowRegistry.WindowEntry e = WaylandWindowRegistry.getWindowEntry(winId);
         if (e == null) {
-            cb.onProjectedWindowChanged(0, "", 0, 0, 0, false, false);
+            cb.onProjectedWindowChanged(0, "", null, false);
         } else {
             cb.onProjectedWindowChanged(
                 e.winId, e.title != null ? e.title : "",
-                e.imeState, e.imeHint, e.imePurpose, e.imeSuppressAuto, e.pointerLocked);
+                e.editor, e.pointerLocked);
         }
     }
 
@@ -681,8 +676,8 @@ public final class ExternalDisplayController implements WaylandWindowHost {
     @Override public void onHostRequestVsync(int w) { if (isProjectionActive() && w == projectedWinId) projectionHost.scheduleVsync(w); }
     @Override public void onHostPopupOpen(int w, int pid, int x, int y, int pw, int ph) { if (isProjectionActive() && w == projectedWinId) projectionHost.onPopupOpen(pid); }
     @Override public void onHostPopupClose(int w, int pid) { projectionHost.onPopupClose(pid); }
-    @Override public void onHostImeState(int w, int s, int h, int p, boolean sup) { if (w == projectedWinId && hostCallback != null) hostCallback.onProjectedImeState(w, s, h, p, sup); }
-    @Override public void onHostImeSurrounding(int w, byte[] u, int c, int a, int cs) { if (w == projectedWinId && hostCallback != null) hostCallback.onProjectedImeSurrounding(w, u, c, a, cs); }
-    @Override public void onHostImeCursor(int w, int x, int y, int cw, int ch) { if (w == projectedWinId && hostCallback != null) hostCallback.onProjectedImeCursor(w, x, y, cw, ch); }
+    @Override public void onHostEditorChanged(int winId, ImeEditor editor) {
+        if (winId == projectedWinId && hostCallback != null) hostCallback.onProjectedEditorChanged(winId, editor);
+    }
     @Override public void onHostPointerLockChanged(int w, boolean locked) { if (w == projectedWinId && hostCallback != null) hostCallback.onProjectedPointerLockChanged(w, locked); }
 }

@@ -511,28 +511,83 @@ static void fixed_dialog(struct client *c, struct xdg_surface *base, struct xdg_
     host_bind(320, 200, 120);
 }
 
+static void editor_delete(void *data, struct zwp_text_input_v3 *ti, uint32_t before, uint32_t after) {
+    (void)ti;
+    assert(before == 3 && after == 0);
+    *(int *)data = 1;
+}
+
+static void editor_done(void *data, struct zwp_text_input_v3 *ti, uint32_t serial) {
+    (void)ti;
+    assert(serial == 3 && *(int *)data == 1);
+    *(int *)data = 2;
+}
+
+static void editor_snapshots(struct client *c) {
+    struct zwp_text_input_v3 *ti = zwp_text_input_manager_v3_get_text_input(c->text, c->seat);
+    host_focus();
+    sync_client(c);
+    // Identical editors on one text-input object, no intervening disable.
+    for (unsigned i = 1; i <= 2; i++) {
+        zwp_text_input_v3_enable(ti);
+        zwp_text_input_v3_set_cursor_rectangle(ti, 0, 0, 72, 24);
+        zwp_text_input_v3_commit(ti);
+        sync_client(c);
+        struct ime_snapshot ime = host_wait_editor(i, i, NULL);
+        assert(ime.logical_width == 72 && ime.logical_height == 24);
+    }
+
+    zwp_text_input_v3_set_content_type(ti, ZWP_TEXT_INPUT_V3_CONTENT_HINT_SPELLCHECK,
+                                       ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_EMAIL);
+    zwp_text_input_v3_set_surrounding_text(ti, "a中", 4, 1);
+    zwp_text_input_v3_set_text_change_cause(ti, ZWP_TEXT_INPUT_V3_CHANGE_CAUSE_OTHER);
+    zwp_text_input_v3_set_cursor_rectangle(ti, 7, 4, 1, 18);
+    zwp_text_input_v3_commit(ti);
+    sync_client(c);
+    for (int scale = 1; scale <= 2; scale++) {
+        if (scale == 2) host_bind(640, 400, 240); // geometry only
+        struct ime_snapshot ime = host_wait_editor(2, 3, "a中");
+        assert(ime.hint == ZWP_TEXT_INPUT_V3_CONTENT_HINT_SPELLCHECK);
+        assert(ime.purpose == ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_EMAIL);
+        assert(ime.cursor == 4 && ime.anchor == 1 && ime.cause == ZWP_TEXT_INPUT_V3_CHANGE_CAUSE_OTHER);
+        assert(ime.x == 7 * scale && ime.y == 4 * scale && ime.width == scale && ime.height == 18 * scale);
+        assert(ime.logical_width == 1 && ime.logical_height == 18);
+        tick(c); // unchanged frame must not enqueue another snapshot
+    }
+    // A delayed edit from the first editor must never reach its replacement.
+    static const struct zwp_text_input_v3_listener edits = {
+        .delete_surrounding_text = editor_delete, .done = editor_done
+    };
+    int phase = 0;
+    assert(!zwp_text_input_v3_add_listener(ti, &edits, &phase));
+    host_delete_before(1, 4);
+    host_delete_before(2, 3);
+    while (phase != 2) assert(wl_display_dispatch(c->display) >= 0);
+
+    zwp_text_input_v3_set_surrounding_text(ti, "", 0, 0);
+    zwp_text_input_v3_commit(ti);
+    sync_client(c);
+    host_wait_editor(2, 4, ""); // Only the surrounding text changed.
+    zwp_text_input_v3_enable(ti);
+    zwp_text_input_v3_commit(ti);
+    sync_client(c);
+    struct ime_snapshot ime = host_wait_editor(3, 5, NULL);
+    assert(!ime.hint && !ime.purpose && !ime.width && !ime.height);
+    assert(ime.logical_width == -1 && ime.logical_height == -1);
+    zwp_text_input_v3_disable(ti);
+    zwp_text_input_v3_commit(ti);
+    sync_client(c);
+    host_wait_editor(0, 0, NULL);
+    zwp_text_input_v3_destroy(ti);
+    host_bind(320, 200, 120);
+}
+
 static void transitions(struct client *c, struct xdg_surface *parent, struct xdg_toplevel *top) {
     static const struct wl_touch_listener events = { .down = touch_down, .cancel = touch_cancel, .frame = touch_frame };
     static const struct xdg_surface_listener config = { popup_ack };
     struct wl_touch *touch = wl_seat_get_touch(c->seat);
     wl_touch_add_listener(touch, &events, c);
-    struct zwp_text_input_v3 *ti = zwp_text_input_manager_v3_get_text_input(c->text, c->seat);
-    host_focus();
-    sync_client(c);
-    for (unsigned i = 0; i < 3; i++) {
-        zwp_text_input_v3_enable(ti);
-        zwp_text_input_v3_set_content_type(ti, 0, i == 2 ? ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_PASSWORD : 0);
-        // A new editor can have the same type, features and no surrounding text.
-        // Ordinary cursor updates in the same editor must not restart Android IME.
-        zwp_text_input_v3_set_cursor_rectangle(ti, 0, 0, i ? 1 : 72, i ? 18 : 24);
-        zwp_text_input_v3_commit(ti);
-        sync_client(c);
-        host_wait_editor();
-        zwp_text_input_v3_set_cursor_rectangle(ti, 7, 4, i ? 1 : 72, i ? 18 : 24);
-        zwp_text_input_v3_commit(ti);
-        sync_client(c);
-    }
-    zwp_text_input_v3_destroy(ti);
+    editor_snapshots(c);
 
     struct xdg_positioner *pos = xdg_wm_base_create_positioner(c->wm);
     xdg_positioner_set_size(pos, 40, 40);

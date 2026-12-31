@@ -17,7 +17,7 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.distro.Instance;
-import today.honkai.oronix.input.ImePolicyLogic;
+import today.honkai.oronix.input.ImeEditor;
 import today.honkai.oronix.platform.AppProcessRunner;
 import today.honkai.oronix.platform.ProcInstanceMapper;
 import today.honkai.oronix.platform.SessionManager;
@@ -60,9 +60,7 @@ public final class WaylandWindowRegistry {
         void onDesktopWindowActivateRequested(int winId);
         void onDesktopPopupOpened(int winId, int popupId, int x, int y, int w, int h);
         void onDesktopPopupClosed(int winId, int popupId);
-        void onDesktopImeState(int winId, int state, int hint, int purpose, boolean suppressAuto);
-        void onDesktopImeSurrounding(int winId, byte[] utf8, int cursorByte, int anchorByte, int cause);
-        void onDesktopImeCursor(int winId, int x, int y, int w, int h);
+        void onDesktopEditorChanged(int winId, ImeEditor editor);
         void onDesktopPointerLockChanged(int winId, boolean locked);
         void onDesktopDisplaySettingsChanged();
         void onDesktopServerStopped();
@@ -153,12 +151,11 @@ public final class WaylandWindowRegistry {
         int clientW, clientH, parentWinId;
         int modalMode = WaylandServer.MODAL_LEGACY_UNKNOWN;
         boolean legacyLiftDismissed, vsyncPending, pendingBal, userInteracted, closeRequested;
-        boolean isX11, instLookupStarted, imeSuppressAuto;
+        boolean isX11, instLookupStarted;
         long lastLegacyLiftMs, lastActiveSeq, surfaceGen;
-        int imeHint, imePurpose;
+        ImeEditor editor;
         final int clientPid;
         private final int[] processGroup;
-        volatile int imeState;
         volatile boolean pointerLocked;
         WaylandActivity activity;
         WaylandWindowHost externalHost, surfaceOwner;
@@ -211,10 +208,10 @@ public final class WaylandWindowRegistry {
     }
     public static Bitmap getWindowIcon(int winId) { WindowEntry e = WINDOWS.get(winId); return e != null ? e.icon : null; }
     public static int getWindowIconGen(int winId) { WindowEntry e = WINDOWS.get(winId); return e != null ? e.iconGen : 0; }
-    public static int getWindowImeState(int winId) { WindowEntry e = WINDOWS.get(winId); return e != null ? e.imeState : 0; }
-    public static int getWindowImeHint(int winId) { WindowEntry e = WINDOWS.get(winId); return e != null ? e.imeHint : 0; }
-    public static int getWindowImePurpose(int winId) { WindowEntry e = WINDOWS.get(winId); return e != null ? e.imePurpose : 0; }
-    public static boolean isWindowImeSuppressAuto(int winId) { WindowEntry e = WINDOWS.get(winId); return e != null && e.imeSuppressAuto; }
+    public static ImeEditor getWindowEditor(int winId) {
+        WindowEntry e = getWindowEntry(winId);
+        return e != null ? e.editor : null;
+    }
 
     public static void registerDesktopHost(DesktopHostBridge host) {
         DESKTOP.register(host);
@@ -285,8 +282,6 @@ public final class WaylandWindowRegistry {
     static void resolveWindowIcon(WindowEntry e) { ICON_RESOLVER.resolve(e); }
     public static void applyOrientation(Activity act, String orient, boolean allowReset) { WindowDisplayOverrides.applyOrientation(act, orient, allowReset); }
     static void applyWindowDisplay(WindowEntry e) { WindowDisplayOverrides.applyWindowDisplay(e); }
-    public static boolean isWindowImeOverlay(Context ctx, int winId) { return WindowDisplayOverrides.isWindowImeOverlay(ctx, getWindowEntry(winId)); }
-    public static boolean isWindowImeActive(int winId) { WindowEntry e = getWindowEntry(winId); return e != null && e.imeState > 0; }
     public static boolean isWindowPointerLocked(int winId) { WindowEntry e = getWindowEntry(winId); return e != null && e.pointerLocked; }
     public static boolean isWindowAutoImeDisabled(int winId) { WindowEntry e = getWindowEntry(winId); return e != null && e.display.disableAutoIme; }
     public static String windowBackMode(Context ctx, int winId) { return WindowDisplayOverrides.resolveWindowBackMode(ctx, getWindowEntry(winId)); }
@@ -638,7 +633,6 @@ public final class WaylandWindowRegistry {
         applyOrientation(act, e.display.orientation, false);
         WaylandTaskController.cancelBalNotif(winId);
         if (e.vsyncPending) { e.vsyncPending = false; act.scheduleVsync(); }
-        if (e.imeState != 0) act.onImeState(e.imeState, e.imeHint, e.imePurpose, e.imeSuppressAuto);
         if (e.pointerLocked) act.onPointerLockChanged(true);
         notifyWindowChanged(winId);
         return e.title;
@@ -815,55 +809,17 @@ public final class WaylandWindowRegistry {
         });
     }
 
-    public static void onImeState(int winId, int state, int hint, int purpose, int curLogW, int curLogH) {
+    public static void onEditorChanged(int winId, ImeEditor editor) {
         WaylandServer.WINDOW_EVENTS.execute(() -> {
             WindowEntry e = WINDOWS.get(winId);
             if (e == null) return;
-            int st = state & 3;
-            boolean suppressAuto = st != 0
-                && ImePolicyLogic.isNonTextItemViewIme((state & 4) != 0, hint, purpose, curLogW, curLogH);
-            e.imeState = st == 0 ? 0 : 1;
-            e.imeHint = hint;
-            e.imePurpose = purpose;
-            e.imeSuppressAuto = suppressAuto;
+            e.editor = editor;
             WaylandWindowHost host = resolveHost(e);
             if (host != null) {
-                host.onHostImeState(winId, st, hint, purpose, suppressAuto);
-            } else {
+                host.onHostEditorChanged(winId, editor);
+            } else if (e.externalHost == null) {
                 DesktopHostBridge dh = activeDesktopHost();
-                if (dh != null && e.externalHost == null) {
-                    dh.onDesktopImeState(winId, st, hint, purpose, suppressAuto);
-                }
-            }
-        });
-    }
-
-    public static void onImeSurrounding(int winId, byte[] utf8, int cursorByte, int anchorByte, int cause) {
-        WaylandServer.WINDOW_EVENTS.execute(() -> {
-            WindowEntry e = WINDOWS.get(winId);
-            WaylandWindowHost host = resolveHost(e);
-            if (host != null) {
-                host.onHostImeSurrounding(winId, utf8, cursorByte, anchorByte, cause);
-            } else {
-                DesktopHostBridge dh = activeDesktopHost();
-                if (dh != null && e != null && e.externalHost == null) {
-                    dh.onDesktopImeSurrounding(winId, utf8, cursorByte, anchorByte, cause);
-                }
-            }
-        });
-    }
-
-    public static void onImeCursor(int winId, int x, int y, int w, int h) {
-        WaylandServer.WINDOW_EVENTS.execute(() -> {
-            WindowEntry e = WINDOWS.get(winId);
-            WaylandWindowHost host = resolveHost(e);
-            if (host != null) {
-                host.onHostImeCursor(winId, x, y, w, h);
-            } else {
-                DesktopHostBridge dh = activeDesktopHost();
-                if (dh != null && e != null && e.externalHost == null) {
-                    dh.onDesktopImeCursor(winId, x, y, w, h);
-                }
+                if (dh != null) dh.onDesktopEditorChanged(winId, editor);
             }
         });
     }

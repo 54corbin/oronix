@@ -45,6 +45,7 @@ void up_pointer(struct up_input *in, struct wlr_surface *hit_or_null, int kind,
 void up_key(struct up_input *in, uint32_t ms, uint32_t key, int state,
             int depressed, int locked);
 void up_modifiers(struct up_input *in, uint32_t ms, uint32_t mask);
+void up_ime_key(struct up_input *in, uint32_t ms, uint32_t key, uint32_t mods, int count);
 void up_ime(struct up_input *in, int before, int after, const char *commit,
             const char *preedit, int cursor);
 bool up_has_text(struct up_input *in, struct wlr_surface *surface, bool active_only);

@@ -121,7 +121,7 @@ extern pthread_mutex_t g_lock;
 extern jclass g_cls;
 extern jmethodID g_mid_open, g_mid_close, g_mid_title, g_mid_app_id, g_mid_activate, g_mid_parent, g_mid_vsync, g_mid_client_size;
 extern jmethodID g_mid_popup_open, g_mid_popup_close;
-extern jmethodID g_mid_clip_set, g_mid_ime_state, g_mid_ime_surr, g_mid_ime_cursor, g_mid_ptr_lock;
+extern jmethodID g_mid_clip_set, g_mid_ime_snapshot, g_mid_ptr_lock;
 extern jmethodID g_mid_modal, g_mid_clip_file;
 extern jmethodID g_mid_deco_mode, g_mid_toplevel_req, g_mid_toplevel_limits, g_mid_desktop_vsync;
 extern jmethodID g_mid_wm_client_state, g_mid_wm_focused_win, g_mid_wm_win_action, g_mid_wm_host_action;
@@ -145,7 +145,8 @@ void queue_cb_open(int id, const char *title, const char *app_id, pid_t pid);
 void queue_cb_wm(enum cb_kind kind, int64_t owner_token, int arg, int32_t value, const char *name);
 void queue_cb(enum cb_kind kind, int win_id, const char *a, const char *b);
 void queue_cb_ints(enum cb_kind kind, int win_id, int32_t i0, int32_t i1, int32_t i2, int32_t i3, int32_t i4);
-void queue_cb_bytes(enum cb_kind kind, int win_id, const uint8_t *data, size_t len, int32_t i0, int32_t i1, int32_t i2);
+void queue_cb_clipboard(const uint8_t *data, size_t len);
+void queue_cb_ime(int win_id, const struct ime_snapshot *ime, const char *surrounding);
 void queue_cb_desktop_vsync_locked(void);
 void cb_desktop_vsync_ack_locked(void);
 struct sink_ref {

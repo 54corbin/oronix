@@ -15,7 +15,7 @@ public final class InputPrefs {
 
     public static String getImeMode(Context ctx) {
         return ImePolicyLogic.normalizeImeMode(
-            PrefsStore.prefs(ctx).getString(PrefsStore.KEY_IME_MODE, ImePolicyLogic.IME_MODE_RESIZE));
+            PrefsStore.prefs(ctx).getString(PrefsStore.KEY_IME_MODE, ImePolicyLogic.IME_MODE_PAN));
     }
 
     public static void setImeMode(Context ctx, String v) {
@@ -24,8 +24,11 @@ public final class InputPrefs {
     }
 
     public static String imeModeLabel(String mode) {
-        return ImePolicyLogic.isImeOverlay(ImePolicyLogic.normalizeImeMode(mode))
-            ? I18n.t(S.distro_ime_overlay) : I18n.t(S.distro_ime_resize);
+        switch (ImePolicyLogic.normalizeImeMode(mode)) {
+            case ImePolicyLogic.IME_MODE_RESIZE: return I18n.t(S.distro_ime_resize);
+            case ImePolicyLogic.IME_MODE_OVERLAY: return I18n.t(S.distro_ime_overlay);
+            default: return I18n.t(S.distro_ime_pan);
+        }
     }
 
     public static String getLocalHwKbdImeWindowMode(Context ctx) {

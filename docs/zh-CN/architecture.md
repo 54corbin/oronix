@@ -92,7 +92,7 @@ Oronix 的多个实例共享 `libwlbridge.so`。libwayland-server 管理连接�
 | :--- | :--- |
 | **表面与窗口外壳** | `wl_compositor` v6, `wl_subcompositor`, `xdg_wm_base` v3, `xdg_wm_dialog_v1`, `zxdg_decoration_manager_v1`, `xdg_activation_v1`, `wp_fractional_scale_manager_v1`, `wp_viewporter`, `wp_presentation` v1 |
 | **GPU** | 只读 SHM、单平面 `zwp_linux_dmabuf_v1` v3、按驱动能力启用 UBWC、异步 fence 释放和逐表面待提交帧。 |
-| **输入** | `wl_keyboard`（基于 `O_RDONLY` 已解链文件的 XKB 键位表，兼容 Linux `< 6.7` 的 `MAP_SHARED` 只读映射）、`wl_touch`、`wl_pointer`（基于 `wl_pointer.set_cursor` 的 `ASurfaceControl` 硬件光标、可选相对触控板模式、触控模拟指针回退、鼠标前进/后退侧键）、`zwp_relative_pointer_manager_v1`、`zwp_pointer_constraints_v1`（Android `requestPointerCapture()`）、`zwp_pointer_gestures_v1` v3（捏合 / 滑动）、`zwp_tablet_manager_v2`（手写笔压感 / 倾斜角 / 悬停、`set_cursor`、防误触、笔身侧键 / 橡皮擦）、`zwp_text_input_manager_v3`（输入法 IME） |
+| **输入** | `wl_keyboard`（基于 `O_RDONLY` 已解链文件的 XKB 键位表，兼容 Linux `< 6.7` 的 `MAP_SHARED` 只读映射）、`wl_touch`、`wl_pointer`（基于 `wl_pointer.set_cursor` 的 `ASurfaceControl` 硬件光标、可选相对触控板模式、触控模拟指针回退、鼠标前进/后退侧键）、`zwp_relative_pointer_manager_v1`、`zwp_pointer_constraints_v1`（Android `requestPointerCapture()`）、`zwp_pointer_gestures_v1` v3（捏合 / 滑动）、`zwp_tablet_manager_v2`（手写笔压感 / 倾斜角 / 悬停、`set_cursor`、防误触、笔身侧键 / 橡皮擦）、`zwp_text_input_manager_v3`（按提交传递完整编辑器快照，宿主管理软键盘显隐，无根窗口独立平移视口） |
 | **剪贴板与选择** | `wl_data_device_manager` v3（剪贴板通知跟随键盘焦点，延迟复制校验发送端输入序号和剪贴板版本，支持 Android → Linux 拖放）、`zwp_primary_selection_v1`（划词中键选择，与 Android 系统剪贴板隔离并对 Box64 自动隐藏）、可选 `ext_data_control_manager_v1` / `zwlr_data_control_manager_v1`（默认关闭） |
 
 #### 配套原生与宿主桥接组件

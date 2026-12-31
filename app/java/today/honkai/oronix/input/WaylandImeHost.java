@@ -14,9 +14,7 @@ public interface WaylandImeHost {
     Activity getHostActivity();
     int getImeWinId();
     View getImeTargetView();
-    View getImeRootView();
     void sendSyntheticKey(int evdev, boolean shift);
-    boolean hasOpenPopups();
 
     /** Sends a plain evdev key without inheriting or consuming virtual rail modifiers. */
     default void sendPlainKey(int evdev, boolean shift) {
@@ -31,15 +29,8 @@ public interface WaylandImeHost {
     /** Consumes one-shot/held virtual rail modifiers immediately after scheduling a shortcut key. */
     default void consumeVirtualModifiersAfterKey() {}
 
-    /** Display pixels per logical pixel of the surface emitting imeCur* and softCursorPos. */
-    default float getImeCursorDensity() {
-        Activity a = getHostActivity();
-        return a != null ? a.getResources().getDisplayMetrics().density : 1f;
-    }
-
     /** Optional callback for hosts using an integrated toolbar keyboard button instead of a floating button. */
-    default void onImeButtonStateChanged(boolean suggestShow, boolean active,
-                                         boolean imeEnabled, boolean autoDisabled) {}
+    default void onImeButtonStateChanged(boolean active) {}
 
     /** Optional floating-button viewport hooks (implemented only by WaylandActivity). */
     default int getImeGestureInsetLeft() { return 0; }

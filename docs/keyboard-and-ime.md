@@ -22,10 +22,11 @@ Oronix supports touch soft keyboards (Gboard, Sogou, Baidu, Samsung, etc.), phys
 
 ### On-Screen Keyboard & X11 IME
 
-- **Wayland CJK / Unicode IME (`zwp_text_input_v3`)**: Configure **Settings → On-Screen Keyboard** (controls soft-keyboard layout only; local physical keyboard mode is under **Settings → Hardware Keyboard & Shortcuts**) to:
-  - **Resize Window (Default)**: Shrinks the Wayland viewport above the keyboard so editor and terminal inputs stay visible.
-  - **Floating Overlay**: Floats the soft keyboard over the window without triggering a resize (ideal for games and fullscreen apps).
-  - Auto-popup behavior can also be overridden per app by long-pressing an app card inside an instance.
+- **Wayland CJK / Unicode IME (`zwp_text_input_v3`)**. Choose how rootless windows handle the keyboard in **Settings → Soft Keyboard**.
+  - **Pan to Cursor (default)** keeps the Linux window size stable. On Android 11 or later, the view moves up just enough to reveal the text cursor when the app reports its position. Otherwise the keyboard overlays the content.
+  - **Floating Overlay** keeps the keyboard over the content without following the cursor.
+  - **Resize Window** gives the app a smaller window above the keyboard. Apps that dismiss menus on resize may close them when the keyboard opens or closes.
+  - Long-press an app card to override the layout or disable automatic opening. Saved layout choices still apply. After dismissing the keyboard on a touchscreen, use the floating keyboard button to reopen it in the same editor. Tapping a menu or toolbar does not request the keyboard.
 - **Rootless X11 IME (`X11ImeBridge`)**: Works when committing Unicode/CJK text from a manually opened soft keyboard or an attached physical keyboard using Android IME.
 
 ### Floating Modifier Rail + Soft-Keyboard Shortcut Routing
@@ -49,7 +50,7 @@ Modern Android soft keyboards (Gboard, Sogou, Baidu, Samsung) send text edits (`
 
 ## Hardware Keyboard Mode, Host Shortcuts & Physical Key Remapping
 
-Configure under **Settings → Hardware Keyboard & Shortcuts** (also reachable from **Settings → External Display**). This screen places **Physical Keyboard Input (Local / Desktop / XR)** (**Android IME Bridge (Default)** vs. **Direct Passthrough (Desktop / XR)**) at the top, followed by single-screen **Android IME Window with Physical Keyboard** (**Hidden (Default)** / **Floating Button (Manual On-Demand)** / **Auto-Follow Text Input (Candidate Bar)**, shown under **Android IME Bridge** so IMEs with compact hardware candidate bars like Xime or Gboard can display candidates instead of blind typing — pair with **Floating Overlay** in **On-Screen Keyboard** to avoid resizing), host shortcuts, key remapping, and KeyBridge. Changes apply live across all open windows and external displays with **zero extra permissions**.
+Configure under **Settings → Hardware Keyboard & Shortcuts** (also reachable from **Settings → External Display**). This screen places **Physical Keyboard Input (Local / Desktop / XR)** (**Android IME Bridge (Default)** vs. **Direct Passthrough (Desktop / XR)**) at the top, followed by single-screen **Android IME Window with Physical Keyboard** (**Hidden (Default)** / **Floating Button (Manual On-Demand)** / **Auto-Follow Text Input (Candidate Bar)**, shown under **Android IME Bridge** so IMEs with compact hardware candidate bars like Xime or Gboard can display candidates instead of blind typing), host shortcuts, key remapping, and KeyBridge. Changes apply live across all open windows and external displays with **zero extra permissions**.
 
 ### Host Shortcuts
 

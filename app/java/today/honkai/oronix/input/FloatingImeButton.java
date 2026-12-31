@@ -30,7 +30,7 @@ final class FloatingImeButton extends ImageButton {
 
     private final Host host;
     private final GradientDrawable bg;
-    private int dragSlopSq;
+    private final int dragSlopSq;
     private float downRawX, downRawY, startTx, startTy;
     private boolean dragging;
 
@@ -53,10 +53,6 @@ final class FloatingImeButton extends ImageButton {
         setFocusable(false);
         setFocusableInTouchMode(false);
         setOnClickListener(v -> host.onToggleRequested());
-    }
-
-    void setDragSlopSq(int dragSlopSq) {
-        this.dragSlopSq = dragSlopSq;
     }
 
     void attachTo(FrameLayout root) {

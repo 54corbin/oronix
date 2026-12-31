@@ -132,12 +132,21 @@ Java_today_honkai_oronix_WaylandServer_nativeSetVirtualModifiers(JNIEnv *env, jc
 }
 
 JNIEXPORT void JNICALL
-Java_today_honkai_oronix_WaylandServer_nativeImeUpdate(JNIEnv *env, jclass cls, jint winId,
+Java_today_honkai_oronix_WaylandServer_nativeImeKey(JNIEnv *env, jclass cls, jint winId, jint session,
+                                                    jint key, jint mods, jint count) {
+    (void)env; (void)cls;
+    if (key <= 0 || count <= 0 || count > 64) return;
+    up_post((struct up_cmd){ .id = winId, .type = UP_IME_KEY, .ms = now_ms(),
+        .a = key, .b = mods & WL_VIRT_MOD_MASK, .c = count, .d = session });
+}
+
+JNIEXPORT void JNICALL
+Java_today_honkai_oronix_WaylandServer_nativeImeUpdate(JNIEnv *env, jclass cls, jint winId, jint session,
                                                        jint delBefore, jint delAfter,
                                                        jbyteArray jCommit, jbyteArray jPreedit,
                                                        jint preeditCursor) {
     (void)env; (void)cls;
-    up_text(env, winId, delBefore, delAfter, jCommit, jPreedit, preeditCursor);
+    up_text(env, winId, session, delBefore, delAfter, jCommit, jPreedit, preeditCursor);
 }
 
 JNIEXPORT void JNICALL

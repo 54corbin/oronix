@@ -12,6 +12,7 @@ import java.util.List;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.display.WaylandWindowRegistry;
+import today.honkai.oronix.input.ImeEditor;
 import today.honkai.oronix.input.WaylandKeyHost;
 import today.honkai.oronix.platform.SessionManager;
 
@@ -236,7 +237,7 @@ public final class DesktopSessionHost implements
         focusedWinId = 0;
         imeTargetWinId = 0;
         if (prev > 0 && act.isHostAlive()) act.onFocusedWinChanged(prev, 0);
-        if (act.isHostAlive()) act.ime.onActiveWindowChanged(0, 0, 0, 0, false);
+        if (act.isHostAlive()) act.ime.onActiveWindowChanged(0, null);
     }
 
     /* ======================== ON-DEMAND 120HZ VSYNC ======================== */
@@ -353,11 +354,7 @@ public final class DesktopSessionHost implements
     private void syncImeActiveWindow() {
         int next = getEffectiveImeWinId();
         if (!act.isHostAlive()) return;
-        act.ime.onActiveWindowChanged(next,
-            next > 0 ? WaylandWindowRegistry.getWindowImeState(next) : 0,
-            next > 0 ? WaylandWindowRegistry.getWindowImeHint(next) : 0,
-            next > 0 ? WaylandWindowRegistry.getWindowImePurpose(next) : 0,
-            next > 0 && WaylandWindowRegistry.isWindowImeSuppressAuto(next));
+        act.ime.onActiveWindowChanged(next, WaylandWindowRegistry.getWindowEditor(next));
     }
 
     private void setImeTargetWindow(int winId) {
@@ -433,11 +430,11 @@ public final class DesktopSessionHost implements
             case DesktopWmLogic.WIN_ACT_SHOW_IME:
                 if (winId > 0) {
                     setImeTargetWindow(winId);
-                    act.onRequestShowIme(winId);
+                    act.ime.setManualImeVisible(true);
                 }
                 break;
             case DesktopWmLogic.WIN_ACT_HIDE_IME:
-                act.onRequestHideIme();
+                act.ime.setManualImeVisible(false);
                 break;
             default:
                 break;
@@ -577,23 +574,9 @@ public final class DesktopSessionHost implements
     }
 
     @Override
-    public void onDesktopImeState(int winId, int state, int hint, int purpose, boolean suppressAuto) {
+    public void onDesktopEditorChanged(int winId, ImeEditor editor) {
         if (!destroyed && winId > 0 && winId == getEffectiveImeWinId() && act.isHostAlive()) {
-            act.ime.onImeState(state, hint, purpose, suppressAuto);
-        }
-    }
-
-    @Override
-    public void onDesktopImeSurrounding(int winId, byte[] utf8, int cursorByte, int anchorByte, int cause) {
-        if (!destroyed && winId > 0 && winId == getEffectiveImeWinId() && act.isHostAlive()) {
-            act.ime.onImeSurrounding(utf8, cursorByte, anchorByte, cause);
-        }
-    }
-
-    @Override
-    public void onDesktopImeCursor(int winId, int x, int y, int w, int h) {
-        if (!destroyed && winId > 0 && winId == getEffectiveImeWinId() && act.isHostAlive()) {
-            act.ime.onImeCursor(x, y, w, h);
+            act.ime.onEditorChanged(editor);
         }
     }
 

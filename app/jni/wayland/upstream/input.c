@@ -15,7 +15,7 @@ struct up_ti {
     struct up_input *in;
     struct wlr_text_input_v3 *ti;
     struct wl_list link;
-    struct wl_listener enable, commit, disable, destroy;
+    struct wl_listener enable, disable, destroy;
 };
 
 static size_t utf8_floor(const uint8_t *s, size_t len, size_t pos) {
@@ -36,35 +36,24 @@ static void ti_detach(struct up_ti *u) {
         u->in->has_preedit = false;
     }
     wl_list_remove(&u->enable.link);
-    wl_list_remove(&u->commit.link);
     wl_list_remove(&u->disable.link);
     wl_list_remove(&u->destroy.link);
     wl_list_remove(&u->link);
     free(u);
 }
 
-static void ti_activate(struct up_ti *u, bool reset_preedit) {
+static void on_ti_enable(struct wl_listener *l, void *d) {
+    (void)d;
+    struct up_ti *u = wl_container_of(l, u, enable);
     struct up_input *in = u->in;
     if (!in->seat || !u->ti->current_enabled || !u->ti->focused_surface ||
         u->ti->focused_surface != in->seat->keyboard_state.focused_surface) return;
     if (in->active_ti && in->active_ti != u->ti) return;
-    if (reset_preedit || in->active_ti != u->ti) {
-        in->editor++;
-        in->has_preedit = false;
-    }
+    // Our wlroots emits enable for every committed enable, even on the same
+    // object. An ordinary commit after leave/enter cannot resume the old editor.
+    if (++in->editor == 0) ++in->editor;
+    in->has_preedit = false;
     in->active_ti = u->ti;
-}
-
-static void on_ti_enable(struct wl_listener *l, void *d) {
-    (void)d;
-    struct up_ti *u = wl_container_of(l, u, enable);
-    ti_activate(u, true);
-}
-
-static void on_ti_commit(struct wl_listener *l, void *d) {
-    (void)d;
-    struct up_ti *u = wl_container_of(l, u, commit);
-    ti_activate(u, false);
 }
 
 static void on_ti_disable(struct wl_listener *l, void *d) {
@@ -92,11 +81,9 @@ static void on_new_ti(struct wl_listener *l, void *d) {
     u->in = in;
     u->ti = ti;
     u->enable.notify = on_ti_enable;
-    u->commit.notify = on_ti_commit;
     u->disable.notify = on_ti_disable;
     u->destroy.notify = on_ti_destroy;
     wl_signal_add(&ti->events.enable, &u->enable);
-    wl_signal_add(&ti->events.commit, &u->commit);
     wl_signal_add(&ti->events.disable, &u->disable);
     wl_signal_add(&ti->events.destroy, &u->destroy);
     wl_list_insert(&in->ti_items, &u->link);
@@ -425,6 +412,18 @@ void up_key(struct up_input *in, uint32_t ms, uint32_t key, int state, int depre
     if (m >= 0 && in->synthetic[m] == key) return;
     wlr_seat_keyboard_notify_key(in->seat, ms, key,
         state ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED);
+}
+
+// Run the complete IME keystroke in one dispatch, including temporary modifiers.
+void up_ime_key(struct up_input *in, uint32_t ms, uint32_t key, uint32_t mods, int count) {
+    if (held(in, key)) return;
+    uint32_t saved = in->soft;
+    if (saved != mods) up_modifiers(in, ms, mods);
+    for (int i = 0; i < count; ++i) {
+        up_key(in, ms, key, 1, -1, -1);
+        up_key(in, ms, key, 0, -1, -1);
+    }
+    if (saved != mods) up_modifiers(in, ms, saved);
 }
 
 void up_ime(struct up_input *in, int before, int after, const char *commit,

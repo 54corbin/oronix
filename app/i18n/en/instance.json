@@ -101,6 +101,7 @@
   "distro.hud_pos_top_end": "Top Right",
   "distro.hud_pos_top_start": "Top Left",
   "distro.ime_overlay": "Overlay",
+  "distro.ime_pan": "Pan to Cursor",
   "distro.ime_resize": "Resize",
   "distro.input_3f_mmb_short": "3F MMB",
   "distro.input_rail_short": "Rail",

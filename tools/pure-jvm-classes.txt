@@ -40,7 +40,9 @@ app/java/today/honkai/oronix/gpu/GpuProbeLogic.java
 app/java/today/honkai/oronix/gpu/TurnipLogic.java
 app/java/today/honkai/oronix/input/GamepadLogic.java
 app/java/today/honkai/oronix/input/GraphicsTabletLogic.java
+app/java/today/honkai/oronix/input/ImeEditor.java
 app/java/today/honkai/oronix/input/ImePolicyLogic.java
+app/java/today/honkai/oronix/input/ImeSession.java
 app/java/today/honkai/oronix/input/KeyBridgeLogic.java
 app/java/today/honkai/oronix/input/KeybindingLogic.java
 app/java/today/honkai/oronix/input/ModifierRailLogic.java

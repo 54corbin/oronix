@@ -28,13 +28,11 @@ public final class TrackpadSessionAdapter {
         int getActiveWinId();
         default void onTrackpadActionStarted(boolean isMmb) {}
         default void onTrackpadActionEnded(boolean isMmb, boolean cancelled) {}
-        default void onSingleLeftTapAtCursor(float cursorX, float cursorY, long timeMs) {}
     }
 
     private final Host host;
     private final ModifierRailLogic railLogic;
     private final boolean[] canvasChannelActive = new boolean[3];
-    private final float[] tmpCursorXY = new float[2];
     private final TrackpadLogic trackpad;
 
     /* Palm-filtered direct finger pointer tracking (used when TrackpadLogic receives raw MotionEvents) */
@@ -68,16 +66,6 @@ public final class TrackpadSessionAdapter {
             int winId = host.getActiveWinId();
             if (winId <= 0) return;
             WaylandServer.pointerButtonAtCursor(winId, (int) timeMs, button, pressed);
-        }
-
-        @Override
-        public void onSingleLeftTapCompleted(long timeMs) {
-            int winId = host.getActiveWinId();
-            if (winId <= 0) return;
-            WaylandServer.getSoftCursorPos(winId, tmpCursorXY);
-            if (tmpCursorXY[0] >= 0f && tmpCursorXY[1] >= 0f) {
-                host.onSingleLeftTapAtCursor(tmpCursorXY[0], tmpCursorXY[1], timeMs);
-            }
         }
 
         @Override
@@ -240,8 +228,7 @@ public final class TrackpadSessionAdapter {
     /**
      * Routes raw finger MotionEvents directly to TrackpadLogic with palm & FLAG_CANCELED filtering.
      */
-    public boolean handleDirectTouchEvent(MotionEvent ev, int activeWinId, boolean mmbActive,
-                                   Runnable onFirstFingerDown) {
+    public boolean handleDirectTouchEvent(MotionEvent ev, int activeWinId, boolean mmbActive) {
         if (activeWinId <= 0) return true;
         int action = ev.getActionMasked();
         int actionIdx = ev.getActionIndex();
@@ -261,7 +248,6 @@ public final class TrackpadSessionAdapter {
                     addSuppressedPadPid(pid);
                     return true;
                 }
-                if (onFirstFingerDown != null) onFirstFingerDown.run();
                 trackpad.setTwoFingerOnly(false);
                 trackpad.setPinchMode(resolvePinchMode(activeWinId));
                 addActivePadPid(pid);
@@ -278,7 +264,6 @@ public final class TrackpadSessionAdapter {
                     return true;
                 }
                 if (activePadCount == 0) {
-                    if (onFirstFingerDown != null) onFirstFingerDown.run();
                     trackpad.setTwoFingerOnly(false);
                     trackpad.setPinchMode(resolvePinchMode(activeWinId));
                 }

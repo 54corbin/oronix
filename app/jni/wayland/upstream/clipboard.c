@@ -784,7 +784,7 @@ static int on_clip_read_fd(int fd, uint32_t mask, void *data) {
             }
         }
         pthread_mutex_lock(&g_lock);
-        queue_cb_bytes(CB_CLIP_SET, 0, cr->buf, cr->len, 0, 0, 0);
+        queue_cb_clipboard(cr->buf, cr->len);
         pthread_mutex_unlock(&g_lock);
     }
 

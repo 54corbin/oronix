@@ -11,13 +11,16 @@ static struct {
     char dir[64], path[96];
     ANativeWindow target;
     sem_t opened, closed, editor, popup, damage;
-    int popups[4], npopups, editor_count;
+    int popups[4], npopups;
+    struct ime_snapshot ime;
+    char text[16];
+    int text_len;
     jlong token;
     int id, truncate_fd, dma_fence, decorations;
 } host;
 
 static void event(JNIEnv *env, jclass cls, jmethodID mid, va_list ap) {
-    (void)env; (void)cls;
+    (void)cls;
     if (mid == g_mid_open) {
         assert(!host.id);
         host.id = va_arg(ap, jint);
@@ -32,17 +35,27 @@ static void event(JNIEnv *env, jclass cls, jmethodID mid, va_list ap) {
         host.decorations++;
         (void)va_arg(ap, jint);
         assert((unsigned)va_arg(ap, jint) == (bound ? WL_DECO_MODE_SERVER : WL_DECO_MODE_UNSET));
-    } else if (mid == g_mid_ime_state) {
+    } else if (mid == g_mid_ime_snapshot) {
         assert(va_arg(ap, jint) == host.id);
-        int state = va_arg(ap, jint);
-        (void)va_arg(ap, jint);
-        int purpose = va_arg(ap, jint);
-        if (state) {
-            int n = ++host.editor_count;
-            assert(n <= 3 && state == (n == 1 ? 1 : 2));
-            assert(purpose == (n == 3 ? 8 : 0));
-            assert(!sem_post(&host.editor));
-        }
+        host.ime.session = va_arg(ap, jint);
+        host.ime.serial = va_arg(ap, jint);
+        host.ime.hint = va_arg(ap, jint);
+        host.ime.purpose = va_arg(ap, jint);
+        jbyteArray bytes = va_arg(ap, jbyteArray);
+        host.text_len = bytes ? (*env)->GetArrayLength(env, bytes) : -1;
+        assert(host.text_len <= (int)sizeof(host.text));
+        if (host.text_len > 0)
+            (*env)->GetByteArrayRegion(env, bytes, 0, host.text_len, (jbyte *)host.text);
+        host.ime.cursor = va_arg(ap, jint);
+        host.ime.anchor = va_arg(ap, jint);
+        host.ime.cause = va_arg(ap, jint);
+        host.ime.x = va_arg(ap, jint);
+        host.ime.y = va_arg(ap, jint);
+        host.ime.width = va_arg(ap, jint);
+        host.ime.height = va_arg(ap, jint);
+        host.ime.logical_width = va_arg(ap, jint);
+        host.ime.logical_height = va_arg(ap, jint);
+        assert(!sem_post(&host.editor));
     } else if (mid == g_mid_popup_open) {
         int pid = va_arg(ap, jint);
         assert(pid > 0 && va_arg(ap, jint) == host.id && host.npopups < 4);
@@ -171,6 +184,7 @@ void host_stop(int decorations) {
     assert(host.decorations == decorations);
     close(host.dma_fence);
     assert(sem_trywait(&host.closed) == -1 && errno == EAGAIN);
+    assert(sem_trywait(&host.editor) == -1 && errno == EAGAIN);
     assert(!sem_destroy(&host.opened) && !sem_destroy(&host.closed));
     assert(!g_wl_gpu.live_gws && !g_wl_gpu.live_gbufs);
     sem_destroy(&host.editor);
@@ -184,7 +198,18 @@ void host_stop(int decorations) {
 #define ENV &g_wl_jni_env, g_cls
 
 void host_focus(void) { JNI(SetFocus)(ENV, host.id, 1); }
-void host_wait_editor(void) { assert(!sem_wait(&host.editor)); }
+void host_delete_before(int session, int bytes) {
+    JNI(ImeUpdate)(ENV, host.id, session, bytes, 0, NULL, NULL, 0);
+}
+
+struct ime_snapshot host_wait_editor(uint32_t session, uint32_t serial, const char *surrounding) {
+    assert(!sem_wait(&host.editor));
+    assert(host.ime.session == session && host.ime.serial == serial);
+    assert(host.text_len == (surrounding ? (int)strlen(surrounding) : -1));
+    if (surrounding) assert(!memcmp(host.text, surrounding, host.text_len));
+    assert(JNI(HasActiveTextInput)(ENV, host.id) == (session != 0));
+    return host.ime;
+}
 
 void host_touch(int kind, int x, int y) {
     JNI(Touch)(ENV, host.id, 0, kind, 25, 1, x, y);
