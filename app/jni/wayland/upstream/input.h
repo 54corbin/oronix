@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_keyboard.h>
+#include "wl_modifiers.h"
 
 struct wlr_seat;
 struct wlr_surface;
@@ -25,6 +26,7 @@ struct up_input {
     struct wlr_seat *seat;
     struct wlr_text_input_manager_v3 *ti_mgr;
     struct wlr_keyboard kbd;
+    uint32_t physical, soft, synthetic[WL_VIRT_MOD_COUNT];
     struct wlr_text_input_v3 *active_ti;
     bool has_preedit;
     struct wl_list ti_items;
@@ -39,7 +41,8 @@ void up_focus(struct up_input *in, struct wlr_surface *surface_or_null);
 void up_pointer(struct up_input *in, struct wlr_surface *hit_or_null, int kind,
                 uint32_t ms, double sx, double sy, int arg);
 void up_key(struct up_input *in, uint32_t ms, uint32_t key, int state,
-            uint32_t depressed, uint32_t locked);
+            int depressed, int locked);
+void up_modifiers(struct up_input *in, uint32_t ms, uint32_t mask);
 void up_ime(struct up_input *in, int before, int after, const char *commit,
             const char *preedit, int cursor);
 bool up_has_text(struct up_input *in, struct wlr_surface *surface, bool active_only);

@@ -28,8 +28,9 @@ struct layer {
     struct up_layer display;
     struct wlr_surface *surface;
     struct wlr_buffer *pending;
+    int64_t blocked_ns;
     struct wl_listener commit, unmap, destroy;
-    int x, y, w, h, z;
+    int x, y, w, h, z, owner;
 };
 
 struct window {
@@ -108,15 +109,17 @@ static void committed(struct wl_listener *listener, void *data) {
     }
     if (!xdg && !wlr_subsurface_try_from_wlr_surface(s)) return;
     if (s->current.buffer || !wlr_surface_has_buffer(s)) {
+        layer->blocked_ns = 0;
+        up_discard(&layer->display);
         wlr_buffer_unlock(layer->pending);
         layer->pending = s->current.buffer ? wlr_buffer_lock(s->current.buffer) : NULL;
     }
 }
 
 static void clear_layer(struct layer *layer) {
+    up_retire(&layer->display);
     wlr_buffer_unlock(layer->pending);
     layer->pending = NULL;
-    up_retire(&layer->display);
     layer->z = 0;
 }
 
@@ -236,21 +239,33 @@ static void draw(struct wlr_surface *s, int sx, int sy, void *data) {
     int width = lround(s->current.width * dx), height = lround(s->current.height * dy);
     int z = ++t->z;
     if (l->pending) {
-        int rc = up_present(&l->display, server.loop, l->pending, win->target,
-                            x, y, width, height, z, win->hz);
-        if (!rc) { t->request = true; return; }
-        if (rc < 0) {
-            wl_client_post_implementation_error(wl_resource_get_client(s->resource), "unsupported buffer or presentation failure");
-            return;
-        }
+        if (l->blocked_ns && !win->vsync) { t->request = true; return; }
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        int64_t ns = (int64_t)now.tv_sec * 1000000000 + now.tv_nsec;
+        if (!l->blocked_ns || ns - l->blocked_ns < 500000000) {
+            int rc = up_present(&l->display, server.loop, l->pending, win->target,
+                                x, y, width, height, z, win->hz);
+            if (!rc) {
+                if (!l->blocked_ns) l->blocked_ns = ns;
+                t->request = true;
+                return;
+            }
+            if (rc < 0) {
+                wl_client_post_implementation_error(wl_resource_get_client(s->resource), "unsupported or unreadable buffer");
+                return;
+            }
+            if (s == win->top->base->surface && ++win->frames == 1)
+                LOG("wlroots first frame id=%d size=%dx%d", win->id, width, height);
+        } else up_discard(&l->display);
+        l->blocked_ns = 0;
         wlr_buffer_unlock(l->pending);
         l->pending = NULL;
-        if (s == win->top->base->surface && ++win->frames == 1)
-            LOG("wlroots first frame id=%d size=%dx%d", win->id, width, height);
     } else if (l->display.gpu && (x != l->x || y != l->y || width != l->w || height != l->h || z != l->z)) {
         struct wlgpu_win *gpu = l->display.gpu;
         wlgpu_win_set_rect(gpu, wlgpu_win_detach_gen(gpu), win->target, x, y, width, height, z, 1);
     }
+    l->owner = win->id;
     l->x = x; l->y = y; l->w = width; l->h = height; l->z = z;
     if (!wl_list_empty(&s->current.frame_callback_list)) {
         if (win->vsync > 0) {
@@ -329,6 +344,8 @@ void up_apply(struct up_cmd *cmd) {
     wl_list_for_each(w, &server.windows, link) {
         if (w->id != cmd->id) continue;
         struct wlr_xdg_surface *base = w->top->base;
+        bool keyboard = w->focused && base->surface->mapped &&
+                        server.input.seat->keyboard_state.focused_surface == base->surface;
         switch (cmd->type) {
         case UP_TARGET: {
             bool resized = w->logical_w != cmd->logical_w || w->logical_h != cmd->logical_h;
@@ -364,6 +381,7 @@ void up_apply(struct up_cmd *cmd) {
                 wl_list_for_each(old, &server.windows, link) {
                     if (old != w && old->focused) { old->focused = false; configure(old); }
                 }
+                up_focus(&server.input, base->surface->mapped ? base->surface : NULL);
             } else if (w->focused) up_focus(&server.input, NULL);
             w->focused = cmd->a;
             configure(w);
@@ -375,11 +393,14 @@ void up_apply(struct up_cmd *cmd) {
             }
             break;
         case UP_KEY:
-            if (w->focused && base->surface->mapped)
+            if (keyboard && cmd->a >= 0)
                 up_key(&server.input, cmd->ms, cmd->a, cmd->b, cmd->c, cmd->d);
             break;
+        case UP_MODIFIERS:
+            if (keyboard) up_modifiers(&server.input, cmd->ms, cmd->a);
+            break;
         case UP_IME:
-            if (w->focused && base->surface->mapped)
+            if (keyboard)
                 up_ime(&server.input, cmd->a, cmd->b, cmd->commit, cmd->preedit, cmd->c);
             break;
         case UP_POINTER:
@@ -389,6 +410,15 @@ void up_apply(struct up_cmd *cmd) {
                 if (cmd->a != UP_PTR_AXIS && cmd->a != UP_PTR_LEAVE)
                     hit = wlr_xdg_surface_surface_at(base, base->geometry.x + sx * w->client_w / w->w,
                         base->geometry.y + sy * w->client_h / w->h, &sx, &sy);
+                // Implicit button grabs keep the original target, even across child edges.
+                struct wlr_seat_pointer_state *ps = &server.input.seat->pointer_state;
+                if (cmd->a <= UP_PTR_BTN_UP && ps->button_count && ps->focused_surface) {
+                    struct layer *l = ps->focused_surface->data;
+                    if (!l || l->owner != w->id || !l->w || !l->h) break;
+                    hit = ps->focused_surface;
+                    sx = (cmd->x - l->x) * hit->current.width / l->w;
+                    sy = (cmd->y - l->y) * hit->current.height / l->h;
+                }
                 up_pointer(&server.input, hit, cmd->a, cmd->ms, sx, sy, cmd->b);
             }
             break;

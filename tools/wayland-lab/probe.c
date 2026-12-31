@@ -94,9 +94,9 @@ static int wait_ge(struct probe *p, const int *cnt, int want) {
 static struct wl_buffer *make_buf(struct probe *p, int w, int h, uint32_t argb) {
     static const struct wl_buffer_listener bl = { .release = on_rel };
     static const uint8_t poison[4] = { 0xff, 0x00, 0xff, 0xff };
+    if (w <= 0 || h <= 0 || w > (INT32_MAX - p->off) / 4 / h) return NULL;
     int stride = w * 4;
     size_t pay = (size_t)stride * (size_t)h, tot = (size_t)p->off + pay;
-    if (w <= 0 || h <= 0 || tot > (size_t)INT32_MAX) return NULL;
     char tpl[] = "wl-probe-XXXXXX";
     int fd = mkstemp(tpl);
     if (fd < 0 || unlink(tpl) < 0 || ftruncate(fd, (off_t)tot) < 0) {
@@ -152,7 +152,7 @@ static int open_popup(struct probe *p) {
     static const struct xdg_surface_listener pxl = { .configure = on_pxcfg };
     static const struct xdg_popup_listener pl = { .configure = on_pcfg, .popup_done = on_pdone };
     int pw = p->w / 3 < 16 ? p->w : p->w / 3, ph = p->h / 2 < 16 ? p->h : p->h / 2;
-    int px = p->w * 7 / 12, py = p->h / 4;
+    int px = (int)((int64_t)p->w * 7 / 12), py = p->h / 4;
     if (px + pw > p->w) px = p->w - pw;
     if (py + ph > p->h) py = p->h - ph;
     p->pw = pw; p->ph = ph;
@@ -189,7 +189,7 @@ int main(int argc, char **argv) {
     }
     int frames = argc > 2 ? atoi(argv[2]) : 0, hold = argc > 3 ? atoi(argv[3]) : DEF_HOLD;
     int off = argc > 4 ? atoi(argv[4]) : DEF_OFF, ok = 0;
-    if (frames < 0 || hold < 0 || off < 0) return 2;
+    if (frames < 0 || frames > INT32_MAX - 3 || hold < 0 || off < 0) return 2;
     struct sigaction sa = { .sa_handler = on_sig };
     sigaction(SIGINT, &sa, NULL); sigaction(SIGTERM, &sa, NULL);
 
@@ -216,6 +216,7 @@ int main(int argc, char **argv) {
             if (!commit_buf(p.root_s, p.rbuf[idx], p.w, p.h, &p.rcb) || !wait_ge(&p, &p.rcb.n, next)) goto out;
         }
         printf("paced=%d/%d elapsed=%lldms rels=%d\n", done, frames, (long long)(now_ms() - t0), p.rels);
+        if (done != frames) goto out;
     }
     for (int64_t end = now_ms() + (int64_t)hold * 1000; !p.closed && !g_stop; ) {
         if (p.redraw && !render_root(&p, 0)) goto out;
@@ -223,7 +224,8 @@ int main(int argc, char **argv) {
         if (rem <= 0) break;
         if (pump(&p, (int)rem) < 0) goto out;
     }
-    ok = 1;
+    ok = !p.closed && !g_stop && p.rcb.n >= frames + 1 && p.scb.n == 1 && p.pcb.n == 1 &&
+         wait_ge(&p, &p.rels, frames + 3);
 out:
     KILL(p.pcb.wl, wl_callback_destroy); KILL(p.scb.wl, wl_callback_destroy); KILL(p.rcb.wl, wl_callback_destroy);
     KILL(p.pop, xdg_popup_destroy); KILL(p.pop_x, xdg_surface_destroy); KILL(p.pop_s, wl_surface_destroy);

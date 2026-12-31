@@ -12,6 +12,7 @@ struct up_inflight;
 struct up_layer {
     struct wlgpu_win *gpu;
     struct up_inflight *inflight;
+    struct wlgpu_buf *staged; /* pending DMA import retained across BUSY */
 };
 
 /* Present a wlroots SHM or single-plane linear DMA-BUF to an Android window.
@@ -19,6 +20,9 @@ struct up_layer {
 int up_present(struct up_layer *layer, struct wl_event_loop *loop,
                struct wlr_buffer *buffer, ANativeWindow *nw,
                int x, int y, int w, int h, int z, float hz);
+
+/* Discard the import before replacing or releasing the pending buffer. */
+void up_discard(struct up_layer *layer);
 
 /* Drain any unfinished DMA reads, close fences, and release GPU/private state.
  * Leaves *layer zeroed and safe to reuse or destroy. */

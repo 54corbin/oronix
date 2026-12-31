@@ -58,7 +58,7 @@ WLBRIDGE_CORE_SRCS = \
 WLBRIDGE_GPU_SRCS = app/jni/gpu/wlgpu_vk.c app/jni/gpu/wlgpu_probe.c app/jni/gpu/wlgpu_sc.c app/jni/gpu/wlgpu_present.c app/jni/gpu/wlgpu_stream.c
 WLBRIDGE_SRCS = $(WLBRIDGE_CORE_SRCS) $(WLBRIDGE_GPU_SRCS)
 WLBRIDGE_HDRS = \
-	app/jni/wayland/wl_log.h app/jni/wayland/wlbridge_priv.h app/jni/wayland/wl_types.h app/jni/wayland/wl_wire.h \
+	app/jni/wayland/wl_log.h app/jni/wayland/wl_callbacks.h app/jni/wayland/wl_modifiers.h app/jni/wayland/wlbridge_priv.h app/jni/wayland/wl_types.h app/jni/wayland/wl_wire.h \
 	app/jni/wayland/wl_shell.h app/jni/wayland/wl_seat.h \
 	app/jni/wayland/oronix_wm_proto.h app/jni/wayland/wl_wm_ipc.h \
 	app/jni/gpu/wlgpu.h app/jni/gpu/wlgpu_priv.h
@@ -584,10 +584,13 @@ endif
 	@ls -lh build/jni/arm64-v8a/*.so
 
 APK_MANIFEST ?= app/AndroidManifest.xml
+APPLICATION_ID := today.honkai.oronix
 apk: android-bins
 	@rm -rf build/pkg/lib build/classes build/classes-core build/classes-widget build/dex build/gen build/i18n-assets build/res.zip build/base.apk build/aligned.apk build/aapt-rules.pro build/mapping.txt
 	@mkdir -p build/classes build/dex build/gen build/i18n-assets build/pkg/lib/arm64-v8a
 	"$(JAVA_HOME)/bin/java" tools/I18nCompiler.java app/i18n build/gen build/i18n-assets
+	printf 'package today.honkai.oronix; final class BuildConfig { static final String APPLICATION_ID = "%s"; }\n' \
+		"$(APPLICATION_ID)" > build/gen/today/honkai/oronix/BuildConfig.java
 	cp build/jni/arm64-v8a/*.so build/pkg/lib/arm64-v8a/
 	"$(BUILD_TOOLS)/aapt2" compile --dir app/res -o build/res.zip
 	"$(BUILD_TOOLS)/aapt2" link -o build/base.apk -I "$(ANDROID_JAR)" \
@@ -605,7 +608,7 @@ apk: android-bins
 		-classpath "$(ANDROID_JAR):build/classes-core:build/classes-widget" -d build/classes \
 		$$(find app/java -name '*.java' -not -path 'app/java/today/honkai/oronix/core/*' \
 			-not -path 'app/java/today/honkai/oronix/widget/*' \
-			-not -path app/java/today/honkai/oronix/I18n.java | sort) $(APK_EXTRA_JAVA)
+			-not -path app/java/today/honkai/oronix/I18n.java | sort) build/gen/today/honkai/oronix/BuildConfig.java $(APK_EXTRA_JAVA)
 	cp -R build/classes-core/. build/classes-widget/. build/classes/
 	@rm -f build/classes/today/honkai/oronix/S.class
 ifeq ($(USE_R8),1)

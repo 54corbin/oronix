@@ -7,7 +7,7 @@
 #include "wl_callbacks.h"
 
 /* Only copied commands and snapshots cross the JNI / Wayland thread boundary. */
-enum up_op { UP_TARGET, UP_FOCUS, UP_CLOSE, UP_POINTER, UP_KEY, UP_IME, UP_HZ, UP_VSYNC, UP_DISMISS };
+enum up_op { UP_TARGET, UP_FOCUS, UP_CLOSE, UP_POINTER, UP_KEY, UP_MODIFIERS, UP_IME, UP_HZ, UP_VSYNC, UP_DISMISS };
 enum up_field { UP_PID, UP_TEXT, UP_ACTIVE };
 struct up_cmd {
     struct up_cmd *next;

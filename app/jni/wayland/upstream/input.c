@@ -248,6 +248,8 @@ void up_focus(struct up_input *in, struct wlr_surface *surface_or_null) {
         wlr_seat_keyboard_notify_modifiers(in->seat, &in->kbd.modifiers);
     }
     in->kbd.num_keycodes = 0;
+    in->physical = in->soft = 0;
+    memset(in->synthetic, 0, sizeof(in->synthetic));
 
     if (surface_or_null) {
         wlr_seat_keyboard_notify_enter(in->seat, surface_or_null, NULL, 0, &in->kbd.modifiers);
@@ -346,35 +348,61 @@ void up_pointer(struct up_input *in, struct wlr_surface *hit_or_null, int kind,
     if (moved || btn) wlr_seat_pointer_notify_frame(seat);
 }
 
-void up_key(struct up_input *in, uint32_t ms, uint32_t key, int state,
-            uint32_t depressed, uint32_t locked) {
-    if (!in || !in->seat || !in->seat->keyboard_state.focused_surface) return;
+static bool held(struct up_input *in, uint32_t key) {
+    for (size_t i = 0; i < in->kbd.num_keycodes; ++i)
+        if (in->kbd.keycodes[i] == key) return true;
+    return false;
+}
 
-    if (in->kbd.modifiers.depressed != depressed || in->kbd.modifiers.locked != locked ||
-        in->kbd.modifiers.latched != 0 || in->kbd.modifiers.group != 0) {
-        in->kbd.modifiers.depressed = depressed;
-        in->kbd.modifiers.latched = 0;
-        in->kbd.modifiers.locked = locked;
-        in->kbd.modifiers.group = 0;
-        wlr_seat_keyboard_notify_modifiers(in->seat, &in->kbd.modifiers);
+static void send_modifiers(struct up_input *in, uint32_t locked) {
+    struct wlr_keyboard_modifiers *mods = &in->kbd.modifiers;
+    uint32_t depressed = in->physical | in->soft;
+    if (mods->depressed == depressed && mods->locked == locked) return;
+    mods->depressed = depressed;
+    mods->locked = locked;
+    wlr_seat_keyboard_notify_modifiers(in->seat, mods);
+}
+
+void up_modifiers(struct up_input *in, uint32_t ms, uint32_t mask) {
+    for (int i = 0; i < WL_VIRT_MOD_COUNT; i++) {
+        const struct virt_mod_entry *m = &k_virt_mods[i];
+        if (!((in->soft ^ mask) & m->bit)) continue;
+        if (mask & m->bit) {
+            if (!held(in, m->left_key) && !held(in, m->right_key)) {
+                in->synthetic[i] = m->left_key;
+                wlr_seat_keyboard_notify_key(in->seat, ms, m->left_key, WL_KEYBOARD_KEY_STATE_PRESSED);
+            }
+        } else if (in->synthetic[i]) {
+            uint32_t key = in->synthetic[i];
+            in->synthetic[i] = 0;
+            if (!held(in, key)) wlr_seat_keyboard_notify_key(in->seat, ms, key, WL_KEYBOARD_KEY_STATE_RELEASED);
+        }
     }
-    if (key == 0) return;
+    in->soft = mask;
+    send_modifiers(in, in->kbd.modifiers.locked);
+}
 
+void up_key(struct up_input *in, uint32_t ms, uint32_t key, int state, int depressed, int locked) {
+    // The Java keyboard sends -1 to preserve the current physical state.
+    if (depressed >= 0) in->physical = (uint32_t)depressed;
+    send_modifiers(in, locked < 0 ? in->kbd.modifiers.locked : (uint32_t)locked);
+    if (!key) return;
+    int m = virt_mod_index_for_key(key);
     if (state) {
-        for (size_t i = 0; i < in->kbd.num_keycodes; i++) {
-            if (in->kbd.keycodes[i] == key) return;
-        }
-        if (in->kbd.num_keycodes >= WLR_KEYBOARD_KEYS_CAP) return;
+        if (held(in, key) || in->kbd.num_keycodes >= WLR_KEYBOARD_KEYS_CAP) return;
         in->kbd.keycodes[in->kbd.num_keycodes++] = key;
-        wlr_seat_keyboard_notify_key(in->seat, ms, key, WL_KEYBOARD_KEY_STATE_PRESSED);
     } else {
-        for (size_t i = 0; i < in->kbd.num_keycodes; i++) {
-            if (in->kbd.keycodes[i] != key) continue;
-            in->kbd.keycodes[i] = in->kbd.keycodes[--in->kbd.num_keycodes];
-            wlr_seat_keyboard_notify_key(in->seat, ms, key, WL_KEYBOARD_KEY_STATE_RELEASED);
-            return;
-        }
+        size_t i = 0;
+        while (i < in->kbd.num_keycodes && in->kbd.keycodes[i] != key) ++i;
+        if (i == in->kbd.num_keycodes) return;
+        in->kbd.keycodes[i] = in->kbd.keycodes[--in->kbd.num_keycodes];
+        if (m >= 0 && !in->synthetic[m] && (in->soft & k_virt_mods[m].bit) &&
+            !held(in, k_virt_mods[m].left_key) && !held(in, k_virt_mods[m].right_key))
+            in->synthetic[m] = key;
     }
+    if (m >= 0 && in->synthetic[m] == key) return;
+    wlr_seat_keyboard_notify_key(in->seat, ms, key,
+        state ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED);
 }
 
 void up_ime(struct up_input *in, int before, int after, const char *commit,

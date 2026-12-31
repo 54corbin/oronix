@@ -113,7 +113,8 @@ static int present_shm(struct up_layer *layer, const struct wlr_shm_attributes *
                                (uint32_t)shm->width, (uint32_t)shm->height,
                                0, 0, 0, 0);
     munmap(map, map_len);
-    return rc == 1 ? 1 : -1;
+    // Failure to attach a new Android target is transient. SIGBUS is not.
+    return rc == 1 ? 1 : rc == -1 ? -1 : 0;
 }
 
 static int present_dmabuf(struct up_layer *layer, struct wl_event_loop *loop,
@@ -130,46 +131,23 @@ static int present_dmabuf(struct up_layer *layer, struct wl_event_loop *loop,
         return -1;
     }
 
-    int fd = fcntl(dm->fd[0], F_DUPFD_CLOEXEC, 0);
-    if (fd < 0) return -1;
-
-    /* wlgpu_import_dmabuf takes ownership of fd on both success and failure. */
-    struct wlgpu_buf *imported = wlgpu_import_dmabuf(
-        fd, (uint32_t)dm->width, (uint32_t)dm->height,
-        dm->offset[0], dm->stride[0], dm->format, dm->modifier);
-    if (!imported) return -1;
-
-    if (!wlgpu_win_ensure(&layer->gpu)) {
-        wlgpu_free_dmabuf(imported);
-        return -1;
+    if (!wlgpu_win_ensure(&layer->gpu)) return -1;
+    if (!layer->staged) {
+        int fd = fcntl(dm->fd[0], F_DUPFD_CLOEXEC, 0);
+        if (fd < 0) return -1;
+        // wlgpu takes ownership of fd on success and failure.
+        layer->staged = wlgpu_import_dmabuf(fd, dm->width, dm->height,
+            dm->offset[0], dm->stride[0], dm->format, dm->modifier);
+        if (!layer->staged) return -1;
     }
-
+    struct wlgpu_buf *imported = layer->staged;
     uint32_t gen = wlgpu_win_detach_gen(layer->gpu);
     int done_fd = -1;
     int rc = wlgpu_present_rect_try(layer->gpu, gen, nw, x, y, w, h, z, hz,
                                     opaque, 0, 0, 0, 0, imported, 3, &done_fd);
-    if (rc == WLGPU_PRESENT_BUSY) {
-        if (done_fd >= 0) close(done_fd);
-        wlgpu_free_dmabuf(imported);
-        return 0;
-    }
-
-    if (rc != 1) {
-        /* Failure or abort may have happened after GPU submission (e.g. fence wait timeout). */
-        wlgpu_wait_idle();
-        if (done_fd >= 0) close(done_fd);
-        wlgpu_free_dmabuf(imported);
-        return -1;
-    }
-
-    if (done_fd < 0) {
-        /* Missing fence can mean an internal wait timed out after submission; drain first. */
-        wlgpu_wait_idle();
-        wlgpu_free_dmabuf(imported);
-        return 1;
-    }
-
-    struct up_inflight *f = calloc(1, sizeof(*f));
+    if (rc == WLGPU_PRESENT_BUSY) return 0;
+    layer->staged = NULL;
+    struct up_inflight *f = rc == 1 && done_fd >= 0 ? calloc(1, sizeof(*f)) : NULL;
     if (f) {
         f->layer = layer;
         f->imported = imported;
@@ -177,13 +155,13 @@ static int present_dmabuf(struct up_layer *layer, struct wl_event_loop *loop,
         f->source = wl_event_loop_add_fd(loop, done_fd, WL_EVENT_READABLE, on_fence, f);
     }
     if (!f || !f->source) {
+        // The GPU may still be reading even if exporting or waiting for a fence failed.
         free(f);
         wlgpu_wait_idle();
-        close(done_fd);
+        if (done_fd >= 0) close(done_fd);
         wlgpu_free_dmabuf(imported);
-        return 1;
+        return rc == 1 ? 1 : 0;
     }
-
     f->buffer = wlr_buffer_lock(buffer);
     f->next = layer->inflight;
     layer->inflight = f;
@@ -211,44 +189,29 @@ int up_present(struct up_layer *layer, struct wl_event_loop *loop,
     return -1;
 }
 
-void up_retire(struct up_layer *layer) {
-    if (!layer) return;
+void up_discard(struct up_layer *layer) {
+    if (layer->staged) wlgpu_free_dmabuf(layer->staged);
+    layer->staged = NULL;
+}
 
+void up_retire(struct up_layer *layer) {
+    up_discard(layer);
     struct up_inflight *list = layer->inflight;
     layer->inflight = NULL;
-    if (list) {
-        int need_wait = 0;
-        for (struct up_inflight *f = list; f; f = f->next) {
-            if (!fence_signaled(f->fence_fd)) {
-                need_wait = 1;
-                break;
-            }
-        }
-        if (need_wait) wlgpu_wait_idle();
-
-        for (struct up_inflight *f = list; f; f = f->next) {
-            if (f->source) {
-                wl_event_source_remove(f->source);
-                f->source = NULL;
-            }
-            if (f->fence_fd >= 0) {
-                close(f->fence_fd);
-                f->fence_fd = -1;
-            }
-            if (f->imported) {
-                wlgpu_free_dmabuf(f->imported);
-                f->imported = NULL;
-            }
+    for (struct up_inflight *f = list; f; f = f->next) {
+        if (!fence_signaled(f->fence_fd)) {
+            wlgpu_wait_idle();
+            break;
         }
     }
-
     wlgpu_win_destroy(&layer->gpu);
-
     while (list) {
         struct up_inflight *next = list->next;
-        struct wlr_buffer *buf = list->buffer;
+        wl_event_source_remove(list->source);
+        close(list->fence_fd);
+        wlgpu_free_dmabuf(list->imported);
+        wlr_buffer_unlock(list->buffer);
         free(list);
-        wlr_buffer_unlock(buf);
         list = next;
     }
 }
