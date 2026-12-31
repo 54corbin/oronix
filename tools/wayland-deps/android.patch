@@ -142,3 +142,37 @@
 @@ -218 +220 @@
 -	return rules->size.width > 0 && rules->anchor_rect.width > 0;
 +	return rules->size.width > 0 && rules->anchor_rect.width >= 0;
+--- wlr_compositor.h
++++ wlr_compositor.h
+@@ -118,0 +119,2 @@
++	// Reject an invalid non-null attachment before it can replace pending state.
++	bool (*accept_buffer)(struct wlr_surface *surface);
+--- wlr_compositor.c
++++ wlr_compositor.c
+@@ -80,0 +81,5 @@
++	if (buffer_resource && surface->role && surface->role->accept_buffer &&
++			(surface->role_resource || surface->role->no_object) &&
++			!surface->role->accept_buffer(surface)) {
++		return;
++	}
+--- wlr_xdg_surface.c
++++ wlr_xdg_surface.c
+@@ -369,0 +370,10 @@
++static bool xdg_surface_accept_buffer(struct wlr_surface *wlr_surface) {
++	struct wlr_xdg_surface *surface = wlr_xdg_surface_try_from_wlr_surface(wlr_surface);
++	if (surface == NULL || surface->configured) {
++		return true;
++	}
++	wl_resource_post_error(surface->resource, XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER,
++		"cannot attach a buffer before the initial configure is acknowledged");
++	return false;
++}
++
+@@ -370,0 +381 @@
++	.accept_buffer = xdg_surface_accept_buffer,
+@@ -404 +415 @@
+-	if (wlr_surface_has_buffer(wlr_surface)) {
++	if (wlr_surface->pending_buffer_resource || wlr_surface_has_buffer(wlr_surface)) {
+@@ -406 +417 @@
+-			XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER,
++			XDG_WM_BASE_ERROR_INVALID_SURFACE_STATE,

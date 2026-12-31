@@ -332,18 +332,49 @@ static void wait_probe_cfg(struct popup_probe *p, int target) {
     while (p->configured < target) assert(wl_display_dispatch(p->c->display) >= 0);
 }
 
-static void shm_commit(struct client *c, struct wl_surface *s, int w, int h) {
+static struct wl_buffer *shm_buffer(struct client *c, int w, int h) {
     int fd = memfd_create("paint", MFD_CLOEXEC);
     assert(fd >= 0 && !ftruncate(fd, w*h*4));
     struct wl_shm_pool *pool = wl_shm_create_pool(c->shm, fd, w*h*4);
     close(fd);
     struct wl_buffer *b = wl_shm_pool_create_buffer(pool, 0, w, h, w*4, WL_SHM_FORMAT_XRGB8888);
     wl_shm_pool_destroy(pool);
+    return b;
+}
+
+static void shm_commit(struct client *c, struct wl_surface *s, int w, int h) {
+    struct wl_buffer *b = shm_buffer(c, w, h);
     wl_surface_attach(s, b, 0, 0);
     wl_surface_damage(s, 0, 0, w, h);
     wl_surface_commit(s);
     wl_buffer_destroy(b);
     sync_client(c);
+}
+
+// Invalid clients never reach OPEN. Check the error on the offending
+// request without committing the pending buffer to force validation.
+enum bad_attach { BEFORE_ROLE, COMMITTED_BEFORE_ROLE, BEFORE_CONFIGURE };
+
+static void reject_attachment(const char *path, enum bad_attach order) {
+    struct client c = {0};
+    connect_client(&c, path);
+    struct wl_buffer *b = shm_buffer(&c, 32, 32);
+    struct xdg_surface *x = NULL;
+    if (order == BEFORE_CONFIGURE) x = xdg_wm_base_get_xdg_surface(c.wm, c.surface);
+    wl_surface_attach(c.surface, b, 0, 0);
+    if (order == COMMITTED_BEFORE_ROLE) wl_surface_commit(c.surface);
+    if (!x) x = xdg_wm_base_get_xdg_surface(c.wm, c.surface);
+    assert(wl_display_roundtrip(c.display) < 0 && wl_display_get_error(c.display) == EPROTO);
+    const struct wl_interface *iface = NULL;
+    uint32_t error = wl_display_get_protocol_error(c.display, &iface, NULL);
+    if (order == BEFORE_CONFIGURE) {
+        assert(iface == &xdg_surface_interface && error == XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER);
+    } else {
+        assert(iface == &xdg_wm_base_interface && error == XDG_WM_BASE_ERROR_INVALID_SURFACE_STATE);
+    }
+    wl_buffer_destroy(b);
+    xdg_surface_destroy(x);
+    disconnect_client(&c);
 }
 
 // GTK commits fixed limits together with the first buffer, after configure.
@@ -578,6 +609,11 @@ static void run(int truncate_shm) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     struct client c = { .tick = 5100000000123456ULL };
     const char *path = host_start();
+    if (!truncate_shm) {
+        reject_attachment(path, BEFORE_ROLE);
+        reject_attachment(path, COMMITTED_BEFORE_ROLE);
+        reject_attachment(path, BEFORE_CONFIGURE);
+    }
     connect_client(&c, path);
     struct xdg_surface *x = xdg_wm_base_get_xdg_surface(c.wm, c.surface);
     struct xdg_toplevel *top = xdg_surface_get_toplevel(x);
