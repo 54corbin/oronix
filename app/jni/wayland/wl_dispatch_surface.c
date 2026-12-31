@@ -92,7 +92,7 @@ static int commit_xdg_surface(struct wl_client *c, struct wl_surf *s) {
         }
     } else if (s->has_pending_buf && !s->pending_buf && xdg_surface_is_mapped(xs)) {
         xdg_surface_unmap_reset_locked(xs);
-        s->c_gx = s->c_gy = s->c_gw = s->c_gh = 0;
+        /* Window geometry belongs to xdg_surface until set_window_geometry replaces it. */
         if (w) win_unmap_content_locked(w);
         else xdg_popup_unmap_content_locked(p);
     } else if (s->pending_buf && !xdg_surface_is_mapped(xs)) {

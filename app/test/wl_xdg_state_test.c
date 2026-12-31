@@ -162,6 +162,9 @@ static void test_content_lifetime(void) {
     wl_test_dispatch(0, TOP, 2, &text);
     wl_test_dispatch(0, TOP, 3, &text);
     wl_test_dispatch_u32_2(0, TOP, 8, 12, 10);
+    struct msg_buf geom = {0};
+    mb_i32(&geom, 12); mb_i32(&geom, 5); mb_i32(&geom, 32); mb_i32(&geom, 32);
+    wl_test_dispatch(0, XDG, 3, &geom);
     commit();
     bind_target(w, &nw, flags);
     pointer(wid);
@@ -197,6 +200,9 @@ static void test_content_lifetime(void) {
     assert(c->focused_ptr_surf == SURF);
     wl_test_gpu_simulate_tx_complete(old, 1234);
     assert(wlgpu_win_tx_done_seq(w->gpu, NULL) == 0);
+    struct wl_surf *s = surf_get(c, SURF);
+    assert(s->c_gx == 12 && s->c_gy == 5 && s->c_gw == 32 && s->c_gh == 32);
+    assert(c->ptr_fx == (10 + 12) * 256 && c->ptr_fy == (10 + 5) * 256);
     drain_deferred_gpu_work();
     wlgpu_win_unref(old);
     Java_today_honkai_oronix_WaylandServer_nativeDetachSurface(&g_wl_jni_env, g_cls, wid);
