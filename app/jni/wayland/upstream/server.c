@@ -57,7 +57,7 @@ struct window {
     int id, w, h, logical_w, logical_h, client_w, client_h, scale, flags;
     int64_t owner;
     uint32_t states;
-    int limits[4], modal;
+    int limits[4], modal, committed_deco;
     struct wlr_xdg_toplevel_decoration_v1 *deco;
     struct wl_listener deco_request, deco_destroy;
     struct up_device_state devices;
@@ -150,14 +150,9 @@ static void metadata(struct window *w) {
 
 // A decoration may be replaced between commits, even with the same mode.
 // Bind to its lifetime and let wlroots fold each reply into xdg_surface.configure.
-static void publish_decoration(struct window *w) {
-    up_event(w->id, CB_DECO_MODE, 1, w->deco->requested_mode, WL_DECO_MODE_SERVER, 0);
-}
-
 static void decoration_request(struct wl_listener *listener, void *data) {
     (void)data;
     struct window *w = wl_container_of(listener, w, deco_request);
-    publish_decoration(w);
     configure(w);
 }
 
@@ -171,7 +166,6 @@ static void decoration_destroyed(struct wl_listener *listener, void *data) {
     (void)data;
     struct window *w = wl_container_of(listener, w, deco_destroy);
     unlink_decoration(w);
-    up_event(w->id, CB_DECO_MODE, 0, 0, 0, 0);
 }
 
 static void new_decoration(struct wl_listener *listener, void *data) {
@@ -182,7 +176,7 @@ static void new_decoration(struct wl_listener *listener, void *data) {
     w->deco = deco;
     listen_to(&deco->events.request_mode, &w->deco_request, decoration_request);
     listen_to(&deco->events.destroy, &w->deco_destroy, decoration_destroyed);
-    if (w->id) decoration_request(&w->deco_request, deco);
+    configure(w);
 }
 
 static void activate(struct wl_listener *listener, void *data) {
@@ -220,7 +214,6 @@ static void committed(struct wl_listener *listener, void *data) {
             if (!w->id) { wl_resource_post_no_memory(s->resource); return; }
             LOG("wlroots open id=%d pid=%d", w->id, pid);
             if (w->top->parent) parent_changed(&w->parent, NULL);
-            if (w->deco) publish_decoration(w);
             // Before OPEN there was no host ID to receive these requests.
             if (w->top->requested.maximized)
                 up_notify(w->id, CB_TOPLEVEL_REQ, NULL, WL_TOPLEVEL_REQ_SET_MAXIMIZED, 0);
@@ -228,6 +221,16 @@ static void committed(struct wl_listener *listener, void *data) {
                 up_notify(w->id, CB_TOPLEVEL_REQ, NULL, WL_TOPLEVEL_REQ_SET_FULLSCREEN, 0);
         }
         configure(w);
+    }
+    // Destroy unlinks the object immediately. Only a commit changes the
+    // effective decoration, so a same-mode replacement never flickers in the WM.
+    if (xdg && xdg->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL && xdg->data) {
+        struct window *w = xdg->data;
+        int mode = w->deco ? w->deco->current.mode : WL_DECO_MODE_UNSET;
+        if (mode != w->committed_deco) {
+            w->committed_deco = mode;
+            up_event(w->id, CB_DECO_MODE, mode != 0, w->deco ? w->deco->requested_mode : 0, mode, 0);
+        }
     }
     struct wlr_presentation_feedback *fb = wlr_presentation_surface_sampled(s);
     if (!xdg && !wlr_subsurface_try_from_wlr_surface(s)) {

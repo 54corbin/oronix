@@ -12,7 +12,7 @@ static struct {
     sem_t opened, closed, editor, popup, damage;
     int popups[4], npopups, editor_count;
     jlong token;
-    int id, truncate_fd, dma_fence;
+    int id, truncate_fd, dma_fence, decorations;
 } host;
 
 static void event(JNIEnv *env, jclass cls, jmethodID mid, va_list ap) {
@@ -24,6 +24,11 @@ static void event(JNIEnv *env, jclass cls, jmethodID mid, va_list ap) {
         (void)va_arg(ap, jstring);
         assert(host.id > 0 && va_arg(ap, jint) == getpid());
         assert(sem_post(&host.opened) == 0);
+    } else if (mid == g_mid_deco_mode) {
+        assert(va_arg(ap, jint) == host.id);
+        assert(va_arg(ap, jint) && !host.decorations++);
+        (void)va_arg(ap, jint);
+        assert(va_arg(ap, jint) == WL_DECO_MODE_SERVER);
     } else if (mid == g_mid_ime_state) {
         assert(va_arg(ap, jint) == host.id);
         int state = va_arg(ap, jint);
@@ -182,13 +187,17 @@ void host_wait_popup(int open) {
     if (open) assert(!JNI(DismissPopups)(ENV, host.id)); // ungrabbed
 }
 
+void host_desktop_state(int both) {
+    int sz[] = {320, 200}, scale = 120, culled = 0;
+    unsigned states = both ? WL_DESK_STATE_MAXIMIZED | WL_DESK_STATE_FULLSCREEN : 0;
+    assert(host.token && wl_desktop_set_windows_c(host.token, &host.id, sz, &scale, &states, &culled, 1, 60));
+}
+
 void host_desktop(void) {
     static ANativeWindow sink;
     host.token = JNI(StreamSinkOpenEx)(ENV, &sink, NULL, 640, 400, 60, WLGPU_SINK_MODE_DESKTOP,
                                       0, wl_test_server_generation());
-    int sz[] = {320, 200}, scale = 120, culled = 0;
-    unsigned states = 0;
-    assert(host.token && wl_desktop_set_windows_c(host.token, &host.id, sz, &scale, &states, &culled, 1, 60));
+    host_desktop_state(0);
     assert(!sem_wait(&host.damage));
     JNI(DesktopVsync)(ENV, host.token, 123456789);
 }

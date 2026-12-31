@@ -15,13 +15,15 @@
 #include "text-input-unstable-v3-client-protocol.h"
 #include "host.h"
 
+enum { MAXIMIZED = 1u << XDG_TOPLEVEL_STATE_MAXIMIZED, FULLSCREEN = 1u << XDG_TOPLEVEL_STATE_FULLSCREEN };
+
 struct client {
     struct wl_display *display;
     struct wl_registry *registry;
     struct wl_seat *seat;
     struct zwp_text_input_manager_v3 *text;
     int downs, cancelled, popup_configured;
-    enum xdg_toplevel_state mode;
+    uint32_t mode;
     wl_fixed_t touch_x, touch_y;
     struct wl_compositor *compositor;
     struct wl_shm *shm;
@@ -110,8 +112,7 @@ static void size(void *data, struct xdg_toplevel *top, int32_t w, int32_t h, str
     uint32_t *state;
     wl_array_for_each(state, states) {
         if (*state == XDG_TOPLEVEL_STATE_MAXIMIZED || *state == XDG_TOPLEVEL_STATE_FULLSCREEN) {
-            assert(!c->mode);
-            c->mode = *state;
+            c->mode |= 1u << *state;
         }
     }
     c->width = w;
@@ -217,7 +218,7 @@ static void remap(struct client *c, struct xdg_toplevel *top) {
     for (int cycle = 1; cycle <= 2; cycle++) {
         xdg_toplevel_set_fullscreen(top, NULL);
         next_configure(c);
-        assert(c->mode == XDG_TOPLEVEL_STATE_FULLSCREEN && c->width == 320);
+        assert(c->mode == FULLSCREEN && c->width == 320);
         int prev = c->configures;
         feedback(c);
         puts("attach NULL -> commit");
@@ -235,7 +236,7 @@ static void remap(struct client *c, struct xdg_toplevel *top) {
         wl_surface_commit(c->surface);
         while (c->configures == prev) assert(wl_display_dispatch(c->display) >= 0);
         printf("remap cycle=%d new configures=%d\n", cycle, c->configures - prev);
-        assert(c->configures == prev + 1 && c->width == 320 && c->mode == XDG_TOPLEVEL_STATE_MAXIMIZED);
+        assert(c->configures == prev + 1 && c->width == 320 && c->mode == MAXIMIZED);
         assert(c->deco_mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
         draw(c, cycle + 1);
     }
@@ -382,7 +383,7 @@ static void fixed_dialog(struct client *c, struct xdg_surface *base, struct xdg_
     int prev = c->configures;
     host_bind(480, 300, 180);
     while (c->configures == prev) assert(wl_display_dispatch(c->display) >= 0);
-    assert(c->mode == XDG_TOPLEVEL_STATE_MAXIMIZED);
+    assert(c->mode == MAXIMIZED);
     int submitted = host_shm_count();
     xdg_toplevel_set_min_size(top, 120, 60);
     xdg_toplevel_set_max_size(top, 120, 60);
@@ -459,11 +460,18 @@ static void fixed_dialog(struct client *c, struct xdg_surface *base, struct xdg_
     xdg_surface_set_window_geometry(base, 0, 0, 480, 180);
     shm_commit(c, c->surface, 480, 180);
 
-    xdg_toplevel_set_min_size(top, 0, 0);
-    xdg_toplevel_set_max_size(top, 0, 0);
+    // The next mapping must not inherit the previous fixed dialog's limits.
+    wl_surface_attach(c->surface, NULL, 0, 0);
+    wl_surface_commit(c->surface);
+    xdg_toplevel_set_fullscreen(top, NULL);
+    wl_surface_commit(c->surface);
+    next_configure(c);
+    assert(c->mode == FULLSCREEN && c->width == 320);
+    xdg_toplevel_unset_fullscreen(top);
+    next_configure(c);
     xdg_surface_set_window_geometry(base, 0, 0, 320, 200);
     shm_commit(c, c->surface, 320, 200);
-    while (c->mode != XDG_TOPLEVEL_STATE_MAXIMIZED) assert(wl_display_dispatch(c->display) >= 0);
+    while (c->mode != MAXIMIZED) assert(wl_display_dispatch(c->display) >= 0);
     assert(c->width == 320 && c->height == 200);
     assert(host_shm_count() == submitted + 5);
     host_bind(320, 200, 120);
@@ -526,7 +534,7 @@ static void transitions(struct client *c, struct xdg_surface *parent, struct xdg
     while (c->mode) assert(wl_display_dispatch(c->display) >= 0);
     xdg_toplevel_set_fullscreen(top, NULL);
     next_configure(c);
-    assert(c->mode == XDG_TOPLEVEL_STATE_FULLSCREEN && c->width == 320);
+    assert(c->mode == FULLSCREEN && c->width == 320);
     shm_commit(c, c->surface, 320, 200);
     host_expect_view(0, 7, 120, 75);
     host_client_view(480, 300);
@@ -546,8 +554,15 @@ static void transitions(struct client *c, struct xdg_surface *parent, struct xdg
     xdg_toplevel_set_fullscreen(top, NULL);
     next_configure(c);
     assert(!c->mode && c->width == 320); // only WM layout can grant it
+    host_desktop_state(1);
+    next_configure(c);
+    assert(c->mode == (MAXIMIZED | FULLSCREEN));
     xdg_toplevel_unset_fullscreen(top);
     next_configure(c);
+    assert(c->mode == (MAXIMIZED | FULLSCREEN));
+    host_desktop_state(0);
+    next_configure(c);
+    assert(!c->mode);
 
     // Desktop canvas (640x400): window at x=300..620 lets popup cross parent to x=340 (canvas 640).
     static const struct xdg_surface_listener xs_l = { probe_surface_cfg };
@@ -615,9 +630,24 @@ static void transitions(struct client *c, struct xdg_surface *parent, struct xdg
     sync_client(c);
 }
 
-enum shm_case { VALID, SHORT_LAST_PAGE, TRUNCATED_DURING_UPLOAD };
+enum client_case { VALID, SHORT_LAST_PAGE, TRUNCATED_DURING_UPLOAD, BEFORE_DECORATION, BEFORE_DECO_CONFIGURE };
 
-static void run(enum shm_case truncate_shm) {
+static void reject_decoration(struct client *c, struct xdg_toplevel *top, enum client_case order) {
+    struct wl_buffer *b = shm_buffer(c, 32, 32);
+    zxdg_toplevel_decoration_v1_destroy(c->deco);
+    if (order == BEFORE_DECORATION) wl_surface_attach(c->surface, b, 0, 0);
+    c->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(c->deco_mgr, top);
+    if (order == BEFORE_DECO_CONFIGURE) wl_surface_attach(c->surface, b, 0, 0);
+    assert(wl_display_roundtrip(c->display) < 0 && wl_display_get_error(c->display) == EPROTO);
+    const struct wl_interface *iface = NULL;
+    assert(wl_display_get_protocol_error(c->display, &iface, NULL) ==
+           ZXDG_TOPLEVEL_DECORATION_V1_ERROR_UNCONFIGURED_BUFFER);
+    assert(iface == (order == BEFORE_DECORATION ? &zxdg_decoration_manager_v1_interface :
+                                                    &zxdg_toplevel_decoration_v1_interface));
+    wl_buffer_destroy(b);
+}
+
+static void run(enum client_case scenario) {
     static const struct xdg_surface_listener xdg_listener = { .configure = configure };
     static const struct xdg_toplevel_listener top_listener = { .configure = size };
     static const struct zxdg_toplevel_decoration_v1_listener deco_listener = { .configure = deco_configure };
@@ -625,7 +655,7 @@ static void run(enum shm_case truncate_shm) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     struct client c = { .tick = 5100000000123456ULL };
     const char *path = host_start();
-    if (!truncate_shm) {
+    if (scenario == VALID) {
         reject_attachment(path, BEFORE_ROLE);
         reject_attachment(path, COMMITTED_BEFORE_ROLE);
         reject_attachment(path, BEFORE_CONFIGURE);
@@ -650,14 +680,16 @@ static void run(enum shm_case truncate_shm) {
     while (!c.configures) assert(wl_display_dispatch(c.display) >= 0);
     assert(c.configures == 1 && c.width == 320 && c.deco_configures == 1);
     assert(c.deco_mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
-    if (truncate_shm) {
+    if (scenario == BEFORE_DECORATION || scenario == BEFORE_DECO_CONFIGURE) {
+        reject_decoration(&c, top, scenario);
+    } else if (scenario != VALID) {
         int bytes = 320 * 200 * 4 + 1;
         int fd = memfd_create("truncated", MFD_CLOEXEC);
         assert(fd >= 0 && !ftruncate(fd, bytes));
         struct wl_shm_pool *pool = wl_shm_create_pool(c.shm, fd, bytes);
         struct wl_buffer *b = wl_shm_pool_create_buffer(pool, 1, 320, 200, 1280, WL_SHM_FORMAT_XRGB8888);
         wl_shm_pool_destroy(pool);
-        if (truncate_shm == SHORT_LAST_PAGE) {
+        if (scenario == SHORT_LAST_PAGE) {
             assert(!ftruncate(fd, bytes - 1));
         } else {
             host_truncate_during_upload(fd);
@@ -693,12 +725,14 @@ static void run(enum shm_case truncate_shm) {
     if (c.deco) zxdg_toplevel_decoration_v1_destroy(c.deco);
     xdg_toplevel_destroy(top);
     xdg_surface_destroy(x);
-    if (!truncate_shm) sync_client(&c);
+    if (scenario == VALID) sync_client(&c);
     disconnect_client(&c);
     host_stop();
 }
 
 int main(void) {
+    run(BEFORE_DECORATION);
+    run(BEFORE_DECO_CONFIGURE);
     run(SHORT_LAST_PAGE);
     run(TRUNCATED_DURING_UPLOAD);
     run(VALID);

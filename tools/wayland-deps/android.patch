@@ -160,23 +160,26 @@
 +	return rules->size.width > 0 && rules->anchor_rect.width >= 0;
 --- wlr_compositor.h
 +++ wlr_compositor.h
-@@ -118,0 +119,2 @@
-+	// Reject an invalid non-null attachment before it can replace pending state.
-+	bool (*accept_buffer)(struct wlr_surface *surface);
+@@ -499,0 +500,2 @@
++	// Check a non-null attach before replacing any pending buffer.
++	bool (*accept_buffer)(struct wlr_surface_synced *synced);
 --- wlr_compositor.c
 +++ wlr_compositor.c
-@@ -80,0 +81,5 @@
-+	if (buffer_resource && surface->role && surface->role->accept_buffer &&
-+			(surface->role_resource || surface->role->no_object) &&
-+			!surface->role->accept_buffer(surface)) {
-+		return;
+@@ -80,0 +81,8 @@
++	if (buffer_resource) {
++		struct wlr_surface_synced *synced;
++		wl_list_for_each_reverse(synced, &surface->synced, link) {
++			if (synced->impl->accept_buffer && !synced->impl->accept_buffer(synced)) {
++				return;
++			}
++		}
 +	}
 --- wlr_xdg_surface.c
 +++ wlr_xdg_surface.c
-@@ -369,0 +370,10 @@
-+static bool xdg_surface_accept_buffer(struct wlr_surface *wlr_surface) {
-+	struct wlr_xdg_surface *surface = wlr_xdg_surface_try_from_wlr_surface(wlr_surface);
-+	if (surface == NULL || surface->configured) {
+@@ -383,0 +384,10 @@
++static bool xdg_surface_accept_buffer(struct wlr_surface_synced *synced) {
++	struct wlr_xdg_surface *surface = wl_container_of(synced, surface, synced);
++	if (surface->configured) {
 +		return true;
 +	}
 +	wl_resource_post_error(surface->resource, XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER,
@@ -184,7 +187,7 @@
 +	return false;
 +}
 +
-@@ -370,0 +381 @@
+@@ -384,0 +395 @@
 +	.accept_buffer = xdg_surface_accept_buffer,
 @@ -404 +415 @@
 -	if (wlr_surface_has_buffer(wlr_surface)) {
@@ -192,3 +195,26 @@
 @@ -406 +417 @@
 -			XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER,
 +			XDG_WM_BASE_ERROR_INVALID_SURFACE_STATE,
+--- wlr_xdg_toplevel.c
++++ wlr_xdg_toplevel.c
+@@ -539,0 +540 @@
++	toplevel->pending = toplevel->current = (struct wlr_xdg_toplevel_state){0};
+--- wlr_xdg_decoration_v1.c
++++ wlr_xdg_decoration_v1.c
+@@ -147,0 +148,10 @@
++static bool decoration_accept_buffer(struct wlr_surface_synced *synced) {
++	struct wlr_xdg_toplevel_decoration_v1 *deco = wl_container_of(synced, deco, synced);
++	if (deco->pending.mode || !wl_list_empty(&deco->configure_list)) {
++		return true;
++	}
++	wl_resource_post_error(deco->resource, ZXDG_TOPLEVEL_DECORATION_V1_ERROR_UNCONFIGURED_BUFFER,
++		"cannot attach a buffer before the first decoration configure");
++	return false;
++}
++
+@@ -148,0 +159 @@
++	.accept_buffer = decoration_accept_buffer,
+@@ -175 +186,2 @@
+-	if (wlr_surface_has_buffer(toplevel->base->surface)) {
++	if (toplevel->base->surface->pending_buffer_resource ||
++			wlr_surface_has_buffer(toplevel->base->surface)) {
