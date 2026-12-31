@@ -528,6 +528,17 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
     private void mineOwnership() {
         pad.layout(660, 310, 1);
         pad.setTarget(7, "Minecraft", true);
+        for (Runnable interrupt : new Runnable[]{() -> pad.lift(4, 330, 160), pad::cancel,
+                () -> pad.setTarget(7, "Minecraft", false), () -> tap(Control.LOOK_MODE),
+                pad::toggleMinecraft, () -> pad.editor().begin()}) {
+            check(pad.down(4, 330, 160) && minePending, "arm before interruption");
+            interrupt.run();
+            check(!minePending && !pad.longPress() && !pad.isMining(), "late timer after interruption");
+            if (pad.editor().active()) pad.editor().finish(false);
+            if (!pad.isMinecraft()) pad.toggleMinecraft();
+            pad.setTarget(7, "Minecraft", true);
+            expectInput();
+        }
         for (boolean active : new boolean[]{false, true}) {
             check(pad.down(4, 330, 160) && minePending, "arm before scroll");
             if (active) {

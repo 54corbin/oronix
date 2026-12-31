@@ -18,7 +18,12 @@ public final class InputPrefs {
         SharedPreferences prefs = PrefsStore.prefs(ctx);
         return new PhoneGamepadEditor.Store() {
             @Override public String read(String key) {
-                return prefs.getString(key, "");
+                try {
+                    return prefs.getString(key, "");
+                } catch (ClassCastException wrongType) {
+                    // A damaged profile must not abort the first Android layout pass.
+                    return "";
+                }
             }
             @Override public void write(String key, String value) {
                 SharedPreferences.Editor edit = prefs.edit();

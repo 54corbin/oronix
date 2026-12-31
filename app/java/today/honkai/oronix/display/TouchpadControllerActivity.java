@@ -34,6 +34,7 @@ import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.MainActivity;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
+import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.Instance;
@@ -522,12 +523,27 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
     }
 
     private void onPhoneGamepadReady(boolean ready) {
+        if (phonePad == null) return;
         if (!ready || !isAlive() || !attachedToController) {
             boolean failedToOpen = gamepadView == null && resumed && isAlive() && attachedToController;
             closePhoneGamepad();
             if (failedToOpen) Toast.makeText(this, I18n.t(S.ext_gamepad_failed), Toast.LENGTH_LONG).show();
             return;
         }
+        try {
+            // Construct before suspending the IME or changing the touchpad. The slot is
+            // already ours, even if loading the gamepad's classes or resources fails.
+            attachPhoneGamepad(new PhoneGamepadView(this, phonePad, InputPrefs.phoneLayouts(this)));
+        } catch (RuntimeException | LinkageError failure) {
+            String stage = gamepadView == null ? "create" : "attach";
+            closePhoneGamepad();
+            AppLogStore.append("", AppLogStore.CAT_EVENT, "gamepad",
+                "Phone gamepad " + stage + " failed: " + failure.getClass().getName());
+            Toast.makeText(this, I18n.t(S.ext_gamepad_init_failed), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void attachPhoneGamepad(PhoneGamepadView view) {
         dismissDockMenu();
         dismissStartMenu();
         if (oledDimmed) onWakeFromDim();
@@ -537,8 +553,8 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
         railLogic.resetAll(true);
         trackpadAdapter.cancelActiveGesture(now);
         if (stylusController != null) stylusController.onWindowFocusLost(now);
+        gamepadView = view;
         ime.setSoftInputSuspended(true);
-        gamepadView = new PhoneGamepadView(this, phonePad, InputPrefs.phoneLayouts(this));
         // Leave the app launcher above the controller, and the keyboard/mouse target underneath.
         trackpadFrame.addView(gamepadView, trackpadFrame.indexOfChild(gamepadHandle),
             new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -554,7 +570,8 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
         if (phonePad == null) return;
         if (gamepadView != null) {
             gamepadView.cancelEditing();
-            gamepadView.setTarget(0, "", false);
+            // Release the old route without loading another layout on the way out.
+            gamepadView.cancelTouches();
         }
         phonePad.close();
         phonePad = null;
