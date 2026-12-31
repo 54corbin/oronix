@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 #include "xdg-shell.h"
+#include "xdg-decoration.h"
 #include "presentation-time.h"
 #include "host.h"
 
@@ -17,10 +18,12 @@ struct client {
     struct wl_compositor *compositor;
     struct wl_shm *shm;
     struct xdg_wm_base *wm;
+    struct zxdg_decoration_manager_v1 *deco_mgr;
+    struct zxdg_toplevel_decoration_v1 *deco;
     struct wp_presentation *presentation;
     struct wl_surface *surface;
-    uint32_t version;
-    int configures, width, height, releases, presented, discarded;
+    uint32_t version, deco_mode;
+    int configures, deco_configures, width, height, releases, presented, discarded;
     uint64_t tick;
 };
 
@@ -33,6 +36,8 @@ static void global(void *data, struct wl_registry *r, uint32_t name, const char 
         c->shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
     } else if (!strcmp(iface, "xdg_wm_base")) {
         c->wm = wl_registry_bind(r, name, &xdg_wm_base_interface, 1);
+    } else if (!strcmp(iface, "zxdg_decoration_manager_v1")) {
+        c->deco_mgr = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
     } else if (!strcmp(iface, "wp_presentation")) {
         c->presentation = wl_registry_bind(r, name, &wp_presentation_interface, 1);
     }
@@ -57,6 +62,7 @@ static void connect_client(struct client *c, const char *path, uint32_t version)
 static void disconnect_client(struct client *c) {
     wl_surface_destroy(c->surface);
     wp_presentation_destroy(c->presentation);
+    if (c->deco_mgr) zxdg_decoration_manager_v1_destroy(c->deco_mgr);
     xdg_wm_base_destroy(c->wm);
     wl_shm_destroy(c->shm);
     wl_compositor_destroy(c->compositor);
@@ -68,7 +74,15 @@ static void configure(void *data, struct xdg_surface *xdg, uint32_t serial) {
     struct client *c = data;
     c->configures++;
     printf("configure #%d serial=%u size=%dx%d -> ack\n", c->configures, serial, c->width, c->height);
+    assert(c->width > 0 && c->height == 200);
     xdg_surface_ack_configure(xdg, serial);
+}
+
+static void deco_configure(void *data, struct zxdg_toplevel_decoration_v1 *d, uint32_t mode) {
+    (void)d;
+    struct client *c = data;
+    c->deco_configures++;
+    c->deco_mode = mode;
 }
 
 static void size(void *data, struct xdg_toplevel *top, int32_t w, int32_t h, struct wl_array *states) {
@@ -176,13 +190,19 @@ static void frames(struct client *c, int baseline) {
 
 static void remap(struct client *c, int baseline) {
     for (int cycle = 1; cycle <= 2; cycle++) {
-        int prev = c->configures;
+        int prev = c->configures, prev_deco = c->deco_configures;
         feedback(c);
         puts("attach NULL -> commit");
         wl_surface_attach(c->surface, NULL, 0, 0);
         wl_surface_commit(c->surface);
         sync_client(c);
         assert(c->discarded == cycle && c->configures == prev);
+        if (c->deco) {
+            c->width = c->height = 0;
+            zxdg_toplevel_decoration_v1_set_mode(c->deco, cycle == 1
+                ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
+                : ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+        }
         puts("empty commit");
         wl_surface_commit(c->surface);
         for (int i = 0; i < 12 && c->configures == prev; i++) sync_client(c);
@@ -193,6 +213,7 @@ static void remap(struct client *c, int baseline) {
             sync_client(c);
         }
         assert(c->configures == prev + 1 && c->width == (baseline ? 320 + cycle : 320));
+        if (c->deco) assert(c->deco_configures == prev_deco + 1);
         draw(c, cycle + 1);
     }
 }
@@ -228,8 +249,10 @@ static void offset(const char *path, int baseline) {
 int main(int argc, char **argv) {
     static const struct xdg_surface_listener xdg_listener = { .configure = configure };
     static const struct xdg_toplevel_listener top_listener = { .configure = size };
+    static const struct zxdg_toplevel_decoration_v1_listener deco_listener = { .configure = deco_configure };
     alarm(15); /* A watchdog only. Ordering uses protocol replies and host callbacks. */
     setvbuf(stdout, NULL, _IOLBF, 0);
+    int baseline = argc == 2 && !strcmp(argv[1], "--baseline");
     struct client c = { .tick = 5100000000123456ULL };
     const char *path = host_start();
     connect_client(&c, path, 6);
@@ -237,13 +260,28 @@ int main(int argc, char **argv) {
     struct xdg_toplevel *top = xdg_surface_get_toplevel(x);
     assert(!xdg_surface_add_listener(x, &xdg_listener, &c));
     assert(!xdg_toplevel_add_listener(top, &top_listener, &c));
+    if (!baseline) {
+        assert(c.deco_mgr);
+        c.deco = zxdg_decoration_manager_v1_get_toplevel_decoration(c.deco_mgr, top);
+        assert(!zxdg_toplevel_decoration_v1_add_listener(c.deco, &deco_listener, &c));
+        zxdg_toplevel_decoration_v1_set_mode(c.deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+    }
     wl_surface_commit(c.surface);
     sync_client(&c);
+    if (c.deco) {
+        zxdg_toplevel_decoration_v1_set_mode(c.deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+        sync_client(&c);
+        assert(c.deco_configures == 1 && c.deco_mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE && !c.configures);
+    }
     host_open();
     sync_client(&c);
-    assert(c.configures == 1 && c.width == 320);
+    assert(c.configures == 1 && c.width == 320 && (!c.deco || c.deco_configures == 1));
     draw(&c, 1);
-    int baseline = argc == 2 && !strcmp(argv[1], "--baseline");
+    if (c.deco) {
+        zxdg_toplevel_decoration_v1_unset_mode(c.deco);
+        sync_client(&c);
+        assert(c.deco_configures == 2 && c.configures == 2);
+    }
     if (argc == 1 || baseline) {
         frames(&c, baseline);
         offset(path, baseline);
@@ -257,6 +295,7 @@ int main(int argc, char **argv) {
             return 2;
         }
     }
+    if (c.deco) zxdg_toplevel_decoration_v1_destroy(c.deco);
     xdg_toplevel_destroy(top);
     xdg_surface_destroy(x);
     sync_client(&c);

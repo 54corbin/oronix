@@ -66,8 +66,8 @@ static inline ANativeWindow *popup_host_nw(const struct wl_popup *p) {
 /* wl_shell.c */
 struct wl_win *find_mapped_win(int win_id);
 void xdg_surface_reset_queue(struct wl_xdg_surface *xs);
+void xdg_surface_send_configure_locked(struct wl_client *c, struct wl_xdg_surface *xs);
 void send_decoration_configure(struct wl_client *c, struct wl_win *w, uint32_t mode);
-void send_role_configure(struct wl_client *c, struct wl_xdg_surface *xs);
 void xdg_surface_ack_configure_locked(struct wl_client *c, struct wl_xdg_surface *xs, uint32_t serial);
 void xdg_surface_unmap_reset_locked(struct wl_xdg_surface *xs);
 void win_map_content_locked(struct wl_win *w);

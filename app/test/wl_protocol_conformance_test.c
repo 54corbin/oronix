@@ -1176,7 +1176,8 @@ static void test_suite7_xdg_and_decoration_validation(void) {
     assert_protocol_error(cidx, peer, 22, XDG_TOPLEVEL_ERROR_INVALID_PARENT);
     wl_test_teardown_client(cidx, peer);
 
-    /* 7g. Early decoration configures are ackable but cannot authorize mapping,
+    /* 7g. Early decoration requests latch mode without ending the initial configure
+     *     until the first role layout arrives, then share the configure serial queue,
      *     and xdg_toplevel.destroy with live deco raises ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED (2) */
     wl_test_reset_server_state();
     cidx = wl_test_setup_client(0, &peer);
@@ -1188,27 +1189,30 @@ static void test_suite7_xdg_and_decoration_validation(void) {
     wl_test_drain_client_out(cidx, peer);
     wl_test_clear_evs();
 
-    wl_test_send_u32_1(cidx, 25, 1, WL_DECO_MODE_CLIENT); /* set_mode(CLIENT) */
+    wl_test_send_u32_1(cidx, 25, 1, WL_DECO_MODE_CLIENT); /* set_mode(CLIENT) before initial commit */
     wl_test_drain_client_out(cidx, peer);
-    assert(wl_test_count_ev(25, 0) == 1 && wl_test_count_ev(21, 0) == 1);
-    wl_test_ack_configure(cidx, 20);
+    assert(wl_test_count_ev(25, 0) == 1 && wl_test_count_ev(21, 0) == 0);
     wl_test_clear_evs();
     wl_test_send_req(cidx, 20, 6, NULL);
     struct wl_win *w = &g_wins[surf_get(&g_clients[cidx], 20)->win_idx];
-    assert(win_needs_initial_configure(w) && !w->xdg->committed_ack.cycle);
+    wl_test_send_u32_1(cidx, 25, 1, WL_DECO_MODE_SERVER); /* same negotiated mode before layout */
+    wl_test_drain_client_out(cidx, peer);
+    assert(wl_test_count_ev(25, 0) == 0 && wl_test_count_ev(21, 0) == 0);
+    assert(win_needs_initial_configure(w) && w->xdg->pending_len == 0);
     ANativeWindow nw = { .dummy = 1 };
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_wl_jni_env, g_cls, w->win_id, (jobject)&nw, 320, 200, 320, 200, 120, 0));
     wl_test_drain_client_out(cidx, peer);
-    int d_ev = wl_test_find_ev(25, 0, 0); /* zxdg_toplevel_decoration_v1.configure */
+    assert(wl_test_count_ev(25, 0) == 0); /* same mode already latched in this cycle */
+    int t_ev = wl_test_find_ev(22, 0, 0); /* xdg_toplevel.configure */
     int x_ev = wl_test_find_ev(21, 0, 0); /* xdg_surface.configure */
-    assert(d_ev >= 0 && x_ev > d_ev);
+    assert(t_ev >= 0 && x_ev > t_ev && wl_test_count_ev(21, 0) == 1);
     assert(wl_test_ack_configure(cidx, 20) == g_wl_evs[x_ev].args[0]);
 
     wl_test_clear_evs();
     wl_test_send_req(cidx, 25, 2, NULL); /* unset_mode */
     wl_test_drain_client_out(cidx, peer);
-    d_ev = wl_test_find_ev(25, 0, 0);
+    int d_ev = wl_test_find_ev(25, 0, 0);
     x_ev = wl_test_find_ev(21, 0, 0);
     assert(d_ev >= 0 && x_ev > d_ev);
     assert(wl_test_ack_configure(cidx, 20) == g_wl_evs[x_ev].args[0]);

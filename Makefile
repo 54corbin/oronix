@@ -193,15 +193,18 @@ $(WLCS_PLUGIN_SO): $(WLCS_PLUGIN_OBJ) $(WL_HARNESS_PIC_OBJ) build/libwlcore_host
 # Optional real-socket probes. Only this target requires Wayland development files.
 WAYLAND_SCANNER ?= wayland-scanner
 WL_CLIENT_DIR := build/host/wl_client
-WL_CLIENT_PROTOCOLS := xdg-shell presentation-time
+WL_CLIENT_PROTOCOLS := xdg-shell presentation-time xdg-decoration
 WL_CLIENT_STUBS := $(addprefix $(WL_CLIENT_DIR)/,$(addsuffix .c,$(WL_CLIENT_PROTOCOLS)))
 
 $(WL_CLIENT_DIR)/%.h $(WL_CLIENT_DIR)/%.c: Makefile
 	@mkdir -p $(dir $@)
 	@set -eu; pkg-config --exists wayland-client wayland-protocols || { echo "test-wl-client requires wayland-client and wayland-protocols" >&2; exit 1; }; \
-	xml="$$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/$*/$*.xml"; \
-	$(WAYLAND_SCANNER) client-header "$$xml" "$(@:.c=.h)"; \
-	$(WAYLAND_SCANNER) private-code "$$xml" "$(@:.h=.c)"
+	dir="$$(pkg-config --variable=pkgdatadir wayland-protocols)"; \
+	xml="$$dir/stable/$*/$*.xml"; \
+	[ -f "$$xml" ] || xml="$$dir/unstable/$*/$*-unstable-v1.xml"; \
+	[ -f "$$xml" ] || { echo "protocol XML not found for $*" >&2; exit 1; }; \
+	$(WAYLAND_SCANNER) client-header "$$xml" "$(WL_CLIENT_DIR)/$*.h"; \
+	$(WAYLAND_SCANNER) private-code "$$xml" "$(WL_CLIENT_DIR)/$*.c"
 
 build/wl_client_test: app/test/wl_client/client.c app/test/wl_client/host.c app/test/wl_client/host.h $(WL_CLIENT_STUBS) $(WL_CLIENT_STUBS:.c=.h) $(WL_HARNESS_OBJ) build/libwlcore_host.a
 	$(CC) $(filter-out -MMD -MP,$(HOST_WL_CFLAGS)) -Iapp/test -I$(WL_CLIENT_DIR) $(filter-out %.h,$^) $$(pkg-config --cflags --libs wayland-client) -pthread -o $@
