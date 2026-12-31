@@ -48,7 +48,7 @@ PA_INC = -Iapp/jni/audio
 GP_INC = -Iapp/jni/gamepad -Ijanux/include
 
 WLBRIDGE_CORE_SRCS = \
-	app/jni/wayland/wl_log.c app/jni/wayland/wl_wire.c app/jni/wayland/wlbridge.c app/jni/wayland/wl_cb.c app/jni/wayland/wl_present.c \
+	app/jni/wayland/wl_log.c app/jni/wayland/wl_wire.c app/jni/wayland/wl_shm_copy.c app/jni/wayland/wlbridge.c app/jni/wayland/wl_cb.c app/jni/wayland/wl_present.c \
 	app/jni/wayland/wl_shell.c app/jni/wayland/wl_subsurface.c app/jni/wayland/wl_popup.c \
 	app/jni/wayland/wl_seat.c app/jni/wayland/wl_pointer.c \
 	app/jni/wayland/wl_cursor.c app/jni/wayland/wl_cursor_raster.c app/jni/wayland/wl_data.c \
