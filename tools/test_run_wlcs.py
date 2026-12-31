@@ -12,6 +12,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -34,6 +35,8 @@ run_wlcs = _load_runner()
 
 def _make_report(suites: dict[str, list[dict]], elapsed: str = "1.25s") -> dict:
     return {
+        "tests": sum(len(cases) for cases in suites.values()),
+        "failures": sum(bool(c.get("failures")) for cases in suites.values() for c in cases),
         "time": elapsed,
         "testsuites": [
             {"name": sname, "testsuite": cases} for sname, cases in suites.items()
@@ -66,217 +69,95 @@ def _tc_wlcs_skip(name: str, reason: str = "Missing extension: wl_shell>= 1") ->
     }
 
 
-class TestExpectationsAndFilter(unittest.TestCase):
-    def test_parse_sections_and_gtest_filter(self):
-        text = """
-        # Header comment
-        [suites]
-        *
-        -*LayerSurface* # unsupported
-        -*WlShell*
-
-        [known-xfail]
-        # wl_pointer.c:208 - clamp off by 1/256
-        PointerConstraints.confined_pointer_movement_is_constrained
-        BadBufferTest.test_truncated_shm_file @wlcs>=1.8 # upstream 1.8 quirk
-
-        [flake-quarantine]
-        # temporarily empty in production, tested here
-        FlakySuite.flaky_*
-        """
-        exp = run_wlcs.parse_expectations(text)
-        self.assertEqual(exp.suites, ("*", "-*LayerSurface*", "-*WlShell*"))
-        self.assertEqual(
-            run_wlcs.build_gtest_filter(exp.suites),
-            "*-*LayerSurface*:*WlShell*",
-        )
-        self.assertEqual(len(exp.known_xfail), 2)
-        self.assertIsNone(exp.known_xfail[0].version_op)
-        self.assertEqual(exp.known_xfail[1].version_op, ">=")
-        self.assertEqual(exp.known_xfail[1].version_val, (1, 8))
-        self.assertEqual(len(exp.flake_quarantine), 1)
-
-    def test_invalid_section_raises(self):
-        with self.assertRaises(ValueError):
-            run_wlcs.parse_expectations("[unknown]\nFoo.bar\n")
+SAMPLE = """[wlcs]
+version = 1.8.1
+suites =
+    S.*
+    -S.excluded
+[failures]
+XDG = test.cpp:33 expected <ptr> got error 3
+[cases]
+S.visible = PASS
+S.region/ = SKIP XDG PASS
+"""
 
 
-class TestEvaluationThreeStateGate(unittest.TestCase):
-    def test_pass_and_known_xfail_and_skip_and_version_compat(self):
-        exp = run_wlcs.parse_expectations(
-            """
-            [suites]
-            *
-            [known-xfail]
-            # real compositor gap
-            SuiteA.known_gap
-            # wildcard gap
-            SuiteB.param_*
-            # only present in wlcs 1.8+, absent in 1.6.1 -> must NOT XPASS on 1.6.1
-            SuiteC.only_in_1_8_not_executed
-            # version-scoped rule active only on >=1.8
-            SuiteA.ver_gated @wlcs>=1.8
-            [flake-quarantine]
-            """
-        )
-        report = _make_report(
-            {
-                "SuiteA": [
-                    _tc_pass("passes_cleanly"),
-                    _tc_fail("known_gap", "assertion failed"),
-                    _tc_pass("ver_gated"),  # PASSES on 1.6.1 -> must NOT XPASS!
-                    _tc_wlcs_skip("missing_ext"),
-                    {"name": "notrun_case", "status": "NOTRUN", "result": "SUPPRESSED"},
-                    {"name": "DISABLED_old", "status": "RUN", "result": "COMPLETED"},
-                ],
-                "SuiteB": [
-                    _tc_fail("param_0", "fail 0"),
-                    _tc_fail("param_1", "fail 1"),
-                ],
-            }
-        )
-        res = run_wlcs.evaluate_report(report, exp, wlcs_ver=(1, 6, 1), elapsed_secs=2.5)
-        self.assertTrue(res.ok)
-        self.assertEqual(res.passed, 2)
-        self.assertEqual(res.xfail, 3)
-        self.assertEqual(res.skipped, 3)
-        self.assertEqual(res.regressed, ())
-        self.assertEqual(res.xpass, ())
+class TestReviewedBaseline(unittest.TestCase):
+    def setUp(self):
+        self.baseline = run_wlcs.parse_expectations(SAMPLE)
+        self.cases = [
+            _tc_pass("visible"),
+            _tc_wlcs_skip("region/0"),
+            _tc_fail("region/1", "/tmp/src/test.cpp:33\n expected 0x12345678   got error 3"),
+            _tc_pass("region/2"),
+        ]
 
-        # Same ver_gated passing on 1.8.1 SHOULD trigger XPASS.
-        res_18 = run_wlcs.evaluate_report(report, exp, wlcs_ver=(1, 8, 1), elapsed_secs=2.5)
-        self.assertFalse(res_18.ok)
-        self.assertEqual(res_18.xpass, ("SuiteA.ver_gated",))
+    def compare(self):
+        report = _make_report({"S": self.cases})
+        return run_wlcs.compare_results(run_wlcs.parse_report(report), self.baseline)
 
-    def test_ndebug_modifier_and_binary_detection(self):
-        exp = run_wlcs.parse_expectations(
-            """
-            [suites]
-            *
-            [known-xfail]
-            BadBufferTest.test_truncated_shm_file @wlcs-ndebug
-            XdgSurfaceStableTest.gets_configure_event @wlcs<1.7
-            [flake-quarantine]
-            """
-        )
-        self.assertTrue(exp.known_xfail[0].require_ndebug)
-        self.assertIsNone(exp.known_xfail[0].version_op)
-        self.assertFalse(exp.known_xfail[1].require_ndebug)
-        self.assertEqual(exp.known_xfail[1].version_op, "<")
-        self.assertEqual(exp.known_xfail[1].version_val, (1, 7))
+    def test_production_inventory(self):
+        text = (ROOT / "app/test/wlcs/expectations.txt").read_text(encoding="utf-8")
+        baseline = run_wlcs.parse_expectations(text)
+        self.assertEqual(baseline.version, "1.8.1")
+        self.assertEqual(len(baseline.cases), 737)
+        self.assertEqual(baseline.cases["BadBufferTest.test_truncated_shm_file"], "PASS")
+        self.assertEqual(set(baseline.signatures), set(baseline.cases.values()) - {"PASS", "SKIP"})
+        self.assertEqual({name.split(".")[0] + ".*" for name in baseline.cases},
+                         set(baseline.suites))
 
-        # Ubuntu 24.04 wlcs 1.6.1 (non-NDEBUG): BadBuffer passes, gets_configure_event fails -> OK!
-        ubuntu_rep = _make_report(
-            {
-                "BadBufferTest": [_tc_pass("test_truncated_shm_file")],
-                "XdgSurfaceStableTest": [_tc_fail("gets_configure_event", "missing commit")],
-            }
-        )
-        res_u = run_wlcs.evaluate_report(
-            ubuntu_rep, exp, wlcs_ver=(1, 6, 1), elapsed_secs=0.5, wlcs_ndebug=False
-        )
-        self.assertTrue(res_u.ok)
-        self.assertEqual(res_u.passed, 1)
-        self.assertEqual(res_u.xfail, 1)
+    def test_exact_names_and_signatures_independent_of_order(self):
+        self.assertEqual(run_wlcs.build_gtest_filter(self.baseline.suites), "S.*-S.excluded")
+        self.cases.reverse()
+        diff = self.compare()
+        self.assertEqual((diff.passed, diff.failed, diff.skipped), (2, 1, 1))
+        self.assertEqual(diff.regressions, [])
+        self.assertEqual(diff.improvements, [])
 
-        # NixOS wlcs 1.8.1 (-DNDEBUG): BadBuffer fails, gets_configure_event passes -> OK!
-        nix_rep = _make_report(
-            {
-                "BadBufferTest": [_tc_fail("test_truncated_shm_file", "no SIGBUS")],
-                "XdgSurfaceStableTest": [_tc_pass("gets_configure_event")],
-            }
-        )
-        res_n = run_wlcs.evaluate_report(
-            nix_rep, exp, wlcs_ver=(1, 8, 1), elapsed_secs=0.5, wlcs_ndebug=True
-        )
-        self.assertTrue(res_n.ok)
-        self.assertEqual(res_n.passed, 1)
-        self.assertEqual(res_n.xfail, 1)
+    def test_malformed_expectations(self):
+        for extra in ("S.region/1 = PASS", "S.extra = TYPO", "S.extra = PASS SKIP", "[other]"):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                run_wlcs.parse_expectations(SAMPLE + extra)
 
-        # Non-NDEBUG build where BadBuffer regresses MUST fail gate.
-        res_bad = run_wlcs.evaluate_report(
-            nix_rep, exp, wlcs_ver=(1, 8, 1), elapsed_secs=0.5, wlcs_ndebug=False
-        )
-        self.assertFalse(res_bad.ok)
-        self.assertEqual(len(res_bad.regressed), 1)
-        self.assertEqual(res_bad.regressed[0].name, "BadBufferTest.test_truncated_shm_file")
+    def test_unchanged_counts_do_not_mask_new_failure(self):
+        self.cases[0] = _tc_fail("visible", self.cases[2]["failures"][0]["failure"])
+        self.cases[2] = _tc_pass("region/1")
+        diff = self.compare()
+        self.assertEqual(len(diff.regressions), 1)
+        self.assertIn("S.visible: PASS -> FAIL", diff.regressions[0])
+        self.assertEqual(diff.improvements, ["S.region/1: XDG -> PASS"])
 
-        with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
-            script = tmp / "fake.sh"
-            script.write_bytes(b"#!/bin/sh\necho test_truncated_shm_file\n")
-            self.assertFalse(run_wlcs.detect_wlcs_ndebug(script))
+    def test_changed_reason_or_additional_assertion_fails(self):
+        self.cases[2] = _tc_fail("region/1", "test.cpp:33 expected <ptr> got error 4")
+        self.assertIn("got error 4", self.compare().regressions[0])
+        self.cases[2]["failures"] = [{"failure": "test.cpp:33 expected <ptr> got error 3"},
+                                      {"failure": "another failure"}]
+        self.assertIn("another failure", self.compare().regressions[0])
 
-            elf_assert = tmp / "wlcs_ubuntu"
-            elf_assert.write_bytes(b"\x7fELF...test_truncated_shm_file...ftruncate(fd, 12) == 0...")
-            self.assertFalse(run_wlcs.detect_wlcs_ndebug(elf_assert))
+    def test_recovered_cases_are_improvements(self):
+        self.cases[1:3] = [_tc_pass("region/0"), _tc_pass("region/1")]
+        diff = self.compare()
+        self.assertEqual(diff.regressions, [])
+        self.assertEqual(len(diff.improvements), 2)
 
-            elf_ndebug = tmp / "wlcs_nixos"
-            elf_ndebug.write_bytes(b"\x7fELF...test_truncated_shm_file...no assert here...")
-            self.assertTrue(run_wlcs.detect_wlcs_ndebug(elf_ndebug))
+    def test_lost_coverage_and_replacement_are_visible(self):
+        self.cases[0] = _tc_wlcs_skip("visible")
+        self.cases[2] = {"name": "region/1", "status": "NOTRUN", "result": "SUPPRESSED"}
+        self.cases[3] = _tc_pass("renamed")
+        self.assertEqual(self.compare().regressions, [
+            "S.visible: PASS -> SKIP", "S.region/1: XDG -> SKIP",
+            "S.region/2: PASS -> MISSING", "S.renamed: unreviewed case -> PASS",
+        ])
 
-    def test_regressed_truncates_assertion_to_12_lines(self):
-        exp = run_wlcs.parse_expectations("[suites]\n*\n[known-xfail]\n[flake-quarantine]\n")
-        long_msg = "\n".join(f"line-{i}" for i in range(1, 25))
-        report = _make_report({"SuiteR": [_tc_fail("boom", long_msg)]})
-        res = run_wlcs.evaluate_report(report, exp, elapsed_secs=0.5)
-        self.assertFalse(res.ok)
-        self.assertEqual(len(res.regressed), 1)
-        detail = res.regressed[0]
-        self.assertEqual(detail.name, "SuiteR.boom")
-        self.assertEqual(len(detail.lines), 12)
-        self.assertTrue(detail.truncated)
-        self.assertEqual(detail.lines[0], "line-1")
-        self.assertEqual(detail.lines[-1], "line-12")
-        txt = run_wlcs.format_failure_report(res, Path("app/test/wlcs/expectations.txt"))
-        self.assertIn("truncated to 12 lines", txt)
-        self.assertNotIn("line-13", txt)
-
-    def test_xpass_fails_gate_and_prompts_tightening(self):
-        exp = run_wlcs.parse_expectations(
-            "[suites]\n*\n[known-xfail]\nSuiteX.fixed_bug\n[flake-quarantine]\n"
-        )
-        report = _make_report({"SuiteX": [_tc_pass("fixed_bug")]})
-        res = run_wlcs.evaluate_report(report, exp, elapsed_secs=0.2)
-        self.assertFalse(res.ok)
-        self.assertEqual(res.xpass, ("SuiteX.fixed_bug",))
-        txt = run_wlcs.format_failure_report(res, Path("app/test/wlcs/expectations.txt"))
-        self.assertIn("[XPASS] SuiteX.fixed_bug", txt)
-        self.assertIn("remove fixed entries", txt)
-
-    def test_flake_quarantine_does_not_fail_gate(self):
-        exp = run_wlcs.parse_expectations(
-            "[suites]\n*\n[known-xfail]\n[flake-quarantine]\nFlaky.timing_race\nFlaky.now_passes\n"
-        )
-        report = _make_report(
-            {
-                "Flaky": [
-                    _tc_fail("timing_race", "timeout"),
-                    _tc_pass("now_passes"),
-                ]
-            }
-        )
-        res = run_wlcs.evaluate_report(report, exp, elapsed_secs=0.4)
-        self.assertTrue(res.ok)
-        self.assertEqual(res.passed, 1)
-        self.assertEqual(res.quarantined, ("Flaky.timing_race",))
-
-    def test_summary_at_most_15_lines_and_step_summary(self):
-        exp = run_wlcs.parse_expectations("[suites]\n*\n[known-xfail]\n[flake-quarantine]\n")
-        report = _make_report({"S": [_tc_pass("ok")]})
-        res = run_wlcs.evaluate_report(report, exp, wlcs_ver=(1, 6, 1), elapsed_secs=1.23)
-        lines = run_wlcs.format_summary_lines(
-            res, (1, 6, 1), Path("build/wlcs-report.json"), Path("build/wlcs-raw.log")
-        )
-        self.assertLessEqual(len(lines), 15)
-        self.assertIn("PASS", lines[0])
-        self.assertIn("1.6.1", lines[0])
-
-        with tempfile.TemporaryDirectory() as td:
-            summary_file = Path(td) / "summary.md"
-            run_wlcs.write_step_summary(lines, env={"GITHUB_STEP_SUMMARY": str(summary_file)})
-            written = summary_file.read_text(encoding="utf-8").splitlines()
-            self.assertEqual(written, lines)
+    def test_invalid_reports(self):
+        valid = _make_report({"S": self.cases})
+        for report in (
+            _make_report({}), _make_report({"S": self.cases * 2}),
+            dict(valid, tests=5), dict(valid, failures=1), dict(valid, errors=1),
+            _make_report({"S": [dict(_tc_pass("bad"), result="INCOMPLETE")]}),
+        ):
+            with self.subTest(report=report), self.assertRaises(ValueError):
+                run_wlcs.parse_report(report)
 
 
 class TestDiscoveryAndEndToEndCLI(unittest.TestCase):
@@ -358,89 +239,77 @@ class TestDiscoveryAndEndToEndCLI(unittest.TestCase):
             else:
                 os.environ["WLCS_BIN"] = old_env
 
-    def test_cli_end_to_end_fake_wlcs_and_raw_log_redirect(self):
+    def test_unrelated_install_does_not_supply_version(self):
+        with mock.patch.object(run_wlcs, "_query_pkg_config_variable", return_value="/usr/wlcs"), \
+                mock.patch.dict(os.environ, WLCS_VERSION=""):
+            self.assertEqual(run_wlcs.detect_wlcs_version(Path("/tmp/other/wlcs")), "unknown")
+
+    def invoke(self, tmp, report, rc, version="1.8.1", timeout=5):
+        plugin = tmp / "plugin.so"
+        plugin.touch()
+        baseline = tmp / "expectations.txt"
+        baseline.write_text(SAMPLE)
+        path = tmp / "report.json"
+        path.write_text(json.dumps(_make_report({"S": [_tc_pass("visible")]})))
+        fake = self._make_exec(tmp / "wlcs", f"""#!{sys.executable}
+import pathlib, sys
+assert '--gtest_filter=S.*-S.excluded' in sys.argv
+print("raw output", file=sys.stderr)
+path = pathlib.Path(sys.argv[-1].split(":", 1)[1])
+report = {report!r}
+if report is not None:
+    path.write_text(report)
+sys.exit({rc})
+""")
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, WLCS_BIN=str(fake), WLCS_VERSION=version,
+                             GITHUB_STEP_SUMMARY=str(tmp / "summary.md")), \
+                redirect_stdout(out), redirect_stderr(err):
+            code = run_wlcs.main([
+                "--plugin", str(plugin), "--expectations", str(baseline),
+                "--report", str(path), "--raw-log", str(tmp / "raw.log"),
+                "--timeout", str(timeout),
+            ])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_cli_compares_real_exit_status_and_preserves_raw_results(self):
+        cases = [_tc_pass("visible"), _tc_wlcs_skip("region/0"),
+                 _tc_fail("region/1", "test.cpp:33 expected 0xabcdef got error 3"),
+                 _tc_pass("region/2")]
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
-            plugin = tmp / "libwlcs_oronix.so"
-            plugin.write_bytes(b"fake-so")
-            exp_file = tmp / "expectations.txt"
-            exp_file.write_text(
-                "[suites]\n*\n-*Layer*\n[known-xfail]\n# expected gap\nS.known\n[flake-quarantine]\n",
-                encoding="utf-8",
-            )
-            report_file = tmp / "report.json"
-            raw_log = tmp / "raw.log"
-            summary_file = tmp / "step_summary.md"
+            report = json.dumps(_make_report({"S": cases}))
+            code, out, err = self.invoke(tmp, report, 1)
+            self.assertEqual(code, 0, err)
+            self.assertIn("regression check: PASS", out)
+            self.assertIn("Failed | 1", out)
+            self.assertNotIn("raw output", out)
+            self.assertIn("raw output", (tmp / "raw.log").read_text())
+            self.assertEqual((tmp / "report.json").read_text(), report)
+            self.assertEqual((tmp / "summary.md").read_text(), out)
+            self.assertEqual(self.invoke(tmp, report, 0)[0], 2)
+            cases[2] = _tc_pass("region/1")
+            recovered = json.dumps(_make_report({"S": cases}))
+            code, out, err = self.invoke(tmp, recovered, 0)
+            self.assertEqual(code, 0, err)
+            self.assertIn("[IMPROVED]", out)
+            cases[0] = _tc_wlcs_skip("visible")
+            code, out, err = self.invoke(tmp, json.dumps(_make_report({"S": cases})), 0)
+            self.assertEqual(code, 1)
+            self.assertIn("regression check: FAIL", out)
+            self.assertIn("S.visible: PASS -> SKIP", err)
 
-            fake_wlcs = self._make_exec(
-                tmp / "fake_wlcs",
-                f"""#!{sys.executable}
-import json, sys
-out_path = None
-for a in sys.argv[1:]:
-    if a.startswith("--gtest_output=json:"):
-        out_path = a.split(":", 1)[1]
-print("RAW_STDOUT_NOISE_SHOULD_GO_TO_LOG")
-print("RAW_STDERR_NOISE_SHOULD_GO_TO_LOG", file=sys.stderr)
-data = {{
-    "time": "0.1s",
-    "testsuites": [
-        {{
-            "name": "S",
-            "testsuite": [
-                {{"name": "ok", "status": "RUN", "result": "COMPLETED"}},
-                {{"name": "known", "status": "RUN", "result": "COMPLETED", "failures": [{{"failure": "expected"}}]}},
-                {{"name": "skip_me", "status": "RUN", "result": "COMPLETED", "wlcs-skip-test": "missing", "failures": [{{"failure": "missing"}}]}}
-            ]
-        }}
-    ]
-}}
-with open(out_path, "w", encoding="utf-8") as fh:
-    json.dump(data, fh)
-sys.exit(1)
-""",
-            )
-
-            old_bin = os.environ.get("WLCS_BIN")
-            old_ver = os.environ.get("WLCS_VERSION")
-            old_sum = os.environ.get("GITHUB_STEP_SUMMARY")
-            try:
-                os.environ["WLCS_BIN"] = str(fake_wlcs)
-                os.environ["WLCS_VERSION"] = "1.6.1"
-                os.environ["GITHUB_STEP_SUMMARY"] = str(summary_file)
-                out, err = io.StringIO(), io.StringIO()
-                with redirect_stdout(out), redirect_stderr(err):
-                    rc = run_wlcs.main(
-                        [
-                            "--plugin",
-                            str(plugin),
-                            "--expectations",
-                            str(exp_file),
-                            "--report",
-                            str(report_file),
-                            "--raw-log",
-                            str(raw_log),
-                        ]
-                    )
-                self.assertEqual(rc, 0, msg=err.getvalue())
-                stdout_lines = out.getvalue().splitlines()
-                self.assertLessEqual(len(stdout_lines), 15)
-                self.assertNotIn("RAW_STDOUT_NOISE", out.getvalue())
-                self.assertNotIn("RAW_STDERR_NOISE", err.getvalue())
-                raw_text = raw_log.read_text(encoding="utf-8")
-                self.assertIn("RAW_STDOUT_NOISE_SHOULD_GO_TO_LOG", raw_text)
-                self.assertIn("RAW_STDERR_NOISE_SHOULD_GO_TO_LOG", raw_text)
-                self.assertIn("WLCS Conformance Gate: PASS (wlcs 1.6.1)", summary_file.read_text(encoding="utf-8"))
-            finally:
-                for k, v in (
-                    ("WLCS_BIN", old_bin),
-                    ("WLCS_VERSION", old_ver),
-                    ("GITHUB_STEP_SUMMARY", old_sum),
-                ):
-                    if v is None:
-                        os.environ.pop(k, None)
-                    else:
-                        os.environ[k] = v
+    def test_cli_rejects_bad_version_timeout_missing_invalid_or_inconsistent_results(self):
+        report = json.dumps(_make_report({"S": [_tc_pass("visible")]}))
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            for args in ((report, 0, "1.6.1"), (report, 0, "1.8.1", 0),
+                         (None, 1), ("invalid", 1), (report, 2), (report, 1)):
+                with self.subTest(args=args):
+                    code, out, err = self.invoke(tmp, *args)
+                    self.assertEqual(code, 2)
+                    self.assertNotIn("regression check: PASS", out)
+                    self.assertIn("WLCS error", err)
 
 
 if __name__ == "__main__":

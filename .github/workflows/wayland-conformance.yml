@@ -1,4 +1,4 @@
-name: Wayland Conformance (WLCS)
+name: Wayland regression check (stock WLCS)
 
 on:
   push:
@@ -10,6 +10,7 @@ on:
       - app/test/wlcs/**
       - app/test/wl_test_harness.*
       - tools/run-wlcs.py
+      - tools/test_run_wlcs.py
       - tools/wayland-deps/**
       - Makefile
       - .github/workflows/wayland-conformance.yml
@@ -22,6 +23,7 @@ on:
       - app/test/wlcs/**
       - app/test/wl_test_harness.*
       - tools/run-wlcs.py
+      - tools/test_run_wlcs.py
       - tools/wayland-deps/**
       - Makefile
       - .github/workflows/wayland-conformance.yml
@@ -46,11 +48,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install WLCS and Wayland toolchain
+      - name: Install Wayland and WLCS build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            gcc make pkg-config wlcs libwayland-dev libffi-dev libexpat1-dev patch xz-utils curl ca-certificates
+            gcc g++ make cmake pkg-config libboost-dev libgtest-dev libgmock-dev libwayland-bin \
+            libwayland-dev libffi-dev libexpat1-dev patch xz-utils curl ca-certificates
 
       - name: Cache Wayland/wlroots source archives
         uses: actions/cache@v4
@@ -61,14 +64,20 @@ jobs:
       - name: Run WLCS runner unit tests
         run: python3 -m unittest tools/test_run_wlcs.py -v
 
-      - name: Run Canonical WLCS conformance suite
+      - name: Build stock Canonical WLCS 1.8.1 with assertions
+        run: bash tools/wayland-deps/build-wlcs.sh
+
+      - name: Compare stock WLCS results with the reviewed baseline
+        env:
+          PKG_CONFIG_PATH: ${{ github.workspace }}/build/wlcs/lib/pkgconfig
+          WLCS_BIN: ${{ github.workspace }}/build/wlcs/libexec/wlcs/wlcs
         run: make test-wlcs
 
-      - name: Upload WLCS failure logs
-        if: failure()
+      - name: Upload stock WLCS results
+        if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: wlcs-failure-logs-${{ github.sha }}
+          name: wlcs-results-${{ github.sha }}
           path: |
             build/wlcs-raw.log
             build/wlcs-report.json

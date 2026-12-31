@@ -35,4 +35,6 @@ Each rootless xdg_toplevel has one Android host. A null attachment unmaps conten
 
 ## Verification
 
-`make test-jni` runs real libwayland clients, lifecycle and cross-client input tests, desktop, WM IPC, GPU and log checks. `make test-wl-client` exercises real clients against the Android lifecycle and mock GPU. `make test-wlcs` runs Canonical WLCS through `app/test/wlcs/`. The test WM handles interactive move and resize. Inspect the unmodified client report before changing expectations.
+`make test-jni` runs real libwayland clients, lifecycle and cross-client input tests, desktop, WM IPC, GPU and log checks. `make test-wl-client` exercises real clients against the Android lifecycle and mock GPU.
+
+`make test-wlcs` compares stock WLCS 1.8.1 against the reviewed case inventory in `app/test/wlcs/`. Keep initial configure and remap checks intact. The test WM handles interactive move and resize. Rootless interaction belongs to Android. Keep modified clients diagnostic only.

@@ -110,16 +110,28 @@ Janux 默认使用调用者的真实 UID 和 GID，传入 `--fake-root` 可模�
 | `make test-java` | JDK 11+ | 运行架构检查、脚本检查及 Python 测试，编译多语言资源表，并以 `--release 11 -Xlint:deprecation` 编译 Java 测试。纯 JVM 生产类仅在 [`tools/pure-jvm-classes.txt`](../../tools/pure-jvm-classes.txt) 中登记。[`PureJvmTestRunner`](../../app/test/today/honkai/oronix/PureJvmTestRunner.java) 自动发现 `*Test` 套件，在同一 JVM 中为每个套件创建独立的类加载器 |
 | `./tools/check-arch.sh` | `bash`、`awk`、`python3` | 校验 6 项约束，涵盖包目录、根包锚点、纯 JVM 边界、AndroidX 与旧版控件禁用规则、Manifest 与无障碍声明、Agent 文档（[`tools/check-agents.py`](../../tools/check-agents.py)） |
 | `make test-wl-client` | 与 `make test-jni` 相同 | 运行三组真实 Wayland 客户端测试，模拟 Android 宿主和 GPU，验证窗口与缓冲区、输入设备、跨客户端剪贴板与拖放。 |
-| `make test-wlcs` | GCC, pkg-config, wlcs, libwayland-dev, Python 3 | 使用系统 libwayland-client 运行 Canonical WLCS。结果和原始日志保存在 `build/wlcs-report.json` 和 `build/wlcs-raw.log`。 |
+| `make test-wlcs` | 宿主 C 工具链、pkg-config、启用断言的 WLCS 1.8.1、libwayland-dev、Python 3 | 使用系统 libwayland-client 运行 Canonical WLCS。结果和原始日志保存在 `build/wlcs-report.json` 和 `build/wlcs-raw.log`。 |
 | `make test-janux-ltp` | `gcc`、`make`、`xz`、`python3` | 可选精选上游 LTP 同机差分合规套件（覆盖 `nofakeroot`/`fakeroot`/`overlay`/`robind`/`ro-root`，支持 `CASE=` 与 `MODE=` 秒级单点复现，双架构运行于 `.github/workflows/janux-conformance.yml`） |
-| `python3 -m unittest tools/test_check_agents.py tools/test_gen_release_manifest.py tools/test_run_wlcs.py tools/test_ltp_diff.py -v` | `python3` | 校验 Agent 文档检查、`release-meta` 清单生成、WLCS 三态门禁解析与 LTP 差分裁决逻辑 |
+| `python3 -m unittest tools/test_check_agents.py tools/test_gen_release_manifest.py tools/test_run_wlcs.py tools/test_ltp_diff.py -v` | `python3` | 校验 Agent 文档检查、`release-meta` 清单生成、WLCS 逐用例回归检查与 LTP 差分裁决逻辑 |
 | `make sync-assets` | Nix 与 `CHANNEL_PACKAGES_FLAKE`（默认 `../oronix-channel-packages`） | 对软件包频道的 `mirrors.json` 求值，写入 `app/assets/mirrors/mirrors.json` |
 
 ### Wayland 剪贴板测试
 
 运行 `make build/wl_data_test && ./build/wl_data_test` 可单独执行 `make test` 中的[剪贴板与拖放测试](../../app/test/wl_client/data_test.c)。测试在两个客户端之间切换焦点，验证延迟复制只生效一次、新获得焦点的客户端能读到内容、旧请求无法覆盖更新后的剪贴板。
 
-`make test-wlcs` 单独运行。[测试脚本](../../tools/run-wlcs.py) 对照 [expectations.txt](../../app/test/wlcs/expectations.txt) 检查结果。出现意外失败（`REGRESSED`）或预期失败的用例通过（`XPASS`）时，脚本都会返回失败。通过 `WLCS_BIN` 指定修改过的客户端做诊断时，应将结果与原版套件分开记录。
+### WLCS 回归检查
+
+`make test` 已包含 Oronix 的真实客户端测试。独立的 [WLCS 工作流](../../.github/workflows/wayland-conformance.yml) 校验源码包摘要，编译未经修改的 Canonical WLCS 1.8.1。SHM 截断测试在 `assert` 中调用 `ftruncate`，因此构建时保留断言。要在 Ubuntu 24.04 复现，先安装宿主测试依赖，再执行以下命令。
+
+```bash
+sudo apt-get install g++ cmake pkg-config libboost-dev libgtest-dev libgmock-dev libwayland-bin libwayland-dev libexpat1-dev libffi-dev
+bash tools/wayland-deps/build-wlcs.sh
+PKG_CONFIG_PATH="$PWD/build/wlcs/lib/pkgconfig" WLCS_BIN="$PWD/build/wlcs/libexec/wlcs/wlcs" make test-wlcs
+```
+
+[测试脚本](../../tools/run-wlcs.py) 按 GTest 用例名称和结果与[已审计基线](../../app/test/wlcs/expectations.txt)逐项比较。绿灯表示没有新增回归。初始基线为 242 项通过、272 项失败、223 项跳过。其中 259 项在客户端确认首次配置前触发 `xdg_surface` 错误 3，部分用例因此未执行到目标行为。交互移动与缩放由测试 WM 处理，Rootless 窗口仍由 Android 管理。
+
+新增失败、失败信息变化、新增跳过、用例缺失、未经审计的新用例和运行异常都会使检查失败。恢复通过的用例记为改善。CI 每次都保留原始日志与 GTest JSON。更新基线前需核对这些结果，手动修改对应条目。修改版客户端及其诊断结果单独记录。
 
 ---
 
