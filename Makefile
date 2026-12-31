@@ -190,6 +190,13 @@ $(WLCS_PLUGIN_SO): $(WLCS_PLUGIN_OBJ) $(WL_HARNESS_PIC_OBJ) build/libwlcore_host
 	@pkg-config --exists wayland-client || { echo "ERROR: pkg-config package 'wayland-client' is required for test-wlcs" >&2; exit 1; }
 	$(CC) -shared -fPIC -Wl,-Bsymbolic $(WLCS_PLUGIN_OBJ) $(WL_HARNESS_PIC_OBJ) build/libwlcore_host_pic.a $$(pkg-config --libs wayland-client) -pthread -o $@
 
+# Standalone experiment. Nothing from this target enters libwlbridge or the Oronix APK.
+.PHONY: wayland-lab
+wayland-lab:
+	NDK_BIN="$(NDK_BIN)" BUILD_TOOLS="$(BUILD_TOOLS)" JAVA_HOME="$(JAVA_HOME)" \
+	ANDROID_JAR="$(ANDROID_JAR)" WAYLAND_SCANNER="$(WAYLAND_SCANNER)" \
+	bash tools/wayland-lab/build.sh $(WLBRIDGE_GPU_SRCS)
+
 # Optional real-socket probes. Only this target requires Wayland development files.
 WAYLAND_SCANNER ?= wayland-scanner
 WL_CLIENT_DIR := build/host/wl_client
