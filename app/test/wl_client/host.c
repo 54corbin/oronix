@@ -68,11 +68,10 @@ static int present(struct wlgpu_win *gw, uint32_t gen, const uint8_t *src, uint3
         assert(!wl_shm_copy_bgra(&pixel, 1, src, stride, 1, 1, opaque));
         return -1;
     }
-    const struct wl_test_gpu_call *r = &g_wl_gpu.last_shm;
     if (w == 128 && h == 76) { // 120x60 dialog with a 4x8 shadow at 1.5x
-        assert(r->dx == 144 && r->dy == 93 && r->dw == 192 && r->dh == 114);
+        host_expect_view(144, 93, 192, 114);
     } else if (w == 480 && h == 180) { // too wide at the requested scale
-        assert(r->dx == 0 && r->dy == 60 && r->dw == 480 && r->dh == 180);
+        host_expect_view(0, 60, 480, 180);
     }
     return w != 40 || h != 40;
 }
@@ -125,6 +124,17 @@ void host_bind(int width, int height, int scale) {
     } else {
         Java_today_honkai_oronix_WaylandServer_nativeDetachSurface(&g_wl_jni_env, g_cls, host.id);
     }
+}
+
+void host_client_view(int width, int height) {
+    assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
+        &g_wl_jni_env, g_cls, host.id, (jobject)&host.target, width, height,
+        480, 300, 180, WIN_FLAG_UNMAXIMIZED));
+}
+
+void host_expect_view(int x, int y, int w, int h) {
+    const struct wl_test_gpu_call *r = &g_wl_gpu.last_shm;
+    assert(r->dx == x && r->dy == y && r->dw == w && r->dh == h);
 }
 
 void host_open(void) {

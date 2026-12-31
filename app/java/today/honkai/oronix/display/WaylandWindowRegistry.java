@@ -643,14 +643,14 @@ public final class WaylandWindowRegistry {
         notifyWindowChanged(winId);
     }
 
-    public static void attachSurface(int winId, Surface surface, int dispW, int dispH,
-                              int virtW, int virtH, boolean unmaximized, float density) {
+    static void attachSurface(int winId, Surface surface, int dispW, int dispH,
+                              int virtW, int virtH, boolean unmaximized, int scale120) {
         WindowEntry e = WINDOWS.get(winId);
         if (e == null || e.externalHost != null || isDesktopHosted(winId)) return;
         e.surfaceOwner = e.activity;
         e.surfaceGen = ++nextSurfaceGen;
         WaylandServer.attachSurfaceNative(winId, surface, dispW, dispH, virtW, virtH,
-            e.display.effectiveSurfaceScale120(density),
+            scale120,
             unmaximized ? WaylandServer.WIN_FLAG_UNMAXIMIZED : 0);
     }
 

@@ -543,11 +543,6 @@ public final class WaylandServer {
         WaylandWindowRegistry.setLiveWindowSize(winId, spec);
     }
 
-    public static void attachSurface(int winId, Surface surface, int dispW, int dispH,
-                              int virtW, int virtH, boolean unmaximized, float density) {
-        WaylandWindowRegistry.attachSurface(winId, surface, dispW, dispH, virtW, virtH, unmaximized, density);
-    }
-
     public static void attachSurfaceNative(int winId, Surface surface, int dispW, int dispH,
                                     int virtW, int virtH, int scale120, int flags) {
         if (visibleOnMain()) nativeAttachSurface(winId, surface, dispW, dispH, virtW, virtH, scale120, flags);

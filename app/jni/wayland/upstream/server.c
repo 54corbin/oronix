@@ -567,9 +567,13 @@ struct up_view up_window_view(struct window *w) {
     // A rootless client can commit a different size from the suggested canvas.
     // Center its window geometry, not its shadow. Never enlarge a small dialog
     // beyond the canvas scale. Explicit client-fit and desktop layouts own sizing.
-    if (!w->owner && (box->width != w->logical_w || box->height != w->logical_h)) {
+    // A client-sized SurfaceView can still have the previous frame's shape.
+    bool client = w->flags & WIN_FLAG_UNMAXIMIZED;
+    int view_w = client ? phys_to_log(v.w, w->scale) : w->logical_w;
+    int view_h = client ? phys_to_log(v.h, w->scale) : w->logical_h;
+    if (!w->owner && (box->width != view_w || box->height != view_h)) {
         double scale = fmin(v.dx, v.dy);
-        if (!(w->flags & WIN_FLAG_UNMAXIMIZED) && w->logical_w > 0 && w->logical_h > 0) {
+        if (!client && w->logical_w > 0 && w->logical_h > 0) {
             scale = fmin(scale, fmin((double)v.w / w->logical_w, (double)v.h / w->logical_h));
         }
         v.dx = v.dy = scale;

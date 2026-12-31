@@ -90,16 +90,23 @@ public final class ViewportLayoutLogic {
         final int viewH;
         final int virtW;
         final int virtH;
+        final int scale120;
         final boolean fillParent;
         final boolean unmaximized;
 
-        ViewportLayout(int viewW, int viewH, int virtW, int virtH, boolean fillParent, boolean unmaximized) {
+        ViewportLayout(int viewW, int viewH, int virtW, int virtH, int scale120, boolean fillParent, boolean unmaximized) {
             this.viewW = viewW;
             this.viewH = viewH;
             this.virtW = virtW;
             this.virtH = virtH;
+            this.scale120 = scale120;
             this.fillParent = fillParent;
             this.unmaximized = unmaximized;
+        }
+
+        boolean sameCanvas(ViewportLayout other) {
+            return other != null && virtW == other.virtW && virtH == other.virtH
+                && scale120 == other.scale120 && unmaximized == other.unmaximized;
         }
     }
 
@@ -160,30 +167,39 @@ public final class ViewportLayoutLogic {
         return new int[]{ Math.min(availW, w), availH };
     }
 
-    static ViewportLayout computeViewportLayout(ViewportSpec spec, int availW, int availH, int clientW, int clientH) {
+    static ViewportLayout computeViewportLayout(ViewportSpec spec, int availW, int availH,
+                                                int clientW, int clientH, int scale120) {
         if (spec == null || spec.isFullscreen()) {
-            return new ViewportLayout(Math.max(0, availW), Math.max(0, availH), 0, 0, true, false);
+            return new ViewportLayout(Math.max(0, availW), Math.max(0, availH), 0, 0, scale120, true, false);
         }
         if (spec.mode == ViewportSpec.MODE_FIXED) {
             if (!spec.aspectFit) {
                 int vw = (availW > 0 && availH > 0) ? Math.min(spec.width, availW) : spec.width;
                 int vh = (availW > 0 && availH > 0) ? Math.min(spec.height, availH) : spec.height;
-                return new ViewportLayout(vw, vh, vw, vh, false, false);
+                return new ViewportLayout(vw, vh, vw, vh, scale120, false, false);
             }
             int[] fit = fitAspect(spec.width, spec.height, availW, availH);
-            return new ViewportLayout(fit[0], fit[1], spec.width, spec.height, false, false);
+            return new ViewportLayout(fit[0], fit[1], spec.width, spec.height, scale120, false, false);
         }
         // The view follows the committed client size. Keep the available canvas
         // independent so maximize/fullscreen can grow it again.
         int canvasW = Math.max(0, availW), canvasH = Math.max(0, availH);
         if (clientW <= 0 || clientH <= 0) {
-            return new ViewportLayout(canvasW, canvasH, canvasW, canvasH, true, true);
+            return new ViewportLayout(canvasW, canvasH, canvasW, canvasH, scale120, true, true);
         }
-        if (!spec.aspectFit && ((availW <= 0 || availH <= 0) || (clientW <= availW && clientH <= availH))) {
-            return new ViewportLayout(clientW, clientH, canvasW, canvasH, false, true);
+        // Invert native phys_to_log exactly for a canvas-sized commit, even
+        // when the physical extent isn't a multiple of the fractional scale.
+        if (clientW == (canvasW * 120L + scale120 / 2) / scale120
+                && clientH == (canvasH * 120L + scale120 / 2) / scale120) {
+            return new ViewportLayout(canvasW, canvasH, canvasW, canvasH, scale120, false, true);
+        }
+        long w = (clientW * (long) scale120 + 60) / 120;
+        long h = (clientH * (long) scale120 + 60) / 120;
+        if (!spec.aspectFit && w <= canvasW && h <= canvasH) {
+            return new ViewportLayout((int) w, (int) h, canvasW, canvasH, scale120, false, true);
         }
         int[] fit = fitAspect(clientW, clientH, availW, availH);
-        return new ViewportLayout(fit[0], fit[1], canvasW, canvasH, false, true);
+        return new ViewportLayout(fit[0], fit[1], canvasW, canvasH, scale120, false, true);
     }
 
     static int effectiveViewportScale120(String windowSize, int appExplicitScale120,

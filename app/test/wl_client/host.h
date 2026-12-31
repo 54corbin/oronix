@@ -6,6 +6,8 @@
 const char *host_start(void);
 void host_open(void);
 void host_bind(int width, int height, int scale);
+void host_client_view(int width, int height);
+void host_expect_view(int x, int y, int w, int h);
 void host_vsync(uint64_t ns);
 int host_shm_count(void);
 void host_signal_dma(void);

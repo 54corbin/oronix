@@ -521,6 +521,20 @@ static void transitions(struct client *c, struct xdg_surface *parent, struct xdg
     while (c->downs < 2) assert(wl_display_dispatch(c->display) >= 0);
     assert(c->cancelled == 1);
     host_touch(4, 14, 18);
+    // The client can commit fullscreen before Android resizes its old view.
+    host_client_view(120, 90);
+    while (c->mode) assert(wl_display_dispatch(c->display) >= 0);
+    xdg_toplevel_set_fullscreen(top, NULL);
+    next_configure(c);
+    assert(c->mode == XDG_TOPLEVEL_STATE_FULLSCREEN && c->width == 320);
+    shm_commit(c, c->surface, 320, 200);
+    host_expect_view(0, 7, 120, 75);
+    host_client_view(480, 300);
+    shm_commit(c, c->surface, 320, 200);
+    host_expect_view(0, 0, 480, 300);
+    xdg_toplevel_unset_fullscreen(top);
+    next_configure(c);
+    assert(!c->mode);
     fixed_dialog(c, parent, top);
     wl_touch_release(touch);
     sync_client(c);
