@@ -252,7 +252,9 @@ enum obj_type {
 #define WL_SHM_ERROR_INVALID_FORMAT                  0U
 #define WL_SHM_ERROR_INVALID_STRIDE                  1U
 #define WL_SHM_ERROR_INVALID_FD                      2U
+#define WL_DISPLAY_ERROR_INVALID_METHOD              1U
 #define WL_SURFACE_ERROR_INVALID_SCALE               0U
+#define WL_SURFACE_ERROR_INVALID_OFFSET              3U
 #define WP_VIEWPORT_ERROR_BAD_VALUE                  0U
 #define WP_VIEWPORT_ERROR_BAD_SIZE                   1U
 #define WP_VIEWPORT_ERROR_OUT_OF_BUFFER              2U

@@ -283,6 +283,32 @@ static void test_suite1_protocol_and_roles(void) {
 /* ============================================================================
  * Suite 2: Pattern A & B SHM + immediate release + hotspot-only + offset + dmabuf
  * ============================================================================ */
+static void test_offset_versions(void) {
+    for (uint32_t ver = 4; ver <= 6; ver++) {
+        reset_server_state();
+        struct test_client tc = setup_client(0, ver);
+        send_u32_1(0, 3, 0, 100);
+        create_shm_buf(0, 200, 201, 24, 24, 0, 0xFFFFFFFFU);
+        struct wl_surf *s = surf_get(&g_clients[0], 100);
+        assert(s && obj_get(&g_clients[0], 100)->ver == ver);
+        if (ver >= 5) send_u32_2(0, 100, 10, 7, -2);
+        send_u32_3(0, 100, 1, 201, 0, 0);
+        struct shm_buf *buf = s->pending_buf;
+        assert(buf && !g_clients[0].dead);
+        int refs = buf->refs;
+        if (ver < 5) send_u32_2(0, 100, 10, 1, 0);
+        else send_u32_3(0, 100, 1, 0, ver == 5 ? -1 : 0, ver == 6 ? 1 : 0);
+        drain_client_out(0, tc.peer_fd);
+        int err = find_ev(1, 0);
+        assert(g_clients[0].dead && err >= 0);
+        assert(g_evs[err].args[0] == (ver < 5 ? 1U : 100U));
+        assert(g_evs[err].args[1] == (ver < 5 ? 1U : 3U));
+        assert(s->has_pending_buf && s->pending_buf == buf && buf->refs == refs);
+        assert(s->p_off_x == (ver < 5 ? 0 : 7) && s->p_off_y == (ver < 5 ? 0 : -2));
+        close(tc.peer_fd);
+    }
+}
+
 static void test_suite2_patterns_hotspot_offset_dmabuf(void) {
     reset_server_state();
     struct test_client tc = setup_client(0, 6);
@@ -355,6 +381,12 @@ static void test_suite2_patterns_hotspot_offset_dmabuf(void) {
     assert(g_cnt_present_rgba == rgba_before);
     assert(g_cnt_cursor_move == move_before + 1);
     assert(g_last_move.dx == 450 - 12 && g_last_move.dy == 300 - 15);
+
+    send_u32_2(0, 100, 10, -2, 2);
+    send_attach_commit(0, 100, 201, 0, 0);
+    send_req(0, 100, 6, NULL); /* offset consumed exactly once */
+    assert(g_clients[0].cursor_hx == 10 && g_clients[0].cursor_hy == 8);
+    run_pending();
 
     /* 2d. Pattern B (attach -> commit -> set_cursor) + cached re-bind (s100 -> s110 -> s100) */
     send_u32_1(0, 3, 0, 110);
@@ -1223,6 +1255,7 @@ int main(void) {
 
     printf("Running wl_cursor_test (9 suites)...\n");
     test_suite1_protocol_and_roles();
+    test_offset_versions();
     test_suite2_patterns_hotspot_offset_dmabuf();
     test_suite3_hidden_and_default_arrow();
     test_suite4_hidpi_and_fit_math();

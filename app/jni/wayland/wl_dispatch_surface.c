@@ -126,8 +126,8 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
             s->p_off_x = ax;
             s->p_off_y = ay;
         } else if (ax != 0 || ay != 0) {
-            s->p_off_x += ax;
-            s->p_off_y += ay;
+            send_error(c, oid, WL_SURFACE_ERROR_INVALID_OFFSET, "nonzero attach offset on wl_surface v5+");
+            return;
         }
         buf_unref(s->pending_buf);
         s->pending_buf = NULL;
@@ -748,6 +748,10 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
         s->p_scale = sc;
         s->has_pending_scale = 1;
     } else if (op == 10) { /* offset(x, y) (v5) */
+        if (o->ver < 5) {
+            send_error(c, 1, WL_DISPLAY_ERROR_INVALID_METHOD, "wl_surface.offset requires v5");
+            return;
+        }
         int32_t ox = rd_i32(r), oy = rd_i32(r);
         if (r->ok) { s->p_off_x = ox; s->p_off_y = oy; }
     }

@@ -216,7 +216,7 @@ static void offset(const char *path, int baseline) {
         printf("invalid offset v%u result=%d object=%u code=%u\n", v, ret, id, code);
         if (baseline) assert(ret >= 0);
         else {
-            assert(ret < 0 && wl_display_get_error(c.display) == EPROTO);
+            assert(ret < 0 && wl_display_get_error(c.display) == (v == 4 ? EINVAL : EPROTO));
             if (v == 4) assert(iface == &wl_display_interface && id == 1 && code == WL_DISPLAY_ERROR_INVALID_METHOD);
             else assert(iface == &wl_surface_interface && id == wl_proxy_get_id((struct wl_proxy *)c.surface)
                         && code == WL_SURFACE_ERROR_INVALID_OFFSET);
