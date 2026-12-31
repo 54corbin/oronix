@@ -358,7 +358,7 @@
   "setsec.ext_mode_pres_title": "Force Projection",
   "setsec.ext_oled_dim_sub": "Dim phone touchpad to prevent burn-in",
   "setsec.ext_oled_dim_title": "OLED Dim Mode",
-  "setsec.ext_phone_gamepad_sub": "Enable the bridge in Settings > Gamepad. While projecting, tap the gamepad icon on the phone touchpad. Minecraft Java switches layouts automatically. Swipe to aim or move the cursor. Tap Confirm to click. In either mode, swipe vertically with two fingers on empty space to scroll menus or switch hotbar slots (up: next, down: previous). Tap the top arrow to switch modes manually or choose Layout to move buttons, resize them or change their opacity.",
+  "setsec.ext_phone_gamepad_sub": "Enable the bridge in Settings > Gamepad. While projecting, tap the gamepad icon on the phone touchpad. Minecraft Java switches layouts automatically. Swipe to aim or move the cursor. Tap Confirm to click. In either mode, press and hold an empty area with one finger to attack or mine. Drag to turn and lift to stop. Swipe vertically with two fingers on empty space to scroll menus or switch hotbar slots (up: next, down: previous). Tap the top arrow to switch modes manually or choose Layout to move buttons, resize them or change their opacity.",
   "setsec.ext_phone_gamepad_title": "Phone Gamepad",
   "setsec.ext_res_1080p_short": "1080p",
   "setsec.ext_res_1080p_title": "1080p Fit",
