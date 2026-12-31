@@ -71,3 +71,4 @@ app/java/today/honkai/oronix/x11/X11SessionAccess.java
 app/java/today/honkai/oronix/x11/X11WireCodec.java
 app/java/today/honkai/oronix/x11/XdndClientSession.java
 app/java/today/honkai/oronix/widget/RetainedChildren.java
+app/java/today/honkai/oronix/platform/WaylandSession.java

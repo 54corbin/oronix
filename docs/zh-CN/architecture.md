@@ -76,7 +76,7 @@ LinuxService（foregroundServiceType="specialUse|microphone"）
 
 Oronix 内置零外部依赖的纯 C Wayland 合成器（`libwlbridge.so`），在多实例间共享，采用非阻塞 GPU / Binder 呈现架构。呈现与 JNI 回调在 `g_lock` 外执行。每个 `xdg_toplevel` 1:1 映射为一个独立的 Android 多任务窗口（`WaylandActivity`）或外接显示器 `WaylandPresentation` 表面，或经延迟 `dlopen` 的 EGL/GLES2 桌面合成槽位（`wlgpu_stream.c`）托管于外部 Linux 桌面窗口管理器（`oronix-wm-v1`）之中。
 
-每轮运行由一条 Java 服务线程完成准备、驱动 C 事件循环并在退出时回收资源。首次启动失败仍可使用 CLI。异常退出后保留已有租约，新实例申请、受管图形启动、新建 PTY 或手动重启均可按需恢复。
+每轮运行由一条 Java 服务线程完成准备、驱动 C 事件循环并在退出时回收资源。首次启动失败仍可使用 CLI。异常退出后保留已有租约，新实例申请、受管图形启动、新建 PTY 或手动重启均可按需恢复。普通应用仍可使用显式配置的外部显示。
 
 仅服务线程排出原生回调。突发请求分批处理，缓冲区中的完整请求可直接续派。开窗时记录客户端 PID，窗口事件在 Android 主线程按序生效。停机取消本轮待处理事件，在下一轮开窗前统一清理。
 

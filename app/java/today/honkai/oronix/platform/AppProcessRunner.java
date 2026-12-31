@@ -16,8 +16,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.S;
-import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
+import today.honkai.oronix.display.WaylandWindowRegistry;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.DesktopEntryLogic;
 import today.honkai.oronix.distro.GuestFsSync;
@@ -215,7 +215,13 @@ public final class AppProcessRunner {
 
     public static void launchApp(Context ctx, SessionManager.InstanceSession sess,
                           Instance inst, AppCatalog.LinuxApp app, int token) {
-        sess.ensureRuntimeHealthy(ctx, 1500);
+        Instance.AppOverride override = inst.appOverrides.get(app.key);
+        WaylandSession.Launch launch = sess.resources.display().prepareApp(inst.extraEnv,
+            override == null ? null : override.extraEnv);
+        if (launch == null) {
+            notifyLaunchError(token, I18n.t(S.svc_err_wayland));
+            return;
+        }
         GuestLaunchSpec spec = sess.captureLaunchSpec(ctx);
         if (spec == null) {
             notifyLaunchError(token, I18n.t(S.svc_err_spawn_guest));
@@ -226,7 +232,6 @@ public final class AppProcessRunner {
         String script = AppCatalog.buildLaunchScript(ctx, inst, app);
         Bitmap icon = AppCatalog.getCachedIcon(ctx, inst, app);
         if (icon == null) icon = AppCatalog.makeMonogram(app.name, 128);
-        WaylandServer.registerPendingLaunch(inst.id, app.key, app.wmClass, app.execBase, app.name, icon);
 
         String tag = !app.execBase.isEmpty() ? app.execBase : app.name;
         String launchCmd = DesktopEntryLogic.extractExecLine(script, app.execClean);
@@ -234,6 +239,11 @@ public final class AppProcessRunner {
             "Launching app: " + app.name + " (" + app.execClean + ")");
         AppLogStore.append(inst.id, AppLogStore.CAT_APP, tag, "$ " + launchCmd);
 
+        if (!launch.valid()) {
+            notifyLaunchError(token, I18n.t(S.svc_err_wayland));
+            return;
+        }
+        WaylandWindowRegistry.registerPendingLaunch(inst.id, app.key, app.wmClass, app.execBase, app.name, icon);
         GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(ctx, spec, script);
         if (proc == null) {
             notifyLaunchError(token, I18n.t(S.svc_err_spawn_guest));

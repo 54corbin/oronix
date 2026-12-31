@@ -175,11 +175,6 @@ public final class WaylandServer {
         return WaylandWindowRegistry.listWindows(instIdFilter);
     }
 
-    public static void registerPendingLaunch(String instanceId, String appKey, String wmClass,
-                                      String execBase, String title, Bitmap icon) {
-        WaylandWindowRegistry.registerPendingLaunch(instanceId, appKey, wmClass, execBase, title, icon);
-    }
-
     public static int scale120FromDensity(float density) {
         return Math.max(120, Math.round(density * 120f));
     }
@@ -188,7 +183,6 @@ public final class WaylandServer {
     public static boolean isRunning() {
         return Looper.myLooper() == Looper.getMainLooper() ? RUNS.visibleOnMain() : RUNS.current() != 0;
     }
-    public static long startGeneration() { return RUNS.lastGeneration(); }
     public static long currentGeneration() { return RUNS.current(); }
     public static boolean hasHolders() { return RUNS.hasHolders(); }
     public static String socketPath() { return lastSocketPath; }
@@ -411,7 +405,7 @@ public final class WaylandServer {
 
         @Override public void recovered(long generation) {
             try {
-                SessionManager.onWaylandRestarted();
+                SessionManager.onWaylandRestarted(generation);
                 AppLogStore.append("", AppLogStore.CAT_EVENT, "wayland",
                     "Wayland started #" + generation + " (" + gpuStatusLabel(context) + ")");
             } catch (Throwable failure) {
