@@ -63,9 +63,15 @@ suites =
 # Complete GTest messages after normalizing source paths, addresses and whitespace.
 # The error code alone never exempts a test. Each case below has one expected result.
 [failures]
-# Initial attach or remap before configure acknowledgement (xdg_surface error 3).
+# WLCS commits its first or remapped buffer before acknowledging a configure (xdg_surface error 3).
 XDG = unknown file C++ exception with description "Wayland protocol error: 3 on interface xdg_surface v5" thrown
     in the test body.
+# An attached buffer is pending state. wlroots validates it on commit, as GTK 3 relies on.
+ATTACH_AT_CREATION = xdg_surface_stable.cpp:125 Failed Expected protocol error not received
+ATTACH_UNCONFIGURED = xdg_surface_stable.cpp:178 Failed Expected protocol error not received
+# wlroots reports a buffer committed before get_xdg_surface with the xdg_surface code on xdg_wm_base.
+BUFFER_AT_CREATION = xdg_surface_stable.cpp:148 Value of: error.error_code() Expected: is equal to 4 Actual: 3 (of
+    type unsigned int)
 # Both copy_cut_paste.cpp cases supply serial 0.
 OFFER = copy_cut_paste.cpp:109 Actual function call count doesn't match EXPECT_CALL(mdol, offer(_,
     StrEq(any_mime_type)))... Expected: to be called once Actual: never called - unsatisfied and active
@@ -161,9 +167,9 @@ RelativePointer.default_pointer_still_gets_movement = PASS
 XdgSurfaceStableTest.supports_xdg_shell_stable_protocol = PASS
 XdgSurfaceStableTest.gets_configure_event = PASS
 XdgSurfaceStableTest.creating_xdg_surface_from_wl_surface_with_existing_role_is_an_error = PASS
-XdgSurfaceStableTest.creating_xdg_surface_from_wl_surface_with_attached_buffer_is_an_error = PASS
-XdgSurfaceStableTest.creating_xdg_surface_from_wl_surface_with_committed_buffer_is_an_error = PASS
-XdgSurfaceStableTest.attaching_buffer_to_unconfigured_xdg_surface_is_an_error = PASS
+XdgSurfaceStableTest.creating_xdg_surface_from_wl_surface_with_attached_buffer_is_an_error = ATTACH_AT_CREATION
+XdgSurfaceStableTest.creating_xdg_surface_from_wl_surface_with_committed_buffer_is_an_error = BUFFER_AT_CREATION
+XdgSurfaceStableTest.attaching_buffer_to_unconfigured_xdg_surface_is_an_error = ATTACH_UNCONFIGURED
 
 XdgToplevelStableTest.wm_capabilities_are_sent = SKIP
 XdgToplevelStableTest.pointer_respects_window_geom_offset = PASS

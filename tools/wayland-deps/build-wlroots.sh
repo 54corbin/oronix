@@ -99,10 +99,9 @@ python3 "$DRM_SRC/gen_table_fourcc.py" "$inc/drm_fourcc.h" "$work/drm/generated_
 )
 
 # Adapt only temporary copies of the pinned sources (same patch on host and Android).
-cp "$WLR_SRC"/types/{wlr_compositor,wlr_xdg_decoration_v1,wlr_linux_dmabuf_v1,wlr_shm,wlr_text_input_v3,wlr_primary_selection,wlr_primary_selection_v1}.c \
-   "$WLR_SRC"/types/{seat/wlr_seat_keyboard,data_device/wlr_data_device}.c \
-   "$WLR_SRC"/types/xdg_shell/*.c "$work/patched/"
-cp "$WLR_SRC"/include/wlr/types/{wlr_compositor,wlr_linux_dmabuf_v1,wlr_shm,wlr_text_input_v3,wlr_seat}.h "$work/patched/"
+cp "$WLR_SRC"/types/{wlr_linux_dmabuf_v1,wlr_shm,wlr_text_input_v3,wlr_primary_selection,wlr_primary_selection_v1}.c \
+   "$WLR_SRC"/types/{seat/wlr_seat_keyboard,data_device/wlr_data_device,xdg_shell/wlr_xdg_toplevel}.c "$work/patched/"
+cp "$WLR_SRC"/include/wlr/types/{wlr_linux_dmabuf_v1,wlr_shm,wlr_text_input_v3,wlr_seat}.h "$work/patched/"
 patch --batch --fuzz=0 -s -d "$work/patched" -p0 < "$script_dir/android.patch"
 cp "$work"/patched/*.h "$inc/wlr/types/"
 touch "$work/config.h"
@@ -111,7 +110,8 @@ WLR_SRCS=(
     "$shm_src"
     "$work"/proto/*.c
     "$work"/patched/*.c
-    "$WLR_SRC"/types/wlr_{subcompositor,region,output_layer}.c
+    "$WLR_SRC"/types/wlr_{compositor,subcompositor,region,xdg_decoration_v1,output_layer}.c
+    "$WLR_SRC"/types/xdg_shell/wlr_xdg_{popup,positioner,shell,surface}.c
     "$WLR_SRC"/types/wlr_{presentation_time,viewporter,fractional_scale_v1,xdg_output_v1,output_layout,xdg_dialog_v1,xdg_activation_v1}.c
     "$WLR_SRC"/types/wlr_{ext_data_control_v1,data_control_v1}.c
     "$WLR_SRC"/types/wlr_{pointer_constraints_v1,relative_pointer_v1,pointer_gestures_v1}.c
