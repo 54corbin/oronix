@@ -112,16 +112,25 @@ public final class WaylandTaskController {
         if (app.desktopWm) {
             String wmCmd = DesktopWmLogic.normalizeDesktopWm(app.execClean);
             if (!DesktopWmLogic.isEnabled(wmCmd)) return;
-            Intent i;
-            if (SessionManager.isRunning(inst.id) && WaylandServer.isRunning()) {
-                i = DesktopHostActivity.buildIntent(ctx, inst.id, wmCmd, app.name, app.key);
-                i.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-            } else {
-                i = new Intent(ctx, ShortcutLaunchActivity.class);
-                i.setAction(ShortcutLaunchActivity.ACTION_LAUNCH);
-                i.putExtra(ShortcutLaunchActivity.EXTRA_INSTANCE_ID, inst.id);
-                i.putExtra(ShortcutLaunchActivity.EXTRA_APP_KEY, app.key);
+            SessionManager.InstanceSession session = SessionManager.getRunningSession(inst.id);
+            if (session != null) {
+                session.prepareDesktop(generation -> {
+                    if (ctx instanceof Activity && !ACTIVITY_ALIVE.test((Activity) ctx)) return;
+                    if (generation == 0) {
+                        Toast.makeText(ctx, I18n.t(S.svc_err_wayland), Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    Intent i = DesktopHostActivity.buildIntent(ctx, inst.id, wmCmd, app.name, app.key, generation);
+                    i.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                    if (!(ctx instanceof Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivityOnCallerDisplay(ctx, i);
+                });
+                return;
             }
+            Intent i = new Intent(ctx, ShortcutLaunchActivity.class);
+            i.setAction(ShortcutLaunchActivity.ACTION_LAUNCH);
+            i.putExtra(ShortcutLaunchActivity.EXTRA_INSTANCE_ID, inst.id);
+            i.putExtra(ShortcutLaunchActivity.EXTRA_APP_KEY, app.key);
             if (!(ctx instanceof Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivityOnCallerDisplay(ctx, i);
             return;

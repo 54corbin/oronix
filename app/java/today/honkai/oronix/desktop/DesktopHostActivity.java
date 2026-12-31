@@ -99,6 +99,7 @@ public final class DesktopHostActivity extends Activity implements
         WaylandInputController.Host,
         WaylandTaskController.DesktopStartMenuHost {
 
+    private static final String EXTRA_GENERATION = "wayland_generation";
     public static final String EXTRA_INSTANCE_ID = "instance_id";
     public static final String EXTRA_WM_CMD      = "wm_cmd";
     public static final String EXTRA_WM_NAME     = "wm_name";
@@ -128,8 +129,9 @@ public final class DesktopHostActivity extends Activity implements
     }
 
     public static Intent buildIntent(Context ctx, String instanceId, String wmCmd,
-                                     String wmName, String appKey) {
+                                     String wmName, String appKey, long generation) {
         Intent i = new Intent(ctx, DesktopHostActivity.class);
+        i.putExtra(EXTRA_GENERATION, generation);
         if (instanceId != null && !instanceId.isEmpty()) i.putExtra(EXTRA_INSTANCE_ID, instanceId);
         if (wmCmd != null && !wmCmd.isEmpty()) i.putExtra(EXTRA_WM_CMD, wmCmd);
         if (wmName != null && !wmName.isEmpty()) i.putExtra(EXTRA_WM_NAME, wmName);
@@ -138,7 +140,7 @@ public final class DesktopHostActivity extends Activity implements
     }
 
     public static Intent buildBringToFrontIntent(Context ctx, String instanceId) {
-        return buildIntent(ctx, instanceId, null, null, null);
+        return buildIntent(ctx, instanceId, null, null, null, 0);
     }
 
     private final class DesktopSurfaceView extends SurfaceView {
@@ -191,7 +193,7 @@ public final class DesktopHostActivity extends Activity implements
         super.onCreate(savedInstanceState);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         LaunchSpec spec = resolveLaunchSpec(getIntent());
-        if (!WaylandServer.isRunning() || spec == null) {
+        if (spec == null) {
             Toast.makeText(this, I18n.t(S.desktop_wm_need_instance), Toast.LENGTH_LONG).show();
             finish();
             return;
@@ -271,9 +273,11 @@ public final class DesktopHostActivity extends Activity implements
         if (intent == null) return null;
         String reqId = intent.getStringExtra(EXTRA_INSTANCE_ID);
         String reqWm = DesktopWmLogic.normalizeDesktopWm(intent.getStringExtra(EXTRA_WM_CMD));
-        if (reqId == null || reqId.isEmpty() || !DesktopWmLogic.isEnabled(reqWm) || !SessionManager.isRunning(reqId)) {
+        if (reqId == null || reqId.isEmpty() || !DesktopWmLogic.isEnabled(reqWm) || !WaylandServer.isRunning()) {
             return null;
         }
+        SessionManager.InstanceSession session = SessionManager.getRunningSession(reqId);
+        if (session == null || !session.acceptsDesktop(intent.getLongExtra(EXTRA_GENERATION, 0))) return null;
         Instance inst = InstanceStore.find(this, reqId);
         if (inst == null) return null;
         return new LaunchSpec(inst, reqWm, intent.getStringExtra(EXTRA_WM_NAME), intent.getStringExtra(EXTRA_APP_KEY));

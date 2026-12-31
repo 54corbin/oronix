@@ -171,9 +171,9 @@ public final class ShortcutLaunchActivity extends Activity {
                 finish();
                 return;
             }
-            if (SessionManager.isRunning(inst.id) && WaylandServer.isRunning()) {
-                launchDesktopActivity(inst.id, desktopWmCmd, app.name, app.key);
-                finish();
+            SessionManager.InstanceSession session = SessionManager.getRunningSession(inst.id);
+            if (session != null) {
+                prepareDesktop(session, desktopWmCmd);
                 return;
             }
         } else if (WaylandServer.launchPendingBalWindow(this, inst.id, app.key, app.wmClass, app.execBase)) {
@@ -251,12 +251,9 @@ public final class ShortcutLaunchActivity extends Activity {
             main.postDelayed(timeoutTask, LAUNCH_TIMEOUT_MS);
             LinuxService.ensureInstanceRunning(this, inst.id, ready -> {
                 if (finishedLaunch || isFinishing() || isDestroyed()) return;
-                if (Boolean.TRUE.equals(ready) && SessionManager.isRunning(inst.id) && WaylandServer.isRunning()) {
-                    launchDesktopActivity(inst.id, desktopWmCmd, app.name, app.key);
-                    completeLaunch();
-                } else {
-                    showFailure(I18n.t(S.svc_err_inst_start_failed), "");
-                }
+                SessionManager.InstanceSession session = ready ? SessionManager.getRunningSession(inst.id) : null;
+                if (session != null) prepareDesktop(session, desktopWmCmd);
+                else showFailure(I18n.t(S.svc_err_inst_start_failed), "");
             });
             return;
         }
@@ -269,12 +266,25 @@ public final class ShortcutLaunchActivity extends Activity {
         main.postDelayed(timeoutTask, LAUNCH_TIMEOUT_MS);
     }
 
-    private void launchDesktopActivity(String instId, String wmCmd, String wmName, String appKey) {
-        Intent i = DesktopHostActivity.buildIntent(this, instId, wmCmd, wmName, appKey);
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-            | Intent.FLAG_ACTIVITY_SINGLE_TOP
-            | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-        WaylandTaskController.startActivityOnCallerDisplay(this, i);
+    private void prepareDesktop(SessionManager.InstanceSession session, String wmCmd) {
+        session.prepareDesktop(generation -> {
+            if (finishedLaunch || isFinishing() || isDestroyed()) return;
+            if (generation == 0) {
+                if (spinner != null) {
+                    showFailure(I18n.t(S.svc_err_wayland), "");
+                    return;
+                }
+                Toast.makeText(this, I18n.t(S.svc_err_wayland), Toast.LENGTH_SHORT).show();
+            } else {
+                Intent i = DesktopHostActivity.buildIntent(this, instanceId, wmCmd, launchApp.name, launchApp.key,
+                    generation);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                WaylandTaskController.startActivityOnCallerDisplay(this, i);
+            }
+            completeLaunch();
+        });
     }
 
     private void showFailure(String msg, String tail) {
