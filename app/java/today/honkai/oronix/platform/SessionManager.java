@@ -23,8 +23,10 @@ import java.util.concurrent.Executors;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.LongConsumer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
+import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
@@ -32,6 +34,7 @@ import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.platform.SessionSubsystems.RuntimePaths;
 import today.honkai.oronix.platform.SessionSubsystems.SessionResources;
+import today.honkai.oronix.ui.AsyncActionRunner;
 import today.honkai.oronix.usb.UsbToolsLogic;
 
 /** Instance publication, stop and mutation coordination, launch waiters and global transitions. */
@@ -91,12 +94,24 @@ public final class SessionManager {
                 () -> closed || xwayland == null ? null : xwayland.display());
         }
 
-        void ensureXwaylandReady(long timeoutMs) {
-            if (!closed && resources.xwayland() != null) resources.xwayland().ensureReady(timeoutMs);
+        public boolean acceptsDesktop(long generation) {
+            WaylandSession display = resources.display();
+            return display.binding == WaylandSession.Binding.BUILTIN && display.isCurrent(generation);
         }
 
-        void ensureRuntimeHealthy(Context ctx, long xwlTimeoutMs) {
-            if (!closed && ctx != null) resources.ensureRuntimeHealthy(ctx.getApplicationContext(), xwlTimeoutMs);
+        /** Capture this session before dispatch. Only the final identity checks run on MAIN. */
+        public void prepareDesktop(LongConsumer onReady) {
+            AsyncActionRunner.runBackground(() -> {
+                WaylandSession.Launch launch;
+                try {
+                    launch = resources.display().prepareDesktop();
+                } catch (Throwable t) {
+                    Log.w(TAG, "Failed to prepare desktop for " + id, t);
+                    MAIN.post(() -> onReady.accept(0));
+                    return;
+                }
+                MAIN.post(() -> onReady.accept(launch != null && launch.valid() ? launch.generation : 0));
+            });
         }
     }
 
@@ -122,6 +137,16 @@ public final class SessionManager {
 
     public static boolean isRunning(String instanceId) {
         return getRunningSession(instanceId) != null;
+    }
+
+    /** A cancelled startup and a detached session can no longer authorize compositor publication. */
+    public static boolean acceptsWayland(String id) {
+        InstanceLifecycleState.State state = SESSIONS.state(id);
+        return state == InstanceLifecycleState.State.STARTING || state == InstanceLifecycleState.State.RUNNING;
+    }
+
+    static boolean isStarting(String id) {
+        return SESSIONS.state(id) == InstanceLifecycleState.State.STARTING;
     }
 
     public static int runningCount() { return SESSIONS.runningCount(); }
@@ -342,13 +367,15 @@ public final class SessionManager {
         }
     }
 
-    static void flushPendingStarts(String instId, boolean ok) {
+    private static void flushPendingStarts(String instId, InstanceSession started) {
         List<Consumer<Boolean>> cbs;
         synchronized (PENDING_STARTS) {
             cbs = PENDING_STARTS.remove(instId);
         }
         if (cbs == null) return;
-        for (Consumer<Boolean> cb : cbs) MAIN.post(() -> cb.accept(ok));
+        for (Consumer<Boolean> cb : cbs) {
+            MAIN.post(() -> cb.accept(started != null && getRunningSession(instId) == started));
+        }
     }
 
     /* ---------------- Runtime IPC Directory Management & Probes ---------------- */
@@ -551,7 +578,7 @@ public final class SessionManager {
     }
 
     public static void flushPendingStartFailed(String instId) {
-        flushPendingStarts(instId, false);
+        flushPendingStarts(instId, null);
         flushPendingTerms(instId, null);
     }
 
@@ -568,7 +595,7 @@ public final class SessionManager {
         }
         InstanceSession sess = starter.apply(inst);
         if (sess != null && isActive.getAsBoolean() && getRunningSession(instId) == sess) {
-            flushPendingStarts(instId, true);
+            flushPendingStarts(instId, sess);
             String url = hasPendingTerms(instId) ? TerminalSessionManager.ensureSharedTerminal(ctx, sess) : null;
             flushPendingTerms(instId, url);
         } else {
@@ -607,49 +634,30 @@ public final class SessionManager {
         }
     }
 
-    /**
-     * Marks active {@code xwayland-satellite} processes as intentionally stopped before
-     * {@code WaylandServer} tears down client sockets during a compositor restart, preventing
-     * benign {@code BrokenPipe} ({@code code=101}) exits from logging false-alarm warnings or
-     * incrementing crash backoff.
-     *
-     * <p>Lock order: invoked under {@code WaylandServer.class}; acquires {@code SESSIONS} briefly
-     * (snapshot only, released before iterating), then {@code XwaylandSupervisor.lock} ->
-     * {@code ReliabilityMonitor.USER_KILL_LOCK}. None of those locks ever acquire
-     * {@code WaylandServer.class}.
-     */
+    /** Invalidate before the compositor disconnects clients. Never wait for a spawn or process exit. */
     public static void onBeforeWaylandRestart() {
         for (InstanceSession sess : SESSIONS.snapshotRunning()) {
             if (!sess.closed) sess.resources.onBeforeWaylandRestart();
         }
     }
 
-    public static void onWaylandRestarted() {
-        List<InstanceSession> toRespawn = new ArrayList<>();
-        SessionSubsystems.WaylandRestartSnapshot snap = new SessionSubsystems.WaylandRestartSnapshot();
-        for (InstanceSession sess : SESSIONS.snapshotRunning()) {
-            if (!sess.closed && sess.resources.prepareWaylandRestart(snap)) toRespawn.add(sess);
-        }
-        long waylandGen = snap.generation;
-        if (toRespawn.isEmpty()) {
-            notifyStateChanged();
-            return;
-        }
+    public static void onWaylandRestarted(long generation) {
+        List<InstanceSession> sessions = SESSIONS.snapshotRunning();
+        if (sessions.isEmpty()) return;
         Thread t = new Thread(() -> {
-            for (InstanceSession sess : toRespawn) {
-                if (sess.closed) continue;
+            for (InstanceSession sess : sessions) {
+                if (WaylandServer.currentGeneration() != generation) return;
                 try {
-                    sess.resources.xwayland().respawnAfterWaylandRestart(1500, waylandGen);
+                    sess.resources.restoreWayland(generation);
                 } catch (Throwable e) {
-                    Log.w(TAG, "Failed to respawn Xwayland after Wayland restart for " + sess.id, e);
+                    Log.w(TAG, "Failed to restore Wayland generation " + generation + " for " + sess.id, e);
                     AppLogStore.append(sess.id, AppLogStore.CAT_EVENT, "xwayland",
-                        "Failed to respawn Xwayland after Wayland restart: " + e.getMessage());
+                        "Failed to restore Wayland generation " + generation);
                 }
             }
             notifyStateChanged();
         }, "RespawnXwayland");
         t.setDaemon(true);
         t.start();
-        notifyStateChanged();
     }
 }

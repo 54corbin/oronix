@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
@@ -30,14 +31,41 @@ public final class WindowTaskMatcher {
 
     static class PendingCandidate {
         final String instanceId, wmClass, execBase;
-        final long ts;
+        final long generation, ts;
 
-        PendingCandidate(String instanceId, String wmClass, String execBase, long ts) {
+        PendingCandidate(long generation, String instanceId, String wmClass, String execBase, long ts) {
+            this.generation = generation;
             this.instanceId = instanceId != null ? instanceId : "";
             this.wmClass = wmClass != null ? wmClass.toLowerCase(Locale.US) : "";
             this.execBase = execBase != null ? execBase.toLowerCase(Locale.US) : "";
             this.ts = ts;
         }
+    }
+
+    /** Both a background launcher and a splash handoff may enqueue before main-thread cleanup. */
+    static final class PendingQueue<T extends PendingCandidate> {
+        private static final long MAX_AGE_MS = 30_000L;
+        private final List<T> entries = new ArrayList<>();
+        private final LongSupplier current;
+
+        PendingQueue(LongSupplier current) { this.current = current; }
+
+        synchronized void add(T launch) {
+            if (launch.generation == 0 || launch.generation != current.getAsLong()) return;
+            entries.removeIf(p -> p.generation != launch.generation || launch.ts - p.ts > MAX_AGE_MS);
+            if (entries.size() >= 8) entries.remove(0);
+            entries.add(launch);
+        }
+
+        synchronized T take(long generation, String instanceId, String appId, long now) {
+            if (generation == 0 || generation != current.getAsLong()) return null;
+            entries.removeIf(p -> p.generation != generation || now - p.ts > MAX_AGE_MS);
+            int index = matchPendingLaunchIndex(entries, instanceId, appId, now, MAX_AGE_MS, 12_000L);
+            return index < 0 ? null : entries.remove(index);
+        }
+
+        synchronized void remove(T launch) { entries.remove(launch); }
+        synchronized void clear(long generation) { entries.removeIf(p -> p.generation == generation); }
     }
 
     /** Match metadata only after ownership is known. Preserve FIFO for matching launches. */

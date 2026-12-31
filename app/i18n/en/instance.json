@@ -331,6 +331,7 @@
   "svc.err_inst_start_failed": "Start failed; check logs",
   "svc.err_root_missing": "Instance root missing",
   "svc.err_spawn_guest": "Failed to start guest",
+  "svc.err_wayland": "Wayland is unavailable",
   "svc.notif_api_active": "API active",
   "svc.notif_api_calls_one": "API · %d call",
   "svc.notif_api_calls_other": "API · %d calls",

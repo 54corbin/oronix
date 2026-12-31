@@ -1,0 +1,220 @@
+--- wlr_linux_dmabuf_v1.c
++++ wlr_linux_dmabuf_v1.c
+@@ -208 +208,2 @@
+-static bool check_import_dmabuf(struct wlr_dmabuf_attributes *attribs, void *data) {
++static bool check_import_dmabuf(struct wlr_dmabuf_v1_buffer *buffer, void *data) {
++	struct wlr_dmabuf_attributes *attribs = &buffer->attributes;
+@@ -345,6 +345,0 @@
+-	/* Check if dmabuf is usable */
+-	if (!linux_dmabuf->check_dmabuf_callback(&attribs,
+-				linux_dmabuf->check_dmabuf_callback_data)) {
+-		goto err_failed;
+-	}
+-
+@@ -356,0 +352,8 @@
++	buffer->attributes = attribs;
++	// The importer can now keep its validated import as a buffer addon.
++	if (!linux_dmabuf->check_dmabuf_callback(buffer,
++				linux_dmabuf->check_dmabuf_callback_data)) {
++		wlr_buffer_finish(&buffer->base);
++		free(buffer);
++		goto err_failed;
++	}
+@@ -362,0 +366 @@
++		wlr_buffer_finish(&buffer->base);
+@@ -368,2 +371,0 @@
+-
+-	buffer->attributes = attribs;
+@@ -895 +897 @@
+-	if (drmGetDeviceFromDevId(feedback->main_device, 0, &device) != 0) {
++	if (feedback->main_device && drmGetDeviceFromDevId(feedback->main_device, 0, &device) != 0) {
+@@ -901 +903,3 @@
+-	if (device->available_nodes & (1 << DRM_NODE_RENDER)) {
++	if (device == NULL) {
++		// Android DMA-BUF v3 has no render node. The presenter checks imports.
++	} else if (device->available_nodes & (1 << DRM_NODE_RENDER)) {
+@@ -1013 +1017 @@
+-		bool (*callback)(struct wlr_dmabuf_attributes *attribs, void *data), void *data) {
++		bool (*callback)(struct wlr_dmabuf_v1_buffer *buffer, void *data), void *data) {
+--- wlr_linux_dmabuf_v1.h
++++ wlr_linux_dmabuf_v1.h
+@@ -67 +67 @@
+-		bool (*check_dmabuf_callback)(struct wlr_dmabuf_attributes *attribs, void *data);
++		bool (*check_dmabuf_callback)(struct wlr_dmabuf_v1_buffer *buffer, void *data);
+@@ -96 +96 @@
+-	bool (*callback)(struct wlr_dmabuf_attributes *attribs, void *data), void *data);
++	bool (*callback)(struct wlr_dmabuf_v1_buffer *buffer, void *data), void *data);
+--- wlr_seat_keyboard.c
++++ wlr_seat_keyboard.c
+@@ -128 +128,3 @@
+-		seat->keyboard_state.keyboard->keymap != keyboard->keymap;
++		seat->keyboard_state.keyboard->keymap != keyboard->keymap ||
++		seat->keyboard_state.keyboard->keymap_fd != keyboard->keymap_fd ||
++		seat->keyboard_state.keyboard->keymap_size != keyboard->keymap_size;
+@@ -348 +350 @@
+-	if (keyboard->keymap != NULL) {
++	if (keyboard->keymap_fd >= 0 && keyboard->keymap_size > 0) {
+--- wlr_shm.c
++++ wlr_shm.c
+@@ -8,0 +9 @@
++#include <sys/stat.h>
+@@ -45,0 +47 @@
++	volatile sig_atomic_t faulted;
+@@ -102 +104 @@
+-	void *data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++	void *data = mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0);
+@@ -181,0 +184,5 @@
++bool wlr_shm_access_failed(void) {
++	struct wlr_shm_sigbus_data *access = sigbus_data;
++	return access && access->mapping->faulted;
++}
++
+@@ -201,0 +209 @@
++	mapping->faulted = 1;
+@@ -205 +213 @@
+-	if (mmap(mapping->data, mapping->size, PROT_READ | PROT_WRITE,
++	if (mmap(mapping->data, mapping->size, PROT_READ,
+@@ -213 +221,4 @@
+-	if (prev_action.sa_flags & SA_SIGINFO) {
++	if (prev_action.sa_handler == SIG_DFL) {
++		sigaction(sig, &prev_action, NULL);
++		raise(sig);
++	} else if (prev_action.sa_flags & SA_SIGINFO) {
+@@ -215 +226 @@
+-	} else {
++	} else if (prev_action.sa_handler != SIG_IGN) {
+@@ -219,0 +231,7 @@
++static void buffer_post_invalid_fd(struct wlr_shm_buffer *buffer) {
++	if (buffer->resource) {
++		wl_resource_post_error(buffer->resource, WL_SHM_ERROR_INVALID_FD,
++			"error accessing SHM buffer");
++	}
++}
++
+@@ -223,0 +242,11 @@
++	// A short final page reads as zeros and never triggers SIGBUS.
++	struct stat st;
++	if (flags & WLR_BUFFER_DATA_PTR_ACCESS_WRITE) {
++		return false;
++	}
++	if (buffer->pool->mapping->faulted ||
++			fstat(buffer->pool->fd, &st) < 0 || (S_ISREG(st.st_mode) &&
++			st.st_size < buffer->offset + (off_t)buffer->stride * buffer->base.height)) {
++		buffer_post_invalid_fd(buffer);
++		return false;
++	}
+@@ -279,0 +309,3 @@
++	if (buffer->sigbus_data.mapping->faulted) {
++		buffer_post_invalid_fd(buffer);
++	}
+--- wlr_shm.h
++++ wlr_shm.h
+@@ -14,0 +15,3 @@
++
++// Query inside the current read access, before submitting the copied pixels.
++bool wlr_shm_access_failed(void);
+--- wlr_text_input_v3.c
++++ wlr_text_input_v3.c
+@@ -105,0 +106,2 @@
++	// An explicit enable starts a new editor even when both fields are identical.
++	text_input->pending_enable_request = true;
+@@ -185,0 +188,2 @@
++	bool enable = text_input->pending_enable_request;
++	text_input->pending_enable_request = false;
+@@ -193 +197 @@
+-	if (!old_enabled && text_input->current_enabled) {
++	if (enable && text_input->current_enabled) {
+--- wlr_text_input_v3.h
++++ wlr_text_input_v3.h
+@@ -66,0 +67 @@
++		bool pending_enable_request;
+--- wlr_seat.h
++++ wlr_seat.h
+@@ -326,0 +327 @@
++	struct wlr_seat_client *seat_client;
+@@ -331,0 +333 @@
++	struct wlr_seat_client *seat_client;
+--- wlr_data_device.c
++++ wlr_data_device.c
+@@ -162,0 +163 @@
++		.seat_client = client,
+--- wlr_primary_selection.c
++++ wlr_primary_selection.c
+@@ -67,0 +68 @@
++		.seat_client = client,
+--- wlr_primary_selection_v1.c
++++ wlr_primary_selection_v1.c
+@@ -220,0 +221,3 @@
++	if (seat_client == NULL) {
++		return;
++	}
+--- wlr_xdg_positioner.c
++++ wlr_xdg_positioner.c
+@@ -169 +169,3 @@
+-	positioner->resource = wl_resource_create(client->client,
++	// set_anchor_rect accepts a point. Only an omitted rectangle is incomplete.
++	positioner->rules.anchor_rect.width = -1;
++	positioner->resource = wl_resource_create(client->client,
+@@ -218 +220 @@
+-	return rules->size.width > 0 && rules->anchor_rect.width > 0;
++	return rules->size.width > 0 && rules->anchor_rect.width >= 0;
+--- wlr_compositor.h
++++ wlr_compositor.h
+@@ -499,0 +500,2 @@
++	// Check a non-null attach before replacing any pending buffer.
++	bool (*accept_buffer)(struct wlr_surface_synced *synced);
+--- wlr_compositor.c
++++ wlr_compositor.c
+@@ -80,0 +81,8 @@
++	if (buffer_resource) {
++		struct wlr_surface_synced *synced;
++		wl_list_for_each_reverse(synced, &surface->synced, link) {
++			if (synced->impl->accept_buffer && !synced->impl->accept_buffer(synced)) {
++				return;
++			}
++		}
++	}
+--- wlr_xdg_surface.c
++++ wlr_xdg_surface.c
+@@ -383,0 +384,10 @@
++static bool xdg_surface_accept_buffer(struct wlr_surface_synced *synced) {
++	struct wlr_xdg_surface *surface = wl_container_of(synced, surface, synced);
++	if (surface->configured) {
++		return true;
++	}
++	wl_resource_post_error(surface->resource, XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER,
++		"cannot attach a buffer before the initial configure is acknowledged");
++	return false;
++}
++
+@@ -384,0 +395 @@
++	.accept_buffer = xdg_surface_accept_buffer,
+@@ -404 +415 @@
+-	if (wlr_surface_has_buffer(wlr_surface)) {
++	if (wlr_surface->pending_buffer_resource || wlr_surface_has_buffer(wlr_surface)) {
+@@ -406 +417 @@
+-			XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER,
++			XDG_WM_BASE_ERROR_INVALID_SURFACE_STATE,
+--- wlr_xdg_toplevel.c
++++ wlr_xdg_toplevel.c
+@@ -539,0 +540 @@
++	toplevel->pending = toplevel->current = (struct wlr_xdg_toplevel_state){0};
+--- wlr_xdg_decoration_v1.c
++++ wlr_xdg_decoration_v1.c
+@@ -147,0 +148,10 @@
++static bool decoration_accept_buffer(struct wlr_surface_synced *synced) {
++	struct wlr_xdg_toplevel_decoration_v1 *deco = wl_container_of(synced, deco, synced);
++	if (deco->pending.mode || !wl_list_empty(&deco->configure_list)) {
++		return true;
++	}
++	wl_resource_post_error(deco->resource, ZXDG_TOPLEVEL_DECORATION_V1_ERROR_UNCONFIGURED_BUFFER,
++		"cannot attach a buffer before the first decoration configure");
++	return false;
++}
++
+@@ -148,0 +159 @@
++	.accept_buffer = decoration_accept_buffer,
+@@ -175 +186,2 @@
+-	if (wlr_surface_has_buffer(toplevel->base->surface)) {
++	if (toplevel->base->surface->pending_buffer_resource ||
++			wlr_surface_has_buffer(toplevel->base->surface)) {

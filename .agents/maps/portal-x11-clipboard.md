@@ -58,7 +58,7 @@ java -cp build/test-classes today.honkai.oronix.x11.DndLogicTest
 java -cp build/test-classes today.honkai.oronix.x11.X11SessionAccessTest
 java -cp build/test-classes today.honkai.oronix.x11.X11WireCodecTest
 
-# Host C Wayland clipboard & primary-selection isolation suites
+# Wayland integration plus upstream CopyCutPaste and PrimarySelection
 make test-jni
-./build/wl_clipboard_test && ./build/wl_primary_selection_test
+make test-wlcs
 ```

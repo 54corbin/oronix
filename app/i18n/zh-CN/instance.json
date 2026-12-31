@@ -331,6 +331,7 @@
   "svc.err_inst_start_failed": "实例启动失败，请看日志",
   "svc.err_root_missing": "实例目录不存在",
   "svc.err_spawn_guest": "启动客体进程失败",
+  "svc.err_wayland": "Wayland 服务不可用",
   "svc.notif_api_active": "API 已开启",
   "svc.notif_api_calls_one": "API · %d 调用中",
   "svc.notif_api_calls_other": "API · %d 调用中",

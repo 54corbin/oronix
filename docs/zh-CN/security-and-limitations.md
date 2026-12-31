@@ -100,6 +100,7 @@ Oronix 完全运行在 Android 标准的非特权 `untrusted_app` 应用沙盒�
   - 暂不支持触控模拟滚轮的惯性滚动（fling inertia）。
 - **剪贴板**：
   - 宿主机剪贴板桥接支持纯 UTF-8 文本（上限 **1 MiB**）与光栅图片（经 `OronixClipProvider`，上限 **16 MiB**），不支持富文本 `text/html` 与文件 URI 剪贴板。
+  - 普通 `wl_data_device` 客户端只有在获得键盘焦点时才会收到剪贴板通知。失焦后，客户端可凭聚焦时最后一次按键、鼠标按下或触摸的序号完成一次延迟复制。剪贴板发生变化或客户端重新获得焦点后，该序号不再适用于延迟复制。清空剪贴板和更改中键选择仍要求普通客户端持有焦点。
   - `ext_data_control_manager_v1` / `zwlr_data_control_manager_v1` 默认关闭。
 - **X11 输入法与模态窗口**：
   - X11 中文 / Unicode 输入需通过手动弹出软键盘或使用外接实体键盘配合 Android 输入法提交时生效（无自动弹出与行内 preedit；采用 15 ms 键位表同步 + 16 ms 逐字节流投递，以兼容 WPS Office 等多进程 XEmbed 应用）。

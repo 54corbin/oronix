@@ -116,57 +116,70 @@ public final class ViewportLayoutLogicTest {
         check(sClientFit.isClientSize() && sClientFit.aspectFit && "client@fit".equals(sClientFit.toCanonicalString()),
             "parse client@fit");
 
-        ViewportLayoutLogic.ViewportLayout lFull = ViewportLayoutLogic.computeViewportLayout(sFull, 3392, 2400, 800, 600);
+        ViewportLayoutLogic.ViewportLayout lFull = ViewportLayoutLogic.computeViewportLayout(sFull, 3392, 2400, 800, 600, 120);
         check(lFull.fillParent && !lFull.unmaximized && lFull.viewW == 3392 && lFull.viewH == 2400
             && lFull.virtW == 0 && lFull.virtH == 0, "fullscreen layout");
 
-        ViewportLayoutLogic.ViewportLayout lFixedFit = ViewportLayoutLogic.computeViewportLayout(sFixed, 3392, 2400, 0, 0);
+        ViewportLayoutLogic.ViewportLayout lFixedFit = ViewportLayoutLogic.computeViewportLayout(sFixed, 3392, 2400, 0, 0, 120);
         check(!lFixedFit.fillParent && !lFixedFit.unmaximized && lFixedFit.viewW == 800 && lFixedFit.viewH == 600
             && lFixedFit.virtW == 800 && lFixedFit.virtH == 600, "1:1 fitting layout");
 
         ViewportLayoutLogic.ViewportLayout lFixedClamp = ViewportLayoutLogic.computeViewportLayout(
-            ViewportLayoutLogic.parseWindowSize("1920x1080"), 1080, 2400, 0, 0);
+            ViewportLayoutLogic.parseWindowSize("1920x1080"), 1080, 2400, 0, 0, 120);
         check(!lFixedClamp.fillParent && !lFixedClamp.unmaximized && lFixedClamp.viewW == 1080 && lFixedClamp.viewH == 1080
             && lFixedClamp.virtW == 1080 && lFixedClamp.virtH == 1080, "1:1 clamped layout");
 
-        ViewportLayoutLogic.ViewportLayout lFixedNoAvail = ViewportLayoutLogic.computeViewportLayout(sFixed, 0, 0, 0, 0);
+        ViewportLayoutLogic.ViewportLayout lFixedNoAvail = ViewportLayoutLogic.computeViewportLayout(sFixed, 0, 0, 0, 0, 120);
         check(!lFixedNoAvail.fillParent && lFixedNoAvail.viewW == 800 && lFixedNoAvail.viewH == 600
             && lFixedNoAvail.virtW == 800 && lFixedNoAvail.virtH == 600, "1:1 fallback when avail=0");
 
         ViewportLayoutLogic.ViewportLayout lFit800 = ViewportLayoutLogic.computeViewportLayout(
-            ViewportLayoutLogic.parseWindowSize("800x600@fit"), 3392, 2400, 0, 0);
+            ViewportLayoutLogic.parseWindowSize("800x600@fit"), 3392, 2400, 0, 0, 120);
         check(!lFit800.fillParent && !lFit800.unmaximized && lFit800.viewW == 3200 && lFit800.viewH == 2400
             && lFit800.virtW == 800 && lFit800.virtH == 600,
             "800x600@fit on 3392x2400 -> 3200x2400: " + lFit800.viewW + "x" + lFit800.viewH);
 
         ViewportLayoutLogic.ViewportLayout lFit720 = ViewportLayoutLogic.computeViewportLayout(
-            ViewportLayoutLogic.parseWindowSize("1280x720@fit"), 3392, 2400, 0, 0);
+            ViewportLayoutLogic.parseWindowSize("1280x720@fit"), 3392, 2400, 0, 0, 120);
         check(!lFit720.fillParent && !lFit720.unmaximized && lFit720.viewW == 3392 && lFit720.viewH == 1908
             && lFit720.virtW == 1280 && lFit720.virtH == 720,
             "1280x720@fit on 3392x2400 -> 3392x1908: " + lFit720.viewW + "x" + lFit720.viewH);
 
         ViewportLayoutLogic.ViewportLayout lFit1080Port = ViewportLayoutLogic.computeViewportLayout(
-            ViewportLayoutLogic.parseWindowSize("1920x1080@fit"), 1080, 2400, 0, 0);
+            ViewportLayoutLogic.parseWindowSize("1920x1080@fit"), 1080, 2400, 0, 0, 120);
         check(!lFit1080Port.fillParent && !lFit1080Port.unmaximized && lFit1080Port.viewW == 1080 && lFit1080Port.viewH == 608
             && lFit1080Port.virtW == 1920 && lFit1080Port.virtH == 1080,
             "1920x1080@fit on 1080x2400 -> 1080x608: " + lFit1080Port.viewW + "x" + lFit1080Port.viewH);
 
         ViewportLayoutLogic.ViewportSpec sClient = ViewportLayoutLogic.parseWindowSize("client");
-        ViewportLayoutLogic.ViewportLayout lCliPending = ViewportLayoutLogic.computeViewportLayout(sClient, 3392, 2400, 0, 0);
+        ViewportLayoutLogic.ViewportLayout lCliPending = ViewportLayoutLogic.computeViewportLayout(sClient, 3392, 2400, 0, 0, 120);
         check(lCliPending.fillParent && lCliPending.unmaximized && lCliPending.viewW == 3392 && lCliPending.viewH == 2400
-            && lCliPending.virtW == 0 && lCliPending.virtH == 0, "client before commit fills parent unmaximized");
+            && lCliPending.virtW == 3392 && lCliPending.virtH == 2400, "client before commit fills parent unmaximized");
 
-        ViewportLayoutLogic.ViewportLayout lCli1to1 = ViewportLayoutLogic.computeViewportLayout(sClient, 3392, 2400, 1024, 768);
+        ViewportLayoutLogic.ViewportLayout lCli1to1 = ViewportLayoutLogic.computeViewportLayout(sClient, 3392, 2400, 1024, 768, 120);
         check(!lCli1to1.fillParent && lCli1to1.unmaximized && lCli1to1.viewW == 1024 && lCli1to1.viewH == 768
-            && lCli1to1.virtW == 1024 && lCli1to1.virtH == 768, "client 1:1 after commit");
+            && lCli1to1.virtW == 3392 && lCli1to1.virtH == 2400, "client 1:1 after commit");
 
-        ViewportLayoutLogic.ViewportLayout lCliOver = ViewportLayoutLogic.computeViewportLayout(sClient, 3392, 2400, 4000, 3000);
+        ViewportLayoutLogic.ViewportLayout lCliOver = ViewportLayoutLogic.computeViewportLayout(sClient, 3392, 2400, 4000, 3000, 120);
         check(!lCliOver.fillParent && lCliOver.unmaximized && lCliOver.viewW == 3200 && lCliOver.viewH == 2400
-            && lCliOver.virtW == 4000 && lCliOver.virtH == 3000, "oversized client scales proportionally");
+            && lCliOver.virtW == 3392 && lCliOver.virtH == 2400, "oversized client scales proportionally");
 
-        ViewportLayoutLogic.ViewportLayout lCliFit = ViewportLayoutLogic.computeViewportLayout(sClientFit, 3392, 2400, 800, 600);
+        ViewportLayoutLogic.ViewportLayout lCliFit = ViewportLayoutLogic.computeViewportLayout(sClientFit, 3392, 2400, 800, 600, 120);
         check(!lCliFit.fillParent && lCliFit.unmaximized && lCliFit.viewW == 3200 && lCliFit.viewH == 2400
-            && lCliFit.virtW == 800 && lCliFit.virtH == 600, "client@fit scales up proportionally");
+            && lCliFit.virtW == 3392 && lCliFit.virtH == 2400, "client@fit scales up proportionally");
+
+        var small = ViewportLayoutLogic.computeViewportLayout(sClient, 480, 300, 80, 60, 180);
+        var inset = ViewportLayoutLogic.computeViewportLayout(sClient, 480, 260, 80, 60, 180);
+        check(small.viewW == 120 && small.viewH == 90 && inset.viewW == small.viewW && inset.viewH == small.viewH,
+            "client geometry is logical, the surface is physical");
+        check(!small.sameCanvas(inset) && inset.virtH == 260, "insets resize the canvas even if the view stays small");
+        for (var spec : new ViewportLayoutLogic.ViewportSpec[]{sClient, sClientFit}) {
+            var maximized = ViewportLayoutLogic.computeViewportLayout(spec, 480, 300, 320, 200, 180);
+            check(maximized.sameCanvas(small) && maximized.viewW == 480 && maximized.viewH == 300,
+                "maximized client fills the available canvas");
+            var rounded = ViewportLayoutLogic.computeViewportLayout(spec, 481, 301, 241, 151, 240);
+            check(rounded.viewW == 481 && rounded.viewH == 301, "restore odd canvas after scale rounding");
+        }
 
         check(ViewportLayoutLogic.effectiveViewportScale120("", 0, 315, false) == 315, "fullscreen inherits fallback scale");
         check(ViewportLayoutLogic.effectiveViewportScale120("", 180, 315, false) == 180, "fullscreen uses app explicit scale");

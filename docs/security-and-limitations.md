@@ -100,6 +100,7 @@ Under **Settings → Rendering & Compatibility** (in the **Compatibility & Secur
   - Fling inertia for touch-emulated scrolling is not supported yet.
 - **Clipboard**:
   - Host clipboard bridges plain UTF-8 text (up to **1 MiB**) and raster images (up to **16 MiB** via `OronixClipProvider`), excluding rich `text/html` and file URI clips.
+  - Only the keyboard-focused client receives ordinary `wl_data_device` offers. After losing focus, a client can finish one copy with its last focused key, pointer or touch press serial. A clipboard change or regaining focus retires that serial for delayed copies. Clearing the clipboard and changing the middle-click selection still require focus for ordinary clients.
   - `ext_data_control_manager_v1` / `zwlr_data_control_manager_v1` are disabled by default.
 - **X11 IME & modality**:
   - X11 CJK/Unicode input works when committing from the manually opened soft keyboard or a hardware keyboard via the Android IME (no auto-popup or inline preedit; uses 15 ms keymap sync plus 16 ms per-character paced delivery for multi-process XEmbed apps such as WPS Office).

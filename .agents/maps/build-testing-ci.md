@@ -7,6 +7,8 @@
 
 `Makefile` drives the Gradle-free Android build, host test lists and ELF checks. `janux/janux.mk` shares runtime flags. `tools/` owns generators and gates. Host fixtures live in `app/test/` and `janux/test/`. See `tools/bench-pkg-managers/` for Android benchmarks.
 
+The Android bridge and host C tests build pinned libwayland and wlroots via `tools/wayland-deps/deps.sh`. Set `WAYLAND_DEPS_SRC` to share verified source archives. The scanner fallback needs host Expat headers. Only WLCS needs the system Wayland client development package.
+
 1. `make i18n` runs `tools/I18nCompiler.java` on JDK 11+ and writes generated sources and assets under `build/`.
 2. `make android-bins` targets `aarch64-linux-android29-clang`. Release strips all symbols from Janux and unneeded symbols elsewhere. Never bundle third-party GPU drivers.
 3. `make apk` compiles and links resources with `aapt2` and generated keep rules. Compile Java with `--release 11 -Xlint:deprecation` and remove inlined `S.class`. Release defaults to R8 with `build/mapping.txt`, debug to D8 (`USE_R8=0`).
@@ -29,7 +31,8 @@
 ## CI and toolchain pitfalls
 
 - Inspect both jobs in `.github/workflows/ci.yml`. `build` runs the host suite, Android packaging and `apksigner verify` on Ubuntu. `test-janux-arm64` uses Ubuntu ARM64 GCC/Clang with `-Werror`, the `JANUX_ENABLE_{VINPUT,BINFMT,SYSV,TEST_HOOKS}=0` matrix and `make CC=gcc SKIP_JAVA_TESTS=1 test`.
-- WLCS (`app/test/wlcs/`) and curated LTP differential tests (`janux/test/conformance/`) run in separate non-blocking workflows. Check non-login `PATH`, `/dev` enumeration, idle wakeups and toggle races when integrating cross-domain changes.
+- WLCS and curated LTP differential tests (`janux/test/conformance/`) run separately from `make test`. Check non-login `PATH`, `/dev` enumeration, idle wakeups and toggle races when integrating cross-domain changes.
+- Build stock WLCS 1.8.1 with assertions via `tools/wayland-deps/build-wlcs.sh`. Review case changes and failure messages in the raw artifacts before editing `app/test/wlcs/expectations.txt`. Improvements pass without rewriting the baseline.
 - Ubuntu glibc `_FORTIFY_SOURCE=3` catches ignored results that default NixOS GCC may miss. Check `read`, `write`, `chdir`, `ftruncate`, `chown` and `getcwd` even if cast to `void`. ARM64 `__nonnull` rejects `utimensat(fd, NULL, ts, 0)`. Use `futimens` or a raw `SYS_utimensat` syscall.
 - Smoke compile with `cc -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -Wall -Wextra -Werror -Ijanux/test <file.c> -o /tmp/check && rm -f /tmp/check`.
 - Start multi-line Make shell conditionals with `set -eu`. ARM64 Ubuntu musl wrappers may be named `aarch64-linux-musl-gcc`. Detect `musl-gcc.specs` for `-static -no-pie`. Supply missing kernel UAPI headers by staging only `linux`, `asm-generic` and `asm` with `-idirafter`. Avoid `-I/usr/include`.

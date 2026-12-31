@@ -9,7 +9,6 @@ import android.util.SparseIntArray;
 import android.view.Choreographer;
 import android.view.Surface;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.display.WaylandWindowRegistry;
@@ -22,12 +21,9 @@ import today.honkai.oronix.platform.SessionManager;
  * on-demand 120Hz Choreographer VSync, and Wayland/IME/focus/host-action routing.
  */
 public final class DesktopSessionHost implements
-        WaylandServer.WmIpcListener,
-        WaylandServer.DesktopCallbackListener,
         WaylandWindowRegistry.DesktopHostBridge,
         DesktopWmSupervisor.Listener,
-        Choreographer.FrameCallback,
-        Runnable {
+        Choreographer.FrameCallback {
 
     private static final class WinDecoState {
         boolean bound;
@@ -42,9 +38,9 @@ public final class DesktopSessionHost implements
     private final SparseBooleanArray hostedWinIds = new SparseBooleanArray();
     private final SparseIntArray popupToWin = new SparseIntArray();
 
-    /* Pure leaf lock for atomic ownerToken handoff during sink open/close. */
-    private final Object sinkTokenLock = new Object();
-    private volatile long ownerToken = 0L;
+    private final long generation = WaylandServer.currentGeneration();
+    private final DesktopSink sink = new DesktopSink(DesktopHostActivity.DESKTOP_EXEC,
+        WaylandServer.MAIN::post, WaylandServer::wmIpcStop, this::resetWm);
 
     private int canvasW, canvasH;
     private int densityDpi = 160;
@@ -57,16 +53,12 @@ public final class DesktopSessionHost implements
     private boolean paused = true;
     private boolean destroyed = false;
     private boolean bridgeRegistered = false;
-    private final AtomicBoolean ipcStarted = new AtomicBoolean(false);
-    private boolean wmConnected = false;
-    private String wmClientName = "";
     private DesktopWmSupervisor.State lastSupState = DesktopWmSupervisor.State.IDLE;
     private String lastSupDetail = "";
 
     private boolean frameScheduled = false;
     private volatile boolean clientVsyncRequested = false;
     private int wmKickFrames = 0;
-    private final AtomicBoolean vsyncPostPending = new AtomicBoolean(false);
 
     public DesktopSessionHost(DesktopHostActivity activity, String instanceId, String desktopWm) {
         this.act = activity;
@@ -74,16 +66,14 @@ public final class DesktopSessionHost implements
         this.desktopWm = DesktopWmLogic.normalizeDesktopWm(desktopWm);
         Context appCtx = activity.getApplicationContext();
         this.supervisor = new DesktopWmSupervisor(appCtx, this.instanceId, this.desktopWm, this);
-        WaylandServer.setWmIpcListener(this);
-        WaylandServer.setDesktopCallbackListener(this);
         WaylandWindowRegistry.registerDesktopHost(this);
         this.bridgeRegistered = true;
     }
 
     int getEffectiveImeWinId() { return imeTargetWinId > 0 ? imeTargetWinId : focusedWinId; }
-    boolean isWmConnected() { return !destroyed && wmConnected; }
+    boolean isWmConnected() { return sink.connected() && isCurrentHost(); }
     boolean hasOpenPopups() { return popupToWin.size() > 0; }
-    boolean isSinkOpen() { return ownerToken > 0L; }
+    @Override public long ownerToken() { return sink.token(); }
 
     boolean belongsToThisInstance(String winInstId) {
         if (instanceId.isEmpty()) return false;
@@ -96,57 +86,48 @@ public final class DesktopSessionHost implements
 
     boolean openSink(Surface desktopSurface, Surface cursorParentSurface,
                      int width, int height, int dpi, float refreshHz) {
-        if (destroyed || desktopSurface == null || !desktopSurface.isValid() || width <= 0 || height <= 0
-                || !WaylandServer.isRunning()) {
+        if (!isCurrentHost() || !WaylandServer.visibleOnMain() || desktopSurface == null
+                || !desktopSurface.isValid() || width <= 0 || height <= 0) {
             return false;
         }
         WaylandWindowRegistry.detachAllLocalActivitiesForDesktop(instanceId);
         int fps = Math.max(30, Math.min(240, Math.round(refreshHz > 0f ? refreshHz : 60f)));
-        long prevTok;
-        synchronized (sinkTokenLock) { prevTok = ownerToken; }
         long tok = WaylandServer.openStreamSinkEx(
             desktopSurface, cursorParentSurface, width, height, fps,
-            WaylandServer.SINK_MODE_DESKTOP, prevTok);
-        if (tok <= 0L) {
-            if (prevTok > 0L) {
-                synchronized (sinkTokenLock) {
-                    if (ownerToken == prevTok) ownerToken = 0L;
-                }
-            }
-            return false;
-        }
-        synchronized (sinkTokenLock) { ownerToken = tok; }
+            WaylandServer.SINK_MODE_DESKTOP, sink.token());
+        if (!sink.opened(tok)) return false;
         canvasW = width;
         canvasH = height;
         densityDpi = dpi > 0 ? dpi : 160;
         refreshMhz = Math.max(30000, Math.round((refreshHz > 0f ? refreshHz : 60f) * 1000f));
         if (paused) WaylandServer.desktopSetPaused(tok, true);
-        startIpcAndSupervisor(tok);
+        startIpcAndSupervisor();
         return true;
     }
 
-    private void startIpcAndSupervisor(long tok) {
-        if (destroyed || tok <= 0L) return;
-        String hostSockPath = supervisor.getHostSocketPath();
-        if (hostSockPath == null || hostSockPath.isEmpty()) {
-            lastSupState = DesktopWmSupervisor.State.FAILED;
-            lastSupDetail = "instance_not_running";
-            act.onWmOverlayState(false, "", lastSupState, lastSupDetail);
-            return;
-        }
-        int outFlags = imeVisible ? DesktopWmLogic.OUT_FLAG_IME_VISIBLE : 0;
-        boolean ok = WaylandServer.wmIpcStart(
-            tok, hostSockPath, canvasW, canvasH, densityDpi, refreshMhz,
-            safeL, safeT, safeR, safeB, imeBottom, outFlags);
-        if (!ok) {
-            ipcStarted.set(false);
-            lastSupState = DesktopWmSupervisor.State.FAILED;
-            lastSupDetail = "ipc_bind_failed";
-            act.onWmOverlayState(false, "", lastSupState, lastSupDetail);
-            return;
-        }
-        ipcStarted.set(true);
-        supervisor.start();
+    private boolean isCurrentHost() {
+        return generation != 0 && WaylandServer.currentGeneration() == generation
+            && WaylandWindowRegistry.activeDesktopHost() == this;
+    }
+
+    private void startIpcAndSupervisor() {
+        int w = canvasW, h = canvasH, dpi = densityDpi, refresh = refreshMhz;
+        int l = safeL, t = safeT, r = safeR, b = safeB, ime = imeBottom;
+        int flags = imeVisible ? DesktopWmLogic.OUT_FLAG_IME_VISIBLE : 0;
+        sink.startIpc(this::isCurrentHost, owner -> {
+            String path = supervisor.getHostSocketPath();
+            if (path == null || path.isEmpty()) return "instance_not_running";
+            return sink.token() == owner && WaylandServer.wmIpcStart(
+                owner, path, w, h, dpi, refresh, l, t, r, b, ime, flags) ? null : "ipc_bind_failed";
+        }, error -> {
+            if (error != null) {
+                onStatusChanged(DesktopWmSupervisor.State.FAILED, error);
+                return;
+            }
+            // Resize or IME changes may have overtaken the initial HELLO snapshot.
+            if (!sink.connected()) sendOutputToWm();
+            supervisor.start();
+        });
     }
 
     void resizeSink(int width, int height, int dpi, float refreshHz) {
@@ -155,7 +136,7 @@ public final class DesktopSessionHost implements
         canvasH = height;
         if (dpi > 0) densityDpi = dpi;
         if (refreshHz > 0f) refreshMhz = Math.max(30000, Math.round(refreshHz * 1000f));
-        long tok = ownerToken;
+        long tok = sink.token();
         if (tok > 0L) WaylandServer.desktopResizeSink(tok, width, height);
         sendOutputToWm();
         kickVsync();
@@ -182,7 +163,7 @@ public final class DesktopSessionHost implements
     }
 
     private void sendOutputToWm() {
-        if (destroyed || !ipcStarted.get() || canvasW <= 0 || canvasH <= 0) return;
+        if ((!sink.listening() && !sink.connected()) || !isCurrentHost()) return;
         int flags = imeVisible ? DesktopWmLogic.OUT_FLAG_IME_VISIBLE : 0;
         WaylandServer.wmIpcSendOutput(
             canvasW, canvasH, densityDpi, refreshMhz, safeL, safeT, safeR, safeB, imeBottom, flags);
@@ -190,51 +171,30 @@ public final class DesktopSessionHost implements
 
     void setPaused(boolean isPaused) {
         paused = isPaused;
-        long tok = ownerToken;
+        long tok = sink.token();
         if (isPaused) {
             cancelScheduledFrame();
             if (tok > 0L) WaylandServer.desktopSetPaused(tok, true);
         } else {
             if (tok > 0L) WaylandServer.desktopSetPaused(tok, false);
-            if (wmConnected || clientVsyncRequested) kickVsync();
+            if (isWmConnected() || clientVsyncRequested) kickVsync();
         }
     }
 
     void retryWm() {
-        if (destroyed) return;
-        long tok = ownerToken;
-        if (!ipcStarted.get() && tok > 0L) {
-            startIpcAndSupervisor(tok);
-        } else {
-            supervisor.retry();
-        }
+        if (!isCurrentHost()) return;
+        if (sink.listening()) supervisor.retry();
+        else startIpcAndSupervisor();
     }
 
     boolean closeSinkBounded(boolean notifyRestore, int maxWaitMs) {
-        cancelScheduledFrame();
-        vsyncPostPending.set(false);
-        WaylandServer.MAIN.removeCallbacks(this);
-        long tok;
-        synchronized (sinkTokenLock) {
-            tok = ownerToken;
-            ownerToken = 0L;
-        }
+        long tok = sink.close();
         return tok <= 0L || WaylandServer.closeStreamSinkTokenBounded(tok, notifyRestore, maxWaitMs);
     }
 
-    private void stopIpc() {
-        if (ipcStarted.compareAndSet(true, false)) {
-            WaylandServer.wmIpcStop();
-        }
-        wmConnected = false;
-        wmClientName = "";
-    }
-
-    /** Stops WM child process and IPC server before closing the GPU sink (anti-ANR order). */
-    void stopWmAndIpc() {
+    private void resetWm() {
         cancelScheduledFrame();
         supervisor.stop();
-        stopIpc();
         hostedWinIds.clear();
         clearFocusState();
     }
@@ -244,22 +204,13 @@ public final class DesktopSessionHost implements
             bridgeRegistered = false;
             WaylandWindowRegistry.unregisterDesktopHost(this);
         }
-        WaylandServer.setWmIpcListener(null);
-        WaylandServer.setDesktopCallbackListener(null);
     }
 
     void destroy() {
         if (destroyed) return;
         destroyed = true;
-        WaylandServer.MAIN.removeCallbacks(this);
-        vsyncPostPending.set(false);
-        cancelScheduledFrame();
-        supervisor.stop();
-        stopIpc();
         unregisterBridgeForExit();
         closeSinkBounded(false, 150);
-        clearFocusState();
-        hostedWinIds.clear();
         decoCache.clear();
         popupToWin.clear();
     }
@@ -286,20 +237,14 @@ public final class DesktopSessionHost implements
     }
 
     private void scheduleFrame() {
-        if (destroyed || paused || frameScheduled || ownerToken <= 0L) return;
+        if (destroyed || paused || frameScheduled || sink.token() <= 0L) return;
         frameScheduled = true;
         Choreographer.getInstance().postFrameCallback(this);
     }
 
     void kickVsync() {
-        if (destroyed || paused || ownerToken <= 0L) return;
+        if (destroyed || paused || sink.token() <= 0L) return;
         if (wmKickFrames < 2) wmKickFrames = 2;
-        scheduleFrame();
-    }
-
-    @Override
-    public void run() {
-        vsyncPostPending.set(false);
         scheduleFrame();
     }
 
@@ -307,12 +252,12 @@ public final class DesktopSessionHost implements
     public void doFrame(long nowNs) {
         frameScheduled = false;
         if (destroyed || paused) return;
-        long tok = ownerToken;
+        long tok = sink.token();
         if (tok <= 0L) return;
 
         boolean clientNeeds = clientVsyncRequested;
         clientVsyncRequested = false;
-        boolean wmWants = wmConnected && WaylandServer.wmIpcWantsVsync();
+        boolean wmWants = isWmConnected() && WaylandServer.wmIpcWantsVsync();
         if (wmWants) {
             WaylandServer.wmIpcSendVsync(nowNs);
             WaylandServer.desktopVsync(tok, nowNs);
@@ -321,7 +266,7 @@ public final class DesktopSessionHost implements
         }
 
         if (wmKickFrames > 0) wmKickFrames--;
-        if (!destroyed && !paused && ownerToken == tok
+        if (!destroyed && !paused && sink.token() == tok
                 && (wmWants || clientVsyncRequested || wmKickFrames > 0)) {
             scheduleFrame();
         }
@@ -331,7 +276,7 @@ public final class DesktopSessionHost implements
 
     boolean dispatchTouch(int androidActionMasked, int activePointerId, int count,
                           int[] pointerIds, float[] xs, float[] ys, int timeMs) {
-        if (destroyed || !wmConnected) return false;
+        if (!isWmConnected()) return false;
         int action = DesktopWmLogic.mapAndroidTouchAction(androidActionMasked);
         if (action < 0) return false;
         boolean fastPath = WaylandServer.wmIpcDispatchTouch(
@@ -341,14 +286,14 @@ public final class DesktopSessionHost implements
     }
 
     boolean dispatchPointer(int kind, int timeMs, float x, float y, int arg) {
-        if (destroyed || !wmConnected) return false;
+        if (!isWmConnected()) return false;
         boolean fastPath = WaylandServer.wmIpcDispatchPointer(kind, timeMs, x, y, arg);
         if (!fastPath) kickVsync();
         return true;
     }
 
     boolean dispatchKey(int action, int evdevKey, int effMods, int lockedMods, int timeMs) {
-        if (destroyed || !wmConnected) return false;
+        if (!isWmConnected()) return false;
         int state = action == WaylandKeyHost.KEY_DOWN ? 1 : 0;
         WaylandServer.wmIpcSendKey(timeMs, evdevKey, state, effMods, lockedMods);
         kickVsync();
@@ -356,7 +301,7 @@ public final class DesktopSessionHost implements
     }
 
     boolean sendBack() {
-        if (destroyed || !wmConnected) return false;
+        if (!isWmConnected()) return false;
         WaylandServer.wmIpcSendBack();
         kickVsync();
         return true;
@@ -365,7 +310,7 @@ public final class DesktopSessionHost implements
     /* ======================== WINDOW META & REPLAY ======================== */
 
     private void sendWindowMeta(boolean isUpdate, WaylandServer.WindowSnapshot s) {
-        if (destroyed || !wmConnected || s == null || s.winId <= 0) return;
+        if (!isWmConnected() || s == null || s.winId <= 0) return;
         hostedWinIds.put(s.winId, true);
         WinDecoState ds = decoCache.get(s.winId);
         boolean decoBound = ds != null && ds.bound;
@@ -406,165 +351,142 @@ public final class DesktopSessionHost implements
         syncImeActiveWindow();
     }
 
-    /* ======================== WaylandServer.WmIpcListener ======================== */
+    /* Desktop callbacks arrive in order on the main thread. */
 
     @Override
     public void onWmClientState(boolean connected, String name) {
-        WaylandServer.MAIN.post(() -> {
-            if (destroyed) return;
-            wmConnected = connected;
-            wmClientName = name != null ? name : "";
-            if (connected) {
-                AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "wm",
-                    "External WM connected: " + (wmClientName.isEmpty() ? desktopWm : wmClientName));
-                sendOutputToWm();
-                replayOpenWindowsToWm();
-                act.onWmOverlayState(true, wmClientName, lastSupState, lastSupDetail);
-                kickVsync();
-            } else {
-                AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "wm", "External WM disconnected");
-                hostedWinIds.clear();
-                clearFocusState();
-                act.onWmOverlayState(false, "", lastSupState, lastSupDetail);
-            }
-        });
+        if (!isCurrentHost() || !sink.clientState(connected)) return;
+        if (connected) {
+            String wmClientName = name != null ? name : "";
+            AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "wm",
+                "External WM connected: " + (wmClientName.isEmpty() ? desktopWm : wmClientName));
+            sendOutputToWm();
+            replayOpenWindowsToWm();
+            act.onWmOverlayState(true, wmClientName, lastSupState, lastSupDetail);
+            kickVsync();
+        } else {
+            AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "wm", "External WM disconnected");
+            hostedWinIds.clear();
+            clearFocusState();
+            act.onWmOverlayState(false, "", lastSupState, lastSupDetail);
+        }
     }
 
     @Override
     public void onWmFocusedWinChanged(int winId) {
-        WaylandServer.MAIN.post(() -> {
-            if (destroyed) return;
-            int next = Math.max(0, winId);
-            if (next != focusedWinId) {
-                int prev = focusedWinId;
-                focusedWinId = next;
-                if (imeTargetWinId == 0 || imeTargetWinId == prev) {
-                    imeTargetWinId = 0;
-                    syncImeActiveWindow();
-                }
-                act.onFocusedWinChanged(prev, next);
+        if (!isWmConnected()) return;
+        int next = Math.max(0, winId);
+        if (next != focusedWinId) {
+            int prev = focusedWinId;
+            focusedWinId = next;
+            if (imeTargetWinId == 0 || imeTargetWinId == prev) {
+                imeTargetWinId = 0;
+                syncImeActiveWindow();
             }
-        });
+            act.onFocusedWinChanged(prev, next);
+        }
     }
 
     @Override
     public void onWmWinAction(int winId, int action) {
-        WaylandServer.MAIN.post(() -> {
-            if (destroyed) return;
-            switch (action) {
-                case DesktopWmLogic.WIN_ACT_CLOSE:
-                    if (winId > 0) WaylandServer.requestClose(winId);
-                    break;
-                case DesktopWmLogic.WIN_ACT_FOCUS:
-                    if (winId > 0) {
-                        WaylandServer.setFocus(winId, true);
-                        if (focusedWinId != winId) {
-                            int prev = focusedWinId;
-                            focusedWinId = winId;
-                            if (imeTargetWinId == 0 || imeTargetWinId == prev) {
-                                imeTargetWinId = 0;
-                                syncImeActiveWindow();
-                            }
-                            act.onFocusedWinChanged(prev, winId);
+        if (!isWmConnected()) return;
+        switch (action) {
+            case DesktopWmLogic.WIN_ACT_CLOSE:
+                if (winId > 0) WaylandServer.requestClose(winId);
+                break;
+            case DesktopWmLogic.WIN_ACT_FOCUS:
+                if (winId > 0) {
+                    WaylandServer.setFocus(winId, true);
+                    if (focusedWinId != winId) {
+                        int prev = focusedWinId;
+                        focusedWinId = winId;
+                        if (imeTargetWinId == 0 || imeTargetWinId == prev) {
+                            imeTargetWinId = 0;
+                            syncImeActiveWindow();
                         }
+                        act.onFocusedWinChanged(prev, winId);
                     }
-                    break;
-                case DesktopWmLogic.WIN_ACT_DISMISS_POPUPS:
-                    if (winId > 0) WaylandServer.dismissPopups(winId);
-                    break;
-                case DesktopWmLogic.WIN_ACT_SET_IME_TARGET:
+                }
+                break;
+            case DesktopWmLogic.WIN_ACT_DISMISS_POPUPS:
+                if (winId > 0) WaylandServer.dismissPopups(winId);
+                break;
+            case DesktopWmLogic.WIN_ACT_SET_IME_TARGET:
+                setImeTargetWindow(winId);
+                break;
+            case DesktopWmLogic.WIN_ACT_SHOW_IME:
+                if (winId > 0) {
                     setImeTargetWindow(winId);
-                    break;
-                case DesktopWmLogic.WIN_ACT_SHOW_IME:
-                    if (winId > 0) {
-                        setImeTargetWindow(winId);
-                        act.onRequestShowIme(winId);
-                    }
-                    break;
-                case DesktopWmLogic.WIN_ACT_HIDE_IME:
-                    act.onRequestHideIme();
-                    break;
-                default:
-                    break;
-            }
-        });
+                    act.onRequestShowIme(winId);
+                }
+                break;
+            case DesktopWmLogic.WIN_ACT_HIDE_IME:
+                act.onRequestHideIme();
+                break;
+            default:
+                break;
+        }
     }
 
     @Override
     public void onWmHostAction(int action, int arg) {
-        WaylandServer.MAIN.post(() -> {
-            if (destroyed) return;
-            switch (action) {
-                case DesktopWmLogic.HOST_ACT_OPEN_LAUNCHER:
-                    act.toggleStartMenu();
-                    break;
-                case DesktopWmLogic.HOST_ACT_EXIT_DESKTOP:
-                    act.exitDesktop(false, "wm_exit");
-                    break;
-                case DesktopWmLogic.HOST_ACT_HAPTIC_TAP:
-                    act.onHapticFeedback(false);
-                    break;
-                case DesktopWmLogic.HOST_ACT_HAPTIC_LONG_PRESS:
-                    act.onHapticFeedback(true);
-                    break;
-                default:
-                    break;
-            }
-        });
+        if (!isWmConnected()) return;
+        switch (action) {
+            case DesktopWmLogic.HOST_ACT_OPEN_LAUNCHER:
+                act.toggleStartMenu();
+                break;
+            case DesktopWmLogic.HOST_ACT_EXIT_DESKTOP:
+                act.exitDesktop(false, "wm_exit");
+                break;
+            case DesktopWmLogic.HOST_ACT_HAPTIC_TAP:
+                act.onHapticFeedback(false);
+                break;
+            case DesktopWmLogic.HOST_ACT_HAPTIC_LONG_PRESS:
+                act.onHapticFeedback(true);
+                break;
+            default:
+                break;
+        }
     }
 
     /* ======================== DesktopWmSupervisor.Listener ======================== */
 
     @Override
     public void onStatusChanged(DesktopWmSupervisor.State state, String detail) {
-        if (destroyed) return;
+        if (!isCurrentHost()) return;
         lastSupState = state;
         lastSupDetail = detail != null ? detail : "";
-        if (!wmConnected) {
+        if (!sink.connected()) {
             act.onWmOverlayState(false, "", lastSupState, lastSupDetail);
         }
     }
 
-    /* ======================== WaylandServer.DesktopCallbackListener ======================== */
-
     @Override
     public void onWindowDecoration(int winId, boolean bound, int clientReqMode, int activeMode) {
-        WaylandServer.MAIN.post(() -> {
-            if (destroyed || winId <= 0) return;
-            WinDecoState ds = decoCache.get(winId);
-            if (ds == null) { ds = new WinDecoState(); decoCache.put(winId, ds); }
-            ds.bound = bound;
-            ds.activeMode = activeMode;
-            if (wmConnected) {
-                WaylandServer.WindowSnapshot s = WaylandWindowRegistry.getWindowSnapshot(winId);
-                if (s != null && belongsToThisInstance(s.instanceId)) {
-                    sendWindowMeta(true, s);
-                    kickVsync();
-                }
-            }
-        });
+        if (destroyed || winId <= 0) return;
+        WinDecoState ds = decoCache.get(winId);
+        if (ds == null) { ds = new WinDecoState(); decoCache.put(winId, ds); }
+        ds.bound = bound;
+        ds.activeMode = activeMode;
+        onDesktopWindowMetaChanged(winId);
     }
 
     @Override
     public void onWindowToplevelRequest(int winId, int reqKind, int arg0, int arg1) {
-        WaylandServer.MAIN.post(() -> {
-            if (destroyed || winId <= 0 || !wmConnected) return;
-            WaylandServer.WindowSnapshot s = WaylandWindowRegistry.getWindowSnapshot(winId);
-            if (s != null && belongsToThisInstance(s.instanceId)) {
-                WaylandServer.wmIpcSendWinReq(winId, reqKind, arg0, arg1);
-                kickVsync();
-            }
-        });
+        if (winId <= 0 || !isWmConnected()) return;
+        WaylandServer.WindowSnapshot s = WaylandWindowRegistry.getWindowSnapshot(winId);
+        if (s != null && belongsToThisInstance(s.instanceId)) {
+            WaylandServer.wmIpcSendWinReq(winId, reqKind, arg0, arg1);
+            kickVsync();
+        }
     }
 
     @Override
     public void onDesktopVsyncRequest() {
         if (destroyed) return;
         clientVsyncRequested = true;
-        if (paused || ownerToken <= 0L) return;
-        if (vsyncPostPending.compareAndSet(false, true)) {
-            WaylandServer.MAIN.post(this);
-        }
+        if (paused || sink.token() <= 0L) return;
+        scheduleFrame();
     }
 
     /* ======================== WaylandWindowRegistry.DesktopHostBridge ======================== */
@@ -577,8 +499,9 @@ public final class DesktopSessionHost implements
 
     @Override
     public void onDesktopWindowOpened(int winId) {
-        WaylandServer.WindowSnapshot s = !destroyed && winId > 0 ? WaylandWindowRegistry.getWindowSnapshot(winId) : null;
-        if (s != null && wmConnected && belongsToThisInstance(s.instanceId)) {
+        if (winId <= 0 || !isWmConnected()) return;
+        WaylandServer.WindowSnapshot s = WaylandWindowRegistry.getWindowSnapshot(winId);
+        if (s != null && belongsToThisInstance(s.instanceId)) {
             sendWindowMeta(false, s);
             kickVsync();
         }
@@ -586,8 +509,9 @@ public final class DesktopSessionHost implements
 
     @Override
     public void onDesktopWindowMetaChanged(int winId) {
-        WaylandServer.WindowSnapshot s = !destroyed && winId > 0 ? WaylandWindowRegistry.getWindowSnapshot(winId) : null;
-        if (s != null && wmConnected && belongsToThisInstance(s.instanceId)) {
+        if (winId <= 0 || !isWmConnected()) return;
+        WaylandServer.WindowSnapshot s = WaylandWindowRegistry.getWindowSnapshot(winId);
+        if (s != null && belongsToThisInstance(s.instanceId)) {
             sendWindowMeta(true, s);
             kickVsync();
         }
@@ -615,7 +539,7 @@ public final class DesktopSessionHost implements
             imeTargetWinId = 0;
             syncImeActiveWindow();
         }
-        if (wmConnected && wasHosted) {
+        if (isWmConnected() && wasHosted) {
             WaylandServer.wmIpcSendWinClose(winId);
             kickVsync();
         }

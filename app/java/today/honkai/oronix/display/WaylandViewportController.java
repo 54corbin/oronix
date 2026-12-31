@@ -30,7 +30,7 @@ import today.honkai.oronix.WaylandServer;
  */
 final class WaylandViewportController {
     private final WaylandActivity act;
-    private ViewportLayoutLogic.ViewportLayout curViewportLayout;
+    private ViewportLayoutLogic.ViewportLayout attachedLayout;
     private boolean pendingViewportReattach = false;
     private int lastAvailW = 0, lastAvailH = 0;
     private int gestureInsetLeft = 0;
@@ -307,18 +307,23 @@ final class WaylandViewportController {
         return new int[]{ dm.widthPixels, dm.heightPixels };
     }
 
+    private ViewportLayoutLogic.ViewportLayout viewportLayout(ViewportLayoutLogic.ViewportSpec spec, int[] avail) {
+        WaylandWindowRegistry.WindowEntry e = WaylandWindowRegistry.getWindowEntry(act.winId);
+        float density = act.getResources().getDisplayMetrics().density;
+        return ViewportLayoutLogic.computeViewportLayout(spec, avail[0], avail[1],
+            e != null ? e.clientW : 0, e != null ? e.clientH : 0,
+            e != null ? e.display.effectiveSurfaceScale120(density) : 120);
+    }
+
     void syncViewportLayout(boolean reattachIfUnchanged) {
         if (act.sv == null || act.isFinishing() || act.isDestroyed()) return;
         ViewportLayoutLogic.ViewportSpec spec = ViewportLayoutLogic.parseWindowSize(WaylandServer.effectiveWindowSize(act.winId));
-        int clientW = WaylandServer.windowClientWidth(act.winId);
-        int clientH = WaylandServer.windowClientHeight(act.winId);
         int[] avail = computeAvailableSize();
         if (act.root != null && act.root.getWidth() > 0 && act.root.getHeight() > 0) {
             lastAvailW = avail[0];
             lastAvailH = avail[1];
         }
-        ViewportLayoutLogic.ViewportLayout vl = ViewportLayoutLogic.computeViewportLayout(spec, avail[0], avail[1], clientW, clientH);
-        curViewportLayout = vl;
+        ViewportLayoutLogic.ViewportLayout vl = viewportLayout(spec, avail);
 
         int wantW = vl.fillParent ? ViewGroup.LayoutParams.MATCH_PARENT : Math.max(1, vl.viewW);
         int wantH = vl.fillParent ? ViewGroup.LayoutParams.MATCH_PARENT : Math.max(1, vl.viewH);
@@ -337,7 +342,7 @@ final class WaylandViewportController {
             pendingViewportReattach = true;
             Choreographer.getInstance().removeFrameCallback(viewportReattachFrameCb);
             Choreographer.getInstance().postFrameCallback(viewportReattachFrameCb);
-        } else if (reattachIfUnchanged && hasValidSurface) {
+        } else if (hasValidSurface && (reattachIfUnchanged || !vl.sameCanvas(attachedLayout))) {
             reattachSurface();
         }
     }
@@ -496,10 +501,7 @@ final class WaylandViewportController {
     private void attachSurfaceForSize(Surface s, int width, int height) {
         if (act.winId <= 0 || s == null || !s.isValid() || width <= 0 || height <= 0) return;
         ViewportLayoutLogic.ViewportSpec spec = ViewportLayoutLogic.parseWindowSize(WaylandServer.effectiveWindowSize(act.winId));
-        int clientW = WaylandServer.windowClientWidth(act.winId);
-        int clientH = WaylandServer.windowClientHeight(act.winId);
-        int[] avail = computeAvailableSize();
-        curViewportLayout = ViewportLayoutLogic.computeViewportLayout(spec, avail[0], avail[1], clientW, clientH);
+        ViewportLayoutLogic.ViewportLayout layout = viewportLayout(spec, computeAvailableSize());
         int virtW, virtH;
         if (spec.isFullscreen()) {
             virtW = 0;
@@ -508,11 +510,11 @@ final class WaylandViewportController {
             virtW = width;
             virtH = height;
         } else {
-            virtW = curViewportLayout.virtW;
-            virtH = curViewportLayout.virtH;
+            virtW = layout.virtW;
+            virtH = layout.virtH;
         }
-        float density = act.getResources().getDisplayMetrics().density;
-        WaylandServer.attachSurface(act.winId, s, width, height, virtW, virtH, curViewportLayout.unmaximized, density);
+        WaylandWindowRegistry.attachSurface(act.winId, s, width, height, virtW, virtH, layout.unmaximized, layout.scale120);
+        attachedLayout = layout;
         act.input.onSurfaceChanged();
     }
 }

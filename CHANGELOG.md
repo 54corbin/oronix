@@ -10,6 +10,9 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 ### 中文
 
 #### 优化改进
+- 内置 Wayland 合成器改用 libwayland-server 和 wlroots，改善多窗口应用的显示与输入体验
+  - 弹窗和子窗口按应用已提交的布局显示并接收输入，固定尺寸对话框按当前缩放比例居中
+  - 图形服务首次启动失败时仍可使用命令行。已运行的服务意外退出后，启动图形应用或新建终端可触发恢复
 - Android 文件选择器改为只用于打开文件，保存与选目录始终使用 Linux 对话框
   - 已挂载的文件直接使用真实路径，其他文件生成真正只读的临时副本，直接保存会报错而不再静默丢失
   - 未安装 `zenity` 或 `kdialog` 时保存会失败并提示；**设置 → 文件选择** 会列出缺少对话框的实例
@@ -21,6 +24,10 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - 统一由 `GuestLaunchSpec` 与 `JanuxArgvBuilder` 构造启动参数与过滤后的宿主环境，Janux 默认使用真实凭据并通过 `--fake-root`、`--state-dir`、`--try-cwd`、`--binfmt` 显式配置（移除旧版 `ORONIX_BINFMT_*` 覆写）
 
 #### Bug 修复
+- 修复 Wayland 窗口在自定尺寸模式下最大化或全屏时显示区域偏小的问题
+  - 可用区域变化时同步更新窗口布局和输入坐标。桌面窗口管理器重连后会重新收到仍有效的最大化和全屏请求
+- 修复在 Wayland 应用中复制后立即切换窗口，目标应用可能收不到新内容的问题
+  - 原应用可凭聚焦时最后一次按下事件的序号完成一次延迟复制。若剪贴板已更新或清空，旧请求会失效
 - 修复带 `:ro`、`:rw` 或使用 `/sdcard` 等别名的挂载目录返回错误路径或多余副本的问题
 - 修复多路径自定义软件 Vulkan ICD 丢失配置及 `VK_DRIVER_FILES` 空值误回退的问题
   - 分离 Vulkan ICD 导出与 Zink 垫片加载：冒号分隔的多路径自定义软件 ICD 完整保留且不启用 Zink，托管硬件驱动仅在启用 `wl-dmabuf` 时加载垫片
@@ -37,6 +44,9 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 ### English
 
 #### Improved
+- The built-in Wayland compositor now uses libwayland-server and wlroots for window layout and input handling
+  - Popups and subsurfaces receive input at their committed positions. Fixed-size dialogs stay centered at the current display scale
+  - The command line remains available if graphics startup fails. If the compositor exits unexpectedly, launching a graphical app or opening a new terminal can restart it
 - The Android file picker now only opens files; saving and folder selection always use a Linux dialog
   - Mounted files keep their real path and other files become truly read-only temporary copies, so saving over one reports an error instead of silently losing edits
   - Saving fails with a notice when neither `zenity` nor `kdialog` is installed; **Settings → File Dialogs** lists the affected instances
@@ -48,6 +58,10 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - Unifies launch inputs and filtered host environment construction in `GuestLaunchSpec` and `JanuxArgvBuilder`, while Janux defaults to real credentials and accepts explicit `--fake-root`, `--state-dir`, `--try-cwd`, and `--binfmt` options (removing legacy `ORONIX_BINFMT_*` overrides)
 
 #### Fixed
+- Fixed Wayland windows appearing too small when maximized or fullscreen in client-sized modes
+  - Window layout and input coordinates now track changes to the available area. A reconnecting desktop window manager receives outstanding maximize and fullscreen requests
+- Fixed copies getting lost when switching Wayland apps immediately after copying
+  - The source app can finish one delayed copy using the serial of its last press while focused. Updating or clearing the clipboard invalidates the pending copy
 - Fixed wrong paths or needless copies for mounts that use `:ro`, `:rw` or aliases such as `/sdcard`
 - Fixed custom multi-path software Vulkan ICD configs being dropped and empty `VK_DRIVER_FILES` falling back unexpectedly
   - Separates Vulkan ICD export from Zink shim loading so colon-separated custom software ICDs stay intact without enabling Zink, and managed hardware drivers preload the shim only when `wl-dmabuf` is active

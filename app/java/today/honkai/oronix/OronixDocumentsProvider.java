@@ -38,7 +38,7 @@ import today.honkai.oronix.portal.DocumentsLogic;
  * special files, or exposing ~/.ssh private keys.
  */
 public final class OronixDocumentsProvider extends DocumentsProvider {
-    public static final String AUTHORITY = "today.honkai.oronix.documents";
+    public static final String AUTHORITY = BuildConfig.APPLICATION_ID + ".documents";
 
     private static final long MAX_THUMB_BYTES = 64L * 1024L * 1024L;
     private static final int MAX_CREATE_COLLISIONS = 999;

@@ -19,13 +19,10 @@ import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.S;
 import today.honkai.oronix.core.AppLogStore;
-import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.DesktopEntryLogic;
 import today.honkai.oronix.distro.GuestFsSync;
 import today.honkai.oronix.distro.Instance;
-import today.honkai.oronix.distro.InstanceProvisioner;
-import today.honkai.oronix.distro.SharedNixStore;
 
 /**
  * Owns shared per-instance shell PTYs and dedicated CLI app PTY sessions ({@code Terminal=true})
@@ -270,6 +267,14 @@ public final class TerminalSessionManager {
             if (s.termServer != null && s.termServer.isRunning() && s.ptyFd >= 0) {
                 return s.termServer.pageUrl();
             }
+        }
+        // A reconnect above needs no recovery. Do not hold the UI-visible lock while waiting.
+        if (!sess.resources.display().prepareTerminal()) return null;
+        synchronized (s.lock) {
+            if (sess.closed) return null;
+            if (s.termServer != null && s.termServer.isRunning() && s.ptyFd >= 0) {
+                return s.termServer.pageUrl();
+            }
             try {
                 TermServer prevTs = s.termServer;
                 AtomicBoolean prevStop = s.userStopped;
@@ -282,7 +287,6 @@ public final class TerminalSessionManager {
                 if (s.ptyFd >= 0) { PtyBridge.closeFd(s.ptyFd); s.ptyFd = -1; }
 
                 Context appCtx = ctx.getApplicationContext();
-                sess.ensureRuntimeHealthy(appCtx, 1500);
                 GuestLaunchSpec spec = sess.captureLaunchSpec(appCtx);
                 if (spec == null) return null;
                 GuestFsSync.syncGuestTimezone(appCtx, new File(spec.rootfsPath));
@@ -496,17 +500,6 @@ public final class TerminalSessionManager {
         startDedicatedScript(ctx.getApplicationContext(), created, inst, script, launchCmd);
     }
 
-    private static GuestLaunchSpec buildStandaloneSpec(Context appCtx, Instance inst) {
-        List<String> sysBinds = new ArrayList<>(2);
-        String nixBind = SharedNixStore.sharedNixBindSpec(appCtx, inst.rootfsDir());
-        if (nixBind != null) sysBinds.add(nixBind);
-        String sshBind = InstanceProvisioner.sharedSshBindSpec(appCtx, inst);
-        if (sshBind != null) sysBinds.add(sshBind);
-        String[] fallbackBinds = GuestConfigLogic.mergeBinds(sysBinds, inst.effectiveBinds(appCtx));
-        return new GuestLaunchSpec(inst.rootfsPath, inst.shell, fallbackBinds,
-            inst.fakeRoot, inst.effectiveUsername(), false, null);
-    }
-
     private static void startDedicatedScript(Context appCtx, DedicatedSession sess, Instance inst,
                                              String script, String launchCmd) {
         final String srcLabel = (sess.title != null && !sess.title.isEmpty())
@@ -514,7 +507,8 @@ public final class TerminalSessionManager {
             : ((sess.appKey != null && !sess.appKey.isEmpty()) ? sess.appKey : I18n.t(S.rel_src_terminal));
         LinuxService.ensureInstanceRunning(appCtx, inst.id, ok -> {
             if (sess.cleaned.get()) return;
-            if (!ok && !SessionManager.isRunning(inst.id)) {
+            SessionManager.InstanceSession runningSess = ok ? SessionManager.getRunningSession(inst.id) : null;
+            if (runningSess == null) {
                 String status = I18n.t(S.term_start_failed);
                 String toast = I18n.t(S.term_err_open_instance);
                 synchronized (sess.lock) {
@@ -532,15 +526,13 @@ public final class TerminalSessionManager {
             Thread spawner = new Thread(() -> {
                 if (sess.cleaned.get()) return;
                 try {
-                    SessionManager.InstanceSession runningSess = SessionManager.getRunningSession(inst.id);
-                    if (runningSess != null) {
-                        runningSess.ensureRuntimeHealthy(appCtx, 1500);
-                    }
+                    GuestLaunchSpec spec = runningSess.resources.display().prepareTerminal()
+                        ? runningSess.captureLaunchSpec(appCtx) : null;
                     if (sess.cleaned.get()) return;
-                    GuestLaunchSpec spec = runningSess != null ? runningSess.captureLaunchSpec(appCtx) : null;
-                    if (spec == null) spec = buildStandaloneSpec(appCtx, inst);
-                    GuestFsSync.syncGuestTimezone(appCtx, new File(spec.rootfsPath));
-                    GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPty(appCtx, spec, script, 80, 24);
+                    if (spec != null) GuestFsSync.syncGuestTimezone(appCtx, new File(spec.rootfsPath));
+                    GuestProcessLauncher.SpawnedProcess proc = spec != null && !sess.cleaned.get()
+                            && SessionManager.getRunningSession(inst.id) == runningSess
+                        ? GuestProcessLauncher.spawnPty(appCtx, spec, script, 80, 24) : null;
                     if (proc == null) {
                         String status = I18n.t(S.term_start_failed);
                         synchronized (sess.lock) {

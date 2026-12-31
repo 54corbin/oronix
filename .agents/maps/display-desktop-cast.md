@@ -11,7 +11,7 @@
 
 ## Window attribution
 
-- Only `AppProcessRunner.launchApp` registers a `PendingLaunch`. The desktop menu requests the launch once through the service.
+- `AppProcessRunner.launchApp` registers a `PendingLaunch`. Splash handoff requeues it with the original run. Reject stale records before eviction, match within one run, and retire only that run’s records. The desktop menu requests the launch once through the service.
 - `WaylandWindowRegistry` uses `WindowTaskMatcher` to choose the owner in order of Xwayland PID, Xwayland SID, running app (PID, PGID, SID), parent window, then sole running instance.
 - Leave unknown owners empty until asynchronous `ProcInstanceMapper` resolution. Consume metadata only within the identified instance, matching app ID for up to 30 s or falling back to its latest launch within 12 s.
 
@@ -20,7 +20,8 @@
 - Rootless and single-window external presentation render directly through `ASurfaceControl`. Reserve the EGL sink for desktop composition. On API 35 use `View.setRequestedFrameRate` and `WindowManager.LayoutParams.setFrameRatePowerSavingsBalanced(false)` for adaptive refresh.
 - Preserve caller display ID with `ActivityOptions.setLaunchDisplayId` when opening desktop, rootless or terminal activities from secondary displays including `scrcpy --new-display`.
 - Exclude scrcpy virtual displays from auto-projection and phone touchpad activation. Preserve USB-C DP Alt Mode, HDMI and wireless Miracast detection. Yield by default to DeX and Android Desktop.
-- Marshal close requests and notifications to the main thread to protect the Android view tree. Apply configuration changes without recreating the desktop host. Recreation destroys the surface and active WM session.
+- Apply window events once on MAIN in service order. Recheck the run on delivery and the original entry for async work. WM events and stops also require the original owner token. Only the registered host can unregister itself.
+- Keep the old sink token through failed replacement. Serialize WM socket setup and joins on the desktop worker and recheck the host and token before applying results on MAIN. Apply configuration changes without recreating the desktop host. Recreation destroys the surface and active WM session.
 
 ## External Linux WM protocol
 

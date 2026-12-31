@@ -462,7 +462,7 @@ public final class ExternalDisplayController implements WaylandWindowHost {
             projectionHost.finishStopTeardown(handbackWinId, snap);
 
             /* Perform BAL-safe handback to Display 0 BEFORE finishing TouchpadControllerActivity. */
-            if (handbackToPhone && WaylandServer.isRunning()) {
+            if (handbackToPhone && WaylandServer.visibleOnMain()) {
                 handbackToPhoneDisplay(handbackWinId, oldCtrl, wasStarting);
             }
             if (oldCb != null) {
