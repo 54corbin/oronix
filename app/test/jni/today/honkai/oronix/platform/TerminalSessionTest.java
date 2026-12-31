@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.res.AssetManager;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -11,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.Instance;
+import today.honkai.oronix.platform.SessionManager.InstanceSession;
 
 /** Exercise real manager, sockets, Janux and PTY with a host Activity and service boundary. */
 final class TerminalSessionTest {
@@ -50,9 +52,9 @@ final class TerminalSessionTest {
     }
 
     static void run(GuestLaunchSpec spec) throws Exception {
-        SessionManager.running = new SessionManager.InstanceSession(spec);
         Ui first = new Ui();
         String instance = first.instanceId();
+        InstanceSession owner = new InstanceSession(instance, spec);
         try {
             int id = TerminalSessionManager.allocateTermId();
             first.attach(id, "printf last-part; exit 37");
@@ -88,15 +90,53 @@ final class TerminalSessionTest {
             next.attach(id, "exit 1");
             check(url.equals(next.next()), "reconnect opened a different terminal");
             TerminalSessionManager.detachDedicatedUi(id, first, true);
-            String shared = TerminalSessionManager.ensureSharedTerminal(first, SessionManager.running);
+            String shared = TerminalSessionManager.ensureSharedTerminal(first, owner);
             check(shared != null && shared.equals(
-                TerminalSessionManager.ensureSharedTerminal(first, SessionManager.running)), "shared shell not reused");
+                TerminalSessionManager.ensureSharedTerminal(first, owner)), "shared shell not reused");
             check(TerminalSessionManager.attachSharedUi(first, shared), "live shared URL rejected");
             check(TerminalSessionManager.terminalPids().length == 2, "stale detach closed live child");
-            TerminalSessionManager.closeInstanceTerminals(instance);
+            TerminalSessionManager.SharedTerminalInfo oldShell = TerminalSessionManager.listSharedTerminals(instance).get(0);
+            check(TerminalSessionManager.findAliveSharedActivity(instance) == first, "shared UI not attached");
+
+            BlockingQueue<Runnable> posted = new LinkedBlockingQueue<>();
+            Ui delayed = new Ui() {
+                @Override public void runOnUiThread(Runnable event) { posted.add(event); }
+            };
+            int pending = TerminalSessionManager.allocateTermId();
+            delayed.attach(pending, "read -r input");
+            Runnable stale = posted.take();
+            int cancelled = TerminalSessionManager.allocateTermId();
+            delayed.attach(cancelled, "exit 1");
+            Runnable cancelledStart = posted.take();
+            check(TerminalSessionManager.closeDedicatedTerminal(cancelled), "queued close rejected");
+            check("closed".equals(delayed.next()), "queued UI not closed");
+
+            InstanceSession other = new InstanceSession("other", spec);
+            String otherUrl = TerminalSessionManager.ensureSharedTerminal(first, other);
+            check(otherUrl != null && !otherUrl.equals(shared), "sessions shared a transport");
+            owner.stop();
             check(Files.notExists(Path.of("/proc/" + pid)), "instance close left a child");
+            check(List.of(first.next(), first.next()).containsAll(List.of("closed", "exit")), "shared UI lost close or exit");
+            check("closed".equals(next.next()), "dedicated UI not closed");
+            check(otherUrl.equals(TerminalSessionManager.ensureSharedTerminal(first, other)), "stopped other owner");
+            check(TerminalSessionManager.terminalPids().length == 1, "teardown left a child");
+            other.stop();
+
+            InstanceSession replacement = new InstanceSession(instance, spec);
+            Ui fresh = new Ui();
+            String newUrl = TerminalSessionManager.ensureSharedTerminal(fresh, replacement);
+            check(newUrl != null && TerminalSessionManager.attachSharedUi(fresh, newUrl), "replacement shell missing");
             check(!TerminalSessionManager.attachSharedUi(first, shared), "accepted expired shared URL");
-            check("exit".equals(first.next()), "shared close did not reach attached UI");
+            check(TerminalSessionManager.ensureSharedTerminal(first, owner) == null, "old owner reopened a shell");
+            oldShell.close();
+            cancelledStart.run();
+            stale.run();
+            posted.take().run();
+            check("failed".equals(delayed.next()), "stale callback attached to replacement");
+            TerminalSessionManager.detachDedicatedUi(pending, delayed, true);
+            check(!oldShell.current() && newUrl.equals(TerminalSessionManager.ensureSharedTerminal(fresh, replacement))
+                && fresh.events.isEmpty() && TerminalSessionManager.terminalPids().length == 1,
+                "late request affected new generation");
 
             CompletableFuture<Void> created = new CompletableFuture<>(), release = new CompletableFuture<>();
             Ui starting = new Ui() {
@@ -108,10 +148,19 @@ final class TerminalSessionTest {
             };
             starting.attach(TerminalSessionManager.allocateTermId(), "read -r input");
             created.get(3, TimeUnit.SECONDS);
-            CompletableFuture<Void> stopped = CompletableFuture.runAsync(
-                () -> TerminalSessionManager.closeInstanceTerminals(instance));
+            AppLaunchLifecycle<GuestProcess> gui = SessionManager.SESSIONS.submit(new AppLaunchLifecycle<>(
+                SessionManager.SESSIONS, instance, "gui", GuestProcess::requestStop,
+                token -> { throw new AssertionError("aborted published process"); }));
+            check(gui.claim() && gui.bind(replacement.tasks) && gui.beginSpawn(() -> () -> {}), "GUI not admitted");
+            GuestProcess child = GuestProcessLauncher.preparePipe(first, spec, "while :; do :; done").get();
+            check(gui.publish(child, () -> {}), "GUI not published");
+            CompletableFuture<Void> stopped = CompletableFuture.runAsync(replacement::stop);
             try {
                 check("closed".equals(starting.next()), "stop did not detach UI");
+                check("closed".equals(fresh.next()), "did not signal all terminals before waiting");
+                CompletableFuture.supplyAsync(child::awaitExit).get(3, TimeUnit.SECONDS);
+                child.finishOutput();
+                gui.finish();
                 check(!stopped.isDone(), "instance stop skipped in-flight fork");
             } finally {
                 release.complete(null);
@@ -119,9 +168,8 @@ final class TerminalSessionTest {
             stopped.get(3, TimeUnit.SECONDS);
             check(TerminalSessionManager.terminalPids().length == 0, "late child published after stop");
         } finally {
-            TerminalSessionManager.closeInstanceTerminals(instance);
-            SessionManager.running = null;
+            for (InstanceSession session : SessionManager.SESSIONS.snapshotRunning()) session.stop();
         }
-        System.out.println("PASS 3L: terminal rollback, replay, reattach, startup cancellation and instance teardown");
+        System.out.println("PASS 3L: PTY replay, session isolation, stale callbacks and joint GUI/terminal teardown");
     }
 }

@@ -1,24 +1,38 @@
 package today.honkai.oronix.platform;
 
 import android.content.Context;
-import today.honkai.oronix.distro.Instance;
 
 /** Host-only session boundary around the real terminal manager, transport and JNI. */
-final class SessionManager {
-    static final class InstanceSession {
-        final String id = new Instance().id, label = "Terminal";
-        final InstanceSession resources = this;
-        final GuestLaunchSpec spec;
-        boolean closed;
+public final class SessionManager {
+    static final InstanceLifecycleState<InstanceSession> SESSIONS = new InstanceLifecycleState<>();
 
-        InstanceSession(GuestLaunchSpec spec) { this.spec = spec; }
+    public static final class InstanceSession {
+        final String id, label = "Terminal";
+        final InstanceSession resources = this;
+        final SessionTasks tasks = new SessionTasks(SESSIONS, this);
+        final GuestLaunchSpec spec;
+
+        InstanceSession(String id, GuestLaunchSpec spec) {
+            this.id = id;
+            this.spec = spec;
+            if (SESSIONS.beginStart(id).existing != null || !SESSIONS.commitStart(id, this)) {
+                throw new AssertionError("Session already running");
+            }
+        }
+
+        boolean current() { return getRunningSession(id) == this; }
         InstanceSession display() { return this; }
-        boolean prepareTerminal() { return !closed; }
-        GuestLaunchSpec captureLaunchSpec(Context ctx) { return spec; }
+        boolean prepareTerminal() { return current(); }
+        GuestLaunchSpec captureLaunchSpec(Context ctx) { return current() ? spec : null; }
+
+        void stop() {
+            if (SESSIONS.beginStop(id) != this) throw new AssertionError("Wrong stop owner");
+            tasks.requestStop().close();
+            SESSIONS.finishStop(id, this);
+        }
     }
 
-    static InstanceSession running;
-    static InstanceSession getRunningSession(String id) { return running; }
+    public static InstanceSession getRunningSession(String id) { return SESSIONS.getRunningSession(id); }
     static void notifyStateChanged() {}
 }
 

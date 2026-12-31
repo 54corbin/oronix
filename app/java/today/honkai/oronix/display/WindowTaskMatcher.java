@@ -54,10 +54,20 @@ public final class WindowTaskMatcher {
         private final List<T> entries = new ArrayList<>();
         private final LongSupplier current;
 
-        PendingQueue(LongSupplier current) { this.current = current; }
+        private final Predicate<T> currentSession;
+
+        PendingQueue(LongSupplier current, Predicate<T> currentSession) {
+            this.current = current;
+            this.currentSession = currentSession;
+        }
+
+        private boolean live(T launch) {
+            return launch.generation != 0 && launch.generation == current.getAsLong()
+                && currentSession.test(launch);
+        }
 
         synchronized PendingRegistration add(T launch) {
-            if (launch.generation != 0 && launch.generation == current.getAsLong()) {
+            if (live(launch)) {
                 launch.owner = this;
                 enqueue(launch);
             }
@@ -74,21 +84,25 @@ public final class WindowTaskMatcher {
 
         /** A splash hands back the same registration, including its cancellation authority. */
         synchronized boolean requeue(T launch, long now) {
-            if (launch.owner != this || launch.generation != current.getAsLong()) return false;
+            if (launch.owner != this || !live(launch)) return false;
             launch.ts = now;
             enqueue(launch);
             return true;
         }
 
         private void enqueue(T launch) {
-            entries.removeIf(p -> p.generation != launch.generation || launch.ts - p.ts > MAX_AGE_MS);
+            prune(launch.generation, launch.ts);
             if (entries.size() >= 8) entries.remove(0);
             entries.add(launch);
         }
 
+        private void prune(long generation, long now) {
+            entries.removeIf(p -> p.generation != generation || now - p.ts > MAX_AGE_MS || !currentSession.test(p));
+        }
+
         synchronized T take(long generation, String instanceId, String appId, long now) {
             if (generation == 0 || generation != current.getAsLong()) return null;
-            entries.removeIf(p -> p.generation != generation || now - p.ts > MAX_AGE_MS);
+            prune(generation, now);
             int index = matchPendingLaunchIndex(entries, instanceId, appId, now, MAX_AGE_MS, 12_000L);
             return index < 0 ? null : entries.remove(index);
         }

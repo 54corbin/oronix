@@ -1,5 +1,7 @@
 package today.honkai.oronix.platform;
 
+import static today.honkai.oronix.platform.SessionManager.SESSIONS;
+
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.os.Handler;
@@ -22,7 +24,6 @@ import today.honkai.oronix.distro.DesktopEntryLogic;
 import today.honkai.oronix.distro.GuestFsSync;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
-import today.honkai.oronix.platform.AppLaunchLifecycle.Request;
 
 /**
  * Launches GUI guest applications, tracks active {@link RunningAppInfo} entries,
@@ -32,10 +33,6 @@ public final class AppProcessRunner {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final CopyOnWriteArrayList<LaunchListener> LAUNCH_LISTENERS =
         new CopyOnWriteArrayList<>();
-    private static final AppLaunchLifecycle<RunningApp> LAUNCHES = new AppLaunchLifecycle<>(app -> {
-        if (app.process.requestStop()) ReliabilityMonitor.markUserKilledPid(app.info.pid);
-        else if (app.process.hasExited()) app.process.cancelOutput();
-    });
 
     public interface LaunchListener {
         void onAppExited(int token, int exitCode, String tail);
@@ -86,7 +83,7 @@ public final class AppProcessRunner {
     /** A native client may be the launcher itself, a group member or a session descendant. */
     public static RunningAppMatch findRunningAppForProcess(int pid, int pgid, int sid) {
         RunningAppInfo group = null, session = null;
-        for (RunningApp app : LAUNCHES.running(null)) {
+        for (RunningApp app : running(null)) {
             if (app.process.hasExited()) continue;
             RunningAppInfo info = app.info;
             if (info.pid == pid) return new RunningAppMatch(info);
@@ -98,16 +95,36 @@ public final class AppProcessRunner {
     }
 
     /** The initiating UI can cancel even while waiting for a background window. */
-    public static final class Launch {
-        private final Request<RunningApp> request;
+    public static final class Launch extends AppLaunchLifecycle<RunningApp> {
+        private Launch(String id, String key) {
+            super(SESSIONS, id, key, app -> {
+                if (app.process.requestStop()) ReliabilityMonitor.markUserKilledPid(app.info.pid);
+                else if (app.process.hasExited()) app.process.cancelOutput();
+            }, token -> notifyLaunchError(token, I18n.t(S.svc_err_inst_start_failed)));
+        }
 
-        private Launch(Request<RunningApp> request) { this.request = request; }
-        public int token() { return request.token; }
-        public void cancel() { LAUNCHES.cancel(request); }
+        public int token() { return token; }
+        public void cancel() { cancelRequest(); }
+
+        private void failed(String error) {
+            if (fail()) notifyLaunchError(token, error);
+        }
     }
 
     public static Launch submitLaunch(String instanceId, String appKey) {
-        return new Launch(LAUNCHES.submit(instanceId, appKey));
+        return SESSIONS.submit(new Launch(instanceId, appKey));
+    }
+
+    private static List<RunningApp> running(String filter) {
+        List<RunningApp> out = new ArrayList<>();
+        for (SessionManager.InstanceSession session : SESSIONS.snapshotRunning()) {
+            if (filter != null && !filter.isEmpty() && !filter.equals(session.id)) continue;
+            for (Launch launch : session.tasks.snapshot(Launch.class)) {
+                RunningApp app = launch.running();
+                if (app != null) out.add(app);
+            }
+        }
+        return out;
     }
 
     public static void addLaunchListener(LaunchListener l) {
@@ -120,22 +137,26 @@ public final class AppProcessRunner {
 
     public static List<RunningAppInfo> listRunningApps(String instIdFilter) {
         List<RunningAppInfo> out = new ArrayList<>();
-        for (RunningApp app : LAUNCHES.running(instIdFilter)) {
+        for (RunningApp app : running(instIdFilter)) {
             if (!app.process.hasExited()) out.add(app.info);
         }
         return out;
     }
 
     public static boolean stopApp(int token) {
-        return LAUNCHES.cancel(token);
-    }
-
-    static void stopAllForInstance(String instanceId) {
-        LAUNCHES.stopAll(instanceId, token -> notifyLaunchError(token, I18n.t(S.svc_err_inst_start_failed)));
+        Launch queued = SESSIONS.pending(token, Launch.class);
+        if (queued != null) return queued.cancelRequest();
+        for (SessionManager.InstanceSession session : SESSIONS.snapshotRunning()) {
+            for (Launch launch : session.tasks.snapshot(Launch.class)) {
+                if (launch.token == token) return launch.cancelRequest();
+            }
+        }
+        return false;
     }
 
     public static void failLaunch(int token, String err) {
-        if (LAUNCHES.fail(token)) notifyLaunchError(token, err);
+        Launch launch = SESSIONS.pending(token, Launch.class);
+        if (launch != null && launch.reject()) notifyLaunchError(token, err);
     }
 
     private static void notifyLaunchError(int token, String err) {
@@ -147,38 +168,48 @@ public final class AppProcessRunner {
 
     public static void launchAppByKey(Context ctx, int token,
                                       Function<Instance, SessionManager.InstanceSession> starter) {
-        Request<RunningApp> request = LAUNCHES.claim(token);
-        if (request == null) return;
+        Launch request = SESSIONS.pending(token, Launch.class);
+        if (request == null || !request.claim()) return;
+        try {
+            launch(ctx, request, starter);
+        } finally {
+            // Any early return or exception before reader handoff ends startup ownership.
+            request.failed(I18n.t(S.svc_err_inst_start_failed));
+        }
+    }
+
+    private static void launch(Context ctx, Launch request,
+                               Function<Instance, SessionManager.InstanceSession> starter) {
         String instId = request.instanceId, appKey = request.appKey;
         Instance inst = InstanceStore.find(ctx, instId);
         if (inst == null) {
-            failLaunch(token, I18n.t(S.svc_err_inst_not_found, instId));
+            request.failed(I18n.t(S.svc_err_inst_not_found, instId));
             return;
         }
         AppCatalog.LinuxApp app = AppCatalog.findApp(inst, appKey);
         if (app == null || app.desktopWm) {
-            failLaunch(token, I18n.t(S.svc_err_app_not_found, appKey));
+            request.failed(I18n.t(S.svc_err_app_not_found, appKey));
             return;
         }
-        if (!LAUNCHES.active(request)) return;
+        if (!request.active()) return;
         SessionManager.InstanceSession sess = starter.apply(inst);
         if (sess == null) {
-            failLaunch(token, I18n.t(S.svc_err_inst_start_failed));
+            request.failed(I18n.t(S.svc_err_inst_start_failed));
             return;
         }
-        if (!LAUNCHES.bind(request)) return;
+        if (!request.bind(sess.tasks)) return;
         Instance.AppOverride override = inst.appOverrides.get(app.key);
         WaylandSession.Launch launch = sess.resources.display().prepareApp(inst.extraEnv,
             override == null ? null : override.extraEnv);
-        if (!LAUNCHES.active(request)) return;
+        if (!request.active()) return;
         if (launch == null) {
-            failLaunch(token, I18n.t(S.svc_err_wayland));
+            request.failed(I18n.t(S.svc_err_wayland));
             return;
         }
         GuestLaunchSpec spec = sess.captureLaunchSpec(ctx);
-        if (!LAUNCHES.active(request)) return;
+        if (!request.active()) return;
         if (spec == null) {
-            failLaunch(token, I18n.t(S.svc_err_spawn_guest));
+            request.failed(I18n.t(S.svc_err_spawn_guest));
             return;
         }
         GuestFsSync.syncGuestTimezone(ctx, new File(spec.rootfsPath));
@@ -189,16 +220,16 @@ public final class AppProcessRunner {
 
         String tag = !app.execBase.isEmpty() ? app.execBase : app.name;
         String launchCmd = DesktopEntryLogic.extractExecLine(script, app.execClean);
-        if (!LAUNCHES.active(request)) return;
+        if (!request.active()) return;
 
         Supplier<GuestProcess> prepared = GuestProcessLauncher.preparePipe(ctx, spec, script);
-        if (!LAUNCHES.active(request)) return;
+        if (!request.active()) return;
         if (prepared == null) {
-            failLaunch(token, I18n.t(S.svc_err_spawn_guest));
+            request.failed(I18n.t(S.svc_err_spawn_guest));
             return;
         }
         if (!launch.valid()) {
-            failLaunch(token, I18n.t(S.svc_err_wayland));
+            request.failed(I18n.t(S.svc_err_wayland));
             return;
         }
         Context appCtx = ctx.getApplicationContext();
@@ -207,31 +238,30 @@ public final class AppProcessRunner {
         AppLogStore.append(inst.id, AppLogStore.CAT_APP, tag, "$ " + launchCmd);
 
         Bitmap launchIcon = icon;
-        if (!LAUNCHES.beginSpawn(request, () -> WaylandWindowRegistry.registerPendingLaunch(
-                launch.generation, inst.id, app.key, app.wmClass, app.execBase, app.name, launchIcon)::revoke)) return;
-        if (!launch.valid() || !LAUNCHES.active(request)) {
-            failLaunch(token, I18n.t(S.svc_err_wayland));
+        if (!request.beginSpawn(() -> WaylandWindowRegistry.registerPendingLaunch(
+                launch.generation, sess, app.key, app.wmClass, app.execBase, app.name, launchIcon)::revoke)) return;
+        if (!launch.valid() || !request.active()) {
+            request.failed(I18n.t(S.svc_err_wayland));
             return;
         }
 
         GuestProcess proc = prepared.get();
         if (proc == null) {
-            failLaunch(token, I18n.t(S.svc_err_spawn_guest));
+            request.failed(I18n.t(S.svc_err_spawn_guest));
             return;
         }
         try {
-            RunningApp running = new RunningApp(proc, token, inst, app);
+            RunningApp running = new RunningApp(proc, request.token, inst, app);
             Thread reader = new Thread(() -> readApp(appCtx, sess, request, running, tag, launchCmd),
                 "AppLog-" + tag);
             reader.setDaemon(true);
-            if (!LAUNCHES.publish(request, running, reader::start)) {
+            if (!request.publish(running, reader::start)) {
                 proc.close();
-                LAUNCHES.fail(token);
                 return;
             }
         } catch (Throwable error) {
             proc.close();
-            failLaunch(token, I18n.t(S.svc_err_spawn_guest));
+            request.failed(I18n.t(S.svc_err_spawn_guest));
             android.util.Log.e("Oronix", "App launch failed", error);
             return;
         }
@@ -240,7 +270,7 @@ public final class AppProcessRunner {
     }
 
     private static void readApp(Context ctx, SessionManager.InstanceSession owner,
-                                Request<RunningApp> request, RunningApp running, String tag, String command) {
+                                Launch request, RunningApp running, String tag, String command) {
         GuestProcess proc = running.process;
         RunningAppInfo app = running.info;
         StringBuilder tail = new StringBuilder();
@@ -261,17 +291,20 @@ public final class AppProcessRunner {
                 android.util.Log.e("Oronix", "App output failed", error);
             }
             long detailed = proc.awaitExit();
-            boolean stopped = owner.closed || ReliabilityMonitor.wasRecentlyUserKilled(app.pid);
-            if (!LAUNCHES.exited(request, detailed == 0 && !stopped)) stopped = true;
+            boolean stopped = !owner.current() || ReliabilityMonitor.wasRecentlyUserKilled(app.pid);
+            if (!request.exited(detailed == 0 && !stopped)) stopped = true;
             recordExit(ctx, running, tag, command, detailed, stopped, tail.toString().trim());
             if (detailed == 0 && !stopped) {
                 proc.drainInherited(buf, n -> appendOutput(app, tag, lines,
                     new String(buf, 0, n, StandardCharsets.UTF_8)));
             }
         } finally {
-            proc.finishOutput();
-            LAUNCHES.finish(request);
-            if (lines.length() > 0) AppLogStore.append(app.instanceId, AppLogStore.CAT_APP, tag, lines.toString());
+            try {
+                proc.finishOutput();
+                if (lines.length() > 0) AppLogStore.append(app.instanceId, AppLogStore.CAT_APP, tag, lines.toString());
+            } finally {
+                request.finish();
+            }
         }
     }
 

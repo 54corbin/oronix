@@ -407,7 +407,8 @@ PTY_JAVA_SRCS := $(addprefix app/java/today/honkai/oronix/, \
 	I18n.java PulseServer.java PtyBridge.java \
 	core/PosixFs.java core/AppLogStore.java core/SharedServiceLease.java core/GuestConfigLogic.java \
 	platform/GuestLaunchSpec.java platform/GuestProcess.java platform/GuestProcessLauncher.java platform/JanuxBinary.java platform/JanuxArgvBuilder.java \
-	platform/GuestEnvProbe.java platform/GuestEnvBuilder.java platform/TerminalSessionManager.java platform/TermServer.java)
+	platform/GuestEnvProbe.java platform/GuestEnvBuilder.java platform/TerminalSessionManager.java platform/TermServer.java \
+	platform/InstanceLifecycleState.java platform/SessionTasks.java platform/SessionResourceStack.java platform/AppLaunchLifecycle.java)
 
 build/gen/today/honkai/oronix/S.java: $(I18N_INPUTS)
 	$(MAKE) i18n JAVA_HOME="$(JDK_DIR)"

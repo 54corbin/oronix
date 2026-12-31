@@ -1,154 +1,125 @@
 package today.honkai.oronix.platform;
 
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 
-/** One entry from service submission through rollback or reader completion. */
-final class AppLaunchLifecycle<P> {
-    private enum Phase { QUEUED, STARTING_INSTANCE, PREPARING, SPAWNING, RUNNING, STOPPING }
+/** A single GUI request. The service owns dispatch and rollback until the reader takes over. */
+class AppLaunchLifecycle<P> extends SessionTasks.Task {
+    private enum Phase { QUEUED, STARTING_INSTANCE, PREPARING, SPAWNING, RUNNING, STOPPING, FINISHED }
 
-    static final class Request<P> {
-        final int token;
-        final String instanceId, appKey;
-        private final CompletableFuture<Void> done = new CompletableFuture<>();
-        private Phase phase = Phase.QUEUED;
-        private Runnable revoke;
-        private P running;
-
-        Request(int token, String instanceId, String appKey) {
-            this.token = token;
-            this.instanceId = instanceId;
-            this.appKey = appKey;
-        }
-    }
-
-    private final Map<Integer, Request<P>> entries = new LinkedHashMap<>();
+    final String appKey;
+    private final InstanceLifecycleState<?> lifecycle;
     private final Consumer<P> stop;
-    private int nextToken = 1;
+    private final IntConsumer aborted;
+    private Phase phase = Phase.QUEUED;
+    private Runnable revoke;
+    private P running;
 
-    AppLaunchLifecycle(Consumer<P> stop) { this.stop = stop; }
-
-    synchronized Request<P> submit(String instanceId, String appKey) {
-        int token = nextToken++;
-        Request<P> request = new Request<>(token, instanceId, appKey);
-        entries.put(token, request);
-        return request;
+    AppLaunchLifecycle(InstanceLifecycleState<?> lifecycle, String id, String appKey,
+                       Consumer<P> stop, IntConsumer aborted) {
+        super(id);
+        this.lifecycle = lifecycle;
+        this.appKey = appKey;
+        this.stop = stop;
+        this.aborted = aborted;
     }
 
-    synchronized Request<P> claim(int token) {
-        Request<P> r = entries.get(token);
-        if (r == null || r.phase != Phase.QUEUED) return null;
-        r.phase = Phase.STARTING_INSTANCE;
-        return r;
-    }
-
-    synchronized boolean active(Request<P> r) {
-        return entries.get(r.token) == r && r.phase != Phase.STOPPING;
-    }
-
-    synchronized boolean bind(Request<P> r) {
-        if (!active(r) || r.phase != Phase.STARTING_INSTANCE) return false;
-        r.phase = Phase.PREPARING;
+    synchronized boolean claim() {
+        if (phase != Phase.QUEUED) return false;
+        phase = Phase.STARTING_INSTANCE;
         return true;
     }
 
-    /** Publish window metadata and commit to fork in the same transition as cancellation. */
-    synchronized boolean beginSpawn(Request<P> r, Supplier<Runnable> register) {
-        if (!active(r) || r.phase != Phase.PREPARING) return false;
-        r.revoke = register.get();
-        r.phase = Phase.SPAWNING;
+    synchronized boolean active() {
+        return phase != Phase.STOPPING && phase != Phase.FINISHED
+            && (owner == null || owner.current(instanceId));
+    }
+
+    synchronized boolean bind(SessionTasks tasks) {
+        if (phase != Phase.STARTING_INSTANCE || !tasks.admit(this)) return false;
+        phase = Phase.PREPARING;
         return true;
     }
 
-    /** Publish only if the reader starts. Its finish cannot race publication. */
-    synchronized boolean publish(Request<P> r, P running, Runnable startReader) {
-        if (!active(r) || r.phase != Phase.SPAWNING) return false;
-        startReader.run();
-        r.running = running;
-        r.phase = Phase.RUNNING;
+    synchronized boolean beginSpawn(Supplier<Runnable> register) {
+        if (phase != Phase.PREPARING || !active()) return false;
+        revoke = register.get();
+        phase = Phase.SPAWNING;
         return true;
     }
 
-    synchronized List<P> running(String instanceId) {
-        List<P> result = new ArrayList<>();
-        for (Request<P> r : entries.values()) {
-            if (r.running == null) continue;
-            if (instanceId == null || instanceId.isEmpty() || instanceId.equals(r.instanceId)) result.add(r.running);
+    synchronized boolean publish(P child, Runnable startReader) {
+        synchronized (lifecycle) {
+            if (phase != Phase.SPAWNING || !active()) return false;
+            startReader.run();
+            running = child;
+            phase = Phase.RUNNING;
+            return true;
         }
-        return result;
     }
 
-    synchronized boolean fail(int token) {
-        Request<P> r = entries.get(token);
-        if (r == null || r.running != null) return false;
-        revoke(r);
-        finish(r);
-        return r.phase != Phase.STOPPING;
+    synchronized P running() { return running; }
+
+    /** An abort from a duplicate or stale service command has no authority after claim. */
+    synchronized boolean reject() {
+        return phase == Phase.QUEUED && fail();
     }
 
-    /** A successful launcher may leave both a pending window and a live log pipe. */
-    synchronized boolean exited(Request<P> r, boolean success) {
-        if (!success) revoke(r);
-        return active(r);
+    synchronized boolean fail() {
+        if (running != null || phase == Phase.FINISHED) return false;
+        boolean report = phase != Phase.STOPPING;
+        try {
+            revoke();
+        } finally {
+            finish();
+        }
+        return report;
     }
 
-    /** Only the startup owner or reader retires an in-flight process. */
-    synchronized void finish(Request<P> r) {
-        if (!entries.remove(r.token, r)) return;
-        r.running = null;
-        r.done.complete(null);
+    /** Success leaves the registration eligible while descendants inherit the log pipe. */
+    synchronized boolean exited(boolean success) {
+        if (!success || !active()) revoke();
+        return active();
     }
 
-    private void revoke(Request<P> r) {
-        if (r.revoke == null) return;
-        r.revoke.run();
-        r.revoke = null;
+    synchronized void finish() {
+        if (phase == Phase.FINISHED) return;
+        phase = Phase.FINISHED;
+        running = null;
+        if (owner == null) lifecycle.drop(this);
+        else owner.remove(this);
+        done.complete(null);
     }
 
-    boolean cancel(int token) { return stop(token) != null; }
-
-    // A successful launcher can exit before the shortcut dialog has a window.
-    // The dialog still holds its original request, never a global tombstone.
-    void cancel(Request<P> request) {
-        if (cancel(request.token)) return;
-        synchronized (this) { revoke(request); }
+    private void revoke() {
+        if (revoke == null) return;
+        Runnable action = revoke;
+        revoke = null;
+        action.run();
     }
 
-    private Phase stop(int token) {
-        P running;
-        Phase previous;
+    @Override void requestStop() {
+        Phase prior = stop();
+        if (prior == Phase.PREPARING || prior == Phase.SPAWNING) aborted.accept(token);
+    }
+
+    boolean cancelRequest() { return stop() != null; }
+
+    private Phase stop() {
+        P child;
+        Phase prior;
         synchronized (this) {
-            Request<P> r = entries.get(token);
-            if (r == null || r.phase == Phase.STOPPING) return null;
-            previous = r.phase;
-            r.phase = Phase.STOPPING;
-            revoke(r);
-            running = r.running;
-            if (previous != Phase.SPAWNING && running == null) finish(r);
+            // A shortcut may still be waiting for a background window after reader completion.
+            revoke();
+            if (phase == Phase.FINISHED || phase == Phase.STOPPING) return null;
+            prior = phase;
+            phase = Phase.STOPPING;
+            child = running;
+            // Once bound, even preparation can be using the runtime directory.
+            if (owner == null) finish();
         }
-        if (running != null) stop.accept(running);
-        return previous;
-    }
-
-    void stopAll(String instanceId, IntConsumer aborted) {
-        List<Request<P>> bound = new ArrayList<>();
-        synchronized (this) {
-            // A queued command or the starter itself may belong to the next session.
-            for (Request<P> r : entries.values()) {
-                if (instanceId.equals(r.instanceId) && r.phase != Phase.QUEUED
-                        && r.phase != Phase.STARTING_INSTANCE) bound.add(r);
-            }
-        }
-        for (Request<P> r : bound) {
-            Phase prior = stop(r.token);
-            if (prior == Phase.PREPARING || prior == Phase.SPAWNING) aborted.accept(r.token);
-        }
-        for (Request<P> r : bound) r.done.join();
+        if (child != null) stop.accept(child);
+        return prior;
     }
 }

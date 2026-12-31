@@ -256,9 +256,8 @@ public final class ShortcutLaunchActivity extends Activity {
         if (app.desktopWm) {
             WaylandServer.setForeground(this, true);
             main.postDelayed(timeoutTask, LAUNCH_TIMEOUT_MS);
-            LinuxService.ensureInstanceRunning(this, inst.id, ready -> {
+            LinuxService.ensureInstanceRunning(this, inst.id, session -> {
                 if (!isActive() || isFinishing() || isDestroyed()) return;
-                SessionManager.InstanceSession session = ready ? SessionManager.getRunningSession(inst.id) : null;
                 if (session != null) prepareDesktop(session, desktopWmCmd);
                 else showFailure(I18n.t(S.svc_err_inst_start_failed), "");
             });

@@ -268,7 +268,6 @@ public final class TerminalActivity extends Activity {
             TerminalSessionManager.attachOrStartDedicated(this, dedicatedTermId, inst, app, intentData, dedicatedUi);
         } else {
             sharedUi = createSharedUi(inst.id);
-            TerminalSessionManager.registerSharedUi(sharedUi);
             LinuxService.ensureTerminal(this, inst.id, url -> {
                 if (isFinishing() || isDestroyed()) return;
                 if (url == null) {
@@ -448,7 +447,7 @@ public final class TerminalActivity extends Activity {
             dedicatedUi = null;
         }
         if (sharedUi != null) {
-            TerminalSessionManager.unregisterSharedUi(sharedUi);
+            TerminalSessionManager.detachSharedUi(sharedUi);
             sharedUi = null;
         }
         if (webView != null) {

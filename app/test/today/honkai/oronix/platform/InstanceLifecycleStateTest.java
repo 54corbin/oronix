@@ -1,5 +1,7 @@
 package today.honkai.oronix.platform;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -174,6 +176,59 @@ public final class InstanceLifecycleStateTest {
         check(!state.isStoppingOrActive(ID) && !state.isStoppingOrActive("B"), "both retired");
     }
 
+    private static void testScheduledStop() {
+        InstanceLifecycleState<Object> state = new InstanceLifecycleState<>();
+        ArrayDeque<Runnable> worker = new ArrayDeque<>();
+        List<Object> signals = new ArrayList<>();
+        class Batch implements InstanceLifecycleState.StopBatch<Object> {
+            final List<Object> owned = new ArrayList<>();
+            @Override public void signal(Object session) {
+                check(!Thread.holdsLock(state), "stop signal under lifecycle lock");
+                owned.add(session);
+                signals.add(session);
+            }
+            @Override public void run() {
+                check(!Thread.holdsLock(state), "wait under lifecycle lock");
+                for (Object s : owned) state.finishStop(ID, s);
+            }
+        }
+
+        // RESTART detaches on receipt. STOP arrives while the old generation is
+        // draining and must execute after the restart's queued start.
+        Object old = start(state, ID);
+        state.scheduleStop(ID, worker::add, () -> true, new Batch());
+        worker.add(() -> start(state, ID));
+        check(state.state(ID) == State.STOPPING && signals.equals(List.of(old)), "deferred initial stop");
+        state.scheduleStop(ID, worker::add, () -> true, new Batch());
+        check(signals.equals(List.of(old)), "second stop took old teardown");
+        worker.remove().run();
+        worker.remove().run();
+        Object replacement = state.getRunningSession(ID);
+        check(replacement != null && replacement != old, "restart did not publish");
+        worker.remove().run();
+        check(signals.equals(List.of(old, replacement)) && state.state(ID) == State.STOPPED,
+            "STOP following RESTART left the replacement running");
+
+        state.beginStart(ID);
+        state.scheduleStop(ID, worker::add, () -> true, new Batch());
+        check(!state.commitStart(ID, new Object()), "stop during startup allowed publication");
+        state.abortStart(ID);
+        Object fresh = start(state, ID);
+        worker.remove().run();
+        check(state.getRunningSession(ID) == fresh, "startup cancellation retargeted a later generation");
+
+        state.scheduleStop(null, worker::add, () -> false, new Batch());
+        Object other = start(state, "B");
+        worker.remove().run();
+        check(state.state(ID) == State.STOPPED && state.getRunningSession("B") == other,
+            "destroyed worker lost its detached owner or stopped another service's session");
+
+        state.scheduleStop(ID, worker::add, () -> true, new Batch());
+        Object queued = start(state, ID);
+        worker.remove().run();
+        check(signals.equals(List.of(old, replacement, fresh, queued)), "queued start escaped FIFO stop");
+    }
+
     public static void main(String[] args) throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
@@ -183,6 +238,7 @@ public final class InstanceLifecycleStateTest {
             testTimeoutAndInterruption(pool);
             testFailedCleanup();
             testConcurrentStopAll(pool);
+            testScheduledStop();
         } finally {
             pool.shutdownNow();
         }

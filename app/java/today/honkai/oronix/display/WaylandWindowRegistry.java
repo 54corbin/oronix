@@ -7,6 +7,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.SparseArray;
 import android.view.Surface;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
@@ -30,7 +31,7 @@ public final class WaylandWindowRegistry {
     static final SparseArray<WindowEntry> WINDOWS = new SparseArray<>();
     static final SparseArray<Integer> POPUP_WIN = new SparseArray<>();
     static final WindowTaskMatcher.PendingQueue<PendingLaunch> PENDING_LAUNCHES =
-        new WindowTaskMatcher.PendingQueue<>(WaylandServer::currentGeneration);
+        new WindowTaskMatcher.PendingQueue<>(WaylandServer::currentGeneration, PendingLaunch::isCurrentSession);
     static final CopyOnWriteArrayList<WaylandServer.WindowListener> WIN_LISTENERS = new CopyOnWriteArrayList<>();
 
     private static final ExecutorService INST_RESOLVE_EXEC = Executors.newSingleThreadExecutor(r -> {
@@ -117,11 +118,22 @@ public final class WaylandWindowRegistry {
         final String appKey, title;
         final Bitmap icon;
 
-        PendingLaunch(long generation, String instanceId, String appKey, String wmClass, String execBase, String title, Bitmap icon) {
-            super(generation, instanceId, wmClass, execBase, SystemClock.elapsedRealtime());
+        // A successful launcher can finish before its first window. Keep the identity
+        // for splash handoff without keeping a stopped session's infrastructure alive.
+        private final WeakReference<SessionManager.InstanceSession> session;
+
+        PendingLaunch(long generation, SessionManager.InstanceSession session,
+                      String appKey, String wmClass, String execBase, String title, Bitmap icon) {
+            super(generation, session.id, wmClass, execBase, SystemClock.elapsedRealtime());
+            this.session = new WeakReference<>(session);
             this.appKey = appKey != null ? appKey : "";
             this.title = title != null ? title : "";
             this.icon = icon;
+        }
+
+        boolean isCurrentSession() {
+            SessionManager.InstanceSession owner = session.get();
+            return owner != null && owner == SessionManager.getRunningSession(instanceId);
         }
     }
 
@@ -581,9 +593,10 @@ public final class WaylandWindowRegistry {
     }
 
     public static WindowTaskMatcher.PendingRegistration registerPendingLaunch(
-            long generation, String instanceId, String appKey,
+            long generation, SessionManager.InstanceSession session, String appKey,
             String wmClass, String execBase, String title, Bitmap icon) {
-        return PENDING_LAUNCHES.add(new PendingLaunch(generation, instanceId, appKey, wmClass, execBase, title, icon));
+        return PENDING_LAUNCHES.add(new PendingLaunch(
+            generation, session, appKey, wmClass, execBase, title, icon));
     }
 
     public static void onServerStarted() {
