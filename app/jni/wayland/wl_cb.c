@@ -240,8 +240,7 @@ static int deliver_cb(JNIEnv *env, const struct java_cb *cb) {
         }
     }
 
-    error = 0;
-    if ((a || bytes) && !cb_active()) goto out;
+    if (!cb_active()) { error = ECANCELED; goto out; }
     jint id = cb->win_id;
     switch (cb->kind) {
     case CB_OPEN:
@@ -327,9 +326,9 @@ static int deliver_cb(JNIEnv *env, const struct java_cb *cb) {
         (*env)->CallStaticVoidMethod(env, g_cls, g_mid_wm_host_action, (jlong)cb->owner_token, id, cb->i0);
         break;
     }
-    if ((*env)->ExceptionCheck(env)) error = EIO;
+    error = (*env)->ExceptionCheck(env) ? EIO : 0;
 out:
-    if (error) (*env)->ExceptionClear(env);
+    if (error && error != ECANCELED) (*env)->ExceptionClear(env);
     if (a) (*env)->DeleteLocalRef(env, a);
     if (b) (*env)->DeleteLocalRef(env, b);
     if (bytes) (*env)->DeleteLocalRef(env, bytes);
@@ -351,14 +350,17 @@ void drain_cbs(JNIEnv *env) {
     pthread_mutex_unlock(&g_lock);
 
     int i = 0;
-    for (; i < count && cb_active(); i++) {
+    for (; i < count; i++) {
         int error = env && g_cls ? deliver_cb(env, &batch[i]) : EIO;
-        free(batch[i].bytes);
+        if (error == ECANCELED) break;
         if (error) {
             pthread_mutex_lock(&g_lock);
             cb_fail_locked(batch[i].kind, error);
+            int fatal = g_cb_error;
             pthread_mutex_unlock(&g_lock);
+            if (fatal) break;
         }
+        free(batch[i].bytes);
     }
     for (; i < count; i++) free(batch[i].bytes);
 
