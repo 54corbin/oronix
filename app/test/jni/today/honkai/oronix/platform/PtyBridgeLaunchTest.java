@@ -726,10 +726,8 @@ public final class PtyBridgeLaunchTest {
                 seen.get(2, TimeUnit.SECONDS);
                 check(child.requestStop(), "cannot stop daemon during output");
                 check(child.awaitExit() == 38, "daemon stop lost TERM exit");
-                CompletableFuture<Void> completion = CompletableFuture.runAsync(child::awaitCompletion);
-                check(!completion.isDone(), "teardown skipped active reader");
-                release.complete(null);
-                completion.get(2, TimeUnit.SECONDS);
+                new TeardownCheck(child::awaitCompletion).waitsFor(() -> release.complete(null),
+                    "teardown skipped active reader");
                 reader.get(2, TimeUnit.SECONDS);
             } finally {
                 release.complete(null);
@@ -867,6 +865,6 @@ public final class PtyBridgeLaunchTest {
         testDaemonReaders();
         Map<String, String> before = launchFds();
         TerminalSessionTest.run(new GuestLaunchSpec(root, shell, binds, true, null, false, null));
-        checkLaunchFds(before, "terminal manager");
+        checkLaunchFds(before, "terminal and GUI managers");
     }
 }

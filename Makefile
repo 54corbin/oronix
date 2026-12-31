@@ -408,7 +408,7 @@ PTY_JAVA_SRCS := $(addprefix app/java/today/honkai/oronix/, \
 	core/PosixFs.java core/AppLogStore.java core/SharedServiceLease.java core/GuestConfigLogic.java \
 	platform/GuestLaunchSpec.java platform/GuestProcess.java platform/GuestProcessLauncher.java platform/JanuxBinary.java platform/JanuxArgvBuilder.java \
 	platform/GuestEnvProbe.java platform/GuestEnvBuilder.java platform/TerminalSessionManager.java platform/TermServer.java \
-	platform/InstanceLifecycleState.java platform/SessionTasks.java platform/SessionResourceStack.java platform/AppLaunchLifecycle.java)
+	platform/InstanceLifecycleState.java platform/SessionTasks.java platform/SessionResourceStack.java platform/AppLaunchLifecycle.java platform/AppProcessRunner.java)
 
 build/gen/today/honkai/oronix/S.java: $(I18N_INPUTS)
 	$(MAKE) i18n JAVA_HOME="$(JDK_DIR)"
@@ -426,6 +426,7 @@ test-ptybridge-jni: build/host/libjanux.so build/gen/today/honkai/oronix/S.java
 	@mkdir -p build/jni-headers build/jni-test-classes
 	"$(JDK_DIR)/bin/javac" --release 11 -h build/jni-headers -d build/jni-test-classes -sourcepath app/java \
 		$$(find app/test/stubs/java -name '*.java') build/gen/today/honkai/oronix/S.java $(PTY_JAVA_SRCS) \
+		app/test/today/honkai/oronix/platform/TeardownCheck.java \
 		$(wildcard app/test/jni/today/honkai/oronix/platform/*.java)
 	$(CC) $(HOST_JNI_CFLAGS) -Wno-error=unused-function -include build/jni-headers/today_honkai_oronix_PtyBridge.h \
 		app/jni/pty/ptybridge.c -o build/host/libptybridge.so

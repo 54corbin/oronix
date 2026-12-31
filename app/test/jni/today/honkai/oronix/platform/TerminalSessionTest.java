@@ -3,8 +3,11 @@ package today.honkai.oronix.platform;
 import android.app.Activity;
 import android.content.res.AssetManager;
 import android.net.Uri;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -13,22 +16,25 @@ import java.util.concurrent.TimeUnit;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.Instance;
+import today.honkai.oronix.distro.InstanceStore;
+import today.honkai.oronix.platform.AppProcessRunner.Launch;
 import today.honkai.oronix.platform.SessionManager.InstanceSession;
 
-/** Exercise real manager, sockets, Janux and PTY with a host Activity and service boundary. */
+/** Exercise both production managers, sockets, Janux and PTY with a host Activity and service boundary. */
 final class TerminalSessionTest {
     private static void check(boolean ok, String message) {
         if (!ok) throw new AssertionError(message);
     }
 
     private static class Ui extends Activity implements TerminalSessionManager.DedicatedTerminalUi,
-            TerminalSessionManager.SharedTerminalUi {
+            TerminalSessionManager.SharedTerminalUi, InstanceStore {
         final BlockingQueue<String> events = new LinkedBlockingQueue<>();
         final Instance instance = new Instance();
 
         Ui() { getApplicationInfo().nativeLibraryDir = System.getProperty("oronix.test.libdir"); }
 
         @Override public Activity activity() { return this; }
+        @Override public Instance instance() { return instance; }
         @Override public String instanceId() { return instance.id; }
         @Override public boolean isAlive() { return true; }
         @Override public AssetManager getAssets() { return new AssetManager(); }
@@ -44,12 +50,120 @@ final class TerminalSessionTest {
             return TerminalSessionManager.startDedicated(this, instance, new AppCatalog.LinuxApp(script), null, this);
         }
 
+        Launch submit(String script) {
+            instance.app = new AppCatalog.LinuxApp(script);
+            return AppProcessRunner.submitLaunch(instance.id, instance.app.key);
+        }
+
+        Launch launch(String script) {
+            Launch request = submit(script);
+            AppProcessRunner.launchAppByKey(this, request.token(), inst -> SessionManager.getRunningSession(inst.id));
+            return request;
+        }
+
         boolean reattach(int id) { return TerminalSessionManager.attachDedicatedUi(id, null, this); }
 
         String next() throws Exception {
             String event = events.poll(3, TimeUnit.SECONDS);
             check(event != null, "missing terminal event");
             return event;
+        }
+    }
+
+    private static final class GuiEvents implements AppProcessRunner.LaunchListener {
+        final BlockingQueue<String> events = new LinkedBlockingQueue<>();
+
+        @Override public void onAppExited(int token, int code, String tail) {
+            events.add(token + "/" + code + "/" + tail);
+        }
+
+        @Override public void onLaunchError(int token, String error) {
+            events.add(token + "/error/" + error);
+        }
+
+        void expectExit(Launch request, int code, String tail) throws Exception {
+            String event = events.poll(3, TimeUnit.SECONDS);
+            check((request.token() + "/" + code + "/" + tail).equals(event), "unexpected GUI event: " + event);
+        }
+    }
+
+    private static void awaitAppLine(String id, String text) throws Exception {
+        CompletableFuture<Void> seen = new CompletableFuture<>();
+        Runnable observe = () -> {
+            for (String line : AppLogStore.recentLines(id, AppLogStore.CAT_APP, 1)) {
+                if (line.endsWith("] " + text)) seen.complete(null);
+            }
+        };
+        AppLogStore.addListener(observe);
+        try {
+            observe.run();
+            seen.get(3, TimeUnit.SECONDS);
+        } finally {
+            AppLogStore.removeListener(observe);
+        }
+    }
+
+    private static void testGuiLaunches(Ui ui, InstanceSession owner, GuiEvents gui) throws Exception {
+        Launch queued = ui.submit("exit 1");
+        check(AppProcessRunner.stopApp(queued.token()), "queued GUI cancellation rejected");
+        AppProcessRunner.launchAppByKey(ui, queued.token(), inst -> {
+            throw new AssertionError("cancelled GUI request reached instance startup");
+        });
+        Launch starting = ui.submit("exit 2");
+        AppProcessRunner.launchAppByKey(ui, starting.token(), inst -> {
+            check(AppProcessRunner.stopApp(starting.token()), "pre-fork GUI cancellation rejected");
+            return owner;
+        });
+        check(queued.done.isDone() && starting.done.isDone() && gui.events.isEmpty(),
+            "cancelled request left work or reported failure");
+
+        Launch fast = ui.launch("printf gui-tail; exit 37");
+        gui.expectExit(fast, 37, "gui-tail");
+        fast.done.get(3, TimeUnit.SECONDS);
+    }
+
+    private static void testJointTeardown(Ui fresh, InstanceSession owner) throws Exception {
+        GuiEvents gui = new GuiEvents();
+        AppProcessRunner.addLaunchListener(gui);
+        CompletableFuture<Void> created = new CompletableFuture<>(), release = new CompletableFuture<>();
+        Ui starting = new Ui() {
+            @Override public AssetManager getAssets() {
+                created.complete(null);
+                release.join();
+                return super.getAssets();
+            }
+        };
+        Path fifo = Path.of(owner.spec.rootfsPath, "tmp/log-release");
+        try (FileChannel control = FileChannel.open(fifo, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            testGuiLaunches(fresh, owner, gui);
+
+            // Release one log line only after the exit event. Closing the FIFO at the
+            // end lets the descendant exit after teardown interrupted the log reader.
+            Launch background = fresh.launch("(read -r go; echo gui-late; read -r end) < /tmp/log-release & exit 0");
+            gui.expectExit(background, 0, "");
+            check(AppProcessRunner.listRunningApps(owner.id).isEmpty(), "reaped launcher listed as live");
+            control.write(ByteBuffer.wrap(new byte[]{'\n'}));
+            awaitAppLine(owner.id, "gui-late");
+
+            Launch running = fresh.launch("trap 'echo caught; exit 37' TERM; echo gui-ready; while :; do :; done");
+            awaitAppLine(owner.id, "gui-ready");
+            List<AppProcessRunner.RunningAppInfo> live = AppProcessRunner.listRunningApps(owner.id);
+            check(live.size() == 1 && live.get(0).token == running.token(), "wrong live GUI launcher");
+
+            starting.start("read -r input");
+            created.get(3, TimeUnit.SECONDS);
+            TeardownCheck stopped = new TeardownCheck(owner::stop);
+            check("closed".equals(starting.next()), "stop did not detach UI");
+            check("closed".equals(fresh.next()), "did not signal all terminals before waiting");
+            gui.expectExit(running, 37, "gui-ready\ncaught");
+            running.done.get(3, TimeUnit.SECONDS);
+            background.done.get(3, TimeUnit.SECONDS);
+            stopped.waitsFor(() -> release.complete(null), "instance stop skipped in-flight fork");
+            check(owner.tasks.snapshot(SessionTasks.Task.class).isEmpty() && gui.events.isEmpty(),
+                "joint teardown left tasks or duplicate events");
+        } finally {
+            release.complete(null);
+            AppProcessRunner.removeLaunchListener(gui);
         }
     }
 
@@ -137,38 +251,11 @@ final class TerminalSessionTest {
                 && fresh.events.isEmpty() && TerminalSessionManager.terminalPids().length == 1,
                 "late request affected new generation");
 
-            CompletableFuture<Void> created = new CompletableFuture<>(), release = new CompletableFuture<>();
-            Ui starting = new Ui() {
-                @Override public AssetManager getAssets() {
-                    created.complete(null);
-                    release.join();
-                    return super.getAssets();
-                }
-            };
-            starting.start("read -r input");
-            created.get(3, TimeUnit.SECONDS);
-            AppLaunchLifecycle<GuestProcess> gui = SessionManager.SESSIONS.submit(new AppLaunchLifecycle<>(
-                SessionManager.SESSIONS, instance, "gui", GuestProcess::requestStop,
-                token -> { throw new AssertionError("aborted published process"); }));
-            check(gui.claim() && gui.bind(replacement.tasks) && gui.beginSpawn(() -> () -> {}), "GUI not admitted");
-            GuestProcess child = GuestProcessLauncher.preparePipe(first, spec, "while :; do :; done").get();
-            check(gui.publish(child, () -> {}), "GUI not published");
-            CompletableFuture<Void> stopped = CompletableFuture.runAsync(replacement::stop);
-            try {
-                check("closed".equals(starting.next()), "stop did not detach UI");
-                check("closed".equals(fresh.next()), "did not signal all terminals before waiting");
-                CompletableFuture.supplyAsync(child::awaitExit).get(3, TimeUnit.SECONDS);
-                child.finishOutput();
-                gui.finish();
-                check(!stopped.isDone(), "instance stop skipped in-flight fork");
-            } finally {
-                release.complete(null);
-            }
-            stopped.get(3, TimeUnit.SECONDS);
+            testJointTeardown(fresh, replacement);
             check(TerminalSessionManager.terminalPids().length == 0, "late child published after stop");
         } finally {
             for (InstanceSession session : SessionManager.SESSIONS.snapshotRunning()) session.stop();
         }
-        System.out.println("PASS 3L: PTY replay, session isolation, stale callbacks and joint GUI/terminal teardown");
+        System.out.println("PASS 3L: PTY replay, session isolation, GUI cancellation, exit tails, inherited logs and joint teardown");
     }
 }

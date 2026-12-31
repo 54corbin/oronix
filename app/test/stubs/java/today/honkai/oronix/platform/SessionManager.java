@@ -2,7 +2,7 @@ package today.honkai.oronix.platform;
 
 import android.content.Context;
 
-/** Host-only session boundary around the real terminal manager, transport and JNI. */
+/** Host-only session boundary around the production app and terminal managers. */
 public final class SessionManager {
     static final InstanceLifecycleState<InstanceSession> SESSIONS = new InstanceLifecycleState<>();
 
@@ -21,8 +21,9 @@ public final class SessionManager {
         }
 
         boolean current() { return getRunningSession(id) == this; }
-        InstanceSession display() { return this; }
-        boolean prepareTerminal() { return current(); }
+        private final WaylandSession display = new WaylandSession(
+            WaylandSession.Binding.BUILTIN, this::current, () -> 1L, () -> 1L);
+        WaylandSession display() { return display; }
         GuestLaunchSpec captureLaunchSpec(Context ctx) { return current() ? spec : null; }
 
         void stop() {

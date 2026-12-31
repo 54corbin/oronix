@@ -103,12 +103,11 @@ public final class AppLaunchLifecycleTest {
         SessionResourceStack waits = a.requestStop();
         check(actions.size() == 4 && actions.containsAll(List.of("first", "revoke",
             "abort " + preparing.token, "abort " + creating.token)), "incomplete fanout " + actions);
-        CompletableFuture<Void> drain = CompletableFuture.runAsync(waits::close);
         check(!running.exited(true), "lost user stop");
         running.finish();
-        check(!creating.fail() && !drain.isDone(), "teardown skipped active preparation");
-        check(!preparing.fail(), "late spawn failed twice");
-        drain.get(2, TimeUnit.SECONDS);
+        check(!creating.fail(), "cancelled fork reported failure");
+        new TeardownCheck(waits::close).waitsFor(() -> check(!preparing.fail(), "late spawn failed twice"),
+            "teardown skipped active preparation");
         sessions.finishStop("A", first);
         check("second".equals(other.running()) && other.active(), "cross-instance teardown");
         SessionTasks replacement = new SessionTasks(sessions, start("A"));
@@ -129,10 +128,7 @@ public final class AppLaunchLifecycleTest {
         SessionResourceStack waits = tasks.requestStop();
         check(actions.equals(List.of("stop IPC and WM")), "desktop stop not requested");
         check(tasks.attachDesktop("A", () -> {}) == null, "desktop attached during teardown");
-        CompletableFuture<Void> drain = CompletableFuture.runAsync(waits::close);
-        check(!drain.isDone(), "did not wait for queued desktop teardown");
-        release.run();
-        drain.get(2, TimeUnit.SECONDS);
+        new TeardownCheck(waits::close).waitsFor(release, "did not wait for queued desktop teardown");
         sessions.finishStop("A", original);
         SessionTasks next = new SessionTasks(sessions, start("A"));
         check(tasks.attachDesktop("A", () -> {}) == null, "stale desktop admitted on restart");

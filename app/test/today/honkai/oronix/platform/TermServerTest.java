@@ -13,11 +13,11 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 
 public final class TermServerTest {
     private static final String WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -349,147 +349,73 @@ public final class TermServerTest {
         }
     }
 
-    private static void testStalledWrite(boolean naturalExit) throws Exception {
-        RecordingSink sink = new RecordingSink();
-        TermServer srv = new TermServer(mapAssets(Map.of()), sink);
-        Socket stalledWs = null;
-        Socket idleHttp = null;
-        try {
-            int port = srv.localPort();
-            String token = extractToken(srv);
+    private static FutureTask<Void> stallWriter(TermServer srv, Socket ws) throws Exception {
+        ws.setReceiveBufferSize(4096);
+        InputStream in = ws.getInputStream();
+        check(readHttpHeaders(in).startsWith("HTTP/1.1 101 "), "stalled ws upgraded");
+        // The server installs the active client after sending the HTTP response.
+        sendMaskedWsFrame(ws.getOutputStream(), 0x9, new byte[0]);
+        check(readWsFrame(in).opcode == 0xA, "stalled client ready");
 
-            // Open an idle HTTP socket that never finishes sending headers.
-            idleHttp = new Socket("127.0.0.1", port);
-            idleHttp.setSoTimeout(3000);
-            idleHttp.getOutputStream().write("GET /".getBytes(StandardCharsets.US_ASCII));
-            idleHttp.getOutputStream().flush();
-
-            // Open a WS client that never reads after handshake so server writes fill TCP buffers.
-            stalledWs = connectWs(port, "/ws?token=" + token);
-            stalledWs.setReceiveBufferSize(4096);
-            String hdr = readHttpHeaders(stalledWs.getInputStream());
-            check(hdr.startsWith("HTTP/1.1 101 Switching Protocols\r\n"), "stalled ws upgraded");
-
-            CountDownLatch pumping = new CountDownLatch(1);
-            CountDownLatch pumpFinished = new CountDownLatch(1);
-            AtomicBoolean stopPump = new AtomicBoolean(false);
-            AtomicLong inFlightStartNs = new AtomicLong(0L);
+        AtomicBoolean pumping = new AtomicBoolean(true);
+        FutureTask<Void> write = new FutureTask<>(() -> {
             byte[] chunk = new byte[65536];
-            Arrays.fill(chunk, (byte) 'X');
-
-            Thread writer = new Thread(() -> {
-                pumping.countDown();
-                // Loop until server.close() breaks the stalled socket.
-                while (!stopPump.get() && srv.isOpen()) {
-                    inFlightStartNs.set(System.nanoTime());
-                    srv.publishOutput(chunk, 0, chunk.length);
-                    inFlightStartNs.set(0L);
+            while (pumping.get() && srv.isOpen()) srv.publishOutput(chunk, 0, chunk.length);
+        }, null);
+        Thread writer = new Thread(write, "Test-StalledWriter");
+        writer.setDaemon(true);
+        writer.start();
+        try {
+            // The client's receive buffer is full once writeFrame waits for OP_WRITE.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (System.nanoTime() < deadline && !write.isDone()) {
+                for (StackTraceElement frame : writer.getStackTrace()) {
+                    if (frame.getMethodName().equals("select")) return write;
                 }
-                pumpFinished.countDown();
-            }, "Test-StalledWriter");
-            writer.setDaemon(true);
-            writer.start();
-
-            check(pumping.await(3, TimeUnit.SECONDS), "writer started");
-            // Wait until a single publishOutput() call actually blocks inside the TCP send buffer.
-            long blockDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-            boolean observedBlockedWrite = false;
-            while (System.nanoTime() < blockDeadline) {
-                long started = inFlightStartNs.get();
-                if (started != 0L && (System.nanoTime() - started) >= TimeUnit.MILLISECONDS.toNanos(30)) {
-                    observedBlockedWrite = true;
-                    break;
-                }
-                Thread.sleep(5);
+                Thread.yield();
             }
-            check(observedBlockedWrite, "publishOutput blocked in stalled socket write");
+            if (write.isDone()) write.get();
+            throw new AssertionError("writer never waited for socket capacity");
+        } finally {
+            pumping.set(false);
+        }
+    }
 
-            // close() must NOT block on WsConnection.writeLock even while publishOutput is writing.
-            CountDownLatch closeDone = new CountDownLatch(1);
-            Thread closer = new Thread(() -> {
-                if (naturalExit) srv.endOutput();
-                else srv.close();
-                closeDone.countDown();
-            }, "Test-Closer");
-            closer.setDaemon(true);
-            closer.start();
-
-            check(closeDone.await(3, TimeUnit.SECONDS), "server.close() did not deadlock on blocked write");
-            stopPump.set(true);
-            check(pumpFinished.await(3, TimeUnit.SECONDS), "blocked publishOutput unblocked after close()");
-
+    private static void testStalledWrite(boolean naturalExit) throws Exception {
+        try (TermServer srv = new TermServer(mapAssets(Map.of()), new RecordingSink());
+                Socket idle = new Socket("127.0.0.1", srv.localPort());
+                Socket ws = connectWs(srv.localPort(), "/ws?token=" + extractToken(srv))) {
+            idle.setSoTimeout(3000);
+            idle.getOutputStream().write("GET /".getBytes(StandardCharsets.US_ASCII));
+            FutureTask<Void> write = stallWriter(srv, ws);
+            CompletableFuture.runAsync(naturalExit ? srv::endOutput : srv::close).get(3, TimeUnit.SECONDS);
+            write.get(3, TimeUnit.SECONDS);
             if (naturalExit) srv.close();
-            // Idle non-WS HTTP socket must also have been closed by server.close().
-            boolean idleClosed = false;
+
+            // The unfinished HTTP handshake must also be closed.
             try {
-                idleClosed = (idleHttp.getInputStream().read() < 0);
+                check(idle.getInputStream().read() < 0, "idle HTTP socket left open");
             } catch (java.net.SocketTimeoutException timeout) {
                 throw new AssertionError("idle connection left open", timeout);
-            } catch (IOException expected) {
-                idleClosed = true;
+            } catch (IOException reset) {
+                // A reset also closes the connection.
             }
-            check(idleClosed, "idle HTTP socket closed on server.close()");
-        } finally {
-            srv.close();
-            if (stalledWs != null) try { stalledWs.close(); } catch (IOException ignored) {}
-            if (idleHttp != null) try { idleHttp.close(); } catch (IOException ignored) {}
         }
     }
 
     private static void testReplacementWsUnblocksStalledWrite() throws Exception {
-        RecordingSink sink = new RecordingSink();
-        try (TermServer srv = new TermServer(mapAssets(Map.of()), sink)) {
-            int port = srv.localPort();
-            String token = extractToken(srv);
-
-            try (Socket ws1 = connectWs(port, "/ws?token=" + token)) {
-                ws1.setReceiveBufferSize(4096);
-                String hdr1 = readHttpHeaders(ws1.getInputStream());
-                check(hdr1.startsWith("HTTP/1.1 101 Switching Protocols\r\n"), "ws1 upgraded");
-
-                CountDownLatch writeEntered = new CountDownLatch(1);
-                CountDownLatch writeReturned = new CountDownLatch(1);
-                AtomicBoolean stopPump = new AtomicBoolean(false);
-                AtomicLong inFlightStartNs = new AtomicLong(0L);
-                byte[] chunk = new byte[65536];
-                Arrays.fill(chunk, (byte) 'Y');
-
-                Thread writer = new Thread(() -> {
-                    writeEntered.countDown();
-                    while (!stopPump.get() && srv.isOpen()) {
-                        inFlightStartNs.set(System.nanoTime());
-                        srv.publishOutput(chunk, 0, chunk.length);
-                        inFlightStartNs.set(0L);
-                    }
-                    writeReturned.countDown();
-                }, "Test-ReplaceWriter");
-                writer.setDaemon(true);
-                writer.start();
-
-                check(writeEntered.await(3, TimeUnit.SECONDS), "writer started");
-                long blockDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-                boolean observedBlockedWrite = false;
-                while (System.nanoTime() < blockDeadline) {
-                    long started = inFlightStartNs.get();
-                    if (started != 0L && (System.nanoTime() - started) >= TimeUnit.MILLISECONDS.toNanos(30)) {
-                        observedBlockedWrite = true;
-                        break;
-                    }
-                    Thread.sleep(5);
-                }
-                check(observedBlockedWrite, "ws1 publishOutput blocked before replacement");
-
-                // Connecting ws2 must not deadlock waiting for ws1's writeLock.
-                try (Socket ws2 = connectWs(port, "/ws?token=" + token)) {
-                    stopPump.set(true);
-                    InputStream in2 = new BufferedInputStream(ws2.getInputStream());
-                    String hdr2 = readHttpHeaders(in2);
-                    check(hdr2.startsWith("HTTP/1.1 101 Switching Protocols\r\n"), "ws2 upgraded during ws1 write");
-                    WsFrame first = readWsFrame(in2);
+        try (TermServer srv = new TermServer(mapAssets(Map.of()), new RecordingSink())) {
+            String path = "/ws?token=" + extractToken(srv);
+            try (Socket old = connectWs(srv.localPort(), path)) {
+                FutureTask<Void> write = stallWriter(srv, old);
+                try (Socket replacement = connectWs(srv.localPort(), path)) {
+                    InputStream in = new BufferedInputStream(replacement.getInputStream());
+                    check(readHttpHeaders(in).startsWith("HTTP/1.1 101 "), "replacement ws upgraded");
+                    WsFrame first = readWsFrame(in);
                     check(first != null && first.opcode == 2 && first.payload.length > 0, "ws2 receives scrollback");
+                    // The replacement alone must unblock the writer, before either client closes.
+                    write.get(3, TimeUnit.SECONDS);
                 }
-                srv.close();
-                check(writeReturned.await(3, TimeUnit.SECONDS), "writer exited cleanly after replacement");
             }
         }
     }
