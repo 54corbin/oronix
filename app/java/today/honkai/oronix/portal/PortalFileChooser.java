@@ -3,7 +3,9 @@ package today.honkai.oronix.portal;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.Intent;
+import android.content.res.AssetFileDescriptor;
 import android.net.Uri;
+import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -14,14 +16,11 @@ import android.system.StructStat;
 import android.util.Log;
 import android.webkit.MimeTypeMap;
 import android.widget.Toast;
-import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileDescriptor;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -77,7 +76,8 @@ final class PortalFileChooser {
         final String notifTitle;
         final Intent safIntent;
         final AtomicBoolean resultHandled = new AtomicBoolean(false);
-        final AtomicBoolean finished = new AtomicBoolean(false);
+        final PortalFileDelivery delivery;
+        private volatile CancellationSignal readSignal;
         private volatile GuestProcess backend;
         volatile PortalActivity activity;
 
@@ -85,6 +85,7 @@ final class PortalFileChooser {
                       int notifId, String notifTitle, Intent safIntent) {
             this.owner = owner;
             this.pickerId = pickerId;
+            this.delivery = new PortalFileDelivery(owner.portalDir, pickerId);
             this.handle = handle;
             this.sender = sender;
             this.notifId = notifId;
@@ -93,11 +94,27 @@ final class PortalFileChooser {
         }
 
         boolean inactive() {
-            return finished.get() || !owner.dbus.isReady();
+            return delivery.finished() || !owner.dbus.isReady();
         }
 
         void cancel(boolean emitResponse) {
-            if (!finished.compareAndSet(false, true)) return;
+            if (!delivery.finish()) return;
+            CancellationSignal signal = readSignal;
+            if (signal != null) {
+                // Cancellation may itself call into the provider. Only revocation
+                // of the destination needs to finish on the caller's thread.
+                try {
+                    Thread cancel = new Thread(() -> {
+                        PosixFs.deleteRecursive(delivery.takeStaging());
+                        try { signal.cancel(); } finally { delivery.cancelRead(); }
+                    }, "PortalCancel-" + pickerId);
+                    cancel.setDaemon(true);
+                    cancel.start();
+                } catch (Throwable failure) {
+                    // The destination is already revoked. PortalIO still owns final cleanup.
+                    Log.w(TAG, "Cannot dispatch provider cancellation", failure);
+                }
+            }
             GuestProcess child = backend;
             if (child != null && child.requestStop()) ReliabilityMonitor.markUserKilledPid(child.pid());
             PICKERS.remove(pickerId, this);
@@ -110,10 +127,14 @@ final class PortalFileChooser {
         }
 
         void complete(int code, List<String> uris, PortalActivity actToFinish) {
-            if (!finished.compareAndSet(false, true)) {
+            if (!delivery.finish()) {
                 if (actToFinish != null) MAIN.post(actToFinish::finishSafely);
                 return;
             }
+            sendResult(code, uris, actToFinish);
+        }
+
+        void sendResult(int code, List<String> uris, PortalActivity actToFinish) {
             PICKERS.remove(pickerId, this);
             owner.activeByHandle.remove(handle, this);
             owner.dbus.cancelNotif(notifId);
@@ -181,14 +202,19 @@ final class PortalFileChooser {
             req.complete(1, null, act);
             return;
         }
-        Thread worker = new Thread(() -> req.owner.handlePickerResult(req, data, act), "PortalIO-" + reqId);
-        worker.setDaemon(true);
-        worker.start();
+        try {
+            req.readSignal = new CancellationSignal();
+            Thread worker = new Thread(() -> req.owner.handlePickerResult(req, data, act), "PortalIO-" + reqId);
+            worker.setDaemon(true);
+            worker.start();
+        } catch (Throwable failure) {
+            req.complete(2, null, act);
+        }
     }
 
     static void onPickerActivityFinished(int reqId) {
         ActiveRequest req = PICKERS.get(reqId);
-        if (req != null && !req.finished.get()) req.cancel(true);
+        if (req != null) req.cancel(true);
     }
 
     void handleRequestClose(DbusCodec.Message m, String path) {
@@ -466,62 +492,47 @@ final class PortalFileChooser {
             }
             if (picked.isEmpty()) { req.complete(1, null, act); return; }
 
-            File stageDir = new File(portalDir, Integer.toString(req.pickerId));
+            File stageDir = null;
             List<String> fileUris = new ArrayList<>(picked.size());
             int stagedCount = 0;
             for (Uri u : picked) {
-                if (req.inactive()) {
-                    PosixFs.deleteRecursive(stageDir);
-                    req.complete(1, null, act);
-                    return;
-                }
+                if (req.inactive()) return;
                 String direct = SafPathResolver.resolveDirectGuestPath(
                     dbus.ctx, dbus.instanceId, u, dbus.binds);
                 if (direct != null) {
                     fileUris.add(DbusCodec.fileUri(direct));
                     continue;
                 }
-                stageDir.mkdirs();
                 String base = SafPathResolver.querySanitizedDisplayName(
-                    dbus.ctx.getContentResolver(), u, "file-" + (++stagedCount));
+                    dbus.ctx.getContentResolver(), u, "file-" + (++stagedCount), req.readSignal);
+                if (req.inactive()) return;
+                if (stageDir == null) stageDir = req.delivery.stage(dbus.ctx.getCacheDir());
                 File dest = SafPathResolver.uniqueChild(stageDir, base);
-                if (!copyFromUri(u, dest, req)) {
-                    PosixFs.deleteRecursive(stageDir);
-                    req.complete(req.inactive() ? 1 : 2, null, act);
-                    return;
+                try (AssetFileDescriptor fd = dbus.ctx.getContentResolver()
+                        .openAssetFileDescriptor(u, "r", req.readSignal)) {
+                    if (fd == null) throw new IOException("Cannot open selected file");
+                    try (InputStream in = fd.createInputStream()) {
+                        req.delivery.copy(in, dest);
+                    }
                 }
-                Os.chmod(dest.getPath(), 0444);
                 fileUris.add(DbusCodec.fileUri(GUEST_PORTAL_DIR + "/" + req.pickerId + "/" + dest.getName()));
             }
+            if (!req.delivery.publish(() -> dbus.isReady() && activeByHandle.get(req.handle) == req)) return;
+            req.sendResult(0, fileUris, act);
             if (stagedCount > 0) {
-                Os.chmod(stageDir.getPath(), 0555);
                 AppLogStore.append(dbus.instanceId, AppLogStore.CAT_EVENT, "portal",
                     "FileChooser staged " + stagedCount + " read-only SAF cop"
                         + (stagedCount == 1 ? "y" : "ies"));
                 MAIN.post(() -> Toast.makeText(dbus.ctx,
                     I18n.t(S.portal_readonly_copy_hint), Toast.LENGTH_LONG).show());
             }
-            req.complete(0, fileUris, act);
         } catch (Throwable t) {
-            Log.w(TAG, "FileChooser handling failed: " + t.getMessage());
-            req.complete(2, null, act);
-        }
-    }
-
-    private boolean copyFromUri(Uri uri, File dest, ActiveRequest req) {
-        try (InputStream in = dbus.ctx.getContentResolver().openInputStream(uri);
-             OutputStream out = new BufferedOutputStream(new FileOutputStream(dest), 65536)) {
-            if (in == null) return false;
-            byte[] buf = new byte[65536];
-            int n;
-            while ((n = in.read(buf)) > 0) {
-                if (req.inactive()) return false;
-                out.write(buf, 0, n);
+            if (!req.inactive()) {
+                Log.w(TAG, "FileChooser handling failed: " + t.getMessage());
+                req.complete(2, null, act);
             }
-            return true;
-        } catch (Throwable t) {
-            Log.w(TAG, "SAF copy failed: " + t.getMessage());
-            return false;
+        } finally {
+            PosixFs.deleteRecursive(req.delivery.takeStaging());
         }
     }
 

@@ -188,13 +188,11 @@ public final class PortalBridge {
 
     public static final class Session implements PortalDbusSession.Listener {
         final PortalDbusSession dbus;
-        final File portalDir;
         final PortalFileChooser fileChooser;
         final PortalNotification notifications;
 
         Session(PortalDbusSession dbus, File portalDir, Supplier<String> displaySource) {
             this.dbus = dbus;
-            this.portalDir = portalDir;
             this.fileChooser = new PortalFileChooser(dbus, portalDir, displaySource);
             this.notifications = new PortalNotification(dbus);
         }
@@ -216,12 +214,9 @@ public final class PortalBridge {
         }
 
         private synchronized void finish() {
-            if (dbus.isClosed()) return;
-            try {
-                dbus.close();
-            } finally {
-                PosixFs.deleteRecursive(portalDir);
-            }
+            // Delivered SAF paths belong to the instance runtime directory. Its
+            // owner removes them at teardown, even if the bus exited much earlier.
+            if (!dbus.isClosed()) dbus.close();
         }
 
         @Override
