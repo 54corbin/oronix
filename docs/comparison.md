@@ -40,7 +40,7 @@ For the full 5-question plain-English breakdown, expandable technical internals,
 **Oronix** targets a different sweet spot: **fast rootless Linux GUI + CLI** on everyday Android devices:
 
 - Executes guest binaries through in-process `janux` (`seccomp-bpf` + `SIGSYS`) instead of `proot`, eliminating cross-process `ptrace` round-trips for **6–17× faster single-core** and **12–30× faster multi-core** filesystem and `/nix/store` performance (see [Benchmarks](./benchmarks.md)).
-- Integrates a per-window Wayland compositor, Turnip/PanVK + Zink `dmabuf` GPU acceleration, shared `/nix` multi-instance isolation, and a graphical Package Store with one-click presets.
+- Integrates a shared wlroots compositor with individual Android windows, Turnip/PanVK + Zink `dmabuf` GPU acceleration, shared `/nix` multi-instance isolation, and a graphical Package Store with one-click presets.
 
 ### Oronix vs. Termux & `proot-distro`
 

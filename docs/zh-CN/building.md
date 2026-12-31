@@ -2,7 +2,7 @@
 
 # 从源码构建与测试
 
-Oronix 通过单个 [`Makefile`](../../Makefile) 实现**免 Gradle** 构建，可打包出`arm64-v8a` 正式版 APK 并运行全部宿主机与原生测试套件。
+Oronix 通过单个 [`Makefile`](../../Makefile) 实现**免 Gradle** 构建，可打包出 `arm64-v8a` 正式版 APK 并运行全部宿主机与原生测试套件。
 
 ---
 
@@ -109,10 +109,18 @@ Janux 默认使用调用者的真实 UID 和 GID，传入 `--fake-root` 可模�
 | `make test-jni` | GCC, binutils, Make, Python 3, curl, patch, tar, xz | 运行真实 Wayland 客户端、窗口与服务生命周期、桌面与 WM IPC、GPU 和其他原生桥接测试。 |
 | `make test-java` | JDK 11+ | 运行架构检查、脚本检查及 Python 测试，编译多语言资源表，并以 `--release 11 -Xlint:deprecation` 编译 Java 测试。纯 JVM 生产类仅在 [`tools/pure-jvm-classes.txt`](../../tools/pure-jvm-classes.txt) 中登记。[`PureJvmTestRunner`](../../app/test/today/honkai/oronix/PureJvmTestRunner.java) 自动发现 `*Test` 套件，在同一 JVM 中为每个套件创建独立的类加载器 |
 | `./tools/check-arch.sh` | `bash`、`awk`、`python3` | 校验 6 项约束，涵盖包目录、根包锚点、纯 JVM 边界、AndroidX 与旧版控件禁用规则、Manifest 与无障碍声明、Agent 文档（[`tools/check-agents.py`](../../tools/check-agents.py)） |
-| `make test-wl-client` | `make test-jni` | 通过真实套接字连接合成器，模拟 Android 宿主和 GPU，验证输入、窗口生命周期与缓冲区呈现。 |
+| `make test-wl-client` | 与 `make test-jni` 相同 | 运行三组真实 Wayland 客户端测试，模拟 Android 宿主和 GPU，验证窗口与缓冲区、输入设备、跨客户端剪贴板与拖放。 |
 | `make test-wlcs` | GCC, pkg-config, wlcs, libwayland-dev, Python 3 | 使用系统 libwayland-client 运行 Canonical WLCS。结果和原始日志保存在 `build/wlcs-report.json` 和 `build/wlcs-raw.log`。 |
 | `make test-janux-ltp` | `gcc`、`make`、`xz`、`python3` | 可选精选上游 LTP 同机差分合规套件（覆盖 `nofakeroot`/`fakeroot`/`overlay`/`robind`/`ro-root`，支持 `CASE=` 与 `MODE=` 秒级单点复现，双架构运行于 `.github/workflows/janux-conformance.yml`） |
 | `python3 -m unittest tools/test_check_agents.py tools/test_gen_release_manifest.py tools/test_run_wlcs.py tools/test_ltp_diff.py -v` | `python3` | 校验 Agent 文档检查、`release-meta` 清单生成、WLCS 三态门禁解析与 LTP 差分裁决逻辑 |
 | `make sync-assets` | Nix 与 `CHANNEL_PACKAGES_FLAKE`（默认 `../oronix-channel-packages`） | 对软件包频道的 `mirrors.json` 求值，写入 `app/assets/mirrors/mirrors.json` |
+
+### Wayland 剪贴板测试
+
+运行 `make build/wl_data_test && ./build/wl_data_test` 可单独执行 `make test` 中的[剪贴板与拖放测试](../../app/test/wl_client/data_test.c)。测试在两个客户端之间切换焦点，验证延迟复制只生效一次、新获得焦点的客户端能读到内容、旧请求无法覆盖更新后的剪贴板。
+
+`make test-wlcs` 单独运行。[测试脚本](../../tools/run-wlcs.py) 对照 [expectations.txt](../../app/test/wlcs/expectations.txt) 检查结果。出现意外失败（`REGRESSED`）或预期失败的用例通过（`XPASS`）时，脚本都会返回失败。通过 `WLCS_BIN` 指定修改过的客户端做诊断时，应将结果与原版套件分开记录。
+
+---
 
 提交 Pull Request 前，请阅读 [`CONTRIBUTING.md`](../../CONTRIBUTING.md) 了解贡献流程与双授权条款、[`AGENTS.md`](../../AGENTS.md)（及其按需阅读的 `.agents/maps/` 模块地图）了解工程架构不变量，以及 [`app/i18n/README.md`](../../app/i18n/README.md) 了解多语言翻译校验规范。
