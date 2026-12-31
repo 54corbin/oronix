@@ -886,12 +886,9 @@ static void *test_server_main(void *unused) {
 }
 
 static int wl_test_server_join(void);
-static void wl_test_win_origins_reset(void);
-
 jboolean wl_test_server_start(JNIEnv *env, jclass cls, jstring path, jint w, jint h,
                               jint mm_w, jint mm_h, jint scale, jint refresh_mhz) {
     assert(!server.env);
-    wl_test_win_origins_reset();
     if (sem_init(&server.ready, 0, 0) != 0) return JNI_FALSE;
     server.env = env;
     server.result = 0;
@@ -921,7 +918,6 @@ static int wl_test_server_join(void) {
     if (pthread_join(server.thread, NULL) != 0) abort();
     sem_destroy(&server.ready);
     server.env = NULL;
-    wl_test_win_origins_reset();
     return server.result;
 }
 
@@ -1085,123 +1081,8 @@ void wl_test_jni_set_hooks(const struct wl_test_jni_hooks *hooks) {
     else memset(&g_jni_hooks, 0, sizeof(g_jni_hooks));
 }
 
-/* ============================================================================
- * 3. Host Test Utilities & Window Source Identity Tracking
- * ============================================================================ */
-
-static pthread_mutex_t g_origin_lock = PTHREAD_MUTEX_INITIALIZER;
-static struct wl_test_win_origin g_win_origins[MAX_WINS];
-static uint32_t g_win_origin_evict = 0;
-
-int wl_test_sock_addr_eq(const struct sockaddr_un *a, socklen_t alen,
-                         const struct sockaddr_un *b, socklen_t blen) {
-    if (!a || !b) return 0;
-    if (alen <= (socklen_t)sizeof(sa_family_t) || alen != blen) return 0;
-    if (a->sun_family != AF_UNIX || b->sun_family != AF_UNIX) return 0;
-    return memcmp(a, b, (size_t)alen) == 0;
-}
-
-int wl_test_client_local_addr(int client_fd, struct sockaddr_un *out, socklen_t *out_len) {
-    if (client_fd < 0 || !out || !out_len) return 0;
-    memset(out, 0, sizeof(*out));
-    socklen_t len = (socklen_t)sizeof(*out);
-    if (getsockname(client_fd, (struct sockaddr *)out, &len) != 0) return 0;
-    if (len <= (socklen_t)sizeof(sa_family_t) || len > (socklen_t)sizeof(*out)) return 0;
-    *out_len = len;
-    return 1;
-}
-
-void wl_test_window_open(int id, int fd, uint32_t surface_id) {
-    if (id <= 0) return;
-    struct sockaddr_un peer;
-    memset(&peer, 0, sizeof(peer));
-    socklen_t plen = (socklen_t)sizeof(peer);
-    if (fd < 0 || getpeername(fd, (struct sockaddr *)&peer, &plen) != 0 ||
-        plen > (socklen_t)sizeof(peer)) {
-        memset(&peer, 0, sizeof(peer));
-        plen = 0;
-    }
-
-    pthread_mutex_lock(&g_origin_lock);
-    int slot = -1;
-    for (int i = 0; i < MAX_WINS; i++) {
-        if (g_win_origins[i].win_id == id) {
-            slot = i;
-            break;
-        }
-        if (slot < 0 && g_win_origins[i].win_id == 0) {
-            slot = i;
-        }
-    }
-    if (slot < 0) {
-        slot = (int)(g_win_origin_evict++ % MAX_WINS);
-    }
-    g_win_origins[slot] = (struct wl_test_win_origin){
-        .win_id = id,
-        .surface_id = surface_id,
-        .addr_len = plen,
-        .peer_addr = peer,
-    };
-    pthread_mutex_unlock(&g_origin_lock);
-
-    if (g_jni_hooks.on_window_open) {
-        g_jni_hooks.on_window_open(id, surface_id);
-    }
-}
-
-static void wl_test_win_origins_reset(void) {
-    pthread_mutex_lock(&g_origin_lock);
-    memset(g_win_origins, 0, sizeof(g_win_origins));
-    g_win_origin_evict = 0;
-    pthread_mutex_unlock(&g_origin_lock);
-}
-
-void wl_test_win_origin_remove(int win_id) {
-    if (win_id <= 0) return;
-    pthread_mutex_lock(&g_origin_lock);
-    for (int i = 0; i < MAX_WINS; i++) {
-        if (g_win_origins[i].win_id == win_id) {
-            memset(&g_win_origins[i], 0, sizeof(g_win_origins[i]));
-            break;
-        }
-    }
-    pthread_mutex_unlock(&g_origin_lock);
-}
-
-int wl_test_win_origin_get(int win_id, struct wl_test_win_origin *out) {
-    if (win_id <= 0 || !out) return 0;
-    int found = 0;
-    pthread_mutex_lock(&g_origin_lock);
-    for (int i = 0; i < MAX_WINS; i++) {
-        if (g_win_origins[i].win_id == win_id) {
-            *out = g_win_origins[i];
-            found = 1;
-            break;
-        }
-    }
-    pthread_mutex_unlock(&g_origin_lock);
-    return found;
-}
-
-int wl_test_win_origin_find_by_client_fd(int client_fd, uint32_t surface_id) {
-    if (client_fd < 0 || surface_id == 0) return 0;
-    struct sockaddr_un local;
-    socklen_t llen = 0;
-    if (!wl_test_client_local_addr(client_fd, &local, &llen)) return 0;
-
-    int win_id = 0;
-    pthread_mutex_lock(&g_origin_lock);
-    for (int i = 0; i < MAX_WINS; i++) {
-        if (g_win_origins[i].win_id > 0 &&
-            g_win_origins[i].surface_id == surface_id &&
-            wl_test_sock_addr_eq(&g_win_origins[i].peer_addr, g_win_origins[i].addr_len,
-                                 &local, llen)) {
-            win_id = g_win_origins[i].win_id;
-            break;
-        }
-    }
-    pthread_mutex_unlock(&g_origin_lock);
-    return win_id;
+void wl_test_window(int id, struct wlr_xdg_surface *base) {
+    if (g_jni_hooks.window) g_jni_hooks.window(id, base);
 }
 
 void wl_test_set_window_stage(int id, int x, int y, int canvas_w, int canvas_h) {

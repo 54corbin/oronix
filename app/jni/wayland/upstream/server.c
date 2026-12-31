@@ -184,10 +184,6 @@ static void committed(struct wl_listener *listener, void *data) {
             wl_client_get_credentials(wl_resource_get_client(s->resource), &pid, NULL, NULL);
             w->id = up_open(pid, w->top->title, w->top->app_id);
             if (!w->id) { wl_resource_post_no_memory(s->resource); return; }
-#ifdef WL_HOST_TEST
-            wl_test_window_open(w->id, wl_client_get_fd(wl_resource_get_client(s->resource)),
-                                wl_resource_get_id(s->resource));
-#endif
             LOG("wlroots open id=%d pid=%d", w->id, pid);
             if (w->top->parent) parent_changed(&w->parent, NULL);
         }
@@ -338,6 +334,9 @@ static void top_destroyed(struct wl_listener *listener, void *data) {
     wl_list_remove(&w->destroy.link);
     wl_list_remove(&w->link);
     if (w->id) {
+#ifdef WL_HOST_TEST
+        wl_test_window(w->id, NULL);
+#endif
         up_notify(w->id, CB_CLOSE, NULL, 0, 0);
         LOG("wlroots close id=%d frames=%u", w->id, w->frames);
     }
@@ -907,6 +906,12 @@ bool up_prepare(int listener, int wake, int keymap, const char *path,
 int up_dispatch(void) {
     if (server.error) return server.error;
     if (wl_event_loop_dispatch(server.loop, -1) < 0 && errno != EINTR) return errno;
+#ifdef WL_HOST_TEST
+    // Let the test WM apply committed stage changes before the next client flush.
+    struct window *w;
+    wl_list_for_each(w, &server.windows, link)
+        if (w->id) wl_test_window(w->id, w->top->base);
+#endif
     return server.error;
 }
 

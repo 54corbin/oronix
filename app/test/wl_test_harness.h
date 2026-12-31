@@ -5,7 +5,7 @@
  *   - Configurable, hookable wlgpu_* mock backend (lock-ordering assertions,
  *     leak counters, call logs, Desktop compositor/reaper mocks, and hooks).
  *   - Shared mock JNIEnv, callback recording hooks, and host server thread lifecycle.
- *   - Host-only window source identity correlation (wl_test_window_open) and memfd helper.
+ *   - Host window geometry and memfd helpers.
  */
 #ifndef ORONIX_WL_TEST_HARNESS_H
 #define ORONIX_WL_TEST_HARNESS_H
@@ -240,12 +240,12 @@ JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeWmIpcDis
 JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeWmIpcDispatchPointer(
     JNIEnv *, jclass, jint, jint, jfloat, jfloat, jint);
 
+struct wlr_xdg_surface;
 struct wl_test_jni_hooks {
     jmethodID (*get_static_mid)(JNIEnv *env, jclass cls, const char *name, const char *sig);
     void (*call_static_void)(JNIEnv *env, jclass cls, jmethodID mid, va_list ap);
-    /* Optional hook invoked on the service thread from wl_test_window_open()
-     * immediately after recording the window origin (outside g_origin_lock). */
-    void (*on_window_open)(int win_id, uint32_t surface_id);
+    /* Borrowed on the service thread after dispatch. NULL retires the window. */
+    void (*window)(int id, struct wlr_xdg_surface *base);
 };
 
 extern JNIEnv g_wl_jni_env;
@@ -259,29 +259,7 @@ jboolean wl_test_server_start(JNIEnv *env, jclass cls, jstring path, jint w, jin
 jlong wl_test_server_generation(void);
 int wl_test_server_stop(void);
 
-/* ============================================================================
- * 3. Host Test Utilities & Window Source Identity Tracking
- * ============================================================================ */
-
-struct wl_test_win_origin {
-    int win_id;
-    uint32_t surface_id;
-    socklen_t addr_len;
-    struct sockaddr_un peer_addr;
-};
-
-/* Host-only hook (-DWL_HOST_TEST) invoked by the compositor service thread when
- * a toplevel opens. fd is wl_client_get_fd(); peer address correlates with the
- * client socket's bound local address (getsockname). Pure leaf lock; never calls JNI. */
-void wl_test_window_open(int id, int fd, uint32_t surface_id);
 void wl_test_set_window_stage(int id, int x, int y, int canvas_w, int canvas_h);
-
-void wl_test_win_origin_remove(int win_id);
-int wl_test_win_origin_get(int win_id, struct wl_test_win_origin *out);
-int wl_test_sock_addr_eq(const struct sockaddr_un *a, socklen_t alen,
-                         const struct sockaddr_un *b, socklen_t blen);
-int wl_test_client_local_addr(int client_fd, struct sockaddr_un *out, socklen_t *out_len);
-int wl_test_win_origin_find_by_client_fd(int client_fd, uint32_t surface_id);
 
 int wl_test_make_memfd(const char *name, size_t sz, uint32_t fill_px);
 

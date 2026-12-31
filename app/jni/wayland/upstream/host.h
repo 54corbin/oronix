@@ -102,5 +102,6 @@ void up_request_desktop_frame(void);
 void up_event(int id, enum cb_kind kind, int a, int b, int c, int d);
 struct wlr_surface *up_hit(int id, float x, float y, double *sx, double *sy);
 #ifdef WL_HOST_TEST
-void wl_test_window_open(int id, int fd, uint32_t surface_id);
+struct wlr_xdg_surface;
+void wl_test_window(int id, struct wlr_xdg_surface *base);
 #endif

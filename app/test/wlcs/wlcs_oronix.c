@@ -7,12 +7,14 @@
  *     compositor service thread (wl_test_server_start -> nativePrepare/Loop/Finish).
  *   - WLCS test threads NEVER touch wlroots objects or g_lock directly; they
  *     interact only via real Unix socket connections, public JNI commands, and
- *     leaf-locked host snapshots (wl_test_window_open + JNI callbacks).
+ *     leaf-locked host snapshots (wl_test_window + JNI callbacks).
  */
 #include "wl_test_harness.h"
 #include <wlcs/display_server.h>
 #include <wlcs/pointer.h>
 #include <wlcs/touch.h>
+#include <wlr/types/wlr_xdg_shell.h>
+#include <math.h>
 
 #define WLCS_STAGE_W 1920
 #define WLCS_STAGE_H 1080
@@ -21,15 +23,9 @@
 #define WLCS_STAGE_SCALE120 120
 #define WLCS_STAGE_REFRESH_MHZ 60000
 #define WLCS_MAX_PENDING_POS 64
-#define WLCS_MAX_POPUPS 32
 #define WLCS_MAX_PTR_BTNS 8
 
-#define WLCS_MID_OPEN        ((jmethodID)(uintptr_t)1)
-#define WLCS_MID_CLOSE       ((jmethodID)(uintptr_t)2)
 #define WLCS_MID_VSYNC       ((jmethodID)(uintptr_t)4)
-#define WLCS_MID_POPUP_OPEN  ((jmethodID)(uintptr_t)5)
-#define WLCS_MID_POPUP_CLOSE ((jmethodID)(uintptr_t)6)
-#define WLCS_MID_CLIENT_SIZE ((jmethodID)(uintptr_t)16)
 #define WLCS_MID_PTR_LOCK    ((jmethodID)(uintptr_t)17)
 #define WLCS_MID_OTHER       ((jmethodID)(uintptr_t)99)
 
@@ -71,20 +67,13 @@ struct wlcs_stage_win {
     int win_id;
     int32_t x, y;
     int32_t w, h;
-    int pos_set;
-    int attached;
-    int present_seen;
-    int has_size;
+    int offset_x, offset_y;
+    struct sockaddr_un peer_addr;
+    socklen_t addr_len;
+    uint32_t surface_id;
+    pixman_region32_t input;
     uint64_t z_order;
     ANativeWindow fake_nw;
-};
-
-struct wlcs_stage_popup {
-    int in_use;
-    int popup_id;
-    int win_id;
-    int32_t x, y, w, h;
-    uint64_t order;
 };
 
 struct wlcs_pending_pos {
@@ -100,7 +89,6 @@ struct wlcs_oronix_server {
     char sock_path[108];
     int started;
     uint64_t z_seq;
-    uint64_t popup_seq;
     int focused_win_id;
     int locked_win_id;
     int cur_ptr_win_id;
@@ -110,7 +98,6 @@ struct wlcs_oronix_server {
     int ptr_pos_init;
     int32_t next_touch_id;
     struct wlcs_stage_win stage[MAX_WINS];
-    struct wlcs_stage_popup popups[WLCS_MAX_POPUPS];
     struct wlcs_pending_pos pending_pos[WLCS_MAX_PENDING_POS];
 };
 
@@ -134,13 +121,11 @@ struct wlcs_hit {
     double base_y;
     double local_x;
     double local_y;
-    int fallback;
 };
 
 /* Pure leaf lock protecting WLCS stage state.
  * NEVER acquire g_lock, touch wlroots, or call JNI while holding g_stage_lock. */
 static pthread_mutex_t g_stage_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t g_stage_cv = PTHREAD_COND_INITIALIZER;
 static struct wlcs_oronix_server *g_active_srv = NULL;
 static uint32_t g_sock_seq = 0;
 
@@ -158,37 +143,40 @@ static struct wlcs_stage_win *stage_find_win_locked(struct wlcs_oronix_server *s
     return NULL;
 }
 
-static struct wlcs_stage_win *stage_ensure_win_locked(struct wlcs_oronix_server *srv, int win_id) {
-    struct wlcs_stage_win *sw = stage_find_win_locked(srv, win_id);
-    if (sw) return sw;
+static struct wlcs_stage_win *stage_create_win_locked(struct wlcs_oronix_server *srv, int win_id) {
     for (int i = 0; i < MAX_WINS; i++) {
         if (!srv->stage[i].in_use) {
-            sw = &srv->stage[i];
+            struct wlcs_stage_win *sw = &srv->stage[i];
             memset(sw, 0, sizeof(*sw));
             sw->in_use = 1;
             sw->win_id = win_id;
             sw->z_order = ++srv->z_seq;
             sw->fake_nw.dummy = win_id;
+            pixman_region32_init(&sw->input);
             return sw;
         }
     }
     return NULL;
 }
 
-static int stage_take_pending_pos_locked(struct wlcs_oronix_server *srv,
+static bool same_address(const struct sockaddr_un *a, socklen_t alen,
+                         const struct sockaddr_un *b, socklen_t blen) {
+    return alen > sizeof(sa_family_t) && alen == blen && !memcmp(a, b, alen);
+}
+
+static void stage_take_pending_pos_locked(struct wlcs_oronix_server *srv,
                                          const struct sockaddr_un *addr, socklen_t alen,
                                          uint32_t surf_id, int32_t *out_x, int32_t *out_y) {
     for (int i = 0; i < WLCS_MAX_PENDING_POS; i++) {
         struct wlcs_pending_pos *pp = &srv->pending_pos[i];
         if (pp->in_use && pp->surf_id == surf_id &&
-            wl_test_sock_addr_eq(&pp->peer_addr, pp->addr_len, addr, alen)) {
+            same_address(&pp->peer_addr, pp->addr_len, addr, alen)) {
             *out_x = pp->x;
             *out_y = pp->y;
             pp->in_use = 0;
-            return 1;
+            return;
         }
     }
-    return 0;
 }
 
 static void stage_store_pending_pos_locked(struct wlcs_oronix_server *srv,
@@ -198,7 +186,7 @@ static void stage_store_pending_pos_locked(struct wlcs_oronix_server *srv,
     for (int i = 0; i < WLCS_MAX_PENDING_POS; i++) {
         struct wlcs_pending_pos *pp = &srv->pending_pos[i];
         if (pp->in_use && pp->surf_id == surf_id &&
-            wl_test_sock_addr_eq(&pp->peer_addr, pp->addr_len, addr, alen)) {
+            same_address(&pp->peer_addr, pp->addr_len, addr, alen)) {
             pp->x = x;
             pp->y = y;
             return;
@@ -234,34 +222,6 @@ static void stage_ptr_btn_remove_locked(struct wlcs_oronix_server *srv, uint32_t
     }
 }
 
-static int stage_has_pending_initial_size_locked(const struct wlcs_oronix_server *srv) {
-    for (int i = 0; i < MAX_WINS; i++) {
-        if (srv->stage[i].in_use && srv->stage[i].present_seen && !srv->stage[i].has_size) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* Synchronize with drain_cbs() when a newly presented window's CB_CLIENT_SIZE
- * (and its 1:1 UP_TARGET resize) is in flight after wl_display_flush_clients(). */
-static void stage_wait_initial_sizes(struct wlcs_oronix_server *srv) {
-    pthread_mutex_lock(&g_stage_lock);
-    if (stage_has_pending_initial_size_locked(srv)) {
-        struct timespec end;
-        clock_gettime(CLOCK_REALTIME, &end);
-        end.tv_nsec += 50000000L; /* 50 ms cap; typically wakes in microseconds */
-        if (end.tv_nsec >= 1000000000L) {
-            end.tv_sec += 1;
-            end.tv_nsec -= 1000000000L;
-        }
-        while (g_active_srv == srv && stage_has_pending_initial_size_locked(srv)) {
-            if (pthread_cond_timedwait(&g_stage_cv, &g_stage_lock, &end) != 0) break;
-        }
-    }
-    pthread_mutex_unlock(&g_stage_lock);
-}
-
 /* ============================================================================
  * 2. Production SHM copy hook (real SIGBUS exercise) & JNI callback hooks
  * ============================================================================ */
@@ -269,7 +229,7 @@ static void stage_wait_initial_sizes(struct wlcs_oronix_server *srv) {
 static int wlcs_on_present_shm(struct wlgpu_win *gw, uint32_t expected_gen,
                                const uint8_t *src_base, uint32_t src_stride,
                                uint32_t bw, uint32_t bh, int opaque) {
-    (void)expected_gen;
+    (void)gw; (void)expected_gen;
     if (!src_base || bw == 0 || bh == 0) return 1;
 
     uint32_t stack_row[2048];
@@ -289,19 +249,6 @@ static int wlcs_on_present_shm(struct wlgpu_win *gw, uint32_t expected_gen,
     }
     if (row != stack_row) free(row);
     if (!ok) return -1; /* signals SIGBUS / unreadable SHM back to compositor */
-
-    (void)gw;
-
-    ANativeWindow *nw = g_wl_gpu.last_shm.nw;
-    int wid = nw ? nw->dummy : 0;
-    if (wid > 0) {
-        pthread_mutex_lock(&g_stage_lock);
-        if (g_active_srv) {
-            struct wlcs_stage_win *sw = stage_find_win_locked(g_active_srv, wid);
-            if (sw && !sw->has_size) sw->present_seen = 1;
-        }
-        pthread_mutex_unlock(&g_stage_lock);
-    }
     return 1;
 }
 
@@ -312,201 +259,134 @@ static jmethodID wlcs_jni_get_static_mid(JNIEnv *env, jclass cls,
                                          const char *name, const char *sig) {
     (void)env; (void)cls; (void)sig;
     if (!name) return WLCS_MID_OTHER;
-    if (strcmp(name, "onWindowOpen") == 0) return WLCS_MID_OPEN;
-    if (strcmp(name, "onWindowClose") == 0) return WLCS_MID_CLOSE;
     if (strcmp(name, "onRequestVsync") == 0) return WLCS_MID_VSYNC;
-    if (strcmp(name, "onPopupOpen") == 0) return WLCS_MID_POPUP_OPEN;
-    if (strcmp(name, "onPopupClose") == 0) return WLCS_MID_POPUP_CLOSE;
-    if (strcmp(name, "onWindowClientSize") == 0) return WLCS_MID_CLIENT_SIZE;
     if (strcmp(name, "onPointerLock") == 0) return WLCS_MID_PTR_LOCK;
     return WLCS_MID_OTHER;
 }
 
-static void wlcs_attach_new_window(JNIEnv *env, int win_id) {
-    struct wl_test_win_origin origin;
-    int has_origin = wl_test_win_origin_get(win_id, &origin);
-
-    ANativeWindow *nw = NULL;
-    int32_t wx = 0, wy = 0;
-    pthread_mutex_lock(&g_stage_lock);
-    struct wlcs_oronix_server *srv = g_active_srv;
-    if (srv) {
-        struct wlcs_stage_win *sw = stage_ensure_win_locked(srv, win_id);
-        if (sw && !sw->attached) {
-            int32_t sx = 0, sy = 0;
-            if (!sw->pos_set && has_origin &&
-                stage_take_pending_pos_locked(srv, &origin.peer_addr, origin.addr_len,
-                                              origin.surface_id, &sx, &sy)) {
-                sw->x = sx;
-                sw->y = sy;
-                sw->pos_set = 1;
-            }
-            wx = sw->x;
-            wy = sw->y;
-            sw->attached = 1;
-            sw->z_order = ++srv->z_seq;
-            nw = &sw->fake_nw;
-            srv->focused_win_id = win_id;
-        }
-    }
-    pthread_mutex_unlock(&g_stage_lock);
-
-    if (nw) {
-        wl_test_set_window_stage(win_id, wx, wy, WLCS_STAGE_W, WLCS_STAGE_H);
-        /* Focus before attaching target so initial configure carries ACTIVATED once. */
-        Java_today_honkai_oronix_WaylandServer_nativeSetFocus(
-            env, k_fake_cls, (jint)win_id, JNI_TRUE);
-        (void)Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
-            env, k_fake_cls, (jint)win_id, (jobject)nw,
-            WLCS_STAGE_W, WLCS_STAGE_H, WLCS_STAGE_W, WLCS_STAGE_H,
-            WLCS_STAGE_SCALE120, WIN_FLAG_UNMAXIMIZED);
+// The stage chooses the Android target. wlroots still resolves the exact
+// surface, implicit grabs and local coordinates in the real JNI input path.
+static void collect_input(struct wlr_surface *surface, int x, int y, void *data) {
+    pixman_region32_t *input = data;
+    int count;
+    const pixman_box32_t *rects = pixman_region32_rectangles(&surface->input_region, &count);
+    for (int i = 0; i < count; i++) {
+        const pixman_box32_t *r = &rects[i];
+        pixman_region32_union_rect(input, input, x + r->x1, y + r->y1,
+                                   r->x2 - r->x1, r->y2 - r->y1);
     }
 }
 
-static void wlcs_on_window_open(int win_id, uint32_t surface_id) {
-    (void)surface_id;
-    wlcs_attach_new_window(&g_wl_jni_env, win_id);
+static void stage_close(int id) {
+    int restore = 0;
+    double px = 0, py = 0;
+    bool hover = false;
+    pthread_mutex_lock(&g_stage_lock);
+    struct wlcs_oronix_server *srv = g_active_srv;
+    struct wlcs_stage_win *sw = stage_find_win_locked(srv, id);
+    if (sw) {
+        pixman_region32_fini(&sw->input);
+        sw->in_use = 0;
+        if (srv->cur_ptr_win_id == id) {
+            srv->cur_ptr_win_id = 0;
+            srv->ptr_nbtns = 0;
+        }
+        if (srv->locked_win_id == id) srv->locked_win_id = 0;
+        if (srv->focused_win_id == id) {
+            uint64_t best = 0;
+            for (int i = 0; i < MAX_WINS; i++) {
+                struct wlcs_stage_win *other = &srv->stage[i];
+                if (other->in_use && other->z_order > best) {
+                    best = other->z_order;
+                    restore = other->win_id;
+                }
+            }
+            srv->focused_win_id = restore;
+            hover = srv->ptr_pos_init;
+            px = srv->ptr_x;
+            py = srv->ptr_y;
+        }
+    }
+    pthread_mutex_unlock(&g_stage_lock);
+    if (restore) {
+        Java_today_honkai_oronix_WaylandServer_nativeSetFocus(
+            &g_wl_jni_env, k_fake_cls, restore, JNI_TRUE);
+        if (hover) pointer_sync_hover(srv, px, py, 1);
+    }
+}
+
+static void stage_window(int id, struct wlr_xdg_surface *base) {
+    if (!base) {
+        stage_close(id);
+        return;
+    }
+    // Copy the committed tree before flush. A null attachment keeps the host,
+    // but contributes no input. Include CSD margins and extending subsurfaces.
+    pixman_region32_t input;
+    pixman_region32_init(&input);
+    struct wlr_box box = base->geometry;
+    bool mapped = base->surface->mapped && !wlr_box_empty(&box);
+    if (mapped) {
+        wlr_xdg_surface_for_each_surface(base, collect_input, &input);
+        pixman_region32_translate(&input, -box.x, -box.y);
+    }
+    bool automatic = wlr_box_empty(&base->current.geometry);
+    pthread_mutex_lock(&g_stage_lock);
+    struct wlcs_oronix_server *srv = g_active_srv;
+    struct wlcs_stage_win *sw = stage_find_win_locked(srv, id);
+    bool opened = !sw;
+    if (opened) {
+        pthread_mutex_unlock(&g_stage_lock);
+        struct sockaddr_un peer = {0};
+        socklen_t len = sizeof(peer);
+        int fd = wl_client_get_fd(wl_resource_get_client(base->surface->resource));
+        if (getpeername(fd, (struct sockaddr *)&peer, &len) || len > sizeof(peer)) abort();
+        uint32_t sid = wl_resource_get_id(base->surface->resource);
+        pthread_mutex_lock(&g_stage_lock);
+        sw = stage_create_win_locked(srv, id);
+        if (!sw) abort();
+        sw->peer_addr = peer;
+        sw->addr_len = len;
+        sw->surface_id = sid;
+        stage_take_pending_pos_locked(srv, &peer, len, sid, &sw->x, &sw->y);
+        srv->focused_win_id = id;
+    }
+    // An implicit geometry grows with its children. Keep the root wl_surface
+    // at its assigned position as the bounding box changes around it.
+    int ox = automatic && mapped ? box.x : 0, oy = automatic && mapped ? box.y : 0;
+    bool moved = ox != sw->offset_x || oy != sw->offset_y;
+    sw->x += ox - sw->offset_x;
+    sw->y += oy - sw->offset_y;
+    sw->offset_x = ox;
+    sw->offset_y = oy;
+    bool resize = mapped && (sw->w != box.width || sw->h != box.height);
+    bool rehit = srv->ptr_pos_init && (moved || !pixman_region32_equal(&sw->input, &input));
+    pixman_region32_fini(&sw->input);
+    sw->input = input;
+    if (resize) {
+        sw->w = box.width;
+        sw->h = box.height;
+    }
+    int x = sw->x, y = sw->y;
+    double px = srv->ptr_x, py = srv->ptr_y;
+    pthread_mutex_unlock(&g_stage_lock);
+
+    if (opened || moved) wl_test_set_window_stage(id, x, y, WLCS_STAGE_W, WLCS_STAGE_H);
+    if (opened) Java_today_honkai_oronix_WaylandServer_nativeSetFocus(
+        &g_wl_jni_env, k_fake_cls, id, JNI_TRUE);
+    if (opened || resize) {
+        int w = mapped ? box.width : WLCS_STAGE_W;
+        int h = mapped ? box.height : WLCS_STAGE_H;
+        Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
+            &g_wl_jni_env, k_fake_cls, id, (jobject)&sw->fake_nw,
+            w, h, w, h, WLCS_STAGE_SCALE120, WIN_FLAG_UNMAXIMIZED);
+    }
+    if (rehit) pointer_sync_hover(srv, px, py, 1);
 }
 
 static void wlcs_jni_call_static_void(JNIEnv *env, jclass cls, jmethodID mid, va_list ap) {
     (void)cls;
-    if (mid == WLCS_MID_OPEN) {
-        int win_id = (int)va_arg(ap, jint);
-        (void)va_arg(ap, jstring);
-        (void)va_arg(ap, jstring);
-        (void)va_arg(ap, jint);
-        wlcs_attach_new_window(env, win_id);
-    } else if (mid == WLCS_MID_CLOSE) {
-        int win_id = (int)va_arg(ap, jint);
-        wl_test_win_origin_remove(win_id);
-
-        int restore_focus_wid = 0;
-        pthread_mutex_lock(&g_stage_lock);
-        struct wlcs_oronix_server *srv = g_active_srv;
-        if (srv) {
-            struct wlcs_stage_win *sw = stage_find_win_locked(srv, win_id);
-            if (sw) sw->in_use = 0;
-            for (int i = 0; i < WLCS_MAX_POPUPS; i++) {
-                if (srv->popups[i].in_use && srv->popups[i].win_id == win_id) {
-                    srv->popups[i].in_use = 0;
-                }
-            }
-            if (srv->focused_win_id == win_id) {
-                uint64_t best_z = 0;
-                for (int i = 0; i < MAX_WINS; i++) {
-                    if (srv->stage[i].in_use && srv->stage[i].z_order >= best_z) {
-                        best_z = srv->stage[i].z_order;
-                        restore_focus_wid = srv->stage[i].win_id;
-                    }
-                }
-                srv->focused_win_id = restore_focus_wid;
-            }
-            if (srv->cur_ptr_win_id == win_id) {
-                srv->cur_ptr_win_id = 0;
-                srv->ptr_nbtns = 0;
-            }
-            if (srv->locked_win_id == win_id) {
-                srv->locked_win_id = 0;
-            }
-            pthread_cond_broadcast(&g_stage_cv);
-        }
-        pthread_mutex_unlock(&g_stage_lock);
-
-        if (restore_focus_wid > 0) {
-            Java_today_honkai_oronix_WaylandServer_nativeSetFocus(
-                env, k_fake_cls, (jint)restore_focus_wid, JNI_TRUE);
-        }
-    } else if (mid == WLCS_MID_CLIENT_SIZE) {
-        int win_id = (int)va_arg(ap, jint);
-        int cw = (int)va_arg(ap, jint);
-        int ch = (int)va_arg(ap, jint);
-
-        ANativeWindow *nw = NULL;
-        struct wlcs_oronix_server *srv_snap = NULL;
-        int resized = 0;
-        int ptr_sync = 0;
-        double px = 0.0, py = 0.0;
-
-        pthread_mutex_lock(&g_stage_lock);
-        struct wlcs_oronix_server *srv = g_active_srv;
-        if (srv) {
-            srv_snap = srv;
-            struct wlcs_stage_win *sw = stage_find_win_locked(srv, win_id);
-            if (sw && cw > 0 && ch > 0) {
-                nw = &sw->fake_nw;
-                resized = (sw->has_size && (sw->w != cw || sw->h != ch));
-            }
-        }
-        pthread_mutex_unlock(&g_stage_lock);
-
-        /* Sync target dimensions to wlroots's actual committed geometry (1:1 logical px)
-         * BEFORE waking waiters so UP_TARGET(cw, ch) precedes any input in the FIFO. */
-        if (nw && cw > 0 && ch > 0) {
-            (void)Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
-                env, k_fake_cls, (jint)win_id, (jobject)nw,
-                cw, ch, cw, ch, WLCS_STAGE_SCALE120, WIN_FLAG_UNMAXIMIZED);
-        }
-
-        pthread_mutex_lock(&g_stage_lock);
-        if (g_active_srv == srv_snap && srv_snap) {
-            struct wlcs_stage_win *sw = stage_find_win_locked(srv_snap, win_id);
-            if (sw && cw > 0 && ch > 0) {
-                sw->w = cw;
-                sw->h = ch;
-                sw->has_size = 1;
-            }
-            if (resized && srv_snap->ptr_pos_init) {
-                ptr_sync = 1;
-                px = srv_snap->ptr_x;
-                py = srv_snap->ptr_y;
-            }
-            pthread_cond_broadcast(&g_stage_cv);
-        }
-        pthread_mutex_unlock(&g_stage_lock);
-
-        if (ptr_sync && srv_snap) {
-            pointer_sync_hover(srv_snap, px, py, 1);
-        }
-    } else if (mid == WLCS_MID_POPUP_OPEN) {
-        int popup_id = (int)va_arg(ap, jint);
-        int win_id = (int)va_arg(ap, jint);
-        int px = (int)va_arg(ap, jint);
-        int py = (int)va_arg(ap, jint);
-        int pw = (int)va_arg(ap, jint);
-        int ph = (int)va_arg(ap, jint);
-
-        pthread_mutex_lock(&g_stage_lock);
-        struct wlcs_oronix_server *srv = g_active_srv;
-        if (srv && popup_id > 0 && win_id > 0) {
-            int slot = -1;
-            for (int i = 0; i < WLCS_MAX_POPUPS; i++) {
-                if (srv->popups[i].in_use && srv->popups[i].popup_id == popup_id) {
-                    slot = i;
-                    break;
-                }
-                if (slot < 0 && !srv->popups[i].in_use) slot = i;
-            }
-            if (slot >= 0) {
-                srv->popups[slot] = (struct wlcs_stage_popup){
-                    .in_use = 1, .popup_id = popup_id, .win_id = win_id,
-                    .x = px, .y = py, .w = pw, .h = ph, .order = ++srv->popup_seq,
-                };
-            }
-        }
-        pthread_mutex_unlock(&g_stage_lock);
-    } else if (mid == WLCS_MID_POPUP_CLOSE) {
-        int popup_id = (int)va_arg(ap, jint);
-        pthread_mutex_lock(&g_stage_lock);
-        struct wlcs_oronix_server *srv = g_active_srv;
-        if (srv && popup_id > 0) {
-            for (int i = 0; i < WLCS_MAX_POPUPS; i++) {
-                if (srv->popups[i].in_use && srv->popups[i].popup_id == popup_id) {
-                    srv->popups[i].in_use = 0;
-                }
-            }
-        }
-        pthread_mutex_unlock(&g_stage_lock);
-    } else if (mid == WLCS_MID_PTR_LOCK) {
+    if (mid == WLCS_MID_PTR_LOCK) {
         int win_id = (int)va_arg(ap, jint);
         int locked = (int)va_arg(ap, jint);
         pthread_mutex_lock(&g_stage_lock);
@@ -525,7 +405,7 @@ static void wlcs_jni_call_static_void(JNIEnv *env, jclass cls, jmethodID mid, va
 static const struct wl_test_jni_hooks k_wlcs_jni_hooks = {
     .get_static_mid = wlcs_jni_get_static_mid,
     .call_static_void = wlcs_jni_call_static_void,
-    .on_window_open = wlcs_on_window_open,
+    .window = stage_window,
 };
 
 /* ============================================================================
@@ -535,84 +415,18 @@ static const struct wl_test_jni_hooks k_wlcs_jni_hooks = {
 static int stage_hit_test(struct wlcs_oronix_server *srv, double gx, double gy,
                           struct wlcs_hit *out) {
     memset(out, 0, sizeof(*out));
-    stage_wait_initial_sizes(srv);
-
     pthread_mutex_lock(&g_stage_lock);
-
-    /* Pass 1: Known popups ordered by (parent z_order, popup order). */
-    int found_popup = 0;
-    uint64_t best_pz = 0, best_pord = 0;
-    for (int i = 0; i < WLCS_MAX_POPUPS; i++) {
-        const struct wlcs_stage_popup *p = &srv->popups[i];
-        if (!p->in_use || p->w <= 0 || p->h <= 0) continue;
-        const struct wlcs_stage_win *pw = stage_find_win_locked(srv, p->win_id);
-        if (!pw) continue;
-        double px = (double)pw->x + (double)p->x;
-        double py = (double)pw->y + (double)p->y;
-        if (gx < px || gx >= px + (double)p->w || gy < py || gy >= py + (double)p->h) {
-            continue;
-        }
-        if (!found_popup || pw->z_order > best_pz ||
-            (pw->z_order == best_pz && p->order > best_pord)) {
-            found_popup = 1;
-            best_pz = pw->z_order;
-            best_pord = p->order;
-            out->win_id = pw->win_id;
-            out->base_x = (double)pw->x;
-            out->base_y = (double)pw->y;
-            out->local_x = gx - (double)pw->x;
-            out->local_y = gy - (double)pw->y;
-        }
-    }
-    if (found_popup) {
-        pthread_mutex_unlock(&g_stage_lock);
-        return 1;
-    }
-
-    /* Pass 2: Sized toplevels ordered by stage z_order descending. */
-    int found_win = 0;
-    uint64_t best_wz = 0;
-    int best_wid = 0;
-    int live_wins = 0;
-    const struct wlcs_stage_win *only_sw = NULL;
+    uint64_t best = 0;
     for (int i = 0; i < MAX_WINS; i++) {
-        const struct wlcs_stage_win *sw = &srv->stage[i];
-        if (!sw->in_use) continue;
-        live_wins++;
-        only_sw = sw;
-        if (!sw->has_size || sw->w <= 0 || sw->h <= 0) continue;
-        double wx = (double)sw->x;
-        double wy = (double)sw->y;
-        if (gx < wx || gx >= wx + (double)sw->w || gy < wy || gy >= wy + (double)sw->h) {
-            continue;
-        }
-        if (!found_win || sw->z_order > best_wz ||
-            (sw->z_order == best_wz && sw->win_id > best_wid)) {
-            found_win = 1;
-            best_wz = sw->z_order;
-            best_wid = sw->win_id;
-            out->win_id = sw->win_id;
-            out->base_x = wx;
-            out->base_y = wy;
-            out->local_x = gx - wx;
-            out->local_y = gy - wy;
-        }
+        struct wlcs_stage_win *sw = &srv->stage[i];
+        if (!sw->in_use || sw->z_order <= best) continue;
+        double x = gx - sw->x, y = gy - sw->y;
+        if (!pixman_region32_contains_point(&sw->input, floor(x), floor(y), NULL)) continue;
+        best = sw->z_order;
+        *out = (struct wlcs_hit){ sw->win_id, sw->x, sw->y, x, y };
     }
-
-    /* Pass 3: Single-window fallback lets wlroots wlr_xdg_surface_surface_at()
-     * hit-test off-bounds subsurfaces/popups and cleanly emit leave outside them. */
-    if (!found_win && live_wins == 1 && only_sw) {
-        found_win = 1;
-        out->win_id = only_sw->win_id;
-        out->base_x = (double)only_sw->x;
-        out->base_y = (double)only_sw->y;
-        out->local_x = gx - (double)only_sw->x;
-        out->local_y = gy - (double)only_sw->y;
-        out->fallback = 1;
-    }
-
     pthread_mutex_unlock(&g_stage_lock);
-    return found_win;
+    return best != 0;
 }
 
 static void stage_focus_win(struct wlcs_oronix_server *srv, int win_id) {
@@ -852,9 +666,7 @@ static void wlcs_pointer_button_down(WlcsPointer *ptr, int button) {
             &g_wl_jni_env, k_fake_cls, (jint)prev_wid, 0, 4 /* leave */,
             (jint)tms, 0.0f, 0.0f, 0);
     }
-    if (!hit.fallback) {
-        stage_focus_win(srv, hit.win_id);
-    }
+    stage_focus_win(srv, hit.win_id);
     Java_today_honkai_oronix_WaylandServer_nativePointer(
         &g_wl_jni_env, k_fake_cls, (jint)hit.win_id, 0, 1 /* down */,
         (jint)tms, (jfloat)hit.local_x, (jfloat)hit.local_y, (jint)button);
@@ -929,9 +741,7 @@ static void wlcs_touch_down(WlcsTouch *touch, wl_fixed_t x, wl_fixed_t y) {
         return;
     }
 
-    if (!hit.fallback) {
-        stage_focus_win(t->srv, hit.win_id);
-    }
+    stage_focus_win(t->srv, hit.win_id);
     t->down = 1;
     t->active_win_id = hit.win_id;
     t->origin_x = hit.base_x;
@@ -999,10 +809,8 @@ static void wlcs_server_start(WlcsDisplayServer *server) {
 
     pthread_mutex_lock(&g_stage_lock);
     memset(srv->stage, 0, sizeof(srv->stage));
-    memset(srv->popups, 0, sizeof(srv->popups));
     memset(srv->pending_pos, 0, sizeof(srv->pending_pos));
     srv->z_seq = 0;
-    srv->popup_seq = 0;
     srv->focused_win_id = 0;
     srv->locked_win_id = 0;
     srv->cur_ptr_win_id = 0;
@@ -1036,13 +844,11 @@ static void wlcs_server_stop(WlcsDisplayServer *server) {
     pthread_mutex_lock(&g_stage_lock);
     if (g_active_srv == srv) g_active_srv = NULL;
     memset(srv->stage, 0, sizeof(srv->stage));
-    memset(srv->popups, 0, sizeof(srv->popups));
     memset(srv->pending_pos, 0, sizeof(srv->pending_pos));
     srv->focused_win_id = 0;
     srv->locked_win_id = 0;
     srv->cur_ptr_win_id = 0;
     srv->ptr_nbtns = 0;
-    pthread_cond_broadcast(&g_stage_cv);
     pthread_mutex_unlock(&g_stage_lock);
 
     wl_test_jni_reset();
@@ -1057,7 +863,7 @@ static int wlcs_server_create_client_socket(WlcsDisplayServer *server) {
     if (fd < 0) return -1;
 
     /* Linux autobind assigns a unique abstract Unix address to this client
-     * socket so getpeername(wl_client_get_fd()) in wl_test_window_open()
+     * socket so getpeername(wl_client_get_fd()) in stage_window()
      * correlates cleanly with getsockname(wl_display_get_fd(client)). */
     struct sockaddr_un local;
     memset(&local, 0, sizeof(local));
@@ -1102,32 +908,26 @@ static void wlcs_server_position_window_absolute(WlcsDisplayServer *server,
     uint32_t sid = wl_proxy_get_id((struct wl_proxy *)surface);
     if (cfd < 0 || sid == 0) return;
 
-    int win_id = wl_test_win_origin_find_by_client_fd(cfd, sid);
     struct sockaddr_un local;
-    socklen_t llen = 0;
-    int has_local = (win_id <= 0) ? wl_test_client_local_addr(cfd, &local, &llen) : 0;
-
+    socklen_t llen = sizeof(local);
+    if (getsockname(cfd, (struct sockaddr *)&local, &llen) || llen > sizeof(local)) return;
     int moved_wid = 0;
-    int ptr_sync = 0;
-    double px = 0.0, py = 0.0;
-
     pthread_mutex_lock(&g_stage_lock);
-    if (win_id > 0) {
-        struct wlcs_stage_win *sw = stage_ensure_win_locked(srv, win_id);
-        if (sw) {
-            sw->x = (int32_t)x;
-            sw->y = (int32_t)y;
-            sw->pos_set = 1;
-            moved_wid = win_id;
+    for (int i = 0; i < MAX_WINS; i++) {
+        struct wlcs_stage_win *sw = &srv->stage[i];
+        if (sw->in_use && sw->surface_id == sid &&
+            same_address(&sw->peer_addr, sw->addr_len, &local, llen)) {
+            moved_wid = sw->win_id;
+            x += sw->offset_x;
+            y += sw->offset_y;
+            sw->x = x;
+            sw->y = y;
+            break;
         }
-    } else if (has_local) {
-        stage_store_pending_pos_locked(srv, &local, llen, sid, (int32_t)x, (int32_t)y);
     }
-    if (moved_wid > 0 && srv->ptr_pos_init) {
-        ptr_sync = 1;
-        px = srv->ptr_x;
-        py = srv->ptr_y;
-    }
+    if (!moved_wid) stage_store_pending_pos_locked(srv, &local, llen, sid, x, y);
+    bool ptr_sync = moved_wid && srv->ptr_pos_init;
+    double px = srv->ptr_x, py = srv->ptr_y;
     pthread_mutex_unlock(&g_stage_lock);
 
     if (moved_wid > 0) {
