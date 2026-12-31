@@ -20,7 +20,8 @@ struct client {
     struct wl_registry *registry;
     struct wl_seat *seat;
     struct zwp_text_input_manager_v3 *text;
-    int downs, cancelled, popup_configured, maximized;
+    int downs, cancelled, popup_configured;
+    enum xdg_toplevel_state mode;
     wl_fixed_t touch_x, touch_y;
     struct wl_compositor *compositor;
     struct wl_shm *shm;
@@ -91,7 +92,7 @@ static void configure(void *data, struct xdg_surface *xdg, uint32_t serial) {
     struct client *c = data;
     c->configures++;
     printf("configure #%d serial=%u size=%dx%d -> ack\n", c->configures, serial, c->width, c->height);
-    assert((c->width > 0 && c->height == 200) || (!c->maximized && !c->width && !c->height));
+    assert((c->width > 0 && c->height == 200) || (!c->mode && !c->width && !c->height));
     xdg_surface_ack_configure(xdg, serial);
 }
 
@@ -105,10 +106,13 @@ static void deco_configure(void *data, struct zxdg_toplevel_decoration_v1 *d, ui
 static void size(void *data, struct xdg_toplevel *top, int32_t w, int32_t h, struct wl_array *states) {
     (void)top;
     struct client *c = data;
-    c->maximized = 0;
+    c->mode = 0;
     uint32_t *state;
     wl_array_for_each(state, states) {
-        if (*state == XDG_TOPLEVEL_STATE_MAXIMIZED) c->maximized = 1;
+        if (*state == XDG_TOPLEVEL_STATE_MAXIMIZED || *state == XDG_TOPLEVEL_STATE_FULLSCREEN) {
+            assert(!c->mode);
+            c->mode = *state;
+        }
     }
     c->width = w;
     c->height = h;
@@ -204,8 +208,16 @@ static void frame(struct client *c) {
     assert(completed == count);
 }
 
-static void remap(struct client *c) {
+static void next_configure(struct client *c) {
+    int previous = c->configures;
+    while (previous == c->configures) assert(wl_display_dispatch(c->display) >= 0);
+}
+
+static void remap(struct client *c, struct xdg_toplevel *top) {
     for (int cycle = 1; cycle <= 2; cycle++) {
+        xdg_toplevel_set_fullscreen(top, NULL);
+        next_configure(c);
+        assert(c->mode == XDG_TOPLEVEL_STATE_FULLSCREEN && c->width == 320);
         int prev = c->configures;
         feedback(c);
         puts("attach NULL -> commit");
@@ -223,7 +235,7 @@ static void remap(struct client *c) {
         wl_surface_commit(c->surface);
         while (c->configures == prev) assert(wl_display_dispatch(c->display) >= 0);
         printf("remap cycle=%d new configures=%d\n", cycle, c->configures - prev);
-        assert(c->configures == prev + 1 && c->width == 320);
+        assert(c->configures == prev + 1 && c->width == 320 && c->mode == XDG_TOPLEVEL_STATE_MAXIMIZED);
         assert(c->deco_mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
         draw(c, cycle + 1);
     }
@@ -339,14 +351,18 @@ static void fixed_dialog(struct client *c, struct xdg_surface *base, struct xdg_
     int prev = c->configures;
     host_bind(480, 300, 180);
     while (c->configures == prev) assert(wl_display_dispatch(c->display) >= 0);
-    assert(c->maximized);
+    assert(c->mode == XDG_TOPLEVEL_STATE_MAXIMIZED);
     int submitted = host_shm_count();
     xdg_toplevel_set_min_size(top, 120, 60);
     xdg_toplevel_set_max_size(top, 120, 60);
     xdg_surface_set_window_geometry(base, 4, 8, 120, 60);
     shm_commit(c, c->surface, 128, 76);
-    while (c->maximized) assert(wl_display_dispatch(c->display) >= 0);
-    assert(!c->width && !c->height);
+    while (c->mode) assert(wl_display_dispatch(c->display) >= 0);
+    xdg_toplevel_set_maximized(top);
+    next_configure(c);
+    assert(!c->mode && !c->width && !c->height);
+    xdg_toplevel_unset_maximized(top);
+    next_configure(c);
 
     int before = c->downs;
     host_touch(0, 14, 18); // margin: must not claim this touch ID
@@ -416,7 +432,7 @@ static void fixed_dialog(struct client *c, struct xdg_surface *base, struct xdg_
     xdg_toplevel_set_max_size(top, 0, 0);
     xdg_surface_set_window_geometry(base, 0, 0, 320, 200);
     shm_commit(c, c->surface, 320, 200);
-    while (!c->maximized) assert(wl_display_dispatch(c->display) >= 0);
+    while (c->mode != XDG_TOPLEVEL_STATE_MAXIMIZED) assert(wl_display_dispatch(c->display) >= 0);
     assert(c->width == 320 && c->height == 200);
     assert(host_shm_count() == submitted + 5);
     host_bind(320, 200, 120);
@@ -481,6 +497,12 @@ static void transitions(struct client *c, struct xdg_surface *parent, struct xdg
     host_desktop();
     shm_commit(c, c->surface, 320, 200); // deliberately no frame or presentation request
     host_wait_damage();
+    sync_client(c);
+    xdg_toplevel_set_fullscreen(top, NULL);
+    next_configure(c);
+    assert(!c->mode && c->width == 320); // only WM layout can grant it
+    xdg_toplevel_unset_fullscreen(top);
+    next_configure(c);
 
     // Desktop canvas (640x400): window at x=300..620 lets popup cross parent to x=340 (canvas 640).
     static const struct xdg_surface_listener xs_l = { probe_surface_cfg };
@@ -596,7 +618,7 @@ static void run(int truncate_shm) {
         while (c.configures < 2) assert(wl_display_dispatch(c.display) >= 0);
         assert(c.deco_mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
         frame(&c);
-        remap(&c);
+        remap(&c, top);
         dmabuf(&c);
         transitions(&c, x, top);
     }

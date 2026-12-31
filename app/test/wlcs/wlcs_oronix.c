@@ -379,7 +379,7 @@ static void stage_window(int id, struct wlr_xdg_surface *base) {
         int h = mapped ? box.height : WLCS_STAGE_H;
         Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
             &g_wl_jni_env, k_fake_cls, id, (jobject)&sw->fake_nw,
-            w, h, w, h, WLCS_STAGE_SCALE120, WIN_FLAG_UNMAXIMIZED);
+            w, h, WLCS_STAGE_W, WLCS_STAGE_H, WLCS_STAGE_SCALE120, WIN_FLAG_UNMAXIMIZED);
     }
     if (rehit) pointer_sync_hover(srv, px, py, 1);
 }

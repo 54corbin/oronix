@@ -84,14 +84,5 @@ XdgToplevelStableTest.surface_can_be_resized_interactively
 # upstream/server.c rootless interactive resize delegates to Java without taking a pointer grab or sending wl_pointer.leave
 XdgToplevelStableTest.pointer_leaves_surface_during_interactive_resize
 
-# upstream/server.c rootless mode delegates request_maximize via CB_TOPLEVEL_REQ without toggling MAXIMIZED in configure
-XdgToplevelStableConfigurationTest.window_can_maximize_itself
-# upstream/server.c rootless mode delegates unset_maximized via CB_TOPLEVEL_REQ without toggling MAXIMIZED in configure
-XdgToplevelStableConfigurationTest.window_can_unmaximize_itself
-# upstream/server.c rootless mode delegates request_fullscreen via CB_TOPLEVEL_REQ without toggling FULLSCREEN in configure
-XdgToplevelStableConfigurationTest.window_can_fullscreen_itself
-# upstream/server.c rootless mode delegates unset_fullscreen via CB_TOPLEVEL_REQ without toggling FULLSCREEN in configure
-XdgToplevelStableConfigurationTest.window_can_unfullscreen_itself
-
 [flake-quarantine]
 # Default empty. Add entries only for verified timing flakes with tracking reason.

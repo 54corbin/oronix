@@ -138,8 +138,8 @@ bool up_target(int id, ANativeWindow *target, ANativeWindow *expected,
     int s = scale > 120 ? scale : 120;
     return enqueue((struct up_cmd){ .id = id, .type = UP_TARGET, .target = target,
         .width = w, .height = h, .scale = s, .flags = flags,
-        .logical_w = flags & WIN_FLAG_UNMAXIMIZED ? 0 : phys_to_log(vw > 0 ? vw : w, s),
-        .logical_h = flags & WIN_FLAG_UNMAXIMIZED ? 0 : phys_to_log(vh > 0 ? vh : h, s) }, expected);
+        .logical_w = phys_to_log(vw > 0 ? vw : w, s),
+        .logical_h = phys_to_log(vh > 0 ? vh : h, s) }, expected);
 }
 
 static char *copy_bytes(JNIEnv *env, jbyteArray bytes) {

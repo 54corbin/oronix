@@ -173,15 +173,17 @@ public final class ViewportLayoutLogic {
             int[] fit = fitAspect(spec.width, spec.height, availW, availH);
             return new ViewportLayout(fit[0], fit[1], spec.width, spec.height, false, false);
         }
-        /* MODE_CLIENT */
+        // The view follows the committed client size. Keep the available canvas
+        // independent so maximize/fullscreen can grow it again.
+        int canvasW = Math.max(0, availW), canvasH = Math.max(0, availH);
         if (clientW <= 0 || clientH <= 0) {
-            return new ViewportLayout(Math.max(0, availW), Math.max(0, availH), 0, 0, true, true);
+            return new ViewportLayout(canvasW, canvasH, canvasW, canvasH, true, true);
         }
         if (!spec.aspectFit && ((availW <= 0 || availH <= 0) || (clientW <= availW && clientH <= availH))) {
-            return new ViewportLayout(clientW, clientH, clientW, clientH, false, true);
+            return new ViewportLayout(clientW, clientH, canvasW, canvasH, false, true);
         }
         int[] fit = fitAspect(clientW, clientH, availW, availH);
-        return new ViewportLayout(fit[0], fit[1], clientW, clientH, false, true);
+        return new ViewportLayout(fit[0], fit[1], canvasW, canvasH, false, true);
     }
 
     static int effectiveViewportScale120(String windowSize, int appExplicitScale120,

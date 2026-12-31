@@ -154,19 +154,19 @@ public final class ViewportLayoutLogicTest {
         ViewportLayoutLogic.ViewportSpec sClient = ViewportLayoutLogic.parseWindowSize("client");
         ViewportLayoutLogic.ViewportLayout lCliPending = ViewportLayoutLogic.computeViewportLayout(sClient, 3392, 2400, 0, 0);
         check(lCliPending.fillParent && lCliPending.unmaximized && lCliPending.viewW == 3392 && lCliPending.viewH == 2400
-            && lCliPending.virtW == 0 && lCliPending.virtH == 0, "client before commit fills parent unmaximized");
+            && lCliPending.virtW == 3392 && lCliPending.virtH == 2400, "client before commit fills parent unmaximized");
 
         ViewportLayoutLogic.ViewportLayout lCli1to1 = ViewportLayoutLogic.computeViewportLayout(sClient, 3392, 2400, 1024, 768);
         check(!lCli1to1.fillParent && lCli1to1.unmaximized && lCli1to1.viewW == 1024 && lCli1to1.viewH == 768
-            && lCli1to1.virtW == 1024 && lCli1to1.virtH == 768, "client 1:1 after commit");
+            && lCli1to1.virtW == 3392 && lCli1to1.virtH == 2400, "client 1:1 after commit");
 
         ViewportLayoutLogic.ViewportLayout lCliOver = ViewportLayoutLogic.computeViewportLayout(sClient, 3392, 2400, 4000, 3000);
         check(!lCliOver.fillParent && lCliOver.unmaximized && lCliOver.viewW == 3200 && lCliOver.viewH == 2400
-            && lCliOver.virtW == 4000 && lCliOver.virtH == 3000, "oversized client scales proportionally");
+            && lCliOver.virtW == 3392 && lCliOver.virtH == 2400, "oversized client scales proportionally");
 
         ViewportLayoutLogic.ViewportLayout lCliFit = ViewportLayoutLogic.computeViewportLayout(sClientFit, 3392, 2400, 800, 600);
         check(!lCliFit.fillParent && lCliFit.unmaximized && lCliFit.viewW == 3200 && lCliFit.viewH == 2400
-            && lCliFit.virtW == 800 && lCliFit.virtH == 600, "client@fit scales up proportionally");
+            && lCliFit.virtW == 3392 && lCliFit.virtH == 2400, "client@fit scales up proportionally");
 
         check(ViewportLayoutLogic.effectiveViewportScale120("", 0, 315, false) == 315, "fullscreen inherits fallback scale");
         check(ViewportLayoutLogic.effectiveViewportScale120("", 180, 315, false) == 180, "fullscreen uses app explicit scale");

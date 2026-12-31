@@ -94,11 +94,18 @@ static void preferred_scale(struct wlr_surface *surface, int scale) {
     wlr_fractional_scale_v1_notify_scale(surface, scale / 120.);
 }
 
-static bool rootless_maximized(const struct window *w) {
+// Android owns the available canvas. wlroots owns the client's requests,
+// including their reset on unmap. A desktop WM supplies its own state.
+static uint32_t window_states(const struct window *w) {
+    if (w->owner) return w->states;
     const struct wlr_xdg_toplevel_state *st = &w->top->current;
     bool fixed = st->min_width > 0 && st->min_height > 0 &&
                  st->min_width == st->max_width && st->min_height == st->max_height;
-    return w->logical_w > 0 && !fixed;
+    if (fixed) return 0;
+    if (w->top->requested.fullscreen) return WL_DESK_STATE_FULLSCREEN;
+    if (w->top->requested.maximized || !(w->flags & WIN_FLAG_UNMAXIMIZED))
+        return WL_DESK_STATE_MAXIMIZED;
+    return 0;
 }
 
 static void configure(struct window *w) {
@@ -110,15 +117,14 @@ static void configure(struct window *w) {
         if (deco->toplevel != w->top) continue;
         wlr_xdg_toplevel_decoration_v1_set_mode(deco, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
     }
-    uint32_t states = w->states;
+    uint32_t states = window_states(w);
     uint32_t tiled = ((states & WL_DESK_STATE_TILED_LEFT) ? WLR_EDGE_LEFT : 0) |
         ((states & WL_DESK_STATE_TILED_RIGHT) ? WLR_EDGE_RIGHT : 0) |
         ((states & WL_DESK_STATE_TILED_TOP) ? WLR_EDGE_TOP : 0) |
         ((states & WL_DESK_STATE_TILED_BOTTOM) ? WLR_EDGE_BOTTOM : 0);
-    bool maximized = w->owner ? !!(states & WL_DESK_STATE_MAXIMIZED) : rootless_maximized(w);
-    bool sized = w->owner || maximized;
+    bool sized = w->owner || (states & (WL_DESK_STATE_MAXIMIZED | WL_DESK_STATE_FULLSCREEN));
     wlr_xdg_toplevel_set_size(w->top, sized ? w->logical_w : 0, sized ? w->logical_h : 0);
-    wlr_xdg_toplevel_set_maximized(w->top, maximized);
+    wlr_xdg_toplevel_set_maximized(w->top, states & WL_DESK_STATE_MAXIMIZED);
     wlr_xdg_toplevel_set_fullscreen(w->top, states & WL_DESK_STATE_FULLSCREEN);
     wlr_xdg_toplevel_set_resizing(w->top, states & WL_DESK_STATE_RESIZING);
     wlr_xdg_toplevel_set_tiled(w->top, tiled);
@@ -137,7 +143,9 @@ static void metadata(struct window *w) {
         memcpy(w->limits, limits, sizeof(limits));
         up_event(w->id, CB_TOPLEVEL_LIMITS, limits[0], limits[1], limits[2], limits[3]);
         // GTK may supply fixed limits only with the first mapped buffer.
-        if (!w->owner && w->top->scheduled.maximized != rootless_maximized(w)) configure(w);
+        uint32_t states = window_states(w);
+        if (!w->owner && (w->top->scheduled.maximized != !!(states & WL_DESK_STATE_MAXIMIZED) ||
+                          w->top->scheduled.fullscreen != !!(states & WL_DESK_STATE_FULLSCREEN))) configure(w);
     }
     int mode = 0;
     struct wlr_xdg_toplevel_decoration_v1 *deco;
@@ -186,6 +194,11 @@ static void committed(struct wl_listener *listener, void *data) {
             if (!w->id) { wl_resource_post_no_memory(s->resource); return; }
             LOG("wlroots open id=%d pid=%d", w->id, pid);
             if (w->top->parent) parent_changed(&w->parent, NULL);
+            // Before OPEN there was no host ID to receive these requests.
+            if (w->top->requested.maximized)
+                up_notify(w->id, CB_TOPLEVEL_REQ, NULL, WL_TOPLEVEL_REQ_SET_MAXIMIZED, 0);
+            if (w->top->requested.fullscreen)
+                up_notify(w->id, CB_TOPLEVEL_REQ, NULL, WL_TOPLEVEL_REQ_SET_FULLSCREEN, 0);
         }
         configure(w);
     }
@@ -510,7 +523,7 @@ struct up_view up_window_view(struct window *w) {
     // beyond the canvas scale. Explicit client-fit and desktop layouts own sizing.
     if (!w->owner && (box->width != w->logical_w || box->height != w->logical_h)) {
         double scale = fmin(v.dx, v.dy);
-        if (w->logical_w > 0 && w->logical_h > 0) {
+        if (!(w->flags & WIN_FLAG_UNMAXIMIZED) && w->logical_w > 0 && w->logical_h > 0) {
             scale = fmin(scale, fmin((double)v.w / w->logical_w, (double)v.h / w->logical_h));
         }
         v.dx = v.dy = scale;
