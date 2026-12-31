@@ -2,6 +2,7 @@
  * Keep the compositor's private protocol types out of the client translation unit. */
 #include "wl_test_harness.h"
 #include "host.h"
+#include "upstream/host.h"
 #include <assert.h>
 #include <semaphore.h>
 #include <sys/eventfd.h>
@@ -26,9 +27,11 @@ static void event(JNIEnv *env, jclass cls, jmethodID mid, va_list ap) {
         assert(sem_post(&host.opened) == 0);
     } else if (mid == g_mid_deco_mode) {
         assert(va_arg(ap, jint) == host.id);
-        assert(va_arg(ap, jint) && !host.decorations++);
+        int bound = va_arg(ap, jint);
+        assert(bound == (host.decorations == 0));
+        host.decorations++;
         (void)va_arg(ap, jint);
-        assert(va_arg(ap, jint) == WL_DECO_MODE_SERVER);
+        assert((unsigned)va_arg(ap, jint) == (bound ? WL_DECO_MODE_SERVER : WL_DECO_MODE_UNSET));
     } else if (mid == g_mid_ime_state) {
         assert(va_arg(ap, jint) == host.id);
         int state = va_arg(ap, jint);
@@ -157,9 +160,15 @@ void host_vsync(uint64_t ns) {
     Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, host.id, (jlong)ns);
 }
 
-void host_stop(void) {
+void host_expect_requests(int maximized, int fullscreen) {
+    unsigned expected = (maximized ? WL_DESK_STATE_MAXIMIZED : 0) | (fullscreen ? WL_DESK_STATE_FULLSCREEN : 0);
+    assert((unsigned)up_query(host.id, UP_REQUESTED) == expected);
+}
+
+void host_stop(int decorations) {
     assert(!sem_wait(&host.closed));
     assert(!wl_test_server_stop());
+    assert(host.decorations == decorations);
     close(host.dma_fence);
     assert(sem_trywait(&host.closed) == -1 && errno == EAGAIN);
     assert(!sem_destroy(&host.opened) && !sem_destroy(&host.closed));

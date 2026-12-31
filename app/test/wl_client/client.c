@@ -218,6 +218,7 @@ static void remap(struct client *c, struct xdg_toplevel *top) {
     for (int cycle = 1; cycle <= 2; cycle++) {
         xdg_toplevel_set_fullscreen(top, NULL);
         next_configure(c);
+        host_expect_requests(0, 1);
         assert(c->mode == FULLSCREEN && c->width == 320);
         int prev = c->configures;
         feedback(c);
@@ -225,6 +226,7 @@ static void remap(struct client *c, struct xdg_toplevel *top) {
         wl_surface_attach(c->surface, NULL, 0, 0);
         wl_surface_commit(c->surface);
         sync_client(c);
+        host_expect_requests(0, 0);
         assert(c->discarded == cycle && c->configures == prev);
         if (c->deco) {
             c->width = c->height = 0;
@@ -669,6 +671,7 @@ static void run(enum client_case scenario) {
     c.deco = zxdg_decoration_manager_v1_get_toplevel_decoration(c.deco_mgr, top);
     assert(!zxdg_toplevel_decoration_v1_add_listener(c.deco, &deco_listener, &c));
     zxdg_toplevel_decoration_v1_set_mode(c.deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+    if (scenario == VALID) xdg_toplevel_set_maximized(top);
     wl_surface_commit(c.surface);
     sync_client(&c);
     if (c.deco) {
@@ -680,9 +683,12 @@ static void run(enum client_case scenario) {
     while (!c.configures) assert(wl_display_dispatch(c.display) >= 0);
     assert(c.configures == 1 && c.width == 320 && c.deco_configures == 1);
     assert(c.deco_mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    int expected_decorations;
     if (scenario == BEFORE_DECORATION || scenario == BEFORE_DECO_CONFIGURE) {
+        expected_decorations = 0; // no acknowledged decoration was committed
         reject_decoration(&c, top, scenario);
     } else if (scenario != VALID) {
+        expected_decorations = 1; // the first buffer commits the negotiated mode
         int bytes = 320 * 200 * 4 + 1;
         int fd = memfd_create("truncated", MFD_CLOEXEC);
         assert(fd >= 0 && !ftruncate(fd, bytes));
@@ -705,6 +711,13 @@ static void run(enum client_case scenario) {
         close(fd);
         wl_buffer_destroy(b);
     } else {
+        expected_decorations = 2; // one bind and one final unbind across replacements
+        host_expect_requests(1, 0);
+        xdg_toplevel_unset_maximized(top);
+        next_configure(&c);
+        host_expect_requests(0, 0);
+        wl_surface_commit(c.surface);
+        sync_client(&c);
         // Replace an acknowledged decoration before attaching the first buffer.
         // Its successor must receive its own initial mode, even if identical.
         zxdg_toplevel_decoration_v1_destroy(c.deco);
@@ -722,12 +735,16 @@ static void run(enum client_case scenario) {
         dmabuf(&c);
         transitions(&c, x, top);
     }
-    if (c.deco) zxdg_toplevel_decoration_v1_destroy(c.deco);
+    zxdg_toplevel_decoration_v1_destroy(c.deco);
+    if (scenario == VALID) {
+        wl_surface_commit(c.surface);
+        sync_client(&c);
+    }
     xdg_toplevel_destroy(top);
     xdg_surface_destroy(x);
     if (scenario == VALID) sync_client(&c);
     disconnect_client(&c);
-    host_stop();
+    host_stop(expected_decorations);
 }
 
 int main(void) {
