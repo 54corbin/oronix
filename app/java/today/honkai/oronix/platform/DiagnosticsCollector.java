@@ -406,13 +406,9 @@ public final class DiagnosticsCollector {
         int dedicatedTerms = TerminalActivity.listDedicatedTerminals(null).size();
         String coreEnvLabel = SharedNixStore.isCoreInstalled(app)
             ? SharedNixStore.readSharedGcRoot(app, CoreEnvLogic.GCROOT_NAME) : "missing";
-        boolean wlRunning = WaylandServer.isRunning();
-        int wlSocketState = wlRunning
-            ? (SessionManager.isWaylandSocketPresent(app)
-                ? DiagnosticsLogic.PROBE_OK : DiagnosticsLogic.PROBE_MISSING)
-            : DiagnosticsLogic.PROBE_UNPROBED;
-        b.waylandRunning(wlRunning)
-            .waylandSocketState(wlSocketState)
+        boolean wlSocket = SessionManager.isWaylandSocketPresent(app);
+        b.waylandRunning(WaylandServer.currentGeneration() > 0)
+            .waylandSocketState(wlSocket ? DiagnosticsLogic.PROBE_OK : DiagnosticsLogic.PROBE_MISSING)
             .pulseRunning(PulseServer.isRunning())
             .micPrefEnabled(PrefsStore.isMicEnabled(app))
             .recordAudioGranted(SystemSettingsIntents.hasRecordAudioPermission(app))

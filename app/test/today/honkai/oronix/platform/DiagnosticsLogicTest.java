@@ -575,6 +575,9 @@ public final class DiagnosticsLogicTest {
         checkEq("stopped",
             DiagnosticsLogic.formatWaylandServiceState(false, DiagnosticsLogic.PROBE_MISSING),
             "stopped Wayland ignores missing socket");
+        checkEq("stopped (socket present)",
+            DiagnosticsLogic.formatWaylandServiceState(false, DiagnosticsLogic.PROBE_OK),
+            "a leftover socket does not imply a running compositor");
         checkEq("running",
             DiagnosticsLogic.formatWaylandServiceState(true, DiagnosticsLogic.PROBE_UNPROBED),
             "running Wayland unprobed stays concise");
