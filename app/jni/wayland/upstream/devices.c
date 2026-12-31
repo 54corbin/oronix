@@ -211,7 +211,7 @@ void up_adjust_pointer(struct up_devices *d, struct up_device_state *st, const s
     struct wlr_seat_pointer_state *ps = &d->input->seat->pointer_state;
     if (d->active && ps->focused_surface == d->active->surface &&
         wlr_surface_get_root_surface(ps->focused_surface) == v->base->surface && st->positioned) {
-        double sx = ps->sx, sy = ps->sy, dx = (double)v->base->geometry.width/v->w, dy = (double)v->base->geometry.height/v->h;
+        double sx = ps->sx, sy = ps->sy, dx = 1 / v->dx, dy = 1 / v->dy;
         if (d->active->type == WLR_POINTER_CONSTRAINT_V1_CONFINED &&
             wlr_region_confine(&d->active->region, ps->sx, ps->sy, ps->sx+(cmd->x-st->x)*dx,
                                ps->sy+(cmd->y-st->y)*dy, &sx, &sy) && dx > 0 && dy > 0) {
@@ -223,30 +223,27 @@ void up_adjust_pointer(struct up_devices *d, struct up_device_state *st, const s
     if (st->enabled) paint(d, &st->cursor, v->target, st->x, st->y, v->scale, WL_DESK_CURSOR_CLIENT, true);
 }
 
-struct local_point {
-    struct wlr_surface *surface;
-    double x, y;
-    bool found;
+struct grab_point {
+    struct wlr_surface *grab;
+    struct up_point point;
 };
 
 static void localize(struct wlr_surface *s, int x, int y, void *data) {
-    struct local_point *p = data;
-    if (s == p->surface) {
-        p->x -= x;
-        p->y -= y;
-        p->found = true;
+    struct grab_point *p = data;
+    if (s == p->grab) {
+        p->point.surface = s;
+        p->point.x -= x;
+        p->point.y -= y;
     }
 }
 
-static struct local_point locate(const struct up_view *v, struct wlr_surface *grab, double x, double y) {
-    const struct wlr_box *box = &v->base->geometry;
-    struct local_point p = { .surface = grab, .x = box->x + x*box->width/v->w, .y = box->y + y*box->height/v->h };
+// Hit testing and implicit grabs follow the committed tree, even before
+// the first successful Android submission of a child.
+struct up_point up_locate(const struct up_view *v, struct wlr_surface *grab, double x, double y) {
+    struct grab_point p = { .grab = grab, .point = { NULL, (x - v->ox) / v->dx, (y - v->oy) / v->dy } };
     if (grab) wlr_xdg_surface_for_each_surface(v->base, localize, &p);
-    else {
-        p.surface = wlr_xdg_surface_surface_at(v->base, p.x, p.y, &p.x, &p.y);
-        p.found = p.surface != NULL;
-    }
-    return p;
+    else p.point.surface = wlr_xdg_surface_surface_at(v->base, p.point.x, p.point.y, &p.point.x, &p.point.y);
+    return p.point;
 }
 
 static void emit_pointer(const struct up_view *v, uint32_t ms, int kind, float x, float y, int arg) {
@@ -266,11 +263,11 @@ static void touch(struct wlr_seat *seat, const struct up_view *v, const struct u
     }
     struct wlr_touch_point *old = wlr_seat_touch_get_point(seat, id);
     if (ev->kind == 0 && !old) {
-        struct local_point p = locate(v, NULL, x, y);
+        struct up_point p = up_locate(v, NULL, x, y);
         if (p.surface) wlr_seat_touch_notify_down(seat, p.surface, ev->ms, id, p.x, p.y);
     } else if (ev->kind == 1 && old && old->surface) {
-        struct local_point p = locate(v, old->surface, x, y);
-        if (p.found) wlr_seat_touch_notify_motion(seat, ev->ms, id, p.x, p.y);
+        struct up_point p = up_locate(v, old->surface, x, y);
+        if (p.surface) wlr_seat_touch_notify_motion(seat, ev->ms, id, p.x, p.y);
     } else if (ev->kind == 2 && old && old->client == sc) {
         wlr_seat_touch_notify_up(seat, ev->ms, id);
     } else if (ev->kind == 4) {
@@ -291,8 +288,8 @@ static void tablet(struct up_devices *d, struct up_device_state *st, const struc
         wlgpu_win_destroy(&st->cursor);
         return;
     }
-    struct local_point p = locate(v, tool->is_down ? tool->focused_surface : NULL, ev->x, ev->y);
-    if (!p.found || !wlr_surface_accepts_tablet_v2(p.surface, d->tablet_v2)) return;
+    struct up_point p = up_locate(v, tool->is_down ? tool->focused_surface : NULL, ev->x, ev->y);
+    if (!p.surface || !wlr_surface_accepts_tablet_v2(p.surface, d->tablet_v2)) return;
     if (d->tool_v2[!i]->focused_surface) wlr_tablet_v2_tablet_tool_notify_proximity_out(d->tool_v2[!i]);
     if (tool->focused_surface != p.surface) wlr_tablet_v2_tablet_tool_notify_proximity_in(tool, d->tablet_v2, p.surface);
     wlr_tablet_v2_tablet_tool_notify_motion(tool, p.x, p.y);
@@ -382,8 +379,7 @@ void up_device_apply(struct up_devices *d, struct up_device_state *st, const str
     if (!v->target || v->w <= 0 || v->h <= 0 || !v->base->surface->mapped) return;
     struct wlr_seat *seat = d->input->seat;
     if (!st->positioned) position(st, v, v->w/2., v->h/2.);
-    double dx = v->base->geometry.width ? (double)v->w / v->base->geometry.width : 1;
-    double dy = v->base->geometry.height ? (double)v->h / v->base->geometry.height : 1;
+    double dx = v->dx, dy = v->dy;
     double x = e->logical ? e->x * dx : e->x, y = e->logical ? e->y * dy : e->y;
     switch (e->type) {
     case DEV_TOUCH: touch(seat, v, e, x, y); return;

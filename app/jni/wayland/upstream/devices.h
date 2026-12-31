@@ -6,11 +6,19 @@
 struct window;
 struct up_view {
     int id, w, h, scale;
+    // Root surface (0,0) in target pixels and pixels per surface unit.
+    double ox, oy, dx, dy;
     ANativeWindow *target;
     struct wlr_xdg_surface *base;
     void (*pointer)(struct window *, const struct up_cmd *);
     struct window *window;
 };
+
+struct up_point {
+    struct wlr_surface *surface;
+    double x, y;
+};
+struct up_point up_locate(const struct up_view *, struct wlr_surface *grab, double x, double y);
 
 struct up_device_state {
     double x, y;

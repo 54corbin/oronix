@@ -18,7 +18,8 @@ struct client {
     struct wl_registry *registry;
     struct wl_seat *seat;
     struct zwp_text_input_manager_v3 *text;
-    int downs, cancelled, popup_configured;
+    int downs, cancelled, popup_configured, maximized;
+    wl_fixed_t touch_x, touch_y;
     struct wl_compositor *compositor;
     struct wl_shm *shm;
     struct xdg_wm_base *wm;
@@ -84,7 +85,7 @@ static void configure(void *data, struct xdg_surface *xdg, uint32_t serial) {
     struct client *c = data;
     c->configures++;
     printf("configure #%d serial=%u size=%dx%d -> ack\n", c->configures, serial, c->width, c->height);
-    assert(c->width > 0 && c->height == 200);
+    assert((c->width > 0 && c->height == 200) || (!c->maximized && !c->width && !c->height));
     xdg_surface_ack_configure(xdg, serial);
 }
 
@@ -96,8 +97,13 @@ static void deco_configure(void *data, struct zxdg_toplevel_decoration_v1 *d, ui
 }
 
 static void size(void *data, struct xdg_toplevel *top, int32_t w, int32_t h, struct wl_array *states) {
-    (void)top; (void)states;
+    (void)top;
     struct client *c = data;
+    c->maximized = 0;
+    uint32_t *state;
+    wl_array_for_each(state, states) {
+        if (*state == XDG_TOPLEVEL_STATE_MAXIMIZED) c->maximized = 1;
+    }
     c->width = w;
     c->height = h;
 }
@@ -253,9 +259,11 @@ static void offset(const char *path) {
 
 static void touch_down(void *data, struct wl_touch *touch, uint32_t serial, uint32_t ms,
                  struct wl_surface *surface, int id, wl_fixed_t x, wl_fixed_t y) {
-    (void)touch; (void)serial; (void)ms; (void)x; (void)y;
+    (void)touch; (void)serial; (void)ms;
     struct client *c = data;
     assert(surface == c->surface && id == 1);
+    c->touch_x = x;
+    c->touch_y = y;
     c->downs++;
 }
 static void touch_cancel(void *data, struct wl_touch *touch) {
@@ -282,7 +290,43 @@ static void shm_commit(struct client *c, struct wl_surface *s, int w, int h) {
     sync_client(c);
 }
 
-static void transitions(struct client *c, struct xdg_surface *parent) {
+// GTK commits fixed limits together with the first buffer, after configure.
+static void fixed_dialog(struct client *c, struct xdg_surface *base, struct xdg_toplevel *top) {
+    int prev = c->configures;
+    host_bind(480, 300, 180);
+    while (c->configures == prev) assert(wl_display_dispatch(c->display) >= 0);
+    assert(c->maximized);
+    int submitted = host_shm_count();
+    xdg_toplevel_set_min_size(top, 120, 60);
+    xdg_toplevel_set_max_size(top, 120, 60);
+    xdg_surface_set_window_geometry(base, 4, 8, 120, 60);
+    shm_commit(c, c->surface, 128, 76);
+    while (c->maximized) assert(wl_display_dispatch(c->display) >= 0);
+    assert(!c->width && !c->height);
+
+    int before = c->downs;
+    host_touch(0, 14, 18); // margin: must not claim this touch ID
+    host_touch(0, 174, 120);
+    while (c->downs == before) assert(wl_display_dispatch(c->display) >= 0);
+    assert(c->touch_x == wl_fixed_from_int(20) && c->touch_y == wl_fixed_from_int(18));
+    host_touch(4, 174, 120);
+
+    xdg_toplevel_set_min_size(top, 480, 180);
+    xdg_toplevel_set_max_size(top, 480, 180);
+    xdg_surface_set_window_geometry(base, 0, 0, 480, 180);
+    shm_commit(c, c->surface, 480, 180);
+
+    xdg_toplevel_set_min_size(top, 0, 0);
+    xdg_toplevel_set_max_size(top, 0, 0);
+    xdg_surface_set_window_geometry(base, 0, 0, 320, 200);
+    shm_commit(c, c->surface, 320, 200);
+    while (!c->maximized) assert(wl_display_dispatch(c->display) >= 0);
+    assert(c->width == 320 && c->height == 200);
+    assert(host_shm_count() == submitted + 3);
+    host_bind(320, 200, 120);
+}
+
+static void transitions(struct client *c, struct xdg_surface *parent, struct xdg_toplevel *top) {
     static const struct wl_touch_listener events = { .down = touch_down, .cancel = touch_cancel, .frame = touch_frame };
     static const struct xdg_surface_listener config = { popup_ack };
     struct wl_touch *touch = wl_seat_get_touch(c->seat);
@@ -324,16 +368,17 @@ static void transitions(struct client *c, struct xdg_surface *parent) {
     sync_client(c);
     host_wait_popup(0);
 
-    host_touch(0);
+    host_touch(0, 14, 18);
     while (c->downs < 1) assert(wl_display_dispatch(c->display) >= 0);
-    host_bind(0);
+    host_bind(0, 0, 0);
     while (!c->cancelled) assert(wl_display_dispatch(c->display) >= 0);
-    host_touch(4);
-    host_bind(320);
-    host_touch(0);
+    host_touch(4, 14, 18);
+    host_bind(320, 200, 120);
+    host_touch(0, 14, 18);
     while (c->downs < 2) assert(wl_display_dispatch(c->display) >= 0);
     assert(c->cancelled == 1);
-    host_touch(4);
+    host_touch(4, 14, 18);
+    fixed_dialog(c, parent, top);
     wl_touch_release(touch);
     sync_client(c);
 
@@ -377,7 +422,7 @@ int main(void) {
     frames(&c);
     offset(path);
     remap(&c);
-    transitions(&c, x);
+    transitions(&c, x, top);
     if (c.deco) zxdg_toplevel_decoration_v1_destroy(c.deco);
     xdg_toplevel_destroy(top);
     xdg_surface_destroy(x);

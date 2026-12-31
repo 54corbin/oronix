@@ -16,6 +16,7 @@
 
 Each rootless xdg_toplevel has one Android host. A null attachment unmaps content. Preserve its host identity and layout for remapping after a new bufferless commit and configure acknowledgement. Detaching the Android target preserves the Wayland mapping. Destroying the role closes its host.
 
+- Fixed-size rootless windows choose their own dimensions even when GTK commits size limits after the first configure. Center the committed window geometry at the canvas scale and shrink oversized content uniformly. Use the same view transform for all layers, IME rectangles, pointer grabs, touches, pen and drops. Desktop sizing belongs to the WM.
 - Android owns output modes and individual ANativeWindow targets. Root, subsurface and popup layers use ASurfaceControl. The desktop EGL worker consumes published geometry and takes its own atomic GPU references. Remove each published layer before destroying its GPU window. Keep the EGL/GLES2 sink lazy.
 - `app/jni/wayland/upstream/present.c` maps SHM read-only, honors offsets and uses the guarded GPU copy. Keep the latest pending buffer per surface. Cache the rendering import on its wlroots buffer, including across busy retries. Release a submitted buffer after its fence signals or the GPU drains. Tear down fence sources before destroying the display.
 - Report accepted presentation feedback with full monotonic nanoseconds and sequence zero. Discard superseded, unmapped and culled feedback. Input grabs follow the committed tree even while a child still awaits its first submission.

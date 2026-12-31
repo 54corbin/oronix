@@ -55,6 +55,12 @@ static void event(JNIEnv *env, jclass cls, jmethodID mid, va_list ap) {
 static int present(struct wlgpu_win *gw, uint32_t gen, const uint8_t *src, uint32_t stride,
                    uint32_t w, uint32_t h, int opaque) {
     (void)gw; (void)gen; (void)src; (void)stride; (void)opaque;
+    const struct wl_test_gpu_call *r = &g_wl_gpu.last_shm;
+    if (w == 128 && h == 76) { // 120x60 dialog with a 4x8 shadow at 1.5x
+        assert(r->dx == 144 && r->dy == 93 && r->dw == 192 && r->dh == 114);
+    } else if (w == 480 && h == 180) { // too wide at the requested scale
+        assert(r->dx == 0 && r->dy == 60 && r->dw == 480 && r->dh == 180);
+    }
     return w != 40 || h != 40;
 }
 
@@ -72,10 +78,10 @@ const char *host_start(void) {
     return host.path;
 }
 
-void host_bind(int width) {
+void host_bind(int width, int height, int scale) {
     if (width) {
         assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
-            &g_wl_jni_env, g_cls, host.id, (jobject)&host.target, width, 200, width, 200, 120, 0));
+            &g_wl_jni_env, g_cls, host.id, (jobject)&host.target, width, height, 0, 0, scale, 0));
     } else {
         Java_today_honkai_oronix_WaylandServer_nativeDetachSurface(&g_wl_jni_env, g_cls, host.id);
     }
@@ -84,7 +90,7 @@ void host_bind(int width) {
 void host_open(void) {
     assert(!sem_wait(&host.opened));
     printf("OPEN window=%d\n", host.id);
-    host_bind(320);
+    host_bind(320, 200, 120);
 }
 
 int host_shm_count(void) {
@@ -115,9 +121,9 @@ void host_stop(void) {
 void host_focus(void) { JNI(SetFocus)(ENV, host.id, 1); }
 void host_wait_editor(void) { assert(!sem_wait(&host.editor)); }
 
-void host_touch(int kind) {
-    JNI(Touch)(ENV, host.id, 0, kind, 25, 1, 14, 18);
-    JNI(Touch)(ENV, host.id, 0, 3, 25, 1, 14, 18);
+void host_touch(int kind, int x, int y) {
+    JNI(Touch)(ENV, host.id, 0, kind, 25, 1, x, y);
+    JNI(Touch)(ENV, host.id, 0, 3, 25, 1, x, y);
 }
 
 void host_wait_popup(int open) {

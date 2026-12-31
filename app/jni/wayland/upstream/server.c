@@ -93,6 +93,13 @@ static void preferred_scale(struct wlr_surface *surface, int scale) {
     wlr_fractional_scale_v1_notify_scale(surface, scale / 120.);
 }
 
+static bool rootless_maximized(const struct window *w) {
+    const struct wlr_xdg_toplevel_state *st = &w->top->current;
+    bool fixed = st->min_width > 0 && st->min_height > 0 &&
+                 st->min_width == st->max_width && st->min_height == st->max_height;
+    return w->logical_w > 0 && !fixed;
+}
+
 static void configure(struct window *w) {
     struct wlr_xdg_surface *base = w->top->base;
     if (!base->initialized || !w->target) return;
@@ -107,8 +114,10 @@ static void configure(struct window *w) {
         ((states & WL_DESK_STATE_TILED_RIGHT) ? WLR_EDGE_RIGHT : 0) |
         ((states & WL_DESK_STATE_TILED_TOP) ? WLR_EDGE_TOP : 0) |
         ((states & WL_DESK_STATE_TILED_BOTTOM) ? WLR_EDGE_BOTTOM : 0);
-    wlr_xdg_toplevel_set_size(w->top, w->logical_w, w->logical_h);
-    wlr_xdg_toplevel_set_maximized(w->top, w->owner ? !!(states & WL_DESK_STATE_MAXIMIZED) : w->logical_w > 0);
+    bool maximized = w->owner ? !!(states & WL_DESK_STATE_MAXIMIZED) : rootless_maximized(w);
+    bool sized = w->owner || maximized;
+    wlr_xdg_toplevel_set_size(w->top, sized ? w->logical_w : 0, sized ? w->logical_h : 0);
+    wlr_xdg_toplevel_set_maximized(w->top, maximized);
     wlr_xdg_toplevel_set_fullscreen(w->top, states & WL_DESK_STATE_FULLSCREEN);
     wlr_xdg_toplevel_set_resizing(w->top, states & WL_DESK_STATE_RESIZING);
     wlr_xdg_toplevel_set_tiled(w->top, tiled);
@@ -126,6 +135,8 @@ static void metadata(struct window *w) {
     if (memcmp(w->limits, limits, sizeof(limits))) {
         memcpy(w->limits, limits, sizeof(limits));
         up_event(w->id, CB_TOPLEVEL_LIMITS, limits[0], limits[1], limits[2], limits[3]);
+        // GTK may supply fixed limits only with the first mapped buffer.
+        if (!w->owner && w->top->scheduled.maximized != rootless_maximized(w)) configure(w);
     }
     int mode = 0;
     struct wlr_xdg_toplevel_decoration_v1 *deco;
@@ -356,23 +367,23 @@ static void new_top(struct wl_listener *listener, void *data) {
 }
 
 struct traversal {
-    struct window *win;
+    const struct up_view *view;
     int z;
     bool request;
 };
 
 static void draw(struct wlr_surface *s, int sx, int sy, void *data) {
     struct traversal *t = data;
-    struct window *win = t->win;
+    const struct up_view *v = t->view;
+    struct window *win = v->window;
     struct layer *l = s->data;
     if (!l || !s->mapped) return;
     if (l->display.gpu && win->owner && !l->tile.id) wlgpu_win_set_stream_culled(l->display.gpu, 0);
     if (!l->z) wlr_surface_send_enter(s, &server.output);
     preferred_scale(s, win->scale);
-    const struct wlr_box *box = &win->top->base->geometry;
-    double dx = (double)win->w / win->client_w, dy = (double)win->h / win->client_h;
-    int x = lround((sx - (double)box->x) * dx), y = lround((sy - (double)box->y) * dy);
-    int width = lround(s->current.width * dx), height = lround(s->current.height * dy);
+    int x = lround(v->ox + sx * v->dx), y = lround(v->oy + sy * v->dy);
+    int width = lround(fmax(1, s->current.width * v->dx));
+    int height = lround(fmax(1, s->current.height * v->dy));
     int z = ++t->z;
     struct wlr_surface *root = wlr_surface_get_root_surface(s);
     // OPEN describes the role lifetime, independent of GPU submission and position.
@@ -446,7 +457,9 @@ static void draw(struct wlr_surface *s, int sx, int sy, void *data) {
     }
 }
 
-static void publish_input(struct window *w, struct wlr_xdg_surface *base) {
+static void publish_input(const struct up_view *v) {
+    struct window *w = v->window;
+    struct wlr_xdg_surface *base = v->base;
     struct up_ime_state ime = { .logical_width = -1, .logical_height = -1 };
     struct wlr_text_input_v3 *ti = server.input.active_ti;
     if (base->surface->mapped && ti && up_has_text(&server.input, base->surface, true)) {
@@ -462,13 +475,12 @@ static void publish_input(struct window *w, struct wlr_xdg_surface *base) {
         ime.cause = st->text_change_cause;
         if ((st->features & WLR_TEXT_INPUT_V3_FEATURE_CURSOR_RECTANGLE) &&
             base->geometry.width > 0 && base->geometry.height > 0) {
-            double dx = (double)w->w / base->geometry.width, dy = (double)w->h / base->geometry.height;
-            ime.x = lround((st->cursor_rectangle.x - (double)base->geometry.x) * dx);
-            ime.y = lround((st->cursor_rectangle.y - (double)base->geometry.y) * dy);
+            ime.x = lround(v->ox + st->cursor_rectangle.x * v->dx);
+            ime.y = lround(v->oy + st->cursor_rectangle.y * v->dy);
             ime.logical_width = st->cursor_rectangle.width;
             ime.logical_height = st->cursor_rectangle.height;
-            ime.width = lround(st->cursor_rectangle.width * dx);
-            ime.height = lround(st->cursor_rectangle.height * dy);
+            ime.width = lround(st->cursor_rectangle.width * v->dx);
+            ime.height = lround(st->cursor_rectangle.height * v->dy);
         }
     }
     struct wlr_xdg_popup *popup;
@@ -482,7 +494,27 @@ static void publish_input(struct window *w, struct wlr_xdg_surface *base) {
 static void pointer(struct window *w, const struct up_cmd *cmd);
 
 static struct up_view view(struct window *w) {
-    return (struct up_view){ w->id, w->w, w->h, w->scale, w->target, w->top->base, pointer, w };
+    struct up_view v = {
+        .id = w->id, .w = w->w, .h = w->h, .scale = w->scale, .target = w->target,
+        .base = w->top->base, .pointer = pointer, .window = w, .dx = 1, .dy = 1,
+    };
+    const struct wlr_box *box = &v.base->geometry;
+    if (v.w <= 0 || v.h <= 0 || box->width <= 0 || box->height <= 0) return v;
+    v.dx = (double)v.w / box->width;
+    v.dy = (double)v.h / box->height;
+    // A rootless client can commit a different size from the suggested canvas.
+    // Center its window geometry, not its shadow. Never enlarge a small dialog
+    // beyond the canvas scale. Explicit client-fit and desktop layouts own sizing.
+    if (!w->owner && (box->width != w->logical_w || box->height != w->logical_h)) {
+        double scale = fmin(v.dx, v.dy);
+        if (w->logical_w > 0 && w->logical_h > 0) {
+            scale = fmin(scale, fmin((double)v.w / w->logical_w, (double)v.h / w->logical_h));
+        }
+        v.dx = v.dy = scale;
+    }
+    v.ox = (v.w - lround(box->width * v.dx)) / 2 - box->x * v.dx;
+    v.oy = (v.h - lround(box->height * v.dy)) / 2 - box->y * v.dy;
+    return v;
 }
 
 static void cull(struct wlr_surface *s, int x, int y, void *data) {
@@ -508,8 +540,8 @@ void up_render(void) {
         if (!w->id) continue;
         bool mapped = base->surface->mapped;
         metadata(w);
-        publish_input(w, base);
         struct up_view v = view(w);
+        publish_input(&v);
         up_device_publish(&server.devices, &w->devices, &v);
         if (w->states & WL_DESK_STATE_CULLED) {
             wlr_xdg_surface_for_each_surface(base, cull, NULL);
@@ -528,7 +560,7 @@ void up_render(void) {
             struct wlr_surface *hit = up_hit(w->id, server.hover_x, server.hover_y, &sx, &sy);
             up_pointer(&server.input, hit, UP_PTR_MOTION, now_ms(), sx, sy, 0);
         }
-        struct traversal t = { .win = w };
+        struct traversal t = { .view = &v };
         wlr_xdg_surface_for_each_surface(base, draw, &t);
         w->vsync = 0;
         if (t.request && !w->armed) {
@@ -563,17 +595,6 @@ static void detach(struct wlr_surface *s, int x, int y, void *data) {
     l->z = 0;
 }
 
-struct pointer_grab {
-    struct wlr_surface *surface;
-    int x, y;
-    bool found;
-};
-
-static void locate_grab(struct wlr_surface *s, int x, int y, void *data) {
-    struct pointer_grab *grab = data;
-    if (grab->surface == s) *grab = (struct pointer_grab){ s, x, y, true };
-}
-
 static void pointer(struct window *w, const struct up_cmd *cmd) {
     struct wlr_xdg_surface *base = w->top->base;
     if (!base->surface->mapped || !w->target || w->w <= 0 || w->h <= 0) return;
@@ -592,36 +613,27 @@ static void pointer(struct window *w, const struct up_cmd *cmd) {
         server.hover_x = cmd->x;
         server.hover_y = cmd->y;
     }
-    // Hit-testing and implicit grabs both use the committed Wayland tree.
-    // A child's first Android submission may still be waiting for a slot.
-    double x = base->geometry.x + (double)cmd->x * base->geometry.width / w->w;
-    double y = base->geometry.y + (double)cmd->y * base->geometry.height / w->h;
     struct wlr_seat_pointer_state *ps = &server.input.seat->pointer_state;
-    if (cmd->a <= UP_PTR_BTN_UP && ps->button_count && ps->focused_surface) {
-        struct pointer_grab grab = { .surface = ps->focused_surface };
-        wlr_xdg_surface_for_each_surface(base, locate_grab, &grab);
-        if (!grab.found) return;
-        up_pointer(&server.input, grab.surface, cmd->a, cmd->ms, x - grab.x, y - grab.y, cmd->b);
-        if (cmd->a != UP_PTR_BTN_UP || ps->button_count) return;
-        double sx = 0, sy = 0;
-        struct wlr_surface *under = wlr_xdg_surface_surface_at(base, x, y, &sx, &sy);
-        if (under != ps->focused_surface)
-            up_pointer(&server.input, under, UP_PTR_MOTION, cmd->ms, sx, sy, 0);
-        return;
+    struct wlr_surface *grab = cmd->a <= UP_PTR_BTN_UP && ps->button_count ? ps->focused_surface : NULL;
+    struct up_point p = up_locate(&v, grab, cmd->x, cmd->y);
+    if (grab && !p.surface) return;
+    up_pointer(&server.input, p.surface, cmd->a, cmd->ms, p.x, p.y, cmd->b);
+    if (grab && cmd->a == UP_PTR_BTN_UP && !ps->button_count) {
+        p = up_locate(&v, NULL, cmd->x, cmd->y);
+        if (p.surface != ps->focused_surface)
+            up_pointer(&server.input, p.surface, UP_PTR_MOTION, cmd->ms, p.x, p.y, 0);
     }
-    double sx = 0, sy = 0;
-    struct wlr_surface *hit = wlr_xdg_surface_surface_at(base, x, y, &sx, &sy);
-    up_pointer(&server.input, hit, cmd->a, cmd->ms, sx, sy, cmd->b);
 }
 
 struct wlr_surface *up_hit(int id, float x, float y, double *sx, double *sy) {
     struct window *w;
     wl_list_for_each(w, &server.windows, link) {
         if (w->id != id || !w->target || !w->top->base->surface->mapped || w->w <= 0 || w->h <= 0) continue;
-        struct wlr_xdg_surface *base = w->top->base;
-        return wlr_xdg_surface_surface_at(base,
-            base->geometry.x + (double)x * base->geometry.width / w->w,
-            base->geometry.y + (double)y * base->geometry.height / w->h, sx, sy);
+        struct up_view v = view(w);
+        struct up_point p = up_locate(&v, NULL, x, y);
+        *sx = p.x;
+        *sy = p.y;
+        return p.surface;
     }
     return NULL;
 }
