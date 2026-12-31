@@ -13,6 +13,7 @@
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "presentation-time-client-protocol.h"
 #include "text-input-unstable-v3-client-protocol.h"
+#include "viewporter-client-protocol.h"
 #include "host.h"
 
 enum { MAXIMIZED = 1u << XDG_TOPLEVEL_STATE_MAXIMIZED, FULLSCREEN = 1u << XDG_TOPLEVEL_STATE_FULLSCREEN };
@@ -32,6 +33,7 @@ struct client {
     struct zxdg_decoration_manager_v1 *deco_mgr;
     struct zxdg_toplevel_decoration_v1 *deco;
     struct wp_presentation *presentation;
+    struct wp_viewporter *viewporter;
     struct wl_surface *surface;
     uint32_t deco_mode;
     int configures, deco_configures, width, height, releases, presented, discarded;
@@ -58,6 +60,8 @@ static void global(void *data, struct wl_registry *r, uint32_t name, const char 
         c->deco_mgr = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
     } else if (!strcmp(iface, "wp_presentation")) {
         c->presentation = wl_registry_bind(r, name, &wp_presentation_interface, 1);
+    } else if (!strcmp(iface, "wp_viewporter")) {
+        c->viewporter = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
     }
 }
 
@@ -72,7 +76,7 @@ static void connect_client(struct client *c, const char *path) {
     c->registry = wl_display_get_registry(c->display);
     assert(!wl_registry_add_listener(c->registry, &listener, c));
     sync_client(c);
-    assert(c->compositor && c->shm && c->dma && c->wm && c->presentation);
+    assert(c->compositor && c->shm && c->dma && c->wm && c->presentation && c->viewporter);
     c->surface = wl_compositor_create_surface(c->compositor);
 }
 
@@ -80,6 +84,7 @@ static void disconnect_client(struct client *c) {
     zwp_text_input_manager_v3_destroy(c->text);
     wl_seat_release(c->seat);
     wl_surface_destroy(c->surface);
+    wp_viewporter_destroy(c->viewporter);
     wp_presentation_destroy(c->presentation);
     if (c->deco_mgr) zxdg_decoration_manager_v1_destroy(c->deco_mgr);
     xdg_wm_base_destroy(c->wm);
@@ -380,6 +385,33 @@ static void reject_attachment(const char *path, enum bad_attach order) {
     disconnect_client(&c);
 }
 
+// Keep fractional size and scaled bounds independent. WLCS 1.8.1 trips both
+// checks on the same commit and expects OUT_OF_BUFFER to take precedence.
+static void reject_viewport(const char *path, enum wp_viewport_error expected) {
+    struct client c = {0};
+    connect_client(&c, path);
+    struct wp_viewport *vp = wp_viewporter_get_viewport(c.viewporter, c.surface);
+    wl_surface_set_buffer_scale(c.surface, 2);
+    wp_viewport_set_destination(vp, 50, 50);
+    wp_viewport_set_source(vp, wl_fixed_from_double(49.5), 0,
+                           wl_fixed_from_double(50.5), wl_fixed_from_int(50));
+    shm_commit(&c, c.surface, 200, 100); // exactly at the scaled right edge
+    if (expected == WP_VIEWPORT_ERROR_BAD_SIZE) {
+        wp_viewport_set_destination(vp, -1, -1);
+    } else {
+        wp_viewport_set_source(vp, wl_fixed_from_int(50), 0,
+                               wl_fixed_from_double(50.5), wl_fixed_from_int(50));
+    }
+    wl_surface_commit(c.surface);
+    assert(wl_display_roundtrip(c.display) < 0 && wl_display_get_error(c.display) == EPROTO);
+    const struct wl_interface *iface = NULL;
+    uint32_t id = 0;
+    assert(wl_display_get_protocol_error(c.display, &iface, &id) == expected);
+    assert(iface == &wp_viewport_interface && id == wl_proxy_get_id((struct wl_proxy *)vp));
+    wp_viewport_destroy(vp);
+    disconnect_client(&c);
+}
+
 // GTK commits fixed limits together with the first buffer, after configure.
 static void fixed_dialog(struct client *c, struct xdg_surface *base, struct xdg_toplevel *top) {
     int prev = c->configures;
@@ -661,6 +693,8 @@ static void run(enum client_case scenario) {
         reject_attachment(path, BEFORE_ROLE);
         reject_attachment(path, COMMITTED_BEFORE_ROLE);
         reject_attachment(path, BEFORE_CONFIGURE);
+        reject_viewport(path, WP_VIEWPORT_ERROR_BAD_SIZE);
+        reject_viewport(path, WP_VIEWPORT_ERROR_OUT_OF_BUFFER);
     }
     connect_client(&c, path);
     struct xdg_surface *x = xdg_wm_base_get_xdg_surface(c.wm, c.surface);
