@@ -48,33 +48,48 @@ public final class ShortcutLaunchActivity extends Activity {
     public static final String EXTRA_APP_KEY = "app_key";
     private static final long LAUNCH_TIMEOUT_MS = 25_000L;
 
+    private enum LaunchState { LAUNCHING, WAITING_BG_WINDOW, COMPLETED, CANCELLED, FAILED }
+
     private final Handler main = new Handler(Looper.getMainLooper());
-    private int launchToken;
+    private AppProcessRunner.Launch launch;
     private String instanceId;
     private AppCatalog.LinuxApp launchApp;
     private String exitZeroTail = "";
-    private boolean finishedLaunch;
+    private LaunchState state = LaunchState.LAUNCHING;
     private ProgressBar spinner;
     private TextView statusText;
     private TextView errorBox;
     private LinearLayout btnRow;
     private UiKit.Palette p;
 
+    private boolean isActive() {
+        return state == LaunchState.LAUNCHING || state == LaunchState.WAITING_BG_WINDOW;
+    }
+
     private final Runnable timeoutTask = () -> {
-        if (finishedLaunch || isFinishing()) return;
+        if (!isActive() || isFinishing()) return;
         showFailure(I18n.t(S.launch_timeout), "");
     };
 
     private final Runnable exitZeroTask = () -> {
-        if (finishedLaunch || isFinishing()) return;
+        if (state != LaunchState.WAITING_BG_WINDOW || isFinishing()) return;
         showFailure(I18n.t(S.launch_exited_early, 0), exitZeroTail);
     };
 
     private void completeLaunch() {
-        if (finishedLaunch) return;
-        finishedLaunch = true;
+        if (!isActive()) return;
+        state = LaunchState.COMPLETED;
         main.removeCallbacks(timeoutTask);
         main.removeCallbacks(exitZeroTask);
+        finish();
+    }
+
+    private void cancelLaunch() {
+        if (!isActive()) return;
+        state = LaunchState.CANCELLED;
+        main.removeCallbacks(timeoutTask);
+        main.removeCallbacks(exitZeroTask);
+        if (launch != null) launch.cancel();
         finish();
     }
 
@@ -85,7 +100,7 @@ public final class ShortcutLaunchActivity extends Activity {
         }
         @Override
         public void onWindowActivated(int winId, String appKey, String appId, String instId) {
-            if (finishedLaunch || launchApp == null) return;
+            if (!isActive() || launchApp == null) return;
             if (WindowTaskMatcher.matchWindowScore(instId, appKey, appId,
                     instanceId, launchApp.key, launchApp.wmClass, launchApp.execBase) > 0) {
                 completeLaunch();
@@ -97,7 +112,7 @@ public final class ShortcutLaunchActivity extends Activity {
     private final AppProcessRunner.LaunchListener launchListener = new AppProcessRunner.LaunchListener() {
         @Override
         public void onAppExited(int token, int exitCode, String tail) {
-            if (token != launchToken || finishedLaunch) return;
+            if (launch == null || token != launch.token() || !isActive()) return;
             if (exitCode == 0 && launchApp != null) {
                 if (WaylandServer.activateExistingWindow(ShortcutLaunchActivity.this,
                         instanceId, launchApp.key, launchApp.wmClass, launchApp.execBase)) {
@@ -105,6 +120,7 @@ public final class ShortcutLaunchActivity extends Activity {
                     return;
                 }
                 /* Allow launchers that fork to background and exit 0 (e.g. ghidraRun) a short window. */
+                state = LaunchState.WAITING_BG_WINDOW;
                 exitZeroTail = tail != null ? tail : "";
                 if (statusText != null) statusText.setText(I18n.t(S.launch_launcher_exited));
                 main.removeCallbacks(exitZeroTask);
@@ -123,7 +139,7 @@ public final class ShortcutLaunchActivity extends Activity {
         }
         @Override
         public void onLaunchError(int token, String error) {
-            if (token != launchToken || finishedLaunch) return;
+            if (launch == null || token != launch.token() || !isActive()) return;
             showFailure(error, "");
         }
     };
@@ -223,11 +239,7 @@ public final class ShortcutLaunchActivity extends Activity {
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setGravity(Gravity.CENTER);
         LinearLayout cancel = UiKit.tonalButton(this, I18n.t(S.common_cancel), 0, p.surfaceMuted, p.textPrimary, p.surfacePressed);
-        cancel.setOnClickListener(v -> {
-            finishedLaunch = true;
-            if (launchToken > 0) AppProcessRunner.stopApp(launchToken);
-            finish();
-        });
+        cancel.setOnClickListener(v -> cancelLaunch());
         btnRow.addView(cancel);
         card.addView(btnRow);
 
@@ -244,32 +256,30 @@ public final class ShortcutLaunchActivity extends Activity {
         if (app.desktopWm) {
             WaylandServer.setForeground(this, true);
             main.postDelayed(timeoutTask, LAUNCH_TIMEOUT_MS);
-            LinuxService.ensureInstanceRunning(this, inst.id, ready -> {
-                if (finishedLaunch || isFinishing() || isDestroyed()) return;
-                SessionManager.InstanceSession session = ready ? SessionManager.getRunningSession(inst.id) : null;
+            LinuxService.ensureInstanceRunning(this, inst.id, session -> {
+                if (!isActive() || isFinishing() || isDestroyed()) return;
                 if (session != null) prepareDesktop(session, desktopWmCmd);
                 else showFailure(I18n.t(S.svc_err_inst_start_failed), "");
             });
             return;
         }
 
-        launchToken = AppProcessRunner.nextLaunchToken();
         WaylandServer.addWindowListener(winListener);
         AppProcessRunner.addLaunchListener(launchListener);
         WaylandServer.setForeground(this, true);
-        LinuxService.launchApp(this, inst.id, app.key, launchToken);
+        launch = LinuxService.launchApp(this, inst.id, app.key);
         main.postDelayed(timeoutTask, LAUNCH_TIMEOUT_MS);
     }
 
     private void prepareDesktop(SessionManager.InstanceSession session, String wmCmd) {
-        session.prepareDesktop(generation -> {
-            if (finishedLaunch || isFinishing() || isDestroyed()) return;
-            if (generation == 0) {
+        session.prepareDesktop(desktopId -> {
+            if (!isActive() || isFinishing() || isDestroyed()) return;
+            if (desktopId == null) {
                 showFailure(I18n.t(S.svc_err_wayland), "");
                 return;
             }
             Intent i = DesktopHostActivity.buildIntent(this, instanceId, wmCmd, launchApp.name, launchApp.key,
-                generation);
+                desktopId);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                 | Intent.FLAG_ACTIVITY_SINGLE_TOP
                 | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
@@ -283,7 +293,8 @@ public final class ShortcutLaunchActivity extends Activity {
     }
 
     private void showFailure(String msg, String tail, ReliabilityMonitor.Incident sigkillInc, boolean isSigkill) {
-        finishedLaunch = true;
+        if (!isActive()) return;
+        state = LaunchState.FAILED;
         main.removeCallbacks(timeoutTask);
         main.removeCallbacks(exitZeroTask);
         spinner.setVisibility(View.GONE);
@@ -330,7 +341,7 @@ public final class ShortcutLaunchActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (!finishedLaunch) WaylandServer.setForeground(this, true);
+        if (isActive()) WaylandServer.setForeground(this, true);
     }
 
     @Override

@@ -48,17 +48,15 @@ import android.widget.TextView;
 import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
-import java.io.BufferedOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import today.honkai.oronix.GamepadServer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.LinuxService;
@@ -99,14 +97,13 @@ public final class DesktopHostActivity extends Activity implements
         WaylandInputController.Host,
         WaylandTaskController.DesktopStartMenuHost {
 
-    private static final String EXTRA_GENERATION = "wayland_generation";
+    private static final String EXTRA_DESKTOP_ID = "desktop_id";
     public static final String EXTRA_INSTANCE_ID = "instance_id";
     public static final String EXTRA_WM_CMD      = "wm_cmd";
     public static final String EXTRA_WM_NAME     = "wm_name";
     public static final String EXTRA_APP_KEY     = "app_key";
 
     private static final String TAG = "OronixDesktop";
-    private static final long MAX_DND_FILE_BYTES = 512L * 1024L * 1024L;
     static final ExecutorService DESKTOP_EXEC = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "OronixDesktop");
         t.setDaemon(true);
@@ -116,11 +113,16 @@ public final class DesktopHostActivity extends Activity implements
 
     private static final class LaunchSpec {
         final Instance inst;
+        final SessionManager.InstanceSession session;
+        final long generation;
         final String wmCmd;
         final String wmName;
         final String appKey;
 
-        LaunchSpec(Instance inst, String wmCmd, String wmName, String appKey) {
+        LaunchSpec(Instance inst, SessionManager.InstanceSession session, long generation,
+                   String wmCmd, String wmName, String appKey) {
+            this.generation = generation;
+            this.session = session;
             this.inst = inst;
             this.wmCmd = wmCmd;
             this.wmName = wmName != null ? wmName.trim() : "";
@@ -129,9 +131,9 @@ public final class DesktopHostActivity extends Activity implements
     }
 
     public static Intent buildIntent(Context ctx, String instanceId, String wmCmd,
-                                     String wmName, String appKey, long generation) {
+                                     String wmName, String appKey, String desktopId) {
         Intent i = new Intent(ctx, DesktopHostActivity.class);
-        i.putExtra(EXTRA_GENERATION, generation);
+        i.putExtra(EXTRA_DESKTOP_ID, desktopId);
         if (instanceId != null && !instanceId.isEmpty()) i.putExtra(EXTRA_INSTANCE_ID, instanceId);
         if (wmCmd != null && !wmCmd.isEmpty()) i.putExtra(EXTRA_WM_CMD, wmCmd);
         if (wmName != null && !wmName.isEmpty()) i.putExtra(EXTRA_WM_NAME, wmName);
@@ -140,7 +142,7 @@ public final class DesktopHostActivity extends Activity implements
     }
 
     public static Intent buildBringToFrontIntent(Context ctx, String instanceId) {
-        return buildIntent(ctx, instanceId, null, null, null, 0);
+        return new Intent(ctx, DesktopHostActivity.class).putExtra(EXTRA_INSTANCE_ID, instanceId);
     }
 
     private final class DesktopSurfaceView extends SurfaceView {
@@ -200,7 +202,7 @@ public final class DesktopHostActivity extends Activity implements
         }
         instanceName = (spec.inst.name != null && !spec.inst.name.isEmpty()) ? spec.inst.name : spec.inst.id;
         wmDisplayName = spec.wmName;
-        sessionHost = new DesktopSessionHost(this, spec.inst.id, spec.wmCmd);
+        sessionHost = new DesktopSessionHost(this, spec.session, spec.generation, spec.wmCmd);
         updateTaskDescription(spec.inst, spec.appKey);
         requestHighRefreshRate(true);
 
@@ -258,8 +260,8 @@ public final class DesktopHostActivity extends Activity implements
         LaunchSpec next = resolveLaunchSpec(intent);
         if (next == null) return;
         setIntent(intent);
-        if (sessionHost != null && next.inst.id.equals(sessionHost.instanceId)
-                && next.wmCmd.equals(sessionHost.desktopWm)) {
+        if (sessionHost != null && next.session == sessionHost.session
+                && next.generation == sessionHost.generation && next.wmCmd.equals(sessionHost.desktopWm)) {
             if (!next.wmName.isEmpty() && !next.wmName.equals(wmDisplayName)) {
                 wmDisplayName = next.wmName;
                 updateTaskDescription(next.inst, next.appKey);
@@ -277,10 +279,11 @@ public final class DesktopHostActivity extends Activity implements
             return null;
         }
         SessionManager.InstanceSession session = SessionManager.getRunningSession(reqId);
-        if (session == null || !session.acceptsDesktop(intent.getLongExtra(EXTRA_GENERATION, 0))) return null;
+        long generation = session == null ? 0 : session.resolveDesktop(intent.getStringExtra(EXTRA_DESKTOP_ID));
+        if (generation == 0) return null;
         Instance inst = InstanceStore.find(this, reqId);
         if (inst == null) return null;
-        return new LaunchSpec(inst, reqWm, intent.getStringExtra(EXTRA_WM_NAME), intent.getStringExtra(EXTRA_APP_KEY));
+        return new LaunchSpec(inst, session, generation, reqWm, intent.getStringExtra(EXTRA_WM_NAME), intent.getStringExtra(EXTRA_APP_KEY));
     }
 
     private void switchSessionHost(LaunchSpec next) {
@@ -292,7 +295,7 @@ public final class DesktopHostActivity extends Activity implements
         }
         instanceName = (next.inst.name != null && !next.inst.name.isEmpty()) ? next.inst.name : next.inst.id;
         wmDisplayName = next.wmName;
-        sessionHost = new DesktopSessionHost(this, next.inst.id, next.wmCmd);
+        sessionHost = new DesktopSessionHost(this, next.session, next.generation, next.wmCmd);
         updateTaskDescription(next.inst, next.appKey);
         sessionHost.onInsetsChanged(safeLeftPx, safeTopPx, safeRightPx, safeBottomPx, imeBottomPx, imeVisible);
         sessionHost.setPaused(!resumed);
@@ -425,7 +428,7 @@ public final class DesktopHostActivity extends Activity implements
 
     private void onInstanceStateChanged() {
         if (startMenu != null) startMenu.onInstanceStateChanged();
-        if (!exiting && sessionHost != null && !SessionManager.isRunning(sessionHost.instanceId)) {
+        if (!exiting && sessionHost != null && sessionHost.session != SessionManager.getRunningSession(sessionHost.instanceId)) {
             exitDesktop(false, "instance_stopped");
         }
     }
@@ -434,7 +437,7 @@ public final class DesktopHostActivity extends Activity implements
     protected void onResume() {
         super.onResume();
         if (exiting || sessionHost == null) return;
-        if (!SessionManager.isRunning(sessionHost.instanceId)) {
+        if (sessionHost.session != SessionManager.getRunningSession(sessionHost.instanceId)) {
             exitDesktop(false, "instance_stopped");
             return;
         }
@@ -914,6 +917,14 @@ public final class DesktopHostActivity extends Activity implements
     }
 
     private boolean dispatchDesktopDrop(int winId, float lx, float ly, DragEvent event) {
+        if (sessionHost == null) return false;
+        WeakReference<DesktopSessionHost> destination = new WeakReference<>(sessionHost);
+        long owner = sessionHost.ownerToken();
+        BooleanSupplier current = () -> {
+            DesktopSessionHost host = destination.get();
+            return host != null && owner != 0 && host.ownerToken() == owner
+                && host.session.acceptsDesktop(host.generation);
+        };
         ClipData clip = event.getClipData();
         if (clip == null || clip.getItemCount() == 0) { DndBridge.onDragExited(winId); return false; }
         DragAndDropPermissions perms = null;
@@ -940,18 +951,17 @@ public final class DesktopHostActivity extends Activity implements
             return false;
         }
         final Context app = getApplicationContext();
-        final String instId = sessionHost != null ? sessionHost.instanceId : WaylandServer.resolveInstanceIdForWindow(winId);
+        final String inst = sessionHost.instanceId;
         final boolean isX11 = WaylandServer.isX11Window(winId);
         final String title = WaylandServer.windowTitle(winId), appId = WaylandServer.windowAppId(winId);
         final int cw = Math.max(surfaceW, WaylandServer.windowClientWidth(winId));
         final int ch = Math.max(surfaceH, WaylandServer.windowClientHeight(winId));
-        final DragAndDropPermissions dropPerms = perms;
-        DESKTOP_EXEC.execute(() -> {
+        DndBridge.enqueueDrop(perms, () -> {
+            if (!current.getAsBoolean()) return;
             File stageDir = null;
             boolean ok = false;
             try {
                 if (!uris.isEmpty()) {
-                    String inst = (instId != null && !instId.isEmpty()) ? instId : SessionManager.soleRunningInstanceId();
                     File rtDir = SessionManager.sessionRtDir(inst);
                     File dndRoot = rtDir != null ? new File(rtDir, "dnd") : null;
                     String[] binds = SessionManager.sessionBinds(inst);
@@ -965,6 +975,7 @@ public final class DesktopHostActivity extends Activity implements
                         String mime = null;
                         try { mime = cr.getType(uri); } catch (Throwable ignored) {}
                         SafPathResolver.DirectMatch dm = SafPathResolver.resolveDirectFile(uri, binds);
+                        if (!current.getAsBoolean()) return;
                         if (dm != null) {
                             files.add(dm.hostFile); gPaths.add(dm.guestPath); mimes.add(mime != null ? mime : "");
                         } else if (dndRoot != null) {
@@ -976,14 +987,15 @@ public final class DesktopHostActivity extends Activity implements
                             }
                             File dest = SafPathResolver.uniqueChild(stageDir,
                                 DndBridge.sanitizeDropFileName(SafPathResolver.queryDisplayName(cr, uri), mime, "drop-" + idx));
-                            if (copyUriBounded(cr, uri, dest)) {
+                            if (!current.getAsBoolean()) return;
+                            if (DndBridge.copyUriToFile(cr, uri, dest, current)) {
                                 files.add(dest); gPaths.add(DndBridge.GUEST_DND_DIR + "/" + batchId + "/" + dest.getName());
                                 mimes.add(mime != null ? mime : "");
                             }
                         }
                     }
+                    if (!current.getAsBoolean()) return;
                     ok = DndBridge.deliverStagedDrop(inst, winId, isX11, title, appId, lx, ly, lx, ly, cw, ch, dndRoot, stageDir, files, gPaths, mimes);
-                    if (!ok && stageDir != null) PosixFs.deleteRecursive(stageDir);
                 } else {
                     List<DndLogic.PayloadEntry> entries = new ArrayList<>(5);
                     if (plainSb.length() > 0) {
@@ -999,29 +1011,13 @@ public final class DesktopHostActivity extends Activity implements
             } catch (Throwable t) {
                 Log.w(TAG, "Desktop DnD failed: " + t.getMessage());
             } finally {
-                if (!ok) WaylandServer.dndLeave(winId);
-                if (stageDir != null) DndBridge.unregisterActiveBatchDir(stageDir);
-                if (dropPerms != null) { try { dropPerms.release(); } catch (Throwable ignored) {} }
+                if (!ok && current.getAsBoolean()) WaylandServer.dndLeave(winId);
+                if (stageDir != null) {
+                    if (!ok) PosixFs.deleteRecursive(stageDir);
+                    DndBridge.unregisterActiveBatchDir(stageDir);
+                }
             }
         });
-        return true;
-    }
-
-    private static boolean copyUriBounded(ContentResolver cr, Uri uri, File dest) {
-        boolean ok = false;
-        try (InputStream in = cr.openInputStream(uri)) {
-            if (in == null) return false;
-            try (OutputStream out = new BufferedOutputStream(new FileOutputStream(dest), 65536)) {
-                byte[] buf = new byte[65536];
-                long total = 0L;
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    if ((total += n) > MAX_DND_FILE_BYTES) return false;
-                    out.write(buf, 0, n);
-                }
-                ok = true;
-            }
-        } catch (Throwable ignored) { return false; } finally { if (!ok) dest.delete(); }
         return true;
     }
 

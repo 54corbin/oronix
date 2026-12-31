@@ -99,8 +99,12 @@ Oronix 的多个实例共享 `libwlbridge.so`。libwayland-server 管理连接�
 
 - **`libpabridge.so`（`PulseServer`）**：PulseAudio 原生 TCP v21（256 字节 `0600` Cookie 鉴权）至低延迟 Android AAudio 的播放与可选麦克风采集（`oronix-source`）桥，具备无锁 SPSC 环形缓冲、面向并发录音流的单路共享 AAudio 采集中心、原生采样率抗混叠重采样、增量式 `peak_detect`、路由切换退避自动重开、三态 `AudioFocus` 策略、拔耳机软斜坡静音以及瞬时硬件熔断机制。
 - **`libgpbridge.so`（`GamepadServer`）**：免 Root 虚拟手柄桥，可将最多 16 路 Android 实体手柄映射为 `/dev/input/event*` + `/sys/class/input` + `NETLINK_KOBJECT_UEVENT`，并支持 API 31+ `FF_RUMBLE` 震动回传（共享线协议头文件 `janux/include/jx_vinput_proto.h`）。
+- 运行中的 `InstanceSession` 通过 `SessionTasks` 持有终端、GUI 启动任务和桌面宿主。服务队列只保留尚未绑定会话的请求。停止实例时先拒绝新任务，再通知全部任务停止，等启动回滚和输出清理完成后释放会话资源。其他实例可能让合成器在本实例重启期间持续运行，因此用启动记录匹配新窗口时，需要同时核对原实例会话和合成器代次。
 - **`GuestProcessLauncher`** 每次启动 PTY 或管道进程时接收一份 `GuestLaunchSpec`。会话内的 Shell 从所属的运行中会话获取启动参数。守护进程通过 `GuestLaunchSpec.forDirect` 和 `spawnDirectPipe` 直接启动，跳过登录 Shell。快照校验用户名、推导家目录，并一次性解析绑定列表的前 128 个槽位，`null` 和空字符串也计入上限。
   - 去掉客体路径末尾的斜杠后，快照选取首条有效的 `/run/user/0` 绑定，并从 `-b` 中剔除后续重复的精确 `/run/user/0` 绑定（保留子路径绑定），确保静态挂载与 `--ro-root` 动态挂载表一致。若首条绑定可写且显式指定了宿主路径，相对路径会先转为绝对路径，再校验 UTF-8 长度不超过 4064 字节并用于探针和 `--state-dir`。若首条匹配仅写单一路径、只读或宿主路径过长，则关闭运行目录探针并省略 `--state-dir`。
+- **`GuestProcess`** 持有每次启动的子进程及其管道或 PTY，覆盖维护命令、GUI 启动器、终端、守护进程和原生文件选择器。唯一等待者负责回收，主动停止也保留真实退出状态。输出可能先结束，进程退出后也可能仍有缓冲数据。清理完成要求子进程已回收且描述符已释放。各守护进程仍分别管理就绪条件、套接字清理和重启策略。桌面宿主等串行工作线程关闭 WM 通信并回收受管子进程后，才释放会话任务。
+- **`TerminalSessionManager`** 管理共享 Shell 和专用终端会话，`TermServer` 负责传输与滚动历史。Activity 重建后可重新附着运行中的会话。专用命令结束后，原终端可重放退出通知。如果短命令在 WebView 连接前就已成功退出，用户可能看不到输出。
+- **`AppProcessRunner`** 在请求排队、准备和创建进程后都接受取消。启动器正常退出时，即使后代进程仍持有日志管道，也会先通知监听器退出结果。会话保留日志读取任务，直到读到 EOF 或任务取消。应用窗口仍可在启动器退出后出现。
 - **`JanuxArgvBuilder`** 将保留的每条绑定原样传给 `-b`（精确 `/run/user/0` 仅保留首条），在 rootfs 路径前用 `--` 结束选项解析。`buildDirect` 在 rootfs 之后原样追加客体参数向量。Shell 启动也走这条路径，传入配置的 Shell 和 `-l` 或 `-lc`。Janux 遇到未知选项时以状态码 2 退出。
   - Oronix 默认通过 `--binfmt` 为 `x86_64` ELF 配置五个 Box64 候选解释器。Linux `i386` ELF 没有默认映射，执行时返回 `ENOEXEC`。Janux 先在客体当前 `PATH` 的绝对路径目录中查找 `box64`，再依次尝试 `/usr/local/bin`、`/usr/bin`、`/root/.nix-profile/bin` 和 `/run/current-system/sw/bin`。
   - 模拟 Root 时传入 `--fake-root`。非 Root 实例启用 `--ro-root`，可写路径（`-w`）总计最多 128 条。快照提供 5 条基础路径，并从受保护目录之外的可写绑定中提取最多 123 条不重复的自定义路径。

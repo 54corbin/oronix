@@ -46,6 +46,7 @@ app/java/today/honkai/oronix/input/KeybindingLogic.java
 app/java/today/honkai/oronix/input/ModifierRailLogic.java
 app/java/today/honkai/oronix/input/TrackpadLogic.java
 app/java/today/honkai/oronix/input/WaylandInputLogic.java
+app/java/today/honkai/oronix/platform/AppLaunchLifecycle.java
 app/java/today/honkai/oronix/platform/AudioFocusLogic.java
 app/java/today/honkai/oronix/platform/DiagnosticsLogic.java
 app/java/today/honkai/oronix/platform/GuestEnvBuilder.java
@@ -54,9 +55,11 @@ app/java/today/honkai/oronix/platform/InstanceLifecycleState.java
 app/java/today/honkai/oronix/platform/JanuxArgvBuilder.java
 app/java/today/honkai/oronix/platform/ReliabilityLogic.java
 app/java/today/honkai/oronix/platform/SessionResourceStack.java
+app/java/today/honkai/oronix/platform/SessionTasks.java
 app/java/today/honkai/oronix/portal/DbusCodec.java
 app/java/today/honkai/oronix/portal/DocumentsLogic.java
 app/java/today/honkai/oronix/portal/PortalFileChooserLogic.java
+app/java/today/honkai/oronix/portal/PortalFileDelivery.java
 app/java/today/honkai/oronix/portal/PortalNotificationLogic.java
 app/java/today/honkai/oronix/template/BuiltinTemplates.java
 app/java/today/honkai/oronix/template/ConfigBundleLogic.java
@@ -73,4 +76,5 @@ app/java/today/honkai/oronix/x11/X11SessionAccess.java
 app/java/today/honkai/oronix/x11/X11WireCodec.java
 app/java/today/honkai/oronix/x11/XdndClientSession.java
 app/java/today/honkai/oronix/widget/RetainedChildren.java
+app/java/today/honkai/oronix/platform/TermServer.java
 app/java/today/honkai/oronix/platform/WaylandSession.java

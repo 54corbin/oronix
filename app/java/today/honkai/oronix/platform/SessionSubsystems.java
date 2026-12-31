@@ -499,7 +499,7 @@ final class SessionSubsystems {
 
         private boolean isPublished() {
             SessionManager.InstanceSession session = SessionManager.getRunningSession(id);
-            return session != null && session.resources == this && !session.closed;
+            return session != null && session.resources == this;
         }
 
         private long ensureRuntimeHealthy(Context ctx) {

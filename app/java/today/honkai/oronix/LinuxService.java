@@ -50,7 +50,6 @@ public final class LinuxService extends Service {
     private static final String ACTION_DISABLE_USB = "today.honkai.oronix.DISABLE_USB";
     private static final String ACTION_DISABLE_API = "today.honkai.oronix.DISABLE_API";
     private static final String EXTRA_INSTANCE_ID = "instance_id";
-    private static final String EXTRA_APP_KEY = "app_key";
     private static final String EXTRA_LAUNCH_TOKEN = "launch_token";
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -222,49 +221,57 @@ public final class LinuxService extends Service {
     public static void restartInstance(Context ctx, String instanceId) { dispatchAction(ctx, ACTION_RESTART, instanceId, true); }
     static void stopAll(Context ctx) { if (instance != null) dispatchAction(ctx, ACTION_STOP_ALL, null, false); }
 
-    public static void launchApp(Context ctx, String instanceId, String appKey, int token) {
-        Intent i = new Intent(ctx, LinuxService.class)
-            .setAction(ACTION_LAUNCH_APP)
-            .putExtra(EXTRA_INSTANCE_ID, instanceId)
-            .putExtra(EXTRA_APP_KEY, appKey)
-            .putExtra(EXTRA_LAUNCH_TOKEN, token);
-        ctx.startForegroundService(i);
+    public static AppProcessRunner.Launch launchApp(Context ctx, String instanceId, String appKey) {
+        AppProcessRunner.Launch launch = AppProcessRunner.submitLaunch(instanceId, appKey);
+        int token = launch.token();
+        if (ctx == null || instanceId == null || instanceId.isEmpty() || appKey == null || appKey.isEmpty()) {
+            AppProcessRunner.failLaunch(token, I18n.t(S.svc_err_inst_not_found, instanceId != null ? instanceId : ""));
+            return launch;
+        }
+        try {
+            Intent i = new Intent(ctx, LinuxService.class)
+                .setAction(ACTION_LAUNCH_APP)
+                .putExtra(EXTRA_LAUNCH_TOKEN, token);
+            if (ctx.startForegroundService(i) == null) {
+                AppProcessRunner.failLaunch(token, I18n.t(S.svc_err_inst_start_failed));
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to start service for app launch", t);
+            AppProcessRunner.failLaunch(token, I18n.t(S.svc_err_inst_start_failed));
+        }
+        return launch;
     }
 
     public static void ensureTerminal(Context ctx, String instanceId, Consumer<String> onUrl) {
-        Context appCtx = ctx.getApplicationContext();
-        if (instance != null && SessionManager.isRunning(instanceId)) {
-            MAIN.post(() -> {
-                LinuxService cur = instance;
-                if (cur != null && !cur.destroyed && SessionManager.isRunning(instanceId)) {
-                    boolean queued = cur.enqueueWorkerTask(() -> {
-                        SessionManager.InstanceSession sess = SessionManager.getRunningSession(instanceId);
-                        if (sess != null) {
-                            String url = TerminalSessionManager.ensureSharedTerminal(cur, sess);
-                            MAIN.post(() -> onUrl.accept(url));
-                        } else {
-                            SessionManager.addPendingTerm(instanceId, onUrl);
-                            MAIN.post(() -> startInstance(appCtx, instanceId));
-                        }
-                    }, () -> MAIN.post(() -> onUrl.accept(null)));
-                    if (queued) return;
-                }
-                SessionManager.addPendingTerm(instanceId, onUrl);
-                startInstance(appCtx, instanceId);
-            });
-            return;
-        }
-        SessionManager.addPendingTerm(instanceId, onUrl);
-        startInstance(ctx, instanceId);
+        ensureInstanceRunning(ctx, instanceId, owner -> {
+            LinuxService svc = instance;
+            if (owner == null || svc == null) {
+                onUrl.accept(null);
+                return;
+            }
+            svc.enqueueOrAbort(() -> {
+                String url = TerminalSessionManager.ensureSharedTerminal(svc, owner);
+                MAIN.post(() -> onUrl.accept(url));
+            }, () -> MAIN.post(() -> onUrl.accept(null)));
+        });
     }
 
-    public static void ensureInstanceRunning(Context ctx, String instanceId, Consumer<Boolean> onReady) {
-        if (instance != null && SessionManager.isRunning(instanceId)) {
-            MAIN.post(() -> onReady.accept(true));
+    public static void ensureInstanceRunning(Context ctx, String instanceId,
+                                              Consumer<SessionManager.InstanceSession> onReady) {
+        SessionManager.InstanceSession owner = SessionManager.getRunningSession(instanceId);
+        if (owner != null && instance != null) {
+            MAIN.post(() -> onReady.accept(SessionManager.getRunningSession(instanceId) == owner ? owner : null));
             return;
         }
-        SessionManager.addPendingStart(instanceId, onReady);
-        startInstance(ctx, instanceId);
+        int token = SessionManager.submitStart(instanceId, onReady);
+        try {
+            Intent intent = new Intent(ctx, LinuxService.class).setAction(ACTION_START)
+                .putExtra(EXTRA_INSTANCE_ID, instanceId).putExtra(EXTRA_LAUNCH_TOKEN, token);
+            if (ctx.startForegroundService(intent) != null) return;
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to start service for instance", t);
+        }
+        SessionManager.deliverStart(token, null);
     }
 
     static void refreshLocale(Context ctx) {
@@ -460,51 +467,39 @@ public final class LinuxService extends Service {
             maybeStopOrRefreshNotif();
             return START_NOT_STICKY;
         }
-        if (ACTION_STOP_ALL.equals(action)) {
-            enqueueOrAbort(() -> { SessionManager.stopAll(); syncRuntimeControllers(); }, null);
-            return START_NOT_STICKY;
-        }
-        if (ACTION_STOP.equals(action)) {
-            if (instId == null || instId.isEmpty()) maybeStopOrRefreshNotif();
-            else enqueueOrAbort(() -> { SessionManager.stopInstance(instId); syncRuntimeControllers(); }, null);
+        if (ACTION_STOP_ALL.equals(action) || ACTION_STOP.equals(action) || ACTION_RESTART.equals(action)) {
+            if (!ACTION_STOP_ALL.equals(action) && (instId == null || instId.isEmpty())) {
+                maybeStopOrRefreshNotif();
+                return START_NOT_STICKY;
+            }
+            SessionManager.scheduleStop(ACTION_STOP_ALL.equals(action) ? null : instId, worker,
+                () -> !destroyed && instance == this);
+            enqueueOrAbort(() -> {
+                syncRuntimeControllers();
+                if (!ACTION_RESTART.equals(action) || destroyed || instance != this) return;
+                Instance inst = InstanceStore.find(this, instId);
+                if (inst != null) startSessionFor(inst);
+            }, null);
             return START_NOT_STICKY;
         }
         if (ACTION_START.equals(action)) {
+            int token = intent.getIntExtra(EXTRA_LAUNCH_TOKEN, 0);
             if (instId == null || instId.isEmpty()) {
-                SessionManager.flushPendingStartFailed(instId);
-                maybeStopOrRefreshNotif();
-            } else {
-                enqueueOrAbort(
-                    () -> SessionManager.startAndFlushWaiters(this, instId, () -> !destroyed && instance == this, this::startSessionFor),
-                    () -> SessionManager.flushPendingStartFailed(instId));
-            }
-            return START_NOT_STICKY;
-        }
-        if (ACTION_RESTART.equals(action)) {
-            if (instId == null || instId.isEmpty()) {
+                SessionManager.deliverStart(token, null);
                 maybeStopOrRefreshNotif();
             } else {
                 enqueueOrAbort(() -> {
-                    SessionManager.stopInstance(instId);
-                    syncRuntimeControllers();
-                    if (destroyed || instance != this) return;
                     Instance inst = InstanceStore.find(this, instId);
-                    if (inst != null) startSessionFor(inst);
-                }, null);
+                    SessionManager.deliverStart(token, inst == null ? null : startSessionFor(inst));
+                }, () -> SessionManager.deliverStart(token, null));
             }
             return START_NOT_STICKY;
         }
         if (ACTION_LAUNCH_APP.equals(action)) {
-            String appKey = intent != null ? intent.getStringExtra(EXTRA_APP_KEY) : null;
-            int token = intent != null ? intent.getIntExtra(EXTRA_LAUNCH_TOKEN, 0) : 0;
-            if (instId == null || instId.isEmpty() || appKey == null || appKey.isEmpty()) {
-                AppProcessRunner.notifyLaunchError(token, I18n.t(S.svc_err_inst_not_found, instId != null ? instId : ""));
-                maybeStopOrRefreshNotif();
-            } else {
-                enqueueOrAbort(
-                    () -> AppProcessRunner.launchAppByKey(this, instId, appKey, token, this::startSessionFor),
-                    () -> AppProcessRunner.notifyLaunchError(token, I18n.t(S.svc_err_inst_start_failed)));
-            }
+            int token = intent.getIntExtra(EXTRA_LAUNCH_TOKEN, 0);
+            enqueueOrAbort(
+                () -> AppProcessRunner.launchAppByKey(this, token, this::startSessionFor),
+                () -> AppProcessRunner.failLaunch(token, I18n.t(S.svc_err_inst_start_failed)));
             return START_NOT_STICKY;
         }
         maybeStopOrRefreshNotif();
@@ -522,23 +517,20 @@ public final class LinuxService extends Service {
         PulseServer.removeActiveRecordStreamsListener(recordStreamsListener);
         UsbServer.removeStatusListener(usbStatusListener);
         ApiServer.removeStatusListener(apiStatusListener);
-        List<SessionManager.InstanceSession> leftover = SessionManager.detachAllForDestroy(() -> {
+        ExecutorService exec = worker;
+        SessionManager.closeForDestroy(() -> {
             destroyed = true;
             if (instance == this) { instance = null; return true; }
             return false;
-        });
+        }, exec);
         if (instance == null) {
             syncMicPolicy(this);
             WakeLockController.resetForegroundState();
         }
         // Pending commands see destroyed and abort. Drain the active command before cleanup,
         // including a stop already in progress, without interrupting its process reaping.
-        ExecutorService exec = worker;
         worker = null;
-        if (exec != null) {
-            SessionManager.closeLeftoverAsync(leftover, exec);
-            exec.shutdown();
-        }
+        if (exec != null) exec.shutdown();
         audioFocus.detach();
         wakeLocks.releaseAndClear();
         WakeLockController.syncTelemetrySampler(() -> instance, SessionManager::runningCount);

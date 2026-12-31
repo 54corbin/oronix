@@ -107,6 +107,7 @@ Janux 默认使用调用者的真实 UID 和 GID，传入 `--fake-root` 可模�
 | `make -C janux bench` | `gcc`、`readelf`、`make` | 对独立版 Janux 运行微基准测试，可用 `BENCH_ARGS=--markdown` 或 `BENCH_ARGS=--json` 选择输出格式 |
 | `make bench-janux` | `gcc`、`readelf`、`make` | 对 Oronix 版运行相同的[微基准测试](./benchmarks.md) |
 | `make test-jni` | GCC, binutils, Make, Python 3, curl, patch, tar, xz | 运行真实 Wayland 客户端、窗口与服务生命周期、桌面与 WM IPC、GPU 和其他原生桥接测试。 |
+| `make test-ptybridge-jni` | Linux、C 工具链、Bash、带 JNI 头文件的 JDK 11+ | 在宿主 Janux 上启用 `-Xcheck:jni`，运行生产版 PTY 桥、终端和 GUI 启动器、Xwayland 与虚拟串口管理器 |
 | `make test-java` | JDK 11+ | 运行架构检查、脚本检查及 Python 测试，编译多语言资源表，并以 `--release 11 -Xlint:deprecation` 编译 Java 测试。纯 JVM 生产类仅在 [`tools/pure-jvm-classes.txt`](../../tools/pure-jvm-classes.txt) 中登记。[`PureJvmTestRunner`](../../app/test/today/honkai/oronix/PureJvmTestRunner.java) 自动发现 `*Test` 套件，在同一 JVM 中为每个套件创建独立的类加载器 |
 | `./tools/check-arch.sh` | `bash`、`awk`、`python3` | 校验 6 项约束，涵盖包目录、根包锚点、纯 JVM 边界、AndroidX 与旧版控件禁用规则、Manifest 与无障碍声明、Agent 文档（[`tools/check-agents.py`](../../tools/check-agents.py)） |
 | `make test-wl-client` | 与 `make test-jni` 相同 | 运行三组真实 Wayland 客户端测试，模拟 Android 宿主和 GPU，验证窗口与缓冲区、输入设备、跨客户端剪贴板与拖放。 |
@@ -114,6 +115,12 @@ Janux 默认使用调用者的真实 UID 和 GID，传入 `--fake-root` 可模�
 | `make test-janux-ltp` | `gcc`、`make`、`xz`、`python3` | 可选精选上游 LTP 同机差分合规套件（覆盖 `nofakeroot`/`fakeroot`/`overlay`/`robind`/`ro-root`，支持 `CASE=` 与 `MODE=` 秒级单点复现，双架构运行于 `.github/workflows/janux-conformance.yml`） |
 | `python3 -m unittest tools/test_check_agents.py tools/test_gen_release_manifest.py tools/test_run_wlcs.py tools/test_ltp_diff.py -v` | `python3` | 校验 Agent 文档检查、`release-meta` 清单生成、WLCS 逐用例回归检查与 LTP 差分裁决逻辑 |
 | `make sync-assets` | Nix 与 `CHANNEL_PACKAGES_FLAKE`（默认 `../oronix-channel-packages`） | 对软件包频道的 `mirrors.json` 求值，写入 `app/assets/mirrors/mirrors.json` |
+
+### 进程生命周期测试
+
+`make test-java` 检查实例清理是否等待启动回滚和桌面关闭。WebSocket 测试让客户端停止读取，观察到写线程等待套接字可写后，再分别结束输出、关闭服务或替换客户端。
+
+`make test-ptybridge-jni` 中的 [TerminalSessionTest](../../app/test/jni/today/honkai/oronix/platform/TerminalSessionTest.java) 通过 `TerminalSessionManager` 和 `AppProcessRunner` 启动 Bash 脚本，验证取消、真实退出码和末尾输出。后台进程在启动器退出回调送达后才写入日志，并在实例停止期间保持管道打开。宿主测试同步执行启动监听器的回调，服务、应用目录和窗口登记使用替身。
 
 ### Wayland 剪贴板测试
 

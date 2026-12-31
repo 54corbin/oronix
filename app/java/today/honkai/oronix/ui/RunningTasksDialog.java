@@ -513,13 +513,13 @@ public final class RunningTasksDialog {
 
         row.setOnClickListener(v -> {
             dialog.dismiss();
-            TerminalActivity.bringTerminalToFront(act, st.instanceId, 0);
+            if (st.current()) TerminalActivity.bringTerminalToFront(act, st.instanceId, 0);
         });
         row.setOnLongClickListener(v -> {
-            showTerminalMenu(act, dialog, v, st.instanceId, 0);
+            showTerminalMenu(act, dialog, v, st.instanceId, 0, st);
             return true;
         });
-        closeBtnOut[0].setOnClickListener(v -> TerminalSessionManager.closeSharedTerminal(st.instanceId));
+        closeBtnOut[0].setOnClickListener(v -> st.close());
         return row;
     }
 
@@ -546,7 +546,7 @@ public final class RunningTasksDialog {
             TerminalActivity.bringTerminalToFront(act, dt.instanceId, dt.termId);
         });
         row.setOnLongClickListener(v -> {
-            showTerminalMenu(act, dialog, v, dt.instanceId, dt.termId);
+            showTerminalMenu(act, dialog, v, dt.instanceId, dt.termId, null);
             return true;
         });
         closeBtnOut[0].setOnClickListener(v -> TerminalActivity.closeDedicatedTerminal(dt.termId));
@@ -708,12 +708,15 @@ public final class RunningTasksDialog {
             } else if (id == 2) {
                 WaylandServer.requestClose(w.winId);
             } else if (id == 3) {
-                boolean killed = false;
-                if (linkedToken > 0) killed = AppProcessRunner.stopApp(linkedToken);
-                int[] freshProtected = ProcInstanceMapper.protectedPids();
-                if (WindowTaskMatcher.canForceKillWindowPid(w.isX11, w.clientPid, Process.myPid(), freshProtected)) {
-                    forceKillPidAsync(w.clientPid);
-                    killed = true;
+                // A linked app owns the process group. Never fall back to a stale
+                // window PID when that launch has already finished stopping.
+                boolean killed;
+                if (linkedToken > 0) {
+                    killed = AppProcessRunner.stopApp(linkedToken);
+                } else {
+                    killed = WindowTaskMatcher.canForceKillWindowPid(
+                        w.isX11, w.clientPid, Process.myPid(), ProcInstanceMapper.protectedPids());
+                    if (killed) forceKillPidAsync(w.clientPid);
                 }
                 if (!killed) Toast.makeText(act, I18n.t(S.tasks_err_kill_unsafe), Toast.LENGTH_SHORT).show();
             } else if (id == 4) {
@@ -768,7 +771,7 @@ public final class RunningTasksDialog {
     }
 
     private static void showTerminalMenu(Activity act, Dialog dialog, View anchor,
-                                         String instId, int termId) {
+                                         String instId, int termId, TerminalSessionManager.SharedTerminalInfo shared) {
         PopupMenu pm = new PopupMenu(act, anchor);
         pm.getMenu().add(0, 1, 0, I18n.t(S.tasks_menu_switch_term));
         pm.getMenu().add(0, 2, 1, I18n.t(S.tasks_menu_logs));
@@ -777,13 +780,13 @@ public final class RunningTasksDialog {
             int id = item.getItemId();
             if (id == 1) {
                 dialog.dismiss();
-                TerminalActivity.bringTerminalToFront(act, instId, termId);
+                if (shared == null || shared.current()) TerminalActivity.bringTerminalToFront(act, instId, termId);
             } else if (id == 2) {
                 dialog.dismiss();
                 openLogs(act, instId);
             } else if (id == 3) {
                 if (termId > 0) TerminalActivity.closeDedicatedTerminal(termId);
-                else TerminalSessionManager.closeSharedTerminal(instId);
+                else shared.close();
             }
             return true;
         });

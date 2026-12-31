@@ -92,14 +92,8 @@ public final class DesktopWmLogicTest {
         checkEq(DesktopWmLogic.nextBackoffMs(0), 0L, "0 crashes -> 0ms");
         checkEq(DesktopWmLogic.nextBackoffMs(1), 300L, "1 crash -> 300ms");
         checkEq(DesktopWmLogic.nextBackoffMs(2), 800L, "2 crashes -> 800ms");
-        checkEq(DesktopWmLogic.nextBackoffMs(3), 2000L, "3 crashes -> 2000ms");
-        checkEq(DesktopWmLogic.nextBackoffMs(10), 2000L, "clamped max backoff");
-
-        check(!DesktopWmLogic.shouldStopRestarting(0), "0 crashes keeps restarting");
-        check(!DesktopWmLogic.shouldStopRestarting(1), "1 crash keeps restarting");
-        check(!DesktopWmLogic.shouldStopRestarting(2), "2 crashes keeps restarting");
-        check(DesktopWmLogic.shouldStopRestarting(3), "3 rapid crashes stops restarting");
-        check(DesktopWmLogic.shouldStopRestarting(5), ">3 rapid crashes stops restarting");
+        checkEq(DesktopWmLogic.nextBackoffMs(3), 0L, "stop on the third rapid crash");
+        checkEq(DesktopWmLogic.nextBackoffMs(10), 0L, "restart budget exhausted");
 
         checkEq(DesktopWmLogic.updateCrashCount(0, 500L), 1, "rapid crash 0->1");
         checkEq(DesktopWmLogic.updateCrashCount(2, 1000L), 3, "rapid crash 2->3");

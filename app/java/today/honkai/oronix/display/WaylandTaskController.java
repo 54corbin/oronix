@@ -37,7 +37,6 @@ import today.honkai.oronix.desktop.DesktopHostActivity;
 import today.honkai.oronix.desktop.DesktopWmLogic;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.Instance;
-import today.honkai.oronix.platform.AppProcessRunner;
 import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.TerminalActivity;
 import today.honkai.oronix.ui.SettingsSectionActivity;
@@ -114,13 +113,13 @@ public final class WaylandTaskController {
             if (!DesktopWmLogic.isEnabled(wmCmd)) return;
             SessionManager.InstanceSession session = SessionManager.getRunningSession(inst.id);
             if (session != null) {
-                session.prepareDesktop(generation -> {
+                session.prepareDesktop(desktopId -> {
                     if (ctx instanceof Activity && !ACTIVITY_ALIVE.test((Activity) ctx)) return;
-                    if (generation == 0) {
+                    if (desktopId == null) {
                         Toast.makeText(ctx, I18n.t(S.svc_err_wayland), Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    Intent i = DesktopHostActivity.buildIntent(ctx, inst.id, wmCmd, app.name, app.key, generation);
+                    Intent i = DesktopHostActivity.buildIntent(ctx, inst.id, wmCmd, app.name, app.key, desktopId);
                     i.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                     if (!(ctx instanceof Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     startActivityOnCallerDisplay(ctx, i);
@@ -139,7 +138,7 @@ public final class WaylandTaskController {
             startActivityOnCallerDisplay(ctx, TerminalActivity.buildDedicatedIntent(ctx, inst.id, app.key));
             return;
         }
-        LinuxService.launchApp(ctx, inst.id, app.key, AppProcessRunner.nextLaunchToken());
+        LinuxService.launchApp(ctx, inst.id, app.key);
     }
 
     public static DesktopStartMenuHandle createDesktopStartMenu(DesktopStartMenuHost host) {
@@ -906,11 +905,8 @@ public final class WaylandTaskController {
         handoffTitle = title != null ? title : "";
         handoffActivity = act;
         if (act != null) act.markHandoffPending();
-        if (meta != null) {
-            WaylandWindowRegistry.PendingLaunch restored = new WaylandWindowRegistry.PendingLaunch(
-                meta.generation, meta.instanceId, meta.appKey, meta.wmClass, meta.execBase, meta.title, meta.icon);
-            handoffLaunch = restored;
-            WaylandWindowRegistry.PENDING_LAUNCHES.add(restored);
+        if (meta != null && WaylandWindowRegistry.PENDING_LAUNCHES.requeue(meta, SystemClock.elapsedRealtime())) {
+            handoffLaunch = meta;
         }
         WaylandServer.MAIN.postDelayed(handoffTimeoutTask, HANDOFF_HOLD_MS);
     }

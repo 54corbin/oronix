@@ -29,12 +29,7 @@ public final class ProcInstanceMapper {
         for (int p : SessionManager.activeVttyPids()) {
             if (p > 0) pids.add(p);
         }
-        for (int sp : TerminalSessionManager.sharedTerminalPids()) {
-            if (sp > 0) pids.add(sp);
-        }
-        for (int dp : TerminalSessionManager.dedicatedTerminalPids()) {
-            if (dp > 0) pids.add(dp);
-        }
+        for (int pid : TerminalSessionManager.terminalPids()) pids.add(pid);
         int[] out = new int[pids.size()];
         for (int i = 0; i < pids.size(); i++) out[i] = pids.get(i);
         return out;

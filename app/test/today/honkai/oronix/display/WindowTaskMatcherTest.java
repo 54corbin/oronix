@@ -82,7 +82,7 @@ public final class WindowTaskMatcherTest {
 
     private static void testPendingGenerations() {
         long[] live = {1};
-        WindowTaskMatcher.PendingQueue<PendingCandidate> queue = new WindowTaskMatcher.PendingQueue<>(() -> live[0]);
+        WindowTaskMatcher.PendingQueue<PendingCandidate> queue = new WindowTaskMatcher.PendingQueue<>(() -> live[0], p -> true);
         PendingCandidate old = new PendingCandidate(1, "A", "Editor", "", 100);
         queue.add(old);
         live[0] = 2;
@@ -96,6 +96,48 @@ public final class WindowTaskMatcherTest {
         check(queue.take(2, "A", "Editor", 210) == first, "late splash cannot evict new launch at capacity");
         queue.clear(2);
         check(queue.take(2, "A", "Editor", 211) == null, "cleanup retires its generation");
+    }
+
+    private static void testSessionReplacement() {
+        // Instance B keeps the compositor running while instance A restarts.
+        PendingCandidate old = new PendingCandidate(1, "A", "Editor", "", 100);
+        PendingCandidate splash = new PendingCandidate(1, "A", "Viewer", "", 101);
+        PendingCandidate other = new PendingCandidate(1, "B", "Editor", "", 102);
+        List<PendingCandidate> live = new ArrayList<>(List.of(old, splash, other));
+        WindowTaskMatcher.PendingQueue<PendingCandidate> queue =
+            new WindowTaskMatcher.PendingQueue<>(() -> 1, live::contains);
+        queue.add(old);
+        queue.add(splash);
+        queue.add(other);
+        check(queue.take(1, "A", "Viewer", 103) == splash, "splash belongs to the first session");
+        live.remove(old);
+        live.remove(splash);
+        check(!queue.requeue(splash, 104), "old splash cannot rejoin a replacement session");
+        check(queue.take(1, "A", "Editor", 105) == null, "old launcher cannot label a new window");
+        PendingCandidate fresh = new PendingCandidate(1, "A", "Editor", "", 106);
+        live.add(fresh);
+        queue.add(fresh);
+        queue.add(old);
+        check(queue.take(1, "A", "Editor", 107) == fresh, "replacement launch retained");
+        check(queue.take(1, "B", "Editor", 107) == other, "other session unaffected");
+    }
+
+    private static void testPendingRevocation() {
+        long[] live = {1};
+        WindowTaskMatcher.PendingQueue<PendingCandidate> queue = new WindowTaskMatcher.PendingQueue<>(() -> live[0], p -> true);
+        PendingCandidate first = new PendingCandidate(1, "A", "Editor", "", 100);
+        PendingCandidate second = new PendingCandidate(1, "A", "Editor", "", 101);
+        WindowTaskMatcher.PendingRegistration cancel = queue.add(first);
+        queue.add(second);
+        check(queue.take(1, "A", "editor", 110) == first, "splash consumes first launch");
+        check(queue.requeue(first, 120), "splash can restore a successful launch");
+        cancel.revoke();
+        cancel.revoke();
+        check(queue.take(1, "A", "editor", 130) == second, "cancel leaves identical sibling intact");
+        check(queue.take(1, "A", "editor", 130) == null, "cancel removes restored launch");
+        check(!queue.requeue(first, 140), "late splash cannot resurrect revoked launch");
+        live[0] = 2;
+        check(!queue.requeue(second, 150), "old splash cannot cross generations");
     }
 
     private static void testDesktopHandoff() {
@@ -127,6 +169,8 @@ public final class WindowTaskMatcherTest {
     public static void main(String[] args) {
         testWindowAttribution();
         testPendingGenerations();
+        testSessionReplacement();
+        testPendingRevocation();
         testDesktopHandoff();
 
         /* 1. Existing window matching for single-instance relaunch */

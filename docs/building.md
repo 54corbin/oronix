@@ -107,6 +107,7 @@ When invoked directly, `./janux/test/run.sh` prefers an executable `build/janux`
 | `make -C janux bench` | `gcc`, `readelf`, `make` | Benchmarks standalone Janux. Pass `BENCH_ARGS=--markdown` or `BENCH_ARGS=--json` to select the output format |
 | `make bench-janux` | `gcc`, `readelf`, `make` | Runs the same [microbenchmark](./benchmarks.md) on the Oronix build |
 | `make test-jni` | GCC, binutils, Make, Python 3, curl, patch, tar, xz | Runs real Wayland clients, window and service lifetime tests, desktop and WM IPC, GPU and other native bridge suites. |
+| `make test-ptybridge-jni` | Linux, C toolchain, Bash, JDK 11+ with JNI headers | Runs the production PTY bridge, terminal and GUI launchers, Xwayland and virtual TTY supervisors with host Janux under `-Xcheck:jni` |
 | `make test-java` | JDK 11+ | Runs the architecture gates, script checks and Python tests, compiles i18n tables, and compiles Java tests with `--release 11 -Xlint:deprecation`. Register pure-JVM production classes once in [`tools/pure-jvm-classes.txt`](../tools/pure-jvm-classes.txt). [`PureJvmTestRunner`](../app/test/today/honkai/oronix/PureJvmTestRunner.java) auto-discovers `*Test` suites and runs each in an isolated class loader within one JVM |
 | `./tools/check-arch.sh` | `bash`, `awk`, `python3` | Runs 6 checks covering package layout, root anchors, pure-JVM boundaries, AndroidX and legacy widget bans, Manifest and accessibility declarations, and agent docs ([`tools/check-agents.py`](../tools/check-agents.py)). |
 | `make test-wl-client` | Same tools as `make test-jni` | Runs three real Wayland clients against mock Android and GPU targets to test windows and buffers, input devices, and cross-client clipboard and drag-and-drop. |
@@ -114,6 +115,12 @@ When invoked directly, `./janux/test/run.sh` prefers an executable `build/janux`
 | `make test-janux-ltp` | `gcc`, `make`, `xz`, `python3` | Optional curated upstream LTP differential conformance suite (`native` vs `build/janux` across `nofakeroot`/`fakeroot`/`overlay`/`robind`/`ro-root`; supports `CASE=` & `MODE=` single-case reproduction; runs in `.github/workflows/janux-conformance.yml`) |
 | `python3 -m unittest tools/test_check_agents.py tools/test_gen_release_manifest.py tools/test_run_wlcs.py tools/test_ltp_diff.py -v` | `python3` | Verifies agent-doc checks, decentralized `release-meta` manifest generation, WLCS runner gating, and LTP differential verdict logic |
 | `make sync-assets` | Nix and `CHANNEL_PACKAGES_FLAKE` (default `../oronix-channel-packages`) | Evaluates the packages channel's `mirrors.json` into `app/assets/mirrors/mirrors.json` |
+
+### Process lifecycle tests
+
+`make test-java` checks that instance cleanup waits for launch rollback and desktop shutdown. The WebSocket tests fill a client’s receive buffer and observe the writer waiting for socket capacity before ending output, closing the server or replacing the client.
+
+`make test-ptybridge-jni` runs [TerminalSessionTest](../app/test/jni/today/honkai/oronix/platform/TerminalSessionTest.java) through `TerminalSessionManager` and `AppProcessRunner`. Bash scripts exercise cancellation, real exit codes and output tails. A descendant writes after the launcher’s exit callback and holds the pipe open during instance shutdown. Launch listeners run inline, and the service, app catalog and window registry use host stubs.
 
 ### Wayland clipboard tests
 

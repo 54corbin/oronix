@@ -617,7 +617,7 @@ public final class DesktopEntryLogic {
             }
         } else if (recipe == RECIPE_ZED) {
             if (fakeRoot) sb.append("export ZED_ALLOW_ROOT=\"${ZED_ALLOW_ROOT:-true}\"\n");
-            /* Keep Zed CLI attached so ShortcutLaunchActivity stays alive until the window opens and killGroup reaps it */
+            /* Keep Zed CLI attached so ShortcutLaunchActivity stays alive until the window opens and the launcher exits */
             if (!containsFlag(execClean, "--foreground") && !containsFlag(extraArgs, "--foreground")) {
                 recipeArgs.append(" --foreground");
             }

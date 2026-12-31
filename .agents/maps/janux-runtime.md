@@ -7,6 +7,8 @@
 
 `GuestProcessLauncher` takes a `GuestLaunchSpec` for each PTY or pipe launch. The spec validates the rootfs, username and any required shell, derives the home path and parses the first 128 bind slots once. Null and empty slots count toward the limit.
 
+`GuestProcess` takes the PID and descriptor for every PTY or pipe before the launcher returns, including direct daemons and portal helpers. Its waiter observes exit with `waitid(WNOWAIT)`, waits for any in-flight group signals, then reaps once. The wake pipe interrupts blocked I/O even if a descendant keeps a descriptor open. Supervisors own readiness, restart and socket policy. Each reader releases its stream independently of child exit.
+
 `GuestLaunchSpec.forDirect` needs no shell. `GuestProcessLauncher.spawnDirectPipe` runs the D-Bus, Xwayland and virtual TTY daemons without login scripts or probes. `JanuxArgvBuilder.buildDirect` appends the guest argv verbatim after the rootfs. Shell launches use the same builder with `-l` or `-lc`.
 
 `GuestEnvBuilder.buildMinimalEnv` inherits nothing from the host. It supplies the base guest environment, `XDG_RUNTIME_DIR` for a usable runtime bind and only the requested path prefix and extra variables. Keep daemon inputs separate from the session’s D-Bus activation snapshot.

@@ -62,9 +62,7 @@ public final class DesktopWmLogic {
     public static final int HOST_ACT_HAPTIC_LONG_PRESS = 4;
 
     /* Supervisor rapid-crash restart backoff */
-    public static final int    MAX_RAPID_CRASHES     = 3;
     public static final long   CRASH_UPTIME_RESET_MS = 10_000L;
-    public static final long[] RESTART_BACKOFF_MS    = { 300L, 800L, 2000L };
 
     private DesktopWmLogic() {}
 
@@ -124,14 +122,11 @@ public final class DesktopWmLogic {
         return sb.toString();
     }
 
-    public static long nextBackoffMs(int consecutiveCrashes) {
-        if (consecutiveCrashes <= 0) return 0L;
-        int idx = Math.min(consecutiveCrashes - 1, RESTART_BACKOFF_MS.length - 1);
-        return RESTART_BACKOFF_MS[idx];
-    }
-
-    public static boolean shouldStopRestarting(int consecutiveCrashes) {
-        return consecutiveCrashes >= MAX_RAPID_CRASHES;
+    /** Zero ends automatic restarts after the third rapid crash. */
+    static long nextBackoffMs(int consecutiveCrashes) {
+        if (consecutiveCrashes == 1) return 300L;
+        if (consecutiveCrashes == 2) return 800L;
+        return 0L;
     }
 
     public static int updateCrashCount(int prevCrashes, long uptimeMs) {
