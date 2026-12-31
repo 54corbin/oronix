@@ -20,7 +20,7 @@ import today.honkai.oronix.widget.UiKit;
  * tracking, SubPage horizontal padding refresh, and leak-free progress/cancel teardown.
  */
 public abstract class OronixActivity extends Activity {
-    private static final String FALLBACK_VERSION = "0.7.1-rc2";
+    private static final String FALLBACK_VERSION = "0.7.1";
 
     protected UiKit.Palette p;
     protected int i18nVer;
