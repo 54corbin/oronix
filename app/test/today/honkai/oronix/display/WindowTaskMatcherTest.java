@@ -98,6 +98,24 @@ public final class WindowTaskMatcherTest {
         check(queue.take(2, "A", "Editor", 211) == null, "cleanup retires its generation");
     }
 
+    private static void testPendingRevocation() {
+        long[] live = {1};
+        WindowTaskMatcher.PendingQueue<PendingCandidate> queue = new WindowTaskMatcher.PendingQueue<>(() -> live[0]);
+        PendingCandidate first = new PendingCandidate(1, "A", "Editor", "", 100);
+        PendingCandidate second = new PendingCandidate(1, "A", "Editor", "", 101);
+        WindowTaskMatcher.PendingRegistration cancel = queue.add(first);
+        queue.add(second);
+        check(queue.take(1, "A", "editor", 110) == first, "splash consumes first launch");
+        check(queue.requeue(first, 120), "splash can restore a successful launch");
+        cancel.revoke();
+        cancel.revoke();
+        check(queue.take(1, "A", "editor", 130) == second, "cancel leaves identical sibling intact");
+        check(queue.take(1, "A", "editor", 130) == null, "cancel removes restored launch");
+        check(!queue.requeue(first, 140), "late splash cannot resurrect revoked launch");
+        live[0] = 2;
+        check(!queue.requeue(second, 150), "old splash cannot cross generations");
+    }
+
     private static void testDesktopHandoff() {
         class Host implements DesktopHostSlot.Host {
             long token;
@@ -127,6 +145,7 @@ public final class WindowTaskMatcherTest {
     public static void main(String[] args) {
         testWindowAttribution();
         testPendingGenerations();
+        testPendingRevocation();
         testDesktopHandoff();
 
         /* 1. Existing window matching for single-instance relaunch */

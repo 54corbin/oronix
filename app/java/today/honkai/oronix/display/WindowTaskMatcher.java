@@ -29,9 +29,15 @@ public final class WindowTaskMatcher {
         return soleRunningInst != null ? soleRunningInst : "";
     }
 
+    public interface PendingRegistration {
+        void revoke();
+    }
+
     static class PendingCandidate {
         final String instanceId, wmClass, execBase;
-        final long generation, ts;
+        final long generation;
+        long ts;
+        PendingQueue<?> owner;
 
         PendingCandidate(long generation, String instanceId, String wmClass, String execBase, long ts) {
             this.generation = generation;
@@ -50,8 +56,31 @@ public final class WindowTaskMatcher {
 
         PendingQueue(LongSupplier current) { this.current = current; }
 
-        synchronized void add(T launch) {
-            if (launch.generation == 0 || launch.generation != current.getAsLong()) return;
+        synchronized PendingRegistration add(T launch) {
+            if (launch.generation != 0 && launch.generation == current.getAsLong()) {
+                launch.owner = this;
+                enqueue(launch);
+            }
+            // A running app need not retain the icon once the queue and window release it.
+            WeakReference<T> ref = new WeakReference<>(launch);
+            return () -> revoke(ref.get());
+        }
+
+        private synchronized void revoke(T launch) {
+            if (launch == null || launch.owner != this) return;
+            launch.owner = null;
+            entries.remove(launch);
+        }
+
+        /** A splash hands back the same registration, including its cancellation authority. */
+        synchronized boolean requeue(T launch, long now) {
+            if (launch.owner != this || launch.generation != current.getAsLong()) return false;
+            launch.ts = now;
+            enqueue(launch);
+            return true;
+        }
+
+        private void enqueue(T launch) {
             entries.removeIf(p -> p.generation != launch.generation || launch.ts - p.ts > MAX_AGE_MS);
             if (entries.size() >= 8) entries.remove(0);
             entries.add(launch);

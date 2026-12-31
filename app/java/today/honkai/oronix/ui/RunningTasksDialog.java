@@ -708,12 +708,15 @@ public final class RunningTasksDialog {
             } else if (id == 2) {
                 WaylandServer.requestClose(w.winId);
             } else if (id == 3) {
-                boolean killed = false;
-                if (linkedToken > 0) killed = AppProcessRunner.stopApp(linkedToken);
-                int[] freshProtected = ProcInstanceMapper.protectedPids();
-                if (WindowTaskMatcher.canForceKillWindowPid(w.isX11, w.clientPid, Process.myPid(), freshProtected)) {
-                    forceKillPidAsync(w.clientPid);
-                    killed = true;
+                // A linked app owns the process group. Never fall back to a stale
+                // window PID when that launch has already finished stopping.
+                boolean killed;
+                if (linkedToken > 0) {
+                    killed = AppProcessRunner.stopApp(linkedToken);
+                } else {
+                    killed = WindowTaskMatcher.canForceKillWindowPid(
+                        w.isX11, w.clientPid, Process.myPid(), ProcInstanceMapper.protectedPids());
+                    if (killed) forceKillPidAsync(w.clientPid);
                 }
                 if (!killed) Toast.makeText(act, I18n.t(S.tasks_err_kill_unsafe), Toast.LENGTH_SHORT).show();
             } else if (id == 4) {

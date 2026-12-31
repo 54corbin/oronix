@@ -50,7 +50,6 @@ public final class LinuxService extends Service {
     private static final String ACTION_DISABLE_USB = "today.honkai.oronix.DISABLE_USB";
     private static final String ACTION_DISABLE_API = "today.honkai.oronix.DISABLE_API";
     private static final String EXTRA_INSTANCE_ID = "instance_id";
-    private static final String EXTRA_APP_KEY = "app_key";
     private static final String EXTRA_LAUNCH_TOKEN = "launch_token";
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -222,13 +221,25 @@ public final class LinuxService extends Service {
     public static void restartInstance(Context ctx, String instanceId) { dispatchAction(ctx, ACTION_RESTART, instanceId, true); }
     static void stopAll(Context ctx) { if (instance != null) dispatchAction(ctx, ACTION_STOP_ALL, null, false); }
 
-    public static void launchApp(Context ctx, String instanceId, String appKey, int token) {
-        Intent i = new Intent(ctx, LinuxService.class)
-            .setAction(ACTION_LAUNCH_APP)
-            .putExtra(EXTRA_INSTANCE_ID, instanceId)
-            .putExtra(EXTRA_APP_KEY, appKey)
-            .putExtra(EXTRA_LAUNCH_TOKEN, token);
-        ctx.startForegroundService(i);
+    public static AppProcessRunner.Launch launchApp(Context ctx, String instanceId, String appKey) {
+        AppProcessRunner.Launch launch = AppProcessRunner.submitLaunch(instanceId, appKey);
+        int token = launch.token();
+        if (ctx == null || instanceId == null || instanceId.isEmpty() || appKey == null || appKey.isEmpty()) {
+            AppProcessRunner.failLaunch(token, I18n.t(S.svc_err_inst_not_found, instanceId != null ? instanceId : ""));
+            return launch;
+        }
+        try {
+            Intent i = new Intent(ctx, LinuxService.class)
+                .setAction(ACTION_LAUNCH_APP)
+                .putExtra(EXTRA_LAUNCH_TOKEN, token);
+            if (ctx.startForegroundService(i) == null) {
+                AppProcessRunner.failLaunch(token, I18n.t(S.svc_err_inst_start_failed));
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to start service for app launch", t);
+            AppProcessRunner.failLaunch(token, I18n.t(S.svc_err_inst_start_failed));
+        }
+        return launch;
     }
 
     public static void ensureTerminal(Context ctx, String instanceId, Consumer<String> onUrl) {
@@ -495,16 +506,10 @@ public final class LinuxService extends Service {
             return START_NOT_STICKY;
         }
         if (ACTION_LAUNCH_APP.equals(action)) {
-            String appKey = intent != null ? intent.getStringExtra(EXTRA_APP_KEY) : null;
-            int token = intent != null ? intent.getIntExtra(EXTRA_LAUNCH_TOKEN, 0) : 0;
-            if (instId == null || instId.isEmpty() || appKey == null || appKey.isEmpty()) {
-                AppProcessRunner.notifyLaunchError(token, I18n.t(S.svc_err_inst_not_found, instId != null ? instId : ""));
-                maybeStopOrRefreshNotif();
-            } else {
-                enqueueOrAbort(
-                    () -> AppProcessRunner.launchAppByKey(this, instId, appKey, token, this::startSessionFor),
-                    () -> AppProcessRunner.notifyLaunchError(token, I18n.t(S.svc_err_inst_start_failed)));
-            }
+            int token = intent.getIntExtra(EXTRA_LAUNCH_TOKEN, 0);
+            enqueueOrAbort(
+                () -> AppProcessRunner.launchAppByKey(this, token, this::startSessionFor),
+                () -> AppProcessRunner.failLaunch(token, I18n.t(S.svc_err_inst_start_failed)));
             return START_NOT_STICKY;
         }
         maybeStopOrRefreshNotif();

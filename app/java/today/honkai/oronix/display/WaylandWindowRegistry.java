@@ -580,9 +580,10 @@ public final class WaylandWindowRegistry {
         return out;
     }
 
-    public static void registerPendingLaunch(long generation, String instanceId, String appKey,
-                                             String wmClass, String execBase, String title, Bitmap icon) {
-        PENDING_LAUNCHES.add(new PendingLaunch(generation, instanceId, appKey, wmClass, execBase, title, icon));
+    public static WindowTaskMatcher.PendingRegistration registerPendingLaunch(
+            long generation, String instanceId, String appKey,
+            String wmClass, String execBase, String title, Bitmap icon) {
+        return PENDING_LAUNCHES.add(new PendingLaunch(generation, instanceId, appKey, wmClass, execBase, title, icon));
     }
 
     public static void onServerStarted() {

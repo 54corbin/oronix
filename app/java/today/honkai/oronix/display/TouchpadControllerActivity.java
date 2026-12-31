@@ -836,9 +836,8 @@ public final class TouchpadControllerActivity extends Activity
             PendingStartLaunch stale = pendingStartLaunches.valueAt(i);
             if (stale == null || (now - stale.launchedAtMs) > 30_000L) pendingStartLaunches.removeAt(i);
         }
-        int token = AppProcessRunner.nextLaunchToken();
+        int token = LinuxService.launchApp(this, inst.id, app.key).token();
         pendingStartLaunches.put(token, new PendingStartLaunch(inst.id, app, now));
-        LinuxService.launchApp(this, inst.id, app.key, token);
         Toast.makeText(this, I18n.t(S.launch_starting, app.name), Toast.LENGTH_SHORT).show();
     }
 

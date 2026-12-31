@@ -37,7 +37,6 @@ import today.honkai.oronix.desktop.DesktopHostActivity;
 import today.honkai.oronix.desktop.DesktopWmLogic;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.Instance;
-import today.honkai.oronix.platform.AppProcessRunner;
 import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.TerminalActivity;
 import today.honkai.oronix.ui.SettingsSectionActivity;
@@ -139,7 +138,7 @@ public final class WaylandTaskController {
             startActivityOnCallerDisplay(ctx, TerminalActivity.buildDedicatedIntent(ctx, inst.id, app.key));
             return;
         }
-        LinuxService.launchApp(ctx, inst.id, app.key, AppProcessRunner.nextLaunchToken());
+        LinuxService.launchApp(ctx, inst.id, app.key);
     }
 
     public static DesktopStartMenuHandle createDesktopStartMenu(DesktopStartMenuHost host) {
@@ -906,11 +905,8 @@ public final class WaylandTaskController {
         handoffTitle = title != null ? title : "";
         handoffActivity = act;
         if (act != null) act.markHandoffPending();
-        if (meta != null) {
-            WaylandWindowRegistry.PendingLaunch restored = new WaylandWindowRegistry.PendingLaunch(
-                meta.generation, meta.instanceId, meta.appKey, meta.wmClass, meta.execBase, meta.title, meta.icon);
-            handoffLaunch = restored;
-            WaylandWindowRegistry.PENDING_LAUNCHES.add(restored);
+        if (meta != null && WaylandWindowRegistry.PENDING_LAUNCHES.requeue(meta, SystemClock.elapsedRealtime())) {
+            handoffLaunch = meta;
         }
         WaylandServer.MAIN.postDelayed(handoffTimeoutTask, HANDOFF_HOLD_MS);
     }

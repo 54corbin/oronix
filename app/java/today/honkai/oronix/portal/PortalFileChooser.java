@@ -393,7 +393,7 @@ final class PortalFileChooser {
         /* Always invoke POSIX /bin/sh (never user's login shell like zsh/fish). */
         GuestLaunchSpec spec = new GuestLaunchSpec(dbus.rootfsPath, "/bin/sh", dbus.binds,
             dbus.fakeRoot, dbus.username, false, displaySource);
-        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(dbus.ctx, spec, script);
+        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnUnmanagedPipe(dbus.ctx, spec, script);
         if (proc == null) {
             PosixFs.removeIfFileOrSymlink(outFile);
             return new PortalFileChooserLogic.NativeResult(

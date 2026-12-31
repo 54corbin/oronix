@@ -152,7 +152,7 @@ final class DesktopWmSupervisor {
                 notifyStatus(gen, State.FAILED, "invalid_command");
                 return;
             }
-            GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(appCtx, lp.launch, cmd);
+            GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnUnmanagedPipe(appCtx, lp.launch, cmd);
             if (proc == null) {
                 Log.w(TAG, "Failed to spawn WM '" + desktopWm + "' for instance " + instanceId);
                 AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "wm",

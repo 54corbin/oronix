@@ -40,6 +40,7 @@ public final class GuestProcessLauncher {
         return PtyBridge.spawnPipe(janux, argv, envp);
     }
 
+    /** Only the independent daemon and portal supervisors use the raw pipe protocol. */
     public static final class SpawnedProcess {
         public final int fd;
         public final int pid;
@@ -50,7 +51,7 @@ public final class GuestProcessLauncher {
         }
     }
 
-    public static SpawnedProcess spawnPipe(Context ctx, GuestLaunchSpec spec, String cmd) {
+    public static SpawnedProcess spawnUnmanagedPipe(Context ctx, GuestLaunchSpec spec, String cmd) {
         GuestProcessLauncher launch = cmd == null ? null : shell(ctx, spec, cmd);
         return launch == null ? null : normalize(launch.forkPipe());
     }
