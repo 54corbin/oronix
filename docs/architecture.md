@@ -78,6 +78,8 @@ Oronix ships a zero-dependency pure-C Wayland compositor (`libwlbridge.so`) shar
 
 One Java service thread prepares each run, drives its blocking C event loop and releases its resources on exit. Initial startup failure leaves the CLI available. Existing leases survive an unexpected exit. A new instance, managed graphical launch, new PTY or manual restart can restore service.
 
+Only the service thread drains the native callback queue. It processes bursts in batches, resumes complete buffered requests and captures the client PID when a window opens. Android commits window events in order on the main thread. Shutdown cancels pending events from that run and queues a single cleanup before the next run’s windows.
+
 The non-exported `GpuProbeService` runs read-only System Vulkan queries and first-load driver checks in `:gpu_probe`. The main process caches successful checks by custom ICD SHA-256 or System Vulkan fingerprint. If a required IPC call is unavailable, it skips that driver attempt. The presenter keeps its own `PENDING` crash marker. The probe process exits when idle. `ReliabilityLogic` excludes these exits when identifying main-process kills.
 
 #### Wayland Protocol Support

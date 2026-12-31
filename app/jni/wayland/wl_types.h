@@ -804,7 +804,7 @@ struct java_cb {
     uint8_t *bytes;
     size_t blen;
 };
-#define MAX_CBS 128
+#define CB_BATCH_SIZE 128 /* Yield between requests. One request may enqueue more. */
 
 struct msg_buf {
     uint8_t b[1024];

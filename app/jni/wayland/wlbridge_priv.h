@@ -39,7 +39,6 @@ extern int g_keymap_fd;
 extern struct wl_client g_clients[MAX_CLIENTS];
 extern struct wl_win g_wins[MAX_WINS];
 extern struct wl_popup g_popups[MAX_POPUPS];
-extern struct java_cb g_cbs[MAX_CBS];
 extern int g_ncbs;
 extern struct pending_rel g_rels[MAX_PENDING_RELS];
 extern int g_nrels;
@@ -135,6 +134,7 @@ int server_loop(JNIEnv *env);
 
 /* wl_cb.c */
 int cb_init_mids(JNIEnv *env, jclass cls);
+int cb_fatal_locked(void);
 void cb_reset_on_stop(void);
 void queue_cb_open(const struct wl_win *w, pid_t pid);
 void queue_cb(enum cb_kind kind, int win_id, const char *a, const char *b);

@@ -60,7 +60,7 @@ static void accept_clients(int listener) {
         pthread_mutex_lock(&g_lock);
         int slot = 0;
         while (slot < MAX_CLIENTS && g_clients[slot].in_use) slot++;
-        if (!g_running || slot == MAX_CLIENTS) {
+        if (!g_running || cb_fatal_locked() || slot == MAX_CLIENTS) {
             pthread_mutex_unlock(&g_lock);
             close(fd);
             return;
@@ -341,9 +341,19 @@ void client_destroy(int cidx) {
     c->fd = -1;
 }
 
+/* A malformed header is also actionable. A partial message must wait for POLLIN. */
+static int client_request_ready(const struct wl_client *c) {
+    if (c->in_len < 8) return 0;
+    uint32_t word;
+    memcpy(&word, c->in_buf + 4, sizeof(word));
+    uint32_t size = word >> 16;
+    return (size & 3) || size <= c->in_len;
+}
+
 static void client_read(int cidx) {
     struct wl_client *c = &g_clients[cidx];
-    for (;;) {
+    /* Consume buffered work before receiving another block (and its SCM_RIGHTS). */
+    if (!client_request_ready(c)) {
         if (c->in_cap - c->in_len < 16384) {
             if (c->in_cap >= MAX_IN_BUF) { c->dead = 1; return; }
             size_t nc = c->in_cap ? c->in_cap * 2 : 65536;
@@ -362,11 +372,10 @@ static void client_read(int cidx) {
         msg.msg_control = cbuf;
         msg.msg_controllen = sizeof(cbuf);
 
-        ssize_t n = recvmsg(c->fd, &msg, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+        ssize_t n;
+        do n = recvmsg(c->fd, &msg, MSG_DONTWAIT | MSG_CMSG_CLOEXEC); while (n < 0 && errno == EINTR);
         if (n < 0) {
-            if (errno == EINTR) continue;
-            if (errno == EAGAIN || errno == EWOULDBLOCK) break;
-            c->dead = 1;
+            if (errno != EAGAIN && errno != EWOULDBLOCK) c->dead = 1;
             return;
         }
         if (n == 0) { c->dead = 1; return; }
@@ -384,8 +393,11 @@ static void client_read(int cidx) {
         }
     }
 
+    /* Each ready client gets at least one request even if an earlier client
+     * exhausted the callback budget. Bound callback-free bursts as well. */
     size_t off = 0;
-    while (!c->dead && c->in_len - off >= 8) {
+    int budget = 256;
+    while (!c->dead && c->in_len - off >= 8 && g_running && !cb_fatal_locked()) {
         uint32_t hdr[2];
         memcpy(hdr, c->in_buf + off, 8);
         uint32_t sz = hdr[1] >> 16;
@@ -394,6 +406,7 @@ static void client_read(int cidx) {
         if (c->in_len - off < sz) break;
         dispatch_msg(cidx, hdr[0], op, c->in_buf + off + 8, sz - 8);
         off += sz;
+        if (g_ncbs >= CB_BATCH_SIZE || --budget == 0) break;
     }
     if (off > 0) {
         c->in_len -= off;
@@ -403,9 +416,10 @@ static void client_read(int cidx) {
 }
 
 int server_loop(JNIEnv *env) {
+    int first_client = 0;
     int error = 0;
     pthread_mutex_lock(&g_lock);
-    while (g_running) {
+    while (g_running && !(error = cb_fatal_locked())) {
         struct pollfd pfds[3 + MAX_CLIENTS + MAX_PENDING_RELS + MAX_CLIP_WRITES];
         int map[MAX_CLIENTS];
         int rel_map[MAX_PENDING_RELS];
@@ -413,9 +427,11 @@ int server_loop(JNIEnv *env) {
         int nfds = 0, ncli = 0, nr = 0, ncw = 0, cr_idx = -1;
         pfds[nfds++] = (struct pollfd){ .fd = g_listen_fd, .events = POLLIN };
         pfds[nfds++] = (struct pollfd){ .fd = g_wake_fd, .events = POLLIN };
+        int buffered = 0;
         for (int i = 0; i < MAX_CLIENTS; i++) {
             if (!g_clients[i].in_use) continue;
             if (g_clients[i].dead) { client_destroy(i); continue; }
+            if (client_request_ready(&g_clients[i])) buffered = 1;
             short ev = POLLIN;
             if (g_clients[i].out_len > 0 || g_clients[i].out_nfds > 0) ev |= POLLOUT;
             map[ncli++] = i;
@@ -436,7 +452,7 @@ int server_loop(JNIEnv *env) {
             pfds[nfds++] = (struct pollfd){ .fd = g_clip_writes[i].fd, .events = POLLOUT };
         }
         int poll_ms = -1;
-        if (g_ncbs || has_immediate_work_locked()) {
+        if (g_ncbs || buffered || has_immediate_work_locked()) {
             poll_ms = 0;
         } else {
             if (g_nsub_mbs > 0) {
@@ -459,13 +475,14 @@ int server_loop(JNIEnv *env) {
                 if (poll_ms < 0 || clip_ms < poll_ms) poll_ms = clip_ms;
             }
         }
+        if ((error = cb_fatal_locked())) break;
         pthread_mutex_unlock(&g_lock);
         drain_deferred_gpu_work();
 
         int pr = poll(pfds, (nfds_t)nfds, poll_ms);
         int poll_error = errno;
         pthread_mutex_lock(&g_lock);
-        if (!g_running) break;
+        if (!g_running || (error = cb_fatal_locked())) break;
         if (pr < 0) {
             if (poll_error == EINTR) continue;
             error = poll_error;
@@ -531,17 +548,23 @@ int server_loop(JNIEnv *env) {
                 g_clip_writes[wi] = g_clip_writes[--g_nclip_writes];
             }
         }
-        for (int i = 0; i < ncli; i++) {
+        /* Rotate who gets first use of the callback budget under sustained load. */
+        for (int j = 0; j < ncli && g_running && !cb_fatal_locked(); j++) {
+            int i = (first_client + j) % ncli;
             int ci = map[i];
-            if (!g_clients[ci].in_use) continue;
-            if (pfds[2 + i].revents & (POLLERR | POLLHUP | POLLNVAL)) g_clients[ci].dead = 1;
-            if (!g_clients[ci].dead && (pfds[2 + i].revents & POLLIN)) client_read(ci);
-            if (!g_clients[ci].dead && (pfds[2 + i].revents & POLLOUT)) client_flush(&g_clients[ci]);
-            if (g_clients[ci].dead) client_destroy(ci);
+            struct wl_client *c = &g_clients[ci];
+            if (!c->in_use || c->fd != pfds[2 + i].fd) continue;
+            short re = pfds[2 + i].revents;
+            if (re & POLLNVAL) c->dead = 1;
+            if (!c->dead && ((re & POLLIN) || client_request_ready(c))) client_read(ci);
+            else if (re & (POLLERR | POLLHUP)) c->dead = 1;
+            if (!c->dead && (re & POLLOUT)) client_flush(c);
+            if (c->dead) client_destroy(ci);
         }
+        first_client = ncli ? (first_client + 1) % ncli : 0;
         drain_pending_surface_ops();
         drain_external_vsyncs_locked(now_us());
-        if (!g_running) break;
+        if (!g_running || (error = cb_fatal_locked())) break;
         pthread_mutex_unlock(&g_lock);
         drain_deferred_gpu_work();
         drain_cbs(env);

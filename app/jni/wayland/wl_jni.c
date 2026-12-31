@@ -1699,7 +1699,7 @@ Java_today_honkai_oronix_WaylandServer_nativeWmIpcStart(
     pthread_mutex_lock(&g_lifecycle_lock);
     pthread_mutex_lock(&g_stream_ctl_lock);
     pthread_mutex_lock(&g_lock);
-    int running = g_running && g_sink_active_token == ownerToken;
+    int running = g_running && !cb_fatal_locked() && g_sink_active_token == ownerToken;
     pthread_mutex_unlock(&g_lock);
     pthread_mutex_unlock(&g_stream_ctl_lock);
     int started = running && wl_wm_ipc_start((uint64_t)ownerToken, sock_buf, &hello, &cbs);

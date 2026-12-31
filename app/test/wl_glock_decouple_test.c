@@ -8,7 +8,8 @@
 #include <assert.h>
 
 /* --- Mock JNI callback recorder for CB_VSYNC --- */
-static int g_cb_vsync_log[MAX_CBS];
+#define VSYNC_BURST (CB_BATCH_SIZE + 5)
+static int g_cb_vsync_log[VSYNC_BURST];
 static int g_cb_vsync_cnt = 0;
 static int g_cb_record_vsync = 0;
 
@@ -17,7 +18,8 @@ static void mock_call_static_void(JNIEnv *e, jclass c, jmethodID m, va_list ap) 
     if (g_cb_record_vsync && m == g_mid_vsync) {
         wl_test_assert_glock_unlocked("drain_cbs");
         jint wid = va_arg(ap, jint);
-        if (g_cb_vsync_cnt < MAX_CBS) g_cb_vsync_log[g_cb_vsync_cnt++] = (int)wid;
+        assert(g_cb_vsync_cnt < VSYNC_BURST);
+        g_cb_vsync_log[g_cb_vsync_cnt++] = (int)wid;
     }
 }
 
@@ -793,7 +795,7 @@ int main(void) {
         g_stub_present_try_rc = 1;
     }
 
-    /* 9. drain_cbs() >16 burst path preserves exact FIFO order outside g_lock + MAX_CBS overflow safety */
+    /* 9. FIFO order outside g_lock, including a burst beyond the soft batch size */
     {
         drain_cbs(&g_mock_env);
         g_cb_vsync_cnt = 0;
@@ -811,14 +813,14 @@ int main(void) {
 
         g_cb_vsync_cnt = 0;
         pthread_mutex_lock(&g_lock);
-        for (int i = 0; i < MAX_CBS + 5; i++) queue_cb(CB_VSYNC, 100 + i, NULL, NULL);
-        assert(g_ncbs == MAX_CBS);
+        for (int i = 0; i < VSYNC_BURST; i++) queue_cb(CB_VSYNC, 100 + i, NULL, NULL);
+        assert(g_ncbs == VSYNC_BURST);
         pthread_mutex_unlock(&g_lock);
 
         drain_cbs(&g_mock_env);
         assert(g_ncbs == 0);
-        assert(g_cb_vsync_cnt == MAX_CBS);
-        for (int i = 0; i < MAX_CBS; i++) assert(g_cb_vsync_log[i] == 100 + i);
+        assert(g_cb_vsync_cnt == VSYNC_BURST);
+        for (int i = 0; i < VSYNC_BURST; i++) assert(g_cb_vsync_log[i] == 100 + i);
         g_cb_record_vsync = 0;
         wl_test_reset_server_state();
     }

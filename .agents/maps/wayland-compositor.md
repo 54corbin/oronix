@@ -12,7 +12,7 @@
 
 ## Lock order and presentation
 
-- While these locks exist, serialize GPU init, start and stop with `g_lifecycle_lock` outside `g_lock`. Never hold `g_lock` across GPU, EGL, Vulkan, Binder, ASurfaceControl, JNI callbacks, blocking I/O or per-layer `op_lock`. Only the Java-owned service thread drains the native FIFO, outside the lock. Other producers enqueue and wake it.
+- While these locks exist, serialize GPU init, start and stop with `g_lifecycle_lock` outside `g_lock`. Never hold `g_lock` across GPU, EGL, Vulkan, Binder, ASurfaceControl, JNI callbacks, blocking I/O or per-layer `op_lock`. Only the Java-owned service thread drains the native FIFO, outside the lock. Other producers enqueue and wake it. Resume complete buffered requests without waiting for POLLIN. Batch between messages and grow the queue when a batch exceeds its budget.
 - Keep GPU capability queries lock-free, `g_vk_err_lock`, `g_wl_log_lock` and `wlgpu_win.lock` as leaves, and `WaylandServer.class` → `HOST_SYSVK_LOCK` acyclic. Prepare before publishing a run. Stop wakes the loop. The owner invalidates the run, releases acquired resources in finally and queues MAIN cleanup before any successor starts. Cancel stale events and preserve OPEN (including PID) through CLOSE on MAIN.
 - Keep paced and uncapped dmabuf commits nonblocking for both roots and subsurfaces. A one-slot mailbox coalesces frames (max busy 3, age below 500 ms). Two transactions can overlap the current slot. Waiting for completion in the loop stalls 120/144 Hz displays.
 - Keep SHM/RGBA cursor waits (40 ms) independent of blocking dmabuf waits (100 ms). Detach or destroy must invalidate in-flight presents via generation change and abort waiting. Discard mailboxes for self, pending and committed children and disconnected clients. Release buffers and balance the subsurface count.
@@ -50,6 +50,7 @@ make test-jni
 
 # Run targeted Wayland C suites (reuses cached build/libwlcore_host.a)
 make build/wl_run_test && ./build/wl_run_test
+make build/wl_callback_order_test && ./build/wl_callback_order_test
 make build/wl_glock_decouple_test && ./build/wl_glock_decouple_test
 make build/wl_primary_selection_test && ./build/wl_primary_selection_test
 make build/wl_log_test && ./build/wl_log_test
