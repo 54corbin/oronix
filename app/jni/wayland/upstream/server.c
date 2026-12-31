@@ -337,15 +337,33 @@ static void minimize(struct wl_listener *listener, void *data) {
     up_notify(w->id, CB_TOPLEVEL_REQ, NULL, WL_TOPLEVEL_REQ_SET_MINIMIZED, 0);
 }
 
+// The host may take over an interaction only while this toplevel (including
+// its subsurfaces) holds the implicit grab that generated the request.
+static bool owns_interaction(struct window *w, struct wlr_seat_client *client, uint32_t serial) {
+    struct wlr_seat *seat = server.input.seat;
+    if (!client || client->seat != seat) return false;
+    struct wlr_surface *origin;
+    if (wlr_seat_validate_pointer_grab_serial(seat, NULL, serial)) {
+        origin = seat->pointer_state.focused_surface;
+    } else {
+        struct wlr_touch_point *point;
+        if (!wlr_seat_validate_touch_grab_serial(seat, NULL, serial, &point)) return false;
+        origin = point->surface;
+    }
+    return origin && wlr_surface_get_root_surface(origin) == w->top->base->surface;
+}
+
 static void move(struct wl_listener *listener, void *data) {
-    (void)data;
     struct window *w = wl_container_of(listener, w, move);
+    struct wlr_xdg_toplevel_move_event *ev = data;
+    if (!owns_interaction(w, ev->seat, ev->serial)) return;
     up_notify(w->id, CB_TOPLEVEL_REQ, NULL, WL_TOPLEVEL_REQ_MOVE, 0);
 }
 
 static void resize(struct wl_listener *listener, void *data) {
     struct window *w = wl_container_of(listener, w, resize);
     struct wlr_xdg_toplevel_resize_event *ev = data;
+    if (!owns_interaction(w, ev->seat, ev->serial)) return;
     up_notify(w->id, CB_TOPLEVEL_REQ, NULL, WL_TOPLEVEL_REQ_RESIZE, ev->edges);
 }
 

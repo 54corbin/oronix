@@ -37,7 +37,7 @@ struct client {
     struct xdg_toplevel *top;
 
     int configures, ptr_btns, touch_downs, touch_motions, touch_ups, touch_frames, touch_cancels;
-    uint32_t enter_serial, last_btn;
+    uint32_t enter_serial, button_serial, last_btn;
     double ptr_x, ptr_y, touch_x, touch_y;
 
     struct zwp_tablet_v2 *tablet;
@@ -87,7 +87,11 @@ static void on_ptr_motion(void *d, struct wl_pointer *p, uint32_t ms, wl_fixed_t
     (void)p; (void)ms; struct client *c = d; c->ptr_x = wl_fixed_to_double(x); c->ptr_y = wl_fixed_to_double(y);
 }
 static void on_ptr_button(void *d, struct wl_pointer *p, uint32_t s, uint32_t ms, uint32_t btn, uint32_t st) {
-    (void)p; (void)s; (void)ms; (void)st; struct client *c = d; c->ptr_btns++; c->last_btn = btn;
+    (void)p; (void)ms;
+    struct client *c = d;
+    if (st == WL_POINTER_BUTTON_STATE_PRESSED) c->button_serial = s;
+    c->ptr_btns++;
+    c->last_btn = btn;
 }
 static void on_ptr_frame(void *d, struct wl_pointer *p) { (void)d; (void)p; }
 
@@ -572,6 +576,16 @@ int main(void) {
     commit_shm(&c, c.surface, 320, 200, WL_SHM_FORMAT_XRGB8888, 0xff010203U);
 
     test_cursor(&c);
+    dev_host_pointer(1, 96, 50, 40, 0x110);
+    sync_host(&c);
+    xdg_toplevel_move(c.top, c.seat, c.enter_serial); // unrelated event
+    xdg_toplevel_move(c.top, c.seat, c.button_serial);
+    sync_host(&c);
+    dev_host_pointer(2, 97, 50, 40, 0x110);
+    sync_host(&c);
+    xdg_toplevel_resize(c.top, c.seat, c.button_serial, XDG_TOPLEVEL_RESIZE_EDGE_LEFT);
+    sync_host(&c);
+    assert(dev_host_moves() == 1);
     test_touch_and_tablet(&c);
     test_gestures_and_constraints(&c);
     test_hud(&c);

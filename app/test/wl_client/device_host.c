@@ -8,7 +8,7 @@ static struct {
     char dir[64], path[96];
     ANativeWindow targets[4], desk_sink; /* tags 1..4 -> targets[0..3] */
     sem_t opened, closed, ptr_lock;
-    int last_ptr_lock, id;
+    int last_ptr_lock, id, moves;
     jlong desk_token;
 } host;
 
@@ -26,6 +26,9 @@ static void on_event(JNIEnv *env, jclass cls, jmethodID mid, va_list ap) {
         host.id = va_arg(ap, jint);
         (void)va_arg(ap, jstring); (void)va_arg(ap, jstring);
         assert(host.id > 0 && va_arg(ap, jint) == getpid() && !sem_post(&host.opened));
+    } else if (mid == g_mid_toplevel_req) {
+        assert(va_arg(ap, jint) == host.id && va_arg(ap, jint) == WL_TOPLEVEL_REQ_MOVE);
+        __atomic_fetch_add(&host.moves, 1, __ATOMIC_RELEASE);
     } else if (mid == g_mid_ptr_lock) {
         assert(va_arg(ap, jint) == host.id);
         __atomic_store_n(&host.last_ptr_lock, va_arg(ap, jint), __ATOMIC_RELEASE);
@@ -54,6 +57,7 @@ void dev_host_bind(int tag, int w, int h, int scale) {
 }
 
 void dev_host_open(void) { assert(!sem_wait(&host.opened)); dev_host_bind(1, 320, 200, 120); }
+int dev_host_moves(void) { return __atomic_load_n(&host.moves, __ATOMIC_ACQUIRE); }
 void dev_host_focus(int f) { JNI(SetFocus)(ENV, host.id, f ? JNI_TRUE : JNI_FALSE); }
 
 void dev_host_stop(void) {

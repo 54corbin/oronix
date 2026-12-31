@@ -22,6 +22,7 @@ const char *dev_host_start(void);
 void dev_host_open(void);
 void dev_host_bind(int target_tag, int w, int h, int scale);
 void dev_host_focus(int focused);
+int dev_host_moves(void);
 void dev_host_stop(void);
 
 void dev_host_soft_cursor(int enabled);
