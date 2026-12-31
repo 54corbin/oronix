@@ -337,7 +337,6 @@ final class SessionSubsystems {
             WaylandSubsystem open(Context ctx, RuntimePaths paths) {
                 socket = paths.waylandSocketFile();
                 nativeLibDir = ctx.getApplicationInfo().nativeLibraryDir;
-                ensurePrivateRuntimeDir(socket.getParentFile());
                 return WaylandServer.acquire(id, ctx, socket.getAbsolutePath()) ? this : null;
             }
 
