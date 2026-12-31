@@ -624,6 +624,8 @@ static void test_suite5_animated_cursor_vsync(void) {
     /* Re-attach surface -> resumes animation by queuing CB_VSYNC, then nativeVsync fires 302 */
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, tc.win_id, (jobject)&nw1, 800, 600, 800, 600, 120, 0) == JNI_TRUE);
+    assert(g_cb_vsync_cnt == vsync_before);
+    drain_cbs(&g_mock_env);
     assert(g_cb_vsync_cnt == vsync_before + 1);
     Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_mock_env, g_cls, tc.win_id, 5555LL * 1000000LL);
     drain_client_out(0, tc.peer_fd);

@@ -210,7 +210,6 @@ Java_today_honkai_oronix_WaylandServer_nativeDndEnter(JNIEnv *env, jclass cls, j
     if (!oid) {
         flush_or_wake(c);
         pthread_mutex_unlock(&g_lock);
-        drain_cbs(env);
         return JNI_FALSE;
     }
     dnd_send_motion(c, dev_id, now_ms(), fx, fy);
@@ -238,7 +237,6 @@ Java_today_honkai_oronix_WaylandServer_nativeDndEnter(JNIEnv *env, jclass cls, j
     g_dnd.last_fy = fy;
     flush_or_wake(c);
     pthread_mutex_unlock(&g_lock);
-    drain_cbs(env);
     return JNI_TRUE;
 }
 
@@ -459,7 +457,6 @@ Java_today_honkai_oronix_WaylandServer_nativeDndDrop(JNIEnv *env, jclass cls, ji
         if (!oid) {
             flush_or_wake(c);
             pthread_mutex_unlock(&g_lock);
-            drain_cbs(env);
             for (int i = 0; i < nitems; i++) { free(items[i].data); free(items[i].file_path); }
             return JNI_FALSE;
         }
@@ -479,6 +476,5 @@ Java_today_honkai_oronix_WaylandServer_nativeDndDrop(JNIEnv *env, jclass cls, ji
     wl_send_raw(c, dev_id, 2, NULL, 0, -1); /* wl_data_device.leave */
     flush_or_wake(c);
     pthread_mutex_unlock(&g_lock);
-    drain_cbs(env);
     return JNI_TRUE;
 }

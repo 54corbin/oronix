@@ -218,6 +218,8 @@ int main(void) {
     mi = find_ev(20, 2, 0);
     assert(ui >= 0 && mi > ui); /* unlocked() then warped motion */
     assert((int32_t)g_evs[mi].args[1] == 0 && (int32_t)g_evs[mi].args[2] == 640 * 256 - 1);
+    assert(g_nlock_cbs == 0);
+    drain_cbs(&g_mock_env);
     assert(g_nlock_cbs == 1 && g_lock_cbs[0].locked == 0);
     /* Focus cycle & motion must NOT reactivate defunct oneshot */
     clear_evs(); clear_lock_cbs();
@@ -237,10 +239,14 @@ int main(void) {
     clear_evs(); clear_lock_cbs();
     Java_today_honkai_oronix_WaylandServer_nativeSetFocus(&g_mock_env, g_cls, wid, JNI_FALSE);
     drain_client_out(cidx, peer);
+    assert(g_nlock_cbs == 0);
+    drain_cbs(&g_mock_env);
     assert(find_ev(32, 1, 0) >= 0 && g_nlock_cbs == 1 && g_lock_cbs[0].locked == 0);
     clear_evs(); clear_lock_cbs();
     Java_today_honkai_oronix_WaylandServer_nativeSetFocus(&g_mock_env, g_cls, wid, JNI_TRUE);
     drain_client_out(cidx, peer);
+    assert(g_nlock_cbs == 0);
+    drain_cbs(&g_mock_env);
     assert(find_ev(32, 0, 0) >= 0 && g_nlock_cbs == 1 && g_lock_cbs[0].locked == 1);
     assert(Java_today_honkai_oronix_WaylandServer_nativeHasActivePointerConstraint(&g_mock_env, g_cls, wid) == JNI_TRUE);
 
@@ -248,6 +254,8 @@ int main(void) {
     clear_evs(); clear_lock_cbs();
     Java_today_honkai_oronix_WaylandServer_nativePointerUnlock(&g_mock_env, g_cls, wid);
     drain_client_out(cidx, peer);
+    assert(g_nlock_cbs == 0);
+    drain_cbs(&g_mock_env);
     assert(find_ev(32, 1, 0) >= 0 && g_nlock_cbs == 1 && g_lock_cbs[0].locked == 0);
     assert(Java_today_honkai_oronix_WaylandServer_nativeHasActivePointerConstraint(&g_mock_env, g_cls, wid) == JNI_FALSE);
 
@@ -272,6 +280,8 @@ int main(void) {
     Java_today_honkai_oronix_WaylandServer_nativePointer(&g_mock_env, g_cls, wid, 0, 1, 153, 100.0f, 100.0f, 0x110);
     Java_today_honkai_oronix_WaylandServer_nativePointer(&g_mock_env, g_cls, wid, 0, 2, 154, 100.0f, 100.0f, 0x110);
     drain_client_out(cidx, peer);
+    assert(g_nlock_cbs == 0);
+    drain_cbs(&g_mock_env);
     assert(find_ev(36, 0, 0) >= 0 && g_nlock_cbs == 1 && g_lock_cbs[0].locked == 1);
     assert(Java_today_honkai_oronix_WaylandServer_nativeHasActivePointerConstraint(&g_mock_env, g_cls, wid) == JNI_TRUE);
     send_req(cidx, 36, 0, NULL); /* destroy */

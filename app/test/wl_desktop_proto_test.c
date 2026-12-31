@@ -196,6 +196,8 @@ static void test_suite1_deco_lifecycle_and_safe_lookup(void) {
     ev = wl_test_find_last_ev(23, 0);
     assert(ev >= 0 && g_wl_evs[ev].args[0] == WL_DECO_MODE_CLIENT);
     assert(w1->deco_mode_sent == WL_DECO_MODE_CLIENT);
+    assert(count_cb(MID_DECO) == 0);
+    drain_cbs(&g_wl_jni_env);
     dc = last_cb(MID_DECO);
     assert(dc && dc->a0 == wid1 && dc->a1 == 1 && dc->a3 == WL_DECO_MODE_CLIENT);
 

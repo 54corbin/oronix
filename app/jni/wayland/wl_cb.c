@@ -79,6 +79,7 @@ static struct java_cb *alloc_cb(enum cb_kind kind, int win_id) {
         LOGW("java_cb queue full (%d); dropping cb kind=%d win=%d", MAX_CBS, (int)kind, win_id);
         return NULL;
     }
+    if (!g_ncbs) wake_server();
     struct java_cb *cb = &g_cbs[g_ncbs++];
     memset(cb, 0, sizeof(*cb));
     cb->kind = kind;
@@ -126,7 +127,6 @@ void queue_cb_desktop_vsync_locked(void) {
     g_desktop_vsync_pending = 1;
     g_desktop_vsync_req_us = now;
     queue_cb(CB_DESKTOP_VSYNC, 0, NULL, NULL);
-    wake_server();
 }
 
 void cb_desktop_vsync_ack_locked(void) {

@@ -372,7 +372,7 @@ void wl_input_route_pointer_logical_c(int win_id, int popup_id, int orwm_kind,
 JNIEXPORT void JNICALL
 Java_today_honkai_oronix_WaylandServer_nativePointer(JNIEnv *env, jclass cls, jint winId, jint popupId,
                                                      jint kind, jint timeMs, jfloat x, jfloat y, jint arg) {
-    (void)cls;
+    (void)env; (void)cls;
     /* kind: 0=motion, 1=down(arg=btn), 2=up(arg=btn), 3=axis(x=v,y=h), 4=leave, 5=rel_down, 6=rel_up */
     struct cursor_fast_move_snap fast_move;
     int do_fast_move = 0;
@@ -390,13 +390,12 @@ Java_today_honkai_oronix_WaylandServer_nativePointer(JNIEnv *env, jclass cls, ji
     }
     pthread_mutex_unlock(&g_lock);
     if (do_fast_move) cursor_exec_fast_move_unlocked(&fast_move);
-    drain_cbs(env);
 }
 
 JNIEXPORT void JNICALL
 Java_today_honkai_oronix_WaylandServer_nativePointerRelative(JNIEnv *env, jclass cls, jint winId,
                                                              jfloat dx, jfloat dy, jlong timeUs) {
-    (void)cls;
+    (void)env; (void)cls;
     pthread_mutex_lock(&g_lock);
     struct wl_win *win = find_win(winId);
     if (win && win->in_use) {
@@ -418,12 +417,11 @@ Java_today_honkai_oronix_WaylandServer_nativePointerRelative(JNIEnv *env, jclass
         }
     }
     pthread_mutex_unlock(&g_lock);
-    drain_cbs(env);
 }
 
 JNIEXPORT void JNICALL
 Java_today_honkai_oronix_WaylandServer_nativePointerUnlock(JNIEnv *env, jclass cls, jint winId) {
-    (void)cls;
+    (void)env; (void)cls;
     pthread_mutex_lock(&g_lock);
     struct wl_win *win = find_win(winId);
     if (win && win->in_use) {
@@ -435,7 +433,6 @@ Java_today_honkai_oronix_WaylandServer_nativePointerUnlock(JNIEnv *env, jclass c
         }
     }
     pthread_mutex_unlock(&g_lock);
-    drain_cbs(env);
 }
 
 JNIEXPORT jboolean JNICALL
@@ -482,7 +479,7 @@ Java_today_honkai_oronix_WaylandServer_nativePointerGesture(
     JNIEnv *env, jclass cls, jint winId, jint popupId, jint kind, jint phase,
     jint timeMs, jint fingers, jfloat x, jfloat y, jfloat dx, jfloat dy,
     jfloat scale, jfloat rotation) {
-    (void)cls;
+    (void)env; (void)cls;
     /* kind: 1=swipe, 2=pinch, 3=hold; phase: 0=begin, 1=update, 2=end, 3=cancel */
     pthread_mutex_lock(&g_lock);
     struct wl_win *win = find_win(winId);
@@ -558,7 +555,6 @@ Java_today_honkai_oronix_WaylandServer_nativePointerGesture(
         }
     }
     pthread_mutex_unlock(&g_lock);
-    drain_cbs(env);
 }
 
 static jboolean client_has_obj(jint winId, uint8_t type) {
@@ -818,7 +814,7 @@ Java_today_honkai_oronix_WaylandServer_nativeTablet(JNIEnv *env, jclass cls, jin
                                                     jint kind, jint toolKind, jint timeMs,
                                                     jfloat x, jfloat y, jfloat pressure, jfloat distance,
                                                     jfloat tiltXDeg, jfloat tiltYDeg, jint buttons) {
-    (void)cls;
+    (void)env; (void)cls;
     /* kind: 0=hover, 1=down, 2=move, 3=up, 4=proximity_out, 5=cancel */
     struct cursor_fast_move_snap fast_move;
     int do_fast_move = 0;
@@ -837,7 +833,6 @@ Java_today_honkai_oronix_WaylandServer_nativeTablet(JNIEnv *env, jclass cls, jin
     }
     pthread_mutex_unlock(&g_lock);
     if (do_fast_move) cursor_exec_fast_move_unlocked(&fast_move);
-    drain_cbs(env);
 }
 
 static int dispatch_touch_locked(struct wl_win *win, int popupId, int kind,
@@ -1008,7 +1003,7 @@ void wl_input_route_touch_logical_c(int win_id, int popup_id, int orwm_action,
 JNIEXPORT void JNICALL
 Java_today_honkai_oronix_WaylandServer_nativeTouch(JNIEnv *env, jclass cls, jint winId, jint popupId,
                                                    jint kind, jint timeMs, jint pid, jfloat x, jfloat y) {
-    (void)cls;
+    (void)env; (void)cls;
     pthread_mutex_lock(&g_lock);
     struct wl_win *win = find_win(winId);
     if (win && win->in_use) {
@@ -1018,7 +1013,6 @@ Java_today_honkai_oronix_WaylandServer_nativeTouch(JNIEnv *env, jclass cls, jint
         }
     }
     pthread_mutex_unlock(&g_lock);
-    drain_cbs(env);
 }
 
 struct virt_mod_entry {
@@ -1162,16 +1156,15 @@ JNIEXPORT void JNICALL
 Java_today_honkai_oronix_WaylandServer_nativeKey(JNIEnv *env, jclass cls, jint winId,
                                                  jint timeMs, jint evdevKey, jint state,
                                                  jint modsDepressed, jint modsLocked) {
-    (void)cls;
+    (void)env; (void)cls;
     wl_input_route_key_c((int)winId, (uint32_t)timeMs, (int)evdevKey, (int)state,
                          (int)modsDepressed, (int)modsLocked);
-    drain_cbs(env);
 }
 
 JNIEXPORT void JNICALL
 Java_today_honkai_oronix_WaylandServer_nativeSetVirtualModifiers(JNIEnv *env, jclass cls,
                                                                  jint winId, jint virtMask) {
-    (void)cls;
+    (void)env; (void)cls;
     uint32_t new_virt = (uint32_t)virtMask & WL_VIRT_MOD_MASK;
     pthread_mutex_lock(&g_lock);
     struct wl_win *win = find_win(winId);
@@ -1217,7 +1210,6 @@ Java_today_honkai_oronix_WaylandServer_nativeSetVirtualModifiers(JNIEnv *env, jc
         }
     }
     pthread_mutex_unlock(&g_lock);
-    drain_cbs(env);
 }
 
 JNIEXPORT void JNICALL
@@ -1354,7 +1346,7 @@ static void cursor_sync_pointer_for_wheel_locked(struct wl_win *win, struct wl_c
 JNIEXPORT void JNICALL
 Java_today_honkai_oronix_WaylandServer_nativeSetSoftCursor(JNIEnv *env, jclass cls,
                                                            jint winId, jboolean enabled) {
-    (void)cls;
+    (void)env; (void)cls;
     pthread_mutex_lock(&g_lock);
     if (!enabled) {
         if (g_cursor.win_id != winId) {
@@ -1408,7 +1400,6 @@ Java_today_honkai_oronix_WaylandServer_nativeSetSoftCursor(JNIEnv *env, jclass c
             pthread_mutex_lock(&g_lock);
             if (!g_cursor.enabled || g_cursor.win_id != winId) {
                 pthread_mutex_unlock(&g_lock);
-                drain_cbs(env);
                 return;
             }
         }
@@ -1465,7 +1456,6 @@ Java_today_honkai_oronix_WaylandServer_nativeSetSoftCursor(JNIEnv *env, jclass c
     g_cursor.needs_sync = 1;
     wake_server();
     pthread_mutex_unlock(&g_lock);
-    drain_cbs(env);
 }
 
 JNIEXPORT void JNICALL
@@ -1499,7 +1489,7 @@ JNIEXPORT void JNICALL
 Java_today_honkai_oronix_WaylandServer_nativePointerMoveDelta(JNIEnv *env, jclass cls,
                                                               jint winId, jint timeMs,
                                                               jfloat dxLog, jfloat dyLog) {
-    (void)cls;
+    (void)env; (void)cls;
     if (!(dxLog == dxLog) || !(dyLog == dyLog)) return;
     if (dxLog == 0.0f && dyLog == 0.0f) return;
 
@@ -1533,7 +1523,6 @@ Java_today_honkai_oronix_WaylandServer_nativePointerMoveDelta(JNIEnv *env, jclas
             flush_or_wake(c);
         }
         pthread_mutex_unlock(&g_lock);
-        drain_cbs(env);
         return;
     }
 
@@ -1596,14 +1585,13 @@ Java_today_honkai_oronix_WaylandServer_nativePointerMoveDelta(JNIEnv *env, jclas
 
     pthread_mutex_unlock(&g_lock);
     if (do_fast_move) cursor_exec_fast_move_unlocked(&fast_move);
-    drain_cbs(env);
 }
 
 JNIEXPORT void JNICALL
 Java_today_honkai_oronix_WaylandServer_nativePointerButtonAtCursor(JNIEnv *env, jclass cls,
                                                                    jint winId, jint timeMs,
                                                                    jint button, jboolean down) {
-    (void)cls;
+    (void)env; (void)cls;
     pthread_mutex_lock(&g_lock);
     struct wl_win *win = find_win(winId);
     if (win && win->in_use) {
@@ -1620,7 +1608,6 @@ Java_today_honkai_oronix_WaylandServer_nativePointerButtonAtCursor(JNIEnv *env, 
         }
     }
     pthread_mutex_unlock(&g_lock);
-    drain_cbs(env);
 }
 
 JNIEXPORT void JNICALL
@@ -1628,7 +1615,7 @@ Java_today_honkai_oronix_WaylandServer_nativePointerAxisAtCursor(JNIEnv *env, jc
                                                                  jint winId, jint timeMs,
                                                                  jfloat vAxisLog, jfloat hAxisLog,
                                                                  jint axisFlags) {
-    (void)cls;
+    (void)env; (void)cls;
     pthread_mutex_lock(&g_lock);
     struct wl_win *win = find_win(winId);
     if (win && win->in_use) {
@@ -1655,13 +1642,12 @@ Java_today_honkai_oronix_WaylandServer_nativePointerAxisAtCursor(JNIEnv *env, jc
         }
     }
     pthread_mutex_unlock(&g_lock);
-    drain_cbs(env);
 }
 
 JNIEXPORT void JNICALL
 Java_today_honkai_oronix_WaylandServer_nativePointerCtrlWheelAtCursor(
     JNIEnv *env, jclass cls, jint winId, jint timeMs, jint discreteSteps) {
-    (void)cls;
+    (void)env; (void)cls;
     int32_t steps = (int32_t)discreteSteps;
     if (steps == 0) return;
     if (steps < -4) steps = -4;
@@ -1707,7 +1693,6 @@ Java_today_honkai_oronix_WaylandServer_nativePointerCtrlWheelAtCursor(
         }
     }
     pthread_mutex_unlock(&g_lock);
-    drain_cbs(env);
 }
 
 JNIEXPORT void JNICALL
@@ -1715,7 +1700,7 @@ Java_today_honkai_oronix_WaylandServer_nativePointerGestureAtCursor(
     JNIEnv *env, jclass cls, jint winId, jint kind, jint phase,
     jint timeMs, jint fingers, jfloat dxLog, jfloat dyLog,
     jfloat scale, jfloat rotation) {
-    (void)cls;
+    (void)env; (void)cls;
     pthread_mutex_lock(&g_lock);
     struct wl_win *win = find_win(winId);
     if (win && win->in_use) {
@@ -1754,7 +1739,6 @@ Java_today_honkai_oronix_WaylandServer_nativePointerGestureAtCursor(
         }
     }
     pthread_mutex_unlock(&g_lock);
-    drain_cbs(env);
 }
 
 JNIEXPORT jboolean JNICALL

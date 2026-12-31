@@ -499,7 +499,6 @@ Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         if (!win || win->attach_seq != my_seq) {
             pthread_mutex_unlock(&g_lock);
             if (nw) ANativeWindow_release(nw);
-            drain_cbs(env);
             return win ? JNI_TRUE : JNI_FALSE;
         }
     } else if (nw_changed) {
@@ -603,11 +602,10 @@ Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         wake_server();
     }
     pthread_mutex_unlock(&g_lock);
-    drain_cbs(env);
     return JNI_TRUE;
 }
 
-static jboolean detach_surface_impl(JNIEnv *env, jint winId, ANativeWindow *expected_nw, int require_match) {
+static jboolean detach_surface_impl(jint winId, ANativeWindow *expected_nw, int require_match) {
     struct gw_list det;
     gw_list_init(&det);
     ANativeWindow *old_nw = NULL;
@@ -698,14 +696,13 @@ static jboolean detach_surface_impl(JNIEnv *env, jint winId, ANativeWindow *expe
     gw_list_detach_and_free(&det);
     if (old_nw) ANativeWindow_release(old_nw);
     if (expected_nw) ANativeWindow_release(expected_nw);
-    drain_cbs(env);
     return detached ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL
 Java_today_honkai_oronix_WaylandServer_nativeDetachSurface(JNIEnv *env, jclass cls, jint winId) {
-    (void)cls;
-    (void)detach_surface_impl(env, winId, NULL, 0);
+    (void)env; (void)cls;
+    (void)detach_surface_impl(winId, NULL, 0);
 }
 
 JNIEXPORT jboolean JNICALL
@@ -714,7 +711,7 @@ Java_today_honkai_oronix_WaylandServer_nativeDetachSurfaceIfMatch(
     (void)cls;
     ANativeWindow *expected_nw = wl_from_surface(env, expectedSurface);
     if (!expected_nw) return JNI_FALSE;
-    return detach_surface_impl(env, winId, expected_nw, 1);
+    return detach_surface_impl(winId, expected_nw, 1);
 }
 
 /* Caller holds g_lock. Detaches a streamed window's layers into det & restores pre-stream state. */
@@ -850,7 +847,6 @@ static int stream_sink_close_ctl_locked(JNIEnv *env, int notify_restore, int max
         if (env && (*env)->DeleteGlobalRef) (*env)->DeleteGlobalRef(env, (jobject)sync_href);
         else wl_retire_jobject((jobject)sync_href);
     }
-    if (env) drain_cbs(env);
     return joined;
 }
 
@@ -1305,7 +1301,6 @@ Java_today_honkai_oronix_WaylandServer_nativeDesktopSetWindows(
                                    (const int32_t *)win_ids, (const int32_t *)log_sizes,
                                    (const int32_t *)scales120, (const uint32_t *)wm_flags,
                                    (const int32_t *)culled_arr, (int)count, (float)refreshHz);
-    drain_cbs(env);
 }
 
 JNIEXPORT jboolean JNICALL
@@ -1456,7 +1451,7 @@ Java_today_honkai_oronix_WaylandServer_nativeUpdateDisplayInfo(
 
 JNIEXPORT jboolean JNICALL
 Java_today_honkai_oronix_WaylandServer_nativeDismissPopups(JNIEnv *env, jclass cls, jint winId) {
-    (void)cls;
+    (void)env; (void)cls;
     struct gw_list det;
     gw_list_init(&det);
     int dismissed = 0;
@@ -1470,13 +1465,12 @@ Java_today_honkai_oronix_WaylandServer_nativeDismissPopups(JNIEnv *env, jclass c
     pthread_mutex_unlock(&g_lock);
 
     gw_list_detach_and_free(&det);
-    drain_cbs(env);
     return dismissed > 0 ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL
 Java_today_honkai_oronix_WaylandServer_nativeSetFocus(JNIEnv *env, jclass cls, jint winId, jboolean focused) {
-    (void)cls;
+    (void)env; (void)cls;
     struct gw_list det;
     gw_list_init(&det);
 
@@ -1552,7 +1546,6 @@ Java_today_honkai_oronix_WaylandServer_nativeSetFocus(JNIEnv *env, jclass cls, j
     pthread_mutex_unlock(&g_lock);
 
     gw_list_detach_and_free(&det);
-    drain_cbs(env);
 }
 
 JNIEXPORT void JNICALL
