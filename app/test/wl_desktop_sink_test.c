@@ -14,6 +14,7 @@ static void init_sink_env(void) {
     wl_test_reset_server_state();
     wl_test_gpu_enable_mock(1);
     wl_test_jni_reset();
+    g_running = 1;
     g_cls = (jclass)1;
     g_mid_open = (jmethodID)1;
     g_mid_close = (jmethodID)2;
@@ -90,28 +91,28 @@ static void test_suite1_owner_token_arbitration(void) {
 
     /* Invalid mode (0 / removed Atlas mode) rejected */
     assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&nw1, NULL, 1920, 1080, 60, 0, 0) == 0);
+        &g_wl_jni_env, g_cls, (jobject)&nw1, NULL, 1920, 1080, 60, 0, 0, 1) == 0);
     assert(g_wl_gpu.live_grefs == 0);
 
     /* Open first Desktop sink -> monotonic token > 0 */
     jlong tok1 = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&nw1, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_wl_jni_env, g_cls, (jobject)&nw1, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok1 > 0 && g_wl_gpu.live_grefs == 1 && wlgpu_stream_sink_mode() == WLGPU_SINK_MODE_DESKTOP);
 
     /* replaceToken == 0 rejected while busy */
     assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&nw2, NULL, 1920, 1080, 60, WLGPU_SINK_MODE_DESKTOP, 0) == 0);
+        &g_wl_jni_env, g_cls, (jobject)&nw2, NULL, 1920, 1080, 60, WLGPU_SINK_MODE_DESKTOP, 0, 1) == 0);
     /* Wrong replaceToken rejected */
     assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&nw2, NULL, 1920, 1080, 60, WLGPU_SINK_MODE_DESKTOP, tok1 + 99) == 0);
+        &g_wl_jni_env, g_cls, (jobject)&nw2, NULL, 1920, 1080, 60, WLGPU_SINK_MODE_DESKTOP, tok1 + 99, 1) == 0);
     /* Invalid mode rejected even with valid replaceToken */
     assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&nw2, NULL, 1280, 720, 60, 0, tok1) == 0);
+        &g_wl_jni_env, g_cls, (jobject)&nw2, NULL, 1280, 720, 60, 0, tok1, 1) == 0);
     assert(g_wl_gpu.live_grefs == 1);
 
     /* Atomic silent DESKTOP -> DESKTOP replace with matching replaceToken -> monotonic tok2 > tok1 */
     jlong tok2 = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&nw2, NULL, 1280, 720, 60, WLGPU_SINK_MODE_DESKTOP, tok1);
+        &g_wl_jni_env, g_cls, (jobject)&nw2, NULL, 1280, 720, 60, WLGPU_SINK_MODE_DESKTOP, tok1, 1);
     assert(tok2 > tok1 && g_wl_gpu.live_grefs == 1 && wlgpu_stream_sink_mode() == WLGPU_SINK_MODE_DESKTOP);
 
     /* Stale tok1 silently rejected across ALL tokenized endpoints */
@@ -133,7 +134,7 @@ static void test_suite1_owner_token_arbitration(void) {
         &g_wl_jni_env, g_cls, tok2, JNI_TRUE, 150) == JNI_TRUE);
     assert(g_wl_gpu.live_grefs == 0);
     jlong tok3 = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&nw3, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_wl_jni_env, g_cls, (jobject)&nw3, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok3 > tok2);
     assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSinkCloseToken(
         &g_wl_jni_env, g_cls, tok3, JNI_TRUE, 150) == JNI_TRUE);
@@ -151,7 +152,7 @@ static void test_suite2_scene_decode_and_validation(void) {
     int wid = create_mapped_win(cidx, 20);
     ANativeWindow enc_nw = { .dummy = 10 };
     jlong tok = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok > 0);
     {
         struct wl_test_int_array w = { .len = 1, .data = { wid } };
@@ -246,7 +247,7 @@ static void test_suite3_16_windows_192_layer_cap(void) {
 
     ANativeWindow enc_nw = { .dummy = 20 };
     jlong tok = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok > 0);
 
     struct wl_test_int_array wids = { .len = 16 };
@@ -312,7 +313,7 @@ static void test_suite4_overlay_quota_and_dirty_rects(void) {
     init_sink_env();
     ANativeWindow enc_nw = { .dummy = 30 };
     jlong tok = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok > 0);
 
     size_t sz16m = 16U * 1024U * 1024U;
@@ -364,7 +365,7 @@ static void test_suite5_pause_resize_and_idle(void) {
     init_sink_env();
     ANativeWindow enc_nw = { .dummy = 40 };
     jlong tok = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok > 0);
 
     /* Idle: 0 wakeups */
@@ -409,18 +410,16 @@ static void hook_block_comp_frame(uint64_t seq) {
     pthread_mutex_unlock(&g_block_mu);
 }
 
-static void test_suite6_bounded_close_anti_anr_reaper(void) {
-    init_sink_env();
+static jlong block_sink(ANativeWindow *nw, jlong generation) {
     pthread_mutex_lock(&g_block_mu);
     g_block_entered = 0;
     g_block_release = 0;
     pthread_mutex_unlock(&g_block_mu);
     g_wl_gpu.ops.on_desk_comp_frame = hook_block_comp_frame;
 
-    ANativeWindow nw_stuck = { .dummy = 50 }, nw_fresh = { .dummy = 51 };
     jlong tok1 = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&nw_stuck, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
-    assert(tok1 > 0 && g_wl_gpu.live_grefs == 1);
+        &g_wl_jni_env, g_cls, (jobject)nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, generation);
+    assert(tok1 > 0);
 
     /* Trigger a frame so wl-comp blocks inside hook_block_comp_frame (simulating wedged eglSwapBuffers) */
     assert(Java_today_honkai_oronix_WaylandServer_nativeDesktopSubmitScene(
@@ -428,6 +427,23 @@ static void test_suite6_bounded_close_anti_anr_reaper(void) {
     pthread_mutex_lock(&g_block_mu);
     while (!g_block_entered) pthread_cond_wait(&g_block_cv, &g_block_mu);
     pthread_mutex_unlock(&g_block_mu);
+    g_wl_gpu.ops.on_desk_comp_frame = NULL;
+    return tok1;
+}
+
+static void unblock_sink(void) {
+    pthread_mutex_lock(&g_block_mu);
+    g_block_release = 1;
+    pthread_cond_broadcast(&g_block_cv);
+    pthread_mutex_unlock(&g_block_mu);
+    assert(wl_test_wait_reaper_done(1, 1000));
+}
+
+static void test_suite6_bounded_close_anti_anr_reaper(void) {
+    init_sink_env();
+    ANativeWindow nw_stuck = { .dummy = 50 }, nw_fresh = { .dummy = 51 };
+    jlong tok1 = block_sink(&nw_stuck, 1);
+    assert(g_wl_gpu.live_grefs == 1);
 
     /* Main thread calls 150ms bounded close -> MUST return JNI_FALSE promptly (~150ms, never ANR!) */
     uint64_t t0_us = now_us();
@@ -441,28 +457,55 @@ static void test_suite6_bounded_close_anti_anr_reaper(void) {
     assert(g_wl_gpu.live_grefs == 1);
 
     /* Main thread can immediately open a fresh sink while old stuck ctx is owned by reaper */
-    g_wl_gpu.ops.on_desk_comp_frame = NULL;
     jlong tok2 = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&nw_fresh, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_wl_jni_env, g_cls, (jobject)&nw_fresh, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok2 > tok1 && g_wl_gpu.live_grefs == 2);
 
-    /* Unblock old stuck wl-comp -> reaper joins it and retires GlobalRef to wl_retire_jobject queue */
-    pthread_mutex_lock(&g_block_mu);
-    g_block_release = 1;
-    pthread_cond_broadcast(&g_block_cv);
-    pthread_mutex_unlock(&g_block_mu);
-    assert(wl_test_wait_reaper_done(1, 1000) == 1);
-
-    /* wl-srv drain_cbs(env) deletes the retired GlobalRef safely on the JNI thread */
-    drain_cbs(&g_wl_jni_env);
+    /* The current service thread can release the retired reference. */
+    unblock_sink();
+    assert(!g_wl_gpu.cnt_reaper_attach && g_wl_gpu.live_grefs == 2);
+    wl_drain_retired_jobjects(&g_wl_jni_env);
     assert(g_wl_gpu.live_grefs == 1);
 
     assert(Java_today_honkai_oronix_WaylandServer_nativeStreamSinkCloseToken(
         &g_wl_jni_env, g_cls, tok2, JNI_TRUE, 150) == JNI_TRUE);
-    drain_cbs(&g_wl_jni_env);
     assert(g_wl_gpu.live_grefs == 0 && g_wl_gpu.live_gws == 0);
     printf("  [PASS] Suite 6: Anti-ANR 150ms bounded close (%llu ms) -> wl-sink-reaper -> 0 leaked GlobalRefs\n",
            (unsigned long long)elapsed_ms);
+}
+
+static void test_suite6_after_finish(int restart) {
+    alarm(10);
+    wl_test_reset_server_state();
+    wl_test_gpu_enable_mock(1);
+    char path[100];
+    snprintf(path, sizeof(path), "/tmp/oronix-sink-%ld.sock", (long)getpid());
+    assert(wl_test_server_start(&g_wl_jni_env, (jclass)1, (jstring)path, 1920, 1080,
+                                240, 150, 120, 60000));
+    pthread_mutex_lock(&g_lock);
+    jlong generation = g_running;
+    pthread_mutex_unlock(&g_lock);
+    ANativeWindow nw = { .dummy = 52 };
+    jlong token = block_sink(&nw, generation);
+    /* Exercise both an earlier timeout and a stalled sink still active at finish. */
+    if (restart) {
+        assert(!Java_today_honkai_oronix_WaylandServer_nativeStreamSinkCloseToken(
+            &g_wl_jni_env, g_cls, token, JNI_FALSE, 0));
+    }
+    assert(wl_test_server_stop() == 0 && g_wl_gpu.live_grefs == 1);
+    if (restart) {
+        assert(wl_test_server_start(&g_wl_jni_env, (jclass)1, (jstring)path, 1920, 1080,
+                                    240, 150, 120, 60000));
+    }
+    /* A caller that passed Java's check before stop must not open an idle sink. */
+    assert(!Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
+        &g_wl_jni_env, (jclass)1, &nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, generation));
+    unblock_sink();
+    assert(g_wl_gpu.cnt_reaper_attach == 1 && g_wl_gpu.cnt_reaper_detach == 1);
+    assert(g_wl_gpu.live_grefs == restart); /* Only the successor's class may remain. */
+    if (restart) assert(wl_test_server_stop() == 0);
+    assert(g_wl_gpu.live_grefs == 0);
+    alarm(0);
 }
 
 /* Suite 7: nativeDesktopUpdateCursor causes ZERO wl-comp wakeups (both HW sibling SC & soft fallback) */
@@ -475,7 +518,7 @@ static void test_suite7_zero_wakeup_cursor(void) {
 
     ANativeWindow enc_nw = { .dummy = 60 }, cur_nw = { .dummy = 61 };
     jlong tok = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&enc_nw, (jobject)&cur_nw, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_wl_jni_env, g_cls, (jobject)&enc_nw, (jobject)&cur_nw, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok > 0 && g_wl_gpu.live_grefs == 2);
 
     /* Hardware dual-sibling SurfaceControl path: first call uploads RGBA, subsequent moves call wlgpu_cursor_move */
@@ -502,7 +545,7 @@ static void test_suite7_zero_wakeup_cursor(void) {
 
     /* Soft fallback path (cursorParentSurface == NULL): also ZERO wl-comp wakeups */
     jlong tok2 = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, tok);
+        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, tok, 1);
     assert(tok2 > tok);
     wakes_before = g_wl_gpu.desk_comp_wake_count;
     for (int i = 0; i < 10; i++) {
@@ -585,7 +628,7 @@ static void test_suite8_external_vsync_and_mid_attach_non_preemption(void) {
     assert(win_ext->nw == &ext_nw && win_ext->external_vsync == 1 && win_ext->stream_active == 0);
 
     jlong tok = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 2560, 1440, 60, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 2560, 1440, 60, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok > 0);
 
     /* nativeDesktopSetWindows containing both local win1 and active WaylandPresentation win_ext:
@@ -704,6 +747,8 @@ int main(void) {
     test_suite4_overlay_quota_and_dirty_rects();
     test_suite5_pause_resize_and_idle();
     test_suite6_bounded_close_anti_anr_reaper();
+    test_suite6_after_finish(0);
+    test_suite6_after_finish(1);
     test_suite7_zero_wakeup_cursor();
     test_suite8_external_vsync_and_mid_attach_non_preemption();
     printf("ALL wl_desktop_sink_test checks passed! (8/8 suites)\n");

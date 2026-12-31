@@ -500,6 +500,7 @@ struct mock_sink_ctx {
 static struct mock_sink_ctx *g_mock_ctx = NULL;
 static pthread_mutex_t g_mock_reap_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t  g_mock_reap_cv = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t  g_mock_reaped_cv = PTHREAD_COND_INITIALIZER;
 static struct mock_sink_ctx *g_mock_reap_head = NULL;
 static struct mock_sink_ctx *g_mock_reap_tail = NULL;
 static int g_mock_reap_started = 0;
@@ -581,8 +582,11 @@ static void *mock_desk_comp_main(void *arg) {
     return NULL;
 }
 
+static _Thread_local int on_reaper;
+
 static void *mock_reaper_main(void *arg) {
     (void)arg;
+    on_reaper = 1;
     for (;;) {
         pthread_mutex_lock(&g_mock_reap_mu);
         while (!g_mock_reap_head) {
@@ -603,7 +607,10 @@ static void *mock_reaper_main(void *arg) {
         c->host_ref = NULL;
         if (href && retire_fn) retire_fn(href);
         mock_ctx_destroy(c);
-        __atomic_fetch_add(&g_wl_gpu.cnt_sink_reaper_done, 1, __ATOMIC_ACQ_REL);
+        pthread_mutex_lock(&g_mock_reap_mu);
+        g_wl_gpu.cnt_sink_reaper_done++;
+        pthread_cond_broadcast(&g_mock_reaped_cv);
+        pthread_mutex_unlock(&g_mock_reap_mu);
     }
     return NULL;
 }
@@ -634,11 +641,18 @@ int wl_test_wait_desk_frames(int target_frames, int timeout_ms) {
 }
 
 int wl_test_wait_reaper_done(int target_done, int timeout_ms) {
-    for (int i = 0; i < timeout_ms * 2; i++) {
-        if (__atomic_load_n(&g_wl_gpu.cnt_sink_reaper_done, __ATOMIC_ACQUIRE) >= target_done) return 1;
-        usleep(500);
+    struct timespec end;
+    clock_gettime(CLOCK_REALTIME, &end);
+    end.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+    end.tv_sec += timeout_ms / 1000 + end.tv_nsec / 1000000000L;
+    end.tv_nsec %= 1000000000L;
+    pthread_mutex_lock(&g_mock_reap_mu);
+    while (g_wl_gpu.cnt_sink_reaper_done < target_done) {
+        if (pthread_cond_timedwait(&g_mock_reaped_cv, &g_mock_reap_mu, &end) != 0) break;
     }
-    return __atomic_load_n(&g_wl_gpu.cnt_sink_reaper_done, __ATOMIC_ACQUIRE) >= target_done;
+    int done = g_wl_gpu.cnt_sink_reaper_done >= target_done;
+    pthread_mutex_unlock(&g_mock_reap_mu);
+    return done;
 }
 
 int wlgpu_stream_sink_open_ex(ANativeWindow *enc_nw, int32_t width, int32_t height,
@@ -1003,6 +1017,31 @@ uint64_t wlgpu_stream_sink_submitted_count(void) {
 
 static struct wl_test_jni_hooks g_jni_hooks;
 
+static jint reaper_attach(JavaVM *vm, JNIEnv **env, void *args) {
+    (void)vm; (void)args;
+    assert(on_reaper);
+    g_wl_gpu.cnt_reaper_attach++;
+    *env = &g_wl_jni_env;
+    return JNI_OK;
+}
+
+static jint reaper_detach(JavaVM *vm) {
+    (void)vm;
+    assert(on_reaper);
+    g_wl_gpu.cnt_reaper_detach++;
+    return JNI_OK;
+}
+
+static jint harness_sink_vm(JNIEnv *env, JavaVM **vm) {
+    (void)env;
+    static const struct JNIInvokeInterface_ ops = {
+        .AttachCurrentThread = reaper_attach, .DetachCurrentThread = reaper_detach
+    };
+    static JavaVM instance = &ops;
+    *vm = &instance;
+    return JNI_OK;
+}
+
 /* Keep the fortified bounds check before dispatching to each suite's --wrap=poll. */
 int __wrap___poll_chk(struct pollfd *fds, nfds_t n, int ms, size_t bytes) {
     if (n > bytes / sizeof(*fds)) abort();
@@ -1182,6 +1221,7 @@ static void harness_rel_barr(JNIEnv *e, jbyteArray a, jbyte *elems, jint mode) {
 }
 
 static const struct JNINativeInterface_ g_harness_jni_vtable = {
+    .GetJavaVM = harness_sink_vm,
     .NewGlobalRef = harness_new_gref,
     .DeleteGlobalRef = harness_del_gref,
     .DeleteLocalRef = harness_del_lref,

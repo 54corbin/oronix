@@ -636,12 +636,13 @@ public final class WaylandServer {
 
     public static long openStreamSinkEx(Surface encSurface, Surface cursorParentSurface,
                                         int width, int height, int fps, int mode, long replaceToken) {
-        if (!isRunning() || encSurface == null || !encSurface.isValid()
+        long generation = RUNS.current();
+        if (generation == 0 || !isRunning() || encSurface == null || !encSurface.isValid()
                 || width <= 0 || height <= 0 || fps <= 0) {
             return 0L;
         }
         return nativeStreamSinkOpenEx(
-            encSurface, cursorParentSurface, width, height, fps, mode, replaceToken);
+            encSurface, cursorParentSurface, width, height, fps, mode, replaceToken, generation);
     }
 
     public static boolean closeStreamSinkTokenBounded(
@@ -1185,7 +1186,7 @@ public final class WaylandServer {
     private static native boolean nativeDetachSurfaceIfMatch(int winId, Surface expectedSurface);
     private static native long nativeStreamSinkOpenEx(
         Surface encSurface, Surface cursorParentSurface,
-        int width, int height, int fps, int mode, long replaceToken);
+        int width, int height, int fps, int mode, long replaceToken, long generation);
     private static native boolean nativeStreamSinkCloseToken(
         long ownerToken, boolean notifyRestore, int maxWaitMs);
     private static native boolean nativeDesktopResizeSink(long ownerToken, int width, int height);

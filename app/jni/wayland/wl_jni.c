@@ -7,7 +7,7 @@
 #define wl_from_surface(env, s) ((s) ? ANativeWindow_fromSurface((env), (s)) : NULL)
 #endif
 
-/* Serializes GPU init, prepare and finish on either side of the loop.
+/* Serializes GPU init, prepare, WM startup and finish on either side of the loop.
  * Never acquired under g_lock, g_stream_ctl_lock, or from server_loop. */
 static pthread_mutex_t g_lifecycle_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct stat g_bound_socket;
@@ -19,8 +19,29 @@ static int g_sink_active_mode = -1;
 static ANativeWindow *g_desk_cursor_parent_nw = NULL;
 static jobject g_desk_cursor_parent_gref = NULL;
 
-static void wl_retire_jobject_cb(void *ref) {
-    if (ref) wl_retire_jobject((jobject)ref);
+/* Only the independent GPU reaper uses this callback after a bounded close.
+ * Hand off under g_lock so finish cannot miss a retirement. A late reaper
+ * releases its own reference without waiting for another compositor run. */
+static void retire_sink_ref(void *opaque) {
+    struct sink_ref *ref = opaque;
+    pthread_mutex_lock(&g_lock);
+    if (g_running == ref->generation) {
+        wl_retire_jobject(ref);
+        pthread_mutex_unlock(&g_lock);
+        return;
+    }
+    pthread_mutex_unlock(&g_lock);
+
+    JavaVM *vm = ref->vm;
+    JNIEnv *env = NULL;
+    if ((*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK) {
+        LOGE("Sink reaper could not attach, deferring surface release");
+        wl_retire_jobject(ref);
+        return;
+    }
+    (*env)->DeleteGlobalRef(env, ref->surface);
+    (*vm)->DetachCurrentThread(vm);
+    free(ref);
 }
 
 static int stream_sink_close_ctl_locked(JNIEnv *env, int notify_restore, int max_wait_ms);
@@ -338,7 +359,8 @@ Java_today_honkai_oronix_WaylandServer_nativeFinish(JNIEnv *env, jclass cls) {
 
         drain_deferred_gpu_work();
         pthread_mutex_lock(&g_stream_ctl_lock);
-        (void)stream_sink_close_ctl_locked(env, 0, -1);
+        /* A stalled compositor frame belongs to the reaper after the usual deadline. */
+        (void)stream_sink_close_ctl_locked(env, 0, 150);
         pthread_mutex_unlock(&g_stream_ctl_lock);
         if (wlgpu_available()) wlgpu_wait_idle();
         wlgpu_set_wake_cb(NULL);
@@ -790,16 +812,14 @@ static int stream_sink_close_ctl_locked(JNIEnv *env, int notify_restore, int max
     }
     cursor_desktop_detach();
     if (old_cur_nw) ANativeWindow_release(old_cur_nw);
-    if (old_cur_gref) {
-        if (env && (*env)->DeleteGlobalRef) (*env)->DeleteGlobalRef(env, old_cur_gref);
-        else wl_retire_jobject(old_cur_gref);
-    }
+    if (old_cur_gref) (*env)->DeleteGlobalRef(env, old_cur_gref);
 
     void *sync_href = NULL;
     int joined = wlgpu_stream_sink_close_bounded(max_wait_ms, &sync_href);
     if (joined && sync_href) {
-        if (env && (*env)->DeleteGlobalRef) (*env)->DeleteGlobalRef(env, (jobject)sync_href);
-        else wl_retire_jobject((jobject)sync_href);
+        struct sink_ref *ref = sync_href;
+        (*env)->DeleteGlobalRef(env, ref->surface);
+        free(ref);
     }
     return joined;
 }
@@ -809,55 +829,37 @@ static int stream_sink_close_ctl_locked(JNIEnv *env, int notify_restore, int max
 JNIEXPORT jlong JNICALL
 Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
     JNIEnv *env, jclass cls, jobject encSurface, jobject cursorParentSurface,
-    jint width, jint height, jint fps, jint mode, jlong replaceToken) {
+    jint width, jint height, jint fps, jint mode, jlong replaceToken, jlong generation) {
     (void)cls;
     if (!encSurface || width <= 0 || height <= 0 || replaceToken < 0) return (jlong)0;
-    if (mode != WLGPU_SINK_MODE_DESKTOP) return (jlong)0;
+    if (generation <= 0 || mode != WLGPU_SINK_MODE_DESKTOP) return (jlong)0;
     int32_t target_fps = (fps >= 15 && fps <= 240) ? (int32_t)fps : 60;
 
     ANativeWindow *enc_nw = wl_from_surface(env, encSurface);
     if (!enc_nw) return (jlong)0;
     ANativeWindow *cur_nw = cursorParentSurface ? wl_from_surface(env, cursorParentSurface) : NULL;
 
+    struct sink_ref *ref = NULL;
+    jobject cur_gref = NULL;
     pthread_mutex_lock(&g_stream_ctl_lock);
-    if (replaceToken == 0) {
-        if (g_sink_active_token != 0) {
-            pthread_mutex_unlock(&g_stream_ctl_lock);
-            ANativeWindow_release(enc_nw);
-            if (cur_nw) ANativeWindow_release(cur_nw);
-            return (jlong)0;
-        }
-    } else {
-        if (g_sink_active_token == 0 || g_sink_active_token != (int64_t)replaceToken) {
-            pthread_mutex_unlock(&g_stream_ctl_lock);
-            ANativeWindow_release(enc_nw);
-            if (cur_nw) ANativeWindow_release(cur_nw);
-            return (jlong)0;
-        }
-        (void)stream_sink_close_ctl_locked(env, 0, 150);
+    pthread_mutex_lock(&g_lock);
+    int current = g_running == generation;
+    pthread_mutex_unlock(&g_lock);
+    if (!current || g_sink_active_token != replaceToken) goto fail;
+
+    ref = calloc(1, sizeof(*ref));
+    if (!ref || (*env)->GetJavaVM(env, &ref->vm) != JNI_OK || !ref->vm) goto fail;
+    ref->generation = generation;
+    ref->surface = (*env)->NewGlobalRef(env, encSurface);
+    if (!ref->surface || (*env)->ExceptionCheck(env)) goto fail;
+    if (cur_nw) {
+        cur_gref = (*env)->NewGlobalRef(env, cursorParentSurface);
+        if (!cur_gref || (*env)->ExceptionCheck(env)) goto fail;
     }
-
-    jobject enc_gref = (env && (*env)->NewGlobalRef) ? (*env)->NewGlobalRef(env, encSurface) : NULL;
-    jobject cur_gref = (cur_nw && cursorParentSurface && env && (*env)->NewGlobalRef)
-                       ? (*env)->NewGlobalRef(env, cursorParentSurface) : NULL;
-
-    int ok = wlgpu_stream_sink_open_ex(enc_nw, (int32_t)width, (int32_t)height, target_fps,
-                                       (int)mode, (void *)enc_gref, wl_retire_jobject_cb,
-                                       wl_desktop_expand_scene_cb, NULL);
+    if (replaceToken) (void)stream_sink_close_ctl_locked(env, 0, 150);
+    if (!wlgpu_stream_sink_open_ex(enc_nw, width, height, target_fps, mode,
+                                   ref, retire_sink_ref, wl_desktop_expand_scene_cb, NULL)) goto fail;
     ANativeWindow_release(enc_nw);
-    if (!ok) {
-        if (enc_gref) {
-            if (env && (*env)->DeleteGlobalRef) (*env)->DeleteGlobalRef(env, enc_gref);
-            else wl_retire_jobject(enc_gref);
-        }
-        if (cur_gref) {
-            if (env && (*env)->DeleteGlobalRef) (*env)->DeleteGlobalRef(env, cur_gref);
-            else wl_retire_jobject(cur_gref);
-        }
-        if (cur_nw) ANativeWindow_release(cur_nw);
-        pthread_mutex_unlock(&g_stream_ctl_lock);
-        return (jlong)0;
-    }
 
     int64_t tok = ++g_sink_owner_seq;
     g_sink_active_token = tok;
@@ -866,6 +868,15 @@ Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
     g_desk_cursor_parent_gref = cur_gref;
     pthread_mutex_unlock(&g_stream_ctl_lock);
     return (jlong)tok;
+
+fail:
+    pthread_mutex_unlock(&g_stream_ctl_lock);
+    if (ref && ref->surface) (*env)->DeleteGlobalRef(env, ref->surface);
+    free(ref);
+    if (cur_gref) (*env)->DeleteGlobalRef(env, cur_gref);
+    if (cur_nw) ANativeWindow_release(cur_nw);
+    ANativeWindow_release(enc_nw);
+    return 0;
 }
 
 JNIEXPORT jboolean JNICALL
@@ -1683,7 +1694,17 @@ Java_today_honkai_oronix_WaylandServer_nativeWmIpcStart(
         .on_win_action          = jni_wm_on_win_action,
         .on_host_action         = jni_wm_on_host_action,
     };
-    return wl_wm_ipc_start((uint64_t)ownerToken, sock_buf, &hello, &cbs) ? JNI_TRUE : JNI_FALSE;
+    /* Reject a late owner before start can stop its successor. Never hold
+     * the stream lock while joining IPC: IPC may itself use the sink. */
+    pthread_mutex_lock(&g_lifecycle_lock);
+    pthread_mutex_lock(&g_stream_ctl_lock);
+    pthread_mutex_lock(&g_lock);
+    int running = g_running && g_sink_active_token == ownerToken;
+    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_unlock(&g_stream_ctl_lock);
+    int started = running && wl_wm_ipc_start((uint64_t)ownerToken, sock_buf, &hello, &cbs);
+    pthread_mutex_unlock(&g_lifecycle_lock);
+    return started ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL

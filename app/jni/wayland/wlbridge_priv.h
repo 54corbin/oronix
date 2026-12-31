@@ -141,7 +141,13 @@ void queue_cb_ints(enum cb_kind kind, int win_id, int32_t i0, int32_t i1, int32_
 void queue_cb_bytes(enum cb_kind kind, int win_id, const uint8_t *data, size_t len, int32_t i0, int32_t i1, int32_t i2);
 void queue_cb_desktop_vsync_locked(void);
 void cb_desktop_vsync_ack_locked(void);
-void wl_retire_jobject(jobject gref);
+struct sink_ref {
+    JavaVM *vm;
+    jobject surface;
+    jlong generation;
+    struct sink_ref *next;
+};
+void wl_retire_jobject(struct sink_ref *ref);
 void wl_drain_retired_jobjects(JNIEnv *env);
 void drain_cbs(JNIEnv *env);
 

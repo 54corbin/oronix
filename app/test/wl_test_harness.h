@@ -139,6 +139,8 @@ struct wl_test_gpu_state {
     int desk_comp_frame_count;
     int cnt_sink_reaper_handoff;
     int cnt_sink_reaper_done;
+    int cnt_reaper_attach;
+    int cnt_reaper_detach;
     int desk_resize_count;
     int32_t desk_last_resize_w, desk_last_resize_h;
     int desk_last_nlayers;
@@ -226,9 +228,7 @@ struct wl_test_direct_buf {
     jlong cap;
 };
 
-/* Stage 1A frozen JNI exports (declared here so app/test/wl_jni_exports.h remains untouched). */
-JNIEXPORT jlong JNICALL Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-    JNIEnv *, jclass, jobject, jobject, jint, jint, jint, jint, jlong);
+/* Desktop JNI exports */
 JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeStreamSinkCloseToken(
     JNIEnv *, jclass, jlong, jboolean, jint);
 JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeDesktopResizeSink(

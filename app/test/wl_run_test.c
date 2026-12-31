@@ -225,8 +225,11 @@ static void unexpected_exit(int mode, int expected) {
     int old_fd = g_wake_fd;
     void (*late_wake)(void) = g_wl_gpu.wake_cb;
     ANativeWindow sink = {0}, cursor = {0};
-    assert(JNI(StreamSinkOpenEx)(ENV, &sink, &cursor, 64, 64, 60, WLGPU_SINK_MODE_DESKTOP, 0) > 0);
-    wl_retire_jobject(g_wl_jni_env->NewGlobalRef(&g_wl_jni_env, &sink));
+    assert(JNI(StreamSinkOpenEx)(ENV, &sink, &cursor, 64, 64, 60, WLGPU_SINK_MODE_DESKTOP, 0, g_running) > 0);
+    struct sink_ref *retired = calloc(1, sizeof(*retired));
+    assert(retired);
+    retired->surface = g_wl_jni_env->NewGlobalRef(&g_wl_jni_env, &sink);
+    wl_retire_jobject(retired);
 
     struct shm_buf *buf = calloc(1, sizeof(*buf));
     assert(buf);

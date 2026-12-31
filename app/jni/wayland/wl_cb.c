@@ -16,11 +16,9 @@ int g_ncbs;
 static int g_desktop_vsync_pending;
 static uint64_t g_desktop_vsync_req_us;
 
-/* Retired GlobalRefs handed off from wl-sink-reaper (L6 leaf lock; drained by wl-srv / nativeStop). */
+/* Retired GlobalRefs handed off from wl-sink-reaper (L6 leaf lock; drained by the service thread). */
 static pthread_mutex_t g_retired_mu = PTHREAD_MUTEX_INITIALIZER;
-static jobject *g_retired_refs;
-static int g_retired_n;
-static int g_retired_cap;
+static struct sink_ref *g_retired_refs;
 
 struct cb_mid_entry {
     jmethodID *slot;
@@ -140,49 +138,26 @@ void cb_desktop_vsync_ack_locked(void) {
     g_desktop_vsync_req_us = 0;
 }
 
-void wl_retire_jobject(jobject gref) {
-    if (!gref) return;
+/* The reaper transfers the existing allocation, even under memory pressure.
+ * g_retired_mu is a leaf. Neither wake nor JNI runs while it is held. */
+void wl_retire_jobject(struct sink_ref *ref) {
     pthread_mutex_lock(&g_retired_mu);
-    if (g_retired_n >= g_retired_cap) {
-        int ncap = g_retired_cap > 0 ? g_retired_cap * 2 : 16;
-        jobject *nb = realloc(g_retired_refs, (size_t)ncap * sizeof(*nb));
-        if (nb) {
-            g_retired_refs = nb;
-            g_retired_cap = ncap;
-        }
-    }
-    if (g_retired_n < g_retired_cap) {
-        g_retired_refs[g_retired_n++] = gref;
-    } else {
-        LOGW("wl_retire_jobject OOM; leaking GlobalRef");
-    }
+    ref->next = g_retired_refs;
+    g_retired_refs = ref;
     pthread_mutex_unlock(&g_retired_mu);
     wake_server();
 }
 
 void wl_drain_retired_jobjects(JNIEnv *env) {
-    if (!env || !(*env)->DeleteGlobalRef) return;
-    for (;;) {
-        jobject inline_refs[16];
-        int n = 0;
-        pthread_mutex_lock(&g_retired_mu);
-        n = g_retired_n;
-        if (n > 16) n = 16;
-        if (n > 0) {
-            memcpy(inline_refs, g_retired_refs, (size_t)n * sizeof(*inline_refs));
-            if (n < g_retired_n) {
-                memmove(g_retired_refs, g_retired_refs + n,
-                        (size_t)(g_retired_n - n) * sizeof(*inline_refs));
-                g_retired_n -= n;
-            } else {
-                g_retired_n = 0;
-            }
-        }
-        pthread_mutex_unlock(&g_retired_mu);
-        if (n == 0) break;
-        for (int i = 0; i < n; i++) {
-            if (inline_refs[i]) (*env)->DeleteGlobalRef(env, inline_refs[i]);
-        }
+    pthread_mutex_lock(&g_retired_mu);
+    struct sink_ref *refs = g_retired_refs;
+    g_retired_refs = NULL;
+    pthread_mutex_unlock(&g_retired_mu);
+    while (refs) {
+        struct sink_ref *ref = refs;
+        refs = ref->next;
+        (*env)->DeleteGlobalRef(env, ref->surface);
+        free(ref);
     }
 }
 

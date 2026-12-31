@@ -234,6 +234,7 @@ static void init_env(void) {
     wl_test_gpu_enable_mock(1);
     wl_test_jni_reset();
     reset_cbs();
+    g_running = 1;
     g_cls = (jclass)1;
     g_mid_open = (jmethodID)1;
     g_mid_close = (jmethodID)2;
@@ -344,7 +345,7 @@ static void test_suite2_submit_scene_and_vsync_gating(void) {
 
     ANativeWindow enc_nw = { .dummy = 1 };
     jlong tok = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok > 0);
 
     struct orwm_h2c_hello init_h = { .canvas_w = 1920, .canvas_h = 1080, .density_dpi = 320, .refresh_mhz = 120000 };
@@ -465,7 +466,7 @@ static void test_suite3_configure_wins_routing_and_actions(void) {
 
     ANativeWindow enc_nw = { .dummy = 2 };
     jlong tok = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok > 0);
 
     struct orwm_h2c_hello init_h = { .canvas_w = 1920, .canvas_h = 1080, .density_dpi = 320, .refresh_mhz = 120000 };
@@ -617,7 +618,7 @@ static void test_suite4_hit_rect_fast_path(void) {
 
     ANativeWindow enc_nw = { .dummy = 3 };
     jlong tok = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok > 0);
 
     struct orwm_h2c_hello init_h = { .canvas_w = 1920, .canvas_h = 1080, .density_dpi = 320, .refresh_mhz = 120000 };
@@ -757,7 +758,7 @@ static void test_suite5_overlay_scm_rights(void) {
 
     ANativeWindow enc_nw = { .dummy = 4 };
     jlong tok = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok > 0);
 
     struct orwm_h2c_hello init_h = { .canvas_w = 1920, .canvas_h = 1080, .density_dpi = 320, .refresh_mhz = 120000 };
@@ -835,7 +836,7 @@ static void test_suite6_validation_and_wedged_overflow(void) {
 
     ANativeWindow enc_nw = { .dummy = 5 };
     jlong tok = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok > 0);
 
     struct orwm_h2c_hello init_h = { .canvas_w = 1920, .canvas_h = 1080, .density_dpi = 320, .refresh_mhz = 120000 };

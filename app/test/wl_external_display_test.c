@@ -1471,7 +1471,7 @@ static void test_suite9_wp_presentation_discards_and_mailbox(void) {
     clear_evs();
     ANativeWindow enc_nw2 = {92};
     jlong desk_tok9 = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_mock_env, g_cls, (jobject)&enc_nw2, NULL, 1920, 1080, 60, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_mock_env, g_cls, (jobject)&enc_nw2, NULL, 1920, 1080, 60, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(desk_tok9 > 0);
     {
         struct wl_test_int_array a_w = { .len = 1, .data = { wid } };
@@ -1636,7 +1636,7 @@ static void test_suite10_wp_presentation_audit_hardening(void) {
     /* --- Finding 1b: Direct Desktop sink (enc_nw) -> Display-0 (nw_d0) surface swap --- */
     Java_today_honkai_oronix_WaylandServer_nativeDetachSurface(&g_mock_env, g_cls, wid);
     jlong desk_tok10 = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_mock_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 60, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_mock_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 60, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(desk_tok10 > 0);
     {
         struct wl_test_int_array a_w = { .len = 1, .data = { wid } };

@@ -183,7 +183,7 @@ static void test_suite1_deco_lifecycle_and_safe_lookup(void) {
     /* Entering Desktop mode negotiates CSD (mode=1) because client requested CLIENT_SIDE */
     ANativeWindow enc_nw = { .dummy = 2 };
     jlong tok = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok > 0);
     wl_test_clear_evs();
     clear_cb_recs();
@@ -262,7 +262,7 @@ static void test_suite2_toplevel_ops_4_to_13(void) {
     /* Open desktop sink and attach window at scale120=240 (2.0x) with window geometry offset (10, 20) */
     ANativeWindow enc_nw = { .dummy = 3 };
     jlong tok = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok > 0);
     set_desk_win(tok, wid, 600, 400, 240, WL_DESK_STATE_ACTIVATED, 0);
     {
@@ -347,7 +347,7 @@ static void test_suite3_states_array_and_focus_sync(void) {
     int wid = w->win_id;
     ANativeWindow enc_nw = { .dummy = 4 };
     jlong tok = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok > 0);
 
     wl_test_drain_client_out(cidx, peer);
@@ -394,7 +394,7 @@ static void test_suite4_popup_desktop_bounds(void) {
     int wid = w->win_id;
     ANativeWindow enc_nw = { .dummy = 5 };
     jlong tok = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok > 0);
     set_desk_win(tok, wid, 400, 300, 120, WL_DESK_STATE_ACTIVATED, 0);
 
@@ -461,7 +461,7 @@ static void test_suite5_a2_fixes_and_0x0_restore(void) {
 
     ANativeWindow enc_nw = { .dummy = 11 };
     jlong tok = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok > 0);
 
     struct wl_win *w_born = create_win(cidx, 30, 31, 32, 1);
@@ -539,7 +539,7 @@ static void test_suite6_ptr_lock_vsync_and_coalesced_cb(void) {
     int wid = w->win_id;
     ANativeWindow enc_nw = { .dummy = 12 };
     jlong tok = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
-        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0);
+        &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
     assert(tok > 0);
     set_desk_win(tok, wid, 800, 600, 120, WL_DESK_STATE_ACTIVATED, 0);
 
