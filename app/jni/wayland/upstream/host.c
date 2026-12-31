@@ -9,7 +9,7 @@ static struct slot {
     ANativeWindow *target;
     bool text, active, popup, reactive;
     int hint, purpose;
-    uint32_t session, serial;
+    uint32_t session, serial, requested;
     struct up_tile *tiles;
     struct up_capabilities caps;
     struct up_stage stage;
@@ -23,17 +23,30 @@ static struct slot *lookup(int id) {
     return NULL;
 }
 
-int up_open(int pid, const char *title, const char *app) {
+int up_open(int pid, const char *title, const char *app, uint32_t requested) {
     pthread_mutex_lock(&g_lock);
     struct slot *s = lookup(0);
     int id = 0;
     if (s && g_running) {
         id = g_next_win_id++;
-        *s = (struct slot){ .id = id, .pid = pid };
+        *s = (struct slot){ .id = id, .pid = pid, .requested = requested };
         queue_cb_open(id, title, app, pid);
     }
     pthread_mutex_unlock(&g_lock);
     return id;
+}
+
+// Persistent requests belong to the window snapshot. Never replay transient
+// interactions or a previous mapping's requests when a WM opens the window.
+void up_requests(int id, uint32_t requested, int event) {
+    if (!id) return;
+    pthread_mutex_lock(&g_lock);
+    struct slot *s = lookup(id);
+    if (s) {
+        s->requested = requested;
+        if (event) queue_cb_ints(CB_TOPLEVEL_REQ, id, event, 0, 0, 0, 0);
+    }
+    pthread_mutex_unlock(&g_lock);
 }
 
 void up_notify(int id, enum cb_kind kind, const char *str, int a, int b) {
@@ -80,7 +93,13 @@ void up_state(int id, bool text, bool popup, bool reactive, const struct up_ime_
 int up_query(int id, enum up_field field) {
     pthread_mutex_lock(&g_lock);
     struct slot *s = lookup(id);
-    int result = !s ? 0 : field == UP_PID ? s->pid : field == UP_TEXT ? s->text : s->active;
+    int result = 0;
+    if (s) switch (field) {
+    case UP_PID: result = s->pid; break;
+    case UP_TEXT: result = s->text; break;
+    case UP_ACTIVE: result = s->active; break;
+    case UP_REQUESTED: result = s->requested; break;
+    }
     pthread_mutex_unlock(&g_lock);
     return result;
 }

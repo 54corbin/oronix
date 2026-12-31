@@ -96,6 +96,12 @@ static void preferred_scale(struct wlr_surface *surface, int scale) {
     wlr_fractional_scale_v1_notify_scale(surface, scale / 120.);
 }
 
+static uint32_t requested_states(const struct window *w) {
+    const struct wlr_xdg_toplevel_requested *r = &w->top->requested;
+    return (r->maximized ? WL_DESK_STATE_MAXIMIZED : 0) |
+           (r->fullscreen ? WL_DESK_STATE_FULLSCREEN : 0);
+}
+
 // Android owns the available canvas. wlroots owns the client's requests,
 // including their reset on unmap. A desktop WM supplies its own state.
 static uint32_t window_states(const struct window *w) {
@@ -210,15 +216,10 @@ static void committed(struct wl_listener *listener, void *data) {
         if (!w->id) {
             pid_t pid;
             wl_client_get_credentials(wl_resource_get_client(s->resource), &pid, NULL, NULL);
-            w->id = up_open(pid, w->top->title, w->top->app_id);
+            w->id = up_open(pid, w->top->title, w->top->app_id, requested_states(w));
             if (!w->id) { wl_resource_post_no_memory(s->resource); return; }
             LOG("wlroots open id=%d pid=%d", w->id, pid);
             if (w->top->parent) parent_changed(&w->parent, NULL);
-            // Before OPEN there was no host ID to receive these requests.
-            if (w->top->requested.maximized)
-                up_notify(w->id, CB_TOPLEVEL_REQ, NULL, WL_TOPLEVEL_REQ_SET_MAXIMIZED, 0);
-            if (w->top->requested.fullscreen)
-                up_notify(w->id, CB_TOPLEVEL_REQ, NULL, WL_TOPLEVEL_REQ_SET_FULLSCREEN, 0);
         }
         configure(w);
     }
@@ -226,6 +227,7 @@ static void committed(struct wl_listener *listener, void *data) {
     // effective decoration, so a same-mode replacement never flickers in the WM.
     if (xdg && xdg->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL && xdg->data) {
         struct window *w = xdg->data;
+        if (!xdg->initialized) up_requests(w->id, requested_states(w), 0);
         int mode = w->deco ? w->deco->current.mode : WL_DECO_MODE_UNSET;
         if (mode != w->committed_deco) {
             w->committed_deco = mode;
@@ -321,16 +323,16 @@ static void app_changed(struct wl_listener *listener, void *data) {
 static void maximize(struct wl_listener *listener, void *data) {
     (void)data;
     struct window *w = wl_container_of(listener, w, maximize);
-    up_notify(w->id, CB_TOPLEVEL_REQ, NULL, w->top->requested.maximized ?
-              WL_TOPLEVEL_REQ_SET_MAXIMIZED : WL_TOPLEVEL_REQ_UNSET_MAXIMIZED, 0);
+    up_requests(w->id, requested_states(w), w->top->requested.maximized ?
+              WL_TOPLEVEL_REQ_SET_MAXIMIZED : WL_TOPLEVEL_REQ_UNSET_MAXIMIZED);
     configure(w);
 }
 
 static void fullscreen(struct wl_listener *listener, void *data) {
     (void)data;
     struct window *w = wl_container_of(listener, w, fullscreen);
-    up_notify(w->id, CB_TOPLEVEL_REQ, NULL, w->top->requested.fullscreen ?
-              WL_TOPLEVEL_REQ_SET_FULLSCREEN : WL_TOPLEVEL_REQ_UNSET_FULLSCREEN, 0);
+    up_requests(w->id, requested_states(w), w->top->requested.fullscreen ?
+              WL_TOPLEVEL_REQ_SET_FULLSCREEN : WL_TOPLEVEL_REQ_UNSET_FULLSCREEN);
     configure(w);
 }
 

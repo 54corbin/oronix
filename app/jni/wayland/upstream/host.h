@@ -9,7 +9,7 @@
 /* Only copied commands and snapshots cross the JNI / Wayland thread boundary. */
 enum up_op { UP_TARGET, UP_FOCUS, UP_CLOSE, UP_POINTER, UP_KEY, UP_MODIFIERS, UP_IME, UP_HZ, UP_VSYNC, UP_DISMISS,
     UP_OUTPUT, UP_DATA, UP_LAYOUT, UP_DESKTOP_FRAME, UP_DESKTOP_CURSOR, UP_DEVICE };
-enum up_field { UP_PID, UP_TEXT, UP_ACTIVE };
+enum up_field { UP_PID, UP_TEXT, UP_ACTIVE, UP_REQUESTED };
 struct up_layout_item { int id, w, h, scale; uint32_t states; };
 struct up_layout {
     ANativeWindow *target;
@@ -75,7 +75,8 @@ int up_query(int id, enum up_field field);
 bool up_dismiss(int id);
 
 /* Called only by the service thread. */
-int up_open(int pid, const char *title, const char *app);
+int up_open(int pid, const char *title, const char *app, uint32_t requested);
+void up_requests(int id, uint32_t requested, int event);
 void up_notify(int id, enum cb_kind kind, const char *str, int a, int b);
 struct up_ime_state {
     bool enabled;

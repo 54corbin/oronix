@@ -25,7 +25,7 @@ static void init_sink_env(void) {
 /* The scene renderer consumes a published, ordered snapshot. */
 static void scene_snapshot(void) {
     init_sink_env();
-    int id = up_open(getpid(), "demo", "app");
+    int id = up_open(getpid(), "demo", "app", 0);
     struct wlgpu_win *root = NULL, *child = NULL;
     assert(id && wlgpu_win_ensure(&root) && wlgpu_win_ensure(&child));
     struct up_tile a = {0}, b = {0};

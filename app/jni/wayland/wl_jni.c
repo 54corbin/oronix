@@ -803,6 +803,15 @@ Java_today_honkai_oronix_WaylandServer_nativeWmIpcSendWinMeta(
     wl_wm_ipc_send_win_meta(isUpdate ? 1 : 0, (uint32_t)winId, (uint32_t)parentId,
                             (int32_t)clientW, (int32_t)clientH, (uint32_t)flags,
                             title ? title : "", app_id ? app_id : "");
+    // MAIN opens each window after instance filtering, including on reconnect.
+    // Follow WIN_OPEN with current client requests, never WM-granted states.
+    if (!isUpdate) {
+        int requested = up_query(winId, UP_REQUESTED);
+        if (requested & WL_DESK_STATE_MAXIMIZED)
+            wl_wm_ipc_send_win_req(winId, WL_TOPLEVEL_REQ_SET_MAXIMIZED, 0, 0);
+        if (requested & WL_DESK_STATE_FULLSCREEN)
+            wl_wm_ipc_send_win_req(winId, WL_TOPLEVEL_REQ_SET_FULLSCREEN, 0, 0);
+    }
     if (title) (*env)->ReleaseStringUTFChars(env, jTitle, title);
     if (app_id) (*env)->ReleaseStringUTFChars(env, jAppId, app_id);
 }

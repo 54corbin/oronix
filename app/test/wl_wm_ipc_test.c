@@ -3,6 +3,7 @@
  */
 #include "wl_test_harness.h"
 #include "wl_wm_ipc.h"
+#include "upstream/host.h"
 #include <assert.h>
 #include <math.h>
 #include <semaphore.h>
@@ -455,7 +456,8 @@ static void test_suite3_configure_wins_routing_and_actions(void) {
     init_env();
     make_sock_path("s3");
 
-    const uint32_t wid = 17U;
+    const uint32_t wid = up_open(getpid(), "Term", "foot", WL_DESK_STATE_MAXIMIZED | WL_DESK_STATE_FULLSCREEN);
+    assert(wid);
     ANativeWindow enc_nw = { .dummy = 2 };
     jlong tok = Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
         &g_wl_jni_env, g_cls, (jobject)&enc_nw, NULL, 1920, 1080, 120, WLGPU_SINK_MODE_DESKTOP, 0, 1);
@@ -521,8 +523,14 @@ static void test_suite3_configure_wins_routing_and_actions(void) {
     pthread_mutex_unlock(&g_cb_mu);
 
     /* Test H2C win_meta, win_req, win_close, key, back */
-    wl_wm_ipc_send_win_meta(0, wid, 0, 800, 600, ORWM_WIN_FLAG_DECO_BOUND, "Term", "foot");
-    wl_wm_ipc_send_win_req(wid, WL_TOPLEVEL_REQ_SET_MAXIMIZED, 1, 2);
+    Java_today_honkai_oronix_WaylandServer_nativeWmIpcSendWinMeta(
+        &g_wl_jni_env, g_cls, JNI_FALSE, wid, 0, 800, 600, ORWM_WIN_FLAG_DECO_BOUND, (jstring)"Term", (jstring)"foot");
+    Java_today_honkai_oronix_WaylandServer_nativeWmIpcSendWinMeta(
+        &g_wl_jni_env, g_cls, JNI_TRUE, wid, 0, 800, 600, 0, NULL, NULL);
+    up_requests(wid, 0, 0);
+    Java_today_honkai_oronix_WaylandServer_nativeWmIpcSendWinMeta(
+        &g_wl_jni_env, g_cls, JNI_FALSE, wid, 0, 800, 600, 0, NULL, NULL);
+    up_notify(wid, CB_CLOSE, NULL, 0, 0);
     wl_wm_ipc_send_win_close(wid);
     wl_wm_ipc_send_key(200, 28, 1, 4, 0);
     wl_wm_ipc_send_back();
@@ -536,8 +544,16 @@ static void test_suite3_configure_wins_routing_and_actions(void) {
     assert(rm.win_id == wid && rm.title_len == 4 && rm.app_id_len == 4);
     assert(memcmp(rbuf + sizeof(rm), "Termfoot", 8) == 0);
 
-    assert(read_frame_timeout(c, &rh, rbuf, sizeof(rbuf), 500));
-    assert(rh.type == ORWM_H2C_WIN_REQ && rh.len == sizeof(struct orwm_h2c_win_req));
+    const uint32_t expected[] = { WL_TOPLEVEL_REQ_SET_MAXIMIZED, WL_TOPLEVEL_REQ_SET_FULLSCREEN };
+    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
+        assert(read_frame_timeout(c, &rh, rbuf, sizeof(rbuf), 500));
+        struct orwm_h2c_win_req req;
+        assert(rh.type == ORWM_H2C_WIN_REQ && rh.len == sizeof(req));
+        memcpy(&req, rbuf, sizeof(req));
+        assert(req.win_id == wid && req.req_kind == expected[i]);
+    }
+    assert(read_frame_timeout(c, &rh, rbuf, sizeof(rbuf), 500) && rh.type == ORWM_H2C_WIN_UPDATE);
+    assert(read_frame_timeout(c, &rh, rbuf, sizeof(rbuf), 500) && rh.type == ORWM_H2C_WIN_OPEN);
     assert(read_frame_timeout(c, &rh, rbuf, sizeof(rbuf), 500));
     assert(rh.type == ORWM_H2C_WIN_CLOSE && rh.len == sizeof(struct orwm_h2c_win_close));
     assert(read_frame_timeout(c, &rh, rbuf, sizeof(rbuf), 500));
