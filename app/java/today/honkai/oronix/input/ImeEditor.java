@@ -43,4 +43,10 @@ public final class ImeEditor {
     public boolean hasCursor() {
         return width > 0 || height > 0;
     }
+
+    @Override public String toString() {
+        return "editor " + session + "/" + serial + " hint 0x" + Integer.toHexString(hint) + " purpose " + purpose
+            + (surrounding == null ? " no text" : " text " + surrounding.length() + " sel " + anchor + ".." + cursor)
+            + (hasCursor() ? " caret " + x + "," + y + " " + width + "x" + height : " no caret");
+    }
 }

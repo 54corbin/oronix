@@ -303,6 +303,10 @@ public final class SettingsSearchLogic {
             I18n.t(S.main_set_hud_sub),
             "hud fps frame rate performance overlay gpu path dmabuf shm 性能 浮窗 帧率 监控"));
         entries.add(new Entry(
+            TARGET_HUD, secComponents, I18n.t(S.setsec_ime_debug_title),
+            I18n.t(S.setsec_ime_debug_sub),
+            "ime input method state debug overlay events caret logcat 输入法状态 输入法 调试 事件 光标 浮层"));
+        entries.add(new Entry(
             TARGET_COMPAT, secComponents, I18n.t(S.main_set_compat_render),
             I18n.t(S.main_set_compat_render_sub),
             "render rendering compatibility zink opengl gles kopper vgbm drm gbm glycin bwrap browser electron sandbox clipboard data control 渲染 兼容 沙盒 剪贴板"));

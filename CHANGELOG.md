@@ -11,6 +11,8 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 
 #### 新增功能
 - 长按悬浮键盘按钮可打开菜单，用于显示或隐藏键盘、切换 Android 输入法
+- 新增输入法状态调试浮层，可在 **设置 → 性能浮窗 → 调试** 中开启
+  - 在窗口上显示输入法状态、最近事件和应用上报的光标位置，并以 `OronixIme` 标签写入 logcat
 
 #### 优化改进
 - 内置 Wayland 合成器改用 libwayland-server 和 wlroots，改善多窗口应用的显示与输入体验
@@ -63,6 +65,8 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 
 #### Added
 - Hold the floating keyboard button to open a menu for showing or hiding the keyboard and switching the Android input method
+- Added an input method debug overlay under **Settings → Performance HUD → Debugging**
+  - Shows the IME state, recent events and the caret reported by the app on top of the window, and writes them to logcat under the `OronixIme` tag
 
 #### Improved
 - The built-in Wayland compositor now uses libwayland-server and wlroots for window layout and input handling

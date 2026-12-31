@@ -422,6 +422,10 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
             WaylandServer.refreshDisplaySettings();
             host.render();
         });
+
+        form.section(I18n.t(S.setsec_hud_sec_debug), card -> card.toggle(
+            I18n.t(S.setsec_ime_debug_title), I18n.t(S.setsec_ime_debug_sub),
+            InputPrefs.isImeDebugHudEnabled(act), on -> InputPrefs.setImeDebugHudEnabled(act, on)));
     }
 
     private static int indexOf(String[] arr, String target) {

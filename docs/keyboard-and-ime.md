@@ -28,6 +28,7 @@ Oronix supports touch soft keyboards (Gboard, Sogou, Baidu, Samsung, etc.), phys
   - **Resize Window** gives the app a smaller window above the keyboard. Apps that dismiss menus on resize may close them when the keyboard opens or closes.
   - Long-press an app card to override the layout or disable automatic opening. Saved layout choices still apply. After dismissing the keyboard on a touchscreen, tap the text field again or use the floating keyboard button to reopen it. Some apps do not ask for the keyboard again when you tap a field that already has focus; use the button there. Tapping a menu or toolbar does not request the keyboard.
   - Hold the floating keyboard button to open a menu for showing or hiding the keyboard and switching the Android input method.
+  - **Settings → Performance HUD → Show Input Method State** overlays the IME state, recent events and the caret reported by the app, and writes them to logcat under the `OronixIme` tag. Turn it on when reporting a keyboard problem.
   - The text cursor position is reported to the Android IME when the IME asks for it, so candidate windows for a physical keyboard (Fcitx5, for example) follow the cursor. Some apps report the cursor only after the first committed text; until then the IME decides where its candidate window goes.
 - **Rootless X11 IME (`X11ImeBridge`)**: Works when committing Unicode/CJK text from a manually opened soft keyboard or an attached physical keyboard using Android IME.
 

@@ -132,6 +132,14 @@ final class ImeState {
         return !sameEditor(old.winId, old.editor) || (editor != null && editor.serial != old.editor.serial);
     }
 
+    /** Two lines for the debug overlay: the guest target, then policy, intent and what follows from them. */
+    @Override public String toString() {
+        return "win " + winId + (x11 ? " x11" : "") + " | " + (editor == null ? "no editor" : editor)
+            + (itemView ? " item view" : "") + "\n"
+            + "keyboard " + keyboard + (autoShow ? "" : " auto-open off") + " | intent " + intent
+            + " | level " + level() + " | panel " + (visible ? "visible" : "hidden");
+    }
+
     boolean showButton(boolean hasTextInput) {
         if (winId <= 0 || keyboard == Keyboard.DIRECT || keyboard == Keyboard.BRIDGE) return false;
         if (keyboard == Keyboard.BRIDGE_BUTTON || !autoShow) return true;

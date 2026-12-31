@@ -180,6 +180,8 @@ public final class SettingsSearchLogicTest {
             { "update settings", SettingsSearchLogic.TARGET_UPDATES },
             { "fps", SettingsSearchLogic.TARGET_HUD },
             { "hud", SettingsSearchLogic.TARGET_HUD },
+            { "输入法状态", SettingsSearchLogic.TARGET_HUD },
+            { "input method state", SettingsSearchLogic.TARGET_HUD },
             { "触控板", SettingsSearchLogic.TARGET_INPUT_CONTROLS },
             { "trackpad", SettingsSearchLogic.TARGET_INPUT_CONTROLS },
             { "修饰条", SettingsSearchLogic.TARGET_INPUT_CONTROLS },
