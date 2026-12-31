@@ -374,8 +374,8 @@ static void fixed_dialog(struct client *c, struct xdg_surface *base, struct xdg_
     wait_probe_cfg(&p1, 1);
     assert(p1.x == -100 && p1.y == -70 && p1.w == 140 && p1.h == 80);
 
-    // Reposition with token and slide inside the same SurfaceView bounds.
-    struct xdg_positioner *pos1b = make_pos(c->wm, 0, 0, 120, 60, 110, 80,
+    // Reposition from a zero-size point anchor and slide inside the same SurfaceView.
+    struct xdg_positioner *pos1b = make_pos(c->wm, 120, 60, 0, 0, 110, 80,
         XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT,
         XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y, 0);
     xdg_popup_reposition(xp1, pos1b, 77);

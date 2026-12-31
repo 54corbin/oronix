@@ -132,3 +132,13 @@
 +	if (seat_client == NULL) {
 +		return;
 +	}
+--- wlr_xdg_positioner.c
++++ wlr_xdg_positioner.c
+@@ -169 +169,3 @@
+-	positioner->resource = wl_resource_create(client->client,
++	// set_anchor_rect accepts a point. Only an omitted rectangle is incomplete.
++	positioner->rules.anchor_rect.width = -1;
++	positioner->resource = wl_resource_create(client->client,
+@@ -218 +220 @@
+-	return rules->size.width > 0 && rules->anchor_rect.width > 0;
++	return rules->size.width > 0 && rules->anchor_rect.width >= 0;

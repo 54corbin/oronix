@@ -100,7 +100,8 @@ python3 "$DRM_SRC/gen_table_fourcc.py" "$inc/drm_fourcc.h" "$work/drm/generated_
 
 # Adapt only temporary copies of the pinned sources (same patch on host and Android).
 cp "$WLR_SRC"/types/{wlr_linux_dmabuf_v1,wlr_shm,wlr_text_input_v3,wlr_primary_selection,wlr_primary_selection_v1}.c \
-   "$WLR_SRC"/types/{seat/wlr_seat_keyboard,data_device/wlr_data_device}.c "$work/patched/"
+   "$WLR_SRC"/types/{seat/wlr_seat_keyboard,data_device/wlr_data_device}.c \
+   "$WLR_SRC"/types/xdg_shell/*.c "$work/patched/"
 cp "$WLR_SRC"/include/wlr/types/{wlr_linux_dmabuf_v1,wlr_shm,wlr_text_input_v3,wlr_seat}.h "$work/patched/"
 patch --batch --fuzz=0 -s -d "$work/patched" -p0 < "$script_dir/android.patch"
 cp "$work"/patched/*.h "$inc/wlr/types/"
@@ -115,7 +116,7 @@ WLR_SRCS=(
     "$WLR_SRC"/types/wlr_{ext_data_control_v1,data_control_v1}.c
     "$WLR_SRC"/types/wlr_{pointer_constraints_v1,relative_pointer_v1,pointer_gestures_v1}.c
     "$WLR_SRC"/types/wlr_{input_device,tablet_tool}.c
-    "$WLR_SRC"/types/{buffer,xdg_shell,tablet_v2}/*.c
+    "$WLR_SRC"/types/{buffer,tablet_v2}/*.c
     "$WLR_SRC"/types/data_device/wlr_{data_offer,data_source,drag}.c
     "$WLR_SRC"/types/seat/wlr_seat{,_pointer,_touch}.c
     "$WLR_SRC"/types/output/{output,cursor,state,render,swapchain}.c
