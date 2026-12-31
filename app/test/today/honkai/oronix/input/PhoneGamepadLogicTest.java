@@ -75,6 +75,12 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
                     check(Math.abs(p.x() - q.x()) >= p.halfW() + q.halfW()
                         || Math.abs(p.y() - q.y()) >= p.halfH() + q.halfH(), label + " overlaps " + other);
                 }
+                if (c != Control.DPAD && c != Control.HOTBAR) {
+                    float r = p.halfW();
+                    check(r == p.halfH(), label + " unequal radii");
+                    check(p.contains(p.x() + .70f * r, p.y() + .70f * r), label + " inside circle");
+                    check(!p.contains(p.x() + .72f * r, p.y() + .72f * r), label + " outside circle");
+                }
                 press(c, 3);
                 pad.release(3);
                 for (int sign : new int[]{-1, 1}) {

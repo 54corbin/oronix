@@ -100,6 +100,8 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
         editor.setOpacity(45);
         pad.lift(1, b.x(), b.y());
         check(a.halfW() < radius && pad.hit(a.x(), a.y()) == b, "B covers resized A");
+        check(a.halfW() == a.halfH() && !a.contains(a.x() + .6f * radius, a.y() + .6f * radius),
+            "resized A excludes points inside the original circle");
         editor.next();
         check(editor.selected() == Control.B, "next selects B");
         editor.setOpacity(65);
