@@ -275,7 +275,7 @@ void send_popup_configure(struct wl_client *c, struct wl_popup *p) {
     mb_i32(&pm, p->rel_x); mb_i32(&pm, p->rel_y);
     mb_i32(&pm, p->log_w); mb_i32(&pm, p->log_h);
     wl_send_raw(c, p->popup_obj_id, 0, pm.b, pm.n, -1); /* xdg_popup.configure */
-    xdg_surface_send_configure_locked(c, p->xdg);
+    send_role_configure(c, p->xdg);
 }
 
 static int dismiss_popups(int win_idx, int keep_pidx, int grabbed_only, struct gw_list *det) {

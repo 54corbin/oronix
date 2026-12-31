@@ -1176,7 +1176,7 @@ static void test_suite7_xdg_and_decoration_validation(void) {
     assert_protocol_error(cidx, peer, 22, XDG_TOPLEVEL_ERROR_INVALID_PARENT);
     wl_test_teardown_client(cidx, peer);
 
-    /* 7g. Decoration changes join the first role configure, then use the same serial queue,
+    /* 7g. Early decoration configures are ackable but cannot authorize mapping,
      *     and xdg_toplevel.destroy with live deco raises ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED (2) */
     wl_test_reset_server_state();
     cidx = wl_test_setup_client(0, &peer);
@@ -1190,9 +1190,12 @@ static void test_suite7_xdg_and_decoration_validation(void) {
 
     wl_test_send_u32_1(cidx, 25, 1, WL_DECO_MODE_CLIENT); /* set_mode(CLIENT) */
     wl_test_drain_client_out(cidx, peer);
-    assert(wl_test_count_ev(21, 0) == 0 && wl_test_count_ev(25, 0) == 0);
+    assert(wl_test_count_ev(25, 0) == 1 && wl_test_count_ev(21, 0) == 1);
+    wl_test_ack_configure(cidx, 20);
+    wl_test_clear_evs();
     wl_test_send_req(cidx, 20, 6, NULL);
     struct wl_win *w = &g_wins[surf_get(&g_clients[cidx], 20)->win_idx];
+    assert(win_needs_initial_configure(w) && !w->xdg->committed_ack.cycle);
     ANativeWindow nw = { .dummy = 1 };
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_wl_jni_env, g_cls, w->win_id, (jobject)&nw, 320, 200, 320, 200, 120, 0));

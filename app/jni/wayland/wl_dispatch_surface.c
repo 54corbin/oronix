@@ -1274,13 +1274,7 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
             w->deco_bound = 1;
             w->deco_client_req = WL_DECO_MODE_UNSET;
             uint8_t mode = win_negotiate_deco_mode(w);
-            if (win_has_configured(w)) {
-                struct msg_buf dm = {.n = 0};
-                mb_u32(&dm, (uint32_t)mode);
-                wl_send_raw(c, did, 0, dm.b, dm.n, -1); /* zxdg_toplevel_decoration_v1.configure */
-                w->deco_mode_sent = mode;
-                xdg_surface_send_configure_locked(c, w->xdg);
-            }
+            if (win_has_configured(w)) send_decoration_configure(c, w, mode);
             if (win_host_opened(w)) {
                 queue_cb_ints(CB_DECO_MODE, w->win_id, 1,
                               (int32_t)w->deco_client_req, (int32_t)mode, 0, 0);
@@ -1313,14 +1307,7 @@ void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o,
             if (w) {
                 w->deco_client_req = (uint8_t)req;
                 uint8_t mode = win_negotiate_deco_mode(w);
-                /* Before initial layout the role configure carries this mode. */
-                if (win_has_configured(w)) {
-                    struct msg_buf dm = {.n = 0};
-                    mb_u32(&dm, mode);
-                    wl_send_raw(c, oid, 0, dm.b, dm.n, -1);
-                    w->deco_mode_sent = mode;
-                    xdg_surface_send_configure_locked(c, w->xdg);
-                }
+                send_decoration_configure(c, w, mode);
                 if (win_host_opened(w)) {
                     queue_cb_ints(CB_DECO_MODE, w->win_id, 1, (int32_t)req, (int32_t)mode, 0, 0);
                 }

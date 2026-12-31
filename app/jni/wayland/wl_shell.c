@@ -349,15 +349,27 @@ static int xdg_cfg_push(struct wl_client *c, struct wl_xdg_surface *xs,
     return 1;
 }
 
-void xdg_surface_send_configure_locked(struct wl_client *c, struct wl_xdg_surface *xs) {
+static void send_xdg_configure(struct wl_client *c, struct wl_xdg_surface *xs, uint32_t cycle) {
     uint32_t serial = next_serial();
-    if (!xdg_cfg_push(c, xs, (struct wl_xdg_cfg_entry){ serial, xs->map_cycle })) return;
+    if (!xdg_cfg_push(c, xs, (struct wl_xdg_cfg_entry){ serial, cycle })) return;
     struct msg_buf sm = {.n = 0};
     mb_u32(&sm, serial);
     wl_send_raw(c, xs->id, 0, sm.b, sm.n, -1); /* xdg_surface.configure */
-    if (xs->stage == WL_XDG_STAGE_AWAITING_CONFIGURE) {
+}
+
+/* Only a role configure establishes the initial layout. A decoration-only
+ * configure can be acknowledged earlier, but cannot authorize a map. */
+void send_role_configure(struct wl_client *c, struct wl_xdg_surface *xs) {
+    send_xdg_configure(c, xs, xs->map_cycle);
+    if (!c->dead && xs->stage == WL_XDG_STAGE_AWAITING_CONFIGURE) {
         xs->stage = WL_XDG_STAGE_CONFIGURED;
     }
+}
+
+void send_decoration_configure(struct wl_client *c, struct wl_win *w, uint32_t mode) {
+    wl_send_raw(c, w->deco_id, 0, &mode, sizeof(mode), -1);
+    w->deco_mode_sent = (uint8_t)mode;
+    send_xdg_configure(c, w->xdg, win_has_configured(w) ? w->xdg->map_cycle : 0);
 }
 
 void xdg_surface_ack_configure_locked(struct wl_client *c, struct wl_xdg_surface *xs,
@@ -499,7 +511,7 @@ void send_win_configure(struct wl_win *w) {
     mb_arr(&tm, states, ns * sizeof(uint32_t));
     wl_send_raw(c, w->toplevel_id, 0, tm.b, tm.n, -1); /* xdg_toplevel.configure */
 
-    xdg_surface_send_configure_locked(c, w->xdg);
+    send_role_configure(c, w->xdg);
 }
 
 void win_mailbox_discard(struct wl_client *c, struct wl_win *w, int send_release) {
