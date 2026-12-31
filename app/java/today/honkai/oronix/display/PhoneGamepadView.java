@@ -31,7 +31,6 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     private static final int ACCENT = 0xFF76DBF6;
     private static final int GREEN = 0xFF8BE39B;
     private static final int AMBER = 0xFFFFD282;
-    private static final String[] SLOTS = {"1", "2", "3", "4", "5", "6", "7", "8", "9"};
     private static final Control[] CONTROLS = Control.values();
     private final PhoneGamepadLogic pad;
     private final PhoneGamepadEditor editor;
@@ -58,8 +57,7 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         actions[Control.Y.ordinal()] = I18n.t(S.ext_mc_inventory);
         actions[Control.LT.ordinal()] = I18n.t(S.ext_mc_use);
         actions[Control.RT.ordinal()] = I18n.t(S.ext_mc_attack);
-        actions[Control.LB.ordinal()] = I18n.t(S.ext_mc_previous);
-        actions[Control.RB.ordinal()] = I18n.t(S.ext_mc_next);
+        actions[Control.HOTBAR.ordinal()] = I18n.t(S.ext_mc_items);
         actions[Control.L3.ordinal()] = I18n.t(S.ext_mc_sprint);
         actions[Control.R3.ordinal()] = I18n.t(S.ext_mc_pick);
         actions[Control.SELECT.ordinal()] = I18n.t(S.ext_mc_players);
@@ -263,7 +261,6 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
             float d = getResources().getDisplayMetrics().density;
             float r = p.halfH() + d;
             if (p.control == Control.HOTBAR) {
-                // The nine slots move and resize as one strip.
                 float w = p.halfW() + d;
                 canvas.drawRoundRect(p.x() - w, p.y() - r, p.x() + w, p.y() + r, r, r, line(ACCENT, 2*d));
             } else {
@@ -310,7 +307,7 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
             label(canvas, text, color, size * Math.min(1f, r * 1.7f / ink.measureText(text)));
             return;
         }
-        // Stack paired actions and slot labels without allocating substrings on each frame.
+        // Stack paired actions without allocating substrings on each frame.
         int next = split + (text.startsWith(" / ", split) ? 3 : 1);
         float width = Math.max(ink.measureText(text, 0, split), ink.measureText(text, next, text.length()));
         size = Math.min(r * .56f, size * r * 1.5f / width);
@@ -326,12 +323,12 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         switch (p.control) {
             case LEFT_STICK: drawStick(canvas, p); return;
             case DPAD: drawHat(canvas, p); return;
-            case HOTBAR: drawHotbar(canvas, p); return;
+            case HOTBAR: drawHotbarStick(canvas, p); return;
             case RT: color = 0xFFFFA491; bg = 0xFF3B211E; break;
             case LT: color = ACCENT; bg = 0xFF103044; break;
             case A: color = GREEN; bg = 0xFF153824; break;
             case CONFIRM: color = 0xFFC5B3FF; bg = 0xFF2A2344; break;
-            case Y: case LB: case RB: color = AMBER; break;
+            case Y: color = AMBER; break;
             case LOOK_MODE:
                 text = I18n.t(pad.isSwipeLook() ? S.ext_mc_swipe : S.ext_mc_stick);
                 color = ACCENT;
@@ -347,15 +344,26 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
             text, active ? WELL : color, .68f);
     }
 
-    private void drawHotbar(Canvas canvas, Pad p) {
-        float half = p.halfW() / 9, r = Math.min(half * .90f, p.halfH());
-        canvas.translate(-8 * half, 0);
-        for (int i = 0; i < SLOTS.length; i++) {
-            boolean down = p.slot() == i + 1;
-            drawKey(canvas, r, down ? AMBER : 0xFF211E19, down ? LIGHT : 0xFF655435,
-                SLOTS[i], down ? WELL : AMBER, .9f);
-            canvas.translate(half * 2, 0);
+    private void drawHotbarStick(Canvas canvas, Pad p) {
+        float w = p.halfW(), r = p.halfH(), travel = p.hotbarTravel();
+        float offset = p.dx() * travel;
+        canvas.drawRoundRect(-w, -r, w, r, r, r, fill(WELL));
+        canvas.drawRoundRect(-w, -r, w, r, r, r, line(p.pressed() ? AMBER : EDGE, .05f*r));
+        for (int side = -1; side <= 1; side += 2) {
+            float end = side * travel;
+            for (int i = 1; i < Pad.HOTBAR_NOTCHES; i++) {
+                float x = end * i / Pad.HOTBAR_NOTCHES;
+                if (Math.abs(x - offset) < r) continue;
+                canvas.drawLine(x, -.13f*r, x, .13f*r, line(side * offset >= Math.abs(x) ? AMBER : EDGE, .08f*r));
+            }
+            if (Math.abs(end - offset) < 1.12f*r) continue;
+            float tip = end + side * .16f*r, tail = end - side * .12f*r;
+            canvas.drawLine(tail, -.30f*r, tip, 0, line(AMBER, .10f*r));
+            canvas.drawLine(tip, 0, tail, .30f*r, ink);
         }
+        canvas.translate(offset, 0);
+        drawKey(canvas, .86f*r, p.pressed() ? AMBER : 0xFF211E19, AMBER,
+            actions[Control.HOTBAR.ordinal()], p.pressed() ? WELL : AMBER, .64f);
     }
 
     private void drawLook(Canvas canvas, Pad p) {

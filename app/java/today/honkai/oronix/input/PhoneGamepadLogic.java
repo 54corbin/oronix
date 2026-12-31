@@ -41,9 +41,12 @@ public final class PhoneGamepadLogic {
 
     /** Geometry is shared by drawing and hit testing. One finger owns a control until lifted. */
     public static final class Pad {
+        // Four notches in either direction reach every other slot of a wrapping nine-slot bar.
+        public static final int HOTBAR_NOTCHES = 4;
         public final Control control;
         private float x, y, halfW, halfH, dx, dy;
         private int pointer = -1;
+        private int hotbarNotch;
         private boolean round, dragged;
         private float startX, startY;
 
@@ -56,15 +59,24 @@ public final class PhoneGamepadLogic {
         public float dy() { return dy; }
         public boolean pressed() { return pointer >= 0; }
         boolean owns(int id) { return pointer == id && id >= 0; }
-        /** 1..9 while touching the Minecraft hotbar, otherwise 0. */
-        public int slot() {
-            if (control != Control.HOTBAR || !pressed()) return 0;
-            return 1 + Math.max(0, Math.min(8, (int) ((dx + halfW) * 4.5f / halfW)));
+
+        /** Distance from the center to either rounded end's center. */
+        public float hotbarTravel() { return halfW - halfH; }
+
+        /** Require a full notch from the last switch, including when reversing direction. */
+        int takeHotbarSteps() {
+            int steps = (int) (dx * HOTBAR_NOTCHES - hotbarNotch);
+            hotbarNotch += steps;
+            return steps;
         }
 
         boolean contains(float px, float py) {
             float ax = Math.abs(px - x), ay = Math.abs(py - y);
             if (halfW <= 0 || !(ax <= halfW && ay <= halfH)) return false;
+            if (control == Control.HOTBAR) {
+                float end = Math.max(0, ax - hotbarTravel());
+                return end * end + ay * ay <= halfH * halfH;
+            }
             return !round || ax * ax + ay * ay <= halfW * halfW;
         }
 
@@ -78,8 +90,14 @@ public final class PhoneGamepadLogic {
 
         void update(float px, float py) {
             if (!control.tracksDrag()) return;
-            // Rectangular look surface and hotbar use local pixels, never joystick normalization.
-            if (control == Control.HOTBAR || (control == Control.RIGHT_STICK && !round)) {
+            if (control == Control.HOTBAR) {
+                // Touch anywhere on the track without changing items until the finger slides.
+                if (Float.isFinite(px) && Float.isFinite(py)) {
+                    dx = Math.max(-1f, Math.min(1f, (px - startX) / hotbarTravel()));
+                }
+                return;
+            }
+            if (control == Control.RIGHT_STICK && !round) {
                 if (Float.isFinite(px) && Float.isFinite(py)) { dx = px - x; dy = py - y; }
                 return;
             }
@@ -99,7 +117,7 @@ public final class PhoneGamepadLogic {
             }
         }
 
-        void release() { pointer = -1; dx = dy = 0f; }
+        void release() { pointer = -1; dx = dy = 0f; hotbarNotch = 0; }
     }
 
     private final Sink sink;
@@ -186,7 +204,7 @@ public final class PhoneGamepadLogic {
     void place(Control c, float x, float y, float halfW, float halfH) {
         Pad p = pad(c);
         p.x = x; p.y = y; p.halfW = halfW; p.halfH = halfH;
-        // Keep diagonal D-pad taps, continuous hotbar drags and the full-screen look surface.
+        // The D-pad accepts diagonal taps, the hotbar is a horizontal track and look spans the screen.
         p.round = c != Control.DPAD && c != Control.HOTBAR && !(mapped && c == Control.RIGHT_STICK);
     }
 
@@ -209,10 +227,9 @@ public final class PhoneGamepadLogic {
     }
 
     void arrange() {
-        if (width == 0 || height == 0) {
-            for (Pad p : pads) place(p.control, 0, 0, 0, 0);
-            return;
-        }
+        // A control absent from this mode must not keep its old hit area or be editable.
+        for (Pad p : pads) place(p.control, 0, 0, 0, 0);
+        if (width == 0 || height == 0) return;
         if (mapped) MinecraftGamepadLayout.arrange(this, width, height, density);
         else arrangeStandard();
         editor.apply(density);
@@ -220,7 +237,6 @@ public final class PhoneGamepadLogic {
 
     private void arrangeStandard() {
         float w = width, h = height;
-        for (Pad p : pads) if (p.control.isMinecraftOnly()) place(p.control, 0, 0, 0, 0);
         float cap = density * 1.45f;
         float handle = handleHeight(height, density);
         boolean wide = w >= h * 1.35f;
@@ -327,9 +343,13 @@ public final class PhoneGamepadLogic {
         }
         if (mapped) {
             Pad p = owner(id);
-            if (isLookPointer(id) || (p != null && !p.control.tracksDrag())) move(id, x, y);
+            boolean action = p != null && !p.control.tracksDrag();
+            if (p != null && p.control == Control.HOTBAR) {
+                p.update(x, y);
+                minecraft.scrollHotbar(target, p);
+            } else if (isLookPointer(id) || action) move(id, x, y);
             if (look.isSwipe() || look.scrolling()) look.update(target, density);
-            if (p != null && !p.dragged && Float.isFinite(x) && Float.isFinite(y)) {
+            if (action && !p.dragged && Float.isFinite(x) && Float.isFinite(y)) {
                 switch (p.control) {
                     case LOOK_MODE: look.toggleMode(); break;
                     case LOOK_SPEED: look.cycleSpeed(); break;

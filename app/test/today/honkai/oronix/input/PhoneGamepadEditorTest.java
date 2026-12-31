@@ -119,6 +119,26 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
         check(writes == 0, "unchanged layout not written");
     }
 
+    private void hotbarStick() {
+        saved.put("ext_phone_layout_minecraft_wide", "HOTBAR,80,55,0.5,0.8;LB,150,80,0.2,0.5;RB,150,80,0.8,0.5");
+        open(true);
+        Pad stick = pad.pad(Control.HOTBAR);
+        check(stick.x() == 800 && stick.y() == 720 && editor.opacity(Control.HOTBAR) == 55, "old hotbar settings");
+        editor.begin();
+        check(pad.down(1, stick.x(), stick.y()) && editor.selected() == Control.HOTBAR && editor.size() == 80,
+            "select hotbar stick");
+        pad.lift(1, 1000, 600);
+        check(stick.x() == 1000 && stick.y() == 600 && output == 0, "edit does not scroll");
+        for (int i = 0; i < Control.values().length; i++) {
+            editor.next();
+            check(editor.selected() != Control.LB && editor.selected() != Control.RB, "retired slot button");
+        }
+        editor.finish(false);
+        pad.toggleMinecraft();
+        check(stick.halfW() == 0 && pad.pad(Control.LB).halfW() > 0 && pad.pad(Control.RB).halfW() > 0,
+            "standard shoulder buttons restored");
+    }
+
     private void profiles() {
         for (boolean mc : new boolean[]{false, true}) {
             open(mc);
@@ -160,5 +180,6 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
         test.selectWithoutMoving();
         test.overlapAndReset();
         test.profiles();
+        new PhoneGamepadEditorTest().hotbarStick();
     }
 }

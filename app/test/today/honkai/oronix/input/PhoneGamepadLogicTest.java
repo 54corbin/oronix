@@ -42,6 +42,10 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         check(pad.down(id, p.x(), p.y()) && p.pressed(), "press " + c);
     }
 
+    private static boolean visible(Control c, boolean mapped) {
+        return mapped ? c != Control.LB && c != Control.RB : !c.isMinecraftOnly();
+    }
+
     private void layouts(boolean mapped) {
         pad.setTarget(7, mapped ? "Minecraft" : "Game", true);
         int[][] sizes = {{360,430,1}, {630,252,1}, {1080,2200,3}, {2200,1080,3},
@@ -55,7 +59,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
             for (Control c : Control.values()) {
                 Pad p = pad.pad(c);
                 String label = w + "x" + h + " " + c;
-                if (!mapped && c.isMinecraftOnly()) {
+                if (!visible(c, mapped)) {
                     check(p.halfW() == 0 && p.halfH() == 0, label);
                     continue;
                 }
@@ -70,7 +74,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
                     label + " behind toolbar handle");
                 if (mapped) for (Control other : Control.values()) {
                     if (other == c) break;
-                    if (other == Control.RIGHT_STICK) continue;
+                    if (other == Control.RIGHT_STICK || !visible(other, true)) continue;
                     Pad q = pad.pad(other);
                     check(Math.abs(p.x() - q.x()) >= p.halfW() + q.halfW()
                         || Math.abs(p.y() - q.y()) >= p.halfH() + q.halfH(), label + " overlaps " + other);
@@ -264,16 +268,6 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         hold(Control.R3, "b" + TrackpadLogic.BTN_MIDDLE);
         hold(Control.RT, "b" + TrackpadLogic.BTN_LEFT);
         hold(Control.LT, "b" + TrackpadLogic.BTN_RIGHT);
-        for (Control c : new Control[]{Control.LB, Control.RB}) {
-            for (int i = 0; i < 2; i++) {
-                press(c, 1);
-                pad.flush();
-                expectInput();
-                pad.lift(1, pad.pad(c).x(), pad.pad(c).y());
-                pad.flush();
-                expectInput(c == Control.LB ? "7:wheel-1" : "7:wheel1");
-            }
-        }
         press(Control.LEFT_STICK, 1);
         drag(Control.LEFT_STICK, 1, 1, -1);
         expectInput("7:k17+", "7:k32+"); // W+D
@@ -310,41 +304,50 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
             boolean special = c == Control.HOTBAR || c == Control.LOOK_MODE || c == Control.LOOK_SPEED || c == Control.CONFIRM;
             check(c.isMinecraftOnly() == special, "classification " + c);
             Pad p = pad.pad(c);
-            check(mapped || !special ? p.halfW() > 0 && p.halfH() > 0
+            check(visible(c, mapped) ? p.halfW() > 0 && p.halfH() > 0
                 : p.halfW() == 0 && p.halfH() == 0, "route geometry " + c);
         }
     }
 
-    private void hotbar() {
-        pad.layout(1920, 900, 3);
+    private void hotbar(boolean portrait) {
+        if (portrait) pad.layout(1080, 2160, 3);
+        else pad.layout(660, 310, 1);
         pad.setTarget(7, "Minecraft", true);
         geometry(true);
         Pad bar = pad.pad(Control.HOTBAR);
-        float cell = 2 * bar.halfW() / 9;
-        for (int slot = 1; slot <= 9; slot++) {
-            float x = bar.x() + (slot - 5) * cell;
-            check(pad.down(1, x, bar.y()) && bar.pressed(), "slot " + slot);
-            pad.flush();
-            expectInput("7:k" + (slot + 1) + "+");
-            pad.release(1);
-            pad.flush();
-            expectInput("7:k" + (slot + 1) + "-");
-        }
+        float step = (bar.halfW() - bar.halfH()) / 4;
+        float x = bar.x() - step, y = bar.y();
+        check(step > 0 && !bar.contains(bar.x() + bar.halfW(), y + bar.halfH()), "rounded track ends");
+        check(pad.down(1, x, y) && bar.pressed() && !pad.down(2, bar.x(), y), "one hotbar owner");
+        check(bar.dx() == 0 && !pad.flush(), "off-center touch switched slots");
+        pad.move(1, x, y - 5*step);
+        pad.move(1, x + .9f*step, y);
+        check(!pad.flush() && bar.dy() == 0 && !pad.longPress(), "vertical travel or jitter");
+        pad.move(1, x + 1.1f*step, y);
+        check(pad.flush() && !pad.flush(), "one change, no repeat");
+        expectInput("7:wheel1");
+        pad.move(1, x + .9f*step, y);
+        check(!pad.flush(), "jitter reversed a step");
+        pad.move(1, x + 3.2f*step, y);
+        pad.flush();
+        expectInput("7:wheel1", "7:wheel1");
+        pad.move(1, x + 2*bar.halfW(), y);
+        pad.flush();
+        expectInput("7:wheel1");
+        check(bar.dx() == 1 && !pad.flush(), "travel limit");
+        pad.lift(1, x + 2.8f*step, y);
+        expectInput("7:wheel-1");
+        check(!bar.pressed() && bar.dx() == 0 && !pad.flush(), "release scrolled back");
         press(Control.HOTBAR, 1);
-        pad.flush();
-        expectInput("7:k6+");
-        check(!pad.down(2, bar.x() + cell, bar.y()), "second hotbar owner");
-        pad.move(1, bar.x() + .4f * cell, bar.y());
-        pad.flush();
-        expectInput();
-        pad.move(1, bar.x() + .6f * cell, bar.y());
-        pad.flush();
-        drag(Control.HOTBAR, 1, 2, 0);
-        drag(Control.HOTBAR, 1, -2, 0);
+        pad.lift(1, bar.x() - 2.1f*step, y); // Quick swipe without MOVE.
+        expectInput("7:wheel-1", "7:wheel-1");
+        press(Control.HOTBAR, 1);
+        pad.move(1, x - step, y);
         pad.cancel();
-        check(input.equals(List.of("7:k6-", "7:k7+", "7:k7-", "7:k10+", "7:k10-", "7:k2+", "7:k2-")),
-            "hotbar release order " + input);
-        check(!bar.pressed() && frames == 0, "hotbar cancellation");
+        pad.lift(1, x - step, y);
+        check(!bar.pressed() && bar.dx() == 0 && motions == 0 && !aiming && frames == 0,
+            "canceled hotbar or leaked look/evdev");
+        expectInput();
     }
 
     private void routing() {
@@ -446,7 +449,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
             int before = motions;
             pad.move(3, 96, 110); // Cross movement stick, hotbar and attack without activating them.
             pad.flush();
-            pad.move(3, 102, 279);
+            pad.move(3, 330, 280);
             pad.flush();
             pad.lift(3, 78, 30);
             pad.flush();
@@ -454,7 +457,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
             expectInput();
         }
         for (Control c : new Control[] { Control.CONFIRM, Control.Y, Control.X, Control.START,
-                Control.LB, Control.RB, Control.LOOK_MODE, Control.LOOK_SPEED }) {
+                Control.LOOK_MODE, Control.LOOK_SPEED }) {
             Pad p = pad.pad(c);
             int before = motions;
             press(c, 2);
@@ -670,12 +673,13 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         press(Control.RT, 2);
         press(Control.HOTBAR, 3);
         pad.flush();
-        expectInput("7:k17+", "7:b272+", "7:k6+");
+        expectInput("7:k17+", "7:b272+");
         check(pad.down(4, 330, 160) && !pad.isScrolling() && pad.down(5, 410, 160), "independent contacts");
         pad.move(4, 330, 130);
         pad.move(5, 410, 130);
+        pad.move(3, 305, 280);
         pad.flush();
-        expectInput("7:wheel1");
+        expectInput("7:wheel1", "7:wheel-1");
         pad.move(5, 410, 50);
         pad.release(4); // A canceled pointer does not commit a final step.
         pad.flush();
@@ -688,7 +692,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         tap(Control.LOOK_MODE);
         check(!pad.isScrolling() && !pad.isLookPointer(4) && !pad.isLookPointer(5), "mode change");
         pad.cancel();
-        expectInput("7:k17-", "7:b272-", "7:k6-");
+        expectInput("7:k17-", "7:b272-");
         for (Runnable interrupt : new Runnable[] {pad::cancel, () -> pad.layout(310, 660, 1),
                 () -> pad.setTarget(7, "Minecraft", false), () -> pad.editor().begin(), pad::toggleMinecraft}) {
             pad.layout(660, 310, 1);
@@ -887,7 +891,8 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         new PhoneGamepadLogicTest().mappedControls();
         new PhoneGamepadLogicTest().walkThresholds();
         new PhoneGamepadLogicTest().routing();
-        new PhoneGamepadLogicTest().hotbar();
+        new PhoneGamepadLogicTest().hotbar(false);
+        new PhoneGamepadLogicTest().hotbar(true);
         float swipe = new PhoneGamepadLogicTest().swipe(1, 1);
         close(new PhoneGamepadLogicTest().swipe(1, 32), swipe);
         close(new PhoneGamepadLogicTest().swipe(3, 32), swipe);

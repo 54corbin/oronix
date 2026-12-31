@@ -12,11 +12,10 @@ final class MinecraftGamepadLogic {
         Pattern.CASE_INSENSITIVE);
     private static final int KEY_W = 17, KEY_E = 18, KEY_A = 30, KEY_S = 31, KEY_D = 32, KEY_F = 33;
     private static final int KEY_UP = 103, KEY_LEFT = 105, KEY_RIGHT = 106, KEY_DOWN = 108;
-    private static final int KEY_1 = 2;
 
     private final PhoneGamepadLogic.KeyboardMouse out;
     private final boolean[] held = new boolean[TrackpadLogic.BTN_MIDDLE + 1];
-    private int modifiers, heldSlot;
+    private int modifiers;
     private boolean changed;
 
     MinecraftGamepadLogic(PhoneGamepadLogic.KeyboardMouse out) { this.out = out; }
@@ -33,13 +32,20 @@ final class MinecraftGamepadLogic {
             case START: code = KeybindingLogic.EVDEV_ESC; break;
             case X: code = KEY_F; break;
             case Y: code = KEY_E; break;
-            case LB: out.wheel(winId, -1); return;
-            case RB: out.wheel(winId, 1); return;
             default: return;
         }
         if (held[code]) return; // Do not cancel a simultaneous attack/mine hold.
         press(winId, code, true);
         press(winId, code, false);
+    }
+
+    boolean scrollHotbar(int winId, Pad stick) {
+        int steps = stick.takeHotbarSteps();
+        if (steps == 0) return false;
+        // Keep fast swipes discrete even for clients that use just the sign of each wheel event.
+        int direction = Integer.signum(steps);
+        for (int i = 0; i < Math.abs(steps); i++) out.wheel(winId, direction);
+        return true;
     }
 
     private void press(int winId, int code, boolean down) {
@@ -83,12 +89,6 @@ final class MinecraftGamepadLogic {
         press(winId, TrackpadLogic.BTN_RIGHT, pad.pad(Control.LT).pressed());
         press(winId, TrackpadLogic.BTN_MIDDLE, pad.pad(Control.R3).pressed());
 
-        int slot = pad.pad(Control.HOTBAR).slot();
-        if (heldSlot != slot) {
-            if (heldSlot != 0) press(winId, KEY_1 + heldSlot - 1, false);
-            if (slot != 0) press(winId, KEY_1 + slot - 1, true);
-            heldSlot = slot;
-        }
-        return changed;
+        return scrollHotbar(winId, pad.pad(Control.HOTBAR)) || changed;
     }
 }

@@ -47,15 +47,11 @@ final class MinecraftGamepadLayout {
         p.place(Control.R3, x, top + 80*s + 2*step, 19*s);
         p.place(Control.A, x, top + 219*s + extra, 28*s);
 
-        float bottom = top + 278*s + extra;
-        float bar = Math.min(270*s, w/2 - 118*s);
-        p.place(Control.LB, w/2 - bar - 57*s, bottom, 24*s);
-        p.place(Control.HOTBAR, w/2, bottom, bar, 23*s);
-        p.place(Control.RB, w/2 + bar + 57*s, bottom, 24*s);
+        p.place(Control.HOTBAR, w/2, top + 280*s + extra, 114*s, 26*s);
     }
 
     private static void portrait(PhoneGamepadLogic p, float w, float h, float handle, float s) {
-        // Keep both thumbs on the same row, with action keys and the full-width hotbar below.
+        // Keep both thumbs on the same row, with action keys and the hotbar stick below.
         float extra = Math.min(h - 540*s, 166*s);
         float top = handle + (h - 540*s - extra) * .70f;
         float row = top + 28*s;
@@ -77,8 +73,6 @@ final class MinecraftGamepadLayout {
         p.place(Control.A, w*.62f, actions + 26*s, 23*s);
         p.place(Control.LOOK_MODE, w*.855f, actions - 26*s, 23*s);
         p.place(Control.LOOK_SPEED, w*.855f, actions + 26*s, 23*s);
-        p.place(Control.LB, w*.26f, actions + 80*s, 24*s);
-        p.place(Control.RB, w*.74f, actions + 80*s, 24*s);
-        p.place(Control.HOTBAR, w/2, actions + 138*s, w*.47f, 26*s);
+        p.place(Control.HOTBAR, w/2, actions + 118*s, 114*s, 26*s);
     }
 }
