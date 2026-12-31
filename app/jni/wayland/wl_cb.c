@@ -125,11 +125,11 @@ void queue_cb(enum cb_kind kind, int win_id, const char *a, const char *b) {
     if (b) snprintf(cb->b, sizeof(cb->b), "%s", b);
 }
 
-void queue_cb_open(const struct wl_win *w, pid_t pid) {
-    struct java_cb *cb = alloc_cb(CB_OPEN, w->win_id);
+void queue_cb_open(int id, const char *title, const char *app_id, pid_t pid) {
+    struct java_cb *cb = alloc_cb(CB_OPEN, id);
     if (!cb) return;
-    snprintf(cb->a, sizeof(cb->a), "%s", w->title[0] ? w->title : "Linux");
-    snprintf(cb->b, sizeof(cb->b), "%s", w->app_id);
+    snprintf(cb->a, sizeof(cb->a), "%s", title && *title ? title : "Linux");
+    snprintf(cb->b, sizeof(cb->b), "%s", app_id ? app_id : "");
     cb->i0 = pid;
 }
 

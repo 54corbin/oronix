@@ -1,0 +1,492 @@
+/* The Java compositor thread owns all Wayland objects, from prepare to finish. */
+#define _GNU_SOURCE
+#include "host.h"
+#include "input.h"
+#include "present.h"
+#include "wlgpu.h"
+#include "wl_log.h"
+#include <drm_fourcc.h>
+#include <errno.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_text_input_v3.h>
+#include <wlr/types/wlr_data_device.h>
+#include <sys/eventfd.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <wlr/interfaces/wlr_output.h>
+#include <wlr/types/wlr_linux_dmabuf_v1.h>
+#include <wlr/types/wlr_shm.h>
+#include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_xdg_decoration_v1.h>
+
+#define LOG(...) wl_log_write(ANDROID_LOG_INFO, "OronixWL", __VA_ARGS__)
+
+struct layer {
+    struct up_layer display;
+    struct wlr_surface *surface;
+    struct wlr_buffer *pending;
+    struct wl_listener commit, unmap, destroy;
+    int x, y, w, h, z;
+};
+
+struct window {
+    struct wl_list link;
+    struct wlr_xdg_toplevel *top;
+    struct wl_listener title, app, parent, maximize, fullscreen, destroy;
+    int id, w, h, logical_w, logical_h, client_w, client_h;
+    ANativeWindow *target;
+    float hz;
+    bool focused, armed;
+    int64_t vsync;
+    unsigned frames;
+    uint32_t ime_serial;
+    bool ime_enabled;
+};
+
+static struct {
+    struct wl_display *display;
+    struct wl_event_loop *loop;
+    struct wl_event_source *listen, *wake;
+    struct wlr_output output;
+    struct wlr_xdg_decoration_manager_v1 *decos;
+    struct up_input input;
+    struct wl_listener surface, top;
+    struct wl_list windows;
+    int error;
+    bool output_ready, input_ready;
+} server;
+const char *shm_path;
+
+static void listen_to(struct wl_signal *signal, struct wl_listener *listener, wl_notify_func_t fn) {
+    listener->notify = fn;
+    wl_signal_add(signal, listener);
+}
+
+static void configure(struct window *w) {
+    struct wlr_xdg_surface *base = w->top->base;
+    if (!base->initialized || !w->target) return;
+    struct wlr_xdg_toplevel_decoration_v1 *deco;
+    wl_list_for_each(deco, &server.decos->decorations, link) {
+        if (deco->toplevel == w->top)
+            wlr_xdg_toplevel_decoration_v1_set_mode(deco, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    }
+    wlr_xdg_toplevel_set_size(w->top, w->logical_w, w->logical_h);
+    wlr_xdg_toplevel_set_maximized(w->top, w->logical_w > 0);
+    wlr_xdg_toplevel_set_activated(w->top, w->focused);
+}
+
+static void parent_changed(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct window *w = wl_container_of(listener, w, parent);
+    struct window *parent = w->top->parent ? w->top->parent->base->data : NULL;
+    up_notify(w->id, CB_PARENT, NULL, parent ? parent->id : 0, 0);
+}
+
+static void committed(struct wl_listener *listener, void *data) {
+    struct layer *layer = wl_container_of(listener, layer, commit);
+    struct wlr_surface *s = data;
+    struct wlr_xdg_surface *xdg = wlr_xdg_surface_try_from_wlr_surface(s);
+    if (xdg && xdg->role_resource && xdg->initial_commit) {
+        if (xdg->role == WLR_XDG_SURFACE_ROLE_POPUP) {
+            wlr_xdg_surface_schedule_configure(xdg);
+        } else if (xdg->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL) {
+            struct window *w = xdg->data;
+            if (!w) return;
+            if (!w->id) {
+                pid_t pid;
+                wl_client_get_credentials(wl_resource_get_client(s->resource), &pid, NULL, NULL);
+                w->id = up_open(pid, w->top->title, w->top->app_id);
+                if (!w->id) { wl_resource_post_no_memory(s->resource); return; }
+                LOG("wlroots open id=%d pid=%d", w->id, pid);
+                if (w->top->parent) parent_changed(&w->parent, NULL);
+            }
+            configure(w);
+        }
+    }
+    if (!xdg && !wlr_subsurface_try_from_wlr_surface(s)) return;
+    if (s->current.buffer || !wlr_surface_has_buffer(s)) {
+        wlr_buffer_unlock(layer->pending);
+        layer->pending = s->current.buffer ? wlr_buffer_lock(s->current.buffer) : NULL;
+    }
+}
+
+static void clear_layer(struct layer *layer) {
+    wlr_buffer_unlock(layer->pending);
+    layer->pending = NULL;
+    up_retire(&layer->display);
+    layer->z = 0;
+}
+
+static void unmapped(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct layer *layer = wl_container_of(listener, layer, unmap);
+    struct wlr_surface *s = layer->surface;
+    if (server.input.seat->keyboard_state.focused_surface == s) up_focus(&server.input, NULL);
+    if (server.input.seat->pointer_state.focused_surface == s)
+        up_pointer(&server.input, NULL, UP_PTR_LEAVE, 0, 0, 0, 0);
+    struct wlr_subsurface *sub = wlr_subsurface_try_from_wlr_surface(s);
+    if (sub && sub->parent && !sub->parent->mapped) {
+        // Ancestor unmap leaves this child's applied buffer intact.
+        if (layer->display.gpu) wlgpu_win_detach(layer->display.gpu);
+        layer->z = 0;
+    } else clear_layer(layer);
+}
+
+static void surface_destroyed(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct layer *layer = wl_container_of(listener, layer, destroy);
+    wl_list_remove(&layer->unmap.link);
+    wl_list_remove(&layer->commit.link);
+    wl_list_remove(&layer->destroy.link);
+    clear_layer(layer);
+    free(layer);
+}
+
+static void new_surface(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_surface *s = data;
+    struct layer *layer = calloc(1, sizeof(*layer));
+    if (!layer) { wl_resource_post_no_memory(s->resource); return; }
+    s->data = layer;
+    layer->surface = s;
+    wlr_surface_set_preferred_buffer_scale(s, (int)server.output.scale);
+    listen_to(&s->events.commit, &layer->commit, committed);
+    listen_to(&s->events.unmap, &layer->unmap, unmapped);
+    listen_to(&s->events.destroy, &layer->destroy, surface_destroyed);
+}
+
+static void title_changed(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct window *w = wl_container_of(listener, w, title);
+    up_notify(w->id, CB_TITLE, w->top->title, 0, 0);
+}
+
+static void app_changed(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct window *w = wl_container_of(listener, w, app);
+    up_notify(w->id, CB_APP_ID, w->top->app_id, 0, 0);
+}
+
+static void maximize(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct window *w = wl_container_of(listener, w, maximize);
+    configure(w);
+}
+
+static void fullscreen(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct window *w = wl_container_of(listener, w, fullscreen);
+    configure(w);
+}
+
+static void top_destroyed(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct window *w = wl_container_of(listener, w, destroy);
+    w->top->base->data = NULL;
+    wl_list_remove(&w->title.link);
+    wl_list_remove(&w->app.link);
+    wl_list_remove(&w->parent.link);
+    wl_list_remove(&w->maximize.link);
+    wl_list_remove(&w->fullscreen.link);
+    wl_list_remove(&w->destroy.link);
+    wl_list_remove(&w->link);
+    if (w->id) {
+        up_notify(w->id, CB_CLOSE, NULL, 0, 0);
+        LOG("wlroots close id=%d frames=%u", w->id, w->frames);
+    }
+    if (w->target) ANativeWindow_release(w->target);
+    free(w);
+}
+
+static void new_top(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_xdg_toplevel *top = data;
+    struct window *w = calloc(1, sizeof(*w));
+    if (!w) { wl_resource_post_no_memory(top->resource); return; }
+    top->base->data = w;
+    w->top = top;
+    w->hz = server.output.refresh / 1000.f;
+    wl_list_insert(&server.windows, &w->link);
+    listen_to(&top->events.destroy, &w->destroy, top_destroyed);
+    listen_to(&top->events.set_title, &w->title, title_changed);
+    listen_to(&top->events.set_app_id, &w->app, app_changed);
+    listen_to(&top->events.set_parent, &w->parent, parent_changed);
+    listen_to(&top->events.request_maximize, &w->maximize, maximize);
+    listen_to(&top->events.request_fullscreen, &w->fullscreen, fullscreen);
+}
+
+struct traversal {
+    struct window *win;
+    int z;
+    bool request;
+};
+
+static void draw(struct wlr_surface *s, int sx, int sy, void *data) {
+    struct traversal *t = data;
+    struct window *win = t->win;
+    struct layer *l = s->data;
+    if (!l || !s->mapped) return;
+    if (!l->z) wlr_surface_send_enter(s, &server.output);
+    const struct wlr_box *box = &win->top->base->geometry;
+    double dx = (double)win->w / win->client_w, dy = (double)win->h / win->client_h;
+    int x = lround((sx - (double)box->x) * dx), y = lround((sy - (double)box->y) * dy);
+    int width = lround(s->current.width * dx), height = lround(s->current.height * dy);
+    int z = ++t->z;
+    if (l->pending) {
+        int rc = up_present(&l->display, server.loop, l->pending, win->target,
+                            x, y, width, height, z, win->hz);
+        if (!rc) { t->request = true; return; }
+        if (rc < 0) {
+            wl_client_post_implementation_error(wl_resource_get_client(s->resource), "unsupported buffer or presentation failure");
+            return;
+        }
+        wlr_buffer_unlock(l->pending);
+        l->pending = NULL;
+        if (s == win->top->base->surface && ++win->frames == 1)
+            LOG("wlroots first frame id=%d size=%dx%d", win->id, width, height);
+    } else if (l->display.gpu && (x != l->x || y != l->y || width != l->w || height != l->h || z != l->z)) {
+        struct wlgpu_win *gpu = l->display.gpu;
+        wlgpu_win_set_rect(gpu, wlgpu_win_detach_gen(gpu), win->target, x, y, width, height, z, 1);
+    }
+    l->x = x; l->y = y; l->w = width; l->h = height; l->z = z;
+    if (!wl_list_empty(&s->current.frame_callback_list)) {
+        if (win->vsync > 0) {
+            struct timespec ts = { win->vsync / 1000000000, win->vsync % 1000000000 };
+            wlr_surface_send_frame_done(s, &ts);
+        } else t->request = true;
+    }
+}
+
+static void publish_input(struct window *w, struct wlr_xdg_surface *base) {
+    struct up_ime_state ime = { .width = -1, .height = -1 };
+    struct wlr_text_input_v3 *ti = server.input.active_ti;
+    if (base->surface->mapped && ti && up_has_text(&server.input, base->surface, true)) {
+        const struct wlr_text_input_v3_state *st = &ti->current;
+        ime.enabled = true;
+        ime.update = !w->ime_enabled || ti->current_serial != w->ime_serial;
+        w->ime_serial = ti->current_serial;
+        ime.hint = st->content_type.hint;
+        ime.purpose = st->content_type.purpose;
+        ime.surrounding = st->surrounding.text;
+        ime.cursor = st->surrounding.cursor;
+        ime.anchor = st->surrounding.anchor;
+        ime.cause = st->text_change_cause;
+        if ((st->features & WLR_TEXT_INPUT_V3_FEATURE_CURSOR_RECTANGLE) &&
+            base->geometry.width > 0 && base->geometry.height > 0) {
+            double dx = (double)w->w / base->geometry.width, dy = (double)w->h / base->geometry.height;
+            ime.x = lround((st->cursor_rectangle.x - (double)base->geometry.x) * dx);
+            ime.y = lround((st->cursor_rectangle.y - (double)base->geometry.y) * dy);
+            ime.width = lround(st->cursor_rectangle.width * dx);
+            ime.height = lround(st->cursor_rectangle.height * dy);
+        }
+    }
+    w->ime_enabled = ime.enabled;
+    up_state(w->id, up_has_text(&server.input, base->surface, false),
+             base->surface->mapped && !wl_list_empty(&base->popups), &ime);
+}
+
+void up_render(void) {
+    struct window *w;
+    wl_list_for_each(w, &server.windows, link) {
+        struct wlr_xdg_surface *base = w->top->base;
+        if (!w->id) continue;
+        bool mapped = base->surface->mapped;
+        publish_input(w, base);
+        if (!w->target || !mapped || base->geometry.width <= 0 || base->geometry.height <= 0) continue;
+        if (w->client_w != base->geometry.width || w->client_h != base->geometry.height) {
+            w->client_w = base->geometry.width;
+            w->client_h = base->geometry.height;
+            up_notify(w->id, CB_CLIENT_SIZE, NULL, w->client_w, w->client_h);
+        }
+        if (w->focused && server.input.seat->keyboard_state.focused_surface != base->surface)
+            up_focus(&server.input, base->surface);
+        struct traversal t = { .win = w };
+        wlr_xdg_surface_for_each_surface(base, draw, &t);
+        w->vsync = 0;
+        if (t.request && !w->armed) {
+            w->armed = true;
+            up_notify(w->id, CB_VSYNC, NULL, 0, 0);
+        }
+    }
+    // A failed flush can destroy clients and enqueue CLOSE. Drain Java after it.
+    wl_event_loop_dispatch_idle(server.loop);
+    wl_display_flush_clients(server.display);
+}
+
+static void detach(struct wlr_surface *s, int x, int y, void *data) {
+    (void)x; (void)y; (void)data;
+    struct layer *l = s->data;
+    if (!l || !l->display.gpu) return;
+    wlgpu_win_detach(l->display.gpu);
+    l->z = 0;
+}
+
+void up_apply(struct up_cmd *cmd) {
+    struct window *w;
+    wl_list_for_each(w, &server.windows, link) {
+        if (w->id != cmd->id) continue;
+        struct wlr_xdg_surface *base = w->top->base;
+        switch (cmd->type) {
+        case UP_TARGET: {
+            bool resized = w->logical_w != cmd->logical_w || w->logical_h != cmd->logical_h;
+            if (w->target != cmd->target) {
+                wlr_xdg_surface_for_each_surface(base, detach, NULL);
+                w->armed = false;
+                w->vsync = 0;
+            }
+            if (w->target) ANativeWindow_release(w->target);
+            w->target = cmd->target;
+            cmd->target = NULL;
+            if (!w->target) break;
+            w->w = cmd->width;
+            w->h = cmd->height;
+            w->logical_w = cmd->logical_w;
+            w->logical_h = cmd->logical_h;
+            if (resized || !base->configured) configure(w);
+            break;
+        }
+        case UP_VSYNC:
+            if (w->armed) w->vsync = cmd->ns;
+            w->armed = false;
+            break;
+        case UP_HZ:
+            if (cmd->x >= 24 && cmd->x <= 480) w->hz = cmd->x;
+            break;
+        case UP_CLOSE:
+            wlr_xdg_toplevel_send_close(w->top);
+            break;
+        case UP_FOCUS:
+            if (cmd->a) {
+                struct window *old;
+                wl_list_for_each(old, &server.windows, link) {
+                    if (old != w && old->focused) { old->focused = false; configure(old); }
+                }
+            } else if (w->focused) up_focus(&server.input, NULL);
+            w->focused = cmd->a;
+            configure(w);
+            break;
+        case UP_DISMISS:
+            while (!wl_list_empty(&base->popups)) {
+                struct wlr_xdg_popup *popup = wl_container_of(base->popups.next, popup, link);
+                wlr_xdg_popup_destroy(popup);
+            }
+            break;
+        case UP_KEY:
+            if (w->focused && base->surface->mapped)
+                up_key(&server.input, cmd->ms, cmd->a, cmd->b, cmd->c, cmd->d);
+            break;
+        case UP_IME:
+            if (w->focused && base->surface->mapped)
+                up_ime(&server.input, cmd->a, cmd->b, cmd->commit, cmd->preedit, cmd->c);
+            break;
+        case UP_POINTER:
+            if (base->surface->mapped && w->target && w->w && w->h) {
+                double sx = cmd->x, sy = cmd->y;
+                struct wlr_surface *hit = NULL;
+                if (cmd->a != UP_PTR_AXIS && cmd->a != UP_PTR_LEAVE)
+                    hit = wlr_xdg_surface_surface_at(base, base->geometry.x + sx * w->client_w / w->w,
+                        base->geometry.y + sy * w->client_h / w->h, &sx, &sy);
+                up_pointer(&server.input, hit, cmd->a, cmd->ms, sx, sy, cmd->b);
+            }
+            break;
+        }
+        return;
+    }
+}
+
+/* No output-wide swapchain. Android owns display modes and per-window layers. */
+static bool commit_output(struct wlr_output *output, const struct wlr_output_state *state) {
+    (void)output;
+    return state->committed == 0;
+}
+
+static int accept_peer(int fd, uint32_t mask, void *data) {
+    (void)data;
+    if (mask & (WL_EVENT_ERROR | WL_EVENT_HANGUP)) { server.error = EIO; return 0; }
+    int peer = accept4(fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+    if (peer >= 0) {
+        if (wl_list_length(wl_display_get_client_list(server.display)) >= 32 ||
+            !wl_client_create(server.display, peer)) close(peer);
+    } else if (errno != EINTR && errno != EAGAIN && errno != ECONNABORTED) server.error = errno;
+    return 0;
+}
+
+static int woken(int fd, uint32_t mask, void *data) {
+    (void)data;
+    if (mask & (WL_EVENT_ERROR | WL_EVENT_HANGUP)) { server.error = EIO; return 0; }
+    eventfd_t value;
+    if (eventfd_read(fd, &value) < 0 && errno != EINTR && errno != EAGAIN) server.error = errno;
+    return 0;
+}
+
+bool up_prepare(int listener, int wake, int keymap, const char *path,
+                int w, int h, int mm_w, int mm_h, int scale, int mhz) {
+    wl_list_init(&server.windows);
+    shm_path = path;
+    struct wl_display *d = server.display = wl_display_create();
+    if (!d) return false;
+    server.loop = wl_display_get_event_loop(d);
+    server.listen = wl_event_loop_add_fd(server.loop, listener, WL_EVENT_READABLE, accept_peer, NULL);
+    server.wake = wl_event_loop_add_fd(server.loop, wake, WL_EVENT_READABLE, woken, NULL);
+    if (!server.listen || !server.wake) return false;
+    uint32_t formats[] = { DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888 };
+    struct wlr_compositor *comp = wlr_compositor_create(d, 6, NULL);
+    struct wlr_xdg_shell *shell = wlr_xdg_shell_create(d, 3);
+    server.decos = wlr_xdg_decoration_manager_v1_create(d);
+    if (!comp || !shell || !server.decos || !wlr_subcompositor_create(d) ||
+        !wlr_shm_create(d, 1, formats, 2) || !wlr_data_device_manager_create(d) ||
+        !up_input_init(&server.input, d, keymap)) return false;
+    server.input_ready = true;
+    static const struct wlr_output_impl impl = { .commit = commit_output };
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    wlr_output_state_set_enabled(&state, true);
+    wlr_output_state_set_scale(&state, scale > 120 ? ceilf(scale / 120.f) : 1);
+    wlr_output_state_set_custom_mode(&state, w, h, mhz);
+    wlr_output_init(&server.output, NULL, &impl, server.loop, &state);
+    wlr_output_state_finish(&state);
+    server.output_ready = true;
+    server.output.phys_width = mm_w;
+    server.output.phys_height = mm_h;
+    wlr_output_set_name(&server.output, "Android");
+    wlr_output_create_global(&server.output, d);
+    if (!server.output.global) return false;
+    listen_to(&comp->events.new_surface, &server.surface, new_surface);
+    listen_to(&shell->events.new_toplevel, &server.top, new_top);
+
+    if (wlgpu_available()) {
+        struct wlr_linux_dmabuf_feedback_v1 fb = {0};
+        struct wlr_linux_dmabuf_feedback_v1_tranche *t = wlr_linux_dmabuf_feedback_add_tranche(&fb);
+        bool ok = t && wlr_drm_format_set_add(&t->formats, formats[0], DRM_FORMAT_MOD_LINEAR)
+            && wlr_drm_format_set_add(&t->formats, formats[1], DRM_FORMAT_MOD_LINEAR)
+            && wlr_linux_dmabuf_v1_create(d, 3, &fb);
+        wlr_linux_dmabuf_feedback_v1_finish(&fb);
+        if (!ok) return false;
+    }
+    LOG("wlroots ready %dx%d %dmHz dma=%d", w, h, mhz, wlgpu_available());
+    return true;
+}
+
+int up_dispatch(void) {
+    if (wl_event_loop_dispatch(server.loop, -1) < 0 && errno != EINTR) return errno;
+    return server.error;
+}
+
+void up_destroy(void) {
+    if (server.display) {
+        wl_display_destroy_clients(server.display);
+        if (server.input_ready) up_input_finish(&server.input);
+        if (server.output_ready) wlr_output_finish(&server.output);
+        if (server.surface.link.next) wl_list_remove(&server.surface.link);
+        if (server.top.link.next) wl_list_remove(&server.top.link);
+        if (server.listen) wl_event_source_remove(server.listen);
+        if (server.wake) wl_event_source_remove(server.wake);
+        wl_display_destroy(server.display);
+    }
+    shm_path = NULL;
+    memset(&server, 0, sizeof(server));
+    LOG("wlroots stopped");
+}

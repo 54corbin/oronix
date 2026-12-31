@@ -41,7 +41,7 @@ struct server {
 
 // Process lifetime, like wlgpu's callback. A late binder wake carries no object pointer.
 static int wake_fd = -1;
-const char *lab_path; // Pinned until both client threads and the server have stopped.
+const char *shm_path; // Pinned until both client threads and the server have stopped.
 
 void lab_wake(void) {
     int rc;
@@ -282,14 +282,14 @@ JNIEXPORT void JNICALL Java_today_honkai_oronix_waylandlab_LabActivity_runLab(
         s.windows[i].target = ANativeWindow_fromSurface(env, i ? right : left);
     }
     if (!s.display || wake_fd < 0 || !s.windows[0].target || !s.windows[1].target) goto end;
-    lab_path = (*env)->GetStringUTFChars(env, socket_path, NULL);
-    if (!lab_path) goto end;
+    shm_path = (*env)->GetStringUTFChars(env, socket_path, NULL);
+    if (!shm_path) goto end;
     const char *driver = icd ? (*env)->GetStringUTFChars(env, icd, NULL) : NULL;
     bool ready = setup(&s, dma, driver);
     if (driver) (*env)->ReleaseStringUTFChars(env, icd, driver);
     if (!ready) goto end;
     wlgpu_set_wake_cb(lab_wake);
-    if (!connect_peers(&s, lab_path, test)) goto end;
+    if (!connect_peers(&s, shm_path, test)) goto end;
     for (; started < WINDOWS; ++started) {
         if (pthread_create(&threads[started], NULL, lab_client, &test[started]) != 0) goto end;
     }
@@ -308,7 +308,7 @@ end:
     }
     wlgpu_set_wake_cb(NULL);
     if (dma) wlgpu_shutdown();
-    if (lab_path) (*env)->ReleaseStringUTFChars(env, socket_path, lab_path);
-    lab_path = NULL;
+    if (shm_path) (*env)->ReleaseStringUTFChars(env, socket_path, shm_path);
+    shm_path = NULL;
     LOG("stopped");
 }

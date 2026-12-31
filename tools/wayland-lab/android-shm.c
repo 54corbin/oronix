@@ -1,7 +1,7 @@
 // Bionic has no shm_open. The wlroots format table and the read-only client
 // case both need two access modes referring to the *same* file.
 #define _GNU_SOURCE
-#include "lab.h"
+#include <stdbool.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,9 +9,11 @@
 #include <unistd.h>
 #include "util/shm.h"
 
+extern const char *shm_path;
+
 bool allocate_shm_file_pair(size_t size, int *rw_fd, int *ro_fd) {
     char path[256];
-    int n = snprintf(path, sizeof(path), "%s.XXXXXX", lab_path);
+    int n = snprintf(path, sizeof(path), "%s.XXXXXX", shm_path);
     if (n < 0 || (size_t)n >= sizeof(path)) return false;
     int fd = mkostemp(path, O_CLOEXEC);
     if (fd < 0) return false;

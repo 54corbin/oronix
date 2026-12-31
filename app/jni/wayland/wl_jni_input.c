@@ -1,4 +1,7 @@
 #include "wlbridge_priv.h"
+#ifdef ORONIX_WLROOTS
+#include "upstream/host.h"
+#endif
 #include "oronix_wm_proto.h"
 
 /* --- JNI exports: pointer, tablet, touch, keyboard & IME input --- */
@@ -372,6 +375,9 @@ void wl_input_route_pointer_logical_c(int win_id, int popup_id, int orwm_kind,
 JNIEXPORT void JNICALL
 Java_today_honkai_oronix_WaylandServer_nativePointer(JNIEnv *env, jclass cls, jint winId, jint popupId,
                                                      jint kind, jint timeMs, jfloat x, jfloat y, jint arg) {
+#ifdef ORONIX_WLROOTS
+    up_post((struct up_cmd){ .id = winId, .type = UP_POINTER, .a = kind, .b = arg, .ms = timeMs, .x = x, .y = y }); return;
+#endif
     (void)env; (void)cls;
     /* kind: 0=motion, 1=down(arg=btn), 2=up(arg=btn), 3=axis(x=v,y=h), 4=leave, 5=rel_down, 6=rel_up */
     struct cursor_fast_move_snap fast_move;
@@ -581,12 +587,18 @@ Java_today_honkai_oronix_WaylandServer_nativeHasTouch(JNIEnv *env, jclass cls, j
 
 JNIEXPORT jboolean JNICALL
 Java_today_honkai_oronix_WaylandServer_nativeHasTextInput(JNIEnv *env, jclass cls, jint winId) {
+#ifdef ORONIX_WLROOTS
+    return up_query(winId, UP_TEXT);
+#endif
     (void)env; (void)cls;
     return client_has_obj(winId, OBJ_TEXT_INPUT);
 }
 
 JNIEXPORT jboolean JNICALL
 Java_today_honkai_oronix_WaylandServer_nativeHasActiveTextInput(JNIEnv *env, jclass cls, jint winId) {
+#ifdef ORONIX_WLROOTS
+    return up_query(winId, UP_ACTIVE);
+#endif
     (void)env; (void)cls;
     jboolean active = JNI_FALSE;
     pthread_mutex_lock(&g_lock);
@@ -1156,6 +1168,9 @@ JNIEXPORT void JNICALL
 Java_today_honkai_oronix_WaylandServer_nativeKey(JNIEnv *env, jclass cls, jint winId,
                                                  jint timeMs, jint evdevKey, jint state,
                                                  jint modsDepressed, jint modsLocked) {
+#ifdef ORONIX_WLROOTS
+    up_post((struct up_cmd){ .id = winId, .type = UP_KEY, .a = evdevKey, .b = state, .c = modsDepressed, .d = modsLocked, .ms = timeMs }); return;
+#endif
     (void)env; (void)cls;
     wl_input_route_key_c((int)winId, (uint32_t)timeMs, (int)evdevKey, (int)state,
                          (int)modsDepressed, (int)modsLocked);
@@ -1217,6 +1232,9 @@ Java_today_honkai_oronix_WaylandServer_nativeImeUpdate(JNIEnv *env, jclass cls, 
                                                        jint delBefore, jint delAfter,
                                                        jbyteArray jCommit, jbyteArray jPreedit,
                                                        jint preeditCursor) {
+#ifdef ORONIX_WLROOTS
+    up_text(env, winId, delBefore, delAfter, jCommit, jPreedit, preeditCursor); return;
+#endif
     (void)cls;
     jbyte *cbuf = NULL, *pbuf = NULL;
     size_t clen = 0, plen = 0;

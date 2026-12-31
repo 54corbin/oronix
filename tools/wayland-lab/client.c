@@ -153,16 +153,20 @@ out:
     return buf;
 }
 
-static bool configure_round(struct peer *p, int round) {
+static bool configure_round(struct peer *p, int round, bool external) {
     if (round) {
         wl_surface_attach(p->surface, NULL, 0, 0);
         wl_surface_commit(p->surface);
-        if (wl_display_roundtrip(p->display) < 0 || p->configures != round) return false;
+        if (wl_display_roundtrip(p->display) < 0 || (!external && p->configures != round)) return false;
     }
+    int before = p->configures;
     p->width = p->height = 0;
     zxdg_toplevel_decoration_v1_set_mode(p->deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
     wl_surface_commit(p->surface);
-    while (p->configures == round) if (wl_display_dispatch(p->display) < 0) return false;
+    while (p->configures == before) if (wl_display_dispatch(p->display) < 0) return false;
+    // The service may also configure focus, and supplies the Activity layout.
+    if (external) return p->width > 0 && p->height > 0 &&
+        p->mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
     return p->configures == round + 1 && p->width == SIDE && p->height == SIDE &&
         p->mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
 }
@@ -223,7 +227,7 @@ void *lab_client(void *data) {
     int id = test->index;
     bool ok = open_peer(&p, test->fd);
     for (int r = 0; r < ROUNDS && ok; ++r) {
-        ok = configure_round(&p, r) && draw(&p, r, colors[r][id], test->dma);
+        ok = configure_round(&p, r, test->external) && draw(&p, r, colors[r][id], test->dma);
         LOG("client=%d round=%d %s configures=%d done=%d releases=%d error=%d",
             id, r, test->dma ? "DMA-BUF" : r == 1 ? "SHM-RO" : "SHM",
             p.configures, p.done, p.releases, wl_display_get_error(p.display));
@@ -242,9 +246,9 @@ void *lab_client(void *data) {
         LOG("client=%d stream=%d elapsed=%.1fms done=%d releases=%d", id, STREAM, ms, p.done, p.releases);
     }
     atomic_store(&test->result, ok ? 1 : -1);
-    lab_wake();
+    if (!test->external) lab_wake();
     // Keep the final frame visible until the activity releases its windows.
-    if (ok) while (wl_display_dispatch(p.display) >= 0) {}
+    if (ok && !test->external) while (wl_display_dispatch(p.display) >= 0) {}
     close_peer(&p);
     return NULL;
 }

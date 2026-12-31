@@ -462,7 +462,7 @@ static void test_wake_and_failure(void) {
             assert(!fail_realloc);
         } else {
             pause_string = fault == CANCEL;
-            if (fault != COPY) queue_cb_open(&(struct wl_win){ .win_id = 1 }, getpid());
+            if (fault != COPY) queue_cb_open(1, "", "", getpid());
             fail_malloc = fault == COPY;
             queue_cb_bytes(CB_IME_SURR, 1, (const uint8_t *)"abc", 3, 0, 3, 0);
             assert(!fail_malloc);

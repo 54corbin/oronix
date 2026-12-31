@@ -1,4 +1,7 @@
 #include "wlbridge_priv.h"
+#ifdef ORONIX_WLROOTS
+#include "upstream/host.h"
+#endif
 #include "wl_wm_ipc.h"
 
 #ifdef WL_TEST_FAKE_SURFACE_CAST
@@ -303,6 +306,9 @@ Java_today_honkai_oronix_WaylandServer_nativePrepare(JNIEnv *env, jclass cls, js
     if (g_keymap_fd < 0) g_keymap_fd = wl_create_keymap_fd_ex(g_sock_path, 1);
     if (g_keymap_fd < 0) goto io_error;
     wlgpu_set_wake_cb(wake_server);
+#ifdef ORONIX_WLROOTS
+    if (!up_prepare(g_listen_fd, g_wake_fd, g_keymap_fd, g_sock_path, w, h, mmW, mmH, scale, refreshMhz)) goto fail;
+#endif
 
     pthread_mutex_lock(&g_lock);
     g_disp_w = w > 0 ? w : 1920;
@@ -325,6 +331,9 @@ fail:
 
 JNIEXPORT jint JNICALL
 Java_today_honkai_oronix_WaylandServer_nativeLoop(JNIEnv *env, jclass cls) {
+#ifdef ORONIX_WLROOTS
+    return up_loop(env);
+#endif
     (void)cls;
     return server_loop(env);
 }
@@ -350,6 +359,9 @@ Java_today_honkai_oronix_WaylandServer_nativeFinish(JNIEnv *env, jclass cls) {
 
     int error = 0;
     if (g_wake_fd >= 0) {
+#ifdef ORONIX_WLROOTS
+    up_finish();
+#endif
         wl_wm_ipc_stop();
         pthread_mutex_lock(&g_lock);
         for (int i = 0; i < MAX_CLIENTS; i++) client_destroy(i);
@@ -409,6 +421,9 @@ Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
     jint dispW, jint dispH, jint virtW, jint virtH, jint scale, jint flags) {
     (void)cls;
     ANativeWindow *nw = wl_from_surface(env, jSurface);
+#ifdef ORONIX_WLROOTS
+    return up_target(winId, nw, NULL, dispW, dispH, virtW, virtH, scale, flags);
+#endif
     struct gw_list det;
     gw_list_init(&det);
 
@@ -687,6 +702,9 @@ static jboolean detach_surface_impl(jint winId, ANativeWindow *expected_nw, int 
 
 JNIEXPORT void JNICALL
 Java_today_honkai_oronix_WaylandServer_nativeDetachSurface(JNIEnv *env, jclass cls, jint winId) {
+#ifdef ORONIX_WLROOTS
+    up_target(winId, NULL, NULL, 0, 0, 0, 0, 0, 0); return;
+#endif
     (void)env; (void)cls;
     (void)detach_surface_impl(winId, NULL, 0);
 }
@@ -697,6 +715,9 @@ Java_today_honkai_oronix_WaylandServer_nativeDetachSurfaceIfMatch(
     (void)cls;
     ANativeWindow *expected_nw = wl_from_surface(env, expectedSurface);
     if (!expected_nw) return JNI_FALSE;
+#ifdef ORONIX_WLROOTS
+    return up_target(winId, NULL, expected_nw, 0, 0, 0, 0, 0, 0);
+#endif
     return detach_surface_impl(winId, expected_nw, 1);
 }
 
@@ -1420,6 +1441,9 @@ Java_today_honkai_oronix_WaylandServer_nativeUpdateDisplayInfo(
 
 JNIEXPORT jboolean JNICALL
 Java_today_honkai_oronix_WaylandServer_nativeDismissPopups(JNIEnv *env, jclass cls, jint winId) {
+#ifdef ORONIX_WLROOTS
+    return up_dismiss(winId);
+#endif
     (void)env; (void)cls;
     struct gw_list det;
     gw_list_init(&det);
@@ -1439,6 +1463,9 @@ Java_today_honkai_oronix_WaylandServer_nativeDismissPopups(JNIEnv *env, jclass c
 
 JNIEXPORT void JNICALL
 Java_today_honkai_oronix_WaylandServer_nativeSetFocus(JNIEnv *env, jclass cls, jint winId, jboolean focused) {
+#ifdef ORONIX_WLROOTS
+    up_post((struct up_cmd){ .id = winId, .type = UP_FOCUS, .a = focused }); return;
+#endif
     (void)env; (void)cls;
     struct gw_list det;
     gw_list_init(&det);
@@ -1520,6 +1547,9 @@ Java_today_honkai_oronix_WaylandServer_nativeSetFocus(JNIEnv *env, jclass cls, j
 JNIEXPORT void JNICALL
 Java_today_honkai_oronix_WaylandServer_nativeSetWindowRefreshRate(JNIEnv *env, jclass cls,
                                                                   jint winId, jfloat refreshHz) {
+#ifdef ORONIX_WLROOTS
+    up_post((struct up_cmd){ .id = winId, .type = UP_HZ, .x = refreshHz }); return;
+#endif
     (void)env; (void)cls;
     float hz = (refreshHz >= 24.0f && refreshHz <= 480.0f) ? (float)refreshHz : 0.0f;
     pthread_mutex_lock(&g_lock);
@@ -1539,6 +1569,9 @@ Java_today_honkai_oronix_WaylandServer_nativeSetWindowRefreshRate(JNIEnv *env, j
 
 JNIEXPORT void JNICALL
 Java_today_honkai_oronix_WaylandServer_nativeRequestClose(JNIEnv *env, jclass cls, jint winId) {
+#ifdef ORONIX_WLROOTS
+    up_post((struct up_cmd){ .id = winId, .type = UP_CLOSE }); return;
+#endif
     (void)env; (void)cls;
     pthread_mutex_lock(&g_lock);
     struct wl_win *win = find_win(winId);
@@ -1555,6 +1588,9 @@ Java_today_honkai_oronix_WaylandServer_nativeRequestClose(JNIEnv *env, jclass cl
 
 JNIEXPORT void JNICALL
 Java_today_honkai_oronix_WaylandServer_nativeVsync(JNIEnv *env, jclass cls, jint winId, jlong frameTimeNanos) {
+#ifdef ORONIX_WLROOTS
+    up_post((struct up_cmd){ .id = winId, .type = UP_VSYNC, .ns = frameTimeNanos }); return;
+#endif
     (void)env; (void)cls;
     pthread_mutex_lock(&g_lock);
     struct wl_win *win = find_win(winId);
@@ -1568,6 +1604,9 @@ Java_today_honkai_oronix_WaylandServer_nativeVsync(JNIEnv *env, jclass cls, jint
 
 JNIEXPORT jint JNICALL
 Java_today_honkai_oronix_WaylandServer_nativeClientPid(JNIEnv *env, jclass cls, jint winId) {
+#ifdef ORONIX_WLROOTS
+    return up_query(winId, UP_PID);
+#endif
     (void)env; (void)cls;
     jint pid = 0;
     pthread_mutex_lock(&g_lock);

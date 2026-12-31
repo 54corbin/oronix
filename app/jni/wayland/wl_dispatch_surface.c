@@ -48,7 +48,7 @@ void frame_cb_queue_cancel(struct wl_client *c, struct wl_frame_cb_queue *q) {
 static void begin_toplevel(struct wl_client *c, struct wl_surf *s, struct wl_win *w) {
     if (!w->host_opened) {
         w->host_opened = 1;
-        queue_cb_open(w, c->pid);
+        queue_cb_open(w->win_id, w->title, w->app_id, c->pid);
         if (w->parent_win_id > 0) {
             queue_cb_ints(CB_PARENT, w->win_id, w->parent_win_id, 0, 0, 0, 0);
         }

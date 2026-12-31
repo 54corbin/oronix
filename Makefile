@@ -197,6 +197,11 @@ wayland-lab:
 	ANDROID_JAR="$(ANDROID_JAR)" WAYLAND_SCANNER="$(WAYLAND_SCANNER)" \
 	bash tools/wayland-lab/build.sh $(WLBRIDGE_GPU_SRCS)
 
+# Full app with a separate application ID and a wlroots-backed libwlbridge.
+.PHONY: wayland-pilot
+wayland-pilot:
+	+NDK_BIN="$(NDK_BIN)" WAYLAND_SCANNER="$(WAYLAND_SCANNER)" MAKE="$(MAKE)" bash tools/wayland-lab/pilot.sh
+
 # Optional real-socket probes. Only this target requires Wayland development files.
 WAYLAND_SCANNER ?= wayland-scanner
 WL_CLIENT_DIR := build/host/wl_client
@@ -532,7 +537,7 @@ android-bins: $(JANUX_SRCS) app/jni/pty/ptybridge.c $(PABRIDGE_SRCS) $(PABRIDGE_
 		$(JANUX_ENTRY) -o build/jni/arm64-v8a/libjanux.so
 	"$(NDK_BIN)/aarch64-linux-android29-clang" $(JNI_FLAGS) app/jni/pty/ptybridge.c -o build/jni/arm64-v8a/libptybridge.so
 	"$(NDK_BIN)/aarch64-linux-android29-clang" $(JNI_FLAGS) $(PA_INC) $(PABRIDGE_SRCS) -laaudio -llog -ldl -o build/jni/arm64-v8a/libpabridge.so
-	"$(NDK_BIN)/aarch64-linux-android29-clang" $(JNI_FLAGS) $(WL_INC) $(WLBRIDGE_SRCS) -landroid -llog -ldl -o build/jni/arm64-v8a/libwlbridge.so
+	"$(NDK_BIN)/aarch64-linux-android29-clang" $(JNI_FLAGS) $(WL_INC) $(WLBRIDGE_SRCS) $(WL_LIBS) -landroid -llog -ldl -o build/jni/arm64-v8a/libwlbridge.so
 	"$(NDK_BIN)/aarch64-linux-android29-clang" $(JNI_FLAGS) $(GP_INC) $(GPBRIDGE_SRCS) -llog -o build/jni/arm64-v8a/libgpbridge.so
 	"$(NDK_BIN)/aarch64-linux-android29-clang" $(GUEST_SHIM_ANDROID_FLAGS) -Wl,-soname,libzinkkopper.so app/jni/gpu/zinkkopper.c -o build/jni/arm64-v8a/libzinkkopper.so
 	"$(NDK_BIN)/aarch64-linux-android29-clang" $(GUEST_SHIM_ANDROID_FLAGS) -fno-builtin -Wl,-Bsymbolic-functions -Wl,-soname,libvgbm.so app/jni/gpu/vgbm.c -o build/jni/arm64-v8a/libvgbm.so
@@ -578,6 +583,7 @@ endif
 		assert not bad, f"missing unversioned global FUNC {bad} in {p}: {syms}"' build/jni/arm64-v8a/libhardware.so
 	@ls -lh build/jni/arm64-v8a/*.so
 
+APK_MANIFEST ?= app/AndroidManifest.xml
 apk: android-bins
 	@rm -rf build/pkg/lib build/classes build/classes-core build/classes-widget build/dex build/gen build/i18n-assets build/res.zip build/base.apk build/aligned.apk build/aapt-rules.pro build/mapping.txt
 	@mkdir -p build/classes build/dex build/gen build/i18n-assets build/pkg/lib/arm64-v8a
@@ -585,7 +591,7 @@ apk: android-bins
 	cp build/jni/arm64-v8a/*.so build/pkg/lib/arm64-v8a/
 	"$(BUILD_TOOLS)/aapt2" compile --dir app/res -o build/res.zip
 	"$(BUILD_TOOLS)/aapt2" link -o build/base.apk -I "$(ANDROID_JAR)" \
-		--manifest app/AndroidManifest.xml -A app/assets -A build/i18n-assets --java build/gen --proguard build/aapt-rules.pro build/res.zip
+		--manifest $(APK_MANIFEST) $(APK_LINK_FLAGS) -A app/assets -A build/i18n-assets --java build/gen --proguard build/aapt-rules.pro build/res.zip
 	@# Each layer compiles against the layers below it only, so a reference upwards does not compile:
 	@# core/ (with I18n and S), then widget/ (with R), then everything else.
 	PATH="$(JAVA_HOME)/bin:$$PATH" javac --release 11 -Xlint:deprecation \
@@ -599,7 +605,7 @@ apk: android-bins
 		-classpath "$(ANDROID_JAR):build/classes-core:build/classes-widget" -d build/classes \
 		$$(find app/java -name '*.java' -not -path 'app/java/today/honkai/oronix/core/*' \
 			-not -path 'app/java/today/honkai/oronix/widget/*' \
-			-not -path app/java/today/honkai/oronix/I18n.java | sort)
+			-not -path app/java/today/honkai/oronix/I18n.java | sort) $(APK_EXTRA_JAVA)
 	cp -R build/classes-core/. build/classes-widget/. build/classes/
 	@rm -f build/classes/today/honkai/oronix/S.class
 ifeq ($(USE_R8),1)

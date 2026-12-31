@@ -17,3 +17,13 @@
 +	if (flags & WLR_BUFFER_DATA_PTR_ACCESS_WRITE) {
 +		return false;
 +	}
+--- wlr_seat_keyboard.c
++++ wlr_seat_keyboard.c
+@@ -128 +128,3 @@
+-		seat->keyboard_state.keyboard->keymap != keyboard->keymap;
++		seat->keyboard_state.keyboard->keymap != keyboard->keymap ||
++		seat->keyboard_state.keyboard->keymap_fd != keyboard->keymap_fd ||
++		seat->keyboard_state.keyboard->keymap_size != keyboard->keymap_size;
+@@ -348 +350 @@
+-	if (keyboard->keymap != NULL) {
++	if (keyboard->keymap_fd >= 0 && keyboard->keymap_size > 0) {

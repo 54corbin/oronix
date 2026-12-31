@@ -136,7 +136,7 @@ int server_loop(JNIEnv *env);
 int cb_init_mids(JNIEnv *env, jclass cls);
 int cb_fatal_locked(void);
 void cb_reset_on_stop(void);
-void queue_cb_open(const struct wl_win *w, pid_t pid);
+void queue_cb_open(int id, const char *title, const char *app_id, pid_t pid);
 void queue_cb_wm(enum cb_kind kind, int64_t owner_token, int arg, int32_t value, const char *name);
 void queue_cb(enum cb_kind kind, int win_id, const char *a, const char *b);
 void queue_cb_ints(enum cb_kind kind, int win_id, int32_t i0, int32_t i1, int32_t i2, int32_t i3, int32_t i4);

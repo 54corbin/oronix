@@ -19,7 +19,7 @@ sed -e 's/@PIXMAN_VERSION_MAJOR@/0/g;s/@PIXMAN_VERSION_MINOR@/46/g;s/@PIXMAN_VER
     "$PIXMAN_SRC/pixman/pixman-version.h.in" > "$inc/pixman-version.h"
 cp "$DRM_SRC/include/drm/"{drm,drm_fourcc,drm_mode}.h "$DRM_SRC/xf86drm.h" "$inc/"
 
-for name in stable/xdg-shell/xdg-shell unstable/xdg-decoration/xdg-decoration-unstable-v1 stable/linux-dmabuf/linux-dmabuf-v1; do
+for name in stable/xdg-shell/xdg-shell unstable/xdg-decoration/xdg-decoration-unstable-v1 stable/linux-dmabuf/linux-dmabuf-v1 unstable/text-input/text-input-unstable-v3; do
     xml="$WAYLAND_PROTOCOLS/$name.xml"
     base=${name##*/}
     "$WAYLAND_SCANNER" enum-header "$xml" "$inc/wayland-protocols/$base-enum.h"
@@ -52,18 +52,20 @@ python3 "$DRM_SRC/gen_table_fourcc.py" "$inc/drm_fourcc.h" "$work/drm/generated_
 )
 
 # Adapt only temporary copies of the pinned sources.
-cp "$WLR_SRC"/types/{wlr_linux_dmabuf_v1,wlr_shm}.c "$work/"
+cp "$WLR_SRC"/types/{wlr_linux_dmabuf_v1,wlr_shm}.c "$WLR_SRC"/types/seat/wlr_seat_keyboard.c "$work/"
 patch --batch --fuzz=0 -s -d "$work" -p0 < tools/wayland-lab/android.patch
+touch "$work/config.h"
 port=$PWD/tools/wayland-lab/android-shm.c
 (
     cd "$work/obj"
     "${cc[@]}" -std=c11 -D_POSIX_C_SOURCE=200809L -DWLR_USE_UNSTABLE -DWLR_PRIVATE= \
         -DWLR_LITTLE_ENDIAN=1 -DWLR_BIG_ENDIAN=0 -DHAVE_EVENTFD=1 -DHAVE_LINUX_SYNC_FILE=1 \
-        -I"$WLR_SRC/include" -c "$port" "$work"/*.c \
-        "$WLR_SRC"/types/wlr_{compositor,subcompositor,region,xdg_decoration_v1,primary_selection}.c \
-        "$WLR_SRC"/types/{buffer,xdg_shell,seat,data_device}/*.c \
-        "$WLR_SRC"/types/output/output.c \
-        "$WLR_SRC"/render/{pixel_format,drm_format_set,dmabuf,wlr_texture,wlr_renderer}.c \
+        -I"$work" -I"$WLR_SRC/include" -c "$port" "$work"/*.c \
+        "$WLR_SRC"/types/wlr_{compositor,subcompositor,region,xdg_decoration_v1,primary_selection,text_input_v3}.c \
+        "$WLR_SRC"/types/{buffer,xdg_shell,data_device}/*.c \
+        "$WLR_SRC"/types/seat/wlr_seat{,_pointer,_touch}.c \
+        "$WLR_SRC"/types/output/{output,cursor,state}.c "$WLR_SRC"/types/wlr_output_layer.c \
+        "$WLR_SRC"/render/{color,color_fallback,drm_syncobj,swapchain,pixel_format,drm_format_set,dmabuf,wlr_texture,wlr_renderer}.c \
         "$WLR_SRC"/util/{addon,array,box,env,fd,global,log,matrix,mem,rect_union,region,set,time,token,transform,utf8}.c
     "$ar" rcs libwlroots.a ./*.o ../drm/*.o
     mv libwlroots.a "$OUT/lib/"
