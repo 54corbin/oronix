@@ -614,8 +614,10 @@ public final class WaylandServer {
 
     public static boolean closeStreamSinkTokenBounded(
             long ownerToken, boolean notifyRestore, int maxWaitMs) {
-        if (!visibleOnMain() || ownerToken <= 0L) return true;
-        return nativeStreamSinkCloseToken(ownerToken, notifyRestore, Math.max(0, maxWaitMs));
+        // Only a synchronous close certifies that the Surface may be released.
+        // An invalidated run or stale token can still have a sink on the GPU reaper.
+        return visibleOnMain() && ownerToken > 0L
+            && nativeStreamSinkCloseToken(ownerToken, notifyRestore, Math.max(0, maxWaitMs));
     }
 
     public static boolean desktopResizeSink(long ownerToken, int width, int height) {
