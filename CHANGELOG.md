@@ -9,6 +9,9 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 
 ### 中文
 
+#### 新增功能
+- 长按悬浮键盘按钮可打开菜单，用于显示或隐藏键盘、切换 Android 输入法
+
 #### 优化改进
 - 内置 Wayland 合成器改用 libwayland-server 和 wlroots，改善多窗口应用的显示与输入体验
   - 弹窗和子窗口按应用已提交的布局显示并接收输入，固定尺寸对话框按当前缩放比例居中
@@ -57,6 +60,9 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - 已安装的软件包与既有 Wine 前缀不会被删除，但不再提供频道更新；恢复引用 `box64-wine` 的旧配置备份到新实例时，该软件包会被标记为缺失
 
 ### English
+
+#### Added
+- Hold the floating keyboard button to open a menu for showing or hiding the keyboard and switching the Android input method
 
 #### Improved
 - The built-in Wayland compositor now uses libwayland-server and wlroots for window layout and input handling

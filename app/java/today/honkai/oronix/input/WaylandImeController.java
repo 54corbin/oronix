@@ -16,6 +16,8 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.FrameLayout;
+import today.honkai.oronix.I18n;
+import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.x11.X11ImeBridge;
 
@@ -28,6 +30,7 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
     private final WaylandInputConnection.TextRouter textRouter = new WaylandInputConnection.TextRouter();
     private final HardwareKeyboardObserver hwKbdObserver;
     private FloatingImeButton kbdBtn;
+    private final ImeActionMenu menu = new ImeActionMenu();
     /** One per binding. Android asks for it several times and may serve any of the answers. */
     private WaylandInputConnection connection;
 
@@ -239,8 +242,18 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
             @Override public int getOverlayBottomInset() { return host.getImeOverlayBottomInset(); }
             @Override public void setExclusionRect(Rect rect) { host.setImeButtonExclusionRect(rect); }
             @Override public void onToggleRequested() { pressImeButton(); }
+            @Override public void onMenuRequested() { showMenu(root); }
         }, kbdDragSlopSq);
         kbdBtn.attachTo(root);
+    }
+
+    private void showMenu(FrameLayout root) {
+        menu.show(root, kbdBtn);
+        menu.addRow(I18n.t(state.visible ? S.wayland_ime_hide : S.wayland_ime_show), this::pressImeButton);
+        menu.addRow(I18n.t(S.wayland_ime_switch_method), () -> {
+            InputMethodManager imm = getImm();
+            if (imm != null) imm.showInputMethodPicker();
+        });
     }
 
     public void onEditorChanged(ImeEditor editor) {
@@ -302,6 +315,7 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
     public void onPause() {
         hwKbdObserver.unregister();
         cancelDeferredRestartInput();
+        menu.dismiss();
         apply(state.pause());
     }
 
