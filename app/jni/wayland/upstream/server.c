@@ -30,7 +30,7 @@ struct layer {
     struct wlr_buffer *pending;
     int64_t blocked_ns;
     struct wl_listener commit, unmap, destroy;
-    int x, y, w, h, z, owner;
+    int x, y, w, h, z;
 };
 
 struct window {
@@ -265,7 +265,6 @@ static void draw(struct wlr_surface *s, int sx, int sy, void *data) {
         struct wlgpu_win *gpu = l->display.gpu;
         wlgpu_win_set_rect(gpu, wlgpu_win_detach_gen(gpu), win->target, x, y, width, height, z, 1);
     }
-    l->owner = win->id;
     l->x = x; l->y = y; l->w = width; l->h = height; l->z = z;
     if (!wl_list_empty(&s->current.frame_callback_list)) {
         if (win->vsync > 0) {
@@ -334,9 +333,51 @@ void up_render(void) {
 static void detach(struct wlr_surface *s, int x, int y, void *data) {
     (void)x; (void)y; (void)data;
     struct layer *l = s->data;
+    if (server.input.seat->pointer_state.focused_surface == s)
+        up_pointer(&server.input, NULL, UP_PTR_LEAVE, 0, 0, 0, 0);
     if (!l || !l->display.gpu) return;
     wlgpu_win_detach(l->display.gpu);
     l->z = 0;
+}
+
+struct pointer_grab {
+    struct wlr_surface *surface;
+    int x, y;
+    bool found;
+};
+
+static void locate_grab(struct wlr_surface *s, int x, int y, void *data) {
+    struct pointer_grab *grab = data;
+    if (grab->surface == s) *grab = (struct pointer_grab){ s, x, y, true };
+}
+
+static void pointer(struct window *w, const struct up_cmd *cmd) {
+    struct wlr_xdg_surface *base = w->top->base;
+    if (!base->surface->mapped || !w->target || w->w <= 0 || w->h <= 0) return;
+    if (cmd->a == UP_PTR_AXIS || cmd->a == UP_PTR_LEAVE) {
+        up_pointer(&server.input, NULL, cmd->a, cmd->ms, cmd->x, cmd->y, cmd->b);
+        return;
+    }
+    // Hit-testing and implicit grabs both use the committed Wayland tree.
+    // A child's first Android submission may still be waiting for a slot.
+    double x = base->geometry.x + (double)cmd->x * base->geometry.width / w->w;
+    double y = base->geometry.y + (double)cmd->y * base->geometry.height / w->h;
+    struct wlr_seat_pointer_state *ps = &server.input.seat->pointer_state;
+    if (cmd->a <= UP_PTR_BTN_UP && ps->button_count && ps->focused_surface) {
+        struct pointer_grab grab = { .surface = ps->focused_surface };
+        wlr_xdg_surface_for_each_surface(base, locate_grab, &grab);
+        if (!grab.found) return;
+        up_pointer(&server.input, grab.surface, cmd->a, cmd->ms, x - grab.x, y - grab.y, cmd->b);
+        if (cmd->a != UP_PTR_BTN_UP || ps->button_count) return;
+        double sx = 0, sy = 0;
+        struct wlr_surface *under = wlr_xdg_surface_surface_at(base, x, y, &sx, &sy);
+        if (under != ps->focused_surface)
+            up_pointer(&server.input, under, UP_PTR_MOTION, cmd->ms, sx, sy, 0);
+        return;
+    }
+    double sx = 0, sy = 0;
+    struct wlr_surface *hit = wlr_xdg_surface_surface_at(base, x, y, &sx, &sy);
+    up_pointer(&server.input, hit, cmd->a, cmd->ms, sx, sy, cmd->b);
 }
 
 void up_apply(struct up_cmd *cmd) {
@@ -404,27 +445,7 @@ void up_apply(struct up_cmd *cmd) {
                 up_ime(&server.input, cmd->a, cmd->b, cmd->commit, cmd->preedit, cmd->c);
             break;
         case UP_POINTER:
-            if (base->surface->mapped && w->target && w->w && w->h) {
-                double sx = cmd->x, sy = cmd->y;
-                struct wlr_surface *hit = NULL;
-                if (cmd->a != UP_PTR_AXIS && cmd->a != UP_PTR_LEAVE)
-                    hit = wlr_xdg_surface_surface_at(base, base->geometry.x + sx * w->client_w / w->w,
-                        base->geometry.y + sy * w->client_h / w->h, &sx, &sy);
-                struct wlr_surface *under_pointer = hit;
-                double local_x = sx, local_y = sy;
-                // Implicit button grabs keep the original target, even across child edges.
-                struct wlr_seat_pointer_state *ps = &server.input.seat->pointer_state;
-                if (cmd->a <= UP_PTR_BTN_UP && ps->button_count && ps->focused_surface) {
-                    struct layer *l = ps->focused_surface->data;
-                    if (!l || l->owner != w->id || !l->w || !l->h) break;
-                    hit = ps->focused_surface;
-                    sx = (cmd->x - l->x) * hit->current.width / l->w;
-                    sy = (cmd->y - l->y) * hit->current.height / l->h;
-                }
-                up_pointer(&server.input, hit, cmd->a, cmd->ms, sx, sy, cmd->b);
-                if (cmd->a == UP_PTR_BTN_UP && !ps->button_count && hit != under_pointer)
-                    up_pointer(&server.input, under_pointer, UP_PTR_MOTION, cmd->ms, local_x, local_y, 0);
-            }
+            pointer(w, cmd);
             break;
         }
         return;
