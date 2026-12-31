@@ -35,6 +35,7 @@ final class WaylandInputConnection extends BaseInputConnection {
         void sendManualText(String text);
         void scheduleDeferredRestartInput(WaylandInputConnection conn);
         void onConnectionClosed(WaylandInputConnection conn);
+        boolean requestCursorUpdates(WaylandInputConnection conn, int mode);
     }
 
     /** Tracks client-reported zwp_text_input_v3 surrounding text and UTF-16 selection offsets. */
@@ -606,6 +607,11 @@ final class WaylandInputConnection extends BaseInputConnection {
         if (!host.isCurrent(this)) return false;
         Activity a = host.getHostActivity();
         return event != null && ((a != null && a.dispatchKeyEvent(event)) || super.sendKeyEvent(event));
+    }
+
+    @Override
+    public boolean requestCursorUpdates(int cursorUpdateMode) {
+        return host.requestCursorUpdates(this, cursorUpdateMode);
     }
 
     @Override

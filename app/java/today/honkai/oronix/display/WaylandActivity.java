@@ -191,7 +191,10 @@ public final class WaylandActivity extends Activity
         sv.requestFocus();
         viewport.onSurfaceViewCreated(sv);
         sv.getHolder().addCallback(this);
-        sv.setOnTouchListener((v, ev) -> input.handleTouchOrMouse(0, ev));
+        sv.setOnTouchListener((v, ev) -> {
+            if (ev.getActionMasked() == MotionEvent.ACTION_UP) viewport.onGuestTouchUp(ev.getY());
+            return input.handleTouchOrMouse(0, ev);
+        });
         sv.setOnGenericMotionListener((v, ev) -> input.handleGenericMotion(0, ev));
         sv.setOnCapturedPointerListener((v, ev) -> input.handleCapturedPointer(ev));
         sv.setOnDragListener((v, ev) -> handleDrag(ev));
@@ -307,7 +310,8 @@ public final class WaylandActivity extends Activity
         } else {
             input.onWindowFocusLost();
         }
-        if (winId > 0) WaylandServer.setFocus(winId, hasFocus);
+        // An IME dialog or the notification shade must not end the guest's text input. onPause does.
+        if (winId > 0 && hasFocus) WaylandServer.setFocus(winId, true);
         syncGamepadFocus(hasFocus);
         if (hasFocus) {
             input.onWindowFocusGained();
@@ -461,7 +465,7 @@ public final class WaylandActivity extends Activity
     @Override public void onHostEditorChanged(int id, ImeEditor editor) {
         if (id != winId) return;
         ime.onEditorChanged(editor);
-        viewport.updateImePan();
+        viewport.onEditorChanged(editor);
     }
     @Override public void onHostPointerLockChanged(int id, boolean locked) { if (id == winId) onPointerLockChanged(locked); }
 

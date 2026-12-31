@@ -22,12 +22,17 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - D-Bus 启动时由会话层按已解析的 GPU 配置与实例结构化 `extraEnv` 一次性下发激活环境（剥离 `LD_PRELOAD`，图形子进程按需动态恢复 Zink 垫片），不再执行 `~/.config/oronix/profile.sh`；`unset` 仅省略激活快照中的变量，不清除守护进程已继承的基础环境
 - 解耦 Janux 与 Oronix 启动策略：初始环境、伪装 root、共享状态目录与 x86_64 Box64 解释器改由启动侧显式传入
   - 统一由 `GuestLaunchSpec` 与 `JanuxArgvBuilder` 构造启动参数与过滤后的宿主环境，Janux 默认使用真实凭据并通过 `--fake-root`、`--state-dir`、`--try-cwd`、`--binfmt` 显式配置（移除旧版 `ORONIX_BINFMT_*` 覆写）
+- 向 Android 输入法上报文本光标位置，使用实体键盘时候选窗会跟随光标
+  - 需要输入法主动请求光标位置，已在 Fcitx5 上验证。应用还没上报光标时，候选窗的位置由输入法决定
 
 #### Bug 修复
 - 修复软键盘开合导致 VSCodium 等 Wayland 应用的菜单一闪即关的问题
-  - 无根窗口默认使用“光标避让”，保持应用窗口尺寸不变。Android 11 及以上系统会在键盘遮住应用上报的光标时向上平移画面。已选的“压缩窗口”和“悬浮覆盖”继续生效
-  - 收起键盘后，点按菜单或工具栏不会再触发自动重弹。可用悬浮按钮在原输入框重新打开键盘
+  - 无根窗口默认使用“光标避让”，保持应用窗口尺寸不变。Android 11 及以上系统会在键盘遮住应用上报的光标时向上平移画面。应用还没上报光标时，先按刚点按的那一行避让。已选的“压缩窗口”和“悬浮覆盖”继续生效
+  - 收起键盘后，点按菜单或工具栏不会再触发自动重弹。再次点按输入框或使用悬浮按钮可重新打开键盘。部分应用在点按已聚焦的输入框时不会再次请求键盘，此时请用悬浮按钮
   - 切换输入框时，旧输入框排队中的文本、回车和退格不会再送到新输入框
+- 修复编辑过程中切换 Android 输入法后无法继续输入的问题
+- 修复下拉通知栏或出现系统弹窗时 Linux 应用丢失键盘焦点的问题
+  - 返回后软键盘和输入状态保持不变。按住修饰键时切走，不会留下卡住的修饰键
 - 修复取消启动后应用仍可能运行、重启实例后旧终端可能重复执行脚本的问题
   - 应用在排队或准备期间就能取消。停止实例会等待终端、应用和桌面窗口管理器清理完成，旧终端和桌面的延迟回调不会附着到新会话
   - 终端和应用保留真实退出码。图形应用启动器退出后，即使后台进程仍在写日志，也会及时报告退出结果
@@ -66,12 +71,17 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - Pushes a startup D-Bus activation snapshot from the session's resolved GPU config and structured instance `extraEnv` (stripping `LD_PRELOAD` while graphical children load the Zink shim dynamically), skipping `~/.config/oronix/profile.sh`; `unset` omits keys from the snapshot without clearing base vars inherited by `dbus-daemon`
 - Decouple Janux from Oronix launch policy by passing initial environment, fake root, shared state dir, and x86_64 Box64 binfmt explicitly
   - Unifies launch inputs and filtered host environment construction in `GuestLaunchSpec` and `JanuxArgvBuilder`, while Janux defaults to real credentials and accepts explicit `--fake-root`, `--state-dir`, `--try-cwd`, and `--binfmt` options (removing legacy `ORONIX_BINFMT_*` overrides)
+- The text cursor position is now reported to the Android IME, so candidate windows follow the cursor when typing on a physical keyboard
+  - The IME has to ask for cursor updates; verified with Fcitx5. Until the app reports a cursor, the IME decides where its candidate window goes
 
 #### Fixed
 - Fixed menus closing immediately in Wayland apps such as VSCodium when the on-screen keyboard opens or closes
-  - Rootless windows now default to **Pan to Cursor**, which keeps the window size stable. On Android 11 and later, the view moves up when the keyboard covers a text cursor reported by the app. Saved **Resize Window** and **Overlay** selections still apply
-  - After dismissing the keyboard, tapping a menu or toolbar no longer brings it back. Use the floating button to reopen it in the same field
+  - Rootless windows now default to **Pan to Cursor**, which keeps the window size stable. On Android 11 and later, the view moves up when the keyboard covers a text cursor reported by the app. Until the app reports one, the view moves for the line you tapped. Saved **Resize Window** and **Overlay** selections still apply
+  - After dismissing the keyboard, tapping a menu or toolbar no longer brings it back. Tap the text field again or use the floating button to reopen it. Some apps do not ask for the keyboard again when you tap a field that already has focus; use the button there
   - Switching fields discards queued text, Enter and Backspace from the previous field
+- Fixed typing no longer working after switching the Android input method while editing
+- Fixed Linux apps losing keyboard focus when the notification shade or a system dialog opens
+  - The on-screen keyboard and text input state are unchanged on return. A modifier held while switching away does not stay stuck
 - Fixed apps starting after cancellation and old terminal windows rerunning scripts after an instance restart
   - Apps can be cancelled while queued or preparing to start. Instance shutdown waits for terminal, app and desktop window manager cleanup. Delayed terminal and desktop callbacks cannot attach to the next session
   - Terminals and apps retain their actual exit codes. GUI launchers report exit promptly even when a background process keeps writing logs

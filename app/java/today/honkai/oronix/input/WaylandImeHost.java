@@ -44,6 +44,9 @@ public interface WaylandImeHost {
     /** Host hook for single-screen physical-keyboard IME window policy ("off", "manual", or "auto"). */
     default String getHwKbdImeWindowMode() { return ImePolicyLogic.HW_KBD_IME_WIN_OFF; }
 
+    /** False when the guest is drawn on another display, where the caret means nothing to the IME. */
+    default boolean reportsCursorAnchor() { return true; }
+
     /** Active virtual modifier bitmask (ModifierRailLogic.MOD_*) for soft-IME shortcut routing. */
     default int getActiveVirtualModMask() { return 0; }
 }

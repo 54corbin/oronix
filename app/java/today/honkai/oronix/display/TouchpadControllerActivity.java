@@ -408,7 +408,6 @@ public final class TouchpadControllerActivity extends Activity
             mouseController.onExternalPauseOrFocusLost((int) nowMs);
             if (stylusController != null) stylusController.onWindowFocusLost(nowMs);
             trackpadAdapter.cancelActiveGesture(nowMs);
-            if (activeWinId > 0) WaylandServer.setFocus(activeWinId, false);
         }
     }
 
@@ -872,6 +871,7 @@ public final class TouchpadControllerActivity extends Activity
     @Override public int getActiveVirtualModMask() { return railLogic != null ? railLogic.getActiveVirtualModMask() : 0; }
 
     @Override public int getKeyWinId() { return activeWinId; }
+    @Override public boolean reportsCursorAnchor() { return false; }
     @Override public boolean isImeTextEditor() { return ime.isTextEditor(); }
     @Override public boolean isWaylandImeEnabled() { return ime != null && ime.isWaylandImeEnabled(); }
     @Override public boolean isImeComposing() { return ime != null && ime.isImeComposing(); }

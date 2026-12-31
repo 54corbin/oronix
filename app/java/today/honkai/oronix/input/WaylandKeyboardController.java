@@ -221,6 +221,11 @@ public final class WaylandKeyboardController {
         modWatermark.reset();
         preImeInterceptedCount = 0;
         bridgedPressedCount = 0;
+        // The guest may keep keyboard focus, so forgetting a held key is not enough.
+        int now = (int) SystemClock.uptimeMillis();
+        for (int k = 0; k < guestPressedCount; k++) {
+            WaylandServer.key(guestPressedWinId[k], now, guestPressedEvdev[k], 0, 0, -1);
+        }
         guestPressedCount = 0;
         clearPreImeUnhandledStamp();
     }

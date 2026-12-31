@@ -427,7 +427,7 @@ public final class SettingsSearchLogic {
         entries.add(new Entry(
             TARGET_KEYBINDINGS, grpKbd, I18n.t(S.setsec_ime_sec_hw_win),
             I18n.t(S.setsec_ime_hw_win_auto_title),
-            "hardware physical keyboard ime window candidate bar floating button xime gboard toggle ime 实体键盘 候选条 候选项 输入法窗口 悬浮键盘 唤起 输入法"));
+            "hardware physical keyboard ime window candidate bar floating button gboard toggle ime 实体键盘 候选条 候选项 输入法窗口 悬浮键盘 唤起 输入法"));
         entries.add(new Entry(
             TARGET_KEYBINDINGS, grpKbd, I18n.t(S.setsec_kbd_sec_remap),
             "CapsLock / Esc / Super",

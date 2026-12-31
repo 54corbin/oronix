@@ -38,6 +38,9 @@ final class WaylandViewportController {
     private int gestureInsetLeft = 0;
     private int gestureInsetRight = 0;
     private int imeInsetBottom = 0;
+    private static final int IME_PAN_MARGIN_DP = 32;
+    private int touchY = -1;
+    private boolean touchIsNewest;
     private int rawCutoutLeft = 0;
     private int rawCutoutTop = 0;
     private int rawCutoutRight = 0;
@@ -136,6 +139,22 @@ final class WaylandViewportController {
         return WindowDisplayOverrides.imeMode(act, WaylandWindowRegistry.getWindowEntry(act.winId));
     }
 
+    /**
+     * Chromium reports its caret only after the text changes, and terminals never do. Until the
+     * client says otherwise, the caret is where the user touched to bring the keyboard up.
+     * A touch while the keyboard is up lands on a visible spot and tells us nothing new.
+     */
+    void onGuestTouchUp(float y) {
+        if (imeInsetBottom > 0) return;
+        touchY = Math.round(y);
+        touchIsNewest = true;
+    }
+
+    void onEditorChanged(ImeEditor editor) {
+        if (editor != null && editor.hasCursor()) touchIsNewest = false;
+        updateImePan();
+    }
+
     // Native cursor coordinates are local to the unshifted SurfaceView. Translating the
     // view moves the whole surface tree and Android maps touches and drops back to it.
     void updateImePan() {
@@ -143,13 +162,15 @@ final class WaylandViewportController {
         int lift = 0;
         if (imeInsetBottom > 0 && ImePolicyLogic.IME_MODE_PAN.equals(imeMode())) {
             ImeEditor editor = act.ime.getEditor();
-            if (editor != null && editor.hasCursor()) {
-                lift = ViewportLayoutLogic.imePan(act.root.getHeight(), imeInsetBottom,
-                    act.sv.getTop(), act.sv.getHeight(), editor.y, editor.height);
-            }
+            boolean caret = !touchIsNewest && editor != null && editor.hasCursor();
+            lift = ViewportLayoutLogic.imePan(act.root.getHeight(), imeInsetBottom,
+                act.sv.getTop(), act.sv.getHeight(), caret ? editor.y : touchY, caret ? editor.height : 0,
+                act.dp(IME_PAN_MARGIN_DP));
         }
+        if (act.sv.getTranslationY() == -lift) return;
         act.sv.setTranslationY(-lift);
         if (act.dropOverlay != null) act.dropOverlay.setTranslationY(-lift);
+        act.ime.onTargetMoved();
     }
 
     void setKbdGestureExclusionRect(Rect rect) {

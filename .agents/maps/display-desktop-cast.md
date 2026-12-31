@@ -18,7 +18,7 @@
 ## Android routing and lifecycle
 
 - Rootless and single-window external presentation render directly through `ASurfaceControl`. Reserve the EGL sink for desktop composition. On API 35 use `View.setRequestedFrameRate` and `WindowManager.LayoutParams.setFrameRatePowerSavingsBalanced(false)` for adaptive refresh.
-- Default rootless IME layout keeps the logical canvas stable. Pan the SurfaceView and drop overlay together for a covered caret. Only an explicit resize layout includes IME insets in the canvas. Replay one editor snapshot when a host attaches.
+- Default rootless IME layout keeps the logical canvas stable. Pan the SurfaceView and drop overlay together for a covered caret. Chromium reports a caret only after text changes: until then use the touch that brought the keyboard up, and ignore touches made while it is up. Only an explicit resize layout includes IME insets in the canvas. Replay one editor snapshot when a host attaches.
 - Preserve caller display ID with `ActivityOptions.setLaunchDisplayId` when opening desktop, rootless or terminal activities from secondary displays including `scrcpy --new-display`.
 - Exclude scrcpy virtual displays from auto-projection and phone touchpad activation. Preserve USB-C DP Alt Mode, HDMI and wireless Miracast detection. Yield by default to DeX and Android Desktop.
 - Apply window events once on MAIN in service order. Recheck the run on delivery and the original entry for async work. WM events and stops also require the original owner token. Only the registered host can unregister itself.
