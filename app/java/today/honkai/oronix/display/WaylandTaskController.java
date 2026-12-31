@@ -908,9 +908,9 @@ public final class WaylandTaskController {
         if (act != null) act.markHandoffPending();
         if (meta != null) {
             WaylandWindowRegistry.PendingLaunch restored = new WaylandWindowRegistry.PendingLaunch(
-                meta.instanceId, meta.appKey, meta.wmClass, meta.execBase, meta.title, meta.icon);
+                meta.generation, meta.instanceId, meta.appKey, meta.wmClass, meta.execBase, meta.title, meta.icon);
             handoffLaunch = restored;
-            WaylandWindowRegistry.enqueuePendingLaunch(restored);
+            WaylandWindowRegistry.PENDING_LAUNCHES.add(restored);
         }
         WaylandServer.MAIN.postDelayed(handoffTimeoutTask, HANDOFF_HOLD_MS);
     }
@@ -924,7 +924,7 @@ public final class WaylandTaskController {
         handoffActivity = null;
         handoffLaunch = null;
         if (pl != null) {
-            WaylandWindowRegistry.removePendingLaunch(pl);
+            WaylandWindowRegistry.PENDING_LAUNCHES.remove(pl);
         }
         if (act != null && !act.isFinishing() && !act.isDestroyed()) {
             act.closeFromServer();

@@ -30,8 +30,8 @@ public final class WindowTaskMatcherTest {
             && WindowTaskMatcher.resolveAuthoritativeInstance(null, null, null, null, null).isEmpty(),
             "no known owner leaves the window unattributed");
 
-        PendingCandidate a = new PendingCandidate("A", "Editor", "editor-bin", 1_000);
-        PendingCandidate b = new PendingCandidate("B", "Editor", "editor-bin", 2_000);
+        PendingCandidate a = new PendingCandidate(1, "A", "Editor", "editor-bin", 1_000);
+        PendingCandidate b = new PendingCandidate(1, "B", "Editor", "editor-bin", 2_000);
         List<PendingCandidate> pending = new ArrayList<>(List.of(a, b));
         String owner = WindowTaskMatcher.resolveAuthoritativeInstance("", "", "B", "", "");
         int index = match(pending, owner, "editor", 3_000);
@@ -51,7 +51,7 @@ public final class WindowTaskMatcherTest {
         String sole = WindowTaskMatcher.resolveAuthoritativeInstance("", "", "", "", "A");
         check(match(pending, sole, null, 13_000) == 0 && match(pending, sole, "unrelated", 13_001) == -1,
             "single-instance fallback includes 12 seconds and expires immediately after");
-        PendingCandidate other = new PendingCandidate("A", "Viewer", "view", 1_500);
+        PendingCandidate other = new PendingCandidate(1, "A", "Viewer", "view", 1_500);
         check(match(List.of(a, other, b), "A", "unknown", 3_000) == 1,
             "fallback selects the newest launch within A despite a newer B launch");
         check(match(List.of(a, other, b), "A", "editor", 3_000) == 0,
@@ -80,8 +80,27 @@ public final class WindowTaskMatcherTest {
         return WindowTaskMatcher.matchPendingLaunchIndex(pending, instance, appId, now, 30_000, 12_000);
     }
 
+    private static void testPendingGenerations() {
+        long[] live = {1};
+        WindowTaskMatcher.PendingQueue<PendingCandidate> queue = new WindowTaskMatcher.PendingQueue<>(() -> live[0]);
+        PendingCandidate old = new PendingCandidate(1, "A", "Editor", "", 100);
+        queue.add(old);
+        live[0] = 2;
+        check(queue.take(2, "A", "Editor", 200) == null, "new window cannot consume previous launch");
+        PendingCandidate first = new PendingCandidate(2, "A", "Editor", "", 201);
+        queue.add(first);
+        for (int i = 1; i < 8; ++i) queue.add(new PendingCandidate(2, "A", "Editor", "", 201 + i));
+        queue.add(old);
+        queue.clear(1);
+        check(queue.take(1, "A", "Editor", 210) == null, "late previous window cannot consume new launch");
+        check(queue.take(2, "A", "Editor", 210) == first, "late splash cannot evict new launch at capacity");
+        queue.clear(2);
+        check(queue.take(2, "A", "Editor", 211) == null, "cleanup retires its generation");
+    }
+
     public static void main(String[] args) {
         testWindowAttribution();
+        testPendingGenerations();
 
         /* 1. Existing window matching for single-instance relaunch */
         int sKey = WindowTaskMatcher.matchWindowScore("archarm", "wps-office-wps.desktop", "wps",

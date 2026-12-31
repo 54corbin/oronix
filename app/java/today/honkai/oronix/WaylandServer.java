@@ -444,7 +444,7 @@ public final class WaylandServer {
 
         @Override public void stoppedOnMain(long generation) {
             WaylandClipboardBridge.resetOnStop();
-            WaylandWindowRegistry.clearAllOnStop();
+            WaylandWindowRegistry.clearAllOnStop(generation);
             WaylandTaskController.resetOnStop();
             WaylandWindowRegistry.notifyWindowChanged(0);
         }

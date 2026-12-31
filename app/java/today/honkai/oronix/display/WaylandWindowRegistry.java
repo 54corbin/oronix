@@ -28,9 +28,8 @@ import today.honkai.oronix.platform.SessionManager;
 public final class WaylandWindowRegistry {
     static final SparseArray<WindowEntry> WINDOWS = new SparseArray<>();
     static final SparseArray<Integer> POPUP_WIN = new SparseArray<>();
-    private static final List<PendingLaunch> PENDING_LAUNCHES = new ArrayList<>();
-    private static final long PENDING_MAX_AGE_MS = 30_000L;
-    private static final long PENDING_FALLBACK_MS = 12_000L;
+    static final WindowTaskMatcher.PendingQueue<PendingLaunch> PENDING_LAUNCHES =
+        new WindowTaskMatcher.PendingQueue<>(WaylandServer::currentGeneration);
     static final CopyOnWriteArrayList<WaylandServer.WindowListener> WIN_LISTENERS = new CopyOnWriteArrayList<>();
 
     private static final ExecutorService INST_RESOLVE_EXEC = Executors.newSingleThreadExecutor(r -> {
@@ -109,8 +108,8 @@ public final class WaylandWindowRegistry {
         final String appKey, title;
         final Bitmap icon;
 
-        PendingLaunch(String instanceId, String appKey, String wmClass, String execBase, String title, Bitmap icon) {
-            super(instanceId, wmClass, execBase, SystemClock.elapsedRealtime());
+        PendingLaunch(long generation, String instanceId, String appKey, String wmClass, String execBase, String title, Bitmap icon) {
+            super(generation, instanceId, wmClass, execBase, SystemClock.elapsedRealtime());
             this.appKey = appKey != null ? appKey : "";
             this.title = title != null ? title : "";
             this.icon = icon;
@@ -428,7 +427,7 @@ public final class WaylandWindowRegistry {
     }
 
     private static void applyLaunchMetadata(WindowEntry e, AppProcessRunner.RunningAppMatch app) {
-        PendingLaunch pl = consumePendingLaunch(e.instanceId, e.appId);
+        PendingLaunch pl = PENDING_LAUNCHES.take(e.generation, e.instanceId, e.appId, SystemClock.elapsedRealtime());
         e.launchMeta = pl;
         // Display overrides and task snapshots read the canonical keys, including after late resolution.
         if (pl != null) e.resolvedAppKey = pl.appKey;
@@ -573,37 +572,17 @@ public final class WaylandWindowRegistry {
         return out;
     }
 
-    public static void registerPendingLaunch(String instanceId, String appKey, String wmClass,
-                                      String execBase, String title, Bitmap icon) {
-        enqueuePendingLaunch(new PendingLaunch(instanceId, appKey, wmClass, execBase, title, icon));
+    public static void registerPendingLaunch(long generation, String instanceId, String appKey,
+                                             String wmClass, String execBase, String title, Bitmap icon) {
+        PENDING_LAUNCHES.add(new PendingLaunch(generation, instanceId, appKey, wmClass, execBase, title, icon));
     }
-
-    static void enqueuePendingLaunch(PendingLaunch launch) {
-        synchronized (PENDING_LAUNCHES) {
-            long now = SystemClock.elapsedRealtime();
-            PENDING_LAUNCHES.removeIf(p -> now - p.ts > PENDING_MAX_AGE_MS);
-            if (PENDING_LAUNCHES.size() >= 8) PENDING_LAUNCHES.remove(0);
-            PENDING_LAUNCHES.add(launch);
-        }
-    }
-
-    private static PendingLaunch consumePendingLaunch(String instanceId, String appId) {
-        synchronized (PENDING_LAUNCHES) {
-            long now = SystemClock.elapsedRealtime();
-            PENDING_LAUNCHES.removeIf(p -> now - p.ts > PENDING_MAX_AGE_MS);
-            int index = WindowTaskMatcher.matchPendingLaunchIndex(PENDING_LAUNCHES, instanceId,
-                appId, now, PENDING_MAX_AGE_MS, PENDING_FALLBACK_MS);
-            return index < 0 ? null : PENDING_LAUNCHES.remove(index);
-        }
-    }
-
-    static void removePendingLaunch(PendingLaunch pl) { synchronized (PENDING_LAUNCHES) { PENDING_LAUNCHES.remove(pl); } }
 
     public static void onServerStarted() {
         ExternalDisplayController.getInstance().onWaylandServerStarted();
     }
 
-    public static void clearAllOnStop() {
+    public static void clearAllOnStop(long generation) {
+        PENDING_LAUNCHES.clear(generation);
         DesktopHostBridge dh = desktopHost;
         WIN_X11_CACHE.clear();
         ExternalDisplayController.getInstance().onWaylandServerStopped();

@@ -243,7 +243,8 @@ public final class AppProcessRunner {
             notifyLaunchError(token, I18n.t(S.svc_err_wayland));
             return;
         }
-        WaylandWindowRegistry.registerPendingLaunch(inst.id, app.key, app.wmClass, app.execBase, app.name, icon);
+        WaylandWindowRegistry.registerPendingLaunch(launch.generation, inst.id, app.key, app.wmClass,
+            app.execBase, app.name, icon);
         GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(ctx, spec, script);
         if (proc == null) {
             notifyLaunchError(token, I18n.t(S.svc_err_spawn_guest));
