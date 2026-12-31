@@ -202,37 +202,41 @@ static void parent_changed(struct wl_listener *listener, void *data) {
     up_notify(w->id, CB_PARENT, NULL, parent ? parent->id : 0, 0);
 }
 
-static void committed(struct wl_listener *listener, void *data) {
-    struct layer *layer = wl_container_of(listener, layer, commit);
-    struct wlr_surface *s = data;
-    struct wlr_xdg_surface *xdg = wlr_xdg_surface_try_from_wlr_surface(s);
-    if (xdg && xdg->role_resource && xdg->initial_commit &&
-        xdg->role == WLR_XDG_SURFACE_ROLE_POPUP && xdg->popup) {
-        up_popup_init(xdg->popup);
-    } else if (xdg && xdg->role_resource && xdg->initial_commit &&
-               xdg->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL) {
-        struct window *w = xdg->data;
-        if (!w) return;
+static void commit_toplevel(struct window *w) {
+    struct wlr_xdg_surface *xdg = w->top->base;
+    if (xdg->initial_commit) {
         if (!w->id) {
+            struct wl_resource *resource = xdg->surface->resource;
             pid_t pid;
-            wl_client_get_credentials(wl_resource_get_client(s->resource), &pid, NULL, NULL);
+            wl_client_get_credentials(wl_resource_get_client(resource), &pid, NULL, NULL);
             w->id = up_open(pid, w->top->title, w->top->app_id, requested_states(w));
-            if (!w->id) { wl_resource_post_no_memory(s->resource); return; }
+            if (!w->id) { wl_resource_post_no_memory(resource); return; }
             LOG("wlroots open id=%d pid=%d", w->id, pid);
             if (w->top->parent) parent_changed(&w->parent, NULL);
         }
         configure(w);
+    } else if (!xdg->initialized) {
+        up_requests(w->id, requested_states(w), 0);
     }
-    // Destroy unlinks the object immediately. Only a commit changes the
-    // effective decoration, so a same-mode replacement never flickers in the WM.
-    if (xdg && xdg->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL && xdg->data) {
-        struct window *w = xdg->data;
-        if (!xdg->initialized) up_requests(w->id, requested_states(w), 0);
-        int mode = w->deco ? w->deco->current.mode : WL_DECO_MODE_UNSET;
-        if (mode != w->committed_deco) {
-            w->committed_deco = mode;
-            up_event(w->id, CB_DECO_MODE, mode != 0, w->deco ? w->deco->requested_mode : 0, mode, 0);
-        }
+
+    // A replacement inherits the last committed mode until its own reply
+    // is acknowledged and committed. Only a commit without an object unbinds.
+    if (w->deco && !w->deco->current.mode) return;
+    int mode = w->deco ? w->deco->current.mode : WL_DECO_MODE_UNSET;
+    if (mode == w->committed_deco) return;
+    w->committed_deco = mode;
+    up_event(w->id, CB_DECO_MODE, mode != 0, w->deco ? w->deco->requested_mode : 0, mode, 0);
+}
+
+static void committed(struct wl_listener *listener, void *data) {
+    struct layer *layer = wl_container_of(listener, layer, commit);
+    struct wlr_surface *s = data;
+    struct wlr_xdg_surface *xdg = wlr_xdg_surface_try_from_wlr_surface(s);
+    if (xdg && xdg->role_resource) {
+        if (xdg->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL && xdg->data)
+            commit_toplevel(xdg->data);
+        else if (xdg->role == WLR_XDG_SURFACE_ROLE_POPUP && xdg->initial_commit && xdg->popup)
+            up_popup_init(xdg->popup);
     }
     struct wlr_presentation_feedback *fb = wlr_presentation_surface_sampled(s);
     if (!xdg && !wlr_subsurface_try_from_wlr_surface(s)) {

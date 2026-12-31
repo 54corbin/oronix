@@ -724,6 +724,8 @@ static void run(enum client_case scenario) {
         c.deco = zxdg_decoration_manager_v1_get_toplevel_decoration(c.deco_mgr, top);
         assert(!zxdg_toplevel_decoration_v1_add_listener(c.deco, &deco_listener, &c));
         zxdg_toplevel_decoration_v1_set_mode(c.deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+        // This empty commit precedes the replacement object's first reply.
+        wl_surface_commit(c.surface);
         next_configure(&c);
         assert(c.deco_configures == 2);
         draw(&c, 1);
