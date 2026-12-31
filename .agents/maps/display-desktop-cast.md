@@ -20,7 +20,8 @@
 - Rootless and single-window external presentation render directly through `ASurfaceControl`. Reserve the EGL sink for desktop composition. On API 35 use `View.setRequestedFrameRate` and `WindowManager.LayoutParams.setFrameRatePowerSavingsBalanced(false)` for adaptive refresh.
 - Preserve caller display ID with `ActivityOptions.setLaunchDisplayId` when opening desktop, rootless or terminal activities from secondary displays including `scrcpy --new-display`.
 - Exclude scrcpy virtual displays from auto-projection and phone touchpad activation. Preserve USB-C DP Alt Mode, HDMI and wireless Miracast detection. Yield by default to DeX and Android Desktop.
-- Apply window events once on MAIN in service order. Recheck the run on delivery and the original entry for async work. WM events and stops also require the original owner token. Only the registered host can unregister itself. Apply configuration changes without recreating the desktop host. Recreation destroys the surface and active WM session.
+- Apply window events once on MAIN in service order. Recheck the run on delivery and the original entry for async work. WM events and stops also require the original owner token. Only the registered host can unregister itself.
+- Keep the old sink token through failed replacement. Serialize WM socket setup and joins on the desktop worker and recheck the host and token before applying results on MAIN. Apply configuration changes without recreating the desktop host. Recreation destroys the surface and active WM session.
 
 ## External Linux WM protocol
 

@@ -7,7 +7,7 @@
 
 Pinned `PulseServer` and `GamepadServer` lazy-load 16 KB aligned `libpabridge.so` and `libgpbridge.so` from `app/jni/audio/` and `app/jni/gamepad/`. `usb/` owns companion IPC, device projection, tools and storage. Keep it independent of `store/`. Follow policy changes through `LinuxService`, instance registration, Janux and guest clients.
 
-All five shared bridges use `SharedServiceLease` with one holder per instance ID: Wayland, Pulse and Gamepad directly, and `UsbServer`/`ApiServer` via `BridgeEndpointRegistry` (single-entry registration, lock-free teardown and per-generation companion activation). Native restart preserves holders even on failure; only the last release stops a bridge. Read running state without the lifecycle lock in input and JNI callbacks.
+Pulse and Gamepad use `SharedServiceLease` directly. `UsbServer` and `ApiServer` use it via `BridgeEndpointRegistry` (single-entry registration, lock-free teardown and per-generation companion activation). Each bridge keeps one holder per instance ID across native restarts until the last release. Wayland manages its holders and runs in `WaylandLifecycle`. Read running state without the lifecycle lock in input and JNI callbacks.
 
 ## PulseAudio and microphone privacy
 

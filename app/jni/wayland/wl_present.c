@@ -8,7 +8,7 @@
 struct pending_rel g_rels[MAX_PENDING_RELS];
 int g_nrels;
 
-/* Deferred GPU cleanup queues populated under g_lock and drained outside g_lock by server_loop / nativeStop. */
+/* Deferred GPU cleanup queues populated under g_lock and drained outside g_lock by server_loop and nativeFinish. */
 static struct wlgpu_buf **g_dead_gpu_bufs;
 static int g_ndead_gpu_bufs, g_dead_gpu_bufs_cap;
 static struct wlgpu_win **g_dead_gpu_wins;

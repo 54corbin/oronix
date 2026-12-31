@@ -15,7 +15,8 @@
 ## Instance ownership
 
 - `InstanceLifecycleState` publishes only `RUNNING` sessions to launches and notifications; a stop during `STARTING` cancels publication. `SessionSubsystems` builds sessions on `SessionResourceStack` (two-phase LIFO: bridges/dirs, orphan-kill barrier, then daemons) so rollback and stop share one reverse drain. Each instance owns one lease per acquired bridge. USB/API use `BridgeEndpointRegistry`.
-- `WaylandLifecycle` separates holders from live runs. Initial failure leaves CLI available. Existing leases survive loop failure for recovery on demand. Validate the target session and its actual socket binding before launching a built-in desktop or GUI. Ordinary apps with explicit external displays retain their launch path. Gate Xwayland and runtime markers by the successful run.
+- `WaylandLifecycle` separates holders from live runs. Initial failure withdraws provisional leases and leaves CLI available. The compositor reports shared socket cleanup errors separately from instance teardown and rechecks ownership on the next demand. Existing leases survive loop failure for recovery on demand.
+- Validate the target session and its actual socket binding before launching a built-in desktop or GUI. Ordinary apps with explicit external displays retain their launch path. Gate Xwayland and runtime markers by the successful run.
 - `SessionManager` detaches a running session into `STOPPING` once. Service destruction queues teardown after any in-flight worker command. Only the matching session can finish teardown. If cleanup throws, wake the waiter with failure and retain the busy slot. Never infer filesystem safety from the running count.
 - Reset and delete reserve the next stopped transition through `runExclusiveInstanceMutation`. Abort on contention, interruption or a 15-second stop timeout. Hold `MUTATING` through all rootfs and store changes.
 - Route microphone, audio focus and CPU wake lock writes through `LinuxService`, including notification actions and config imports. `PrefsStore` and `PlatformPrefs` setters only persist values.
@@ -48,7 +49,7 @@
 
 ## Known Debt (Do Not Imitate)
 
-- While `InstanceLifecycleState`, `SessionResourceStack`, `SharedServiceLease`, and `BridgeEndpointRegistry` are host-tested on pure JVM, end-to-end Android service orchestration and runtime filesystem projections remain outside the host suites. Keep extracting pure-JVM state transitions when adding new lifecycle logic.
+- Pure JVM tests cover `InstanceLifecycleState`, `SessionResourceStack`, `SharedServiceLease`, `BridgeEndpointRegistry`, `WaylandLifecycle` and `WaylandSession`. End-to-end Android service orchestration and runtime filesystem projections remain outside the host suites. Keep extracting pure-JVM state transitions when adding new lifecycle logic.
 
 ## Verification
 
