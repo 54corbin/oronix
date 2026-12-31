@@ -23,10 +23,11 @@ Oronix supports touch soft keyboards (Gboard, Sogou, Baidu, Samsung, etc.), phys
 ### On-Screen Keyboard & X11 IME
 
 - **Wayland CJK / Unicode IME (`zwp_text_input_v3`)**. Choose how rootless windows handle the keyboard in **Settings → Soft Keyboard**.
-  - **Pan to Cursor (default)** keeps the Linux window size stable. On Android 11 or later, the view moves up just enough to reveal the text cursor when the app reports its position. Otherwise the keyboard overlays the content.
+  - **Pan to Cursor (default)** keeps the Linux window size stable. On Android 11 or later, the view moves up just enough to reveal the text cursor when the app reports its position. Until the app reports one, the view moves for the line you tapped. On Android 10 the keyboard overlays the content.
   - **Floating Overlay** keeps the keyboard over the content without following the cursor.
   - **Resize Window** gives the app a smaller window above the keyboard. Apps that dismiss menus on resize may close them when the keyboard opens or closes.
-  - Long-press an app card to override the layout or disable automatic opening. Saved layout choices still apply. After dismissing the keyboard on a touchscreen, use the floating keyboard button to reopen it in the same editor. Tapping a menu or toolbar does not request the keyboard.
+  - Long-press an app card to override the layout or disable automatic opening. Saved layout choices still apply. After dismissing the keyboard on a touchscreen, tap the text field again or use the floating keyboard button to reopen it. Some apps do not ask for the keyboard again when you tap a field that already has focus; use the button there. Tapping a menu or toolbar does not request the keyboard.
+  - The text cursor position is reported to the Android IME when the IME asks for it, so candidate windows for a physical keyboard (Fcitx5, for example) follow the cursor. Some apps report the cursor only after the first committed text; until then the IME decides where its candidate window goes.
 - **Rootless X11 IME (`X11ImeBridge`)**: Works when committing Unicode/CJK text from a manually opened soft keyboard or an attached physical keyboard using Android IME.
 
 ### Floating Modifier Rail + Soft-Keyboard Shortcut Routing
