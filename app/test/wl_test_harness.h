@@ -85,6 +85,7 @@ struct wl_test_gpu_ops {
 struct wl_test_gpu_state {
     /* Capabilities & default return codes */
     int available;
+    int has_ubwc, sync_fd_flags;
     int driver_mode;          /* returned by wlgpu_driver_mode() when available != 0 */
     int has_drm_mod;          /* returned by wlgpu_has_drm_mod() when available != 0 */
     int present_shm_rc;
@@ -106,6 +107,7 @@ struct wl_test_gpu_state {
     int cnt_present_shm;
     int cnt_present_rgba;
     int cnt_cursor_move;
+    int cnt_destroy;
     int sink_open_fail;
     char last_jni_str[512];
 

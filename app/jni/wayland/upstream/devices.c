@@ -119,10 +119,35 @@ bool up_devices_init(struct up_devices *d, struct wl_display *display, struct up
     return true;
 }
 
+static void cursor_reset(struct up_cursor_layer *c) {
+    wlgpu_win_destroy(&c->gpu);
+    cursor_pix_unref(c->pix);
+    *c = (struct up_cursor_layer){0};
+}
+
+static struct cursor_pix *cached_pix(struct cursor_pix **slot, int size, bool reticle) {
+    if (!*slot || (*slot)->w != (uint32_t)size) {
+        struct cursor_pix *pix = reticle ? cursor_rasterize_tablet_reticle(size)
+                                         : cursor_rasterize_default_arrow(size);
+        if (!pix) return NULL;
+        cursor_pix_unref(*slot);
+        *slot = pix;
+    }
+    return *slot;
+}
+
+void up_desktop_cursor_release(struct up_devices *d) {
+    cursor_reset(&d->desktop_cursor);
+    wlgpu_desktop_set_soft_cursor(0, 0, 0, 0, NULL, 0, 0, 0);
+}
+
 void up_devices_finish(struct up_devices *d) {
     if (d->set_cursor.link.next) wl_list_remove(&d->set_cursor.link);
     clear_cursor(d);
-    wlgpu_win_destroy(&d->desktop_cursor);
+    cursor_reset(&d->desktop_cursor);
+    cursor_pix_unref(d->arrow);
+    cursor_pix_unref(d->reticle);
+    d->arrow = d->reticle = NULL;
     for (int i = 0; i < 2; ++i) {
         if (d->tool_v2[i]) wl_signal_emit_mutable(&d->tools[i].events.destroy, &d->tools[i]);
     }
@@ -130,7 +155,7 @@ void up_devices_finish(struct up_devices *d) {
 }
 
 void up_device_release(struct up_device_state *st) {
-    wlgpu_win_destroy(&st->cursor);
+    cursor_reset(&st->cursor);
     st->positioned = false;
 }
 
@@ -147,10 +172,18 @@ static void position(struct up_device_state *st, const struct up_view *v, double
     st->positioned = true;
 }
 
-static void paint(struct up_devices *d, struct wlgpu_win **gpu, ANativeWindow *target,
+static void paint(struct up_devices *d, struct up_cursor_layer *c, ANativeWindow *target,
                   int x, int y, int scale, int shape, bool visible) {
-    if (!visible || !target || (shape == WL_DESK_CURSOR_CLIENT && d->hidden)) {
-        wlgpu_win_destroy(gpu);
+    if (!target) {
+        cursor_reset(c);
+        return;
+    }
+    if (!visible || (shape == WL_DESK_CURSOR_CLIENT && d->hidden)) {
+        if (c->target != target) cursor_reset(c);
+        else if (c->gpu && c->visible) {
+            wlgpu_cursor_move(c->gpu, wlgpu_win_detach_gen(c->gpu), NULL, 0, 0, 0, 0, CURSOR_Z, 0);
+            c->visible = false;
+        }
         return;
     }
     struct cursor_pix *pix = shape == WL_DESK_CURSOR_CLIENT ? d->pixels : NULL;
@@ -160,13 +193,33 @@ static void paint(struct up_devices *d, struct wlgpu_win **gpu, ANativeWindow *t
         hx = d->hx * d->cursor_surface->current.scale;
         hy = d->hy * d->cursor_surface->current.scale;
     } else if (shape < 0) {
-        pix = cursor_rasterize_tablet_reticle(size);
+        pix = cached_pix(&d->reticle, size, true);
         hx = hy = size / 2;
-    } else pix = cursor_rasterize_default_arrow(size);
-    if (pix && wlgpu_win_ensure(gpu))
-        wlgpu_present_rgba(*gpu, wlgpu_win_detach_gen(*gpu), target, x-hx, y-hy,
-                           pix->w, pix->h, CURSOR_Z, pix->rgba, pix->w, pix->h);
-    if (pix != d->pixels) cursor_pix_unref(pix);
+    } else {
+        pix = cached_pix(&d->arrow, size, false);
+    }
+    if (!pix) return;
+    if (c->gpu && c->target == target && c->pix == pix && c->gen == wlgpu_win_detach_gen(c->gpu)) {
+        wlgpu_cursor_move(c->gpu, c->gen, target, x - hx, y - hy, pix->w, pix->h, CURSOR_Z, 1);
+        c->visible = true;
+        return;
+    }
+    if (!wlgpu_win_ensure(&c->gpu)) return;
+    uint32_t gen = wlgpu_win_detach_gen(c->gpu);
+    if (wlgpu_present_rgba(c->gpu, gen, target, x - hx, y - hy, pix->w, pix->h,
+                           CURSOR_Z, pix->rgba, pix->w, pix->h) == 1 &&
+        wlgpu_win_detach_gen(c->gpu) == gen) {
+        cursor_pix_ref(pix);
+        cursor_pix_unref(c->pix);
+        c->pix = pix;
+        c->target = target;
+        c->gen = gen;
+        c->visible = true;
+    } else {
+        cursor_pix_unref(c->pix);
+        c->pix = NULL;
+        c->target = NULL;
+    }
 }
 
 void up_desktop_cursor(struct up_devices *d, const struct up_cursor *c) {
@@ -174,10 +227,18 @@ void up_desktop_cursor(struct up_devices *d, const struct up_cursor *c) {
         paint(d, &d->desktop_cursor, c->target, c->x, c->y, 120, c->shape, c->visible);
         wlgpu_desktop_set_soft_cursor(0, 0, 0, 0, NULL, 0, 0, 0);
     } else {
-        struct cursor_pix *pix = c->shape == WL_DESK_CURSOR_CLIENT ? d->pixels : NULL;
-        if (!pix) pix = cursor_rasterize_default_arrow(24);
-        if (pix) wlgpu_desktop_set_soft_cursor(c->x, c->y, d->hx, d->hy, pix->rgba, pix->w, pix->h, 1);
-        if (pix != d->pixels) cursor_pix_unref(pix);
+        cursor_reset(&d->desktop_cursor);
+        bool hidden = c->shape == WL_DESK_CURSOR_CLIENT && d->hidden;
+        struct cursor_pix *pix = hidden ? NULL :
+            (c->shape == WL_DESK_CURSOR_CLIENT && d->pixels) ? d->pixels :
+            cached_pix(&d->arrow, cursor_default_size_px(120), false);
+        if (!pix) {
+            wlgpu_desktop_set_soft_cursor(0, 0, 0, 0, NULL, 0, 0, 0);
+            return;
+        }
+        int hx = pix == d->pixels ? d->hx * d->cursor_surface->current.scale : cursor_default_hotspot(pix->w);
+        int hy = pix == d->pixels ? d->hy * d->cursor_surface->current.scale : hx;
+        wlgpu_desktop_set_soft_cursor(c->x, c->y, hx, hy, pix->rgba, pix->w, pix->h, 1);
     }
 }
 
@@ -283,7 +344,7 @@ static void tablet(struct up_devices *d, struct up_device_state *st, const struc
             if (d->tool_v2[j]->focused_surface) wlr_tablet_v2_tablet_tool_notify_proximity_out(d->tool_v2[j]);
             d->buttons[j] = 0;
         }
-        wlgpu_win_destroy(&st->cursor);
+        paint(d, &st->cursor, v->target, 0, 0, v->scale, 0, false);
         return;
     }
     struct up_point p = up_locate(v, tool->is_down ? tool->focused_surface : NULL, ev->x, ev->y);

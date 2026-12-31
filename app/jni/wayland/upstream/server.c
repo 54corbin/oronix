@@ -686,7 +686,7 @@ static void apply_target(struct window *w, struct up_cmd *cmd) {
 static void layout(struct up_cmd *cmd) {
     const struct up_layout *desk = cmd->layout;
     if (desk && !wl_desktop_sink_current(cmd->owner)) return;
-    if (!desk) wlgpu_win_destroy(&server.devices.desktop_cursor);
+    if (!desk) up_desktop_cursor_release(&server.devices);
     struct window *w;
     wl_list_for_each(w, &server.windows, link) {
         const struct up_layout_item *item = NULL;

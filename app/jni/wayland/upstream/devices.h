@@ -20,10 +20,18 @@ struct up_point {
 };
 struct up_point up_locate(const struct up_view *, struct wlr_surface *grab, double x, double y);
 
+struct up_cursor_layer {
+    struct wlgpu_win *gpu;
+    ANativeWindow *target;
+    struct cursor_pix *pix;
+    uint32_t gen;
+    bool visible;
+};
+
 struct up_device_state {
     double x, y;
     bool positioned, enabled;
-    struct wlgpu_win *cursor;
+    struct up_cursor_layer cursor;
 };
 
 struct up_devices {
@@ -42,10 +50,10 @@ struct up_devices {
     int buttons[2], style;
     struct wl_listener set_cursor, cursor_commit, cursor_destroy;
     struct wlr_surface *cursor_surface;
-    struct cursor_pix *pixels;
+    struct cursor_pix *pixels, *arrow, *reticle;
     int hx, hy;
     bool hidden;
-    struct wlgpu_win *desktop_cursor;
+    struct up_cursor_layer desktop_cursor;
 };
 
 bool up_devices_init(struct up_devices *, struct wl_display *, struct up_input *);
@@ -56,4 +64,5 @@ void up_device_release(struct up_device_state *);
 void up_device_publish(struct up_devices *, struct up_device_state *, const struct up_view *);
 void up_device_apply(struct up_devices *, struct up_device_state *, const struct up_view *, const struct up_cmd *);
 void up_desktop_cursor(struct up_devices *, const struct up_cursor *);
+void up_desktop_cursor_release(struct up_devices *);
 void up_adjust_pointer(struct up_devices *, struct up_device_state *, const struct up_view *, struct up_cmd *);
