@@ -68,7 +68,7 @@ For the full list of implemented Wayland protocols, see [Architecture](./archite
 
 ### Clipboard & Drag-and-Drop
 
-- **Bidirectional clipboard**: Syncs plain UTF-8 text (up to **1 MiB**) and raster images (up to **16 MiB**) between Android and focused Linux windows.
+- **Bidirectional clipboard** syncs plain UTF-8 text (up to **1 MiB**) and raster images (up to **16 MiB**) between Android and Linux. The app with keyboard focus receives clipboard offers. After you switch apps, the previous app can finish one copy triggered by its last key press, mouse press or touch if the clipboard is unchanged.
 - **Linux middle-click primary selection**: Works across Linux Wayland apps while staying strictly isolated from Android's system clipboard (and disabled for Box64 clients).
 - **Android → Linux drag-and-drop**: Drag files, images, or text from Android apps in split-screen or freeform mode directly into Wayland and X11 Linux windows.
 - **CLI clipboard (`wl-copy` / `wl-paste`)**: Disabled by default to prevent unfocused background processes from snooping your clipboard (opt in under **Settings → Rendering & Compatibility**; see [Security & Limitations](./security-and-limitations.md)).

@@ -12,6 +12,8 @@ const char *data_host_dir(void);
 int data_host_wait_open(int *out_pid);
 void data_host_wait_close(int win_id);
 void data_host_focus(int win_id, int focused);
+void data_host_copy_key(int win_id);
+void data_host_tap(int win_id);
 
 void data_host_set_clip_text(const void *data, size_t len);
 void data_host_set_clip_dir(const char *dir);

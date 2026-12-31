@@ -152,6 +152,14 @@ void data_host_wait_close(int win_id) {
 }
 
 void data_host_focus(int win_id, int focused) { DJNI(SetFocus)(DENV, win_id, focused ? JNI_TRUE : JNI_FALSE); }
+void data_host_copy_key(int win_id) {
+    DJNI(Key)(DENV, win_id, 10, 46, 1, 4, 0); /* Ctrl+C */
+    DJNI(Key)(DENV, win_id, 11, 46, 0, 0, 0);
+}
+void data_host_tap(int win_id) {
+    wl_input_route_touch_logical_c(win_id, 0, 0, 20, 1, 30, 30);
+    wl_input_route_touch_logical_c(win_id, 0, 2, 21, 1, 30, 30);
+}
 void data_host_set_clip_dir(const char *dir) { DJNI(SetClipboardDir)(DENV, (jstring)dir); }
 int data_host_selection_gen(void) { return (int)DJNI(SelectionGen)(DENV); }
 void data_host_set_allow_dc(int allow) { DJNI(SetAllowDataControl)(DENV, allow ? JNI_TRUE : JNI_FALSE); }

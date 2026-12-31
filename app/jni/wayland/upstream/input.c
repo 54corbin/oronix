@@ -159,6 +159,20 @@ static void on_seat_destroy(struct wl_listener *l, void *d) {
     in->seat = NULL;
 }
 
+/* Inspect the event actually sent after grabs. Keyboard notify returns void,
+ * and the display serial alone cannot identify the event or its recipient. */
+uint32_t up_input_press_serial(const struct wl_protocol_logger_message *event) {
+    const union wl_argument *args = event->arguments;
+    if (event->message == &wl_keyboard_interface.events[WL_KEYBOARD_KEY]) {
+        if (args[3].u != WL_KEYBOARD_KEY_STATE_PRESSED || virt_mod_index_for_key(args[2].u) >= 0) return 0;
+    } else if (event->message == &wl_pointer_interface.events[WL_POINTER_BUTTON]) {
+        if (args[3].u != WL_POINTER_BUTTON_STATE_PRESSED) return 0;
+    } else if (event->message != &wl_touch_interface.events[WL_TOUCH_DOWN]) {
+        return 0;
+    }
+    return args[0].u;
+}
+
 static bool send_ptr_button(struct wlr_seat *seat, uint32_t ms, uint32_t btn, bool down) {
     struct wlr_seat_pointer_state *ps = &seat->pointer_state;
     if (down) {

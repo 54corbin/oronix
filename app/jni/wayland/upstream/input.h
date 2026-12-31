@@ -38,6 +38,7 @@ struct up_input {
 };
 
 bool up_input_init(struct up_input *in, struct wl_display *display, int keymap_fd);
+uint32_t up_input_press_serial(const struct wl_protocol_logger_message *event);
 void up_focus(struct up_input *in, struct wlr_surface *surface_or_null);
 void up_pointer(struct up_input *in, struct wlr_surface *hit_or_null, int kind,
                 uint32_t ms, double sx, double sy, int arg);

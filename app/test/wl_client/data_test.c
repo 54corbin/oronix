@@ -44,7 +44,7 @@ struct client {
 
     uint32_t ext_dc_name, wlr_dc_name;
     int saw_prim, saw_ext_dc, saw_wlr_dc;
-    uint32_t enter_serial, leave_serial;
+    uint32_t enter_serial, leave_serial, press_serial, release_serial;
     int kb_enters, kb_focused;
 
     struct wl_surface *surf;
@@ -242,6 +242,22 @@ static void on_kb_leave(void *d, struct wl_keyboard *k, uint32_t s, struct wl_su
     struct client *c = d;
     c->leave_serial = s; c->kb_focused = 0;
 }
+static void on_kb_key(void *d, struct wl_keyboard *k, uint32_t s, uint32_t t, uint32_t key, uint32_t state) {
+    (void)k; (void)t; (void)key;
+    struct client *c = d;
+    if (state == WL_KEYBOARD_KEY_STATE_PRESSED) c->press_serial = s;
+    else c->release_serial = s;
+}
+static void on_touch_down(void *d, struct wl_touch *touch, uint32_t s, uint32_t t, struct wl_surface *sf,
+                          int32_t id, wl_fixed_t x, wl_fixed_t y) {
+    (void)touch; (void)t; (void)sf; (void)id; (void)x; (void)y;
+    ((struct client *)d)->press_serial = s;
+}
+static void on_touch_up(void *d, struct wl_touch *touch, uint32_t s, uint32_t t, int32_t id) {
+    (void)touch; (void)t; (void)id;
+    ((struct client *)d)->release_serial = s;
+}
+static void on_touch_frame(void *d, struct wl_touch *touch) { (void)d; (void)touch; }
 static void on_kb_mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t a, uint32_t b, uint32_t c, uint32_t g) {
     (void)d; (void)k; (void)s; (void)a; (void)b; (void)c; (void)g;
 }
@@ -250,7 +266,7 @@ static void on_kb_rep(void *d, struct wl_keyboard *k, int32_t r, int32_t dl) {
 }
 static const struct wl_keyboard_listener k_kb_l = {
     .keymap = on_kb_map, .enter = on_kb_enter, .leave = on_kb_leave,
-    .modifiers = on_kb_mods, .repeat_info = on_kb_rep,
+    .key = on_kb_key, .modifiers = on_kb_mods, .repeat_info = on_kb_rep,
 };
 
 static void on_xdg_cfg(void *d, struct xdg_surface *x, uint32_t s) {
@@ -466,6 +482,114 @@ static void test_clipboard(struct client *a, struct client *b) {
     (void)unlink(fpath); (void)rmdir(clip_dir);
     wl_data_source_destroy(isrc);
     sync_c(b);
+}
+
+static uint32_t copy_input(struct client *a, void (*send)(int)) {
+    assert(a->kb_focused);
+    a->press_serial = a->release_serial = 0;
+    send(a->win_id);
+    while (!a->release_serial) assert(wl_display_dispatch(a->dpy) >= 0);
+    assert(a->press_serial && a->press_serial != a->release_serial);
+    return a->press_serial;
+}
+
+static void reject_copy(struct client *a, struct client *b, uint32_t serial) {
+    int gen = data_host_selection_gen(), prev = b->sel_events;
+    struct src_rec bad;
+    struct wl_data_source *src = make_src(a, &bad, "text/plain", "bad", 3);
+    wl_data_device_set_selection(a->dd, src, serial);
+    sync_c(a); sync_c(b);
+    assert(bad.cancelled == 1 && !bad.sends);
+    assert(data_host_selection_gen() == gen && b->sel_events == prev);
+    wl_data_source_destroy(src);
+}
+
+static void delayed_copy(struct client *a, struct client *b, uint32_t serial) {
+    assert(!a->kb_focused && b->kb_focused);
+    int prev_a = a->sel_events, prev_b = b->sel_events;
+    uint32_t seq = data_host_clip_seq();
+    struct src_rec r;
+    struct wl_data_source *src = make_src(a, &r, "text/plain", "delayed", 7);
+    wl_data_device_set_selection(a->dd, src, serial);
+    sync_c(a); sync_c(b);
+    assert(!r.cancelled && r.sends == 1);
+    assert(a->sel_events == prev_a && b->sel_events == prev_b + 1 && b->sel_offer);
+    char buf[32];
+    assert(data_host_wait_clip_text(seq, buf, sizeof(buf)) == 7 && !strcmp(buf, "delayed"));
+
+    /* B reads from the live source over its own connection. */
+    int pipefd[2];
+    assert(pipe2(pipefd, O_CLOEXEC) == 0);
+    wl_data_offer_receive(b->sel_offer, "text/plain", pipefd[1]);
+    sync_c(b); sync_c(a);
+    assert(drain_pipe(b, pipefd, buf, sizeof(buf)) == 7 && !strcmp(buf, "delayed"));
+    reject_copy(a, b, serial);
+    assert(!r.cancelled);
+    wl_data_source_destroy(src);
+    sync_c(a); sync_c(b);
+}
+
+static void test_delayed_copy(struct client *a, struct client *b) {
+    puts("[data_test] delayed clipboard after a focus change");
+    focus_sync(a, b);
+    uint32_t older = copy_input(a, data_host_copy_key);
+    uint32_t key = copy_input(a, data_host_copy_key);
+    focus_sync(b, a);
+    reject_copy(a, b, older);
+    reject_copy(a, b, a->release_serial);
+    reject_copy(a, b, a->leave_serial);
+
+    /* A delayed copy cannot clear the clipboard or change primary selection. */
+    int gen = data_host_selection_gen(), prev = b->sel_events;
+    wl_data_device_set_selection(a->dd, NULL, key);
+    struct src_rec p;
+    struct zwp_primary_selection_source_v1 *ps = make_psrc(a, &p, "primary", 7);
+    zwp_primary_selection_device_v1_set_selection(a->pd, ps, key);
+    sync_c(a); sync_c(b);
+    assert(p.cancelled == 1 && b->sel_events == prev && data_host_selection_gen() == gen);
+    zwp_primary_selection_source_v1_destroy(ps);
+    delayed_copy(a, b, key);
+
+    /* Android does not advance the Wayland selection serial. */
+    focus_sync(a, b);
+    key = copy_input(a, data_host_copy_key);
+    focus_sync(b, a);
+    prev = b->sel_events;
+    data_host_set_clip_text("newer", 5);
+    while (b->sel_events == prev) assert(wl_display_dispatch(b->dpy) >= 0);
+    reject_copy(a, b, key);
+    assert_offer_eq(b, b->sel_offer, "text/plain", "newer", 5);
+
+    /* A new focus period invalidates an unused press even with no clipboard write. */
+    focus_sync(a, b);
+    key = copy_input(a, data_host_copy_key);
+    focus_sync(b, a);
+    focus_sync(a, b);
+    focus_sync(b, a);
+    reject_copy(a, b, key);
+
+    /* A newer clear takes precedence even with no selection source left
+     * for wlroots to use when comparing serials. */
+    focus_sync(a, b);
+    key = copy_input(a, data_host_copy_key);
+    focus_sync(b, a);
+    wl_data_device_set_selection(b->dd, NULL, b->enter_serial);
+    sync_c(b);
+    assert(!b->sel_offer);
+    reject_copy(a, b, key);
+
+    const struct wl_touch_listener listener = {
+        .down = on_touch_down, .up = on_touch_up, .frame = on_touch_frame,
+    };
+    struct wl_touch *touch = wl_seat_get_touch(a->seat);
+    wl_touch_add_listener(touch, &listener, a);
+    sync_c(a);
+    focus_sync(a, b);
+    uint32_t tap = copy_input(a, data_host_tap);
+    focus_sync(b, a);
+    reject_copy(a, b, a->release_serial);
+    delayed_copy(a, b, tap);
+    wl_touch_release(touch);
 }
 
 static void test_focus_and_primary(const char *path, struct client *a, struct client *b) {
@@ -766,6 +890,7 @@ int main(int argc, char **argv) {
     client_map(&b, 1);
 
     test_clipboard(&a, &b);
+    test_delayed_copy(&a, &b);
     test_focus_and_primary(path, &a, &b);
     test_data_control_and_box64(path, exe, &a, &b);
     test_dnd(&a);

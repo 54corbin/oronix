@@ -4,9 +4,9 @@
  *
  * Selection authorization relies on explicit request origin passed by wlroots
  * (ev->seat_client):
- *   - Regular wl_data_device / zwp_primary_selection_device_v1 requests always
- *     carry a non-NULL ev->seat_client whose serial wlroots has validated; we
- *     admit only the currently keyboard-focused non-Box64 client.
+ *   - wlroots checks serials and routes offers to the keyboard focus. A
+ *     non-Box64 client may finish a pending copy after focus moves. Clearing
+ *     the clipboard and setting primary selection still require focus.
  *   - Active ext_data_control_v1 / zwlr_data_control_v1 devices are the sole
  *     callers with ev->seat_client == NULL and are gated on explicit allow_dc.
  */
@@ -18,6 +18,7 @@
 #include "wlbridge_priv.h"
 #include "host.h"
 #include "data_priv.h"
+#include "input.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -29,6 +30,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <wayland-server.h>
+#include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_data_control_v1.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_ext_data_control_v1.h>
@@ -91,6 +93,7 @@ struct data_client {
     struct wl_client *client;
     struct wl_listener destroy;
     bool is_box64;
+    uint32_t press_serial, press_gen;
 };
 
 struct dc_slot {
@@ -142,6 +145,8 @@ struct up_clip {
 
     struct wl_listener seat_destroy;
     struct wl_listener client_created;
+    struct wl_listener keyboard_focus;
+    struct wl_protocol_logger *input_observer;
     struct wl_listener req_set_sel;
     struct wl_listener set_sel;
     struct wl_listener req_set_prim;
@@ -151,7 +156,7 @@ struct up_clip {
 
     struct host_source *active_host_src;
     struct wlr_data_source *guest_src;
-    uint32_t guest_sel_gen;
+    uint32_t selection_gen; /* Generation applied on the service thread. */
     bool in_host_set_selection;
 
     /* Last completed guest->host sync kept for source-gone persistence. */
@@ -176,9 +181,11 @@ static uint32_t next_sel_gen_locked(void) {
     return next;
 }
 
-static uint32_t bump_sel_gen(void) {
+/* Check and reserve together. Android may have queued a newer generation
+ * which has not reached the service thread yet. Zero means superseded. */
+static uint32_t reserve_selection(const struct data_client *delayed) {
     pthread_mutex_lock(&g_lock);
-    uint32_t g = next_sel_gen_locked();
+    uint32_t g = delayed && delayed->press_gen != clip_snap.sel_gen ? 0 : next_sel_gen_locked();
     pthread_mutex_unlock(&g_lock);
     return g;
 }
@@ -270,11 +277,16 @@ static void on_client_destroy(struct wl_listener *l, void *data) {
     free(dc);
 }
 
-static void track_client(struct up_clip *c, struct wl_client *client) {
-    struct data_client *existing;
-    wl_list_for_each(existing, &c->clients, link) {
-        if (existing->client == client) return;
+static struct data_client *find_client(const struct up_clip *c, const struct wl_client *client) {
+    struct data_client *dc;
+    wl_list_for_each(dc, &c->clients, link) {
+        if (dc->client == client) return dc;
     }
+    return NULL;
+}
+
+static void track_client(struct up_clip *c, struct wl_client *client) {
+    if (find_client(c, client)) return;
     struct data_client *dc = calloc(1, sizeof(*dc));
     if (!dc) return;
     dc->client = client;
@@ -290,12 +302,36 @@ static void on_client_created(struct wl_listener *l, void *data) {
 }
 
 static bool client_is_box64(const struct up_clip *c, const struct wl_client *client) {
-    if (!client) return false;
-    struct data_client *dc;
-    wl_list_for_each(dc, &c->clients, link) {
-        if (dc->client == client) return dc->is_box64;
-    }
-    return detect_box64_client(client);
+    struct data_client *dc = find_client(c, client);
+    return dc ? dc->is_box64 : detect_box64_client(client);
+}
+
+/* Expire the previous focus period even if the client only bound a pointer
+ * or touch device. Switching surfaces within one client keeps the press. */
+static void on_keyboard_focus(struct wl_listener *l, void *data) {
+    struct up_clip *c = wl_container_of(l, c, keyboard_focus);
+    const struct wlr_seat_keyboard_focus_change_event *ev = data;
+    struct wlr_seat_client *focused = c->seat->keyboard_state.focused_client;
+    if (!focused) return;
+    if (ev->old_surface && wl_resource_get_client(ev->old_surface->resource) == focused->client) return;
+    struct data_client *dc = find_client(c, focused->client);
+    if (dc) dc->press_serial = 0;
+}
+
+static void on_input_event(void *data, enum wl_protocol_logger_type direction,
+                           const struct wl_protocol_logger_message *event) {
+    if (direction != WL_PROTOCOL_LOGGER_EVENT) return;
+    uint32_t serial = up_input_press_serial(event);
+    if (!serial) return;
+
+    struct up_clip *c = data;
+    struct wl_client *client = wl_resource_get_client(event->resource);
+    struct wlr_seat_client *focused = c->seat->keyboard_state.focused_client;
+    if (!focused || focused->client != client) return;
+    struct data_client *dc = find_client(c, client);
+    if (!dc || dc->is_box64) return;
+    dc->press_serial = serial;
+    dc->press_gen = c->selection_gen;
 }
 
 /* --- Data-control (ext_data_control_v1 & zwlr_data_control_v1) --- */
@@ -546,7 +582,7 @@ static void promote_backup_to_host(struct up_clip *c) {
         if (!copy) return;
         memcpy(copy, c->backup_text, c->backup_text_len);
     }
-    c->backup_gen = bump_sel_gen();
+    c->backup_gen = c->selection_gen = reserve_selection(NULL);
     set_host_selection(c, copy, copy ? c->backup_text_len : 0, c->backup_files, c->backup_nfiles);
 }
 
@@ -829,17 +865,16 @@ static void start_guest_clip_sync(struct up_clip *c, struct wlr_data_source *src
 
 /* --- Seat selection & primary-selection policy --- */
 
-static bool selection_request_allowed(const struct up_clip *c,
-                                      const struct wlr_seat_client *requester,
-                                      bool *out_from_box64) {
-    *out_from_box64 = false;
+enum selection_access { SELECTION_DENIED, SELECTION_BOX64, SELECTION_BACKGROUND, SELECTION_ALLOWED };
+
+static enum selection_access selection_access(const struct up_clip *c,
+                                              const struct wlr_seat_client *requester) {
     if (!requester) {
         /* Only active ext/zwlr data-control devices issue requests without a seat_client. */
-        return c->allow_dc;
+        return c->allow_dc ? SELECTION_ALLOWED : SELECTION_DENIED;
     }
-    bool from_box64 = client_is_box64(c, requester->client);
-    *out_from_box64 = from_box64;
-    return requester == c->seat->keyboard_state.focused_client && !from_box64;
+    if (client_is_box64(c, requester->client)) return SELECTION_BOX64;
+    return requester == c->seat->keyboard_state.focused_client ? SELECTION_ALLOWED : SELECTION_BACKGROUND;
 }
 
 static void on_request_set_selection(struct wl_listener *l, void *data) {
@@ -848,25 +883,30 @@ static void on_request_set_selection(struct wl_listener *l, void *data) {
     struct wlr_seat *seat = c->seat;
     if (!seat) return;
 
-    bool from_box64 = false;
-    if (!selection_request_allowed(c, ev->seat_client, &from_box64)) {
-        /* Never send wl_data_source.cancelled to Box64 (missing listener wrapper). */
-        if (ev->source && !from_box64) {
-            wlr_data_source_destroy(ev->source);
-        }
-        return;
-    }
-
+    enum selection_access access = selection_access(c, ev->seat_client);
     if (ev->source && ev->source == seat->selection_source) {
-        wlr_seat_set_selection(seat, ev->source, ev->serial);
+        if (access == SELECTION_ALLOWED) wlr_seat_set_selection(seat, ev->source, ev->serial);
         return;
     }
 
+    uint32_t gen = 0;
+    if (access == SELECTION_ALLOWED) {
+        gen = reserve_selection(NULL);
+    } else if (access == SELECTION_BACKGROUND && ev->source && ev->serial) {
+        struct data_client *dc = find_client(c, ev->seat_client->client);
+        if (dc && dc->press_serial == ev->serial) gen = reserve_selection(dc);
+    }
+    if (!gen) {
+        /* Never send wl_data_source.cancelled to Box64 (missing listener wrapper). */
+        if (ev->source && access != SELECTION_BOX64) wlr_data_source_destroy(ev->source);
+        return;
+    }
+
+    c->selection_gen = gen;
     clip_read_abort(c);
     if (!ev->source) {
         clear_backup(c);
         c->guest_src = NULL;
-        (void)bump_sel_gen();
     }
     wlr_seat_set_selection(seat, ev->source, ev->serial);
 }
@@ -878,21 +918,18 @@ static void on_set_selection(struct wl_listener *l, void *data) {
 
     struct wlr_data_source *src = c->seat->selection_source;
     if (src) {
-        uint32_t gen = bump_sel_gen();
         c->guest_src = src;
-        c->guest_sel_gen = gen;
-        start_guest_clip_sync(c, src, gen);
+        start_guest_clip_sync(c, src, c->selection_gen);
         return;
     }
 
     if (c->guest_src) {
-        uint32_t dying_gen = c->guest_sel_gen;
         c->guest_src = NULL;
-        if (c->backup_gen == dying_gen &&
+        if (c->backup_gen == c->selection_gen &&
             (c->backup_nfiles > 0 || (c->backup_text && c->backup_text_len > 0))) {
             promote_backup_to_host(c);
         } else {
-            (void)bump_sel_gen();
+            c->selection_gen = reserve_selection(NULL);
         }
     }
 }
@@ -904,9 +941,9 @@ static void on_request_set_primary(struct wl_listener *l, void *data) {
     struct wlr_seat *seat = c->seat;
     if (!seat) return;
 
-    bool from_box64 = false;
-    if (!selection_request_allowed(c, ev->seat_client, &from_box64)) {
-        if (ev->source && !from_box64) {
+    enum selection_access access = selection_access(c, ev->seat_client);
+    if (access != SELECTION_ALLOWED) {
+        if (ev->source && access != SELECTION_BOX64) {
             wlr_primary_selection_source_destroy(ev->source);
         }
         return;
@@ -919,6 +956,9 @@ static void on_request_set_primary(struct wl_listener *l, void *data) {
 
 static void detach_seat_listeners(struct up_clip *c) {
     if (!c->seat) return;
+    if (c->input_observer) wl_protocol_logger_destroy(c->input_observer);
+    c->input_observer = NULL;
+    wl_list_remove(&c->keyboard_focus.link);
     wl_list_remove(&c->seat_destroy.link);
     wl_list_remove(&c->req_set_sel.link);
     wl_list_remove(&c->set_sel.link);
@@ -957,6 +997,8 @@ bool up_clip_init(struct wl_display *display, struct wlr_seat *seat) {
 
     clip.seat_destroy.notify = on_seat_destroy;
     wl_signal_add(&seat->events.destroy, &clip.seat_destroy);
+    clip.keyboard_focus.notify = on_keyboard_focus;
+    wl_signal_add(&seat->keyboard_state.events.focus_change, &clip.keyboard_focus);
     clip.req_set_sel.notify = on_request_set_selection;
     wl_signal_add(&seat->events.request_set_selection, &clip.req_set_sel);
     clip.set_sel.notify = on_set_selection;
@@ -964,8 +1006,9 @@ bool up_clip_init(struct wl_display *display, struct wlr_seat *seat) {
     clip.req_set_prim.notify = on_request_set_primary;
     wl_signal_add(&seat->events.request_set_primary_selection, &clip.req_set_prim);
 
+    clip.input_observer = wl_display_add_protocol_logger(display, on_input_event, &clip);
     clip.prim_mgr = wlr_primary_selection_v1_device_manager_create(display);
-    if (!clip.prim_mgr) {
+    if (!clip.input_observer || !clip.prim_mgr) {
         up_clip_finish();
         return false;
     }
@@ -992,6 +1035,7 @@ void up_clip_apply(void *payload) {
         bool stale = (cmd->set.gen != clip_snap.sel_gen);
         pthread_mutex_unlock(&g_lock);
         if (stale) return;
+        clip.selection_gen = cmd->set.gen;
         clip_read_abort(&clip);
         clear_backup(&clip);
         uint8_t *text = cmd->set.text;
