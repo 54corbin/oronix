@@ -51,7 +51,7 @@ Modern Android soft keyboards (Gboard, Sogou, Baidu, Samsung) send text edits (`
 
 ## Hardware Keyboard Mode, Host Shortcuts & Physical Key Remapping
 
-Configure under **Settings → Hardware Keyboard & Shortcuts** (also reachable from **Settings → External Display**). This screen places **Physical Keyboard Input (Local / Desktop / XR)** (**Android IME Bridge (Default)** vs. **Direct Passthrough (Desktop / XR)**) at the top, followed by single-screen **Android IME Window with Physical Keyboard** (**Hidden (Default)** / **Floating Button (Manual On-Demand)** / **Auto-Follow Text Input (Candidate Bar)**, shown under **Android IME Bridge** so IMEs with compact hardware candidate bars like Xime or Gboard can display candidates instead of blind typing), host shortcuts, key remapping, and KeyBridge. Changes apply live across all open windows and external displays with **zero extra permissions**.
+Configure under **Settings → Hardware Keyboard & Shortcuts** (also reachable from **Settings → External Display**). This screen places **Physical Keyboard Input (Local / Desktop / XR)** (**Android IME Bridge (Default)** vs. **Direct Passthrough (Desktop / XR)**) at the top, followed by single-screen **Android IME Window with Physical Keyboard** (**Hidden (Default)** / **Floating Button (Manual On-Demand)** / **Auto-Follow Text Input (Candidate Bar)**, shown under **Android IME Bridge** so IMEs with compact hardware candidate bars like Gboard can display candidates instead of blind typing), host shortcuts, key remapping, and KeyBridge. Changes apply live across all open windows and external displays with **zero extra permissions**.
 
 ### Host Shortcuts
 
