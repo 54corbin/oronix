@@ -23,6 +23,7 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
     @Override public void button(int win, int button, boolean down) { output++; }
     @Override public void wheel(int win, int steps) { output++; }
     @Override public void move(int win, float dx, float dy) { output++; }
+    @Override public void setMinePending(boolean pending) { if (pending) output++; }
     @Override public void setAiming(boolean active) { if (active) output++; }
 
     private static void check(boolean ok, String message) {
@@ -54,6 +55,9 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
         editor.begin();
         check(!held && !a.pressed(), "begin releases game key");
         int before = output;
+        pad.down(2, 800, 450);
+        check(!pad.longPress() && !pad.isMining(), "editor background armed mining");
+        pad.release(2);
         touchA();
         pad.move(1, 800, 450);
         check(!pad.flush() && !a.pressed() && a.x() == 800, "drag without game input");

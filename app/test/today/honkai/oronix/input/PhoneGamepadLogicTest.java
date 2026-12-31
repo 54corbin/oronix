@@ -133,6 +133,9 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         Pad a = pad.pad(Control.A), b = pad.pad(Control.B);
         check(!pad.down(0, a.x(), a.y()), "no target");
         pad.setTarget(7, "Game", true);
+        press(Control.RIGHT_STICK, 2);
+        check(!minePending && !pad.longPress(), "standard stick armed mining");
+        pad.release(2);
         press(Control.A, 23);
         check(!pad.down(23, b.x(), b.y()) && !pad.down(1, a.x(), a.y()), "exclusive ownership");
         press(Control.B, 0);
@@ -188,7 +191,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
     }
 
     private final List<String> input = new ArrayList<>();
-    private boolean aiming;
+    private boolean aiming, minePending;
     private int motions, aimChanges;
     private float travelX, travelY;
 
@@ -200,6 +203,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
     }
     @Override public void modifiers(int win, int mask) { input.add(win + ":mod" + mask); }
     @Override public void wheel(int win, int steps) { input.add(win + ":wheel" + steps); }
+    @Override public void setMinePending(boolean pending) { minePending = pending; }
     @Override public void setAiming(boolean active) { aimChanges++; aiming = active; }
     @Override public void move(int win, float dx, float dy) {
         check(win == 7 && (pad.isSwipeLook() || aiming), "unexpected motion to " + win);
@@ -469,6 +473,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         pad.move(4, 120, 100);
         pad.flush();
         check(pad.isLookPointer(4), "cannot aim while mining");
+        check(!minePending && !pad.longPress() && !pad.isMining(), "RT drag armed mining");
         check(!pad.down(5, 330, 150) && !pad.isScrolling(), "mining drag became a scroll");
         tap(Control.CONFIRM); // Shared left mouse button stays down until mining ends.
         pad.cancel();
@@ -486,6 +491,86 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         pad.lift(2, 492, 219);
         expectInput();
         check(frames == 0, "fullscreen leaked evdev");
+    }
+
+    private void mining(boolean stick) {
+        pad.layout(1920, 900, 3);
+        pad.setTarget(7, "Minecraft", true);
+        if (stick) tap(Control.LOOK_MODE);
+        press(Control.RIGHT_STICK, 1);
+        pad.move(1, 969, 462); // 15 px = 5 dp from the initial contact.
+        pad.flush();
+        check(minePending && !pad.isMining(), "threshold disarmed early");
+        pad.move(1, 970, 462);
+        pad.move(1, 960, 450);
+        pad.flush();
+        check(!minePending && !pad.longPress(), "return to origin rearmed mining");
+        pad.release(1);
+        expectInput();
+
+        press(Control.RIGHT_STICK, 1);
+        pad.flush();
+        check(minePending && pad.longPress() && pad.isMining() && !pad.longPress(), "mine once");
+        expectInput("7:b272+");
+        int before = motions;
+        pad.move(1, 1080, 450);
+        pad.flush();
+        pad.aimFrame(100_000_000L);
+        pad.aimFrame(120_000_000L);
+        check(motions > before && pad.isMining(), "turn while mining");
+        tap(Control.CONFIRM);
+        pad.lift(1, 1080, 450);
+        pad.flush();
+        check(!pad.isMining() && !minePending && !aiming, "lift ended mining");
+        expectInput("7:b272-");
+    }
+
+    private void mineOwnership() {
+        pad.layout(660, 310, 1);
+        pad.setTarget(7, "Minecraft", true);
+        for (boolean active : new boolean[]{false, true}) {
+            check(pad.down(4, 330, 160) && minePending, "arm before scroll");
+            if (active) {
+                check(pad.longPress(), "mine before scroll");
+                expectInput("7:b272+");
+            }
+            check(pad.down(5, 410, 160) && pad.isScrolling(), "scroll takeover");
+            pad.flush();
+            if (active) expectInput("7:b272-");
+            check(!minePending && !pad.isMining() && !pad.longPress(), "scroll retained mining");
+            pad.lift(5, 410, 160);
+            pad.flush();
+            check(!minePending && !pad.longPress(), "survivor rearmed mining");
+            pad.cancel();
+            expectInput();
+        }
+        for (boolean releaseRT : new boolean[]{true, false}) {
+            press(Control.LT, 2);
+            press(Control.RT, 3);
+            pad.flush();
+            expectInput("7:b273+", "7:b272+");
+            press(Control.RIGHT_STICK, 4);
+            check(pad.longPress() && pad.isMining(), "mine alongside RT");
+            pad.release(releaseRT ? 3 : 4);
+            pad.flush();
+            check(pad.isMining() == releaseRT, "shared left button ownership");
+            expectInput();
+            pad.release(releaseRT ? 4 : 3);
+            pad.flush();
+            expectInput("7:b272-");
+            pad.cancel();
+            expectInput("7:b273-");
+        }
+        for (Runnable stop : new Runnable[]{pad::cancel, () -> pad.layout(310, 660, 1),
+                () -> pad.setTarget(7, "Minecraft", false)}) {
+            pad.layout(660, 310, 1);
+            press(Control.RIGHT_STICK, 4);
+            check(pad.longPress(), "mine before interrupt");
+            expectInput("7:b272+");
+            stop.run();
+            check(!minePending && !pad.isMining() && !pad.longPress(), "stale mine after interrupt");
+            expectInput("7:b272-");
+        }
     }
 
     private void quickSwipe() {
@@ -791,9 +876,11 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         close(new PhoneGamepadLogicTest().swipe(3, 32), swipe);
         new PhoneGamepadLogicTest().quickSwipe();
         for (boolean stick : new boolean[] {false, true}) {
+            new PhoneGamepadLogicTest().mining(stick);
             new PhoneGamepadLogicTest().twoFingerScroll(1, stick, true);
             new PhoneGamepadLogicTest().twoFingerScroll(3, stick, false);
         }
+        new PhoneGamepadLogicTest().mineOwnership();
         new PhoneGamepadLogicTest().scrollOwnership();
         new PhoneGamepadLogicTest().fullscreen();
         new PhoneGamepadLogicTest().steadyStick();
