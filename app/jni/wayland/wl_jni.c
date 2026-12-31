@@ -7,7 +7,7 @@
 #define wl_from_surface(env, s) ((s) ? ANativeWindow_fromSurface((env), (s)) : NULL)
 #endif
 
-/* Serializes GPU init, prepare, WM startup and finish on either side of the loop.
+/* Serializes GPU init, prepare and finish on either side of the loop.
  * Never acquired under g_lock, g_stream_ctl_lock, or from server_loop. */
 static pthread_mutex_t g_lifecycle_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct stat g_bound_socket;
@@ -1641,6 +1641,16 @@ Java_today_honkai_oronix_WaylandServer_nativeWindowHudStats(JNIEnv *env, jclass 
 
 /* --- External Desktop WM v1 (oronix-wm-v1) thin JNI bindings --- */
 
+int wl_desktop_sink_current(int64_t owner_token) {
+    pthread_mutex_lock(&g_stream_ctl_lock);
+    pthread_mutex_lock(&g_lock);
+    int current = g_running && !cb_fatal_locked() && owner_token > 0 &&
+                  g_sink_active_token == owner_token;
+    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_unlock(&g_stream_ctl_lock);
+    return current;
+}
+
 static void jni_wm_on_client_state(int64_t owner, int connected, const char *name) {
     queue_cb_wm(CB_WM_CLIENT_STATE, owner, connected, 0, name);
 }
@@ -1687,17 +1697,7 @@ Java_today_honkai_oronix_WaylandServer_nativeWmIpcStart(
         .on_win_action          = jni_wm_on_win_action,
         .on_host_action         = jni_wm_on_host_action,
     };
-    /* Reject a late owner before start can stop its successor. Never hold
-     * the stream lock while joining IPC: IPC may itself use the sink. */
-    pthread_mutex_lock(&g_lifecycle_lock);
-    pthread_mutex_lock(&g_stream_ctl_lock);
-    pthread_mutex_lock(&g_lock);
-    int running = g_running && !cb_fatal_locked() && g_sink_active_token == ownerToken;
-    pthread_mutex_unlock(&g_lock);
-    pthread_mutex_unlock(&g_stream_ctl_lock);
-    int started = running && wl_wm_ipc_start((uint64_t)ownerToken, sock_buf, &hello, &cbs);
-    pthread_mutex_unlock(&g_lifecycle_lock);
-    return started ? JNI_TRUE : JNI_FALSE;
+    return wl_wm_ipc_start((uint64_t)ownerToken, sock_buf, &hello, &cbs) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL

@@ -737,7 +737,17 @@ int wl_wm_ipc_start(uint64_t owner_token, const char *sock_path,
     if (plen >= sizeof(g_ipc.sock_path)) return 0;
 
     pthread_mutex_lock(&g_ipc.ctl_lock);
-    wl_wm_ipc_stop_locked();
+    /* Finish revokes the run before taking ctl_lock. Reject stale starts
+     * before disturbing a successor, then recheck after a blocking join. */
+    int current = wl_desktop_sink_current((int64_t)owner_token);
+    if (current && g_ipc.running) {
+        wl_wm_ipc_stop_locked();
+        current = wl_desktop_sink_current((int64_t)owner_token);
+    }
+    if (!current) {
+        pthread_mutex_unlock(&g_ipc.ctl_lock);
+        return 0;
+    }
 
     uint8_t *ibuf = malloc(WM_IPC_IN_CAP);
     uint8_t *obuf = malloc(WM_IPC_OUT_CAP);

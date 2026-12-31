@@ -285,6 +285,7 @@ void cursor_desktop_detach(void);
 
 /* wl_jni.c */
 int wl_create_keymap_fd_ex(const char *sock_path, int allow_proc_reopen);
+int wl_desktop_sink_current(int64_t owner_token);
 int wl_desktop_set_windows_c(int64_t owner_token,
                              const int32_t *win_ids, const int32_t *log_sizes,
                              const int32_t *scales120, const uint32_t *wm_flags,
