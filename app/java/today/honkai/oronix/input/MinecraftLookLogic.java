@@ -2,8 +2,9 @@ package today.honkai.oronix.input;
 
 import today.honkai.oronix.input.PhoneGamepadLogic.Pad;
 
-/** One finger aims by travel or stick displacement. A second background finger takes over for scrolling. */
+/** One background finger aims or holds to mine. A second takes over for scrolling. */
 final class MinecraftLookLogic {
+    private enum Mine { IDLE, PENDING, HELD }
     private static final float[] SPEEDS = {1f, 1.5f, 0.6f};
     private static final float PIXELS_PER_DP = 3.5f;
     private static final float DP_PER_NOTCH = 24f;
@@ -12,6 +13,7 @@ final class MinecraftLookLogic {
 
     private final PhoneGamepadLogic.KeyboardMouse out;
     private final Pad area;
+    private Mine mine = Mine.IDLE;
     private int second = -1;
     private float secondX, secondY, scrollY;
     private boolean swipe = true;
@@ -34,18 +36,39 @@ final class MinecraftLookLogic {
     void toggleMode() { cancel(); swipe = !swipe; }
     boolean scrolling() { return second >= 0; }
     boolean owns(int id) { return id >= 0 && (area.owns(id) || id == second); }
+    boolean mining() { return mine == Mine.HELD; }
+
+    private void setMine(Mine next) {
+        if (next == mine) return;
+        boolean pending = mine == Mine.PENDING;
+        mine = next;
+        if (pending || next == Mine.PENDING) out.setMinePending(next == Mine.PENDING);
+    }
+
+    void cancelPendingMine() {
+        // Once held, sliding changes the aim without releasing the mouse button.
+        if (mine == Mine.PENDING) setMine(Mine.IDLE);
+    }
+
+    boolean longPress() {
+        if (mine != Mine.PENDING) return false;
+        setMine(Mine.HELD);
+        return true;
+    }
 
     private void rebase() {
         originX = area.dx();
         originY = area.dy();
     }
 
-    boolean down(int id, float x, float y) {
+    boolean down(int id, float x, float y, boolean fromBackground) {
         if (scrolling()) return false;
         if (!area.pressed()) {
             area.begin(id, x, y);
             rebase();
+            if (fromBackground) setMine(Mine.PENDING);
         } else {
+            setMine(Mine.IDLE);
             stop();
             second = id;
             secondX = x;
@@ -73,6 +96,7 @@ final class MinecraftLookLogic {
     }
 
     void cancel() {
+        setMine(Mine.IDLE);
         second = -1;
         area.release();
         stop();
@@ -112,9 +136,10 @@ final class MinecraftLookLogic {
 
         // Fixed physical throw on phones, also usable in a small split-screen window.
         float radius = Math.min(60f * density, Math.min(area.halfW(), area.halfH()) * 0.9f);
-        float dead = radius * 0.08f;
+        float dead = Math.min(PhoneGamepadLogic.DRAG_SLOP_DP * density, radius * .25f);
         float length = (float) Math.hypot(x, y);
         if (length <= dead) return stop();
+        cancelPendingMine(); // The floating stick's dead zone can be smaller than touch slop.
         float scale = Math.min(1f, (length - dead) / (radius - dead)) / length;
         x *= scale;
         y *= scale;

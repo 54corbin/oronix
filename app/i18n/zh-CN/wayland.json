@@ -63,6 +63,7 @@
   "ext.launcher_stopped_hint": "实例未运行，点击应用自动启动",
   "ext.mc_attack": "攻击 / 挖掘",
   "ext.mc_confirm": "确定",
+  "ext.mc_hold": "长按攻击 / 挖掘",
   "ext.mc_inventory": "背包",
   "ext.mc_jump": "跳跃",
   "ext.mc_look": "单指转向 · 双指滚动",

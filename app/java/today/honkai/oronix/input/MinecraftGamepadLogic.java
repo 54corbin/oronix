@@ -79,7 +79,7 @@ final class MinecraftGamepadLogic {
         axis(winId, hat.dy(), KEY_UP, KEY_DOWN);
         press(winId, KeybindingLogic.EVDEV_SPACE, pad.pad(Control.A).pressed());
         press(winId, KeybindingLogic.EVDEV_TAB, pad.pad(Control.SELECT).pressed());
-        press(winId, TrackpadLogic.BTN_LEFT, pad.pad(Control.RT).pressed());
+        press(winId, TrackpadLogic.BTN_LEFT, pad.pad(Control.RT).pressed() || pad.isMining());
         press(winId, TrackpadLogic.BTN_RIGHT, pad.pad(Control.LT).pressed());
         press(winId, TrackpadLogic.BTN_MIDDLE, pad.pad(Control.R3).pressed());
 

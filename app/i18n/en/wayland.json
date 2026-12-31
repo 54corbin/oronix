@@ -63,6 +63,7 @@
   "ext.launcher_stopped_hint": "Stopped — tap an app to start",
   "ext.mc_attack": "Attack / Mine",
   "ext.mc_confirm": "Confirm",
+  "ext.mc_hold": "Hold to attack / mine",
   "ext.mc_inventory": "Inventory",
   "ext.mc_jump": "Jump",
   "ext.mc_look": "1 finger: aim · 2: scroll",

@@ -10,6 +10,7 @@ import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
@@ -34,6 +35,7 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     private static final Control[] CONTROLS = Control.values();
     private final PhoneGamepadLogic pad;
     private final PhoneGamepadEditor editor;
+    private final Runnable mine;
     private PhoneGamepadEditorBar editorBar;
     private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Choreographer frames = Choreographer.getInstance();
@@ -45,6 +47,11 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         super(context);
         pad = new PhoneGamepadLogic(sink, this, layouts);
         editor = pad.editor();
+        mine = () -> {
+            if (!pad.longPress()) return;
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            invalidate();
+        };
         actions[Control.A.ordinal()] = I18n.t(S.ext_mc_jump);
         actions[Control.B.ordinal()] = I18n.t(S.ext_mc_sneak);
         actions[Control.X.ordinal()] = I18n.t(S.ext_mc_swap);
@@ -153,6 +160,11 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         aiming = active;
         if (active) frames.postFrameCallback(this);
         else frames.removeFrameCallback(this);
+    }
+
+    @Override public void setMinePending(boolean pending) {
+        if (pending) postDelayed(mine, ViewConfiguration.getLongPressTimeout());
+        else removeCallbacks(mine);
     }
 
     @Override public void doFrame(long frameTimeNanos) {
@@ -307,11 +319,12 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
             default: break;
         }
         float r = h * .36f;
-        canvas.drawRoundRect(-w, -h, w, h, r, r, fill(p.pressed() ? color : bg));
+        boolean active = p.pressed() || (p.control == Control.RT && pad.isMining());
+        canvas.drawRoundRect(-w, -h, w, h, r, r, fill(active ? color : bg));
         canvas.drawRoundRect(-w, -h, w, h, r, r, line(bg == SURFACE ? EDGE : color, h * .055f));
         float size = h * .68f;
         ink.setTextSize(size);
-        label(canvas, text, p.pressed() ? WELL : color, size * Math.min(1f, w * 1.75f / ink.measureText(text)));
+        label(canvas, text, active ? WELL : color, size * Math.min(1f, w * 1.75f / ink.measureText(text)));
     }
 
     private void drawHotbar(Canvas canvas, Pad p) {
@@ -348,10 +361,15 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
             canvas.drawLine(-r * .2f, 0, r * .2f, 0, line(tint, r * .04f));
             canvas.drawLine(0, -r * .2f, 0, r * .2f, ink);
             if (!p.pressed()) {
-                canvas.translate(0, r * .55f);
+                canvas.translate(0, r * .50f);
                 String hint = actions[Control.RIGHT_STICK.ordinal()];
+                String hold = I18n.t(S.ext_mc_hold);
                 ink.setTextSize(r * .25f);
-                label(canvas, hint, tint, r * .25f * Math.min(1f, (wide ? .32f : .41f) * w / ink.measureText(hint)));
+                float width = Math.max(ink.measureText(hint), ink.measureText(hold));
+                float size = r * .25f * Math.min(1f, (wide ? .32f : .41f) * w / width);
+                label(canvas, hint, tint, size);
+                canvas.translate(0, size * 1.4f);
+                label(canvas, hold, tint, size);
             }
         }
         canvas.restore();

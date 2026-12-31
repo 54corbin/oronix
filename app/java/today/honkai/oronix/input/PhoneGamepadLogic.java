@@ -2,6 +2,8 @@ package today.honkai.oronix.input;
 
 /** Geometry, touch ownership and exclusive output routing for the projected phone gamepad. */
 public final class PhoneGamepadLogic {
+    static final float DRAG_SLOP_DP = 5f;
+
     public enum Control {
         LEFT_STICK, RIGHT_STICK, DPAD,
         A(GamepadLogic.GP_BTN_SOUTH), B(GamepadLogic.GP_BTN_EAST),
@@ -34,6 +36,7 @@ public final class PhoneGamepadLogic {
         void wheel(int winId, int steps);
         void move(int winId, float dx, float dy);
         void setAiming(boolean active);
+        void setMinePending(boolean pending);
     }
 
     /** Geometry is shared by drawing and hit testing. One finger owns a control until lifted. */
@@ -141,6 +144,7 @@ public final class PhoneGamepadLogic {
     public boolean isMinecraft() { return mapped; }
     public boolean isSwipeLook() { return look.isSwipe(); }
     public boolean isScrolling() { return look.scrolling(); }
+    public boolean isMining() { return look.mining(); }
     public float lookSpeed() { return look.speed(); }
     public float lookStickX() { return look.stickX(); }
     public float lookStickY() { return look.stickY(); }
@@ -150,7 +154,7 @@ public final class PhoneGamepadLogic {
     int height() { return height; }
 
     boolean isDrag(float dx, float dy) {
-        float slop = 5f * density;
+        float slop = DRAG_SLOP_DP * density;
         return dx * dx + dy * dy > slop * slop;
     }
 
@@ -166,6 +170,13 @@ public final class PhoneGamepadLogic {
 
     public void aimFrame(long frameNanos) {
         if (mapped && target > 0) look.frame(target, frameNanos);
+    }
+
+    /** A stationary contact has no motion events to drive the normal end-of-sample flush. */
+    public boolean longPress() {
+        if (!look.longPress()) return false;
+        flush();
+        return true;
     }
 
     void place(Control c, float x, float y, float halfW, float halfH) {
@@ -275,7 +286,7 @@ public final class PhoneGamepadLogic {
         Pad area = pad(Control.RIGHT_STICK);
         // A drag from an action button can aim, but must not become half of a scroll.
         if (!mapped || !area.contains(x, y) || owner(area.pointer) != null) return false;
-        return look.down(id, x, y);
+        return look.down(id, x, y, true);
     }
 
     public void move(int id, float x, float y) {
@@ -291,8 +302,10 @@ public final class PhoneGamepadLogic {
         // gesture plane. Do not reassign another finger's swipe or steal movement/hotbar drags.
         if (p != null && !p.dragged && isDrag(x - p.startX, y - p.startY)) {
             p.dragged = true;
-            if (!area.pressed()) look.down(id, p.startX, p.startY);
+            if (!area.pressed()) look.down(id, p.startX, p.startY, false);
         }
+        // Swipe deltas rebase every sample. Slop must be measured from the original down.
+        if (area.owns(id) && isDrag(x - area.startX, y - area.startY)) look.cancelPendingMine();
         look.move(id, x, y);
     }
 
