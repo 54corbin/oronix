@@ -8,6 +8,7 @@
 `app/java/today/honkai/oronix/WaylandServer.java` is the lazy JNI anchor. Trace prepare, loop, cancellation and finish in `app/jni/wayland/wl_jni.c`. One service thread owns the display, seat, xdg roles, buffers and event sources until finish. The listener belongs to the run. Close the acquired descriptors and unlink the socket only if its bound identity still matches.
 
 - `app/jni/wayland/upstream/server.c` uses libwayland-server for the transport, objects, descriptor passing and dispatch. wlroots owns commits, synchronized subsurfaces, input regions, xdg configure serials, popups and protocol errors. Use its listeners and committed tree for geometry, input and drawing.
+- Limit `tools/wayland-deps/android.patch` to Android porting, internal hooks and fixes the protocol text requires. Leave xdg-shell, positioner and decoration validation as wlroots ships it. Buffers are checked on commit, never on attach.
 - Android and the WM enqueue copied commands through `app/jni/wayland/upstream/host.c`. Under `g_lock`, publish only queue state, window snapshots and retained desktop layer references. Drop the lock before GPU work, callbacks, Binder or blocking I/O. Rejected commands release their own target references and payloads. A stop revokes the run and wakes the event loop.
 - The service thread drains the native callback FIFO. Preserve OPEN with the original PID through CLOSE on MAIN. `isRunning()` reports the published run. Gate UI operations on `visibleOnMain()`. Queue MAIN cleanup before any successor starts.
 - Keep GPU init, prepare and finish under the lifecycle lock. Never join the WM worker under `g_stream_ctl_lock` or `g_lock`. Keep `WaylandServer.class` → `HOST_SYSVK_LOCK` acyclic.
@@ -38,4 +39,4 @@ Each rootless xdg_toplevel has one Android host. A null attachment unmaps conten
 
 `make test-jni` runs real libwayland clients, lifecycle and cross-client input tests, desktop, WM IPC, GPU and log checks. `make test-wl-client` exercises real clients against the Android lifecycle and mock GPU.
 
-`make test-wlcs` compares stock WLCS 1.8.1 against the reviewed case inventory in `app/test/wlcs/`. Keep initial configure and remap checks intact. The test WM handles interactive move and resize. Rootless interaction belongs to Android. Keep modified clients diagnostic only.
+`make test-wlcs` compares stock WLCS 1.8.1 against the reviewed case inventory in `app/test/wlcs/`. Keep initial configure and remap checks intact. Record a case that unmodified wlroots fails as an expected failure instead of changing wlroots. The test WM handles interactive move and resize. Rootless interaction belongs to Android. Keep modified clients diagnostic only.

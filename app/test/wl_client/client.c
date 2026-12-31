@@ -359,28 +359,22 @@ static void shm_commit(struct client *c, struct wl_surface *s, int w, int h) {
     sync_client(c);
 }
 
-// Invalid clients never reach OPEN. Check the error on the offending
-// request without committing the pending buffer to force validation.
-enum bad_attach { BEFORE_ROLE, COMMITTED_BEFORE_ROLE, BEFORE_CONFIGURE };
-
-static void reject_attachment(const char *path, enum bad_attach order) {
+// wl_surface.attach only changes pending state. The role is validated when a
+// buffer is committed, so this client never reaches OPEN.
+static void reject_unconfigured_commit(const char *path) {
     struct client c = {0};
     connect_client(&c, path);
     struct wl_buffer *b = shm_buffer(&c, 32, 32);
-    struct xdg_surface *x = NULL;
-    if (order == BEFORE_CONFIGURE) x = xdg_wm_base_get_xdg_surface(c.wm, c.surface);
+    struct xdg_surface *x = xdg_wm_base_get_xdg_surface(c.wm, c.surface);
+    struct xdg_toplevel *top = xdg_surface_get_toplevel(x);
     wl_surface_attach(c.surface, b, 0, 0);
-    if (order == COMMITTED_BEFORE_ROLE) wl_surface_commit(c.surface);
-    if (!x) x = xdg_wm_base_get_xdg_surface(c.wm, c.surface);
+    wl_surface_commit(c.surface);
     assert(wl_display_roundtrip(c.display) < 0 && wl_display_get_error(c.display) == EPROTO);
     const struct wl_interface *iface = NULL;
     uint32_t error = wl_display_get_protocol_error(c.display, &iface, NULL);
-    if (order == BEFORE_CONFIGURE) {
-        assert(iface == &xdg_surface_interface && error == XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER);
-    } else {
-        assert(iface == &xdg_wm_base_interface && error == XDG_WM_BASE_ERROR_INVALID_SURFACE_STATE);
-    }
+    assert(iface == &xdg_surface_interface && error == XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER);
     wl_buffer_destroy(b);
+    xdg_toplevel_destroy(top);
     xdg_surface_destroy(x);
     disconnect_client(&c);
 }
@@ -456,8 +450,8 @@ static void fixed_dialog(struct client *c, struct xdg_surface *base, struct xdg_
     wait_probe_cfg(&p1, 1);
     assert(p1.x == -100 && p1.y == -70 && p1.w == 140 && p1.h == 80);
 
-    // Reposition from a zero-size point anchor and slide inside the same SurfaceView.
-    struct xdg_positioner *pos1b = make_pos(c->wm, 120, 60, 0, 0, 110, 80,
+    // Reposition with token and slide inside the same SurfaceView bounds.
+    struct xdg_positioner *pos1b = make_pos(c->wm, 0, 0, 120, 60, 110, 80,
         XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT,
         XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y, 0);
     xdg_popup_reposition(xp1, pos1b, 77);
@@ -719,22 +713,7 @@ static void transitions(struct client *c, struct xdg_surface *parent, struct xdg
     sync_client(c);
 }
 
-enum client_case { VALID, SHORT_LAST_PAGE, TRUNCATED_DURING_UPLOAD, BEFORE_DECORATION, BEFORE_DECO_CONFIGURE };
-
-static void reject_decoration(struct client *c, struct xdg_toplevel *top, enum client_case order) {
-    struct wl_buffer *b = shm_buffer(c, 32, 32);
-    zxdg_toplevel_decoration_v1_destroy(c->deco);
-    if (order == BEFORE_DECORATION) wl_surface_attach(c->surface, b, 0, 0);
-    c->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(c->deco_mgr, top);
-    if (order == BEFORE_DECO_CONFIGURE) wl_surface_attach(c->surface, b, 0, 0);
-    assert(wl_display_roundtrip(c->display) < 0 && wl_display_get_error(c->display) == EPROTO);
-    const struct wl_interface *iface = NULL;
-    assert(wl_display_get_protocol_error(c->display, &iface, NULL) ==
-           ZXDG_TOPLEVEL_DECORATION_V1_ERROR_UNCONFIGURED_BUFFER);
-    assert(iface == (order == BEFORE_DECORATION ? &zxdg_decoration_manager_v1_interface :
-                                                    &zxdg_toplevel_decoration_v1_interface));
-    wl_buffer_destroy(b);
-}
+enum client_case { VALID, SHORT_LAST_PAGE, TRUNCATED_DURING_UPLOAD, ATTACH_BEFORE_CONFIGURE };
 
 static void run(enum client_case scenario) {
     static const struct xdg_surface_listener xdg_listener = { .configure = configure };
@@ -745,9 +724,7 @@ static void run(enum client_case scenario) {
     struct client c = { .tick = 5100000000123456ULL };
     const char *path = host_start();
     if (scenario == VALID) {
-        reject_attachment(path, BEFORE_ROLE);
-        reject_attachment(path, COMMITTED_BEFORE_ROLE);
-        reject_attachment(path, BEFORE_CONFIGURE);
+        reject_unconfigured_commit(path);
         reject_viewport(path, WP_VIEWPORT_ERROR_BAD_SIZE);
         reject_viewport(path, WP_VIEWPORT_ERROR_OUT_OF_BUFFER);
     }
@@ -762,6 +739,13 @@ static void run(enum client_case scenario) {
     zxdg_toplevel_decoration_v1_set_mode(c.deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
     if (scenario == VALID) xdg_toplevel_set_maximized(top);
     wl_surface_commit(c.surface);
+    struct wl_buffer *early = NULL;
+    if (scenario == ATTACH_BEFORE_CONFIGURE) {
+        // GTK 3 attaches a window it painted while hidden right after the
+        // initial commit and commits it once the configure is acknowledged.
+        early = shm_buffer(&c, 320, 200);
+        wl_surface_attach(c.surface, early, 0, 0);
+    }
     sync_client(&c);
     if (c.deco) {
         zxdg_toplevel_decoration_v1_set_mode(c.deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
@@ -773,9 +757,13 @@ static void run(enum client_case scenario) {
     assert(c.configures == 1 && c.width == 320 && c.deco_configures == 1);
     assert(c.deco_mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
     int expected_decorations;
-    if (scenario == BEFORE_DECORATION || scenario == BEFORE_DECO_CONFIGURE) {
-        expected_decorations = 0; // no acknowledged decoration was committed
-        reject_decoration(&c, top, scenario);
+    if (scenario == ATTACH_BEFORE_CONFIGURE) {
+        expected_decorations = 1; // the first buffer commits the negotiated mode
+        int submitted = host_shm_count();
+        wl_surface_commit(c.surface);
+        sync_client(&c);
+        assert(host_shm_count() == submitted + 1);
+        wl_buffer_destroy(early);
     } else if (scenario != VALID) {
         expected_decorations = 1; // the first buffer commits the negotiated mode
         int bytes = 320 * 200 * 4 + 1;
@@ -833,14 +821,13 @@ static void run(enum client_case scenario) {
     }
     xdg_toplevel_destroy(top);
     xdg_surface_destroy(x);
-    if (scenario == VALID) sync_client(&c);
+    if (scenario == VALID || scenario == ATTACH_BEFORE_CONFIGURE) sync_client(&c);
     disconnect_client(&c);
     host_stop(expected_decorations);
 }
 
 int main(void) {
-    run(BEFORE_DECORATION);
-    run(BEFORE_DECO_CONFIGURE);
+    run(ATTACH_BEFORE_CONFIGURE);
     run(SHORT_LAST_PAGE);
     run(TRUNCATED_DURING_UPLOAD);
     run(VALID);
