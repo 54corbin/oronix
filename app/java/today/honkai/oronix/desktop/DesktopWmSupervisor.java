@@ -187,13 +187,14 @@ final class DesktopWmSupervisor {
                 "WM exited unexpectedly (" + detail + ", crashes=" + crashes + ")");
             WaylandServer.MAIN.post(() -> {
                 if (!active()) return;
-                if (DesktopWmLogic.shouldStopRestarting(crashes)) {
+                long delay = DesktopWmLogic.nextBackoffMs(crashes);
+                if (delay == 0) {
                     listener.onStatusChanged(State.CRASHED, detail);
                     return;
                 }
                 Attempt next = new Attempt(crashes);
                 current = next;
-                WaylandServer.MAIN.postDelayed(next, DesktopWmLogic.nextBackoffMs(crashes));
+                WaylandServer.MAIN.postDelayed(next, delay);
                 listener.onStatusChanged(State.RESTARTING, detail);
             });
         }

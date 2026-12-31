@@ -2,6 +2,7 @@ package today.honkai.oronix.platform;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 import today.honkai.oronix.core.GuestConfigLogic;
@@ -13,6 +14,9 @@ final class WaylandSession {
 
     final Binding binding;
     final long initialGeneration;
+    // Android can deliver a desktop intent after the instance ID has been reused
+    // without a compositor restart. Both identities must survive the intent boundary.
+    private final String sessionId = UUID.randomUUID().toString();
     private final BooleanSupplier published;
     private final LongSupplier currentGeneration;
     private final LongSupplier ensureRunning;
@@ -54,6 +58,8 @@ final class WaylandSession {
 
         private Launch(long generation) { this.generation = generation; }
 
+        String desktopId() { return WaylandSession.this.desktopId(generation); }
+
         boolean valid() {
             return generation == 0 ? published.getAsBoolean() : isCurrent(generation);
         }
@@ -69,6 +75,14 @@ final class WaylandSession {
         if (!published.getAsBoolean() || binding != Binding.BUILTIN) return null;
         long generation = ensureRunning.getAsLong();
         return isCurrent(generation) ? new Launch(generation) : null;
+    }
+
+    private String desktopId(long generation) { return sessionId + "/" + generation; }
+
+    long resolveDesktop(String desktopId) {
+        long generation = currentGeneration.getAsLong();
+        return binding == Binding.BUILTIN && isCurrent(generation)
+            && desktopId(generation).equals(desktopId) ? generation : 0;
     }
 
     boolean prepareTerminal() {

@@ -113,13 +113,13 @@ public final class WaylandTaskController {
             if (!DesktopWmLogic.isEnabled(wmCmd)) return;
             SessionManager.InstanceSession session = SessionManager.getRunningSession(inst.id);
             if (session != null) {
-                session.prepareDesktop(generation -> {
+                session.prepareDesktop(desktopId -> {
                     if (ctx instanceof Activity && !ACTIVITY_ALIVE.test((Activity) ctx)) return;
-                    if (generation == 0) {
+                    if (desktopId == null) {
                         Toast.makeText(ctx, I18n.t(S.svc_err_wayland), Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    Intent i = DesktopHostActivity.buildIntent(ctx, inst.id, wmCmd, app.name, app.key, generation);
+                    Intent i = DesktopHostActivity.buildIntent(ctx, inst.id, wmCmd, app.name, app.key, desktopId);
                     i.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                     if (!(ctx instanceof Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     startActivityOnCallerDisplay(ctx, i);

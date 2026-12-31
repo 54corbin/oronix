@@ -6,7 +6,7 @@
 ## Display ownership
 
 - `app/java/today/honkai/oronix/display/WaylandActivity.java` hosts a rootless window. `display/` owns surface lifetime, task matching, popups, viewport, HUD and external projection including the phone touchpad and tablet controls.
-- `app/java/today/honkai/oronix/desktop/DesktopHostActivity.java` hosts a desktop session. Bind the desktop host to its original instance session and compositor run. The desktop worker serializes WM attempts, IPC and shutdown. Release the session task after queued socket and child cleanup. `wm/oronix-wm-niri/` is the reference Linux peer.
+- `app/java/today/honkai/oronix/desktop/DesktopHostActivity.java` hosts a desktop session. Bind the launch Intent and desktop host to the same instance session and compositor run. The desktop worker serializes WM attempts, IPC and shutdown. Release the session task after queued socket and child cleanup. `wm/oronix-wm-niri/` is the reference Linux peer.
 - Neither package may depend on `store/`. Keep task matching and display/desktop policy free of Android references. Trace launch, surface detach and close through `WaylandServer` when changing lifetime.
 
 ## Window attribution
@@ -26,7 +26,7 @@
 ## External Linux WM protocol
 
 - Launch `.desktop` entries tagged `X-Oronix-Desktop-WM=true` via the PTY pipe or allow manual socket attach. Export `ORONIX_WM_SOCKET=/run/user/0/oronix-wm.sock` and `WAYLAND_DISPLAY=wayland-0`.
-- Bound rapid-crash retries to three (300, 800, 2000 ms), resetting after 10 s uptime.
+- Retry after 300 and 800 ms. Stop on the third rapid crash and reset the count after 10 s uptime.
 - Keep `oronix-wm-v1` scene layers aligned 1:1 with `WLGPU_SCENE_{I,F}_*` for the lazy-loaded EGL/GLES2 sink. Plain read/write avoids Janux SIGSYS on hot frames. Use `SCM_RIGHTS` only once per `ORWM_C2H_OVERLAY_ATTACH`.
 
 ## Known Debt (Do Not Imitate)

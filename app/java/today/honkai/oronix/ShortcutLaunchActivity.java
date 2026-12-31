@@ -272,14 +272,14 @@ public final class ShortcutLaunchActivity extends Activity {
     }
 
     private void prepareDesktop(SessionManager.InstanceSession session, String wmCmd) {
-        session.prepareDesktop(generation -> {
+        session.prepareDesktop(desktopId -> {
             if (!isActive() || isFinishing() || isDestroyed()) return;
-            if (generation == 0) {
+            if (desktopId == null) {
                 showFailure(I18n.t(S.svc_err_wayland), "");
                 return;
             }
             Intent i = DesktopHostActivity.buildIntent(this, instanceId, wmCmd, launchApp.name, launchApp.key,
-                generation);
+                desktopId);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                 | Intent.FLAG_ACTIVITY_SINGLE_TOP
                 | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);

@@ -23,7 +23,6 @@ import java.util.concurrent.Executors;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.LongConsumer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
@@ -98,18 +97,22 @@ public final class SessionManager {
             return display.binding == WaylandSession.Binding.BUILTIN && display.isCurrent(generation);
         }
 
+        public long resolveDesktop(String desktopId) {
+            return resources.display().resolveDesktop(desktopId);
+        }
+
         /** Capture this session before dispatch. Only the final identity checks run on MAIN. */
-        public void prepareDesktop(LongConsumer onReady) {
+        public void prepareDesktop(Consumer<String> onReady) {
             AsyncActionRunner.runBackground(() -> {
                 WaylandSession.Launch launch;
                 try {
                     launch = resources.display().prepareDesktop();
                 } catch (Throwable t) {
                     Log.w(TAG, "Failed to prepare desktop for " + id, t);
-                    MAIN.post(() -> onReady.accept(0));
+                    MAIN.post(() -> onReady.accept(null));
                     return;
                 }
-                MAIN.post(() -> onReady.accept(launch != null && launch.valid() ? launch.generation : 0));
+                MAIN.post(() -> onReady.accept(launch != null && launch.valid() ? launch.desktopId() : null));
             });
         }
     }

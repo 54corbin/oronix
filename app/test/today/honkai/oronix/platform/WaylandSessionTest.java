@@ -92,7 +92,12 @@ public final class WaylandSessionTest {
             && markers.get() == 1, "one refresh per run, no rollback");
         Launch desktop = session.prepareDesktop();
         check(desktop.generation == 2 && desktop.valid() && !first.valid(), "desktop after recovery");
+        String intent = desktop.desktopId();
+        WaylandSession replacement = new WaylandSession(Binding.BUILTIN, () -> true, live::get, live::get);
+        check(session.resolveDesktop(intent) == 2 && session.resolveDesktop(null) == 0, "desktop intent binding");
+        check(replacement.resolveDesktop(intent) == 0, "stale desktop intent reused the same compositor run");
         live.set(3);
+        check(session.resolveDesktop(intent) == 0, "stale desktop intent crossed runs");
         check(!desktop.valid() && !session.isCurrent(2), "queued desktop and old Xwayland cannot cross runs");
         check(!session.refresh(3, () -> live.set(4)), "stop during marker work cancels respawn");
         check(session.refresh(4, markers::incrementAndGet) && markers.get() == 2, "successor can restore");

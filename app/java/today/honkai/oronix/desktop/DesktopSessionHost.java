@@ -40,7 +40,7 @@ public final class DesktopSessionHost implements
     private final SparseBooleanArray hostedWinIds = new SparseBooleanArray();
     private final SparseIntArray popupToWin = new SparseIntArray();
 
-    private final long generation = WaylandServer.currentGeneration();
+    final long generation;
     private final DesktopSink sink = new DesktopSink(DesktopHostActivity.DESKTOP_EXEC,
         WaylandServer.MAIN::post, WaylandServer::wmIpcStop, this::resetWm);
 
@@ -62,7 +62,9 @@ public final class DesktopSessionHost implements
     private volatile boolean clientVsyncRequested = false;
     private int wmKickFrames = 0;
 
-    DesktopSessionHost(DesktopHostActivity activity, SessionManager.InstanceSession session, String desktopWm) {
+    DesktopSessionHost(DesktopHostActivity activity, SessionManager.InstanceSession session,
+                       long generation, String desktopWm) {
+        this.generation = generation;
         this.act = activity;
         this.session = session;
         this.instanceId = session.id;
