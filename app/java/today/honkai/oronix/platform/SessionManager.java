@@ -34,6 +34,7 @@ import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.platform.SessionSubsystems.RuntimePaths;
 import today.honkai.oronix.platform.SessionSubsystems.SessionResources;
+import today.honkai.oronix.ui.AsyncActionRunner;
 import today.honkai.oronix.usb.UsbToolsLogic;
 
 /** Instance publication, stop and mutation coordination, launch waiters and global transitions. */
@@ -100,7 +101,7 @@ public final class SessionManager {
 
         /** Capture this session before dispatch. Only the final identity checks run on MAIN. */
         public void prepareDesktop(LongConsumer onReady) {
-            Thread worker = new Thread(() -> {
+            AsyncActionRunner.runBackground(() -> {
                 WaylandSession.Launch launch;
                 try {
                     launch = resources.display().prepareDesktop();
@@ -110,9 +111,7 @@ public final class SessionManager {
                     return;
                 }
                 MAIN.post(() -> onReady.accept(launch != null && launch.valid() ? launch.generation : 0));
-            }, "PrepareDesktop");
-            worker.setDaemon(true);
-            worker.start();
+            });
         }
     }
 

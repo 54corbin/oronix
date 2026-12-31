@@ -171,11 +171,6 @@ public final class ShortcutLaunchActivity extends Activity {
                 finish();
                 return;
             }
-            SessionManager.InstanceSession session = SessionManager.getRunningSession(inst.id);
-            if (session != null) {
-                prepareDesktop(session, desktopWmCmd);
-                return;
-            }
         } else if (WaylandServer.launchPendingBalWindow(this, inst.id, app.key, app.wmClass, app.execBase)) {
             finish();
             return;
@@ -270,19 +265,15 @@ public final class ShortcutLaunchActivity extends Activity {
         session.prepareDesktop(generation -> {
             if (finishedLaunch || isFinishing() || isDestroyed()) return;
             if (generation == 0) {
-                if (spinner != null) {
-                    showFailure(I18n.t(S.svc_err_wayland), "");
-                    return;
-                }
-                Toast.makeText(this, I18n.t(S.svc_err_wayland), Toast.LENGTH_SHORT).show();
-            } else {
-                Intent i = DesktopHostActivity.buildIntent(this, instanceId, wmCmd, launchApp.name, launchApp.key,
-                    generation);
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                    | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-                WaylandTaskController.startActivityOnCallerDisplay(this, i);
+                showFailure(I18n.t(S.svc_err_wayland), "");
+                return;
             }
+            Intent i = DesktopHostActivity.buildIntent(this, instanceId, wmCmd, launchApp.name, launchApp.key,
+                generation);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            WaylandTaskController.startActivityOnCallerDisplay(this, i);
             completeLaunch();
         });
     }
