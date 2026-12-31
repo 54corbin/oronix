@@ -3,7 +3,7 @@
 SRC_DIR=${WAYLAND_DEPS_SRC:-$OUT/src}
 
 export SRC_DIR
-export FFI_SRC=$SRC_DIR/libffi-3.4.6
+export FFI_SRC=$SRC_DIR/libffi-3.8.3
 export WAYLAND_SRC=$SRC_DIR/wayland-1.26.0
 export WAYLAND_PROTOCOLS=$SRC_DIR/wayland-protocols-1.50
 export WLR_SRC=$SRC_DIR/wlroots-0.20.3
@@ -27,8 +27,8 @@ fetch() {
 }
 
 mkdir -p "$SRC_DIR"
-fetch https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz \
-    b0dea9df23c863a7a50e825440f3ebffabd65df1497108e5d437747843895a4e libffi-3.4.6
+fetch https://github.com/libffi/libffi/releases/download/v3.8.3/libffi-3.8.3.tar.gz \
+    ec4eced49619165c5a18a66b00a0a501250e74eb1b0e7b6547c8beabf95a98e2 libffi-3.8.3
 fetch https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.26.0/downloads/wayland-1.26.0.tar.xz \
     64176eaa46e4969903e286f8e5ef8331affc17fdf03ac9b58381d2b23162b7a3 wayland-1.26.0
 fetch https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/1.50/downloads/wayland-protocols-1.50.tar.xz \
