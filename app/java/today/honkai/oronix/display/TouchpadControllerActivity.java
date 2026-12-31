@@ -408,7 +408,6 @@ public final class TouchpadControllerActivity extends Activity
             mouseController.onExternalPauseOrFocusLost((int) nowMs);
             if (stylusController != null) stylusController.onWindowFocusLost(nowMs);
             trackpadAdapter.cancelActiveGesture(nowMs);
-            if (activeWinId > 0) WaylandServer.setFocus(activeWinId, false);
         }
     }
 

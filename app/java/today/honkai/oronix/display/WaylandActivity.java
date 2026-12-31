@@ -307,7 +307,8 @@ public final class WaylandActivity extends Activity
         } else {
             input.onWindowFocusLost();
         }
-        if (winId > 0) WaylandServer.setFocus(winId, hasFocus);
+        // An IME dialog or the notification shade must not end the guest's text input. onPause does.
+        if (winId > 0 && hasFocus) WaylandServer.setFocus(winId, true);
         syncGamepadFocus(hasFocus);
         if (hasFocus) {
             input.onWindowFocusGained();

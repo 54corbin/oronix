@@ -10,7 +10,7 @@
 - Keep physical keyboard mode, shortcuts, remapping and KeyBridge in `SECTION_KEYBINDINGS`. `SECTION_IME_MODE` owns on-screen layout. Ignore OEM `uinput*` virtual devices consistently with gamepad filtering.
 - `localHwKbdImeWindow` applies only to single-screen `android_ime` with hardware keyboard. Preserve config bundle round trips. Direct mode bypasses it.
 - Default `off` hides the IME window. `manual` offers a draggable toggle. `auto` follows committed editors for candidates. Keep X11 and non-text-input windows accessible manually.
-- Each host owns an `ImeSession`. Invalidate the old editor immediately on disable or replacement. Keep binding, show intent and observed visibility separate. Generic taps and missing cursor data never authorize a show. Preserve manual reopening after dismissal.
+- Each host owns an `ImeState` with three groups: guest target, keyboard policy, user intent. Derive the level (`DIRECT`, `BRIDGE`, `SHOW`) from them and never store it. Only `syncPlatform()` in the controller calls Android, and only while the window has focus. Guest focus ends in `onPause`, not on window focus loss.
 - `TOGGLE_IME` works in rootless, desktop and phone touchpad hosts. Default disabled, presets Ctrl+Alt+K/I/O. Preserve v1 delta-encoded bindings.
 
 ## Composition and key ownership
