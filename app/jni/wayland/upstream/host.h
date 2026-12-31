@@ -72,8 +72,8 @@ bool up_dismiss(int id);
 int up_open(int pid, const char *title, const char *app);
 void up_notify(int id, enum cb_kind kind, const char *str, int a, int b);
 struct up_ime_state {
-    bool enabled, update;
-    uint32_t session, features;
+    bool enabled;
+    uint32_t session, serial;
     int hint, purpose, cursor, anchor, cause, logical_width, logical_height;
     int x, y, width, height;
     const char *surrounding;

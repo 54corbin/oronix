@@ -63,8 +63,6 @@ struct window {
     bool focused, armed;
     int64_t vsync;
     unsigned frames;
-    uint32_t ime_serial;
-    bool ime_enabled;
 };
 
 static struct {
@@ -455,9 +453,7 @@ static void publish_input(struct window *w, struct wlr_xdg_surface *base) {
         const struct wlr_text_input_v3_state *st = &ti->current;
         ime.enabled = true;
         ime.session = server.input.editor;
-        ime.features = st->features;
-        ime.update = !w->ime_enabled || ti->current_serial != w->ime_serial;
-        w->ime_serial = ti->current_serial;
+        ime.serial = ti->current_serial;
         ime.hint = st->content_type.hint;
         ime.purpose = st->content_type.purpose;
         ime.surrounding = st->surrounding.text;
@@ -475,7 +471,6 @@ static void publish_input(struct window *w, struct wlr_xdg_surface *base) {
             ime.height = lround(st->cursor_rectangle.height * dy);
         }
     }
-    w->ime_enabled = ime.enabled;
     struct wlr_xdg_popup *popup;
     bool grabbed = false;
     wl_list_for_each(popup, &base->popups, link) {

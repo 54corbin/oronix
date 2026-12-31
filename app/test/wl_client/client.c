@@ -293,11 +293,15 @@ static void transitions(struct client *c, struct xdg_surface *parent) {
     for (unsigned i = 0; i < 3; i++) {
         zwp_text_input_v3_enable(ti);
         zwp_text_input_v3_set_content_type(ti, 0, i == 2 ? ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_PASSWORD : 0);
-        if (i == 1) zwp_text_input_v3_set_surrounding_text(ti, "abc", 3, 3);
+        // A new editor can have the same type, features and no surrounding text.
+        // Ordinary cursor updates in the same editor must not restart Android IME.
         zwp_text_input_v3_set_cursor_rectangle(ti, 0, 0, i ? 1 : 72, i ? 18 : 24);
         zwp_text_input_v3_commit(ti);
         sync_client(c);
         host_wait_editor();
+        zwp_text_input_v3_set_cursor_rectangle(ti, 7, 4, i ? 1 : 72, i ? 18 : 24);
+        zwp_text_input_v3_commit(ti);
+        sync_client(c);
     }
     zwp_text_input_v3_destroy(ti);
 

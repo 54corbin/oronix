@@ -30,7 +30,7 @@ static void event(JNIEnv *env, jclass cls, jmethodID mid, va_list ap) {
         int purpose = va_arg(ap, jint);
         if (state) {
             int n = ++host.editor_count;
-            assert(n <= 3 && state == (n == 1 ? 1 : n == 2 ? 6 : 2));
+            assert(n <= 3 && state == (n == 1 ? 1 : 2));
             assert(purpose == (n == 3 ? 8 : 0));
             assert(!sem_post(&host.editor));
         }

@@ -9,7 +9,7 @@ static struct slot {
     ANativeWindow *target;
     bool text, active, popup;
     int hint, purpose;
-    uint32_t session, features;
+    uint32_t session, serial;
     struct up_tile *tiles;
     struct up_capabilities caps;
     uint64_t hud;
@@ -51,18 +51,18 @@ void up_state(int id, bool text, bool popup, const struct up_ime_state *ime) {
     struct slot *s = lookup(id);
     if (s && id) {
         s->text = text;
-        if (s->active != ime->enabled || (ime->enabled &&
-            (ime->session != s->session || ime->features != s->features ||
-             ime->hint != s->hint || ime->purpose != s->purpose))) {
+        bool changed = s->active != ime->enabled || ime->session != s->session ||
+                       ime->hint != s->hint || ime->purpose != s->purpose;
+        if (changed) {
             int status = ime->enabled ? (s->active ? 2 : 1) | (ime->surrounding ? 4 : 0) : 0;
             queue_cb_ints(CB_IME_STATE, id, status, ime->hint, ime->purpose,
                           ime->logical_width, ime->logical_height);
             s->session = ime->session;
-            s->features = ime->features;
             s->hint = ime->hint;
             s->purpose = ime->purpose;
         }
-        if (ime->update && ime->enabled) {
+        if (ime->enabled && (changed || ime->serial != s->serial)) {
+            s->serial = ime->serial;
             if (ime->surrounding)
                 queue_cb_bytes(CB_IME_SURR, id, (const uint8_t *)ime->surrounding, strlen(ime->surrounding),
                                ime->cursor, ime->anchor, ime->cause);
