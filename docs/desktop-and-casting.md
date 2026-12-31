@@ -141,13 +141,15 @@ Tap the top arrow to expand the toolbar, then tap **Layout**. The game receives 
 
 Recognized Minecraft Java Edition windows open a dedicated layout automatically. No mod is needed. If detection fails, open the toolbar and tap **Minecraft**. Tap again to restore standard evdev input. This override applies only to the current projected window in this gamepad session. The layout still requires the bridge and occupies one slot, but sends only Wayland keyboard and mouse input.
 
-In **Swipe** mode (default), swipe anywhere on the screen to look around or move the menu cursor. You can slide across any button or hold Mine and drag to turn. Swiping from Menu, Inventory or Confirm won't trigger a tap. Drags starting on the movement stick, D-pad or hotbar control those instead. Movement follows swipe distance without acceleration and stops when your finger stops.
+In **Swipe** mode (default), swipe anywhere on the screen to look around or move the menu cursor. You can slide across any button or hold Mine and drag to turn. Swiping from Menu, Inventory or Confirm won't trigger a tap. Drags starting on the movement stick, D-pad or hotbar stick control those instead. Movement follows swipe distance without acceleration and stops when your finger stops.
 
 In a menu, swipe until the pointer rests on a button, then tap **Confirm** to click at the pointer’s current position.
 
 Tap **Swipe / Stick** to switch to a floating stick centered where your finger lands. Hold it off center to turn continuously. Speed increases linearly with deflection. The adjacent button cycles through **1× (default) → 1.5× → 0.6×** for both modes. Mode and sensitivity last only for this gamepad session.
 
 In either mode, **press and hold an empty area with one finger** to attack or mine (hold the left mouse button). Drag to turn while holding. Lift your finger to stop, or swipe with two fingers to switch to scrolling. The left stick and the separate Mine button work independently.
+
+On the bottom **Items** stick, slide left for the previous slot or right for the next. Slide farther to switch multiple slots. Holding still does not change slots. Release to recenter.
 
 Place **two fingers on empty space**, not on controls, and swipe vertically to scroll menus at the cursor or switch hotbar slots. Swipe up for wheel down (next slot), down for wheel up (previous slot). Held controls keep working independently. Lift either finger to resume aiming from the other finger’s current position.
 
@@ -158,7 +160,7 @@ Buttons show actions instead of ABXY:
 | Left stick / D-pad | WASD / arrow keys |
 | Attack or mine / use or place | Left click / right click |
 | Confirm | Left click at the current pointer position |
-| Hotbar slots 1 to 9 / previous or next slot | Number keys 1 to 9 / scroll up or down one notch |
+| Hotbar stick (Items) | Slide left for wheel up, right for wheel down |
 | Jump / sneak / sprint | Space / left Shift / left Ctrl |
 | Swap hands / inventory / pick block | F / E / middle click |
 | Player list / menu | Tab / Esc |

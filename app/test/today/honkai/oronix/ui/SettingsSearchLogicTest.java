@@ -257,6 +257,8 @@ public final class SettingsSearchLogicTest {
             { "MC专属手柄", SettingsSearchLogic.TARGET_EXT_DISPLAY },
             { "右摇杆 灵敏度", SettingsSearchLogic.TARGET_EXT_DISPLAY },
             { "物品栏", SettingsSearchLogic.TARGET_EXT_DISPLAY },
+            { "物品栏摇杆", SettingsSearchLogic.TARGET_EXT_DISPLAY },
+            { "hotbar stick", SettingsSearchLogic.TARGET_EXT_DISPLAY },
             { "我的世界", SettingsSearchLogic.TARGET_EXT_DISPLAY },
             { "usb", SettingsSearchLogic.TARGET_USB },
             { "usbbridge", SettingsSearchLogic.TARGET_USB },
