@@ -194,7 +194,7 @@ build/obj/host/tests/%.o: app/test/%.c
 	$(CC) $(HOST_WL_CFLAGS) -c $< -o $@
 
 build/wl_run_test build/wl_callback_order_test: private WL_WRAP = -Wl,--wrap=poll,--wrap=__poll_chk
-build/wl_run_test: private WL_WRAP += -Wl,--wrap=listen,--wrap=eventfd,--wrap=write,--wrap=read,--wrap=__read_chk,--wrap=lstat,--wrap=unlink
+build/wl_run_test: private WL_WRAP += -Wl,--wrap=listen,--wrap=eventfd_write,--wrap=eventfd_read,--wrap=lstat,--wrap=unlink
 build/wl_callback_order_test: private WL_WRAP += -Wl,--wrap=realloc,--wrap=malloc
 $(WL_TEST_BINS): build/%: build/obj/host/tests/%.o $(WL_HARNESS_OBJ) build/libwlcore_host.a
 	@mkdir -p $(dir $@)

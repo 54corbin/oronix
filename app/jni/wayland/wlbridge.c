@@ -85,11 +85,10 @@ void wake_server(void) {
     int error = 0;
     pthread_mutex_lock(&g_wake_lock);
     if (g_wake_fd >= 0) {
-        uint64_t one = 1;
-        ssize_t n;
-        do n = write(g_wake_fd, &one, sizeof(one)); while (n < 0 && errno == EINTR);
+        int rc;
+        do rc = eventfd_write(g_wake_fd, 1); while (rc < 0 && errno == EINTR);
         /* EAGAIN means there is already a wake pending. */
-        if (n < 0 && errno != EAGAIN) error = errno;
+        if (rc < 0 && errno != EAGAIN) error = errno;
     }
     pthread_mutex_unlock(&g_wake_lock);
     if (error) LOGE("Wayland wake failed: %s", strerror(error));
@@ -494,11 +493,11 @@ int server_loop(JNIEnv *env) {
             break;
         }
         if (pfds[1].revents & POLLIN) {
-            uint64_t tmp;
-            ssize_t n;
-            do n = read(g_wake_fd, &tmp, sizeof(tmp)); while (n < 0 && errno == EINTR);
-            if (n != sizeof(tmp) && !(n < 0 && errno == EAGAIN)) {
-                error = n < 0 ? errno : EIO;
+            eventfd_t tmp;
+            int rc;
+            do rc = eventfd_read(g_wake_fd, &tmp); while (rc < 0 && errno == EINTR);
+            if (rc < 0 && errno != EAGAIN) {
+                error = errno;
                 break;
             }
         }

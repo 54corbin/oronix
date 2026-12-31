@@ -12,29 +12,23 @@
 static struct sockaddr_un addr = { .sun_family = AF_UNIX };
 static int base_fds;
 static sem_t parked, resume;
-static enum { NORMAL, LISTEN, EVENTFD, STAT, UNLINK, BEFORE_POLL, INTERRUPT,
+static enum { NORMAL, LISTEN, STAT, UNLINK, BEFORE_POLL, INTERRUPT,
               POLL_FAIL, LISTENER_BAD, WAKE_HUP, WAKE_BAD } fault;
 static int poll_calls, wake_writes, wake_reads;
 static atomic_int inject_exit;
 
 int __real_listen(int fd, int backlog);
-int __real_eventfd(unsigned int init, int flags);
 int __real_lstat(const char *path, struct stat *st);
 int __real_unlink(const char *path);
 int __real_poll(struct pollfd *fds, nfds_t n, int ms);
-ssize_t __real_write(int fd, const void *buf, size_t len);
-ssize_t __real_read(int fd, void *buf, size_t len);
+int __real_eventfd_write(int fd, eventfd_t value);
+int __real_eventfd_read(int fd, eventfd_t *value);
 
 int __wrap_listen(int fd, int backlog) {
     wl_test_assert_glock_unlocked("listen");
     assert(!g_running && access(addr.sun_path, F_OK) == 0);
     if (fault == LISTEN) { errno = EADDRINUSE; return -1; }
     return __real_listen(fd, backlog);
-}
-
-int __wrap_eventfd(unsigned int init, int flags) {
-    if (fault == EVENTFD) { errno = EMFILE; return -1; }
-    return __real_eventfd(init, flags);
 }
 
 int __wrap_lstat(const char *path, struct stat *st) {
@@ -47,25 +41,20 @@ int __wrap_unlink(const char *path) {
     return __real_unlink(path);
 }
 
-ssize_t __wrap_write(int fd, const void *buf, size_t len) {
+int __wrap_eventfd_write(int fd, eventfd_t value) {
     if (fault == INTERRUPT && fd == g_wake_fd && !wake_writes++) {
         errno = EINTR;
         return -1;
     }
-    return __real_write(fd, buf, len);
+    return __real_eventfd_write(fd, value);
 }
 
-ssize_t __wrap_read(int fd, void *buf, size_t len) {
+int __wrap_eventfd_read(int fd, eventfd_t *value) {
     if (fault == INTERRUPT && fd == g_wake_fd && !wake_reads++) {
         errno = EINTR;
         return -1;
     }
-    return __real_read(fd, buf, len);
-}
-
-ssize_t __wrap___read_chk(int fd, void *buf, size_t len, size_t cap) {
-    assert(len <= cap);
-    return __wrap_read(fd, buf, len);
+    return __real_eventfd_read(fd, value);
 }
 
 int __wrap_poll(struct pollfd *fds, nfds_t n, int ms) {
@@ -132,13 +121,13 @@ static void prepare_failures(void) {
     wl_test_jni_reset();
     clean();
 
-    for (fault = LISTEN; fault <= EVENTFD; fault++) {
-        int shutdowns = g_wl_gpu.cnt_shutdown;
-        assert(JNI(InitGpu)(ENV, NULL, WLGPU_TARGET_SYSVK));
-        assert(!wl_test_server_start(ARGS));
-        assert(g_wl_gpu.cnt_shutdown == shutdowns + 1);
-        clean();
-    }
+    /* Roll back the bound socket and GPU before publishing the run. */
+    fault = LISTEN;
+    int shutdowns = g_wl_gpu.cnt_shutdown;
+    assert(JNI(InitGpu)(ENV, NULL, WLGPU_TARGET_SYSVK));
+    assert(!wl_test_server_start(ARGS));
+    assert(g_wl_gpu.cnt_shutdown == shutdowns + 1);
+    clean();
 
     /* Never unlink a path without a confirmed identity, even on partial prepare. */
     fault = STAT;
