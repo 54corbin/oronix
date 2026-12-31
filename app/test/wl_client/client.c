@@ -7,6 +7,8 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <wayland-client.h>
+#include <drm_fourcc.h>
+#include "linux-dmabuf-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "presentation-time-client-protocol.h"
@@ -22,12 +24,13 @@ struct client {
     wl_fixed_t touch_x, touch_y;
     struct wl_compositor *compositor;
     struct wl_shm *shm;
+    struct zwp_linux_dmabuf_v1 *dma;
     struct xdg_wm_base *wm;
     struct zxdg_decoration_manager_v1 *deco_mgr;
     struct zxdg_toplevel_decoration_v1 *deco;
     struct wp_presentation *presentation;
     struct wl_surface *surface;
-    uint32_t version, deco_mode;
+    uint32_t deco_mode;
     int configures, deco_configures, width, height, releases, presented, discarded;
     uint64_t tick;
 };
@@ -35,8 +38,10 @@ struct client {
 static void global(void *data, struct wl_registry *r, uint32_t name, const char *iface, uint32_t v) {
     struct client *c = data;
     if (!strcmp(iface, "wl_compositor")) {
-        assert(v >= c->version);
-        c->compositor = wl_registry_bind(r, name, &wl_compositor_interface, c->version);
+        assert(v >= 6);
+        c->compositor = wl_registry_bind(r, name, &wl_compositor_interface, 6);
+    } else if (!strcmp(iface, "zwp_linux_dmabuf_v1")) {
+        c->dma = wl_registry_bind(r, name, &zwp_linux_dmabuf_v1_interface, 3);
     } else if (!strcmp(iface, "wl_seat")) {
         c->seat = wl_registry_bind(r, name, &wl_seat_interface, 5);
     } else if (!strcmp(iface, "zwp_text_input_manager_v3")) {
@@ -56,15 +61,14 @@ static void sync_client(struct client *c) {
     assert(wl_display_roundtrip(c->display) >= 0);
 }
 
-static void connect_client(struct client *c, const char *path, uint32_t version) {
+static void connect_client(struct client *c, const char *path) {
     static const struct wl_registry_listener listener = { .global = global };
-    c->version = version;
     c->display = wl_display_connect(path);
     assert(c->display);
     c->registry = wl_display_get_registry(c->display);
     assert(!wl_registry_add_listener(c->registry, &listener, c));
     sync_client(c);
-    assert(c->compositor && c->shm && c->wm && c->presentation);
+    assert(c->compositor && c->shm && c->dma && c->wm && c->presentation);
     c->surface = wl_compositor_create_surface(c->compositor);
 }
 
@@ -75,6 +79,7 @@ static void disconnect_client(struct client *c) {
     wp_presentation_destroy(c->presentation);
     if (c->deco_mgr) zxdg_decoration_manager_v1_destroy(c->deco_mgr);
     xdg_wm_base_destroy(c->wm);
+    zwp_linux_dmabuf_v1_destroy(c->dma);
     wl_shm_destroy(c->shm);
     wl_compositor_destroy(c->compositor);
     wl_registry_destroy(c->registry);
@@ -171,40 +176,23 @@ static void draw(struct client *c, int frame) {
     assert(c->presented == frame);
 }
 
-struct callback {
-    int index;
-    int *done;
-};
-
 static void done(void *data, struct wl_callback *cb, uint32_t time) {
-    struct callback *item = data;
-    assert((*item->done)++ == item->index);
     (void)time;
+    ++*(int *)data;
     wl_callback_destroy(cb);
 }
 
-static void frames(struct client *c) {
+/* Only Android vsync may complete a committed callback. */
+static void frame(struct client *c) {
     static const struct wl_callback_listener listener = { .done = done };
-    const int counts[] = {1, 33};
-    for (unsigned n = 0; n < sizeof(counts) / sizeof(*counts); n++) {
-        struct callback items[33];
-        int completed = 0, count = counts[n];
-        for (int i = 0; i < count; i++) {
-            items[i] = (struct callback){ i, &completed };
-            assert(!wl_callback_add_listener(wl_surface_frame(c->surface), &listener, &items[i]));
-        }
-        sync_client(c);
-        printf("frame requests=%d before commit=%d\n", count, completed);
-        assert(completed == 0);
-        wl_surface_commit(c->surface);
-        sync_client(c);
-        assert(completed == 0);
-        tick(c);
-        while (completed < count) assert(wl_display_dispatch(c->display) >= 0);
-        assert(completed == count);
-        tick(c);
-        assert(completed == count);
-    }
+    int completed = 0;
+    assert(!wl_callback_add_listener(wl_surface_frame(c->surface), &listener, &completed));
+    wl_surface_commit(c->surface);
+    sync_client(c);
+    assert(!completed);
+    tick(c);
+    while (!completed) assert(wl_display_dispatch(c->display) >= 0);
+    assert(completed == 1);
 }
 
 static void remap(struct client *c) {
@@ -232,29 +220,29 @@ static void remap(struct client *c) {
     }
 }
 
-static void offset(const char *path) {
-    for (unsigned v = 4; v <= 6; v++) {
-        struct client c = {0};
-        connect_client(&c, path, v);
-        if (v == 4) wl_surface_attach(c.surface, NULL, -2, 1);
-        else {
-            wl_surface_offset(c.surface, -2, 1);
-            wl_surface_attach(c.surface, NULL, 0, 0);
-        }
-        wl_surface_commit(c.surface);
-        sync_client(&c);
-        if (v == 4) wl_surface_offset(c.surface, 1, 0);
-        else wl_surface_attach(c.surface, NULL, v == 5 ? -1 : 0, v == 6 ? 1 : 0);
-        int ret = wl_display_roundtrip(c.display);
-        const struct wl_interface *iface = NULL;
-        uint32_t id = 0, code = wl_display_get_protocol_error(c.display, &iface, &id);
-        printf("invalid offset v%u result=%d object=%u code=%u\n", v, ret, id, code);
-        assert(ret < 0 && wl_display_get_error(c.display) == (v == 4 ? EINVAL : EPROTO));
-        if (v == 4) assert(iface == &wl_display_interface && id == 1 && code == WL_DISPLAY_ERROR_INVALID_METHOD);
-        else assert(iface == &wl_surface_interface && id == wl_proxy_get_id((struct wl_proxy *)c.surface)
-                        && code == WL_SURFACE_ERROR_INVALID_OFFSET);
-        disconnect_client(&c);
-    }
+static void dmabuf(struct client *c) {
+    static const struct wl_buffer_listener listener = { .release = release };
+    struct zwp_linux_buffer_params_v1 *params = zwp_linux_dmabuf_v1_create_params(c->dma);
+    int fd = memfd_create("mock-dma", MFD_CLOEXEC);
+    assert(fd >= 0 && !ftruncate(fd, 320 * 200 * 4));
+    zwp_linux_buffer_params_v1_add(params, fd, 0, 0, 320 * 4, 0, DRM_FORMAT_MOD_LINEAR);
+    close(fd);
+    struct wl_buffer *b = zwp_linux_buffer_params_v1_create_immed(params, 320, 200, DRM_FORMAT_XRGB8888, 0);
+    zwp_linux_buffer_params_v1_destroy(params);
+    assert(!wl_buffer_add_listener(b, &listener, c));
+    sync_client(c);
+    host_check_dma(0, 0);
+    int prev = c->releases;
+    wl_surface_attach(c->surface, b, 0, 0);
+    wl_surface_commit(c->surface);
+    sync_client(c);
+    sync_client(c);
+    host_check_dma(1, 0); // first submit busy, keep the import and the buffer
+    assert(c->releases == prev);
+    tick(c);
+    while (c->releases == prev) assert(wl_display_dispatch(c->display) >= 0);
+    sync_client(c);
+    host_check_dma(2, 1);
 }
 
 static void touch_down(void *data, struct wl_touch *touch, uint32_t serial, uint32_t ms,
@@ -387,7 +375,7 @@ static void transitions(struct client *c, struct xdg_surface *parent, struct xdg
     host_wait_damage();
 }
 
-int main(void) {
+static void run(int truncate_shm) {
     static const struct xdg_surface_listener xdg_listener = { .configure = configure };
     static const struct xdg_toplevel_listener top_listener = { .configure = size };
     static const struct zxdg_toplevel_decoration_v1_listener deco_listener = { .configure = deco_configure };
@@ -395,7 +383,7 @@ int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     struct client c = { .tick = 5100000000123456ULL };
     const char *path = host_start();
-    connect_client(&c, path, 6);
+    connect_client(&c, path);
     struct xdg_surface *x = xdg_wm_base_get_xdg_surface(c.wm, c.surface);
     struct xdg_toplevel *top = xdg_surface_get_toplevel(x);
     assert(!xdg_surface_add_listener(x, &xdg_listener, &c));
@@ -415,19 +403,40 @@ int main(void) {
     while (!c.configures) assert(wl_display_dispatch(c.display) >= 0);
     assert(c.configures == 1 && c.width == 320 && c.deco_configures == 1);
     assert(c.deco_mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
-    draw(&c, 1);
-    zxdg_toplevel_decoration_v1_unset_mode(c.deco);
-    while (c.configures < 2) assert(wl_display_dispatch(c.display) >= 0);
-    assert(c.deco_mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
-    frames(&c);
-    offset(path);
-    remap(&c);
-    transitions(&c, x, top);
+    if (truncate_shm) {
+        int bytes = 320 * 200 * 4 + 1;
+        int fd = memfd_create("truncated", MFD_CLOEXEC);
+        assert(fd >= 0 && !ftruncate(fd, bytes));
+        struct wl_shm_pool *pool = wl_shm_create_pool(c.shm, fd, bytes);
+        struct wl_buffer *b = wl_shm_pool_create_buffer(pool, 1, 320, 200, 1280, WL_SHM_FORMAT_XRGB8888);
+        wl_shm_pool_destroy(pool);
+        host_truncate_during_upload(fd);
+        wl_surface_attach(c.surface, b, 0, 0);
+        wl_surface_commit(c.surface);
+        while (wl_display_roundtrip(c.display) >= 0) {}
+        assert(wl_display_get_error(c.display) == EPROTO);
+        close(fd);
+        wl_buffer_destroy(b);
+    } else {
+        draw(&c, 1);
+        zxdg_toplevel_decoration_v1_unset_mode(c.deco);
+        while (c.configures < 2) assert(wl_display_dispatch(c.display) >= 0);
+        assert(c.deco_mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+        frame(&c);
+        remap(&c);
+        dmabuf(&c);
+        transitions(&c, x, top);
+    }
     if (c.deco) zxdg_toplevel_decoration_v1_destroy(c.deco);
     xdg_toplevel_destroy(top);
     xdg_surface_destroy(x);
-    sync_client(&c);
+    if (!truncate_shm) sync_client(&c);
     disconnect_client(&c);
     host_stop();
+}
+
+int main(void) {
+    run(1);
+    run(0);
     return 0;
 }

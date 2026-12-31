@@ -15,7 +15,6 @@ struct up_ti {
     struct wlr_text_input_v3 *ti;
     struct wl_list link;
     struct wl_listener enable, commit, disable, destroy;
-    uint32_t enable_serial;
 };
 
 static size_t utf8_floor(const uint8_t *s, size_t len, size_t pos) {
@@ -55,24 +54,6 @@ static void ti_activate(struct up_ti *u, bool reset_preedit) {
     in->active_ti = u->ti;
 }
 
-/* wlroots 0.20 reports an enable on an already-enabled object as an
- * ordinary commit. Preserve that editor boundary even if both fields have
- * identical metadata. Observe only the active resource and method name,
- * never the arguments. The commit signal applies the change. */
-static void editor_request(void *data, enum wl_protocol_logger_type direction,
-                           const struct wl_protocol_logger_message *msg) {
-    struct up_input *in = data;
-    if (direction != WL_PROTOCOL_LOGGER_REQUEST || !in->active_ti ||
-        msg->resource != in->active_ti->resource || strcmp(msg->message->name, "enable")) return;
-    struct up_ti *u;
-    wl_list_for_each(u, &in->ti_items, link) {
-        if (u->ti == in->active_ti) {
-            u->enable_serial = u->ti->current_serial + 1;
-            return;
-        }
-    }
-}
-
 static void on_ti_enable(struct wl_listener *l, void *d) {
     (void)d;
     struct up_ti *u = wl_container_of(l, u, enable);
@@ -82,7 +63,7 @@ static void on_ti_enable(struct wl_listener *l, void *d) {
 static void on_ti_commit(struct wl_listener *l, void *d) {
     (void)d;
     struct up_ti *u = wl_container_of(l, u, commit);
-    ti_activate(u, u->ti->current_serial == u->enable_serial);
+    ti_activate(u, false);
 }
 
 static void on_ti_disable(struct wl_listener *l, void *d) {
@@ -127,8 +108,6 @@ static void on_new_ti(struct wl_listener *l, void *d) {
 }
 
 static void clear_ti_items(struct up_input *in) {
-    if (in->editor_requests) wl_protocol_logger_destroy(in->editor_requests);
-    in->editor_requests = NULL;
     if (!in->ti_items.next) return;
     struct up_ti *u, *tmp;
     wl_list_for_each_safe(u, tmp, &in->ti_items, link) ti_detach(u);
@@ -258,11 +237,6 @@ bool up_input_init(struct up_input *in, struct wl_display *display, int keymap_f
 
     wlr_seat_set_capabilities(in->seat, WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD | WL_SEAT_CAPABILITY_TOUCH);
     wlr_seat_set_keyboard(in->seat, &in->kbd);
-    in->editor_requests = wl_display_add_protocol_logger(display, editor_request, in);
-    if (!in->editor_requests) {
-        up_input_finish(in);
-        return false;
-    }
     return true;
 }
 

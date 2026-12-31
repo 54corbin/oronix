@@ -58,7 +58,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/build/wayland-src
-          key: wayland-deps-src-${{ hashFiles('tools/wayland-lab/sources.sh') }}
+          key: wayland-deps-src-${{ hashFiles('tools/wayland-deps/sources.sh') }}
 
       - name: Set up JDK & Android SDK/NDK
         uses: ./.github/actions/setup-android

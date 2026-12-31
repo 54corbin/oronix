@@ -76,7 +76,7 @@ For module-level C internals, memory layouts, and compile-time feature flags (`J
 
 Instances share `libwlbridge.so`. libwayland-server owns connections, resources and dispatch. wlroots owns roles, committed surface trees and the seat. The Java service thread handles the protocol objects while Android UI and WM threads enqueue commands. Each rootless window has one Android host. `wlgpu` presents its layers through ASurfaceControl.
 
-The APK and [pilot](../tools/wayland-lab/README.md#full-application-pilot) use the same compositor. The pilot adds a separate package ID and a test launcher.
+The APK and host tests use the same [pinned wlroots sources and patches](../tools/wayland-deps/).
 
 A toplevel requests its host once. After a null-buffer commit, the next empty commit starts a new configure and acknowledgement cycle using the existing layout. Input and presentation resume when the new buffer maps. Android surface replacement preserves the Wayland mapping. Frame callbacks follow the surface commit through synchronized child caches and run in request order.
 

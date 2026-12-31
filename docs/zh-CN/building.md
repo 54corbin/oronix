@@ -16,7 +16,7 @@ Oronix 通过单个 [`Makefile`](../../Makefile) 实现**免 Gradle** 构建，�
 | **多语言编译与完整测试套件**（`make i18n`、`make test-java`、`make test`） | 除上述宿主机 C 工具链外，还需 **JDK 11+**（`javac` / `java`） |
 | **Android APK**（`make android-bins`、`make apk`） | **JDK 21**（或 JDK 11+，以 `--release 11` 目标编译）、**Android SDK**（`build-tools`：`aapt2`、`d8`/`R8`（内置于 `d8.jar`）、`dexdump`、`zipalign`、`apksigner`；`platforms/android-*/android.jar`）、**Android NDK Clang**（`aarch64-linux-android29-clang` + `llvm-strip`）以及 `python3` |
 
-Android APK 与宿主机 Wayland 测试共用固定版本的 libwayland-server 和 wlroots。首次构建需要 Python 3、curl、tar、xz、patch、sha256sum 和宿主机 C 工具链。提供支持 `enum-header` 的 wayland-scanner，或安装 Expat 开发头文件以自动编译扫描器。设置 `WAYLAND_DEPS_SRC` 可共享源码缓存或预置 [sources.sh](../../tools/wayland-lab/sources.sh) 列出的归档。
+Android APK 与宿主机 Wayland 测试共用固定版本的 libwayland-server 和 wlroots。首次构建需要 Python 3、curl、tar、xz、patch、sha256sum 和宿主机 C 工具链。提供支持 `enum-header` 的 wayland-scanner，或安装 Expat 开发头文件以自动编译扫描器。设置 `WAYLAND_DEPS_SRC` 可共享源码缓存或预置 [sources.sh](../../tools/wayland-deps/sources.sh) 列出的归档。
 
 > [!NOTE]
 > 默认运行 `make test` 需要 **JDK 11+**。没有 JDK 时，可在仓库根目录运行 `make test-janux` 和 `make test-jni` 进行 C 测试。测试独立版 Janux 请运行 `make -C janux test`。
@@ -109,9 +109,7 @@ Janux 默认使用调用者的真实 UID 和 GID，传入 `--fake-root` 可模�
 | `make test-jni` | GCC, binutils, Make, Python 3, curl, patch, tar, xz | 运行真实 Wayland 客户端、窗口与服务生命周期、桌面与 WM IPC、GPU 和其他原生桥接测试。 |
 | `make test-java` | JDK 11+ | 运行架构检查、脚本检查及 Python 测试，编译多语言资源表，并以 `--release 11 -Xlint:deprecation` 编译 Java 测试。纯 JVM 生产类仅在 [`tools/pure-jvm-classes.txt`](../../tools/pure-jvm-classes.txt) 中登记。[`PureJvmTestRunner`](../../app/test/today/honkai/oronix/PureJvmTestRunner.java) 自动发现 `*Test` 套件，在同一 JVM 中为每个套件创建独立的类加载器 |
 | `./tools/check-arch.sh` | `bash`、`awk`、`python3` | 校验 6 项约束，涵盖包目录、根包锚点、纯 JVM 边界、AndroidX 与旧版控件禁用规则、Manifest 与无障碍声明、Agent 文档（[`tools/check-agents.py`](../../tools/check-agents.py)） |
-| `make test-wl-client` | `make test-jni` | 单独运行真实套接字的帧顺序、呈现反馈、偏移和两次重映射测试。 |
-| `make wayland-lab` | Android 构建环境、Python 3、curl、patch | [独立实验 APK](../../tools/wayland-lab/README.md)，使用 libwayland-server 和 wlroots 在两个 Android 窗口测试 SHM 及 DMA-BUF。 |
-| `make wayland-pilot` | 同上 | [完整调试 APK 和外部客户端](../../tools/wayland-lab/README.md#full-application-pilot)，经 LinuxService 与 WaylandActivity 验证 wlroots 集成。 |
+| `make test-wl-client` | `make test-jni` | 通过真实套接字连接合成器，模拟 Android 宿主和 GPU，验证输入、窗口生命周期与缓冲区呈现。 |
 | `make test-wlcs` | GCC, pkg-config, wlcs, libwayland-dev, Python 3 | 使用系统 libwayland-client 运行 Canonical WLCS。结果和原始日志保存在 `build/wlcs-report.json` 和 `build/wlcs-raw.log`。 |
 | `make test-janux-ltp` | `gcc`、`make`、`xz`、`python3` | 可选精选上游 LTP 同机差分合规套件（覆盖 `nofakeroot`/`fakeroot`/`overlay`/`robind`/`ro-root`，支持 `CASE=` 与 `MODE=` 秒级单点复现，双架构运行于 `.github/workflows/janux-conformance.yml`） |
 | `python3 -m unittest tools/test_check_agents.py tools/test_gen_release_manifest.py tools/test_run_wlcs.py tools/test_ltp_diff.py -v` | `python3` | 校验 Agent 文档检查、`release-meta` 清单生成、WLCS 三态门禁解析与 LTP 差分裁决逻辑 |

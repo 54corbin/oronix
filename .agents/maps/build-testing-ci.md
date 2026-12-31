@@ -7,7 +7,7 @@
 
 `Makefile` drives the Gradle-free Android build, host test lists and ELF checks. `janux/janux.mk` shares runtime flags. `tools/` owns generators and gates. Host fixtures live in `app/test/` and `janux/test/`. See `tools/bench-pkg-managers/` for Android benchmarks.
 
-The Android bridge and host C tests build pinned libwayland and wlroots via `tools/wayland-lab/deps.sh`. Set `WAYLAND_DEPS_SRC` to share verified source archives. The scanner fallback needs host Expat headers. Only WLCS needs the system Wayland client development package.
+The Android bridge and host C tests build pinned libwayland and wlroots via `tools/wayland-deps/deps.sh`. Set `WAYLAND_DEPS_SRC` to share verified source archives. The scanner fallback needs host Expat headers. Only WLCS needs the system Wayland client development package.
 
 1. `make i18n` runs `tools/I18nCompiler.java` on JDK 11+ and writes generated sources and assets under `build/`.
 2. `make android-bins` targets `aarch64-linux-android29-clang`. Release strips all symbols from Janux and unneeded symbols elsewhere. Never bundle third-party GPU drivers.

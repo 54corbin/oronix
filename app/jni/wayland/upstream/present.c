@@ -20,8 +20,7 @@
 #include <poll.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
+#include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_buffer.h>
@@ -71,61 +70,27 @@ struct crop {
     bool opaque;
 };
 
-static int present_shm(struct up_layer *layer, const struct wlr_shm_attributes *shm,
+static int present_shm(struct up_layer *layer, struct wlr_buffer *buffer,
                        ANativeWindow *nw, int x, int y, int w, int h, int z, float hz, struct crop crop) {
-    int opaque;
-    if (shm->format == DRM_FORMAT_XRGB8888) opaque = 1;
-    else if (shm->format == DRM_FORMAT_ARGB8888) opaque = 0;
-    else return -1;
-
-    if (shm->fd < 0 || shm->width <= 0 || shm->height <= 0 ||
-        shm->stride <= 0 || shm->offset < 0 ||
-        (uint64_t)shm->stride < (uint64_t)shm->width * 4ULL) {
-        return -1;
-    }
-
-    long page_sz = sysconf(_SC_PAGESIZE);
-    if (page_sz <= 0) return -1;
-    uint64_t page = (uint64_t)page_sz;
-    uint64_t off = (uint64_t)shm->offset;
-    uint64_t delta = off % page;
-    uint64_t map_off = off - delta;
-    uint64_t span = (uint64_t)(shm->height - 1) * (uint64_t)shm->stride +
-                    (uint64_t)shm->width * 4ULL;
-    if (span > (uint64_t)SIZE_MAX - delta || off > (uint64_t)INT64_MAX - span) {
-        return -1;
-    }
-
-    struct stat st;
-    if (fstat(shm->fd, &st) == 0 && S_ISREG(st.st_mode) &&
-        (st.st_size < 0 || (uint64_t)st.st_size < off + span)) {
-        return -1;
-    }
-
-    /* Map the backing FD read-only directly; never nest wlroots' and wlgpu's SIGBUS guards. */
-    size_t map_len = (size_t)(delta + span);
-    void *map = mmap(NULL, map_len, PROT_READ, MAP_SHARED, shm->fd, (off_t)map_off);
-    if (map == MAP_FAILED) return -1;
-
-    if (!wlgpu_win_ensure(&layer->gpu)) {
-        munmap(map, map_len);
-        return -1;
-    }
-
-    uint32_t gen = wlgpu_win_detach_gen(layer->gpu);
-    int rc = wlgpu_present_shm(layer->gpu, gen, nw, x, y, w, h, z, hz, opaque || crop.opaque,
-                               (const uint8_t *)map + delta,
-                               (uint32_t)shm->stride,
-                               (uint32_t)shm->width, (uint32_t)shm->height,
+    if (!wlgpu_win_ensure(&layer->gpu)) return -1;
+    void *pixels;
+    uint32_t format;
+    size_t stride;
+    if (!wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ,
+                                          &pixels, &format, &stride)) return -1;
+    int rc = -1;
+    if ((format == DRM_FORMAT_XRGB8888 || format == DRM_FORMAT_ARGB8888) &&
+        stride >= (size_t)buffer->width * 4 && stride <= UINT32_MAX) {
+        rc = wlgpu_present_shm(layer->gpu, wlgpu_win_detach_gen(layer->gpu), nw,
+                               x, y, w, h, z, hz, format == DRM_FORMAT_XRGB8888 || crop.opaque,
+                               pixels, stride, buffer->width, buffer->height,
                                crop.x, crop.y, crop.w, crop.h);
-    munmap(map, map_len);
+    }
+    wlr_buffer_end_data_ptr_access(buffer);
     // Failure to attach a new Android target is transient. SIGBUS is not.
     return rc == 1 ? 1 : rc == -1 ? -1 : 0;
 }
 
-/* wlroots calls its check hook before allocating the wl_buffer. Validate
- * creation there, then keep the rendering import with the actual buffer.
- * A fence holds the buffer, so the addon outlives every in-flight read. */
 static struct wlgpu_buf *import_buffer(const struct wlr_dmabuf_attributes *dm) {
     if (dm->n_planes != 1 || dm->width <= 0 || dm->height <= 0 ||
         (uint64_t)dm->stride[0] < (uint64_t)dm->width * 4 ||
@@ -135,14 +100,6 @@ static struct wlgpu_buf *import_buffer(const struct wlr_dmabuf_attributes *dm) {
     if (fd < 0) return NULL;
     return wlgpu_import_dmabuf(fd, dm->width, dm->height, dm->offset[0], dm->stride[0],
                                dm->format, dm->modifier);
-}
-
-bool up_check_dmabuf(struct wlr_dmabuf_attributes *dm, void *data) {
-    (void)data;
-    struct wlgpu_buf *test = import_buffer(dm);
-    if (!test) return false;
-    wlgpu_free_dmabuf(test);
-    return true;
 }
 
 struct dma_import {
@@ -157,20 +114,18 @@ static void destroy_import(struct wlr_addon *addon) {
     free(cache);
 }
 
-static struct wlgpu_buf *get_import(struct wlr_buffer *buffer, const struct wlr_dmabuf_attributes *dm) {
-    static const struct wlr_addon_interface impl = { .name = "wlgpu", .destroy = destroy_import };
-    struct wlr_addon *addon = wlr_addon_find(&buffer->addons, NULL, &impl);
-    struct dma_import *cache;
-    if (addon) {
-        cache = wl_container_of(addon, cache, addon);
-        return cache->gpu;
-    }
-    cache = calloc(1, sizeof(*cache));
-    if (!cache) return NULL;
-    cache->gpu = import_buffer(dm);
-    if (!cache->gpu) { free(cache); return NULL; }
-    wlr_addon_init(&cache->addon, &buffer->addons, NULL, &impl);
-    return cache->gpu;
+static const struct wlr_addon_interface import_impl = { .name = "wlgpu", .destroy = destroy_import };
+
+/* Validate before publishing the wl_buffer. The addon lives through all
+ * submissions and retries, including the last outstanding fence. */
+bool up_check_dmabuf(struct wlr_dmabuf_v1_buffer *buffer, void *data) {
+    (void)data;
+    struct dma_import *cache = calloc(1, sizeof(*cache));
+    if (!cache) return false;
+    cache->gpu = import_buffer(&buffer->attributes);
+    if (!cache->gpu) { free(cache); return false; }
+    wlr_addon_init(&cache->addon, &buffer->base.addons, NULL, &import_impl);
+    return true;
 }
 
 static int present_dmabuf(struct up_layer *layer, struct wl_event_loop *loop,
@@ -182,12 +137,13 @@ static int present_dmabuf(struct up_layer *layer, struct wl_event_loop *loop,
     else return -1;
 
     if (!wlgpu_win_ensure(&layer->gpu)) return -1;
-    struct wlgpu_buf *imported = get_import(buffer, dm);
-    if (!imported) return -1;
+    struct wlr_addon *addon = wlr_addon_find(&buffer->addons, NULL, &import_impl);
+    if (!addon) return -1;
+    struct dma_import *cache = wl_container_of(addon, cache, addon);
     uint32_t gen = wlgpu_win_detach_gen(layer->gpu);
     int done_fd = -1;
     int rc = wlgpu_present_rect_try(layer->gpu, gen, nw, x, y, w, h, z, hz,
-                                    opaque || crop.opaque, crop.x, crop.y, crop.w, crop.h, imported, 3, &done_fd);
+                                    opaque || crop.opaque, crop.x, crop.y, crop.w, crop.h, cache->gpu, 3, &done_fd);
     if (rc == WLGPU_PRESENT_BUSY) return 0;
     if (rc == 1 && done_fd < 0) return 1;
     struct up_inflight *f = rc == 1 && done_fd >= 0 ? calloc(1, sizeof(*f)) : NULL;
@@ -228,19 +184,14 @@ int up_present(struct up_layer *layer, struct wl_event_loop *loop,
     }
     pixman_box32_t area = {0, 0, surface->current.width, surface->current.height};
     crop.opaque = pixman_region32_contains_rectangle(&surface->opaque_region, &area) == PIXMAN_REGION_IN;
-    struct wlr_shm_attributes shm;
-    if (wlr_buffer_get_shm(buffer, &shm)) {
-        layer->mode = WL_HUD_MODE_SC_SHM;
-        return present_shm(layer, &shm, nw, x, y, w, h, z, hz, crop);
-    }
-
     struct wlr_dmabuf_attributes dm;
     if (wlr_buffer_get_dmabuf(buffer, &dm)) {
         layer->mode = WL_HUD_MODE_DMABUF;
         return present_dmabuf(layer, loop, buffer, &dm, nw, x, y, w, h, z, hz, crop);
     }
 
-    return -1;
+    layer->mode = WL_HUD_MODE_SC_SHM;
+    return present_shm(layer, buffer, nw, x, y, w, h, z, hz, crop);
 }
 
 void up_retire(struct up_layer *layer) {

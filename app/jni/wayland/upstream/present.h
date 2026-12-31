@@ -9,7 +9,7 @@ struct wlgpu_win;
 struct wlr_buffer;
 struct wlr_surface;
 struct up_inflight;
-struct wlr_dmabuf_attributes;
+struct wlr_dmabuf_v1_buffer;
 
 /* Zero-initializable, embeddable presentation layer for one wlroots surface. */
 struct up_layer {
@@ -24,7 +24,7 @@ int up_present(struct up_layer *layer, struct wl_event_loop *loop,
                struct wlr_surface *surface, struct wlr_buffer *buffer, ANativeWindow *nw,
                int x, int y, int w, int h, int z, float hz);
 
-bool up_check_dmabuf(struct wlr_dmabuf_attributes *attrs, void *data);
+bool up_check_dmabuf(struct wlr_dmabuf_v1_buffer *buffer, void *data);
 
 /* Drain any unfinished DMA reads, close fences, and release GPU/private state.
  * Leaves *layer zeroed and safe to reuse or destroy. */

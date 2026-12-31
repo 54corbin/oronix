@@ -76,7 +76,7 @@ LinuxService（foregroundServiceType="specialUse|microphone"）
 
 Oronix 的多个实例共享 `libwlbridge.so`。libwayland-server 管理连接、资源和协议分发，wlroots 管理窗口、表面树和 seat。Java 服务线程持有协议对象，Android UI 和桌面 WM 提交命令。每个根窗口对应一个 Android 宿主，`wlgpu` 通过 ASurfaceControl 呈现图层。
 
-正式 APK 和 [独立验证包](../../tools/wayland-lab/README.md#full-application-pilot) 使用同一套合成器。验证包使用独立包名，附带调试入口。
+正式 APK 与宿主机测试使用同一套 [wlroots 源码和补丁](../../tools/wayland-deps/)。
 
 顶层窗口只申请一次宿主。提交空缓冲区取消映射后，下一次空提交会复用已有布局，重新发送配置并等待客户端确认。新缓冲区映射后恢复输入和呈现。Android 更换 Surface 时保留 Wayland 映射。帧回调随提交进入同步子表面缓存，生效后按请求顺序完成。
 

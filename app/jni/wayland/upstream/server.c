@@ -832,7 +832,7 @@ static int accept_peer(int fd, uint32_t mask, void *data) {
     if (mask & (WL_EVENT_ERROR | WL_EVENT_HANGUP)) { server.error = EIO; return 0; }
     int peer = accept4(fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
     if (peer >= 0) {
-        if (wl_list_length(wl_display_get_client_list(server.display)) >= 32 ||
+        if (wl_list_length(wl_display_get_client_list(server.display)) >= MAX_CLIENTS ||
             !wl_client_create(server.display, peer)) close(peer);
     } else if (errno != EINTR && errno != EAGAIN && errno != ECONNABORTED) server.error = errno;
     return 0;

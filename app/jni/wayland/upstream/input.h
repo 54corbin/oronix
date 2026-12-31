@@ -29,7 +29,6 @@ struct up_input {
     uint32_t physical, soft, synthetic[WL_VIRT_MOD_COUNT];
     struct wlr_text_input_v3 *active_ti;
     uint32_t editor;
-    struct wl_protocol_logger *editor_requests;
     bool has_preedit;
     struct wl_list ti_items;
     struct wl_listener kb_focus;

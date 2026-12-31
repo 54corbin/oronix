@@ -48,9 +48,9 @@ PA_INC = -Iapp/jni/audio
 GP_INC = -Iapp/jni/gamepad -Ijanux/include
 
 WLBRIDGE_CORE_SRCS := $(wildcard app/jni/wayland/*.c app/jni/wayland/upstream/*.c)
-WL_DEPS = $(addprefix tools/wayland-lab/,deps.sh sources.sh build-wayland.sh build-wlroots.sh android.patch android-shm.c)
+WL_DEPS = $(addprefix tools/wayland-deps/,deps.sh sources.sh build-wayland.sh build-wlroots.sh android.patch android-shm.c)
 WL_HOST := $(CURDIR)/build/wayland-host
-WL_ANDROID ?= $(CURDIR)/build/wayland-lab
+WL_ANDROID := $(CURDIR)/build/wayland-android
 WL_LIBS = -lwlroots -lpixman-1 -lwayland-server -lffi -lm
 WL_INC += -DWLR_USE_UNSTABLE -ffunction-sections -fdata-sections
 WL_LINK = -Wl,--no-undefined,--gc-sections,--exclude-libs,ALL
@@ -129,13 +129,13 @@ build/janux build/janux-pure build/janux-nobinfmt: $(JANUX_SRCS)
 
 janux: build/janux
 
-# One pinned protocol build per ABI. APK and pilot share the same server objects.
+# One pinned protocol build per ABI.
 $(WL_HOST)/.ready: $(WL_DEPS)
-	OUT="$(WL_HOST)" CC="$(CC)" WAYLAND_SCANNER="$(WAYLAND_SCANNER)" bash tools/wayland-lab/deps.sh host
+	OUT="$(WL_HOST)" CC="$(CC)" WAYLAND_SCANNER="$(WAYLAND_SCANNER)" bash tools/wayland-deps/deps.sh host
 	touch $@
 
 $(WL_ANDROID)/.ready: $(WL_DEPS)
-	OUT="$(WL_ANDROID)" NDK_BIN="$(NDK_BIN)" WAYLAND_SCANNER="$(WAYLAND_SCANNER)" bash tools/wayland-lab/deps.sh android
+	OUT="$(WL_ANDROID)" NDK_BIN="$(NDK_BIN)" WAYLAND_SCANNER="$(WAYLAND_SCANNER)" bash tools/wayland-deps/deps.sh android
 	touch $@
 
 $(WL_CORE_OBJS) $(WL_HARNESS_OBJ) $(WL_TEST_OBJS) $(WLCS_PLUGIN_OBJ): $(WL_HOST)/.ready
@@ -162,18 +162,6 @@ $(WLCS_PLUGIN_SO): $(WLCS_PLUGIN_OBJ) $(WL_HARNESS_OBJ) build/libwlcore_host.a
 	@mkdir -p $(dir $@)
 	@pkg-config --exists wayland-client || { echo "ERROR: pkg-config package 'wayland-client' is required for test-wlcs" >&2; exit 1; }
 	$(CC) -shared -fPIC -Wl,-Bsymbolic $(WLCS_PLUGIN_OBJ) $(WL_HARNESS_OBJ) build/libwlcore_host.a $(WL_HOST_LIBS) $$(pkg-config --libs wayland-client) -o $@
-
-# Standalone two-panel laboratory APK.
-.PHONY: wayland-lab
-wayland-lab: $(WL_ANDROID)/.ready
-	OUT="$(WL_ANDROID)" NDK_BIN="$(NDK_BIN)" BUILD_TOOLS="$(BUILD_TOOLS)" JAVA_HOME="$(JAVA_HOME)" \
-	ANDROID_JAR="$(ANDROID_JAR)" WAYLAND_SCANNER="$(WAYLAND_SCANNER)" \
-	bash tools/wayland-lab/build.sh $(WLBRIDGE_GPU_SRCS)
-
-# Full app with a separate application ID and shell launcher.
-.PHONY: wayland-pilot
-wayland-pilot: $(WL_ANDROID)/.ready
-	+OUT="$(WL_ANDROID)" NDK_BIN="$(NDK_BIN)" WAYLAND_SCANNER="$(WAYLAND_SCANNER)" MAKE="$(MAKE)" bash tools/wayland-lab/pilot.sh
 
 # Real socket against the same pinned client ABI and generated protocols.
 WAYLAND_SCANNER ?= wayland-scanner
@@ -539,7 +527,6 @@ endif
 		assert not bad, f"missing unversioned global FUNC {bad} in {p}: {syms}"' build/jni/arm64-v8a/libhardware.so
 	@ls -lh build/jni/arm64-v8a/*.so
 
-APK_MANIFEST ?= app/AndroidManifest.xml
 APPLICATION_ID := today.honkai.oronix
 apk: android-bins
 	@rm -rf build/pkg/lib build/classes build/classes-core build/classes-widget build/dex build/gen build/i18n-assets build/res.zip build/base.apk build/aligned.apk build/aapt-rules.pro build/mapping.txt
@@ -550,7 +537,7 @@ apk: android-bins
 	cp build/jni/arm64-v8a/*.so build/pkg/lib/arm64-v8a/
 	"$(BUILD_TOOLS)/aapt2" compile --dir app/res -o build/res.zip
 	"$(BUILD_TOOLS)/aapt2" link -o build/base.apk -I "$(ANDROID_JAR)" \
-		--manifest $(APK_MANIFEST) $(APK_LINK_FLAGS) -A app/assets -A build/i18n-assets --java build/gen --proguard build/aapt-rules.pro build/res.zip
+		--manifest app/AndroidManifest.xml -A app/assets -A build/i18n-assets --java build/gen --proguard build/aapt-rules.pro build/res.zip
 	@# Each layer compiles against the layers below it only, so a reference upwards does not compile:
 	@# core/ (with I18n and S), then widget/ (with R), then everything else.
 	PATH="$(JAVA_HOME)/bin:$$PATH" javac --release 11 -Xlint:deprecation \
@@ -564,7 +551,7 @@ apk: android-bins
 		-classpath "$(ANDROID_JAR):build/classes-core:build/classes-widget" -d build/classes \
 		$$(find app/java -name '*.java' -not -path 'app/java/today/honkai/oronix/core/*' \
 			-not -path 'app/java/today/honkai/oronix/widget/*' \
-			-not -path app/java/today/honkai/oronix/I18n.java | sort) build/gen/today/honkai/oronix/BuildConfig.java $(APK_EXTRA_JAVA)
+			-not -path app/java/today/honkai/oronix/I18n.java | sort) build/gen/today/honkai/oronix/BuildConfig.java
 	cp -R build/classes-core/. build/classes-widget/. build/classes/
 	@rm -f build/classes/today/honkai/oronix/S.class
 ifeq ($(USE_R8),1)

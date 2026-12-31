@@ -1,0 +1,114 @@
+--- wlr_linux_dmabuf_v1.c
++++ wlr_linux_dmabuf_v1.c
+@@ -208 +208,2 @@
+-static bool check_import_dmabuf(struct wlr_dmabuf_attributes *attribs, void *data) {
++static bool check_import_dmabuf(struct wlr_dmabuf_v1_buffer *buffer, void *data) {
++	struct wlr_dmabuf_attributes *attribs = &buffer->attributes;
+@@ -345,6 +345,0 @@
+-	/* Check if dmabuf is usable */
+-	if (!linux_dmabuf->check_dmabuf_callback(&attribs,
+-				linux_dmabuf->check_dmabuf_callback_data)) {
+-		goto err_failed;
+-	}
+-
+@@ -356,0 +352,8 @@
++	buffer->attributes = attribs;
++	// The importer can now keep its validated import as a buffer addon.
++	if (!linux_dmabuf->check_dmabuf_callback(buffer,
++				linux_dmabuf->check_dmabuf_callback_data)) {
++		wlr_buffer_finish(&buffer->base);
++		free(buffer);
++		goto err_failed;
++	}
+@@ -362,0 +366 @@
++		wlr_buffer_finish(&buffer->base);
+@@ -368,2 +371,0 @@
+-
+-	buffer->attributes = attribs;
+@@ -895 +897 @@
+-	if (drmGetDeviceFromDevId(feedback->main_device, 0, &device) != 0) {
++	if (feedback->main_device && drmGetDeviceFromDevId(feedback->main_device, 0, &device) != 0) {
+@@ -901 +903,3 @@
+-	if (device->available_nodes & (1 << DRM_NODE_RENDER)) {
++	if (device == NULL) {
++		// Android DMA-BUF v3 has no render node. The presenter checks imports.
++	} else if (device->available_nodes & (1 << DRM_NODE_RENDER)) {
+@@ -1013 +1017 @@
+-		bool (*callback)(struct wlr_dmabuf_attributes *attribs, void *data), void *data) {
++		bool (*callback)(struct wlr_dmabuf_v1_buffer *buffer, void *data), void *data) {
+--- wlr_linux_dmabuf_v1.h
++++ wlr_linux_dmabuf_v1.h
+@@ -67 +67 @@
+-		bool (*check_dmabuf_callback)(struct wlr_dmabuf_attributes *attribs, void *data);
++		bool (*check_dmabuf_callback)(struct wlr_dmabuf_v1_buffer *buffer, void *data);
+@@ -96 +96 @@
+-	bool (*callback)(struct wlr_dmabuf_attributes *attribs, void *data), void *data);
++	bool (*callback)(struct wlr_dmabuf_v1_buffer *buffer, void *data), void *data);
+--- wlr_seat_keyboard.c
++++ wlr_seat_keyboard.c
+@@ -128 +128,3 @@
+-		seat->keyboard_state.keyboard->keymap != keyboard->keymap;
++		seat->keyboard_state.keyboard->keymap != keyboard->keymap ||
++		seat->keyboard_state.keyboard->keymap_fd != keyboard->keymap_fd ||
++		seat->keyboard_state.keyboard->keymap_size != keyboard->keymap_size;
+@@ -348 +350 @@
+-	if (keyboard->keymap != NULL) {
++	if (keyboard->keymap_fd >= 0 && keyboard->keymap_size > 0) {
+--- wlr_shm.c
++++ wlr_shm.c
+@@ -8,0 +9 @@
++#include <sys/stat.h>
+@@ -45,0 +47 @@
++	volatile sig_atomic_t faulted;
+@@ -102 +104 @@
+-	void *data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++	void *data = mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0);
+@@ -181,0 +184,5 @@
++bool wlr_shm_access_failed(void) {
++	struct wlr_shm_sigbus_data *access = sigbus_data;
++	return access && access->mapping->faulted;
++}
++
+@@ -201,0 +209 @@
++	mapping->faulted = 1;
+@@ -205 +213 @@
+-	if (mmap(mapping->data, mapping->size, PROT_READ | PROT_WRITE,
++	if (mmap(mapping->data, mapping->size, PROT_READ,
+@@ -213 +221,4 @@
+-	if (prev_action.sa_flags & SA_SIGINFO) {
++	if (prev_action.sa_handler == SIG_DFL) {
++		sigaction(sig, &prev_action, NULL);
++		raise(sig);
++	} else if (prev_action.sa_flags & SA_SIGINFO) {
+@@ -215 +226 @@
+-	} else {
++	} else if (prev_action.sa_handler != SIG_IGN) {
+@@ -223,0 +235,7 @@
++	// A short final page reads as zeros and never triggers SIGBUS.
++	struct stat st;
++	if ((flags & WLR_BUFFER_DATA_PTR_ACCESS_WRITE) || buffer->pool->mapping->faulted ||
++			fstat(buffer->pool->fd, &st) < 0 || (S_ISREG(st.st_mode) &&
++			st.st_size < buffer->offset + (off_t)buffer->stride * buffer->base.height)) {
++		return false;
++	}
+--- wlr_shm.h
++++ wlr_shm.h
+@@ -14,0 +15,3 @@
++
++// Query inside the current read access, before submitting the copied pixels.
++bool wlr_shm_access_failed(void);
+--- wlr_text_input_v3.c
++++ wlr_text_input_v3.c
+@@ -105,0 +106,2 @@
++	// An explicit enable starts a new editor even when both fields are identical.
++	text_input->pending_enable_request = true;
+@@ -185,0 +188,2 @@
++	bool enable = text_input->pending_enable_request;
++	text_input->pending_enable_request = false;
+@@ -193 +197 @@
+-	if (!old_enabled && text_input->current_enabled) {
++	if (enable && text_input->current_enabled) {
+--- wlr_text_input_v3.h
++++ wlr_text_input_v3.h
+@@ -66,0 +67 @@
++		bool pending_enable_request;

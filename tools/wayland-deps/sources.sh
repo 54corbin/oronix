@@ -1,4 +1,4 @@
-# Sourced by deps.sh (and optionally with WAYLAND_SOURCES_ONLY_VARS=1 for paths).
+# Sourced by deps.sh.
 : "${OUT:?}"
 SRC_DIR=${WAYLAND_DEPS_SRC:-$OUT/src}
 
@@ -10,10 +10,6 @@ export WLR_SRC=$SRC_DIR/wlroots-0.20.3
 export PIXMAN_SRC=$SRC_DIR/pixman-0.46.4
 export DRM_SRC=$SRC_DIR/libdrm-2.4.134
 export XKB_SRC=$SRC_DIR/xkbcommon-1.13.2
-
-if [[ "${WAYLAND_SOURCES_ONLY_VARS:-0}" == "1" ]]; then
-    return 0
-fi
 
 fetch() {
     local url=$1 sha=$2 file=$SRC_DIR/${1##*/} dest=$SRC_DIR/$3

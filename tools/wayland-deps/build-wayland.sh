@@ -112,13 +112,16 @@ FLAGS=(
     -D_POSIX_C_SOURCE=200809L -fvisibility=hidden
     -I"$WL_B" -I"$WL_B/src" -I"$OUT/include" -I"$WAYLAND_SRC/src"
 )
-for f in connection wayland-util wayland-os wayland-server wayland-shm event-loop wayland-client; do
+for f in connection wayland-util wayland-os wayland-server wayland-shm event-loop; do
     "$CC" "${FLAGS[@]}" -c "$WAYLAND_SRC/src/$f.c" -o "$WL_B/$f.o"
 done
 "$CC" "${FLAGS[@]}" -c "$WL_B/wayland-protocol.c" -o "$WL_B/wayland-protocol.o"
 
 COMMON=("$WL_B/connection.o" "$WL_B/wayland-util.o" "$WL_B/wayland-os.o" "$WL_B/wayland-protocol.o")
 "$AR" rcsD "$WL_B/libwayland-server.a" "${COMMON[@]}" "$WL_B/wayland-server.o" "$WL_B/wayland-shm.o" "$WL_B/event-loop.o"
-"$AR" rcsD "$WL_B/libwayland-client.a" "${COMMON[@]}" "$WL_B/wayland-client.o"
 mv -f "$WL_B/libwayland-server.a" "$OUT/lib/libwayland-server.a"
-mv -f "$WL_B/libwayland-client.a" "$OUT/lib/libwayland-client.a"
+if [[ "$TARGET" == host ]]; then
+    "$CC" "${FLAGS[@]}" -c "$WAYLAND_SRC/src/wayland-client.c" -o "$WL_B/wayland-client.o"
+    "$AR" rcsD "$WL_B/libwayland-client.a" "${COMMON[@]}" "$WL_B/wayland-client.o"
+    mv -f "$WL_B/libwayland-client.a" "$OUT/lib/libwayland-client.a"
+fi

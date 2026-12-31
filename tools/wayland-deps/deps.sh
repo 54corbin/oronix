@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unified dependency builder for pinned Wayland + wlroots (host or Android).
-# Usage: OUT=/abs/dir [CC=cc] [NDK_BIN=...] [WAYLAND_SCANNER=...] bash tools/wayland-lab/deps.sh host|android
+# Usage: OUT=/abs/dir [CC=cc] [NDK_BIN=...] [WAYLAND_SCANNER=...] bash tools/wayland-deps/deps.sh host|android
 set -euo pipefail
 
 target=${1:-}

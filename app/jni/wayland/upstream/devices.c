@@ -69,13 +69,11 @@ static void cursor_commit(struct wl_listener *l, void *data) {
     if (!wlr_buffer_begin_data_ptr_access(b, WLR_BUFFER_DATA_PTR_ACCESS_READ, &ptr, &format, &stride)) return;
     if ((format == DRM_FORMAT_ARGB8888 || format == DRM_FORMAT_XRGB8888) && stride >= 4U*b->width) {
         d->pixels = cursor_pix_alloc(b->width, b->height);
-        if (d->pixels) for (int y = 0; y < b->height; ++y) {
-            for (int x = 0; x < b->width; ++x) {
-                uint32_t px;
-                memcpy(&px, (uint8_t *)ptr + y*stride + 4*x, 4);
-                if (format == DRM_FORMAT_XRGB8888) px |= 0xff000000;
-                d->pixels->rgba[y*b->width + x] = (px & 0xff00ff00) | ((px & 255) << 16) | ((px >> 16) & 255);
-            }
+        if (d->pixels && !wl_shm_copy_bgra(d->pixels->rgba, b->width, ptr, stride,
+                                           b->width, b->height, format == DRM_FORMAT_XRGB8888)) {
+            cursor_pix_unref(d->pixels);
+            d->pixels = NULL;
+            wl_client_post_implementation_error(wl_resource_get_client(s->resource), "unreadable cursor");
         }
     }
     wlr_buffer_end_data_ptr_access(b);

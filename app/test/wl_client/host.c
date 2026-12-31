@@ -11,7 +11,7 @@ static struct {
     sem_t opened, closed, editor, popup, damage;
     int popup_id, editor_count;
     jlong token;
-    int id;
+    int id, truncate_fd;
 } host;
 
 static void event(JNIEnv *env, jclass cls, jmethodID mid, va_list ap) {
@@ -54,7 +54,15 @@ static void event(JNIEnv *env, jclass cls, jmethodID mid, va_list ap) {
 /* A blocked first popup submission must not cause repeated OPEN events. */
 static int present(struct wlgpu_win *gw, uint32_t gen, const uint8_t *src, uint32_t stride,
                    uint32_t w, uint32_t h, int opaque) {
-    (void)gw; (void)gen; (void)src; (void)stride; (void)opaque;
+    (void)gw; (void)gen;
+    int fd = __atomic_exchange_n(&host.truncate_fd, -1, __ATOMIC_ACQUIRE);
+    if (fd >= 0) {
+        // Race the read after wlroots has validated the file length.
+        assert(!ftruncate(fd, 0));
+        uint32_t pixel;
+        assert(!wl_shm_copy_bgra(&pixel, 1, src, stride, 1, 1, opaque));
+        return -1;
+    }
     const struct wl_test_gpu_call *r = &g_wl_gpu.last_shm;
     if (w == 128 && h == 76) { // 120x60 dialog with a 4x8 shadow at 1.5x
         assert(r->dx == 144 && r->dy == 93 && r->dw == 192 && r->dh == 114);
@@ -64,7 +72,24 @@ static int present(struct wlgpu_win *gw, uint32_t gen, const uint8_t *src, uint3
     return w != 40 || h != 40;
 }
 
+void host_truncate_during_upload(int fd) {
+    __atomic_store_n(&host.truncate_fd, fd, __ATOMIC_RELEASE);
+}
+
+static int submit_dma(struct wlgpu_win *gw, uint32_t gen, int *fence_fd) {
+    (void)gw; (void)gen; (void)fence_fd;
+    return __atomic_load_n(&g_wl_gpu.cnt_present_try, __ATOMIC_RELAXED) == 1 ? WLGPU_PRESENT_BUSY : 1;
+}
+
+void host_check_dma(int attempts, int freed) {
+    assert(__atomic_load_n(&g_wl_gpu.cnt_import, __ATOMIC_RELAXED) == 1);
+    assert(__atomic_load_n(&g_wl_gpu.cnt_present_try, __ATOMIC_RELAXED) == attempts);
+    assert(__atomic_load_n(&g_wl_gpu.cnt_free_dmabuf, __ATOMIC_RELAXED) == freed);
+}
+
 const char *host_start(void) {
+    memset(&host, 0, sizeof(host));
+    host.truncate_fd = -1;
     strcpy(host.dir, "/tmp/oronix-client-XXXXXX");
     assert(mkdtemp(host.dir));
     snprintf(host.path, sizeof(host.path), "%s/w", host.dir);
@@ -72,6 +97,7 @@ const char *host_start(void) {
     assert(!sem_init(&host.editor, 0, 0) && !sem_init(&host.popup, 0, 0) && !sem_init(&host.damage, 0, 0));
     wl_test_gpu_enable_mock(1);
     g_wl_gpu.ops.on_present_shm = present;
+    g_wl_gpu.ops.on_present_rect_try = submit_dma;
     wl_test_jni_set_hooks(&(struct wl_test_jni_hooks){ .call_static_void = event });
     assert(wl_test_server_start(&g_wl_jni_env, (jclass)1, (jstring)host.path,
                                 320, 200, 240, 150, 120, 60000));

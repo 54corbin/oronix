@@ -65,11 +65,6 @@
 #define MAX_WINS         64
 #define CURSOR_Z         100000
 #define MAX_CURSOR_DIM   256
-#define WL_CURSOR_UNSET  0
-#define WL_CURSOR_CUSTOM 1
-#define WL_CURSOR_HIDDEN 2
-#define WL_CURSOR_SRC_POINTER 0
-#define WL_CURSOR_SRC_TABLET  1
 #define WL_TABLET_CURSOR_AUTO    0
 #define WL_TABLET_CURSOR_RETICLE 1
 #define WIN_FLAG_UNMAXIMIZED 1
@@ -80,8 +75,6 @@
 #define WL_HUD_MODE_NONE        0U
 #define WL_HUD_MODE_DMABUF      1U
 #define WL_HUD_MODE_SC_SHM      2U
-#define WL_HUD_TOP_MODE_SHIFT   0
-#define WL_HUD_SUB_MODE_SHIFT   2
 #include "wl_modifiers.h"
 
 #define WL_DECO_MODE_UNSET   0U

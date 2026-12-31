@@ -15,21 +15,6 @@
 #include <stdarg.h>
 #include <stdbool.h>
 
-#ifndef MAX_WINS
-#define MAX_WINS 64
-#endif
-#ifndef WIN_FLAG_UNMAXIMIZED
-#define WIN_FLAG_UNMAXIMIZED 1
-#endif
-#ifndef WL_TOPLEVEL_REQ_SET_MAXIMIZED
-#define WL_TOPLEVEL_REQ_SET_MAXIMIZED 4
-#endif
-#ifndef LOGI
-#define LOGI(...) wl_log_write(ANDROID_LOG_INFO, "OronixWL", __VA_ARGS__)
-#define LOGW(...) wl_log_write(ANDROID_LOG_WARN, "OronixWL", __VA_ARGS__)
-#define LOGE(...) wl_log_write(ANDROID_LOG_ERROR, "OronixWL", __VA_ARGS__)
-#endif
-
 static inline uint64_t wl_test_now_ns(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -58,16 +43,12 @@ struct wlgpu_buf {
 struct wlgpu_win {
     int refs;
     pthread_mutex_t op_lock;
-    pthread_mutex_t lock; /* leaf lock for ext_vsync / tx_done_seq / detach_gen */
+    pthread_mutex_t lock;
     uint32_t detach_gen;
     int destroyed;
     int attached;
     int has_slot;
-    int ext_vsync;
-    int ext_wake;
     int stream_culled;
-    uint32_t tx_done_seq;
-    uint64_t tx_done_us;
     void *user_data;
 };
 
@@ -87,9 +68,6 @@ struct wl_test_gpu_call {
 };
 
 struct wl_test_gpu_ops {
-    /* After a blocking dmabuf submit, before returning to caller. */
-    void (*after_present_rect)(void);
-
     /* Invoked inside wlgpu_present_rect_try() while holding gw->op_lock
      * (after detach_gen/destroyed check). Return value becomes the present rc. */
     int (*on_present_rect_try)(struct wlgpu_win *gw, uint32_t expected_gen, int *out_done_fd);
@@ -100,12 +78,6 @@ struct wl_test_gpu_ops {
                           const uint8_t *src_base, uint32_t src_stride,
                           uint32_t bw, uint32_t bh, int opaque);
 
-    /* One-shot hook invoked in wlgpu_present_rgba() BEFORE gw->op_lock (cleared before call). */
-    void (*on_pre_present_rgba)(struct wlgpu_win *gw);
-
-    /* One-shot hook invoked in wlgpu_win_detach() BEFORE cancel_wait/op_lock (cleared before call). */
-    void (*on_pre_detach)(struct wlgpu_win *gw);
-
     /* Hook invoked inside mock Desktop wl-comp while rendering a frame (used for bounded-close ANR test). */
     void (*on_desk_comp_frame)(uint64_t frame_seq);
 };
@@ -114,22 +86,12 @@ struct wl_test_gpu_state {
     /* Capabilities & default return codes */
     int available;
     int driver_mode;          /* returned by wlgpu_driver_mode() when available != 0 */
-    int has_ubwc;
     int has_drm_mod;          /* returned by wlgpu_has_drm_mod() when available != 0 */
-    int has_afbc;             /* returned by wlgpu_has_afbc() when available != 0 */
-    int needs_guest_sync;     /* returned by wlgpu_needs_guest_present_sync() when available != 0 */
-    int has_dmaheap_import;   /* returned by wlgpu_has_dmaheap_import() when available != 0 */
-    int sync_fd_flags;        /* returned by wlgpu_has_sync_fd() when available != 0 */
-    int init_target_fail;     /* when 1, mock wlgpu_init_target() fails closed */
-    int present_rect_rc;
-    int present_try_rc;
     int present_shm_rc;
     int present_rgba_rc;
-    int present_rect_done_fd; /* one-shot sync_fd handed out by wlgpu_present_rect[_try], reset to -1 */
 
     /* Strict lock-ordering assertions */
     int check_glock_unlocked;
-    int check_nested_op_lock;
 
     /* Live object leak counters (atomic; preserved across wl_test_gpu_reset) */
     int live_gws;
@@ -137,37 +99,24 @@ struct wl_test_gpu_state {
     int live_grefs;
 
     /* Call counters (atomic) */
-    int cnt_init;
-    int cnt_init_target;
     int cnt_shutdown;
-    int cnt_probe_sysvk;
     int cnt_import;
     int cnt_free_dmabuf;
-    int cnt_present_rect;
     int cnt_present_try;
     int cnt_present_shm;
     int cnt_present_rgba;
     int cnt_cursor_move;
-    int cnt_set_rect;
-    int cnt_detach;
-    int cnt_destroy;
-    int cnt_sink_open;
-    int cnt_sink_close;
     int sink_open_fail;
-    int last_init_target_mode;
-    char last_init_path[256];
-    const char *probe_sysvk_reply;
     char last_jni_str[512];
 
     /* Shared mock stream sink state */
     int sink_open;
     ANativeWindow *sink_nw;
     int32_t sink_w, sink_h, sink_fps;
-    uint64_t sink_submitted;
 
     /* Mock Desktop compositor & anti-ANR reaper observability */
     int sink_mode;
-    int desk_paused;
+    void (*wake_cb)(void);
     int desk_comp_wake_count;
     int desk_comp_frame_count;
     int cnt_sink_reaper_handoff;
@@ -177,8 +126,6 @@ struct wl_test_gpu_state {
     int desk_resize_count;
     int32_t desk_last_resize_w, desk_last_resize_h;
     int desk_last_nlayers;
-    uint32_t desk_last_clear_argb;
-    uint32_t desk_last_epoch;
     struct wlgpu_comp_layer desk_last_layers[WLGPU_STREAM_MAX_LAYERS];
     int desk_submit_count;
     int desk_last_submit_ncmds;
@@ -196,16 +143,9 @@ struct wl_test_gpu_state {
     float desk_soft_cursor_x, desk_soft_cursor_y;
 
     /* Last recorded call parameters */
-    struct wl_test_gpu_call last_rect;
     struct wl_test_gpu_call last_shm;
     struct wl_test_gpu_call last_rgba;
     struct wl_test_gpu_call last_move;
-    struct wl_test_gpu_call last_set_rect;
-    float last_present_hz;
-    int last_max_busy;
-
-    /* Wake callback registered via wlgpu_set_wake_cb() */
-    void (*wake_cb)(void);
 
     /* Per-test hook table */
     struct wl_test_gpu_ops ops;
@@ -216,15 +156,11 @@ extern struct wl_test_gpu_state g_wl_gpu;
 /* Assert g_lock is NOT currently held by any thread (aborts on violation). */
 void wl_test_assert_glock_unlocked(const char *where);
 
-/* Reset GPU mock config, counters, last_*, wake_cb, and hooks to minimal defaults
+/* Reset GPU mock config, counters, last calls and hooks to minimal defaults
  * (available=0, present_*_rc=0). Preserves live_gws/live_gbufs/live_grefs leak counters. */
 void wl_test_gpu_reset(void);
 
-/* Reset and enable the active GPU mock (available=1, sync_fd_flags=1, present_*_rc=1). */
 void wl_test_gpu_enable_mock(int check_glock_unlocked);
-
-/* Simulate SurfaceFlinger binder on_tx_complete (leaf gw->lock only, wake_cb unlocked). */
-void wl_test_gpu_simulate_tx_complete(struct wlgpu_win *gw, uint64_t latch_us);
 
 /* Wait until mock Desktop wl-comp finishes at least target_frames (returns 1 if reached within timeout_ms). */
 int wl_test_wait_desk_frames(int target_frames, int timeout_ms);
@@ -332,7 +268,6 @@ void wl_test_jni_set_hooks(const struct wl_test_jni_hooks *hooks);
 jboolean wl_test_server_start(JNIEnv *env, jclass cls, jstring path, jint w, jint h,
                               jint mm_w, jint mm_h, jint scale, jint refresh_mhz);
 jlong wl_test_server_generation(void);
-int wl_test_server_join(void);
 int wl_test_server_stop(void);
 
 /* ============================================================================
@@ -351,7 +286,6 @@ struct wl_test_win_origin {
  * client socket's bound local address (getsockname). Pure leaf lock; never calls JNI. */
 void wl_test_window_open(int id, int fd, uint32_t surface_id);
 
-void wl_test_win_origins_reset(void);
 void wl_test_win_origin_remove(int win_id);
 int wl_test_win_origin_get(int win_id, struct wl_test_win_origin *out);
 int wl_test_sock_addr_eq(const struct sockaddr_un *a, socklen_t alen,

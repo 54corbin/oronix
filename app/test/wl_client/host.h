@@ -8,6 +8,8 @@ void host_open(void);
 void host_bind(int width, int height, int scale);
 void host_vsync(uint64_t ns);
 int host_shm_count(void);
+void host_check_dma(int attempts, int freed);
+void host_truncate_during_upload(int fd);
 void host_stop(void);
 void host_focus(void);
 void host_wait_editor(void);
