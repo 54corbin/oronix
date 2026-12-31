@@ -273,7 +273,7 @@ public final class DesktopHostActivity extends Activity implements
         if (intent == null) return null;
         String reqId = intent.getStringExtra(EXTRA_INSTANCE_ID);
         String reqWm = DesktopWmLogic.normalizeDesktopWm(intent.getStringExtra(EXTRA_WM_CMD));
-        if (reqId == null || reqId.isEmpty() || !DesktopWmLogic.isEnabled(reqWm) || !WaylandServer.isRunning()) {
+        if (reqId == null || reqId.isEmpty() || !DesktopWmLogic.isEnabled(reqWm) || !WaylandServer.visibleOnMain()) {
             return null;
         }
         SessionManager.InstanceSession session = SessionManager.getRunningSession(reqId);
@@ -652,7 +652,7 @@ public final class DesktopHostActivity extends Activity implements
         if (fallback && detail != null && !detail.isEmpty()) {
             AppLogStore.append(instId, AppLogStore.CAT_EVENT, "Desktop", "Falling back to Rootless 1:1: " + detail);
         }
-        if (WaylandServer.isRunning() && WaylandServer.windowCount() > 0 && !"instance_stopped".equals(detail)) {
+        if (WaylandServer.visibleOnMain() && WaylandServer.windowCount() > 0 && !"instance_stopped".equals(detail)) {
             WaylandTaskController.restoreWindowsToRootlessFromDesktop(this, preferredWinId, instId);
         }
         finish();

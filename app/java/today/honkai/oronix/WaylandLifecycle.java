@@ -42,7 +42,7 @@ final class WaylandLifecycle {
     private Run tail;
     private long lastGeneration;
     private volatile long live;
-    private long onMain;
+    private volatile long onMain;
 
     WaylandLifecycle(Executor main, Predicate<String> activeSession) {
         this.main = main;
@@ -55,7 +55,10 @@ final class WaylandLifecycle {
     }
     synchronized long lastGeneration() { return lastGeneration; }
     long current() { return live; }
-    boolean visibleOnMain() { return onMain != 0 && onMain == live; }
+    boolean visibleOnMain() {
+        long visible = onMain;
+        return visible != 0 && visible == live;
+    }
 
     // Only the single JNI consumer posts here. No successor can start until its loop returns.
     void post(Runnable task) {

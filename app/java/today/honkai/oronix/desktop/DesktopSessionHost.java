@@ -88,7 +88,7 @@ public final class DesktopSessionHost implements
     boolean openSink(Surface desktopSurface, Surface cursorParentSurface,
                      int width, int height, int dpi, float refreshHz) {
         if (destroyed || desktopSurface == null || !desktopSurface.isValid() || width <= 0 || height <= 0
-                || !WaylandServer.isRunning()) {
+                || !WaylandServer.visibleOnMain()) {
             return false;
         }
         WaylandWindowRegistry.detachAllLocalActivitiesForDesktop(instanceId);

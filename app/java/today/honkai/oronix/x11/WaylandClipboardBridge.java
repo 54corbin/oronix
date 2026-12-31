@@ -126,7 +126,7 @@ public final class WaylandClipboardBridge {
 
     public static void registerListener() {
         Context appCtx = WaylandServer.appContext();
-        if (!WaylandServer.isRunning() || appCtx == null || clipListener != null) return;
+        if (!WaylandServer.visibleOnMain() || appCtx == null || clipListener != null) return;
         try {
             ClipboardManager cm = (ClipboardManager) appCtx.getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
@@ -248,7 +248,7 @@ public final class WaylandClipboardBridge {
     }
 
     public static void syncClipboardFromAndroid(Context ctx) {
-        if (!WaylandServer.isRunning() || ctx == null || settingClip) return;
+        if (!WaylandServer.visibleOnMain() || ctx == null || settingClip) return;
         try {
             ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm == null) return;
@@ -555,7 +555,7 @@ public final class WaylandClipboardBridge {
         latestGuestGen.set(WaylandServer.selectionGen());
         WaylandServer.WINDOW_EVENTS.execute(() -> {
             Context appCtx = WaylandServer.appContext();
-            if (!WaylandServer.isRunning() || utf8 == null || utf8.length == 0 || appCtx == null) return;
+            if (!WaylandServer.visibleOnMain() || utf8 == null || utf8.length == 0 || appCtx == null) return;
             String text = new String(utf8, StandardCharsets.UTF_8);
             try {
                 ClipboardManager cm = (ClipboardManager) appCtx.getSystemService(Context.CLIPBOARD_SERVICE);

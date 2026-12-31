@@ -74,11 +74,13 @@ public final class WaylandLifecycleTest {
         check(runs.demand("B", false, 0, failed) == 0 && failed.prepares == 2, "B never acquired");
         Driver next = new Driver();
         check(runs.demand("B", true, 0, next) == 2 && next.refreshes == 1, "new lease recovers A");
-        check(!runs.visibleOnMain(), "old UI cannot bind new run before cleanup");
+        check(runs.current() == 2 && !runs.visibleOnMain(), "service available before UI handoff");
+        main.remove().run();
+        check(!runs.visibleOnMain(), "cleanup of A cannot activate B");
         runs.post(() -> events.add("open2"));
         runs.post(() -> events.add("close2"));
         drain();
-        check(events.equals(List.of("start", "open1", "stop1", "start", "open2", "close2")),
+        check(runs.visibleOnMain() && events.equals(List.of("start", "open1", "stop1", "start", "open2", "close2")),
               "MAIN delivery " + events);
         runs.release("B");
         check(runs.current() == 2, "A still owns the lease");

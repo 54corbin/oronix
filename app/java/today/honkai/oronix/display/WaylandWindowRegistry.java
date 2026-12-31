@@ -615,7 +615,7 @@ public final class WaylandWindowRegistry {
     public static String registerActivity(int winId, WaylandActivity act) {
         if (ExternalDisplayController.isProjecting() || isDesktopHosted(winId)) return null;
         WindowEntry e = WINDOWS.get(winId);
-        if (!WaylandServer.isRunning()) return null;
+        if (!WaylandServer.visibleOnMain()) return null;
         if (e == null) return WaylandTaskController.tryRegisterHandoffActivity(winId, act);
         if (e.externalHost != null) return null;
         WaylandTaskController.cancelLaunchWatchdog(e);

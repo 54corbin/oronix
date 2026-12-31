@@ -154,9 +154,11 @@ public final class WaylandServer {
     }
 
     static float targetRefreshHz() { return targetRefreshHz; }
-    public static boolean isRunning() {
-        return Looper.myLooper() == Looper.getMainLooper() ? RUNS.visibleOnMain() : RUNS.current() != 0;
-    }
+    /** Service readiness is independent of MAIN queue progress. */
+    public static boolean isRunning() { return RUNS.current() != 0; }
+
+    /** Window and input work must wait for the previous UI to be retired. */
+    public static boolean visibleOnMain() { return RUNS.visibleOnMain(); }
     public static long currentGeneration() { return RUNS.current(); }
     public static boolean hasHolders() { return RUNS.hasHolders(); }
     public static String socketPath() { return lastSocketPath; }
@@ -548,7 +550,7 @@ public final class WaylandServer {
 
     public static void attachSurfaceNative(int winId, Surface surface, int dispW, int dispH,
                                     int virtW, int virtH, int scale120, int flags) {
-        if (isRunning()) nativeAttachSurface(winId, surface, dispW, dispH, virtW, virtH, scale120, flags);
+        if (visibleOnMain()) nativeAttachSurface(winId, surface, dispW, dispH, virtW, virtH, scale120, flags);
     }
 
     public static void applyOrientation(Activity act, String orient, boolean allowReset) {
@@ -584,11 +586,11 @@ public final class WaylandServer {
     }
 
     public static void detachSurface(int winId) {
-        if (isRunning()) nativeDetachSurface(winId);
+        if (visibleOnMain()) nativeDetachSurface(winId);
     }
 
     public static boolean detachSurfaceIfMatch(int winId, Surface expectedSurface) {
-        return isRunning() && winId > 0 && expectedSurface != null && nativeDetachSurfaceIfMatch(winId, expectedSurface);
+        return visibleOnMain() && winId > 0 && expectedSurface != null && nativeDetachSurfaceIfMatch(winId, expectedSurface);
     }
 
     public static boolean isWindowImeActive(int winId) {
@@ -602,7 +604,7 @@ public final class WaylandServer {
     public static long openStreamSinkEx(Surface encSurface, Surface cursorParentSurface,
                                         int width, int height, int fps, int mode, long replaceToken) {
         long generation = RUNS.current();
-        if (generation == 0 || !isRunning() || encSurface == null || !encSurface.isValid()
+        if (generation == 0 || !visibleOnMain() || encSurface == null || !encSurface.isValid()
                 || width <= 0 || height <= 0 || fps <= 0) {
             return 0L;
         }
@@ -612,23 +614,23 @@ public final class WaylandServer {
 
     public static boolean closeStreamSinkTokenBounded(
             long ownerToken, boolean notifyRestore, int maxWaitMs) {
-        if (!isRunning() || ownerToken <= 0L) return true;
+        if (!visibleOnMain() || ownerToken <= 0L) return true;
         return nativeStreamSinkCloseToken(ownerToken, notifyRestore, Math.max(0, maxWaitMs));
     }
 
     public static boolean desktopResizeSink(long ownerToken, int width, int height) {
-        return isRunning() && ownerToken > 0L && width > 0 && height > 0
+        return visibleOnMain() && ownerToken > 0L && width > 0 && height > 0
             && nativeDesktopResizeSink(ownerToken, width, height);
     }
 
     public static void desktopSetPaused(long ownerToken, boolean paused) {
-        if (isRunning() && ownerToken > 0L) nativeDesktopSetPaused(ownerToken, paused);
+        if (visibleOnMain() && ownerToken > 0L) nativeDesktopSetPaused(ownerToken, paused);
     }
 
     public static void desktopSetWindows(long ownerToken, int[] winIds, int[] logicalSizes,
                                          int[] scales120, int[] wmStateFlags, int[] culled,
                                          int count, float refreshHz) {
-        if (!isRunning() || ownerToken <= 0L || count < 0) return;
+        if (!visibleOnMain() || ownerToken <= 0L || count < 0) return;
         if (count > 0 && (winIds == null || logicalSizes == null || scales120 == null
                 || wmStateFlags == null || culled == null)) {
             return;
@@ -639,7 +641,7 @@ public final class WaylandServer {
 
     public static boolean desktopSubmitScene(long ownerToken, int[] intData, float[] floatData,
                                              int layerCount, int clearColorArgb, int layoutEpoch) {
-        if (!isRunning() || ownerToken <= 0L || layerCount < 0) return false;
+        if (!visibleOnMain() || ownerToken <= 0L || layerCount < 0) return false;
         if (layerCount > 0 && (intData == null || floatData == null)) return false;
         return nativeDesktopSubmitScene(
             ownerToken, intData, floatData, layerCount, clearColorArgb, layoutEpoch);
@@ -649,7 +651,7 @@ public final class WaylandServer {
                                                int dirtyX, int dirtyY, int dirtyW, int dirtyH,
                                                ByteBuffer rgbaDirectBuf, int byteOffset,
                                                int strideBytes) {
-        if (!isRunning() || ownerToken <= 0L || texId <= 0 || width <= 0 || height <= 0
+        if (!visibleOnMain() || ownerToken <= 0L || texId <= 0 || width <= 0 || height <= 0
                 || rgbaDirectBuf == null || !rgbaDirectBuf.isDirect()
                 || byteOffset < 0 || strideBytes <= 0) {
             return false;
@@ -660,17 +662,17 @@ public final class WaylandServer {
     }
 
     public static void desktopFreeOverlay(long ownerToken, int texId) {
-        if (isRunning() && ownerToken > 0L && texId >= 0) nativeDesktopFreeOverlay(ownerToken, texId);
+        if (visibleOnMain() && ownerToken > 0L && texId >= 0) nativeDesktopFreeOverlay(ownerToken, texId);
     }
 
     public static void desktopVsync(long ownerToken, long frameTimeNanos) {
-        if (isRunning() && ownerToken > 0L) nativeDesktopVsync(ownerToken, frameTimeNanos);
+        if (visibleOnMain() && ownerToken > 0L) nativeDesktopVsync(ownerToken, frameTimeNanos);
     }
 
     public static void desktopUpdateCursor(long ownerToken, int targetWinId,
                                            float canvasXPx, float canvasYPx,
                                            int cursorShape, boolean visible) {
-        if (isRunning() && ownerToken > 0L) {
+        if (visibleOnMain() && ownerToken > 0L) {
             nativeDesktopUpdateCursor(
                 ownerToken, targetWinId, canvasXPx, canvasYPx, cursorShape, visible);
         }
@@ -690,17 +692,17 @@ public final class WaylandServer {
     }
 
     public static boolean wmIpcIsConnected() {
-        return isRunning() && nativeWmIpcIsConnected();
+        return visibleOnMain() && nativeWmIpcIsConnected();
     }
 
     public static boolean wmIpcWantsVsync() {
-        return isRunning() && nativeWmIpcWantsVsync();
+        return visibleOnMain() && nativeWmIpcWantsVsync();
     }
 
     public static void wmIpcSendOutput(int canvasW, int canvasH, int densityDpi, int refreshMhz,
                                        int safeL, int safeT, int safeR, int safeB,
                                        int imeBottom, int flags) {
-        if (isRunning()) {
+        if (visibleOnMain()) {
             nativeWmIpcSendOutput(canvasW, canvasH, densityDpi, refreshMhz,
                                   safeL, safeT, safeR, safeB, imeBottom, flags);
         }
@@ -709,44 +711,44 @@ public final class WaylandServer {
     public static void wmIpcSendWinMeta(boolean isUpdate, int winId, int parentId,
                                         int clientW, int clientH, int flags,
                                         String title, String appId) {
-        if (isRunning() && winId > 0) {
+        if (visibleOnMain() && winId > 0) {
             nativeWmIpcSendWinMeta(isUpdate, winId, parentId, clientW, clientH, flags,
                                    title != null ? title : "", appId != null ? appId : "");
         }
     }
 
     public static void wmIpcSendWinClose(int winId) {
-        if (isRunning() && winId > 0) nativeWmIpcSendWinClose(winId);
+        if (visibleOnMain() && winId > 0) nativeWmIpcSendWinClose(winId);
     }
 
     public static void wmIpcSendWinReq(int winId, int reqKind, int arg0, int arg1) {
-        if (isRunning() && winId > 0) nativeWmIpcSendWinReq(winId, reqKind, arg0, arg1);
+        if (visibleOnMain() && winId > 0) nativeWmIpcSendWinReq(winId, reqKind, arg0, arg1);
     }
 
     public static void wmIpcSendVsync(long nowNs) {
-        if (isRunning()) nativeWmIpcSendVsync(nowNs);
+        if (visibleOnMain()) nativeWmIpcSendVsync(nowNs);
     }
 
     public static void wmIpcSendKey(int timeMs, int evdevKey, int state,
                                     int modsDepressed, int modsLocked) {
-        if (isRunning()) nativeWmIpcSendKey(timeMs, evdevKey, state, modsDepressed, modsLocked);
+        if (visibleOnMain()) nativeWmIpcSendKey(timeMs, evdevKey, state, modsDepressed, modsLocked);
     }
 
     public static void wmIpcSendBack() {
-        if (isRunning()) nativeWmIpcSendBack();
+        if (visibleOnMain()) nativeWmIpcSendBack();
     }
 
     public static boolean wmIpcDispatchTouch(int action, int timeMs, int activeId, int count,
                                              int[] pointerIds, float[] xs, float[] ys) {
-        return isRunning() && nativeWmIpcDispatchTouch(action, timeMs, activeId, count, pointerIds, xs, ys);
+        return visibleOnMain() && nativeWmIpcDispatchTouch(action, timeMs, activeId, count, pointerIds, xs, ys);
     }
 
     public static boolean wmIpcDispatchPointer(int kind, int timeMs, float x, float y, int arg) {
-        return isRunning() && nativeWmIpcDispatchPointer(kind, timeMs, x, y, arg);
+        return visibleOnMain() && nativeWmIpcDispatchPointer(kind, timeMs, x, y, arg);
     }
 
     public static void updateDisplayInfo(int w, int h, int mmW, int mmH, int scale120, int refreshMhz) {
-        if (isRunning() && w > 0 && h > 0) {
+        if (visibleOnMain() && w > 0 && h > 0) {
             nativeUpdateDisplayInfo(w, h, mmW, mmH, scale120, refreshMhz);
         }
     }
@@ -754,7 +756,7 @@ public final class WaylandServer {
     @SuppressWarnings("deprecation")
     public static void restoreDefaultDisplayInfo() {
         Context ctx = appCtx;
-        if (!isRunning() || ctx == null) return;
+        if (!visibleOnMain() || ctx == null) return;
         Display d = null;
         DisplayManager dm = (DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
         if (dm != null) d = dm.getDisplay(Display.DEFAULT_DISPLAY);
@@ -783,14 +785,14 @@ public final class WaylandServer {
     }
 
     public static void setFocus(int winId, boolean focused) {
-        if (isRunning()) nativeSetFocus(winId, focused);
+        if (visibleOnMain()) nativeSetFocus(winId, focused);
     }
     public static void setWindowRefreshRate(int winId, float refreshHz) {
-        if (isRunning() && winId > 0) nativeSetWindowRefreshRate(winId, refreshHz);
+        if (visibleOnMain() && winId > 0) nativeSetWindowRefreshRate(winId, refreshHz);
     }
 
     public static void requestClose(int winId) {
-        if (!isRunning()) return;
+        if (!visibleOnMain()) return;
         nativeRequestClose(winId);
         if (Looper.myLooper() == Looper.getMainLooper()) {
             if (WaylandWindowRegistry.markCloseRequested(winId)) {
@@ -806,40 +808,40 @@ public final class WaylandServer {
     }
 
     public static void onVsync(int winId, long frameTimeNanos) {
-        if (isRunning()) nativeVsync(winId, frameTimeNanos);
+        if (visibleOnMain()) nativeVsync(winId, frameTimeNanos);
     }
 
     public static void pointer(int winId, int popupId, int kind, int timeMs, float x, float y, int arg) {
-        if (!isRunning()) return;
+        if (!visibleOnMain()) return;
         if (kind == 1 || kind == 5) WaylandWindowRegistry.markInteracted(winId);
         nativePointer(winId, popupId, kind, timeMs, x, y, arg);
     }
 
     public static void pointerRelative(int winId, float dx, float dy, long timeUs) {
-        if (isRunning() && winId > 0) nativePointerRelative(winId, dx, dy, timeUs);
+        if (visibleOnMain() && winId > 0) nativePointerRelative(winId, dx, dy, timeUs);
     }
 
     public static void unlockPointer(int winId) {
-        if (isRunning() && winId > 0) nativePointerUnlock(winId);
+        if (visibleOnMain() && winId > 0) nativePointerUnlock(winId);
     }
 
     public static boolean hasActivePointerConstraint(int winId) {
-        return isRunning() && winId > 0 && nativeHasActivePointerConstraint(winId);
+        return visibleOnMain() && winId > 0 && nativeHasActivePointerConstraint(winId);
     }
 
     public static boolean hasPointerPinch(int winId) {
-        return isRunning() && winId > 0 && nativeHasPointerPinch(winId);
+        return visibleOnMain() && winId > 0 && nativeHasPointerPinch(winId);
     }
 
     public static void pointerGesture(int winId, int popupId, int kind, int phase, int timeMs, int fingers,
                                float x, float y, float dx, float dy, float scale, float rotation) {
-        if (!isRunning() || winId <= 0) return;
+        if (!visibleOnMain() || winId <= 0) return;
         if (phase == 0) WaylandWindowRegistry.markInteracted(winId);
         nativePointerGesture(winId, popupId, kind, phase, timeMs, fingers, x, y, dx, dy, scale, rotation);
     }
 
     public static void setSoftCursor(int winId, boolean enabled) {
-        if (isRunning() && winId > 0) nativeSetSoftCursor(winId, enabled);
+        if (visibleOnMain() && winId > 0) nativeSetSoftCursor(winId, enabled);
     }
 
     public static void setTabletCursorMode(int mode) {
@@ -847,51 +849,51 @@ public final class WaylandServer {
     }
 
     public static void pointerMoveDelta(int winId, int timeMs, float dxLog, float dyLog) {
-        if (isRunning() && winId > 0) nativePointerMoveDelta(winId, timeMs, dxLog, dyLog);
+        if (visibleOnMain() && winId > 0) nativePointerMoveDelta(winId, timeMs, dxLog, dyLog);
     }
 
     public static void pointerButtonAtCursor(int winId, int timeMs, int button, boolean down) {
-        if (!isRunning() || winId <= 0) return;
+        if (!visibleOnMain() || winId <= 0) return;
         if (down) WaylandWindowRegistry.markInteracted(winId);
         nativePointerButtonAtCursor(winId, timeMs, button, down);
     }
 
     public static void pointerAxisAtCursor(int winId, int timeMs, float vAxisLog, float hAxisLog, int axisFlags) {
-        if (isRunning() && winId > 0) nativePointerAxisAtCursor(winId, timeMs, vAxisLog, hAxisLog, axisFlags);
+        if (visibleOnMain() && winId > 0) nativePointerAxisAtCursor(winId, timeMs, vAxisLog, hAxisLog, axisFlags);
     }
 
     public static void pointerCtrlWheelAtCursor(int winId, int timeMs, int discreteSteps) {
-        if (!isRunning() || winId <= 0 || discreteSteps == 0) return;
+        if (!visibleOnMain() || winId <= 0 || discreteSteps == 0) return;
         WaylandWindowRegistry.markInteracted(winId);
         nativePointerCtrlWheelAtCursor(winId, timeMs, discreteSteps);
     }
 
     public static void pointerGestureAtCursor(int winId, int kind, int phase, int timeMs, int fingers,
                                        float dxLog, float dyLog, float scale, float rotation) {
-        if (!isRunning() || winId <= 0) return;
+        if (!visibleOnMain() || winId <= 0) return;
         if (phase == 0) WaylandWindowRegistry.markInteracted(winId);
         nativePointerGestureAtCursor(winId, kind, phase, timeMs, fingers, dxLog, dyLog, scale, rotation);
     }
 
     public static boolean getSoftCursorPos(int winId, float[] outXY) {
-        if (!isRunning() || winId <= 0) {
+        if (!visibleOnMain() || winId <= 0) {
             if (outXY != null && outXY.length >= 2) { outXY[0] = -1f; outXY[1] = -1f; }
             return false;
         }
         return nativeGetSoftCursorPos(winId, outXY);
     }
 
-    public static boolean hasTouch(int winId) { return isRunning() && winId > 0 && nativeHasTouch(winId); }
-    public static boolean hasTextInput(int winId) { return isRunning() && winId > 0 && nativeHasTextInput(winId); }
-    public static boolean hasActiveTextInput(int winId) { return isRunning() && winId > 0 && nativeHasActiveTextInput(winId); }
-    public static boolean hasTablet(int winId) { return isRunning() && winId > 0 && nativeHasTablet(winId); }
+    public static boolean hasTouch(int winId) { return visibleOnMain() && winId > 0 && nativeHasTouch(winId); }
+    public static boolean hasTextInput(int winId) { return visibleOnMain() && winId > 0 && nativeHasTextInput(winId); }
+    public static boolean hasActiveTextInput(int winId) { return visibleOnMain() && winId > 0 && nativeHasActiveTextInput(winId); }
+    public static boolean hasTablet(int winId) { return visibleOnMain() && winId > 0 && nativeHasTablet(winId); }
 
     public static int clientPid(int winId) {
-        return isRunning() && winId > 0 ? nativeClientPid(winId) : 0;
+        return visibleOnMain() && winId > 0 ? nativeClientPid(winId) : 0;
     }
 
     public static boolean isWindowOpen(int winId) {
-        return isRunning() && WaylandWindowRegistry.isWindowOpen(winId);
+        return visibleOnMain() && WaylandWindowRegistry.isWindowOpen(winId);
     }
 
     public static boolean isX11Window(int winId) {
@@ -911,19 +913,19 @@ public final class WaylandServer {
     }
 
     public static boolean dndEnter(int winId, float x, float y, String[] mimes) {
-        return isRunning() && winId > 0 && nativeDndEnter(winId, x, y, mimes);
+        return visibleOnMain() && winId > 0 && nativeDndEnter(winId, x, y, mimes);
     }
 
     public static boolean dndMotion(int winId, int timeMs, float x, float y) {
-        return isRunning() && winId > 0 && nativeDndMotion(winId, timeMs, x, y);
+        return visibleOnMain() && winId > 0 && nativeDndMotion(winId, timeMs, x, y);
     }
 
     public static void dndLeave(int winId) {
-        if (isRunning() && winId > 0) nativeDndLeave(winId);
+        if (visibleOnMain() && winId > 0) nativeDndLeave(winId);
     }
 
     public static boolean dndDrop(int winId, float x, float y, List<DndLogic.PayloadEntry> entries) {
-        if (!isRunning() || winId <= 0 || entries == null || entries.isEmpty()) return false;
+        if (!visibleOnMain() || winId <= 0 || entries == null || entries.isEmpty()) return false;
         int n = Math.min(entries.size(), DndLogic.MAX_OFFER_MIMES);
         String[] mimes = new String[n];
         byte[][] payloads = new byte[n][];
@@ -939,7 +941,7 @@ public final class WaylandServer {
     }
 
     public static void touch(int winId, int popupId, int kind, int timeMs, int pid, float x, float y) {
-        if (!isRunning()) return;
+        if (!visibleOnMain()) return;
         if (kind == 0) WaylandWindowRegistry.markInteracted(winId);
         nativeTouch(winId, popupId, kind, timeMs, pid, x, y);
     }
@@ -947,34 +949,34 @@ public final class WaylandServer {
     public static void tablet(int winId, int popupId, int kind, int toolKind, int timeMs,
                        float x, float y, float pressure, float distance,
                        float tiltXDeg, float tiltYDeg, int buttons) {
-        if (!isRunning()) return;
+        if (!visibleOnMain()) return;
         if (kind == 1 || buttons != 0) WaylandWindowRegistry.markInteracted(winId);
         nativeTablet(winId, popupId, kind, toolKind, timeMs, x, y, pressure, distance, tiltXDeg, tiltYDeg, buttons);
     }
 
     public static void key(int winId, int timeMs, int evdevKey, int state, int modsDepressed, int modsLocked) {
-        if (!isRunning()) return;
+        if (!visibleOnMain()) return;
         if (state == 1) WaylandWindowRegistry.markInteracted(winId);
         nativeKey(winId, timeMs, evdevKey, state, modsDepressed, modsLocked);
     }
 
     public static void setVirtualModifiers(int winId, int virtMask) {
-        if (!isRunning() || winId <= 0) return;
+        if (!visibleOnMain() || winId <= 0) return;
         if (virtMask != 0) WaylandWindowRegistry.markInteracted(winId);
         nativeSetVirtualModifiers(winId, virtMask);
     }
 
-    public static boolean dismissPopups(int winId) { return isRunning() && nativeDismissPopups(winId); }
+    public static boolean dismissPopups(int winId) { return visibleOnMain() && nativeDismissPopups(winId); }
 
     public static void imeUpdate(int winId, int delBefore, int delAfter,
                           byte[] commitUtf8, byte[] preeditUtf8, int preeditCursor) {
-        if (!isRunning()) return;
+        if (!visibleOnMain()) return;
         WaylandWindowRegistry.markInteracted(winId);
         nativeImeUpdate(winId, delBefore, delAfter, commitUtf8, preeditUtf8, preeditCursor);
     }
 
     public static void setHostClipboardNative(byte[] utf8) {
-        if (isRunning()) nativeSetHostClipboard(utf8);
+        if (visibleOnMain()) nativeSetHostClipboard(utf8);
     }
 
     public static int selectionGen() {
@@ -1255,7 +1257,7 @@ public final class WaylandServer {
     }
 
     public static long windowHudStats(int winId) {
-        return isRunning() && winId > 0 ? nativeWindowHudStats(winId) : 0L;
+        return visibleOnMain() && winId > 0 ? nativeWindowHudStats(winId) : 0L;
     }
 
     private static native void nativeSetAllowDataControl(boolean allow);
