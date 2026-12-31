@@ -31,6 +31,14 @@ public final class InputPrefs {
         }
     }
 
+    public static boolean isImeDebugHudEnabled(Context ctx) {
+        return PrefsStore.prefs(ctx).getBoolean(PrefsStore.KEY_IME_DEBUG_HUD, false);
+    }
+
+    public static void setImeDebugHudEnabled(Context ctx, boolean enabled) {
+        PrefsStore.prefs(ctx).edit().putBoolean(PrefsStore.KEY_IME_DEBUG_HUD, enabled).apply();
+    }
+
     public static String getLocalHwKbdImeWindowMode(Context ctx) {
         return ImePolicyLogic.normalizeHwKbdImeWindowMode(
             PrefsStore.prefs(ctx).getString(PrefsStore.KEY_LOCAL_HW_KBD_IME_WINDOW, ImePolicyLogic.DEFAULT_HW_KBD_IME_WIN));

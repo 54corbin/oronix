@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.os.Build;
+import android.provider.Settings;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -16,6 +17,8 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.FrameLayout;
+import today.honkai.oronix.I18n;
+import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.x11.X11ImeBridge;
 
@@ -28,6 +31,9 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
     private final WaylandInputConnection.TextRouter textRouter = new WaylandInputConnection.TextRouter();
     private final HardwareKeyboardObserver hwKbdObserver;
     private FloatingImeButton kbdBtn;
+    private final ImeActionMenu menu = new ImeActionMenu();
+    /** Non-null only while the debug setting is on. */
+    private ImeDebugHud debug;
     /** One per binding. Android asks for it several times and may serve any of the answers. */
     private WaylandInputConnection connection;
 
@@ -122,12 +128,14 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
         if (connection != conn) return;
         cancelDeferredRestartInput();
         cursorMonitor = cursorOwed = false;
+        trace("connection closed");
     }
 
     @Override public boolean requestCursorUpdates(WaylandInputConnection conn, int mode) {
         if (conn != connection || !host.reportsCursorAnchor()) return false;
         cursorMonitor = (mode & InputConnection.CURSOR_UPDATE_MONITOR) != 0;
         cursorOwed = (mode & InputConnection.CURSOR_UPDATE_IMMEDIATE) != 0;
+        trace("cursor updates requested, mode " + mode);
         sendCursorAnchor();
         return true;
     }
@@ -209,11 +217,15 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
 
     public InputConnection createInputConnection(View target, EditorInfo outAttrs) {
         cancelDeferredRestartInput();
-        if (!isTextEditor()) return null;
+        if (!isTextEditor()) {
+            trace("connection refused");
+            return null;
+        }
         ImeEditor editor = state.editor;
         boolean x11 = editor == null && WaylandInputConnection.TextRouter.hasX11BridgeSocket(getWinId());
         WaylandInputConnection.configureEditorInfo(outAttrs, editor, x11, surr);
         if (connection == null) connection = new WaylandInputConnection(target, this, surr);
+        trace("connection handed out");
         return connection;
     }
 
@@ -239,8 +251,18 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
             @Override public int getOverlayBottomInset() { return host.getImeOverlayBottomInset(); }
             @Override public void setExclusionRect(Rect rect) { host.setImeButtonExclusionRect(rect); }
             @Override public void onToggleRequested() { pressImeButton(); }
+            @Override public void onMenuRequested() { showMenu(root); }
         }, kbdDragSlopSq);
         kbdBtn.attachTo(root);
+    }
+
+    private void showMenu(FrameLayout root) {
+        menu.show(root, kbdBtn);
+        menu.addRow(I18n.t(state.visible ? S.wayland_ime_hide : S.wayland_ime_show), this::pressImeButton);
+        menu.addRow(I18n.t(S.wayland_ime_switch_method), () -> {
+            InputMethodManager imm = getImm();
+            if (imm != null) imm.showInputMethodPicker();
+        });
     }
 
     public void onEditorChanged(ImeEditor editor) {
@@ -259,7 +281,9 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
             // Losing window focus also hides the panel. That says nothing about the user.
             state = state.withVisible(visible);
             syncManualImeButton();
+            trace(visible ? "panel shown" : "panel hidden without window focus");
         } else {
+            trace("panel closed");
             ImeState next = state.panelClosed();
             // Whoever closed it, do not open it again until something new asks for it.
             panelRequested = next.wantsPanel();
@@ -273,12 +297,14 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
     }
 
     public void onWindowFocusGainedPost() {
+        trace("window focus gained");
         panelRequested = state.visible;
         syncHardwareKeyboardPolicy(hostConfig());
     }
 
     public void onResume() {
         hwKbdObserver.register();
+        syncDebugHud();
         syncHardwareKeyboardPolicy();
     }
 
@@ -302,6 +328,7 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
     public void onPause() {
         hwKbdObserver.unregister();
         cancelDeferredRestartInput();
+        menu.dismiss();
         apply(state.pause());
     }
 
@@ -313,12 +340,50 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
         surr.clear();
     }
 
+    private void syncDebugHud() {
+        Activity act = host.getHostActivity();
+        boolean want = InputPrefs.isImeDebugHudEnabled(act);
+        if (want == (debug != null)) return;
+        if (want) {
+            debug = new ImeDebugHud(act);
+        } else {
+            debug.detach();
+            debug = null;
+        }
+    }
+
+    private void trace(String event) {
+        if (debug == null) return;
+        debug.event(event);
+        showDebugState();
+    }
+
+    private void showDebugState() {
+        View target = targetView();
+        ImeEditor editor = getEditor();
+        RectF caret = null;
+        if (target != null && editor != null && editor.hasCursor()) {
+            int[] at = new int[2];
+            target.getLocationInWindow(at);
+            caret = new RectF(editor.x, editor.y, editor.x + editor.width, editor.y + editor.height);
+            caret.offset(at[0], at[1]);
+        }
+        debug.show(state + "\n"
+            + "window focus " + (hasWindowFocus() ? "yes" : "no")
+            + " | connection " + (connection == null ? "none" : connection.hasComposing() ? "composing" : "idle")
+            + " | cursor updates " + (cursorMonitor ? "on" : "off")
+            + " | panel requested " + (panelRequested ? "yes" : "no") + "\n"
+            + "ime " + Settings.Secure.getString(host.getHostActivity().getContentResolver(),
+                Settings.Secure.DEFAULT_INPUT_METHOD), caret);
+    }
+
     public void pressImeButton() { setManualImeVisible(!state.visible); }
 
     public void toggleManualIme() { setManualImeVisible(!state.wantsPanel()); }
 
     public void setManualImeVisible(boolean show) {
         if (!isHostAlive() || getWinId() != state.winId) return;
+        trace(show ? "show requested" : "hide requested");
         // An explicit request always reaches Android, even if we believe it is already satisfied.
         panelRequested = !show;
         apply(state.request(show));
@@ -349,6 +414,7 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
         syncPlatform(moved);
         sendCursorAnchor();
         syncManualImeButton();
+        if (debug != null) showDebugState();
     }
 
     /** Android ignores or misroutes IME calls from an unfocused window. Focus gain runs this again. */
@@ -359,11 +425,14 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
         boolean restart = state.needsRestart(applied);
         // Another view, such as a search box, may hold focus. Take it only to start typing.
         if (!target.hasFocus() && ((restart && state.isBound()) || (show && !panelRequested))) target.requestFocus();
-        if (restart) restartInput(target);
-        else if (selectionMoved && state.isBound()) updateSelection(target);
+        if (restart) {
+            trace("restartInput");
+            restartInput(target);
+        } else if (selectionMoved && state.isBound()) updateSelection(target);
         applied = state;
         if (show == panelRequested) return;
         panelRequested = show;
+        trace(show ? "show panel" : "hide panel");
         if (show) {
             showIme(target);
         } else {

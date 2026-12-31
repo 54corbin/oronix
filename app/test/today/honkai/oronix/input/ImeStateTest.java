@@ -68,6 +68,13 @@ public final class ImeStateTest {
         check(shown.needsRestart(idle) && !closed.needsRestart(shown), "dismissal keeps the connection");
         check(on(shown, b, Keyboard.TOUCH).needsRestart(shown), "new field needs a connection");
         check(on(shown, editor(1, 2, new byte[0], 1), Keyboard.TOUCH).hasNewCommit(shown), "serial marks a commit");
+
+        check(idle.toString().equals("win 0 | no editor\nkeyboard TOUCH | intent AUTO | level DIRECT | panel hidden"),
+            "idle description");
+        check(closed.toString().equals("win 1 | editor 1/1 hint 0x0 purpose 0 text 0 sel 0..0 caret 0,0 1x20\n"
+            + "keyboard TOUCH | intent HIDE | level BRIDGE | panel hidden"), "dismissed description");
+        check(item.toString().startsWith("win 1 | editor 1/1 hint 0x0 purpose 0 no text caret 0,0 60x20 item view\n"),
+            "item view description");
         System.out.println("ImeStateTest: OK");
     }
 }
