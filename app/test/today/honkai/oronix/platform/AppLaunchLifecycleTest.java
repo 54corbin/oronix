@@ -121,6 +121,28 @@ public final class AppLaunchLifecycleTest {
             "late events affected replacement");
     }
 
+    private void testDesktopDrain() throws Exception {
+        Object original = start("A");
+        SessionTasks tasks = new SessionTasks(sessions, original);
+        Runnable release = tasks.attachDesktop("A", () -> actions.add("stop IPC and WM"));
+        check(release != null && sessions.beginStop("A") == original, "desktop admission");
+        SessionResourceStack waits = tasks.requestStop();
+        check(actions.equals(List.of("stop IPC and WM")), "desktop stop not requested");
+        check(tasks.attachDesktop("A", () -> {}) == null, "desktop attached during teardown");
+        CompletableFuture<Void> drain = CompletableFuture.runAsync(waits::close);
+        check(!drain.isDone(), "did not wait for queued desktop teardown");
+        release.run();
+        drain.get(2, TimeUnit.SECONDS);
+        sessions.finishStop("A", original);
+        SessionTasks next = new SessionTasks(sessions, start("A"));
+        check(tasks.attachDesktop("A", () -> {}) == null, "stale desktop admitted on restart");
+        Runnable finish = next.attachDesktop("A", () -> actions.add("duplicate stop"));
+        finish.run();
+        sessions.beginStop("A");
+        next.requestStop().close();
+        check(actions.size() == 1, "already closed desktop stopped again");
+    }
+
     private void testExceptionalDrain() throws Exception {
         Object first = start("A");
         SessionTasks tasks = new SessionTasks(sessions, first);
@@ -150,6 +172,7 @@ public final class AppLaunchLifecycleTest {
         new AppLaunchLifecycleTest().testCancellation();
         new AppLaunchLifecycleTest().testFailuresAndSuccess();
         new AppLaunchLifecycleTest().testInstanceDrain();
+        new AppLaunchLifecycleTest().testDesktopDrain();
         new AppLaunchLifecycleTest().testExceptionalDrain();
         System.out.println("AppLaunchLifecycleTest passed");
     }

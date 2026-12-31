@@ -23,9 +23,9 @@
 
 ## Terminal and process contracts
 
-- `GuestProcess` owns signals, reaping and I/O for commands, terminals and GUI launchers. Requesting stop leaves the real exit status intact. The reader finishes output independently of exit. Synchronous teardown waits for both.
+- `GuestProcess` owns signals, reaping and I/O for commands, terminals, GUI launchers, daemons and chooser helpers. Requesting stop leaves the real exit status intact. The reader finishes output independently of exit. Synchronous teardown waits for both.
 - Shared shells and dedicated scripts use a loopback `TermServer` serving offline `app/assets/term/`. Closing transport never announces child exit. Activity recreation detaches the WebView. Reattach to the live terminal or replay the dedicated session’s failure or exit.
-- Keep only unbound requests in the service queue. Each published `InstanceSession` owns its terminals and GUI launches through `SessionTasks`. Match callbacks and cancellation to the original request and session even after an ID is reused. Cancellation revokes that request’s window metadata. Successful launchers can exit before their windows appear. Report that exit immediately and continue consuming inherited logs until EOF or teardown.
+- Keep only unbound requests in the service queue. Each published `InstanceSession` owns its terminals, desktop hosts and GUI launches through `SessionTasks`. Match callbacks and cancellation to the original request and session even after an ID is reused. Cancellation revokes that request’s window metadata. Successful launchers can exit before their windows appear. Report that exit immediately and continue consuming inherited logs until EOF or teardown.
 - Bind only `127.0.0.1:0` and require a 128-bit `SecureRandom` token. Reject duplicate Origin headers. WebSocket Origin may be absent or exactly `http://127.0.0.1:<port>` or `http://localhost:<port>`. Reject `null` and cross-origin values.
 - Attribute live children via `/proc` and track guest `SIGKILL` separately from Android `ApplicationExitInfo`. On PTY spawn failure report `execve` errno to stderr using async-signal-safe operations before `_exit(127)`.
 - Count dedicated and shared terminals in diagnostics. Record script open, failure and exit events with bounded ANSI-stripped tails for abnormal exits.

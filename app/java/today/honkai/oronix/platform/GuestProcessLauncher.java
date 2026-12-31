@@ -31,43 +31,20 @@ public final class GuestProcessLauncher {
     }
 
     /** Probe the filesystem and display now so cancellation can be checked just before fork. */
-    static Supplier<GuestProcess> preparePipe(Context ctx, GuestLaunchSpec spec, String cmd) {
+    public static Supplier<GuestProcess> preparePipe(Context ctx, GuestLaunchSpec spec, String cmd) {
         GuestProcessLauncher launch = cmd == null ? null : shell(ctx, spec, cmd);
-        return launch == null ? null : () -> GuestProcess.adopt(launch.forkPipe());
+        return launch == null ? null : () -> GuestProcess.adopt(
+            PtyBridge.spawnPipe(launch.janux, launch.argv, launch.envp));
     }
 
-    private int[] forkPipe() {
-        return PtyBridge.spawnPipe(janux, argv, envp);
-    }
-
-    /** Only the independent daemon and portal supervisors use the raw pipe protocol. */
-    public static final class SpawnedProcess {
-        public final int fd;
-        public final int pid;
-
-        private SpawnedProcess(int[] pair) {
-            this.fd = pair[0];
-            this.pid = pair[1];
-        }
-    }
-
-    public static SpawnedProcess spawnUnmanagedPipe(Context ctx, GuestLaunchSpec spec, String cmd) {
-        GuestProcessLauncher launch = cmd == null ? null : shell(ctx, spec, cmd);
-        return launch == null ? null : normalize(launch.forkPipe());
-    }
-
-    public static SpawnedProcess spawnDirectPipe(Context ctx, GuestLaunchSpec spec,
-                                                 String[] guestArgv, String prependPath,
-                                                 Map<String, String> extraEnv) {
+    public static GuestProcess spawnDirectPipe(Context ctx, GuestLaunchSpec spec,
+                                               String[] guestArgv, String prependPath,
+                                               Map<String, String> extraEnv) {
         String janux = JanuxBinary.path(ctx);
         String[] argv = JanuxArgvBuilder.buildDirect(janux, spec, guestArgv);
         if (argv == null) return null;
         String[] envp = GuestEnvBuilder.buildMinimalEnv(spec, prependPath, extraEnv);
         if (envp == null) return null;
-        return normalize(PtyBridge.spawnPipe(janux, argv, envp));
-    }
-
-    private static SpawnedProcess normalize(int[] pair) {
-        return pair == null ? null : new SpawnedProcess(pair);
+        return GuestProcess.adopt(PtyBridge.spawnPipe(janux, argv, envp));
     }
 }

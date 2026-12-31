@@ -22,7 +22,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.PulseServer;
-import today.honkai.oronix.platform.GuestProcessLauncher.SpawnedProcess;
 
 public final class PtyBridgeLaunchTest {
     private static final Context ctx = new Context();
@@ -133,10 +132,6 @@ public final class PtyBridgeLaunchTest {
     private static GuestProcess pipe(GuestLaunchSpec spec, String command) {
         Supplier<GuestProcess> launch = GuestProcessLauncher.preparePipe(ctx, spec, command);
         return launch == null ? null : launch.get();
-    }
-
-    private static String output(SpawnedProcess proc, String input, int exit) {
-        return output(GuestProcess.adopt(new int[]{proc.fd, proc.pid}), input, exit);
     }
 
     private static String output(GuestProcess proc, String input, int exit) {
@@ -276,7 +271,7 @@ public final class PtyBridgeLaunchTest {
     }
 
     private static void checkDirect(GuestLaunchSpec spec, String prependPath, Map<String, String> extra) {
-        SpawnedProcess dump = GuestProcessLauncher.spawnDirectPipe(ctx, spec, new String[] {"/bin/env"}, prependPath, extra);
+        GuestProcess dump = GuestProcessLauncher.spawnDirectPipe(ctx, spec, new String[] {"/bin/env"}, prependPath, extra);
         Map<String, String> values = env(output(dump, null, 0).split("\n"));
         if (prependPath != null) check(values.get("PATH").startsWith(prependPath + ":"), "missing PATH prefix");
         extra.forEach((key, value) -> expect(values, key, value));
@@ -692,6 +687,169 @@ public final class PtyBridgeLaunchTest {
         System.out.println("PASS 3K: PTY and pipe exit/EOF orders, cancellation, signals, rollback and FD balance");
     }
 
+    private static GuestProcess daemon(String script) {
+        GuestProcess child = GuestProcessLauncher.spawnDirectPipe(ctx,
+            GuestLaunchSpec.forDirect(root, binds, true, null),
+            new String[] {shell, "-c", script}, null, null);
+        check(child != null, "direct daemon launch failed");
+        return child;
+    }
+
+    private static void testDaemonReaders() throws Exception {
+        Map<String, String> before = launchFds();
+        // A descendant retains stdout. Wait for the launcher before starting
+        // the reader, with a UTF-8 code point split at its buffer boundary.
+        try (GuestProcess child = daemon("(read -r go < /tmp/log-release) & "
+                + "printf '%2047s界\\n\\nlast' A; exit 42")) {
+            try {
+                check(child.awaitExit() == 42, "lost daemon exit");
+                List<String> lines = new ArrayList<>();
+                child.readLines(lines::add);
+                check(lines.equals(List.of("A界", "last")), "corrupt daemon log " + lines);
+                child.awaitCompletion();
+                check(!child.requestStop(), "signal admitted after daemon exit");
+            } finally {
+                Files.writeString(Path.of(root, "tmp/log-release"), "go\n");
+            }
+        }
+
+        // Teardown needs the reader as well as the real wait status. Block
+        // inside the callback so the order does not depend on scheduling.
+        try (GuestProcess child = daemon("trap 'exit 38' TERM; echo ready; while :; do :; done")) {
+            CompletableFuture<Void> seen = new CompletableFuture<>();
+            CompletableFuture<Void> release = new CompletableFuture<>();
+            CompletableFuture<Void> reader = CompletableFuture.runAsync(() -> child.readLines(line -> {
+                seen.complete(null);
+                release.join();
+            }));
+            try {
+                seen.get(2, TimeUnit.SECONDS);
+                check(child.requestStop(), "cannot stop daemon during output");
+                check(child.awaitExit() == 38, "daemon stop lost TERM exit");
+                CompletableFuture<Void> completion = CompletableFuture.runAsync(child::awaitCompletion);
+                check(!completion.isDone(), "teardown skipped active reader");
+                release.complete(null);
+                completion.get(2, TimeUnit.SECONDS);
+                reader.get(2, TimeUnit.SECONDS);
+            } finally {
+                release.complete(null);
+            }
+        }
+
+        // A failed readiness handler must release I/O and stop a child that
+        // would otherwise wait forever for a client.
+        try (GuestProcess child = daemon("trap 'exit 39' TERM; echo ready; while :; do :; done")) {
+            try {
+                child.readLines(line -> { throw new IllegalStateException("reader failed"); });
+                throw new AssertionError("reader failure swallowed");
+            } catch (IllegalStateException expected) {
+                check("reader failed".equals(expected.getMessage()), "wrong reader failure");
+            }
+            child.awaitCompletion();
+            check(child.awaitExit() == 39, "reader rollback lost exit status");
+        }
+
+        // Native choosers cap diagnostics, drain beyond pipe capacity and
+        // remain cancellable after both output streams close.
+        GuestLaunchSpec spec = new GuestLaunchSpec(root, shell, binds, true, null, false, null);
+        try (GuestProcess child = pipe(spec, "trap 'exit 40' TERM; printf 'prefix%131072s' x >&2; "
+                + "exec 1>&- 2>&-; while :; do :; done")) {
+            check("prefix".equals(child.readText(6)), "helper output limit");
+            check(!child.hasExited(), "helper EOF reported as exit");
+            CompletableFuture<Boolean> cancel = CompletableFuture.supplyAsync(child::requestStop);
+            boolean concurrent = child.requestStop();
+            check(cancel.get(2, TimeUnit.SECONDS) != concurrent, "expected one accepted revocation");
+            child.awaitCompletion();
+            check(child.awaitExit() == 40 && !child.requestStop(), "helper lost or repeated stop");
+        }
+        checkLaunchFds(before, "managed daemon and chooser readers");
+        System.out.println("PASS: daemon drain, reader rollback, EOF-first helper cancellation and FD balance");
+    }
+
+    private static void testVttyLifetime() throws Exception {
+        Map<String, String> before = launchFds();
+        Path daemon = Path.of(root, "run/oronix/usb-tools/oronix-usb-serial");
+        Files.createDirectories(daemon.getParent());
+        Files.writeString(daemon, "#!/bin/bash\n"
+            + "printf '%s\\n' \"$$\" > /tmp/log-release\n"
+            + "exec >&- 2>&-\nread -r go < /tmp/log-release\n");
+        Files.setPosixFilePermissions(daemon, PosixFilePermissions.fromString("rwxr-xr-x"));
+        Path dir = Files.createDirectory(tmp.resolve("vtty"));
+        Path ctl = dir.resolve("ctl"), data = dir.resolve("data");
+        VttySupervisor server = new VttySupervisor(ctx, "host-vtty", Path.of(root).toFile(), dir.toFile(), binds);
+        int second;
+        try {
+            check(!server.startAndAwait(0), "vtty ready without sockets");
+            int first = server.activePid();
+            check(first > 0 && Files.readString(Path.of(root, "tmp/log-release")).trim().equals("" + first),
+                "vtty did not launch");
+            int control = PtyBridge.listenUnixSeqpacket(ctl.toString());
+            int stream = PtyBridge.listenUnixSeqpacket(data.toString());
+            try {
+                check(control >= 0 && stream >= 0 && server.startAndAwait(0), "vtty sockets not recognized");
+            } finally {
+                if (control >= 0) PtyBridge.closeFd(control);
+                if (stream >= 0) PtyBridge.closeFd(stream);
+            }
+            long paused = server.markStopping();
+            server.stopIfGeneration(paused);
+            check(Files.notExists(Path.of("/proc/" + first)) && Files.notExists(ctl) && Files.notExists(data),
+                "pause did not reap vtty and clean sockets");
+            check(!server.restartIfAllowed(0), "vtty reused old sockets");
+            second = server.activePid();
+            check(second > 0 && Files.readString(Path.of(root, "tmp/log-release")).trim().equals("" + second),
+                "vtty did not resume");
+            server.stopIfGeneration(paused);
+            check(server.activePid() == second, "late pause stopped replacement vtty");
+        } finally {
+            server.close();
+        }
+        check(!server.restartIfAllowed(0) && server.activePid() < 0 && Files.notExists(Path.of("/proc/" + second)),
+            "vtty survived permanent close");
+        checkLaunchFds(before, "vtty supervisor");
+        System.out.println("PASS: vtty readiness, pause, resume, stale pause and permanent close");
+    }
+
+    private static void testXwaylandLifetime() throws Exception {
+        Map<String, String> before = launchFds();
+        Path satellite = Path.of(root, "bin/xwayland-satellite");
+        Files.createFile(Path.of(root, "bin/Xwayland"));
+        // Publish readiness via the final unterminated log line, then keep running
+        // with both log descriptors closed. No actual display server is needed.
+        Files.writeString(satellite, "#!/bin/bash\n"
+            + "printf 'Connected to Xwayland on :48'\n"
+            + "exec >&- 2>&-\nread -r go < /tmp/log-release\n");
+        Files.setPosixFilePermissions(satellite, PosixFilePermissions.fromString("rwxr-xr-x"));
+        long[] generation = {1};
+        WaylandSession session = new WaylandSession(WaylandSession.Binding.BUILTIN,
+            () -> true, () -> generation[0], () -> generation[0]);
+        XwaylandSupervisor server = new XwaylandSupervisor(ctx, "host-xwl", Path.of(root).toFile(),
+            true, null, rt.toFile(), binds, session);
+        int last;
+        try {
+            check(server.ensureReady(1, () -> true), "satellite did not become ready after EOF");
+            int first = server.activePid();
+            check(first > 0 && ":48".equals(server.display()), "lost live satellite on EOF");
+            check(server.ensureReady(1, () -> true), "missing socket did not trigger replacement");
+            int second = server.activePid();
+            check(second > 0 && second != first && Files.notExists(Path.of("/proc/" + first)),
+                "replaced satellite not reaped");
+            generation[0] = 2;
+            server.markUserStoppedBeforeWaylandRestart();
+            check(server.display() == null && !server.ensureReady(1, () -> true), "stale X11 display");
+            check(server.ensureReady(2, () -> true), "satellite did not follow compositor restart");
+            last = server.activePid();
+            check(last > 0 && last != second && Files.notExists(Path.of("/proc/" + second)),
+                "old compositor retained a satellite");
+        } finally {
+            server.close();
+        }
+        check(Files.notExists(Path.of("/proc/" + last)) && !server.ensureReady(2, () -> true),
+            "closed satellite leaked or restarted");
+        checkLaunchFds(before, "Xwayland supervisor");
+        System.out.println("PASS: Xwayland EOF, socket loss, compositor replacement and teardown");
+    }
+
     public static void main(String[] args) throws Exception {
         ctx.getApplicationInfo().nativeLibraryDir = System.getProperty("oronix.test.libdir");
         testFiles();
@@ -704,6 +862,9 @@ public final class PtyBridgeLaunchTest {
         testBinfmt();
         testDirectDaemonAndShim();
         testProcessLifetime();
+        testXwaylandLifetime();
+        testVttyLifetime();
+        testDaemonReaders();
         Map<String, String> before = launchFds();
         TerminalSessionTest.run(new GuestLaunchSpec(root, shell, binds, true, null, false, null));
         checkLaunchFds(before, "terminal manager");

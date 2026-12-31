@@ -1,6 +1,9 @@
 package today.honkai.oronix.platform;
 
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import today.honkai.oronix.PtyBridge;
 
@@ -9,7 +12,7 @@ import today.honkai.oronix.PtyBridge;
  * One reader drains output and calls finishOutput in finally. A stop only requests
  * termination. It never competes with the waiter for the child's exit status.
  */
-final class GuestProcess implements AutoCloseable {
+public final class GuestProcess implements AutoCloseable {
     private final int pid, fd;
     private final int[] wake;
     private final CompletableFuture<Long> exit = new CompletableFuture<>();
@@ -52,9 +55,9 @@ final class GuestProcess implements AutoCloseable {
         }
     }
 
-    int pid() { return pid; }
+    public int pid() { return pid; }
 
-    boolean requestStop() {
+    public boolean requestStop() {
         synchronized (exit) {
             if (termination != null) return false;
             termination = CompletableFuture.runAsync(() -> PtyBridge.terminateChild(pid));
@@ -83,9 +86,9 @@ final class GuestProcess implements AutoCloseable {
 
     void onExit(Runnable action) { exit.thenRun(action); }
 
-    boolean hasExited() { return exit.isDone(); }
+    public boolean hasExited() { return exit.isDone(); }
 
-    long awaitExit() { return exit.join(); }
+    public long awaitExit() { return exit.join(); }
 
     int read(byte[] buffer) {
         synchronized (reader) {
@@ -96,6 +99,54 @@ final class GuestProcess implements AutoCloseable {
             int n = PtyBridge.readProcess(fd, wake[0], buffer, drainBytes);
             if (drainBytes > 0 && n > 0) drainBytes -= n;
             return n;
+        }
+    }
+
+    /** Drain a daemon's log on its reader thread, including a final unterminated line.
+     * EOF releases only the stream. The caller still observes the actual child exit. */
+    public void readLines(Consumer<String> consume) {
+        try {
+            byte[] buffer = new byte[2048];
+            ByteArrayOutputStream line = new ByteArrayOutputStream();
+            int n;
+            while ((n = read(buffer)) > 0) {
+                int start = 0;
+                for (int i = 0; i < n; i++) {
+                    if (buffer[i] != '\n') continue;
+                    line.write(buffer, start, i - start);
+                    emitLine(line, consume);
+                    start = i + 1;
+                }
+                line.write(buffer, start, n - start);
+            }
+            if (line.size() > 0) emitLine(line, consume);
+        } catch (Throwable failure) {
+            requestStop();
+            throw failure;
+        } finally {
+            finishOutput();
+        }
+    }
+
+    private static void emitLine(ByteArrayOutputStream line, Consumer<String> consume) {
+        String text = new String(line.toByteArray(), StandardCharsets.UTF_8).trim();
+        line.reset();
+        if (!text.isEmpty()) consume.accept(text);
+    }
+
+    /** Retain only the requested prefix, but keep draining so a verbose helper can exit. */
+    public String readText(int maxBytes) {
+        try {
+            ByteArrayOutputStream text = new ByteArrayOutputStream();
+            byte[] buffer = new byte[2048];
+            int n;
+            while ((n = read(buffer)) > 0) {
+                int remain = maxBytes - text.size();
+                if (remain > 0) text.write(buffer, 0, Math.min(n, remain));
+            }
+            return new String(text.toByteArray(), StandardCharsets.UTF_8);
+        } finally {
+            finishOutput();
         }
     }
 
@@ -143,7 +194,7 @@ final class GuestProcess implements AutoCloseable {
         }
     }
 
-    void awaitCompletion() {
+    public void awaitCompletion() {
         awaitExit();
         outputDone.join();
     }

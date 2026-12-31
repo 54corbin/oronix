@@ -31,6 +31,8 @@ public final class DesktopSessionHost implements
     }
 
     final String instanceId;
+    final SessionManager.InstanceSession session;
+    private final Runnable release;
     final String desktopWm;
     private final DesktopHostActivity act;
     private final DesktopWmSupervisor supervisor;
@@ -60,12 +62,18 @@ public final class DesktopSessionHost implements
     private volatile boolean clientVsyncRequested = false;
     private int wmKickFrames = 0;
 
-    public DesktopSessionHost(DesktopHostActivity activity, String instanceId, String desktopWm) {
+    DesktopSessionHost(DesktopHostActivity activity, SessionManager.InstanceSession session, String desktopWm) {
         this.act = activity;
-        this.instanceId = instanceId != null ? instanceId : "";
+        this.session = session;
+        this.instanceId = session.id;
         this.desktopWm = DesktopWmLogic.normalizeDesktopWm(desktopWm);
         Context appCtx = activity.getApplicationContext();
-        this.supervisor = new DesktopWmSupervisor(appCtx, this.instanceId, this.desktopWm, this);
+        this.supervisor = new DesktopWmSupervisor(appCtx, session, generation, this.desktopWm, this);
+        release = session.attachDesktop(generation, this::onSessionStopped);
+        if (release == null) {
+            WaylandServer.MAIN.post(this::onSessionStopped);
+            return;
+        }
         WaylandWindowRegistry.registerDesktopHost(this);
         this.bridgeRegistered = true;
     }
@@ -105,8 +113,12 @@ public final class DesktopSessionHost implements
         return true;
     }
 
+    private void onSessionStopped() {
+        if (!destroyed) act.exitDesktop(false, "instance_stopped");
+    }
+
     private boolean isCurrentHost() {
-        return generation != 0 && WaylandServer.currentGeneration() == generation
+        return session.acceptsDesktop(generation)
             && WaylandWindowRegistry.activeDesktopHost() == this;
     }
 
@@ -211,6 +223,8 @@ public final class DesktopSessionHost implements
         destroyed = true;
         unregisterBridgeForExit();
         closeSinkBounded(false, 150);
+        // Both wmIpcStop and supervisor.stop enqueue on this worker first.
+        if (release != null) DesktopHostActivity.DESKTOP_EXEC.execute(release);
         decoCache.clear();
         popupToWin.clear();
     }

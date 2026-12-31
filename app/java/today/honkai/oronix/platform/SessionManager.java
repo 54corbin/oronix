@@ -53,16 +53,6 @@ public final class SessionManager {
         }
     }
 
-    public static final class LaunchParams {
-        public final File rtDir;
-        public final GuestLaunchSpec launch;
-
-        LaunchParams(File rtDir, GuestLaunchSpec launch) {
-            this.rtDir = rtDir;
-            this.launch = launch;
-        }
-    }
-
     public static final class InstanceSession {
         public final String id;
         final String label;
@@ -87,7 +77,7 @@ public final class SessionManager {
             this.resources = resources;
         }
 
-        GuestLaunchSpec captureLaunchSpec(Context ctx) {
+        public GuestLaunchSpec captureLaunchSpec(Context ctx) {
             if (!current()) return null;
             boolean usbSdlHid = resources.wantUsbSdlHid(ctx);
             if (!current()) return null;
@@ -95,6 +85,13 @@ public final class SessionManager {
             return new GuestLaunchSpec(rootfs, shell, binds, fakeRoot, username, usbSdlHid,
                 () -> !current() || xwayland == null ? null : xwayland.display());
         }
+
+        /** Stop on MAIN, then release on the serial desktop worker after IPC and child teardown. */
+        public Runnable attachDesktop(long generation, Runnable stop) {
+            return acceptsDesktop(generation) ? tasks.attachDesktop(id, () -> MAIN.post(stop)) : null;
+        }
+
+        public File runtimeDir() { return current() ? resources.rtDir() : null; }
 
         public boolean acceptsDesktop(long generation) {
             WaylandSession display = resources.display();
@@ -166,13 +163,6 @@ public final class SessionManager {
         return running.size() == 1 ? running.get(0).id : "";
     }
 
-    public static LaunchParams getLaunchParams(Context ctx, String instanceId) {
-        InstanceSession s = getRunningSession(instanceId);
-        if (s == null) return null;
-        GuestLaunchSpec launch = s.captureLaunchSpec(ctx);
-        return launch == null ? null : new LaunchParams(s.resources.rtDir(), launch);
-    }
-
     public static String[] sessionBinds(String instanceId) {
         InstanceSession s = getRunningSession(instanceId);
         return s != null ? s.binds.clone() : null;
@@ -180,7 +170,7 @@ public final class SessionManager {
 
     public static File sessionRtDir(String instanceId) {
         InstanceSession s = getRunningSession(instanceId);
-        return s != null ? s.resources.rtDir() : null;
+        return s != null ? s.runtimeDir() : null;
     }
 
     public static boolean isInstanceUsbActive(String instanceId) {
@@ -243,21 +233,21 @@ public final class SessionManager {
      * {@link VttySupervisor} reusable if USB Bridge is toggled back ON while the instance runs.
      */
     public static void onUsbBridgeDisabled() {
-        List<VttySupervisor> toStop = new ArrayList<>();
+        List<Runnable> toStop = new ArrayList<>();
         synchronized (SESSIONS) {
             for (InstanceSession s : SESSIONS.snapshotRunning()) {
                 VttySupervisor vtty = s.resources.vtty();
                 if (s.current() && vtty != null) {
-                    vtty.markStopping();
-                    toStop.add(vtty);
+                    long generation = vtty.markStopping();
+                    toStop.add(() -> vtty.stopIfGeneration(generation));
                 }
             }
         }
         if (toStop.isEmpty()) return;
         Runnable stopTask = () -> {
-            for (VttySupervisor v : toStop) {
+            for (Runnable pause : toStop) {
                 try {
-                    v.stop();
+                    pause.run();
                 } catch (Throwable ignored) {}
             }
         };
@@ -290,7 +280,8 @@ public final class SessionManager {
         if (candidates.isEmpty()) return;
         getVttyExec().execute(() -> {
             for (InstanceSession s : candidates) {
-                if (!s.current() || !PrefsStore.isUsbBridgeEnabled(app)) break;
+                if (!PrefsStore.isUsbBridgeEnabled(app)) break;
+                if (!s.current()) continue;
                 Instance inst = InstanceStore.find(app, s.id);
                 if (inst == null || !UsbToolsLogic.isUsbEffectivelyEnabled(true, inst.usbBridgeEnabled)) {
                     continue;

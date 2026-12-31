@@ -27,6 +27,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -45,6 +47,7 @@ import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.SharedNixStore;
 import today.honkai.oronix.platform.GuestLaunchSpec;
+import today.honkai.oronix.platform.GuestProcess;
 import today.honkai.oronix.platform.GuestProcessLauncher;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 
@@ -65,15 +68,6 @@ final class PortalFileChooser {
     private static final AtomicInteger PICKER_SEQ = new AtomicInteger(1);
     private static final AtomicLong LAST_MISSING_CHOOSER_TOAST_MS = new AtomicLong(Long.MIN_VALUE);
 
-    private static final class NativeProc {
-        final int pid;
-        final PortalFileChooserLogic.CancelGate gate = new PortalFileChooserLogic.CancelGate();
-
-        NativeProc(int pid) {
-            this.pid = pid;
-        }
-    }
-
     private static final class ActiveRequest {
         final PortalFileChooser owner;
         final int pickerId;
@@ -84,9 +78,7 @@ final class PortalFileChooser {
         final Intent safIntent;
         final AtomicBoolean resultHandled = new AtomicBoolean(false);
         final AtomicBoolean finished = new AtomicBoolean(false);
-        private final Object nativeLock = new Object();
-        private NativeProc activeProc;
-        volatile boolean cancelled;
+        private volatile GuestProcess backend;
         volatile PortalActivity activity;
 
         ActiveRequest(PortalFileChooser owner, int pickerId, String handle, String sender,
@@ -100,45 +92,14 @@ final class PortalFileChooser {
             this.safIntent = safIntent;
         }
 
-        boolean attachNativeProc(NativeProc proc) {
-            synchronized (nativeLock) {
-                if (cancelled || finished.get()) return false;
-                activeProc = proc;
-                return true;
-            }
-        }
-
-        void clearNativeProc(NativeProc proc) {
-            synchronized (nativeLock) {
-                if (activeProc == proc) activeProc = null;
-            }
+        boolean inactive() {
+            return finished.get() || !owner.dbus.isReady();
         }
 
         void cancel(boolean emitResponse) {
-            NativeProc procToKill;
-            synchronized (nativeLock) {
-                cancelled = true;
-                procToKill = activeProc;
-                activeProc = null;
-            }
-            if (procToKill != null && procToKill.gate.tryBeginKill()) {
-                int p = procToKill.pid;
-                ReliabilityMonitor.markUserKilledPid(p);
-                Thread killer = new Thread(() -> {
-                    try {
-                        PtyBridge.killGroup(p, false);
-                    } finally {
-                        procToKill.gate.finishKill();
-                    }
-                }, "PortalKill-" + pickerId);
-                killer.setDaemon(true);
-                try {
-                    killer.start();
-                } catch (Throwable t) {
-                    procToKill.gate.finishKill();
-                }
-            }
             if (!finished.compareAndSet(false, true)) return;
+            GuestProcess child = backend;
+            if (child != null && child.requestStop()) ReliabilityMonitor.markUserKilledPid(child.pid());
             PICKERS.remove(pickerId, this);
             owner.activeByHandle.remove(handle, this);
             owner.dbus.cancelNotif(notifId);
@@ -164,6 +125,9 @@ final class PortalFileChooser {
     private final PortalDbusSession dbus;
     private final File portalDir;
     private final Supplier<String> displaySource;
+    // A Close removes the handle immediately. Its native worker can still be
+    // preparing a launch or reading a child and must retire before directory cleanup.
+    private final Set<CompletableFuture<Void>> nativeWorkers = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<String, ActiveRequest> activeByHandle = new ConcurrentHashMap<>();
 
     PortalFileChooser(PortalDbusSession dbus, File portalDir, Supplier<String> displaySource) {
@@ -195,10 +159,10 @@ final class PortalFileChooser {
 
     static boolean attachPickerActivity(int reqId, PortalActivity act) {
         ActiveRequest req = PICKERS.get(reqId);
-        if (req == null || req.finished.get() || req.cancelled) return false;
+        if (req == null || req.inactive()) return false;
         req.activity = act;
         req.owner.dbus.cancelNotif(req.notifId);
-        return !req.finished.get() && !req.cancelled;
+        return !req.inactive();
     }
 
     static void onPickerResult(int reqId, int resultCode, Intent data, PortalActivity act) {
@@ -208,7 +172,7 @@ final class PortalFileChooser {
             return;
         }
         req.owner.dbus.cancelNotif(req.notifId);
-        if (req.cancelled || req.finished.get()) {
+        if (req.inactive()) {
             PICKERS.remove(reqId, req);
             if (act != null) MAIN.post(act::finishSafely);
             return;
@@ -235,7 +199,6 @@ final class PortalFileChooser {
                     "Request belongs to another connection");
                 return;
             }
-            activeByHandle.remove(path, req);
             req.cancel(false);
         }
         dbus.sendReply(m, null, null);
@@ -270,9 +233,24 @@ final class PortalFileChooser {
         dbus.sendReplyObjectPath(m, handle);
 
         if (chooserReq.requiresLinuxDialog() || PortalBridge.shouldUseNativeFileChooser(dbus.ctx)) {
-            Thread nativeWorker = new Thread(() -> runNativeChooser(req, chooserReq), "PortalNative-" + pickerId);
-            nativeWorker.setDaemon(true);
-            nativeWorker.start();
+            try {
+                CompletableFuture<Void> task = CompletableFuture.runAsync(
+                    () -> runNativeChooser(req, chooserReq), action -> {
+                        Thread worker = new Thread(action, "PortalNative-" + pickerId);
+                        worker.setDaemon(true);
+                        worker.start();
+                    });
+                nativeWorkers.add(task);
+                task.whenComplete((ignored, failure) -> {
+                    try {
+                        if (failure != null) req.complete(2, null, null);
+                    } finally {
+                        nativeWorkers.remove(task);
+                    }
+                });
+            } catch (Throwable failure) {
+                req.complete(2, null, null);
+            }
         } else {
             launchAndroidSaf(req);
         }
@@ -290,14 +268,14 @@ final class PortalFileChooser {
     }
 
     private void launchAndroidSaf(ActiveRequest req) {
-        if (req.finished.get() || req.cancelled || dbus.isClosed()) return;
+        if (req.inactive()) return;
         PICKERS.put(req.pickerId, req);
-        if (req.finished.get() || req.cancelled || dbus.isClosed()) {
+        if (req.inactive()) {
             PICKERS.remove(req.pickerId, req);
             return;
         }
         MAIN.post(() -> {
-            if (req.finished.get() || req.cancelled || dbus.isClosed()) {
+            if (req.inactive()) {
                 PICKERS.remove(req.pickerId, req);
                 return;
             }
@@ -319,12 +297,12 @@ final class PortalFileChooser {
     }
 
     private void runNativeChooser(ActiveRequest req, PortalFileChooserLogic.ChooserRequest chooserReq) {
-        if (req.finished.get() || req.cancelled || dbus.isClosed()) return;
+        if (req.inactive()) return;
         boolean anyBackendInstalled = false;
         int lastErrorCode = PortalFileChooserLogic.EXIT_NOT_FOUND;
 
         for (PortalFileChooserLogic.Backend backend : PortalFileChooserLogic.BACKEND_ORDER) {
-            if (req.finished.get() || req.cancelled || dbus.isClosed()) return;
+            if (req.inactive()) return;
             PortalFileChooserLogic.NativeResult res = runSingleBackend(req, chooserReq, backend);
             if (res == null) return; /* cancelled or closed */
             switch (res.kind) {
@@ -351,7 +329,7 @@ final class PortalFileChooser {
             if (!PortalFileChooserLogic.shouldTryNextBackend(res.kind)) return;
         }
 
-        if (req.finished.get() || req.cancelled || dbus.isClosed()) return;
+        if (req.inactive()) return;
         String reason = anyBackendInstalled
             ? "All native FileChooser backends failed (last code=" + lastErrorCode + ")"
             : "Neither zenity nor kdialog is installed";
@@ -371,74 +349,48 @@ final class PortalFileChooser {
     private PortalFileChooserLogic.NativeResult runSingleBackend(
             ActiveRequest req, PortalFileChooserLogic.ChooserRequest chooserReq,
             PortalFileChooserLogic.Backend backend) {
-        if (req.finished.get() || req.cancelled || dbus.isClosed()) return null;
+        if (req.inactive()) return null;
         portalDir.mkdirs();
         File outFile = new File(portalDir, "native-" + req.pickerId + "-" + backend.cmdName + ".out");
         PosixFs.removeIfFileOrSymlink(outFile);
         String outGuestPath = GUEST_PORTAL_DIR + "/" + outFile.getName();
 
-        String script;
         try {
-            script = PortalFileChooserLogic.buildBackendScript(
+            String script = PortalFileChooserLogic.buildBackendScript(
                 backend, chooserReq, dbus.homeDir, dbus.nixProfileDir, outGuestPath);
-        } catch (Throwable t) {
-            return new PortalFileChooserLogic.NativeResult(
-                PortalFileChooserLogic.ResultKind.ERROR, Collections.emptyList(), Collections.emptyList(),
-                -1, String.valueOf(t.getMessage()));
-        }
-        if (req.finished.get() || req.cancelled || dbus.isClosed()) return null;
+            if (req.inactive()) return null;
+            GuestScriptSync.ensureGuestScriptsSynced(dbus.ctx, new File(dbus.rootfsPath));
 
-        GuestScriptSync.ensureGuestScriptsSynced(dbus.ctx, new File(dbus.rootfsPath));
-
-        /* Always invoke POSIX /bin/sh (never user's login shell like zsh/fish). */
-        GuestLaunchSpec spec = new GuestLaunchSpec(dbus.rootfsPath, "/bin/sh", dbus.binds,
-            dbus.fakeRoot, dbus.username, false, displaySource);
-        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnUnmanagedPipe(dbus.ctx, spec, script);
-        if (proc == null) {
-            PosixFs.removeIfFileOrSymlink(outFile);
-            return new PortalFileChooserLogic.NativeResult(
-                PortalFileChooserLogic.ResultKind.ERROR, Collections.emptyList(), Collections.emptyList(),
-                -1, "spawnPipe failed");
-        }
-
-        int pipeFd = proc.fd;
-        int pid = proc.pid;
-        NativeProc nativeProc = new NativeProc(pid);
-        if (!req.attachNativeProc(nativeProc)) {
-            ReliabilityMonitor.markUserKilledPid(pid);
-            PtyBridge.killGroup(pid, true);
-            PtyBridge.closeFd(pipeFd);
-            PosixFs.removeIfFileOrSymlink(outFile);
-            return null;
-        }
-
-        ByteArrayOutputStream stderrBuf = new ByteArrayOutputStream(512);
-        int exitCode;
-        String rawOut = "";
-        try {
-            byte[] buf = new byte[2048];
-            int n;
-            while ((n = PtyBridge.readFd(pipeFd, buf)) > 0) {
-                int remain = MAX_NATIVE_STDERR_BYTES - stderrBuf.size();
-                if (remain > 0) stderrBuf.write(buf, 0, Math.min(n, remain));
+            // Always invoke POSIX /bin/sh, independent of the user's login shell.
+            GuestLaunchSpec spec = new GuestLaunchSpec(dbus.rootfsPath, "/bin/sh", dbus.binds,
+                dbus.fakeRoot, dbus.username, false, displaySource);
+            Supplier<GuestProcess> launch = GuestProcessLauncher.preparePipe(dbus.ctx, spec, script);
+            if (req.inactive()) return null;
+            try (GuestProcess child = launch == null ? null : launch.get()) {
+                if (child == null) {
+                    return new PortalFileChooserLogic.NativeResult(
+                        PortalFileChooserLogic.ResultKind.ERROR, Collections.emptyList(), Collections.emptyList(),
+                        -1, "spawnPipe failed");
+                }
+                // Publish before checking revocation. A concurrent Close either sees
+                // this exact child or wins before publication and we roll it back.
+                req.backend = child;
+                if (req.inactive()) return null;
+                String stderr = child.readText(MAX_NATIVE_STDERR_BYTES);
+                int exitCode = PtyBridge.exitCodeOf(child.awaitExit());
+                if (req.inactive()) return null;
+                String rawOut = exitCode == 0 ? readNativeOutputFile(outFile) : "";
+                return PortalFileChooserLogic.classifyResult(exitCode, rawOut, stderr, chooserReq.multiple);
+            } finally {
+                req.backend = null;
             }
+        } catch (Throwable failure) {
+            return new PortalFileChooserLogic.NativeResult(
+                PortalFileChooserLogic.ResultKind.ERROR, Collections.emptyList(), Collections.emptyList(),
+                -1, String.valueOf(failure.getMessage()));
         } finally {
-            PtyBridge.closeFd(pipeFd);
-            req.clearNativeProc(nativeProc);
-            /* Hold zombie unreaped until any in-flight killGroup(pid, false) finishes to avoid PID-reuse SIGKILL. */
-            nativeProc.gate.awaitKillAndMarkReaping();
-            long detailed = PtyBridge.waitPidDetailed(pid);
-            exitCode = PtyBridge.exitCodeOf(detailed);
-            if (exitCode == 0 && !req.cancelled && !dbus.isClosed()) {
-                rawOut = readNativeOutputFile(outFile);
-            }
             PosixFs.removeIfFileOrSymlink(outFile);
         }
-
-        if (req.cancelled || req.finished.get() || dbus.isClosed()) return null;
-
-        String stderrText = new String(stderrBuf.toByteArray(), StandardCharsets.UTF_8);
-        return PortalFileChooserLogic.classifyResult(exitCode, rawOut, stderrText, chooserReq.multiple);
     }
 
     private void maybeShowMissingChooserToast() {
@@ -494,7 +446,10 @@ final class PortalFileChooser {
         for (ActiveRequest r : new ArrayList<>(activeByHandle.values())) {
             r.cancel(false);
         }
-        activeByHandle.clear();
+        // Only the portal dispatch thread admits requests and calls this on disconnect.
+        for (CompletableFuture<Void> task : nativeWorkers) {
+            task.handle((ignored, failure) -> null).join();
+        }
     }
 
     private void handlePickerResult(ActiveRequest req, Intent data, PortalActivity act) {
@@ -515,7 +470,7 @@ final class PortalFileChooser {
             List<String> fileUris = new ArrayList<>(picked.size());
             int stagedCount = 0;
             for (Uri u : picked) {
-                if (req.cancelled || dbus.isClosed()) {
+                if (req.inactive()) {
                     PosixFs.deleteRecursive(stageDir);
                     req.complete(1, null, act);
                     return;
@@ -532,7 +487,7 @@ final class PortalFileChooser {
                 File dest = SafPathResolver.uniqueChild(stageDir, base);
                 if (!copyFromUri(u, dest, req)) {
                     PosixFs.deleteRecursive(stageDir);
-                    req.complete(req.cancelled ? 1 : 2, null, act);
+                    req.complete(req.inactive() ? 1 : 2, null, act);
                     return;
                 }
                 Os.chmod(dest.getPath(), 0444);
@@ -560,7 +515,7 @@ final class PortalFileChooser {
             byte[] buf = new byte[65536];
             int n;
             while ((n = in.read(buf)) > 0) {
-                if (req.cancelled || dbus.isClosed()) return false;
+                if (req.inactive()) return false;
                 out.write(buf, 0, n);
             }
             return true;

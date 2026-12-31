@@ -116,11 +116,13 @@ public final class DesktopHostActivity extends Activity implements
 
     private static final class LaunchSpec {
         final Instance inst;
+        final SessionManager.InstanceSession session;
         final String wmCmd;
         final String wmName;
         final String appKey;
 
-        LaunchSpec(Instance inst, String wmCmd, String wmName, String appKey) {
+        LaunchSpec(Instance inst, SessionManager.InstanceSession session, String wmCmd, String wmName, String appKey) {
+            this.session = session;
             this.inst = inst;
             this.wmCmd = wmCmd;
             this.wmName = wmName != null ? wmName.trim() : "";
@@ -200,7 +202,7 @@ public final class DesktopHostActivity extends Activity implements
         }
         instanceName = (spec.inst.name != null && !spec.inst.name.isEmpty()) ? spec.inst.name : spec.inst.id;
         wmDisplayName = spec.wmName;
-        sessionHost = new DesktopSessionHost(this, spec.inst.id, spec.wmCmd);
+        sessionHost = new DesktopSessionHost(this, spec.session, spec.wmCmd);
         updateTaskDescription(spec.inst, spec.appKey);
         requestHighRefreshRate(true);
 
@@ -258,7 +260,7 @@ public final class DesktopHostActivity extends Activity implements
         LaunchSpec next = resolveLaunchSpec(intent);
         if (next == null) return;
         setIntent(intent);
-        if (sessionHost != null && next.inst.id.equals(sessionHost.instanceId)
+        if (sessionHost != null && next.session == sessionHost.session
                 && next.wmCmd.equals(sessionHost.desktopWm)) {
             if (!next.wmName.isEmpty() && !next.wmName.equals(wmDisplayName)) {
                 wmDisplayName = next.wmName;
@@ -280,7 +282,7 @@ public final class DesktopHostActivity extends Activity implements
         if (session == null || !session.acceptsDesktop(intent.getLongExtra(EXTRA_GENERATION, 0))) return null;
         Instance inst = InstanceStore.find(this, reqId);
         if (inst == null) return null;
-        return new LaunchSpec(inst, reqWm, intent.getStringExtra(EXTRA_WM_NAME), intent.getStringExtra(EXTRA_APP_KEY));
+        return new LaunchSpec(inst, session, reqWm, intent.getStringExtra(EXTRA_WM_NAME), intent.getStringExtra(EXTRA_APP_KEY));
     }
 
     private void switchSessionHost(LaunchSpec next) {
@@ -292,7 +294,7 @@ public final class DesktopHostActivity extends Activity implements
         }
         instanceName = (next.inst.name != null && !next.inst.name.isEmpty()) ? next.inst.name : next.inst.id;
         wmDisplayName = next.wmName;
-        sessionHost = new DesktopSessionHost(this, next.inst.id, next.wmCmd);
+        sessionHost = new DesktopSessionHost(this, next.session, next.wmCmd);
         updateTaskDescription(next.inst, next.appKey);
         sessionHost.onInsetsChanged(safeLeftPx, safeTopPx, safeRightPx, safeBottomPx, imeBottomPx, imeVisible);
         sessionHost.setPaused(!resumed);
@@ -425,7 +427,7 @@ public final class DesktopHostActivity extends Activity implements
 
     private void onInstanceStateChanged() {
         if (startMenu != null) startMenu.onInstanceStateChanged();
-        if (!exiting && sessionHost != null && !SessionManager.isRunning(sessionHost.instanceId)) {
+        if (!exiting && sessionHost != null && sessionHost.session != SessionManager.getRunningSession(sessionHost.instanceId)) {
             exitDesktop(false, "instance_stopped");
         }
     }
@@ -434,7 +436,7 @@ public final class DesktopHostActivity extends Activity implements
     protected void onResume() {
         super.onResume();
         if (exiting || sessionHost == null) return;
-        if (!SessionManager.isRunning(sessionHost.instanceId)) {
+        if (sessionHost.session != SessionManager.getRunningSession(sessionHost.instanceId)) {
             exitDesktop(false, "instance_stopped");
             return;
         }

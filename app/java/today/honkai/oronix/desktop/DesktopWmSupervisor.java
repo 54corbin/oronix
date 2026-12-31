@@ -4,18 +4,19 @@ import android.content.Context;
 import android.os.SystemClock;
 import android.util.Log;
 import java.io.File;
-import java.nio.charset.StandardCharsets;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
+import today.honkai.oronix.platform.GuestLaunchSpec;
+import today.honkai.oronix.platform.GuestProcess;
 import today.honkai.oronix.platform.GuestProcessLauncher;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 import today.honkai.oronix.platform.SessionManager;
 
 /**
  * Per-instance external desktop WM process supervisor: spawns the configured Linux WM binary
- * inside {@code instanceId} via {@link GuestProcessLauncher#spawnPipe}, pipes logs to {@link AppLogStore},
+ * inside {@code instanceId} via {@link GuestProcessLauncher#preparePipe}, pipes logs to {@link AppLogStore},
  * applies bounded crash-restart backoff (max 3 rapid crashes), and supports {@code manual}
  * socket attach mode without spawning a child process.
  */
@@ -29,74 +30,50 @@ final class DesktopWmSupervisor {
         WAITING_MANUAL,
         RESTARTING,
         CRASHED,
-        FAILED,
-        STOPPED
+        FAILED
     }
 
     interface Listener {
         void onStatusChanged(State state, String detail);
     }
 
-    private static final class ProcessState {
-        final int pid;
-        final long startElapsedMs;
-        final AtomicBoolean reaped = new AtomicBoolean(false);
-        volatile boolean userStopped;
-
-        ProcessState(int pid, long startElapsedMs) {
-            this.pid = pid;
-            this.startElapsedMs = startElapsedMs;
-        }
-    }
-
     private final Context appCtx;
+    private final SessionManager.InstanceSession session;
+    private final long generation;
     private final String instanceId;
     private final String desktopWm;
     private final Listener listener;
-    private final Object lock = new Object();
+    // MAIN replaces attempts. The serial desktop worker owns each child from
+    // preparation through rollback or retirement, ahead of the next fork.
+    private volatile Attempt current;
 
-    private ProcessState current;
-    private Runnable pendingRestartTask;
-    private volatile boolean stopped = true;
-    private volatile int generation = 0;
-    private int consecutiveCrashes = 0;
-
-    DesktopWmSupervisor(Context ctx, String instanceId, String desktopWm, Listener listener) {
+    DesktopWmSupervisor(Context ctx, SessionManager.InstanceSession session, long generation,
+                        String desktopWm, Listener listener) {
         this.appCtx = ctx.getApplicationContext();
-        this.instanceId = instanceId != null ? instanceId : "";
+        this.session = session;
+        this.generation = generation;
+        this.instanceId = session.id;
         this.desktopWm = DesktopWmLogic.normalizeDesktopWm(desktopWm);
         this.listener = listener;
     }
 
     String getHostSocketPath() {
-        File rtDir = SessionManager.sessionRtDir(instanceId);
+        File rtDir = session.acceptsDesktop(generation) ? session.runtimeDir() : null;
         if (rtDir == null || !rtDir.isDirectory()) return null;
         return new File(rtDir, DesktopWmLogic.SOCKET_NAME).getAbsolutePath();
     }
 
     void start() {
-        ProcessState prev;
-        int gen;
-        synchronized (lock) {
-            cancelPendingRestartLocked();
-            prev = current;
-            current = null;
-            stopped = false;
-            consecutiveCrashes = 0;
-            gen = ++generation;
-        }
-        killProcessAsync(prev);
-
+        stop();
+        Attempt attempt = new Attempt(0);
+        current = attempt;
         if (DesktopWmLogic.isManual(desktopWm)) {
-            notifyStatus(gen, State.WAITING_MANUAL, DesktopWmLogic.GUEST_SOCKET_PATH);
-            return;
+            attempt.notifyStatus(State.WAITING_MANUAL, DesktopWmLogic.GUEST_SOCKET_PATH);
+        } else if (!DesktopWmLogic.isEnabled(desktopWm)) {
+            attempt.notifyStatus(State.FAILED, "wm_disabled");
+        } else {
+            attempt.run();
         }
-        if (!DesktopWmLogic.isEnabled(desktopWm)) {
-            notifyStatus(gen, State.FAILED, "wm_disabled");
-            return;
-        }
-        notifyStatus(gen, State.STARTING, desktopWm);
-        spawnAsync(gen);
     }
 
     void retry() {
@@ -104,157 +81,128 @@ final class DesktopWmSupervisor {
     }
 
     void stop() {
-        ProcessState prev;
-        synchronized (lock) {
-            stopped = true;
-            generation++;
-            cancelPendingRestartLocked();
-            prev = current;
-            current = null;
+        Attempt old = current;
+        current = null;
+        if (old == null) return;
+        WaylandServer.MAIN.removeCallbacks(old);
+        DesktopHostActivity.DESKTOP_EXEC.execute(old::stop);
+    }
+
+    private final class Attempt implements Runnable {
+        final int priorCrashes;
+        GuestProcess process;
+        String lastLine = "";
+
+        Attempt(int priorCrashes) {
+            this.priorCrashes = priorCrashes;
         }
-        killProcessAsync(prev);
-    }
 
-    private void cancelPendingRestartLocked() {
-        if (pendingRestartTask != null) {
-            WaylandServer.MAIN.removeCallbacks(pendingRestartTask);
-            pendingRestartTask = null;
+        private boolean active() {
+            return current == this && session.acceptsDesktop(generation);
         }
-    }
 
-    private void killProcessAsync(ProcessState ps) {
-        if (ps == null || ps.pid <= 0) return;
-        ps.userStopped = true;
-        ReliabilityMonitor.markUserKilledPid(ps.pid);
-        if (!ps.reaped.compareAndSet(false, true)) return;
-        final int pid = ps.pid;
-        DesktopHostActivity.DESKTOP_EXEC.execute(() -> {
-            try {
-                PtyBridge.killGroup(pid, true);
-            } catch (Throwable ignored) {}
-        });
-    }
+        @Override public void run() {
+            if (!active()) return;
+            notifyStatus(State.STARTING, desktopWm);
+            DesktopHostActivity.DESKTOP_EXEC.execute(this::spawn);
+        }
 
-    private void spawnAsync(int gen) {
-        DesktopHostActivity.DESKTOP_EXEC.execute(() -> {
-            if (stopped || gen != generation) return;
-            SessionManager.LaunchParams lp = SessionManager.getLaunchParams(appCtx, instanceId);
-            if (lp == null || lp.rtDir == null || !lp.rtDir.isDirectory()) {
+        void stop() {
+            GuestProcess old = process;
+            process = null;
+            if (old == null) return;
+            if (old.requestStop()) ReliabilityMonitor.markUserKilledPid(old.pid());
+            old.awaitCompletion();
+        }
+
+        private void spawn() {
+            if (!active()) return;
+            GuestLaunchSpec spec = session.captureLaunchSpec(appCtx);
+            if (spec == null || getHostSocketPath() == null) {
                 AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "wm",
                     "Cannot start WM '" + desktopWm + "': instance session not running");
-                notifyStatus(gen, State.FAILED, "instance_not_running");
+                notifyStatus(State.FAILED, "instance_not_running");
                 return;
             }
             String cmd = DesktopWmLogic.buildLaunchCommand(desktopWm, DesktopWmLogic.GUEST_SOCKET_PATH);
             if (cmd.isEmpty()) {
                 AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "wm",
                     "Invalid WM launch command: " + desktopWm);
-                notifyStatus(gen, State.FAILED, "invalid_command");
+                notifyStatus(State.FAILED, "invalid_command");
                 return;
             }
-            GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnUnmanagedPipe(appCtx, lp.launch, cmd);
-            if (proc == null) {
-                Log.w(TAG, "Failed to spawn WM '" + desktopWm + "' for instance " + instanceId);
+            try {
+                Supplier<GuestProcess> launch = GuestProcessLauncher.preparePipe(appCtx, spec, cmd);
+                if (!active()) return;
+                GuestProcess child = launch == null ? null : launch.get();
+                if (child == null) throw new IllegalStateException("Cannot launch WM");
+                try {
+                    if (!active()) {
+                        child.close();
+                        return;
+                    }
+                    long start = SystemClock.elapsedRealtime();
+                    Thread reader = new Thread(() -> readLoop(child, start), "OronixWM-" + instanceId);
+                    reader.setDaemon(true);
+                    reader.start();
+                    process = child;
+                } catch (Throwable failure) {
+                    child.close();
+                    throw failure;
+                }
+            } catch (Throwable failure) {
+                Log.w(TAG, "Failed to spawn WM '" + desktopWm + "' for instance " + instanceId, failure);
                 AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "wm",
                     "Failed to spawn WM: " + desktopWm);
-                notifyStatus(gen, State.FAILED, "spawn_failed");
+                notifyStatus(State.FAILED, "spawn_failed");
                 return;
             }
-            int pipeFd = proc.fd;
-            ProcessState ps = new ProcessState(proc.pid, SystemClock.elapsedRealtime());
-            synchronized (lock) {
-                if (stopped || gen != generation) {
-                    PtyBridge.closeFd(pipeFd);
-                    killProcessAsync(ps);
-                    return;
-                }
-                current = ps;
-            }
             AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "wm",
-                "Started WM (pid=" + ps.pid + "): " + desktopWm);
-            notifyStatus(gen, State.RUNNING, desktopWm);
-            Thread reader = new Thread(() -> readLoop(gen, ps, pipeFd), "OronixWM-" + instanceId);
-            reader.setDaemon(true);
-            reader.start();
-        });
-    }
+                "Started WM (pid=" + process.pid() + "): " + desktopWm);
+            notifyStatus(State.RUNNING, desktopWm);
+        }
 
-    private void readLoop(int gen, ProcessState ps, int pipeFd) {
-        byte[] buf = new byte[2048];
-        StringBuilder lineBuf = new StringBuilder();
-        String lastLine = "";
-        try {
-            int n;
-            while ((n = PtyBridge.readFd(pipeFd, buf)) > 0) {
-                lineBuf.append(new String(buf, 0, n, StandardCharsets.UTF_8));
-                int nl;
-                while ((nl = lineBuf.indexOf("\n")) >= 0) {
-                    String line = lineBuf.substring(0, nl).trim();
-                    lineBuf.delete(0, nl + 1);
-                    if (line.isEmpty()) continue;
+        private void readLoop(GuestProcess child, long start) {
+            try {
+                child.readLines(line -> {
                     lastLine = line;
                     AppLogStore.append(instanceId, AppLogStore.CAT_APP, "wm", line);
-                }
+                });
+            } finally {
+                long detailed = child.awaitExit();
+                long uptime = Math.max(0L, SystemClock.elapsedRealtime() - start);
+                DesktopHostActivity.DESKTOP_EXEC.execute(() -> {
+                    if (process != child || !active()) return;
+                    process = null;
+                    onExit(PtyBridge.exitCodeOf(detailed), uptime);
+                });
             }
-            String rem = lineBuf.toString().trim();
-            if (!rem.isEmpty()) {
-                lastLine = rem;
-                AppLogStore.append(instanceId, AppLogStore.CAT_APP, "wm", rem);
-            }
-        } finally {
-            PtyBridge.closeFd(pipeFd);
-            long detailed = (ps.reaped.compareAndSet(false, true) && ps.pid > 0)
-                ? PtyBridge.waitPidDetailed(ps.pid) : 0L;
-            int rc = PtyBridge.exitCodeOf(detailed);
-            synchronized (lock) {
-                if (current == ps) current = null;
-            }
-            if (stopped || ps.userStopped || gen != generation) return;
+        }
 
-            long uptimeMs = Math.max(0L, SystemClock.elapsedRealtime() - ps.startElapsedMs);
-            int crashes;
-            long backoffMs;
-            synchronized (lock) {
-                if (stopped || gen != generation) return;
-                consecutiveCrashes = DesktopWmLogic.updateCrashCount(consecutiveCrashes, uptimeMs);
-                crashes = consecutiveCrashes;
-                backoffMs = DesktopWmLogic.nextBackoffMs(crashes);
-            }
+        private void onExit(int rc, long uptime) {
+            int crashes = DesktopWmLogic.updateCrashCount(priorCrashes, uptime);
             String detail = "exit " + rc + (lastLine.isEmpty() ? "" : (" · " + truncate(lastLine, 96)));
             Log.w(TAG, "WM '" + desktopWm + "' exited for " + instanceId + " (" + detail + ", crashes=" + crashes + ")");
             AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "wm",
                 "WM exited unexpectedly (" + detail + ", crashes=" + crashes + ")");
-
-            if (DesktopWmLogic.shouldStopRestarting(crashes)) {
-                notifyStatus(gen, State.CRASHED, detail);
-                return;
-            }
-            notifyStatus(gen, State.RESTARTING, detail);
-            Runnable restartTask = () -> {
-                synchronized (lock) {
-                    if (stopped || gen != generation) return;
-                    pendingRestartTask = null;
+            WaylandServer.MAIN.post(() -> {
+                if (!active()) return;
+                if (DesktopWmLogic.shouldStopRestarting(crashes)) {
+                    listener.onStatusChanged(State.CRASHED, detail);
+                    return;
                 }
-                notifyStatus(gen, State.STARTING, desktopWm);
-                spawnAsync(gen);
-            };
-            synchronized (lock) {
-                if (stopped || gen != generation) return;
-                cancelPendingRestartLocked();
-                pendingRestartTask = restartTask;
-                WaylandServer.MAIN.postDelayed(restartTask, backoffMs);
-            }
+                Attempt next = new Attempt(crashes);
+                current = next;
+                WaylandServer.MAIN.postDelayed(next, DesktopWmLogic.nextBackoffMs(crashes));
+                listener.onStatusChanged(State.RESTARTING, detail);
+            });
         }
-    }
 
-    private void notifyStatus(int gen, State state, String detail) {
-        if (listener == null) return;
-        String d = detail != null ? detail : "";
-        WaylandServer.MAIN.post(() -> {
-            if (!stopped && gen == generation) {
-                listener.onStatusChanged(state, d);
-            }
-        });
+        private void notifyStatus(State state, String detail) {
+            WaylandServer.MAIN.post(() -> {
+                if (active()) listener.onStatusChanged(state, detail);
+            });
+        }
     }
 
     private static String truncate(String s, int max) {

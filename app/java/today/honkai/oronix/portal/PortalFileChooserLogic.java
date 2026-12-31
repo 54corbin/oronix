@@ -14,8 +14,7 @@ import today.honkai.oronix.display.ExternalDisplayLogic;
 
 /**
  * Pure-JVM policy, D-Bus FileChooser option extraction, safe {@code zenity}/{@code kdialog}
- * argv and wrapper script generation, output parsing, exit classification, and race-free
- * cancel/reap coordination (zero Android deps).
+ * argv and wrapper script generation, output parsing and exit classification (zero Android deps).
  */
 public final class PortalFileChooserLogic {
     static final String GUEST_PORTAL_PREFIX = "/run/user/0/portal/";
@@ -67,54 +66,6 @@ public final class PortalFileChooserLogic {
         CANCELLED,
         NOT_INSTALLED,
         ERROR
-    }
-
-    /**
-     * Coordinates async {@code killGroup(pid, false)} with the worker's {@code waitPidDetailed(pid)}:
-     * prevents {@code killGroup} from starting after reaping begins, and holds the zombie unreaped
-     * until any in-flight {@code killGroup} completes so {@code SIGKILL} can never hit a reused PID.
-     */
-    public static final class CancelGate {
-        private final Object lock = new Object();
-        private boolean killScheduled;
-        private boolean killFinished;
-        private boolean reapStarted;
-
-        /** Non-blocking; returns true iff caller now owns running {@code killGroup} + {@link #finishKill()}. */
-        public boolean tryBeginKill() {
-            synchronized (lock) {
-                if (reapStarted || killScheduled) return false;
-                killScheduled = true;
-                return true;
-            }
-        }
-
-        /** Must be called in a {@code finally} block once {@code killGroup} finishes (or fails to start). */
-        public void finishKill() {
-            synchronized (lock) {
-                killFinished = true;
-                lock.notifyAll();
-            }
-        }
-
-        /**
-         * Atomically blocks any future {@link #tryBeginKill()} and waits for an in-flight kill to
-         * complete before the caller invokes {@code waitpid(pid)}.
-         */
-        public void awaitKillAndMarkReaping() {
-            boolean interrupted = false;
-            synchronized (lock) {
-                reapStarted = true;
-                while (killScheduled && !killFinished) {
-                    try {
-                        lock.wait();
-                    } catch (InterruptedException e) {
-                        interrupted = true;
-                    }
-                }
-            }
-            if (interrupted) Thread.currentThread().interrupt();
-        }
     }
 
     public static final class ChooserRequest {

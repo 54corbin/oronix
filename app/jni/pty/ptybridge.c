@@ -1023,19 +1023,6 @@ Java_today_honkai_oronix_PtyBridge_sendUnixPacketNoWait(JNIEnv *env, jclass cls,
     return (jint)r;
 }
 
-JNIEXPORT void JNICALL
-Java_today_honkai_oronix_PtyBridge_killGroup(JNIEnv *env, jclass cls, jint pid, jboolean reap) {
-    (void)env; (void)cls;
-    if (pid <= 0) return;
-    kill(-pid, SIGTERM);
-    usleep(50000);
-    kill(-pid, SIGKILL);
-    if (reap == JNI_TRUE) {
-        int status = 0;
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    }
-}
-
 /* The waiter pins the child through TERM and KILL, including the interval
  * between fork and setsid when there is no process group to signal yet. */
 static void signal_child(pid_t pid, int sig) {

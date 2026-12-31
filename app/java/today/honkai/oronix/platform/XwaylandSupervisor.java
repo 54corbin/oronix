@@ -5,12 +5,11 @@ import android.os.SystemClock;
 import android.system.Os;
 import android.util.Log;
 import java.io.File;
-import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.core.AppLogStore;
@@ -34,78 +33,60 @@ final class XwaylandSupervisor {
         InstanceProvisioner.RUNTIME_STATE + "/bin", "/nix/var/nix/profiles/default/bin"
     };
 
-    private static final class ProcessState {
-        final Context appCtx;
-        final String instanceId;
-        final File rootfs;
-        final File rtDir;
-        final int pid;
+    private enum Phase { STARTING, READY, STOPPING }
+
+    // The reader owns the display and its files until retired completes. Replacement and
+    // close wait on it under lock. The reader and compositor callbacks never take lock.
+    private final class Run {
+        final GuestProcess process;
         final long waylandGen;
-        final long startElapsedMs;
-        final AtomicBoolean reaped = new AtomicBoolean(false);
-        final AtomicBoolean closed = new AtomicBoolean(false);
-        final CountDownLatch readyLatch = new CountDownLatch(1);
+        final long startElapsedMs = SystemClock.elapsedRealtime();
+        final CountDownLatch ready = new CountDownLatch(1);
+        final CompletableFuture<Void> retired = new CompletableFuture<>();
+        volatile Phase phase = Phase.STARTING;
         volatile String display;
-        volatile boolean exited;
-        volatile boolean userStopped;
+        long restartAfter;
 
-        ProcessState(Context appCtx, String instanceId, File rootfs, File rtDir,
-                     int pid, long waylandGen) {
-            this.appCtx = appCtx;
-            this.instanceId = instanceId;
-            this.rootfs = rootfs;
-            this.rtDir = rtDir;
-            this.pid = pid;
+        Run(GuestProcess process, long waylandGen) {
+            this.process = process;
             this.waylandGen = waylandGen;
-            this.startElapsedMs = SystemClock.elapsedRealtime();
         }
 
-        void markUserStopped() {
-            userStopped = true;
-            readyLatch.countDown();
-            if (pid > 0) ReliabilityMonitor.markUserKilledPid(pid);
+        synchronized void discovered(String name) {
+            display = name; // Even a late announcement identifies files we must clean.
+            if (phase == Phase.STARTING) phase = Phase.READY;
+            ready.countDown();
         }
 
-        boolean isDead() {
-            return closed.get() || exited;
+        void stop() {
+            synchronized (this) {
+                phase = Phase.STOPPING;
+                ready.countDown();
+            }
+            if (process.requestStop()) ReliabilityMonitor.markUserKilledPid(process.pid());
         }
 
         boolean awaitReady(long timeoutMs) {
             try {
-                return readyLatch.await(Math.max(0L, timeoutMs), TimeUnit.MILLISECONDS)
-                    && display != null && !isDead();
+                ready.await(Math.max(0L, timeoutMs), TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                return display != null && !isDead();
             }
+            return phase == Phase.READY && current == this && !process.hasExited();
         }
 
         String socketPath() {
-            String disp = display;
-            if (isDead() || disp == null || !disp.startsWith(":")) return null;
-            return new File(rootfs, "tmp/.X11-unix/X" + disp.substring(1)).getAbsolutePath();
+            return display == null ? null : new File(rootfs, "tmp/.X11-unix/X" + display.substring(1)).getAbsolutePath();
         }
 
         void cleanupFiles() {
-            String disp = display;
-            display = null;
-            if (disp != null && disp.startsWith(":")) {
-                String num = disp.substring(1);
-                File sock = new File(rootfs, "tmp/.X11-unix/X" + num);
+            if (display != null) {
+                File sock = new File(socketPath());
                 X11ImeBridge.closeSocket(sock.getAbsolutePath());
-                new File(rootfs, "tmp/.X" + num + "-lock").delete();
+                new File(rootfs, "tmp/.X" + display.substring(1) + "-lock").delete();
                 sock.delete();
             }
             cleanStaleSockets(rtDir);
-        }
-
-        void close() {
-            markUserStopped();
-            if (!closed.compareAndSet(false, true)) return;
-            exited = true;
-            readyLatch.countDown();
-            if (reaped.compareAndSet(false, true) && pid > 0) PtyBridge.killGroup(pid, true);
-            cleanupFiles();
         }
     }
 
@@ -116,13 +97,11 @@ final class XwaylandSupervisor {
     private final String username;
     private final File rtDir;
     private final String[] binds;
-    private final WaylandSession session;
+    private volatile WaylandSession session;
     private final Object lock = new Object();
 
-    private volatile ProcessState current;
-    private volatile boolean closed;
+    private volatile Run current;
     private int consecutiveCrashes;
-    private long nextRestartAllowedElapsedMs;
 
     XwaylandSupervisor(Context ctx, String instanceId, File rootfs, boolean fakeRoot,
                        String username, File rtDir, String[] binds, WaylandSession session) {
@@ -136,7 +115,7 @@ final class XwaylandSupervisor {
         this.session = session;
     }
 
-    static String findGuestBin(File rootfs, String name) {
+    private static String findGuestBin(File rootfs, String name) {
         if (rootfs == null || !rootfs.isDirectory()) return null;
         for (String dir : BIN_DIRS) {
             String cand = dir + "/" + name;
@@ -166,28 +145,27 @@ final class XwaylandSupervisor {
     }
 
     private boolean canStart(long generation, BooleanSupplier active) {
-        return !closed && active.getAsBoolean() && session.sameRun(generation);
+        WaylandSession owner = session;
+        return owner != null && active.getAsBoolean() && owner.sameRun(generation);
     }
 
     boolean ensureReady(long generation, BooleanSupplier active) {
         if (!canStart(generation, active)) return false;
         long remainingMs = 1500;
-        ProcessState cur = current;
-        ProcessState missing = null;
-        if (cur != null && cur.waylandGen == generation && !cur.isDead()) {
-            if (!cur.awaitReady(remainingMs) || cur != current || cur.userStopped
-                    || !canStart(generation, active)) return false;
-            String path = cur.socketPath();
-            if (path != null && PosixFs.isSocketNoFollow(new File(path))) return true;
+        Run cur = current;
+        Run missing = null;
+        if (cur != null && cur.waylandGen == generation && !cur.process.hasExited()) {
+            if (!cur.awaitReady(remainingMs) || !canStart(generation, active)) return false;
+            if (PosixFs.isSocketNoFollow(new File(cur.socketPath()))) {
+                return current == cur && cur.phase == Phase.READY && !cur.process.hasExited()
+                    && canStart(generation, active);
+            }
             missing = cur;
             AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "xwayland",
                 "Xwayland socket missing on host; respawning xwayland-satellite");
         } else if (cur != null && cur.waylandGen == generation) {
-            // Only a crash in this run incurs the existing backoff.
-            long delay;
-            synchronized (lock) {
-                delay = Math.min(nextRestartAllowedElapsedMs - SystemClock.elapsedRealtime(), remainingMs / 2);
-            }
+            cur.retired.join();
+            long delay = Math.min(cur.restartAfter - SystemClock.elapsedRealtime(), remainingMs / 2);
             if (delay > 0) {
                 try {
                     Thread.sleep(delay);
@@ -199,32 +177,38 @@ final class XwaylandSupervisor {
             }
         }
 
-        ProcessState started;
+        Run started;
         synchronized (lock) {
             if (!canStart(generation, active)) return false;
             if (current != null && (current == missing || current.waylandGen != generation)) {
-                current.close();
-                current = null;
+                retireLocked();
                 consecutiveCrashes = 0;
-                nextRestartAllowedElapsedMs = 0L;
             }
-            if (current == null || current.isDead()) {
-                current = spawnLocked(generation, active);
-                if (current != null && !canStart(generation, active)) {
-                    current.close();
-                    current = null;
-                }
+            if (current != null && current.process.hasExited()) {
+                current.retired.join();
+                current = null;
+            }
+            if (current == null && canStart(generation, active)) {
+                spawnLocked(generation, active);
+                if (current != null && !canStart(generation, active)) retireLocked();
             }
             started = current;
         }
-        return started != null && started.awaitReady(remainingMs) && started == current
-            && !started.userStopped && canStart(generation, active);
+        return started != null && started.awaitReady(remainingMs) && canStart(generation, active);
     }
 
-    private ProcessState spawnLocked(long waylandGen, BooleanSupplier active) {
+    private void retireLocked() {
+        Run old = current;
+        current = null;
+        if (old == null) return;
+        old.stop();
+        old.retired.join();
+    }
+
+    private void spawnLocked(long waylandGen, BooleanSupplier active) {
         String sat = findGuestBin(rootfs, "xwayland-satellite");
         String xwl = sat != null ? findGuestBin(rootfs, "Xwayland") : null;
-        if (sat == null || xwl == null) return null;
+        if (sat == null || xwl == null) return;
 
         if (!rtDir.isDirectory()) {
             rtDir.mkdirs();
@@ -240,125 +224,105 @@ final class XwaylandSupervisor {
         Map<String, String> env = new LinkedHashMap<>();
         env.put("WAYLAND_DISPLAY", "wayland-0");
         env.put("RUST_LOG", "info");
-        if (!canStart(waylandGen, active)) return null;
+        if (!canStart(waylandGen, active)) return;
         GuestLaunchSpec spec = GuestLaunchSpec.forDirect(rootfs.getAbsolutePath(), binds, fakeRoot, username);
-        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnDirectPipe(
-            appCtx, spec, new String[] { sat, "-glamor", "none", "-nolisten", "tcp" }, prependPath, env);
-        if (proc == null) {
-            Log.w(TAG, "Failed to spawn xwayland-satellite for " + instanceId);
-            return null;
-        }
+        GuestProcess proc = null;
         try {
-            ProcessState ps = new ProcessState(appCtx, instanceId, rootfs, rtDir, proc.pid, waylandGen);
-            Thread reader = new Thread(() -> readLoop(ps, proc.fd), "Xwl-" + instanceId);
+            proc = GuestProcessLauncher.spawnDirectPipe(
+                appCtx, spec, new String[] { sat, "-glamor", "none", "-nolisten", "tcp" }, prependPath, env);
+            if (proc == null) {
+                Log.w(TAG, "Failed to spawn xwayland-satellite for " + instanceId);
+                return;
+            }
+            Run run = new Run(proc, waylandGen);
+            Thread reader = new Thread(() -> readLoop(run), "Xwl-" + instanceId);
             reader.setDaemon(true);
             reader.start();
-            return ps;
+            current = run;
         } catch (Throwable failure) {
-            // No reader took ownership, and current has not been published yet.
-            PtyBridge.closeFd(proc.fd);
-            PtyBridge.killGroup(proc.pid, true);
+            if (proc != null) proc.close();
+            cleanStaleSockets(rtDir);
             throw failure;
         }
     }
 
-    private void readLoop(ProcessState ps, int pipeFd) {
-        byte[] buf = new byte[2048];
-        StringBuilder lineBuf = new StringBuilder();
+    private void readLoop(Run run) {
         StringBuilder tail = new StringBuilder();
         try {
-            int n;
-            while ((n = PtyBridge.readFd(pipeFd, buf)) > 0) {
-                lineBuf.append(new String(buf, 0, n, StandardCharsets.UTF_8));
-                int nl;
-                while ((nl = lineBuf.indexOf("\n")) >= 0) {
-                    String line = lineBuf.substring(0, nl).trim();
-                    lineBuf.delete(0, nl + 1);
-                    if (line.isEmpty()) continue;
-                    if (ps.display == null) {
-                        String parsed = parseDisplay(line);
-                        if (parsed != null && !ps.closed.get()) {
-                            ps.display = parsed;
-                            ps.readyLatch.countDown();
-                        }
-                    }
-                    AppLogStore.append(instanceId, AppLogStore.CAT_APP, "xwayland", line);
-                    if (tail.length() > 1500) tail.delete(0, tail.length() - 900);
-                    if (tail.length() > 0) tail.append('\n');
-                    tail.append(line);
+            run.process.readLines(line -> {
+                if (run.display == null) {
+                    String parsed = parseDisplay(line);
+                    if (parsed != null) run.discovered(parsed);
                 }
-            }
+                AppLogStore.append(instanceId, AppLogStore.CAT_APP, "xwayland", line);
+                if (tail.length() > 1500) tail.delete(0, tail.length() - 900);
+                if (tail.length() > 0) tail.append('\n');
+                tail.append(line);
+            });
         } finally {
-            PtyBridge.closeFd(pipeFd);
-            long detailed = (ps.reaped.compareAndSet(false, true) && ps.pid > 0)
-                ? PtyBridge.waitPidDetailed(ps.pid) : 0L;
-            int rc = PtyBridge.exitCodeOf(detailed);
-            int crashes = 0;
-            synchronized (lock) {
-                // A late reader must not clear its successor's sockets.
-                if (current == ps) {
-                    if (!ps.userStopped && session.sameRun(ps.waylandGen)) crashes = recordCrashBackoff(ps);
-                    ps.cleanupFiles();
-                    ps.exited = true;
-                    ps.readyLatch.countDown();
+            try {
+                long detailed = run.process.awaitExit();
+                run.ready.countDown();
+                run.cleanupFiles();
+                WaylandSession owner = session;
+                if (run.phase != Phase.STOPPING && owner != null && owner.sameRun(run.waylandGen)) {
+                    recordCrash(run, detailed, tail);
                 }
-            }
-            if (crashes > 0) {
-                Log.w(TAG, "xwayland-satellite exited unexpectedly for " + instanceId
-                    + " (code=" + rc + ", crashes=" + crashes + ")");
-                AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "xwayland",
-                    "xwayland-satellite exited unexpectedly (code=" + rc + ")");
-                if (rc == 137 && !ReliabilityMonitor.wasRecentlyUserKilled(ps.pid)) {
-                    ReliabilityMonitor.recordSigkill(ps.appCtx, "xwayland-satellite", instanceId,
-                        detailed, false, false, tail.toString());
-                }
+            } finally {
+                run.retired.complete(null);
             }
         }
     }
 
-    private int recordCrashBackoff(ProcessState ps) {
+    private void recordCrash(Run run, long detailed, StringBuilder tail) {
         long now = SystemClock.elapsedRealtime();
-        consecutiveCrashes = now - ps.startElapsedMs >= CRASH_UPTIME_RESET_MS
+        consecutiveCrashes = now - run.startElapsedMs >= CRASH_UPTIME_RESET_MS
             ? 1 : Math.min(consecutiveCrashes + 1, RESTART_BACKOFF_MS.length);
-        nextRestartAllowedElapsedMs = now + RESTART_BACKOFF_MS[consecutiveCrashes - 1];
-        return consecutiveCrashes;
+        run.restartAfter = now + RESTART_BACKOFF_MS[consecutiveCrashes - 1];
+        int rc = PtyBridge.exitCodeOf(detailed);
+        Log.w(TAG, "xwayland-satellite exited unexpectedly for " + instanceId
+            + " (code=" + rc + ", crashes=" + consecutiveCrashes + ")");
+        AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "xwayland",
+            "xwayland-satellite exited unexpectedly (code=" + rc + ")");
+        if (rc == 137 && !ReliabilityMonitor.wasRecentlyUserKilled(run.process.pid())) {
+            ReliabilityMonitor.recordSigkill(appCtx, "xwayland-satellite", instanceId,
+                detailed, false, false, tail.toString());
+        }
     }
 
     void markUserStoppedBeforeWaylandRestart() {
         // The compositor must not take the lock held across spawn/kill. In-flight spawns
         // recheck their generation before releasing the lock.
-        ProcessState cur = current;
-        if (cur != null && !cur.isDead()) cur.markUserStopped();
+        Run cur = current;
+        if (cur != null) cur.stop();
     }
 
     int activePid() {
-        ProcessState cur = activeProcess();
-        return cur != null ? cur.pid : -1;
+        Run cur = activeProcess();
+        return cur != null ? cur.process.pid() : -1;
     }
 
-    private ProcessState activeProcess() {
-        ProcessState cur = current;
-        return !closed && cur != null && !cur.isDead() && !cur.userStopped
-            && session.isCurrent(cur.waylandGen) ? cur : null;
+    private Run activeProcess() {
+        Run cur = current;
+        WaylandSession owner = session;
+        return cur != null && cur.phase != Phase.STOPPING && !cur.process.hasExited()
+            && owner != null && owner.isCurrent(cur.waylandGen) ? cur : null;
     }
 
     String display() {
-        ProcessState cur = activeProcess();
+        Run cur = activeProcess();
         return cur != null ? cur.display : null;
     }
 
     String socketPath() {
-        ProcessState cur = activeProcess();
+        Run cur = activeProcess();
         return cur != null ? cur.socketPath() : null;
     }
 
     void close() {
-        ProcessState old;
         synchronized (lock) {
-            closed = true;
-            old = current;
-            current = null;
+            session = null;
+            retireLocked();
         }
-        if (old != null) old.close();
     }
 }

@@ -31,6 +31,18 @@ final class SessionTasks {
         this.session = session;
     }
 
+    /** A desktop host keeps its socket and WM worker until their queued close completes. */
+    Runnable attachDesktop(String id, Runnable stop) {
+        Task host = new Task(id) {
+            @Override void requestStop() { stop.run(); }
+        };
+        if (!admit(host)) return null;
+        return () -> {
+            remove(host);
+            host.done.complete(null);
+        };
+    }
+
     boolean admit(Task task) {
         synchronized (lifecycle) {
             if (lifecycle.getRunningSession(task.instanceId) != session || task.owner != null || task.done.isDone()) return false;
