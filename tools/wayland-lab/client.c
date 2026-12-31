@@ -16,6 +16,8 @@
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "linux-dmabuf-v1-client-protocol.h"
 
+enum { BURST = 33 };
+
 struct peer {
     struct wl_display *display;
     struct wl_registry *registry;
@@ -28,6 +30,8 @@ struct peer {
     struct xdg_surface *xdg;
     struct xdg_toplevel *top;
     struct zxdg_toplevel_decoration_v1 *deco;
+    struct wl_callback *waiting[BURST];
+    struct wl_buffer *outstanding;
     int configures, width, height, done, releases;
     uint32_t mode;
 };
@@ -64,12 +68,23 @@ static void mode(void *data, struct zxdg_toplevel_decoration_v1 *deco, uint32_t 
 
 static void frame(void *data, struct wl_callback *cb, uint32_t time) {
     (void)time;
-    ((struct peer *)data)->done++;
+    struct peer *p = data;
+    // The only outstanding batch is indexed in request order.
+    if (p->done < 0) return;
+    int slot = p->done < BURST * ROUNDS ? p->done % BURST : 0;
+    if (p->waiting[slot] != cb) {
+        p->done = -1;
+        return;
+    }
+    p->waiting[slot] = NULL;
+    p->done++;
     wl_callback_destroy(cb);
 }
 
 static void release(void *data, struct wl_buffer *buf) {
-    ((struct peer *)data)->releases++;
+    struct peer *p = data;
+    p->outstanding = NULL;
+    p->releases++;
     wl_buffer_destroy(buf);
 }
 
@@ -155,26 +170,37 @@ static bool configure_round(struct peer *p, int round) {
 static bool draw(struct peer *p, int round, uint32_t color, bool dma) {
     static const struct wl_callback_listener cb = { .done = frame };
     static const struct wl_buffer_listener buffer = { .release = release };
-    int before = p->done, callbacks = round < ROUNDS ? 33 : 1;
+    int before = p->done, callbacks = round < ROUNDS ? BURST : 1;
     int expected_releases = p->releases + (round != 1);
-    for (int i = 0; i < callbacks; ++i) wl_callback_add_listener(wl_surface_frame(p->surface), &cb, p);
+    for (int i = 0; i < callbacks; ++i) {
+        p->waiting[i] = wl_surface_frame(p->surface);
+        if (!p->waiting[i] || wl_callback_add_listener(p->waiting[i], &cb, p) < 0) return false;
+    }
     if (round < ROUNDS && (wl_display_roundtrip(p->display) < 0 || p->done != before)) return false;
 
-    struct wl_buffer *buf = solid(p, color, dma, !dma && round == 1);
+    struct wl_buffer *buf = p->outstanding = solid(p, color, dma, !dma && round == 1);
     if (!buf) return false;
     wl_buffer_add_listener(buf, &buffer, p);
     wl_surface_attach(p->surface, buf, 0, 0);
     wl_surface_damage(p->surface, 0, 0, SIDE, SIDE);
     wl_surface_commit(p->surface);
-    if (round == 1) wl_buffer_destroy(buf); // Destroy before the compositor finishes its read.
+    if (round == 1) {
+        wl_buffer_destroy(buf);
+        p->outstanding = NULL;
+    }
     while (p->done < before + callbacks || p->releases < expected_releases) {
-        if (wl_display_dispatch(p->display) < 0) return false;
+        if (wl_display_dispatch(p->display) < 0 || p->done < 0) return false;
     }
     return p->done == before + callbacks && p->releases == expected_releases;
 }
 
 static void close_peer(struct peer *p) {
     if (!p->display) return;
+    // wl_display_disconnect does not free live proxies on cancellation.
+    for (int i = 0; i < BURST; ++i) {
+        if (p->waiting[i]) wl_callback_destroy(p->waiting[i]);
+    }
+    if (p->outstanding) wl_buffer_destroy(p->outstanding);
     if (p->deco) zxdg_toplevel_decoration_v1_destroy(p->deco);
     if (p->top) xdg_toplevel_destroy(p->top);
     if (p->xdg) xdg_surface_destroy(p->xdg);
@@ -211,7 +237,7 @@ void *lab_client(void *data) {
     clock_gettime(CLOCK_MONOTONIC, &end);
     if (ok) {
         double ms = (end.tv_sec - start.tv_sec) * 1e3 + (end.tv_nsec - start.tv_nsec) * 1e-6;
-        ok = wl_display_roundtrip(p.display) >= 0 && p.done == 33 * ROUNDS + STREAM &&
+        ok = wl_display_roundtrip(p.display) >= 0 && p.done == BURST * ROUNDS + STREAM &&
              p.releases == ROUNDS - 1 + STREAM;
         LOG("client=%d stream=%d elapsed=%.1fms done=%d releases=%d", id, STREAM, ms, p.done, p.releases);
     }
