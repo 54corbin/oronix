@@ -6,7 +6,8 @@ trap 'rm -rf "$work"' EXIT
 inc=$OUT/include
 mkdir -p "$inc"/{wlr,wayland-protocols} "$work"/{obj,drm,pix}
 cc=("$NDK_BIN/aarch64-linux-android29-clang" -O2 -fPIC -fvisibility=hidden -DNDEBUG
-    -ffunction-sections -fdata-sections -I"$inc")
+    -ffunction-sections -fdata-sections -I"$inc"
+    "-ffile-prefix-map=$OUT/src/=upstream/" "-ffile-prefix-map=$work/=android/")
 ar=$NDK_BIN/llvm-ar
 
 # Only the xkbcommon headers are needed for the keyboard types in wlr_seat.h.
