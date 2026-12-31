@@ -330,6 +330,7 @@ static void wlcs_attach_new_window(JNIEnv *env, int win_id) {
     int has_origin = wl_test_win_origin_get(win_id, &origin);
 
     ANativeWindow *nw = NULL;
+    int32_t wx = 0, wy = 0;
     pthread_mutex_lock(&g_stage_lock);
     struct wlcs_oronix_server *srv = g_active_srv;
     if (srv) {
@@ -343,6 +344,8 @@ static void wlcs_attach_new_window(JNIEnv *env, int win_id) {
                 sw->y = sy;
                 sw->pos_set = 1;
             }
+            wx = sw->x;
+            wy = sw->y;
             sw->attached = 1;
             sw->z_order = ++srv->z_seq;
             nw = &sw->fake_nw;
@@ -352,6 +355,7 @@ static void wlcs_attach_new_window(JNIEnv *env, int win_id) {
     pthread_mutex_unlock(&g_stage_lock);
 
     if (nw) {
+        wl_test_set_window_stage(win_id, wx, wy, WLCS_STAGE_W, WLCS_STAGE_H);
         /* Focus before attaching target so initial configure carries ACTIVATED once. */
         Java_today_honkai_oronix_WaylandServer_nativeSetFocus(
             env, k_fake_cls, (jint)win_id, JNI_TRUE);
@@ -1129,6 +1133,9 @@ static void wlcs_server_position_window_absolute(WlcsDisplayServer *server,
     }
     pthread_mutex_unlock(&g_stage_lock);
 
+    if (moved_wid > 0) {
+        wl_test_set_window_stage(moved_wid, (int32_t)x, (int32_t)y, WLCS_STAGE_W, WLCS_STAGE_H);
+    }
     if (ptr_sync) {
         pointer_sync_hover(srv, px, py, 1);
     }

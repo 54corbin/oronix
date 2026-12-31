@@ -40,6 +40,12 @@ struct up_capabilities {
 struct up_capabilities up_caps(int id);
 void up_set_caps(int id, struct up_capabilities caps);
 
+struct up_stage {
+    int x, y, w, h, canvas_w, canvas_h;
+};
+struct up_stage up_stage(int id);
+void up_set_stage(int id, struct up_stage stage);
+
 struct up_cmd {
     struct up_cmd *next;
     enum up_op type;
@@ -78,7 +84,7 @@ struct up_ime_state {
     int x, y, width, height;
     const char *surrounding;
 };
-void up_state(int id, bool text, bool popup, const struct up_ime_state *ime);
+void up_state(int id, bool text, bool popup, bool reactive, const struct up_ime_state *ime);
 void up_apply(struct up_cmd *cmd);
 void up_render(void);
 int up_dispatch(void);

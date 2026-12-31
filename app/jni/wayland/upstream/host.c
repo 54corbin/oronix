@@ -7,11 +7,12 @@
 static struct slot {
     int id, pid;
     ANativeWindow *target;
-    bool text, active, popup;
+    bool text, active, popup, reactive;
     int hint, purpose;
     uint32_t session, serial;
     struct up_tile *tiles;
     struct up_capabilities caps;
+    struct up_stage stage;
     uint64_t hud;
 } slots[MAX_WINS];
 static struct up_cmd *head, *tail;
@@ -46,7 +47,7 @@ void up_notify(int id, enum cb_kind kind, const char *str, int a, int b) {
     pthread_mutex_unlock(&g_lock);
 }
 
-void up_state(int id, bool text, bool popup, const struct up_ime_state *ime) {
+void up_state(int id, bool text, bool popup, bool reactive, const struct up_ime_state *ime) {
     pthread_mutex_lock(&g_lock);
     struct slot *s = lookup(id);
     if (s && id) {
@@ -71,6 +72,7 @@ void up_state(int id, bool text, bool popup, const struct up_ime_state *ime) {
         }
         s->active = ime->enabled;
         s->popup = popup;
+        s->reactive = reactive;
     }
     pthread_mutex_unlock(&g_lock);
 }
@@ -308,7 +310,7 @@ static inline int32_t f32_to_i32_round(float x) {
 int wl_desktop_expand_scene_cb(const int32_t *ints, const float *floats, int ncmds,
                                struct wlgpu_comp_layer *out_layers, int cap,
                                int32_t canvas_w, int32_t canvas_h, void *user) {
-    (void)user; (void)canvas_w; (void)canvas_h;
+    (void)user;
     if (!ints || !floats || !out_layers || ncmds <= 0 || cap <= 0) return 0;
     if (ncmds > WLGPU_SCENE_MAX_INPUT_LAYERS) ncmds = WLGPU_SCENE_MAX_INPUT_LAYERS;
 
@@ -327,6 +329,7 @@ int wl_desktop_expand_scene_cb(const int32_t *ints, const float *floats, int ncm
     }
 
     int n = 0;
+    bool stage_changed = false;
     pthread_mutex_lock(&g_lock);
     for (int k = 0; k < ncmds && n < cap; k++) {
         int idx = order[k];
@@ -448,6 +451,20 @@ int wl_desktop_expand_scene_cb(const int32_t *ints, const float *floats, int ncm
             struct slot *s = lookup(iv[WLGPU_SCENE_I_TARGET_ID]);
             if (!s) break;
             bool popup = type == WLGPU_SCENE_TYPE_WAYLAND_POPUP;
+            if (!popup && s->tiles && canvas_w > 0 && canvas_h > 0) {
+                struct up_stage next = {
+                    .x = f32_to_i32_round(dst_x),
+                    .y = f32_to_i32_round(dst_y),
+                    .w = f32_to_i32_round(dst_w),
+                    .h = f32_to_i32_round(dst_h),
+                    .canvas_w = canvas_w,
+                    .canvas_h = canvas_h,
+                };
+                if (memcmp(&s->stage, &next, sizeof(next))) {
+                    s->stage = next;
+                    if (g_running && s->reactive) stage_changed = true;
+                }
+            }
             int sub = iv[WLGPU_SCENE_I_SUB_TARGET];
             for (struct up_tile *t = s->tiles; t && n < cap; t = t->next) {
                 if (popup ? (!t->popup || (sub && sub != t->popup)) :
@@ -470,7 +487,28 @@ int wl_desktop_expand_scene_cb(const int32_t *ints, const float *floats, int ncm
         }
     }
     pthread_mutex_unlock(&g_lock);
+    if (stage_changed) wake_server();
     return n;
+}
+
+struct up_stage up_stage(int id) {
+    pthread_mutex_lock(&g_lock);
+    struct slot *s = lookup(id);
+    struct up_stage st = s ? s->stage : (struct up_stage){0};
+    pthread_mutex_unlock(&g_lock);
+    return st;
+}
+
+void up_set_stage(int id, struct up_stage stage) {
+    bool wake = false;
+    pthread_mutex_lock(&g_lock);
+    struct slot *s = lookup(id);
+    if (s && id && memcmp(&s->stage, &stage, sizeof(stage))) {
+        s->stage = stage;
+        wake = g_running && s->reactive;
+    }
+    pthread_mutex_unlock(&g_lock);
+    if (wake) wake_server();
 }
 
 struct up_capabilities up_caps(int id) {

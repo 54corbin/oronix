@@ -287,6 +287,7 @@ struct wl_test_win_origin {
  * a toplevel opens. fd is wl_client_get_fd(); peer address correlates with the
  * client socket's bound local address (getsockname). Pure leaf lock; never calls JNI. */
 void wl_test_window_open(int id, int fd, uint32_t surface_id);
+void wl_test_set_window_stage(int id, int x, int y, int canvas_w, int canvas_h);
 
 void wl_test_win_origin_remove(int win_id);
 int wl_test_win_origin_get(int win_id, struct wl_test_win_origin *out);

@@ -9,7 +9,7 @@ static struct {
     char dir[64], path[96];
     ANativeWindow target;
     sem_t opened, closed, editor, popup, damage;
-    int popup_id, editor_count;
+    int popups[4], npopups, editor_count;
     jlong token;
     int id, truncate_fd;
 } host;
@@ -35,13 +35,17 @@ static void event(JNIEnv *env, jclass cls, jmethodID mid, va_list ap) {
             assert(!sem_post(&host.editor));
         }
     } else if (mid == g_mid_popup_open) {
-        assert(!host.popup_id);
-        host.popup_id = va_arg(ap, jint);
-        assert(host.popup_id > 0 && va_arg(ap, jint) == host.id);
+        int pid = va_arg(ap, jint);
+        assert(pid > 0 && va_arg(ap, jint) == host.id && host.npopups < 4);
+        for (int i = 0; i < host.npopups; i++) assert(host.popups[i] != pid);
+        host.popups[host.npopups++] = pid;
         assert(!sem_post(&host.popup));
     } else if (mid == g_mid_popup_close) {
-        assert(host.popup_id == va_arg(ap, jint));
-        host.popup_id = 0;
+        int pid = va_arg(ap, jint);
+        int idx = -1;
+        for (int i = 0; i < host.npopups; i++) if (host.popups[i] == pid) idx = i;
+        assert(idx >= 0);
+        host.popups[idx] = host.popups[--host.npopups];
         assert(!sem_post(&host.popup));
     } else if (mid == g_mid_desktop_vsync) {
         assert(!sem_post(&host.damage));
@@ -153,13 +157,13 @@ void host_touch(int kind, int x, int y) {
 }
 
 void host_wait_popup(int open) {
-    assert(!sem_wait(&host.popup) && !!host.popup_id == open);
+    assert(!sem_wait(&host.popup) && host.npopups == open);
     if (open) assert(!JNI(DismissPopups)(ENV, host.id)); // ungrabbed
 }
 
 void host_desktop(void) {
     static ANativeWindow sink;
-    host.token = JNI(StreamSinkOpenEx)(ENV, &sink, NULL, 320, 200, 60, WLGPU_SINK_MODE_DESKTOP,
+    host.token = JNI(StreamSinkOpenEx)(ENV, &sink, NULL, 640, 400, 60, WLGPU_SINK_MODE_DESKTOP,
                                       0, wl_test_server_generation());
     int sz[] = {320, 200}, scale = 120, culled = 0;
     unsigned states = 0;
@@ -168,7 +172,27 @@ void host_desktop(void) {
     JNI(DesktopVsync)(ENV, host.token, 123456789);
 }
 
+void host_desktop_place(int x, int y) {
+    int32_t ints[WLGPU_SCENE_INT_STRIDE] = {0};
+    float floats[WLGPU_SCENE_FLOAT_STRIDE] = {0};
+    ints[WLGPU_SCENE_I_TYPE] = WLGPU_SCENE_TYPE_WAYLAND_WINDOW;
+    ints[WLGPU_SCENE_I_TARGET_ID] = host.id;
+    ints[WLGPU_SCENE_I_FLAGS] = WLGPU_SCENE_FLAG_INCLUDE_POPUPS;
+    floats[WLGPU_SCENE_F_DST_X] = (float)x;
+    floats[WLGPU_SCENE_F_DST_Y] = (float)y;
+    floats[WLGPU_SCENE_F_DST_W] = 320.0f;
+    floats[WLGPU_SCENE_F_DST_H] = 200.0f;
+    floats[WLGPU_SCENE_F_ALPHA] = 1.0f;
+    int before = __atomic_load_n(&g_wl_gpu.desk_comp_frame_count, __ATOMIC_ACQUIRE);
+    assert(wl_desktop_submit_scene_c(host.token, ints, floats, 1, 0xff000000u, (uint32_t)(before + 1)));
+    assert(wl_test_wait_desk_frames(before + 1, 1000));
+}
+
 void host_wait_damage(void) {
     assert(!sem_wait(&host.damage));
+}
+
+void host_desktop_close(void) {
     assert(JNI(StreamSinkCloseToken)(ENV, host.token, 1, 150));
+    host.token = 0;
 }

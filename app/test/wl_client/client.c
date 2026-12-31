@@ -49,7 +49,8 @@ static void global(void *data, struct wl_registry *r, uint32_t name, const char 
     } else if (!strcmp(iface, "wl_shm")) {
         c->shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
     } else if (!strcmp(iface, "xdg_wm_base")) {
-        c->wm = wl_registry_bind(r, name, &xdg_wm_base_interface, 1);
+        assert(v >= 3);
+        c->wm = wl_registry_bind(r, name, &xdg_wm_base_interface, 3);
     } else if (!strcmp(iface, "zxdg_decoration_manager_v1")) {
         c->deco_mgr = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
     } else if (!strcmp(iface, "wp_presentation")) {
@@ -264,6 +265,49 @@ static void popup_ack(void *data, struct xdg_surface *x, uint32_t serial) {
     xdg_surface_ack_configure(x, serial);
 }
 
+struct popup_probe {
+    struct client *c;
+    int configured, x, y, w, h, done;
+    uint32_t token;
+};
+
+static void probe_surface_cfg(void *data, struct xdg_surface *x, uint32_t serial) {
+    struct popup_probe *p = data;
+    p->configured++;
+    xdg_surface_ack_configure(x, serial);
+}
+static void probe_popup_cfg(void *data, struct xdg_popup *x, int32_t px, int32_t py,
+                            int32_t pw, int32_t ph) {
+    (void)x;
+    struct popup_probe *p = data;
+    p->x = px; p->y = py; p->w = pw; p->h = ph;
+}
+static void probe_popup_done(void *data, struct xdg_popup *x) {
+    (void)x;
+    ((struct popup_probe *)data)->done++;
+}
+static void probe_popup_repositioned(void *data, struct xdg_popup *x, uint32_t token) {
+    (void)x;
+    ((struct popup_probe *)data)->token = token;
+}
+
+static struct xdg_positioner *make_pos(struct xdg_wm_base *wm, int ax, int ay, int aw, int ah,
+                                       int w, int h, uint32_t anchor, uint32_t gravity,
+                                       uint32_t ca, int reactive) {
+    struct xdg_positioner *pos = xdg_wm_base_create_positioner(wm);
+    xdg_positioner_set_size(pos, w, h);
+    xdg_positioner_set_anchor_rect(pos, ax, ay, aw, ah);
+    xdg_positioner_set_anchor(pos, anchor);
+    xdg_positioner_set_gravity(pos, gravity);
+    xdg_positioner_set_constraint_adjustment(pos, ca);
+    if (reactive) xdg_positioner_set_reactive(pos);
+    return pos;
+}
+
+static void wait_probe_cfg(struct popup_probe *p, int target) {
+    while (p->configured < target) assert(wl_display_dispatch(p->c->display) >= 0);
+}
+
 static void shm_commit(struct client *c, struct wl_surface *s, int w, int h) {
     int fd = memfd_create("paint", MFD_CLOEXEC);
     assert(fd >= 0 && !ftruncate(fd, w*h*4));
@@ -299,6 +343,58 @@ static void fixed_dialog(struct client *c, struct xdg_surface *base, struct xdg_
     assert(c->touch_x == wl_fixed_from_int(20) && c->touch_y == wl_fixed_from_int(18));
     host_touch(4, 174, 120);
 
+    // Centered 120x60 dialog (4x8 shadow) in 480x300 @ 1.5x -> logical bounds [-100..220] x [-70..130].
+    static const struct xdg_surface_listener xs_l = { probe_surface_cfg };
+    static const struct xdg_popup_listener xp_l = {
+        probe_popup_cfg, probe_popup_done, probe_popup_repositioned,
+    };
+    struct popup_probe p1 = { .c = c }, p2 = { .c = c };
+    struct wl_surface *s1 = wl_compositor_create_surface(c->compositor);
+    struct xdg_surface *xs1 = xdg_wm_base_get_xdg_surface(c->wm, s1);
+    struct xdg_positioner *pos1 = make_pos(c->wm, 0, 0, 120, 60, 140, 80,
+        XDG_POSITIONER_ANCHOR_TOP_LEFT, XDG_POSITIONER_GRAVITY_TOP_LEFT,
+        XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y, 0);
+    struct xdg_popup *xp1 = xdg_surface_get_popup(xs1, base, pos1);
+    xdg_surface_add_listener(xs1, &xs_l, &p1);
+    xdg_popup_add_listener(xp1, &xp_l, &p1);
+    xdg_positioner_destroy(pos1);
+    wl_surface_commit(s1);
+    wait_probe_cfg(&p1, 1);
+    assert(p1.x == -100 && p1.y == -70 && p1.w == 140 && p1.h == 80);
+
+    // Reposition with token and slide inside the same SurfaceView bounds.
+    struct xdg_positioner *pos1b = make_pos(c->wm, 0, 0, 120, 60, 110, 80,
+        XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT,
+        XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y, 0);
+    xdg_popup_reposition(xp1, pos1b, 77);
+    xdg_positioner_destroy(pos1b);
+    wait_probe_cfg(&p1, 2);
+    assert(p1.token == 77 && p1.x == 110 && p1.y == 50 && p1.w == 110 && p1.h == 80);
+    shm_commit(c, s1, 110, 80);
+    host_wait_popup(1);
+
+    // Nested popup constrained against the root toplevel's SurfaceView bounds.
+    struct wl_surface *s2 = wl_compositor_create_surface(c->compositor);
+    struct xdg_surface *xs2 = xdg_wm_base_get_xdg_surface(c->wm, s2);
+    struct xdg_positioner *pos2 = make_pos(c->wm, 0, 0, 110, 80, 40, 30,
+        XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT,
+        XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y, 0);
+    struct xdg_popup *xp2 = xdg_surface_get_popup(xs2, xs1, pos2);
+    xdg_surface_add_listener(xs2, &xs_l, &p2);
+    xdg_popup_add_listener(xp2, &xp_l, &p2);
+    xdg_positioner_destroy(pos2);
+    wl_surface_commit(s2);
+    wait_probe_cfg(&p2, 1);
+    assert(p2.x == 70 && p2.y == 50 && p2.w == 40 && p2.h == 30);
+    shm_commit(c, s2, 40, 30);
+    host_wait_popup(2);
+    xdg_popup_destroy(xp2); xdg_surface_destroy(xs2); wl_surface_destroy(s2);
+    sync_client(c);
+    host_wait_popup(1);
+    xdg_popup_destroy(xp1); xdg_surface_destroy(xs1); wl_surface_destroy(s1);
+    sync_client(c);
+    host_wait_popup(0);
+
     xdg_toplevel_set_min_size(top, 480, 180);
     xdg_toplevel_set_max_size(top, 480, 180);
     xdg_surface_set_window_geometry(base, 0, 0, 480, 180);
@@ -310,7 +406,7 @@ static void fixed_dialog(struct client *c, struct xdg_surface *base, struct xdg_
     shm_commit(c, c->surface, 320, 200);
     while (!c->maximized) assert(wl_display_dispatch(c->display) >= 0);
     assert(c->width == 320 && c->height == 200);
-    assert(host_shm_count() == submitted + 3);
+    assert(host_shm_count() == submitted + 5);
     host_bind(320, 200, 120);
 }
 
@@ -373,6 +469,67 @@ static void transitions(struct client *c, struct xdg_surface *parent, struct xdg
     host_desktop();
     shm_commit(c, c->surface, 320, 200); // deliberately no frame or presentation request
     host_wait_damage();
+
+    // Desktop canvas (640x400): window at x=300..620 lets popup cross parent to x=340 (canvas 640).
+    static const struct xdg_surface_listener xs_l = { probe_surface_cfg };
+    static const struct xdg_popup_listener xp_l = {
+        probe_popup_cfg, probe_popup_done, probe_popup_repositioned,
+    };
+    host_desktop_place(300, 100);
+    struct popup_probe pd = { .c = c };
+    struct wl_surface *sd = wl_compositor_create_surface(c->compositor);
+    struct xdg_surface *xsd = xdg_wm_base_get_xdg_surface(c->wm, sd);
+    struct xdg_positioner *posd = make_pos(c->wm, 0, 0, 320, 200, 60, 40,
+        XDG_POSITIONER_ANCHOR_RIGHT, XDG_POSITIONER_GRAVITY_RIGHT,
+        XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y, 1);
+    struct xdg_popup *xpd = xdg_surface_get_popup(xsd, parent, posd);
+    xdg_surface_add_listener(xsd, &xs_l, &pd);
+    xdg_popup_add_listener(xpd, &xp_l, &pd);
+    xdg_positioner_destroy(posd);
+    wl_surface_commit(sd);
+    wait_probe_cfg(&pd, 1);
+    assert(pd.x == 280 && pd.y == 80 && pd.w == 60 && pd.h == 40 && pd.token == 0);
+    shm_commit(c, sd, 60, 40);
+    host_wait_popup(1);
+
+    // Moving desktop window left gives room; reactive popup slides back out without repositioned.
+    host_desktop_place(100, 100);
+    wait_probe_cfg(&pd, 2);
+    assert(pd.x == 320 && pd.y == 80 && pd.token == 0);
+
+    // Offscreen left desktop window (dst_x=-80) constrains left-anchored popup into visible canvas.
+    host_desktop_place(-80, 100);
+    struct xdg_positioner *posd2 = make_pos(c->wm, 0, 0, 320, 200, 60, 40,
+        XDG_POSITIONER_ANCHOR_LEFT, XDG_POSITIONER_GRAVITY_LEFT,
+        XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X, 1);
+    xdg_popup_reposition(xpd, posd2, 91);
+    xdg_positioner_destroy(posd2);
+    wait_probe_cfg(&pd, 3);
+    assert(pd.token == 91 && pd.x == 80 && pd.y == 80);
+
+    xdg_popup_destroy(xpd); xdg_surface_destroy(xsd); wl_surface_destroy(sd);
+    sync_client(c);
+    host_wait_popup(0);
+    host_desktop_close();
+
+    // Desktop -> rootless must clear desktop stage bounds and constrain to rootless 320x200.
+    host_bind(320, 200, 120);
+    sync_client(c);
+    struct popup_probe pr = { .c = c };
+    struct wl_surface *sr = wl_compositor_create_surface(c->compositor);
+    struct xdg_surface *xsr = xdg_wm_base_get_xdg_surface(c->wm, sr);
+    struct xdg_positioner *posr = make_pos(c->wm, 0, 0, 320, 200, 60, 40,
+        XDG_POSITIONER_ANCHOR_RIGHT, XDG_POSITIONER_GRAVITY_RIGHT,
+        XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X, 0);
+    struct xdg_popup *xpr = xdg_surface_get_popup(xsr, parent, posr);
+    xdg_surface_add_listener(xsr, &xs_l, &pr);
+    xdg_popup_add_listener(xpr, &xp_l, &pr);
+    xdg_positioner_destroy(posr);
+    wl_surface_commit(sr);
+    wait_probe_cfg(&pr, 1);
+    assert(pr.x == 260 && pr.y == 80);
+    xdg_popup_destroy(xpr); xdg_surface_destroy(xsr); wl_surface_destroy(sr);
+    sync_client(c);
 }
 
 static void run(int truncate_shm) {

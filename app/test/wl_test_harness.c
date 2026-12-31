@@ -4,6 +4,7 @@
  * remain strictly owned by the compositor service thread.
  */
 #include "wl_test_harness.h"
+#include "upstream/host.h"
 #include <assert.h>
 #include <semaphore.h>
 
@@ -1235,6 +1236,12 @@ int wl_test_win_origin_find_by_client_fd(int client_fd, uint32_t surface_id) {
     }
     pthread_mutex_unlock(&g_origin_lock);
     return win_id;
+}
+
+void wl_test_set_window_stage(int id, int x, int y, int canvas_w, int canvas_h) {
+    up_set_stage(id, (struct up_stage){
+        .x = x, .y = y, .canvas_w = canvas_w, .canvas_h = canvas_h,
+    });
 }
 
 int wl_test_make_memfd(const char *name, size_t sz, uint32_t fill_px) {

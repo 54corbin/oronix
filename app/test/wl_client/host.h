@@ -16,6 +16,8 @@ void host_wait_editor(void);
 void host_touch(int kind, int x, int y);
 void host_wait_popup(int open);
 void host_desktop(void);
+void host_desktop_place(int x, int y);
+void host_desktop_close(void);
 void host_wait_damage(void);
 
 #endif
