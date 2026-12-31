@@ -478,7 +478,9 @@ int commit_root_buffer(struct wl_client *c, struct wl_win *w, struct wl_surf *s,
     uint32_t since = coalesce ? w->mb_ts_ms : now_ms();
     win_mailbox_discard(c, w, w->mb_buf != buf);
     s->has_pending_buf = 0;
-    s->buffer_state = buf ? WL_BUF_COMMITTED : WL_BUF_NONE;
+    /* Replacing an unsubmitted slot does not acquire the current target.
+     * A busy slot retains the start of its retry interval. */
+    if (!coalesce) s->buffer_state = buf ? WL_BUF_COMMITTED : WL_BUF_NONE;
     s->c_bw = buf ? buf->w : 0;
     s->c_bh = buf ? buf->h : 0;
     if (!buf) {

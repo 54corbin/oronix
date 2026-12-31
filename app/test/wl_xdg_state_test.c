@@ -264,6 +264,29 @@ static void test_remap_before_rebind(void) {
     wl_test_teardown_client(0, peer);
 }
 
+static void test_coalesced_rebind(void) {
+    int peer;
+    ANativeWindow nw = {1}, next = {2};
+    struct wl_win *w = map_window(&peer, &nw);
+    wl_test_dispatch_bind(0, 2, G_DMABUF, "zwp_linux_dmabuf_v1", 3, 15);
+    wl_test_create_dmabuf(0, 15, 71, 72, 32, 32, 0x34325258U, 1, 0);
+    wl_test_create_dmabuf(0, 15, 73, 74, 32, 32, 0x34325258U, 1, 0);
+    submit(0);
+    Java_today_honkai_oronix_WaylandServer_nativeDetachSurface(&g_wl_jni_env, g_cls, w->win_id);
+    commit();
+    wl_test_ack_configure(0, SURF);
+    submit(74);
+    bind_target(w, &nw, WIN_FLAG_UNMAXIMIZED);
+    submit(72);
+    bind_target(w, &next, WIN_FLAG_UNMAXIMIZED);
+    assert(w->mb_buf_id == 72 && !g_wl_gpu.cnt_present_try);
+    wl_test_run_pending();
+    wl_test_drain_client_out(0, peer);
+    assert(g_wl_gpu.cnt_present_try == 1 && g_wl_gpu.last_rect.nw == &next);
+    assert(wl_test_count_ev(72, 0) == 1 && wl_test_count_ev(74, 0) == 1);
+    wl_test_teardown_client(0, peer);
+}
+
 static void test_failed_rebind_feedback(void) {
     int peer;
     ANativeWindow nw = {1};
@@ -369,6 +392,37 @@ static void dismiss_during_submit(void) {
         &g_wl_jni_env, g_cls, g_wins[0].win_id));
 }
 
+static void test_popup_remap_with_held_child(void) {
+    int peer;
+    ANativeWindow nw = {1}, next = {2};
+    struct wl_win *w = map_window(&peer, &nw);
+    struct wl_popup *p = popup(40, XDG, 0);
+    wl_test_attach_commit(0, 40, BUF, 0, 0, 0);
+    wl_test_dispatch_bind(0, 2, G_SUBCOMP, "wl_subcompositor", 1, 14);
+    wl_test_dispatch_u32_1(0, 3, 0, 50);
+    wl_test_dispatch_u32_3(0, 14, 1, 51, 50, 40);
+    wl_test_dispatch(0, 51, 5, NULL);
+    wl_test_dispatch(0, 40, 6, NULL);
+    wl_test_run_pending();
+    Java_today_honkai_oronix_WaylandServer_nativeDetachSurface(&g_wl_jni_env, g_cls, w->win_id);
+    wl_test_create_shm_buf(0, 5, 74, 75, 16, 16, 1, 0xffaa3344, 1, 0);
+    wl_test_attach_commit(0, 50, 75, 0, 0, 0);
+    struct wl_surf *child = surf_get(&g_clients[0], 50);
+    wl_test_attach_commit(0, 40, 0, 0, 0, 0);
+    wl_test_run_pending();
+    wl_test_drain_client_out(0, peer);
+    assert(!popup_is_mapped(p) && child->sub->held_buf_id == 75 && !wl_test_count_ev(75, 0));
+    wl_test_dispatch(0, 40, 6, NULL);
+    wl_test_ack_configure(0, 40);
+    wl_test_attach_commit(0, 40, BUF, 0, 0, 0);
+    bind_target(w, &next, WIN_FLAG_UNMAXIMIZED);
+    wl_test_run_pending();
+    wl_test_drain_client_out(0, peer);
+    assert(popup_is_mapped(p) && child->sub_layer && !child->sub->held_buf);
+    assert(wl_test_count_ev(75, 0) == 1);
+    wl_test_teardown_client(0, peer);
+}
+
 static void test_popup_retirement(void) {
     int peer;
     ANativeWindow nw = {1};
@@ -445,9 +499,11 @@ int main(void) {
     test_content_lifetime();
     test_remap_before_rebind();
     test_failed_rebind_feedback();
+    test_coalesced_rebind();
     test_child_joins_after_rebind();
     test_grandchild_replaces_held_buffer();
     test_popup_retirement();
+    test_popup_remap_with_held_child();
     test_decoration_v1();
     puts("xdg_surface serials, mapping and host lifetime passed");
     return 0;

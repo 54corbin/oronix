@@ -194,7 +194,9 @@ static void retire_popup_content(struct wl_popup *p, struct gw_list *det) {
         ptr_clear_saved_for_root(c, p->surf_id);
         struct wl_surf *s = surf_get(c, p->surf_id);
         if (s) {
-            pres_discard_tree(c, s, 1, 0);
+            /* A temporary unmap preserves its children's applied buffers.
+             * Only dismissal ends this popup's presentation lifetime. */
+            pres_discard_tree(c, s, p->done_sent, 0);
             collect_detach_sub_tree(c, s, det, 0);
         }
         if (c->focused_ptr_surf && surf_in_root(c, c->focused_ptr_surf, p->surf_id)) {
