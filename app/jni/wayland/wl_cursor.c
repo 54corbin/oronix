@@ -227,7 +227,7 @@ void cursor_set_surface_locked(struct wl_client *c, uint32_t err_oid,
     } else {
         cursor_on_client_change(c, 1);
     }
-    if (s->committed_frame_cb_n > 0) {
+    if (!frame_cb_queue_empty(&s->committed_frame_cbs)) {
         int vwid = cursor_find_vsync_win_id(c);
         if (vwid > 0) win_request_vsync_locked(find_win(vwid));
     }
@@ -558,10 +558,10 @@ static void cursor_fire_surf_frame_locked(struct wl_client *c, struct wl_win *wi
                                           uint32_t sid, uint32_t time_ms) {
     if (!sid) return;
     struct wl_surf *cs = surf_get(c, sid);
-    if (cs && cs->committed_frame_cb_n > 0) {
+    if (cs && !frame_cb_queue_empty(&cs->committed_frame_cbs)) {
         int vwid = cursor_find_vsync_win_id(c);
         if (vwid == win->win_id || vwid == 0) {
-            frame_cb_fire_list(c, cs->committed_frame_cbs, &cs->committed_frame_cb_n, time_ms);
+            frame_cb_queue_fire(c, &cs->committed_frame_cbs, time_ms);
         }
     }
 }
@@ -587,7 +587,7 @@ static void cursor_sync_one_surf_locked(struct wl_client *c, struct wl_win *win,
     struct wl_surf *cs = surf_get(c, sid);
     if (!cs) return;
     if (send_scale) send_frac_scale(c, cs);
-    if (check_vsync && cs->committed_frame_cb_n > 0) {
+    if (check_vsync && !frame_cb_queue_empty(&cs->committed_frame_cbs)) {
         int vwid = cursor_find_vsync_win_id(c);
         if (vwid == win->win_id || vwid == 0) win_request_vsync_locked(win);
     }
@@ -778,17 +778,17 @@ void cursor_commit_surface(int cidx, struct wl_client *c, struct wl_surf *s,
     if (s->c_pres_n > 0) {
         pres_discard_list(c, s->c_pres_fb, &s->c_pres_n);
     }
-    if (s->pending_frame_cb_n > 0) {
-        if (s->is_cursor) {
-            frame_cb_append_list(c, s->committed_frame_cbs, &s->committed_frame_cb_n,
-                                 s->pending_frame_cbs, &s->pending_frame_cb_n);
-            if (cursor_surf_is_bound_locked(c, s->id)) {
-                int vwid = cursor_find_vsync_win_id(c);
-                if (vwid > 0) win_request_vsync_locked(find_win(vwid));
-            }
-        } else {
-            frame_cb_fire_list(c, s->pending_frame_cbs, &s->pending_frame_cb_n, now_ms());
+    int had_pending = !frame_cb_queue_empty(&s->pending_frame_cbs);
+    if (had_pending) {
+        frame_cb_queue_splice(&s->committed_frame_cbs, &s->pending_frame_cbs);
+    }
+    if (s->is_cursor) {
+        if (had_pending && cursor_surf_is_bound_locked(c, s->id)) {
+            int vwid = cursor_find_vsync_win_id(c);
+            if (vwid > 0) win_request_vsync_locked(find_win(vwid));
         }
+    } else if (!frame_cb_queue_empty(&s->committed_frame_cbs)) {
+        frame_cb_queue_fire(c, &s->committed_frame_cbs, now_ms());
     }
 }
 

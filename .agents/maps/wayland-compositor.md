@@ -26,7 +26,7 @@
 | Protocol | Required behavior |
 | --- | --- |
 | `wl_shm_pool` | Validate signed offset ≥0 and positive width, height and stride before overflow-safe 64-bit bounds checks. Validate resize. Preserve `INVALID_FORMAT`, `INVALID_STRIDE` and `INVALID_FD`. |
-| Surface tree | Keep frame callbacks FIFO (16 fixed slots). Reject nonpositive scale with `INVALID_SCALE`. Flush nested synchronized cached commits on ancestor commit or desync. |
+| Surface tree | Splice pending frame callbacks into the synchronized cache or committed FIFO. Only applied commits can fire. Cancel without done on destruction. Flush nested caches on ancestor commit or desync. Reject nonpositive scale with `INVALID_SCALE`. |
 | Region and pointer | Honor input regions in tree hit tests (16 fixed rectangles, four-way subtract, bounding-box fallback). Clamp confinement to `(x1 - 1) * 256`. Preserve implicit drag grabs and re-hit-test stationary pointers on commit. |
 | `wp_viewporter` | Source coordinates are surface-local 24.8. Avoid dividing by scale twice. Enforce `BAD_SIZE` and `OUT_OF_BUFFER`. |
 | xdg shell and decoration | Validate existing role and buffer, reject cyclic parents, handle `ORPHANED` and configure decorations immediately. |

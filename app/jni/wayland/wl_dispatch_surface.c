@@ -1,5 +1,50 @@
 #include "wlbridge_priv.h"
 
+int frame_cb_queue_push(struct wl_frame_cb_queue *q, uint32_t cb_id) {
+    if (!q || !cb_id) return 0;
+    struct wl_frame_cb_node *node = malloc(sizeof(*node));
+    if (!node) return 0;
+    node->next = NULL;
+    node->id = cb_id;
+    if (q->tail) q->tail->next = node;
+    else q->head = node;
+    q->tail = node;
+    return 1;
+}
+
+void frame_cb_queue_splice(struct wl_frame_cb_queue *dst, struct wl_frame_cb_queue *src) {
+    if (!dst || !src || dst == src || !src->head) return;
+    if (dst->tail) dst->tail->next = src->head;
+    else dst->head = src->head;
+    dst->tail = src->tail;
+    src->head = NULL;
+    src->tail = NULL;
+}
+
+/* NULL time cancels a callback without synthesizing a frame. NULL client
+ * releases local storage only, after the connection is gone. */
+static void frame_cb_drain(struct wl_client *c, struct wl_frame_cb_queue *q, const uint32_t *time_ms) {
+    struct wl_frame_cb_node *n = q->head;
+    *q = (struct wl_frame_cb_queue){0};
+    while (n) {
+        struct wl_frame_cb_node *next = n->next;
+        if (c && c->in_use && !c->dead) {
+            if (time_ms) send_callback_done(c, n->id, *time_ms);
+            else send_delete_id(c, n->id);
+        }
+        free(n);
+        n = next;
+    }
+}
+
+void frame_cb_queue_fire(struct wl_client *c, struct wl_frame_cb_queue *q, uint32_t time_ms) {
+    frame_cb_drain(c, q, &time_ms);
+}
+
+void frame_cb_queue_cancel(struct wl_client *c, struct wl_frame_cb_queue *q) {
+    frame_cb_drain(c, q, NULL);
+}
+
 void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o, uint16_t op, struct rd *r) {
     struct wl_surf *s = (struct wl_surf *)o->ptr;
     if (op == 0) { /* destroy */
@@ -17,7 +62,7 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
             }
             sub_mailbox_discard(c, sub, !c->dead);
             pres_discard_list(c, sub->cached_pres_fb, &sub->cached_pres_n);
-            frame_cb_delete_list(c, sub->cached_frame_cbs, &sub->cached_frame_cb_n);
+            frame_cb_queue_cancel(c, &sub->cached_frame_cbs);
             sub->surf_id = 0;
             sub->parent_id = 0;
             s->sub = NULL;
@@ -55,8 +100,8 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
         cursor_on_surface_destroy(c, s);
         pres_discard_list(c, s->p_pres_fb, &s->p_pres_n);
         pres_discard_list(c, s->c_pres_fb, &s->c_pres_n);
-        frame_cb_delete_list(c, s->pending_frame_cbs, &s->pending_frame_cb_n);
-        frame_cb_delete_list(c, s->committed_frame_cbs, &s->committed_frame_cb_n);
+        frame_cb_queue_cancel(c, &s->pending_frame_cbs);
+        frame_cb_queue_cancel(c, &s->committed_frame_cbs);
         if (s->xdg_surf_id) {
             struct wl_obj *xo = obj_get(c, s->xdg_surf_id);
             if (xo && xo->type == OBJ_XDG_SURFACE && xo->ptr == s) xo->ptr = NULL;
@@ -103,7 +148,9 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
         }
     } else if (op == 3) { /* frame(cb) */
         uint32_t cb = rd_u32(r);
-        if (r->ok && cb) frame_cb_push(c, s->pending_frame_cbs, &s->pending_frame_cb_n, cb);
+        if (r->ok && cb && !frame_cb_queue_push(&s->pending_frame_cbs, cb)) {
+            send_error(c, 1, WL_DISPLAY_ERROR_NO_MEMORY, "oom");
+        }
     } else if (op == 4) { /* set_opaque_region(region?) */
         uint32_t rid = rd_u32(r);
         if (!r->ok) return;
@@ -173,10 +220,7 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
                 sub->has_cached_buf = 1;
                 s->pending_buf = NULL; s->pending_buf_id = 0; s->has_pending_buf = 0;
             }
-            if (s->pending_frame_cb_n > 0) {
-                frame_cb_append_list(c, sub->cached_frame_cbs, &sub->cached_frame_cb_n,
-                                     s->pending_frame_cbs, &s->pending_frame_cb_n);
-            }
+            frame_cb_queue_splice(&sub->cached_frame_cbs, &s->pending_frame_cbs);
             if (had_buf) {
                 if (pbuf == NULL) {
                     pres_discard_list(c, sub->cached_pres_fb, &sub->cached_pres_n);
@@ -497,9 +541,8 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
                 pointer_rehit_test_surf_tree_locked(c, s);
             }
             int need_vsync = (need_pres_vsync && s->c_pres_n > 0) ? 1 : 0;
-            if (s->pending_frame_cb_n > 0) {
-                frame_cb_append_list(c, s->committed_frame_cbs, &s->committed_frame_cb_n,
-                                     s->pending_frame_cbs, &s->pending_frame_cb_n);
+            if (!frame_cb_queue_empty(&s->pending_frame_cbs)) {
+                frame_cb_queue_splice(&s->committed_frame_cbs, &s->pending_frame_cbs);
                 need_vsync = 1;
             }
             if (need_vsync && w->nw) win_request_vsync_locked(w);
@@ -632,9 +675,8 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
                 pointer_rehit_test_surf_tree_locked(c, s);
             }
             int need_vsync = (need_pres_vsync && s->c_pres_n > 0) ? 1 : 0;
-            if (s->pending_frame_cb_n > 0) {
-                frame_cb_append_list(c, s->committed_frame_cbs, &s->committed_frame_cb_n,
-                                     s->pending_frame_cbs, &s->pending_frame_cb_n);
+            if (!frame_cb_queue_empty(&s->pending_frame_cbs)) {
+                frame_cb_queue_splice(&s->committed_frame_cbs, &s->pending_frame_cbs);
                 need_vsync = 1;
             }
             if (need_vsync && !p->done_sent && popup_host_nw(p) && g_wins[p->win_idx].in_use) {
@@ -682,9 +724,8 @@ void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj
                 pointer_rehit_test_surf_tree_locked(c, s);
             }
             int need_vsync = (need_pres_vsync && s->c_pres_n > 0) ? 1 : 0;
-            if (s->pending_frame_cb_n > 0) {
-                frame_cb_append_list(c, s->committed_frame_cbs, &s->committed_frame_cb_n,
-                                     s->pending_frame_cbs, &s->pending_frame_cb_n);
+            if (!frame_cb_queue_empty(&s->pending_frame_cbs)) {
+                frame_cb_queue_splice(&s->committed_frame_cbs, &s->pending_frame_cbs);
                 need_vsync = 1;
             }
             if (need_vsync) {

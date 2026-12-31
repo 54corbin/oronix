@@ -245,10 +245,10 @@ enum obj_type {
 };
 
 #define MAX_PRES_FBS 4
-#define WL_MAX_FRAME_CBS 16
 #define WL_MAX_REGION_RECTS 16
 
 /* Standard Wayland core & xdg/viewporter/decoration protocol error codes */
+#define WL_DISPLAY_ERROR_NO_MEMORY                   2U
 #define WL_SHM_ERROR_INVALID_FORMAT                  0U
 #define WL_SHM_ERROR_INVALID_STRIDE                  1U
 #define WL_SHM_ERROR_INVALID_FD                      2U
@@ -364,6 +364,16 @@ struct wl_sub_list {
     int n, cap;
 };
 
+struct wl_frame_cb_node {
+    struct wl_frame_cb_node *next;
+    uint32_t id;
+};
+
+struct wl_frame_cb_queue {
+    struct wl_frame_cb_node *head;
+    struct wl_frame_cb_node *tail;
+};
+
 struct wl_sub {
     uint32_t id;
     uint32_t surf_id;
@@ -376,8 +386,7 @@ struct wl_sub {
     int has_cached_buf;
     struct shm_buf *cached_buf;
     uint32_t cached_buf_id;
-    uint32_t cached_frame_cbs[WL_MAX_FRAME_CBS];
-    int cached_frame_cb_n;
+    struct wl_frame_cb_queue cached_frame_cbs;
     uint32_t cached_pres_fb[MAX_PRES_FBS];
     int cached_pres_n;
     int has_cached_src;
@@ -411,10 +420,8 @@ struct wl_surf {
     int has_pending_buf;
     struct shm_buf *pending_buf;
     uint32_t pending_buf_id;
-    uint32_t pending_frame_cbs[WL_MAX_FRAME_CBS];
-    int pending_frame_cb_n;
-    uint32_t committed_frame_cbs[WL_MAX_FRAME_CBS];
-    int committed_frame_cb_n;
+    struct wl_frame_cb_queue pending_frame_cbs;
+    struct wl_frame_cb_queue committed_frame_cbs;
     uint32_t p_pres_fb[MAX_PRES_FBS];
     int p_pres_n;
     uint32_t c_pres_fb[MAX_PRES_FBS];

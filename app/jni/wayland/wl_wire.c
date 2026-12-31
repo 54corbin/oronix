@@ -304,7 +304,7 @@ void mb_arr(struct msg_buf *m, const void *d, uint32_t len) {
     }
 }
 
-static void send_delete_id(struct wl_client *c, uint32_t id) {
+void send_delete_id(struct wl_client *c, uint32_t id) {
     if (id >= WL_SERVER_ID_START) return; /* server-allocated ids are never delete_id'd */
     struct msg_buf m = {.n = 0};
     mb_u32(&m, id);
@@ -316,67 +316,6 @@ void send_callback_done(struct wl_client *c, uint32_t cb_id, uint32_t data) {
     mb_u32(&m, data);
     wl_send_raw(c, cb_id, 0, m.b, m.n, -1); /* wl_callback.done */
     send_delete_id(c, cb_id);
-}
-
-void frame_cb_push(struct wl_client *c, uint32_t *ids, int *n, uint32_t cb_id) {
-    if (!ids || !n || !cb_id) return;
-    if (*n < 0) *n = 0;
-    if (*n >= WL_MAX_FRAME_CBS) {
-        uint32_t oldest = ids[0];
-        memmove(&ids[0], &ids[1], (size_t)(WL_MAX_FRAME_CBS - 1) * sizeof(uint32_t));
-        *n = WL_MAX_FRAME_CBS - 1;
-        if (oldest && c && c->in_use && !c->dead) {
-            send_callback_done(c, oldest, now_ms());
-        }
-    }
-    ids[(*n)++] = cb_id;
-}
-
-void frame_cb_append_list(struct wl_client *c, uint32_t *dst, int *dst_n,
-                          uint32_t *src, int *src_n) {
-    if (!dst || !dst_n || !src || !src_n || *src_n <= 0) return;
-    if (dst == src) return;
-    int cnt = *src_n;
-    if (cnt > WL_MAX_FRAME_CBS) cnt = WL_MAX_FRAME_CBS;
-    *src_n = 0;
-    for (int i = 0; i < cnt; i++) {
-        if (src[i]) frame_cb_push(c, dst, dst_n, src[i]);
-    }
-}
-
-void frame_cb_take_list(uint32_t *out, int *out_n, uint32_t *src, int *src_n) {
-    if (!out || !out_n) return;
-    *out_n = 0;
-    if (!src || !src_n || *src_n <= 0) return;
-    int cnt = *src_n;
-    if (cnt > WL_MAX_FRAME_CBS) cnt = WL_MAX_FRAME_CBS;
-    for (int i = 0; i < cnt; i++) out[i] = src[i];
-    *out_n = cnt;
-    *src_n = 0;
-}
-
-void frame_cb_fire_list(struct wl_client *c, uint32_t *ids, int *n, uint32_t time_ms) {
-    if (!ids || !n) return;
-    int cnt = *n;
-    if (cnt <= 0) { *n = 0; return; }
-    if (cnt > WL_MAX_FRAME_CBS) cnt = WL_MAX_FRAME_CBS;
-    *n = 0;
-    if (!c || !c->in_use || c->dead) return;
-    for (int i = 0; i < cnt; i++) {
-        if (ids[i]) send_callback_done(c, ids[i], time_ms);
-    }
-}
-
-void frame_cb_delete_list(struct wl_client *c, uint32_t *ids, int *n) {
-    if (!ids || !n) return;
-    int cnt = *n;
-    if (cnt <= 0) { *n = 0; return; }
-    if (cnt > WL_MAX_FRAME_CBS) cnt = WL_MAX_FRAME_CBS;
-    *n = 0;
-    if (!c || !c->in_use || c->dead) return;
-    for (int i = 0; i < cnt; i++) {
-        if (ids[i]) send_delete_id(c, ids[i]);
-    }
 }
 
 void send_pres_discarded(struct wl_client *c, uint32_t fb_id) {

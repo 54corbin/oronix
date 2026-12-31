@@ -4,8 +4,9 @@
  *            format error code (0 vs 1), wl_shm_pool.resize bounds, and SHM SIGBUS error code.
  *   Suite 2: Nested wl_subsurface sync parent + desync grandchild cached state & position,
  *            desync parent + sync grandchild isolation, and set_desync propagation.
- *   Suite 3: wl_surface.frame multi-callback array (FIFO order, back-to-back commits,
- *            sync subsurface cache merge, overflow graceful flush, and destroy delete_id).
+ *   Suite 3: wl_surface.frame unbounded FIFO queue (16/17/18/33 pre-commit zero-done,
+ *            multi-commit FIFO, nested sync/desync merge, cancel/destroy/disconnect,
+ *            apply_sub_cached failure branches, cursor/unassigned commit, and OOM error).
  *   Suite 4: wl_surface.set_buffer_scale(scale <= 0) WL_SURFACE_ERROR_INVALID_SCALE (0).
  *   Suite 5: Multi-rectangle wl_region (add, exact 4-way subtract, >16 overflow bbox fallback,
  *            and subsurface partial input-region fall-through to parent).
@@ -19,6 +20,40 @@
 #include "wl_test_harness.h"
 #include <assert.h>
 #include <limits.h>
+
+/* Deterministic malloc/free wrapper for OOM injection and exact node leak tracking. */
+void *__real_malloc(size_t);
+void __real_free(void *);
+
+static int g_fail_next_malloc = 0;
+static int g_track_mallocs = 0;
+static void *g_tracked_ptrs[512];
+static int g_tracked_count = 0;
+
+void *__wrap_malloc(size_t n) {
+    if (g_fail_next_malloc) {
+        g_fail_next_malloc = 0;
+        return NULL;
+    }
+    void *p = __real_malloc(n);
+    if (p && g_track_mallocs && n == sizeof(struct wl_frame_cb_node)) {
+        assert(g_tracked_count < (int)(sizeof(g_tracked_ptrs) / sizeof(g_tracked_ptrs[0])));
+        g_tracked_ptrs[g_tracked_count++] = p;
+    }
+    return p;
+}
+
+void __wrap_free(void *p) {
+    if (p && g_tracked_count > 0) {
+        for (int i = 0; i < g_tracked_count; i++) {
+            if (g_tracked_ptrs[i] == p) {
+                g_tracked_ptrs[i] = g_tracked_ptrs[--g_tracked_count];
+                break;
+            }
+        }
+    }
+    __real_free(p);
+}
 
 enum {
     OID_REG        = 2,
@@ -417,10 +452,68 @@ static void test_suite2_nested_subsurface_commits(void) {
 }
 
 /* ============================================================================
- * Suite 3: wl_surface.frame multi-callback array
+ * Suite 3: wl_surface.frame unbounded FIFO queue
  * ============================================================================ */
 
+static int g_hook_destroy_cidx = -1;
+static uint32_t g_hook_destroy_sid = 0;
+
+static int hook_destroy_surf_on_present_shm(struct wlgpu_win *gw, uint32_t expected_gen,
+                                            const uint8_t *src_base, uint32_t src_stride,
+                                            uint32_t bw, uint32_t bh, int opaque) {
+    (void)gw; (void)expected_gen; (void)src_base; (void)src_stride;
+    (void)bw; (void)bh; (void)opaque;
+    if (g_hook_destroy_cidx >= 0 && g_hook_destroy_sid != 0) {
+        uint32_t sid = g_hook_destroy_sid;
+        int cidx = g_hook_destroy_cidx;
+        g_hook_destroy_sid = 0;
+        pthread_mutex_lock(&g_lock);
+        dispatch_msg(cidx, sid, 0, NULL, 0); /* wl_surface.destroy while g_lock was dropped */
+        pthread_mutex_unlock(&g_lock);
+    }
+    return 1;
+}
+
+static void assert_no_done_in_range(uint32_t base, uint32_t count) {
+    for (uint32_t i = 0; i < count; i++) {
+        assert(wl_test_find_ev(base + i, 0, 0) < 0);
+    }
+}
+
+static void assert_no_delete_in_range(uint32_t base, uint32_t count) {
+    for (uint32_t i = 0; i < count; i++) {
+        assert(find_delete_id(base + i, 0) < 0);
+    }
+}
+
+static void assert_done_fifo_once(uint32_t base, uint32_t count, uint32_t expected_ms) {
+    int prev = -1;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t cb = base + i;
+        assert(wl_test_count_ev(cb, 0) == 1);
+        int idx = wl_test_find_ev(cb, 0, 0);
+        assert(idx > prev);
+        assert(g_wl_evs[idx].args[0] == expected_ms);
+        assert(find_delete_id(cb, idx) > idx);
+        prev = idx;
+    }
+}
+
+static void assert_cancelled_no_done(uint32_t base, uint32_t count) {
+    int prev_del = -1;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t cb = base + i;
+        assert(wl_test_find_ev(cb, 0, 0) < 0);
+        int di = find_delete_id(cb, 0);
+        assert(di > prev_del);
+        prev_del = di;
+    }
+}
+
 static void test_suite3_multi_frame_callbacks(void) {
+    g_tracked_count = 0;
+    g_track_mallocs = 1;
+
     wl_test_reset_server_state();
     wl_test_gpu_enable_mock(1);
     int peer = -1;
@@ -433,119 +526,350 @@ static void test_suite3_multi_frame_callbacks(void) {
     wl_test_drain_client_out(cidx, peer);
     wl_test_clear_evs();
 
-    /* 3a. Three consecutive wl_surface.frame() before a single commit -> all 3 fire in FIFO order on VSync */
-    wl_test_send_u32_1(cidx, 20, 3, 601);
-    wl_test_send_u32_1(cidx, 20, 3, 602);
-    wl_test_send_u32_1(cidx, 20, 3, 603);
-    wl_test_send_req(cidx, 20, 6, NULL); /* commit */
+    /* 3a. 16, 17, 18, and 33 requests: ZERO done before commit and before VSync;
+     *     one legal VSync fires all in strict FIFO order once; next VSync fires none. */
+    const uint32_t counts[] = { 16U, 17U, 18U, 33U };
+    for (size_t k = 0; k < sizeof(counts) / sizeof(counts[0]); k++) {
+        uint32_t n = counts[k];
+        uint32_t base = 600U + (uint32_t)k * 100U;
+        uint32_t ts = 1000U + (uint32_t)k * 100U;
 
-    wl_test_drain_client_out(cidx, peer);
-    assert(wl_test_find_ev(601, 0, 0) < 0);
-    assert(wl_test_find_ev(602, 0, 0) < 0);
-    assert(wl_test_find_ev(603, 0, 0) < 0);
+        wl_test_clear_evs();
+        for (uint32_t i = 0; i < n; i++) {
+            wl_test_send_u32_1(cidx, 20, 3, base + i);
+        }
+        wl_test_drain_client_out(cidx, peer);
+        assert_no_done_in_range(base, n);
+        assert_no_delete_in_range(base, n);
+        assert(frame_cb_queue_empty(&surf_get(&g_clients[cidx], 20)->committed_frame_cbs));
 
-    Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, w->win_id, 1234LL * 1000000LL);
-    wl_test_drain_client_out(cidx, peer);
-    int i1 = wl_test_find_ev(601, 0, 0);
-    int i2 = wl_test_find_ev(602, 0, 0);
-    int i3 = wl_test_find_ev(603, 0, 0);
-    assert(i1 >= 0 && i2 > i1 && i3 > i2);
-    assert(g_wl_evs[i1].args[0] == 1234U);
-    assert(g_wl_evs[i2].args[0] == 1234U);
-    assert(g_wl_evs[i3].args[0] == 1234U);
-    assert(find_delete_id(601, i1) > i1);
-    assert(find_delete_id(602, i2) > i2);
-    assert(find_delete_id(603, i3) > i3);
-    assert(surf_get(&g_clients[cidx], 20)->committed_frame_cb_n == 0);
+        /* VSync before commit MUST NOT fire pending callbacks */
+        Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, w->win_id, (jlong)(ts - 16U) * 1000000LL);
+        wl_test_drain_client_out(cidx, peer);
+        assert_no_done_in_range(base, n);
 
-    /* 3b. Back-to-back commits before VSync accumulate all callbacks without dropping earlier ones */
+        /* Commit promotes pending -> committed; still zero done until VSync */
+        wl_test_send_req(cidx, 20, 6, NULL);
+        wl_test_drain_client_out(cidx, peer);
+        assert_no_done_in_range(base, n);
+        assert(frame_cb_queue_empty(&surf_get(&g_clients[cidx], 20)->pending_frame_cbs));
+        assert(!frame_cb_queue_empty(&surf_get(&g_clients[cidx], 20)->committed_frame_cbs));
+
+        /* One legal VSync fires all n callbacks in FIFO order once */
+        Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, w->win_id, (jlong)ts * 1000000LL);
+        wl_test_drain_client_out(cidx, peer);
+        assert_done_fifo_once(base, n, ts);
+        assert(frame_cb_queue_empty(&surf_get(&g_clients[cidx], 20)->committed_frame_cbs));
+        assert(g_tracked_count == 0);
+
+        /* Second VSync MUST NOT repeat any callback */
+        wl_test_clear_evs();
+        Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, w->win_id, (jlong)(ts + 16U) * 1000000LL);
+        wl_test_drain_client_out(cidx, peer);
+        assert(g_wl_nevs == 0);
+    }
+
+    /* 3b. Cross-multiple-commit ordering (>16 total): 10 + 15 + 10 = 35 callbacks across 3 commits */
     wl_test_clear_evs();
-    wl_test_send_u32_1(cidx, 20, 3, 611);
+    for (uint32_t i = 0; i < 10U; i++) wl_test_send_u32_1(cidx, 20, 3, 1100U + i);
     wl_test_send_req(cidx, 20, 6, NULL);
-    wl_test_send_u32_1(cidx, 20, 3, 612);
-    wl_test_send_u32_1(cidx, 20, 3, 613);
+    for (uint32_t i = 10U; i < 25U; i++) wl_test_send_u32_1(cidx, 20, 3, 1100U + i);
+    wl_test_send_req(cidx, 20, 6, NULL);
+    for (uint32_t i = 25U; i < 35U; i++) wl_test_send_u32_1(cidx, 20, 3, 1100U + i);
     wl_test_send_req(cidx, 20, 6, NULL);
     wl_test_drain_client_out(cidx, peer);
-    assert(wl_test_find_ev(611, 0, 0) < 0);
-    assert(wl_test_find_ev(612, 0, 0) < 0);
-    assert(wl_test_find_ev(613, 0, 0) < 0);
+    assert_no_done_in_range(1100U, 35U);
 
     Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, w->win_id, 2345LL * 1000000LL);
     wl_test_drain_client_out(cidx, peer);
-    i1 = wl_test_find_ev(611, 0, 0);
-    i2 = wl_test_find_ev(612, 0, 0);
-    i3 = wl_test_find_ev(613, 0, 0);
-    assert(i1 >= 0 && i2 > i1 && i3 > i2);
-    assert(g_wl_evs[i1].args[0] == 2345U && g_wl_evs[i2].args[0] == 2345U && g_wl_evs[i3].args[0] == 2345U);
+    assert_done_fifo_once(1100U, 35U, 2345U);
+    assert(g_tracked_count == 0);
+    wl_test_clear_evs();
+    Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, w->win_id, 2361LL * 1000000LL);
+    wl_test_drain_client_out(cidx, peer);
+    assert(g_wl_nevs == 0);
 
-    /* 3c. Sync subsurface caches multiple frame callbacks across commits and delivers all on parent commit + VSync */
+    /* 3c. Nested sync subsurfaces (T -> sync P -> desync G & sync S) + ancestor commit + effective desync */
     wl_test_clear_evs();
     wl_test_send_u32_1(cidx, OID_COMP, 0, 30);
-    wl_test_send_u32_3(cidx, OID_SUBCOMP, 1, 31, 30, 20);
-    wl_test_send_u32_1(cidx, 30, 3, 621);
-    wl_test_send_u32_1(cidx, 30, 3, 622);
+    wl_test_send_u32_3(cidx, OID_SUBCOMP, 1, 31, 30, 20); /* P: sync under T */
+    wl_test_send_u32_1(cidx, OID_COMP, 0, 32);
+    wl_test_send_u32_3(cidx, OID_SUBCOMP, 1, 33, 32, 30); /* G: under P */
+    wl_test_send_req(cidx, 33, 5, NULL);                  /* G: set_desync (effectively sync via P) */
+    wl_test_send_u32_1(cidx, OID_COMP, 0, 34);
+    wl_test_send_u32_3(cidx, OID_SUBCOMP, 1, 35, 34, 30); /* S: sync under P */
     wl_test_send_req(cidx, 30, 6, NULL);
-    wl_test_send_u32_1(cidx, 30, 3, 623);
+    wl_test_send_req(cidx, 20, 6, NULL); /* commit tree stacks */
+
+    /* Queue >16 callbacks across multiple commits on P (17), G (19), and S (18) */
+    for (uint32_t i = 0; i < 10U; i++) wl_test_send_u32_1(cidx, 32, 3, 1200U + i);
+    wl_test_send_req(cidx, 32, 6, NULL);
+    for (uint32_t i = 10U; i < 19U; i++) wl_test_send_u32_1(cidx, 32, 3, 1200U + i);
+    wl_test_send_req(cidx, 32, 6, NULL);
+
+    for (uint32_t i = 0; i < 9U; i++) wl_test_send_u32_1(cidx, 34, 3, 1300U + i);
+    wl_test_send_req(cidx, 34, 6, NULL);
+    for (uint32_t i = 9U; i < 18U; i++) wl_test_send_u32_1(cidx, 34, 3, 1300U + i);
+    wl_test_send_req(cidx, 34, 6, NULL);
+
+    for (uint32_t i = 0; i < 8U; i++) wl_test_send_u32_1(cidx, 30, 3, 1400U + i);
     wl_test_send_req(cidx, 30, 6, NULL);
-    wl_test_send_req(cidx, 20, 6, NULL); /* parent commit promotes all 3 to committed_frame_cbs */
+    for (uint32_t i = 8U; i < 17U; i++) wl_test_send_u32_1(cidx, 30, 3, 1400U + i);
+    wl_test_send_req(cidx, 30, 6, NULL);
+
+    /* VSync before root T commit MUST NOT fire any cached callbacks */
     wl_test_drain_client_out(cidx, peer);
-    assert(wl_test_find_ev(621, 0, 0) < 0);
-    assert(wl_test_find_ev(622, 0, 0) < 0);
-    assert(wl_test_find_ev(623, 0, 0) < 0);
+    wl_test_clear_evs();
+    Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, w->win_id, 3400LL * 1000000LL);
+    wl_test_drain_client_out(cidx, peer);
+    assert_no_done_in_range(1200U, 19U);
+    assert_no_done_in_range(1300U, 18U);
+    assert_no_done_in_range(1400U, 17U);
+
+    /* Root T commit promotes P, G, S caches in order; VSync fires every callback once */
+    wl_test_send_req(cidx, 20, 6, NULL);
+    wl_test_drain_client_out(cidx, peer);
+    assert_no_done_in_range(1200U, 19U);
+    assert_no_done_in_range(1300U, 18U);
+    assert_no_done_in_range(1400U, 17U);
 
     Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, w->win_id, 3456LL * 1000000LL);
     wl_test_drain_client_out(cidx, peer);
-    i1 = wl_test_find_ev(621, 0, 0);
-    i2 = wl_test_find_ev(622, 0, 0);
-    i3 = wl_test_find_ev(623, 0, 0);
-    assert(i1 >= 0 && i2 > i1 && i3 > i2);
-    assert(g_wl_evs[i1].args[0] == 3456U && g_wl_evs[i2].args[0] == 3456U && g_wl_evs[i3].args[0] == 3456U);
+    assert_done_fifo_once(1400U, 17U, 3456U);
+    assert_done_fifo_once(1200U, 19U, 3456U);
+    assert_done_fifo_once(1300U, 18U, 3456U);
+    assert(g_tracked_count == 0);
 
-    /* 3d. Overflow past WL_MAX_FRAME_CBS (16): oldest callbacks flush gracefully (no leak/drop),
-     *     remaining 16 fire in order on VSync */
     wl_test_clear_evs();
-    for (uint32_t cb = 700; cb < 700 + WL_MAX_FRAME_CBS + 2; cb++) {
-        wl_test_send_u32_1(cidx, 20, 3, cb);
+    Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, w->win_id, 3472LL * 1000000LL);
+    wl_test_drain_client_out(cidx, peer);
+    assert(g_wl_nevs == 0);
+
+    /* Effective set_desync on P promotes desync grandchild G without prematurely applying sync S */
+    wl_test_clear_evs();
+    for (uint32_t i = 0; i < 18U; i++) wl_test_send_u32_1(cidx, 32, 3, 1500U + i);
+    wl_test_send_req(cidx, 32, 6, NULL); /* cached on G */
+    for (uint32_t i = 0; i < 18U; i++) wl_test_send_u32_1(cidx, 34, 3, 1550U + i);
+    wl_test_send_req(cidx, 34, 6, NULL); /* cached on S */
+    wl_test_send_req(cidx, 31, 5, NULL); /* P: set_desync -> G promoted, S stays cached */
+    wl_test_drain_client_out(cidx, peer);
+    assert_no_done_in_range(1500U, 18U);
+    assert_no_done_in_range(1550U, 18U);
+
+    Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, w->win_id, 3500LL * 1000000LL);
+    wl_test_drain_client_out(cidx, peer);
+    assert_done_fifo_once(1500U, 18U, 3500U);
+    assert_no_done_in_range(1550U, 18U);
+
+    /* Commit P -> promotes sync child S -> fires on next VSync */
+    wl_test_clear_evs();
+    wl_test_send_req(cidx, 30, 6, NULL);
+    Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, w->win_id, 3516LL * 1000000LL);
+    wl_test_drain_client_out(cidx, peer);
+    assert_done_fifo_once(1550U, 18U, 3516U);
+    assert(g_tracked_count == 0);
+
+    /* 3d. Cancel/destroy on live connection:
+     *     sub_free_cached (wl_subsurface.destroy) MUST NOT fire done for unapplied cached callbacks,
+     *     and MUST emit delete_id; wl_surface.destroy deletes pending, committed, and cached without done. */
+    wl_test_clear_evs();
+    wl_test_send_u32_1(cidx, OID_COMP, 0, 50);
+    wl_test_send_u32_3(cidx, OID_SUBCOMP, 1, 51, 50, 20); /* sync sub */
+    for (uint32_t i = 0; i < 20U; i++) wl_test_send_u32_1(cidx, 50, 3, 1600U + i);
+    wl_test_send_req(cidx, 50, 6, NULL); /* cached only, never applied */
+    wl_test_send_req(cidx, 51, 0, NULL); /* wl_subsurface.destroy -> sub_free_cached */
+    wl_test_drain_client_out(cidx, peer);
+    assert_cancelled_no_done(1600U, 20U);
+    assert(g_tracked_count == 0);
+    wl_test_send_req(cidx, 50, 0, NULL); /* destroy surface 50 */
+
+    wl_test_clear_evs();
+    wl_test_send_u32_1(cidx, OID_COMP, 0, 52);
+    wl_test_send_u32_3(cidx, OID_SUBCOMP, 1, 53, 52, 20);
+    for (uint32_t i = 0; i < 18U; i++) wl_test_send_u32_1(cidx, 52, 3, 1700U + i);
+    wl_test_send_req(cidx, 52, 6, NULL);
+    wl_test_send_req(cidx, 20, 6, NULL); /* 1700..1717 committed */
+    for (uint32_t i = 0; i < 18U; i++) wl_test_send_u32_1(cidx, 52, 3, 1720U + i);
+    wl_test_send_req(cidx, 52, 6, NULL); /* 1720..1737 cached */
+    for (uint32_t i = 0; i < 18U; i++) wl_test_send_u32_1(cidx, 52, 3, 1740U + i); /* 1740..1757 pending */
+    wl_test_send_req(cidx, 52, 0, NULL); /* wl_surface.destroy(52) */
+    wl_test_drain_client_out(cidx, peer);
+    assert_cancelled_no_done(1720U, 18U);
+    assert_cancelled_no_done(1740U, 18U);
+    assert_cancelled_no_done(1700U, 18U);
+    assert(g_tracked_count == 0);
+    /* Destroying wl_subsurface afterwards must not fire or re-delete cached callbacks */
+    wl_test_clear_evs();
+    wl_test_send_req(cidx, 53, 0, NULL);
+    wl_test_drain_client_out(cidx, peer);
+    assert_no_done_in_range(1720U, 18U);
+    assert_no_delete_in_range(1720U, 18U);
+
+    /* 3e. Unassigned & cursor surface commit paths:
+     *     unassigned surface does NOT fire before commit, fires in FIFO order on commit via committed;
+     *     cursor surface queues into committed on commit and fires on VSync once. */
+    wl_test_clear_evs();
+    wl_test_send_u32_1(cidx, OID_COMP, 0, 90);
+    for (uint32_t i = 0; i < 20U; i++) wl_test_send_u32_1(cidx, 90, 3, 1800U + i);
+    wl_test_drain_client_out(cidx, peer);
+    assert_no_done_in_range(1800U, 20U);
+    wl_test_send_req(cidx, 90, 6, NULL); /* commit -> pending->committed->fire */
+    wl_test_drain_client_out(cidx, peer);
+    assert_done_fifo_once(1800U, 20U, g_wl_evs[wl_test_find_ev(1800U, 0, 0)].args[0]);
+    assert(frame_cb_queue_empty(&surf_get(&g_clients[cidx], 90)->committed_frame_cbs));
+    assert(g_tracked_count == 0);
+    wl_test_clear_evs();
+    wl_test_send_req(cidx, 90, 6, NULL); /* second commit with no frame -> zero done */
+    wl_test_drain_client_out(cidx, peer);
+    assert(g_wl_nevs == 0);
+
+    Java_today_honkai_oronix_WaylandServer_nativeSetSoftCursor(&g_wl_jni_env, g_cls, w->win_id, JNI_TRUE);
+    wl_test_run_pending();
+    uint32_t enter_ser = g_clients[cidx].ptr_enter_serial;
+    assert(enter_ser != 0);
+    wl_test_send_u32_1(cidx, OID_COMP, 0, 91);
+    {
+        struct msg_buf m = {.n = 0};
+        mb_u32(&m, enter_ser); mb_u32(&m, 91); mb_i32(&m, 0); mb_i32(&m, 0);
+        wl_test_send_req(cidx, OID_PTR, 0, &m); /* wl_pointer.set_cursor */
     }
+    wl_test_drain_client_out(cidx, peer);
+    wl_test_clear_evs();
+    for (uint32_t i = 0; i < 20U; i++) wl_test_send_u32_1(cidx, 91, 3, 1850U + i);
+    wl_test_drain_client_out(cidx, peer);
+    assert_no_done_in_range(1850U, 20U);
+    wl_test_send_req(cidx, 91, 6, NULL);
+    wl_test_drain_client_out(cidx, peer);
+    assert_no_done_in_range(1850U, 20U);
+    Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, w->win_id, 4100LL * 1000000LL);
+    wl_test_drain_client_out(cidx, peer);
+    assert_done_fifo_once(1850U, 20U, 4100U);
+    assert(g_tracked_count == 0);
+    wl_test_clear_evs();
+    Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, w->win_id, 4116LL * 1000000LL);
+    wl_test_drain_client_out(cidx, peer);
+    assert(g_wl_nevs == 0);
+
+    /* 3f. apply_sub_cached post-unlock surface destroy (client alive) -> delete_id, zero done, zero leak */
+    wl_test_create_shm_buf(cidx, OID_SHM, 100, 101, 32, 32, 0, 0xFF112233U, 1, 1);
+    wl_test_send_u32_1(cidx, OID_COMP, 0, 92);
+    wl_test_send_u32_3(cidx, OID_SUBCOMP, 1, 93, 92, 20);
     wl_test_send_req(cidx, 20, 6, NULL);
     wl_test_drain_client_out(cidx, peer);
-    assert(wl_test_find_ev(700, 0, 0) >= 0 && find_delete_id(700, 0) >= 0);
-    assert(wl_test_find_ev(701, 0, 0) >= 0 && find_delete_id(701, 0) >= 0);
-    assert(wl_test_find_ev(702, 0, 0) < 0);
-
-    Java_today_honkai_oronix_WaylandServer_nativeVsync(&g_wl_jni_env, g_cls, w->win_id, 4567LL * 1000000LL);
-    wl_test_drain_client_out(cidx, peer);
-    int prev = -1;
-    for (uint32_t cb = 702; cb < 700 + WL_MAX_FRAME_CBS + 2; cb++) {
-        int idx = wl_test_find_ev(cb, 0, 0);
-        assert(idx > prev);
-        assert(g_wl_evs[idx].args[0] == 4567U);
-        assert(find_delete_id(cb, idx) > idx);
-        prev = idx;
-    }
-
-    /* 3e. wl_surface.destroy deletes pending, committed, and cached frame callback IDs without firing done */
     wl_test_clear_evs();
-    wl_test_send_u32_1(cidx, 30, 3, 750);
-    wl_test_send_req(cidx, 30, 6, NULL); /* cached on sync sub 30 */
-    wl_test_send_req(cidx, 20, 6, NULL); /* committed on sub 30 */
-    wl_test_send_u32_1(cidx, 30, 3, 751);
-    wl_test_send_req(cidx, 30, 6, NULL); /* cached on sub 30 */
-    wl_test_send_u32_1(cidx, 30, 3, 752); /* pending on sub 30 */
-    wl_test_send_req(cidx, 30, 0, NULL); /* wl_surface.destroy(30) */
+    for (uint32_t i = 0; i < 6U; i++) wl_test_send_u32_1(cidx, 92, 3, 1900U + i);
+    wl_test_attach_commit(cidx, 92, 101, 0, 0, 1); /* cached */
+    g_hook_destroy_cidx = cidx;
+    g_hook_destroy_sid = 92;
+    g_wl_gpu.ops.on_present_shm = hook_destroy_surf_on_present_shm;
+    wl_test_send_req(cidx, 20, 6, NULL); /* apply_sub_cached -> present_sub_buffer unlocks -> destroys 92 */
+    g_wl_gpu.ops.on_present_shm = NULL;
     wl_test_drain_client_out(cidx, peer);
-    assert(wl_test_find_ev(750, 0, 0) < 0 && find_delete_id(750, 0) >= 0);
-    assert(wl_test_find_ev(751, 0, 0) < 0 && find_delete_id(751, 0) >= 0);
-    assert(wl_test_find_ev(752, 0, 0) < 0 && find_delete_id(752, 0) >= 0);
-    /* Destroying wl_subsurface afterwards must not fire already-deleted 751 */
-    wl_test_clear_evs();
-    wl_test_send_req(cidx, 31, 0, NULL);
-    wl_test_drain_client_out(cidx, peer);
-    assert(wl_test_find_ev(751, 0, 0) < 0);
+    assert(g_clients[cidx].dead == 0);
+    assert_cancelled_no_done(1900U, 6U);
+    assert(g_tracked_count == 0);
 
     wl_test_teardown_client(cidx, peer);
+    assert(g_tracked_count == 0);
+
+    /* 3g. apply_sub_cached viewport error -> protocol error, zero done, zero leak */
+    wl_test_reset_server_state();
+    wl_test_gpu_enable_mock(1);
+    cidx = wl_test_setup_client(0, &peer);
+    bind_globals(cidx);
+    w = create_mapped_toplevel(cidx, 20, 21, 22, &nw, 800, 600);
+    wl_test_create_shm_buf(cidx, OID_SHM, 100, 101, 16, 16, 0, 0xFF112233U, 1, 1);
+    wl_test_send_u32_1(cidx, OID_COMP, 0, 30);
+    wl_test_send_u32_3(cidx, OID_SUBCOMP, 1, 31, 30, 20);
+    wl_test_send_u32_2(cidx, OID_VIEWPORTER, 1, 32, 30);
+    wl_test_send_req(cidx, 20, 6, NULL);
+    wl_test_drain_client_out(cidx, peer);
+    wl_test_clear_evs();
+    send_viewport_source(cidx, 32, 0, 0, 32 << 8, 32 << 8); /* out of 16x16 buffer */
+    for (uint32_t i = 0; i < 18U; i++) wl_test_send_u32_1(cidx, 30, 3, 2000U + i);
+    wl_test_attach_commit(cidx, 30, 101, 0, 0, 1);
+    wl_test_send_req(cidx, 20, 6, NULL);
+    assert_protocol_error(cidx, peer, 32, WP_VIEWPORT_ERROR_OUT_OF_BUFFER);
+    assert_no_done_in_range(2000U, 18U);
+    assert(g_tracked_count == 0);
+    wl_test_teardown_client(cidx, peer);
+    assert(g_tracked_count == 0);
+
+    /* 3h. apply_sub_cached post-unlock SIGBUS (client dies while unlocked) -> zero done, zero delete_id, zero leak */
+    wl_test_reset_server_state();
+    wl_test_gpu_enable_mock(1);
+    cidx = wl_test_setup_client(0, &peer);
+    bind_globals(cidx);
+    w = create_mapped_toplevel(cidx, 20, 21, 22, &nw, 800, 600);
+    wl_test_create_shm_buf(cidx, OID_SHM, 100, 101, 16, 16, 0, 0xFF112233U, 1, 1);
+    wl_test_send_u32_1(cidx, OID_COMP, 0, 30);
+    wl_test_send_u32_3(cidx, OID_SUBCOMP, 1, 31, 30, 20);
+    wl_test_send_req(cidx, 20, 6, NULL);
+    wl_test_drain_client_out(cidx, peer);
+    wl_test_clear_evs();
+    for (uint32_t i = 0; i < 18U; i++) wl_test_send_u32_1(cidx, 30, 3, 2100U + i);
+    wl_test_attach_commit(cidx, 30, 101, 0, 0, 1);
+    g_wl_gpu.present_shm_rc = -1; /* SIGBUS -> client dies inside present_sub_buffer */
+    wl_test_send_req(cidx, 20, 6, NULL);
+    g_wl_gpu.present_shm_rc = 1;
+    assert_protocol_error(cidx, peer, 101, WL_SHM_ERROR_INVALID_FD);
+    assert_no_done_in_range(2100U, 18U);
+    assert_no_delete_in_range(2100U, 18U);
+    assert(g_tracked_count == 0);
+    wl_test_teardown_client(cidx, peer);
+    assert(g_tracked_count == 0);
+
+    /* 3i. Client disconnect (client_destroy) frees pending, committed, and cached locally (no done/delete_id) */
+    wl_test_reset_server_state();
+    wl_test_gpu_enable_mock(1);
+    cidx = wl_test_setup_client(0, &peer);
+    bind_globals(cidx);
+    w = create_mapped_toplevel(cidx, 20, 21, 22, &nw, 800, 600);
+    wl_test_send_u32_1(cidx, OID_COMP, 0, 30);
+    wl_test_send_u32_3(cidx, OID_SUBCOMP, 1, 31, 30, 20); /* sub id 31 > surf id 30 */
+    wl_test_send_u32_1(cidx, OID_COMP, 0, 45);
+    wl_test_send_u32_3(cidx, OID_SUBCOMP, 1, 40, 45, 20); /* sub id 40 < surf id 45 */
+    wl_test_send_req(cidx, 20, 6, NULL);
+    for (uint32_t i = 0; i < 20U; i++) wl_test_send_u32_1(cidx, 20, 3, 2200U + i);
+    wl_test_send_req(cidx, 20, 6, NULL); /* committed on 20 */
+    for (uint32_t i = 0; i < 20U; i++) wl_test_send_u32_1(cidx, 20, 3, 2220U + i); /* pending on 20 */
+    for (uint32_t i = 0; i < 20U; i++) wl_test_send_u32_1(cidx, 30, 3, 2240U + i);
+    wl_test_send_req(cidx, 30, 6, NULL); /* cached on sub 31 */
+    for (uint32_t i = 0; i < 20U; i++) wl_test_send_u32_1(cidx, 45, 3, 2260U + i);
+    wl_test_send_req(cidx, 45, 6, NULL); /* cached on sub 40 */
+    assert(g_tracked_count == 80);
+    wl_test_drain_client_out(cidx, peer);
+    wl_test_clear_evs();
+    wl_test_teardown_client(cidx, peer); /* client_destroy */
+    assert(g_tracked_count == 0);
+    assert(g_wl_nevs == 0);
+
+    /* 3j. Allocation failure on wl_surface.frame -> WL_DISPLAY_ERROR_NO_MEMORY, zero premature done, zero leak */
+    wl_test_reset_server_state();
+    wl_test_gpu_enable_mock(1);
+    cidx = wl_test_setup_client(0, &peer);
+    bind_globals(cidx);
+    w = create_mapped_toplevel(cidx, 20, 21, 22, &nw, 800, 600);
+    for (uint32_t i = 0; i < 5U; i++) wl_test_send_u32_1(cidx, 20, 3, 2300U + i);
+    wl_test_send_req(cidx, 20, 6, NULL); /* 5 committed */
+    for (uint32_t i = 0; i < 17U; i++) wl_test_send_u32_1(cidx, 20, 3, 2310U + i); /* 17 pending */
+    wl_test_drain_client_out(cidx, peer);
+    wl_test_clear_evs();
+    assert(g_tracked_count == 22);
+
+    g_fail_next_malloc = 1;
+    wl_test_send_u32_1(cidx, 20, 3, 2399U); /* fails malloc -> OOM error, must NOT evict/fire existing cbs */
+    assert(g_fail_next_malloc == 0);
+    assert_protocol_error(cidx, peer, 1, WL_DISPLAY_ERROR_NO_MEMORY);
+    assert_no_done_in_range(2300U, 5U);
+    assert_no_done_in_range(2310U, 17U);
+    assert(wl_test_find_ev(2399U, 0, 0) < 0);
+    wl_test_teardown_client(cidx, peer);
+    assert(g_tracked_count == 0);
+
+    g_track_mallocs = 0;
     assert(g_wl_gpu.live_gws == 0 && g_wl_gpu.live_gbufs == 0);
-    printf("  [PASS] Suite 3: wl_surface.frame multi-callback array, subsurface merge & destroy cleanup\n");
+    printf("  [PASS] Suite 3: wl_surface.frame unbounded FIFO, nested sync/desync, destroy/disconnect & OOM\n");
 }
 
 /* ============================================================================

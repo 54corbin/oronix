@@ -116,6 +116,13 @@ void sync_win_popup_z_orders(int wi);
 void sync_win_popups_scale(struct wl_client *c, struct wl_win *w, int send_scale);
 
 /* wl_dispatch_surface.c */
+static inline int frame_cb_queue_empty(const struct wl_frame_cb_queue *q) {
+    return !q || !q->head;
+}
+int frame_cb_queue_push(struct wl_frame_cb_queue *q, uint32_t cb_id);
+void frame_cb_queue_splice(struct wl_frame_cb_queue *dst, struct wl_frame_cb_queue *src);
+void frame_cb_queue_fire(struct wl_client *c, struct wl_frame_cb_queue *q, uint32_t time_ms);
+void frame_cb_queue_cancel(struct wl_client *c, struct wl_frame_cb_queue *q);
 void dispatch_surface(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o, uint16_t op, struct rd *r);
 void dispatch_xdg(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o, uint16_t op, struct rd *r);
 void dispatch_subcomp(int cidx, struct wl_client *c, uint32_t oid, struct wl_obj *o, uint16_t op, struct rd *r);

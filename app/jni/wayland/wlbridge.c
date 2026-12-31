@@ -305,6 +305,7 @@ void client_destroy(int cidx) {
                 struct wl_sub *sub = (struct wl_sub *)p;
                 sub_mailbox_discard(c, sub, 0);
                 buf_unref(sub->cached_buf);
+                frame_cb_queue_cancel(NULL, &sub->cached_frame_cbs);
                 free(sub);
             } else if (t == OBJ_TEXT_INPUT && p) {
                 struct wl_text_input *ti = (struct wl_text_input *)p;
@@ -318,6 +319,8 @@ void client_destroy(int cidx) {
                 free(s->p_stack.ids);
                 free(s->c_stack.ids);
                 buf_unref(s->pending_buf);
+                frame_cb_queue_cancel(NULL, &s->pending_frame_cbs);
+                frame_cb_queue_cancel(NULL, &s->committed_frame_cbs);
                 free(s);
             } else if (t == OBJ_DMABUF_PARAMS && p) {
                 struct dmabuf_params *dp = (struct dmabuf_params *)p;

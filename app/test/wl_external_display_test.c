@@ -371,11 +371,12 @@ static void test_suite2_zero_cb_vsync_all_9_sites(void) {
     /* Sites 7, 8, 9: nativeAttachSurface checking root subsurface tree, popup tree, and cursor */
     /* Clear root's own committed_frame_cb so ONLY child subsurface 40 has committed_frame_cb! */
     pthread_mutex_lock(&g_lock);
-    surf_get(&g_clients[0], 20)->committed_frame_cb_n = 0;
-    surf_get(&g_clients[0], 31)->committed_frame_cb_n = 0;
-    surf_get(&g_clients[0], 60)->committed_frame_cb_n = 0;
-    assert(surf_get(&g_clients[0], 40)->committed_frame_cb_n == 1 &&
-           surf_get(&g_clients[0], 40)->committed_frame_cbs[0] == 503);
+    frame_cb_queue_cancel(NULL, &surf_get(&g_clients[0], 20)->committed_frame_cbs);
+    frame_cb_queue_cancel(NULL, &surf_get(&g_clients[0], 31)->committed_frame_cbs);
+    frame_cb_queue_cancel(NULL, &surf_get(&g_clients[0], 60)->committed_frame_cbs);
+    assert(surf_get(&g_clients[0], 40)->committed_frame_cbs.head != NULL &&
+           surf_get(&g_clients[0], 40)->committed_frame_cbs.head->id == 503 &&
+           surf_get(&g_clients[0], 40)->committed_frame_cbs.head->next == NULL);
     pthread_mutex_unlock(&g_lock);
 
     /* Site 7: root subsurface tree has 503 -> arms external vsync, zero CB_VSYNC */
@@ -391,11 +392,12 @@ static void test_suite2_zero_cb_vsync_all_9_sites(void) {
     send_req(0, 44, 6, NULL);
     send_req(0, 31, 6, NULL);
     pthread_mutex_lock(&g_lock);
-    surf_get(&g_clients[0], 40)->committed_frame_cb_n = 0;
-    surf_get(&g_clients[0], 42)->committed_frame_cb_n = 0;
-    surf_get(&g_clients[0], 31)->committed_frame_cb_n = 0;
-    assert(surf_get(&g_clients[0], 44)->committed_frame_cb_n == 1 &&
-           surf_get(&g_clients[0], 44)->committed_frame_cbs[0] == 508);
+    frame_cb_queue_cancel(NULL, &surf_get(&g_clients[0], 40)->committed_frame_cbs);
+    frame_cb_queue_cancel(NULL, &surf_get(&g_clients[0], 42)->committed_frame_cbs);
+    frame_cb_queue_cancel(NULL, &surf_get(&g_clients[0], 31)->committed_frame_cbs);
+    assert(surf_get(&g_clients[0], 44)->committed_frame_cbs.head != NULL &&
+           surf_get(&g_clients[0], 44)->committed_frame_cbs.head->id == 508 &&
+           surf_get(&g_clients[0], 44)->committed_frame_cbs.head->next == NULL);
     pthread_mutex_unlock(&g_lock);
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, w_ext, (jobject)&nw_ext, 1920, 1080, 1920, 1080, 120,
@@ -404,9 +406,8 @@ static void test_suite2_zero_cb_vsync_all_9_sites(void) {
 
     /* Site 9: ONLY cursor has committed_frame_cb -> arms external vsync, zero CB_VSYNC */
     pthread_mutex_lock(&g_lock);
-    surf_get(&g_clients[0], 44)->committed_frame_cb_n = 0;
-    surf_get(&g_clients[0], 60)->committed_frame_cbs[0] = 509;
-    surf_get(&g_clients[0], 60)->committed_frame_cb_n = 1;
+    frame_cb_queue_cancel(NULL, &surf_get(&g_clients[0], 44)->committed_frame_cbs);
+    assert(frame_cb_queue_push(&surf_get(&g_clients[0], 60)->committed_frame_cbs, 509) == 1);
     pthread_mutex_unlock(&g_lock);
     assert(Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
         &g_mock_env, g_cls, w_ext, (jobject)&nw_ext2, 1920, 1080, 1920, 1080, 120,
