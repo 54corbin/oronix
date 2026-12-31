@@ -228,6 +228,7 @@ static void test_cursor(struct client *c) {
     assert(cur.dx == 87 && cur.dy == 66);
 
     wl_pointer_set_cursor(c->pointer, c->enter_serial, cs, 6, 8);
+    sync_host(c); // Deliver the new hotspot before queuing Android motion.
     dev_host_pointer(0, 45, 90.f, 70.f, 0);
     cur = expect_cur(c, &st, 0, 1);
     assert(cur.dx == 84 && cur.dy == 62);

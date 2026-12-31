@@ -46,25 +46,14 @@ struct wlgpu_win {
     pthread_mutex_t lock;
     uint32_t detach_gen;
     int destroyed;
-    int attached;
-    int has_slot;
     int stream_culled;
-    void *user_data;
 };
 
 struct wl_test_gpu_call {
-    struct wlgpu_win *gw;
     ANativeWindow *nw;
-    int32_t dx, dy, dw, dh, z;
+    int32_t dx, dy, dw, dh;
     int visible;
-    int opaque;
-    float hz;
-    uint32_t w_px, h_px;
-    uint32_t first_px;
-    uint32_t corner_px;
-    uint32_t center_px;
-    uint32_t non_zero_px;
-    int premul_ok;
+    uint32_t w_px, first_px;
 };
 
 struct wl_test_gpu_ops {
@@ -140,9 +129,7 @@ struct wl_test_gpu_state {
     int desk_overlay_upload_count;
     int32_t desk_last_ov_dx, desk_last_ov_dy, desk_last_ov_dw, desk_last_ov_dh;
     uint32_t desk_last_ov_first_px;
-    int desk_soft_cursor_updates;
     int desk_soft_cursor_vis;
-    float desk_soft_cursor_x, desk_soft_cursor_y;
 
     /* Last recorded call parameters */
     struct wl_test_gpu_call last_shm;

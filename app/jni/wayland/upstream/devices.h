@@ -14,6 +14,8 @@ struct up_view {
     struct window *window;
 };
 
+struct up_view up_window_view(struct window *);
+
 struct up_point {
     struct wlr_surface *surface;
     double x, y;

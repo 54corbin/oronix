@@ -177,9 +177,12 @@ static void draw(struct client *c, int frame) {
     assert(c->presented == frame);
 }
 
+struct callback { int index, *completed; };
+
 static void done(void *data, struct wl_callback *cb, uint32_t time) {
     (void)time;
-    ++*(int *)data;
+    struct callback *item = data;
+    assert((*item->completed)++ == item->index);
     wl_callback_destroy(cb);
 }
 
@@ -187,13 +190,18 @@ static void done(void *data, struct wl_callback *cb, uint32_t time) {
 static void frame(struct client *c) {
     static const struct wl_callback_listener listener = { .done = done };
     int completed = 0;
-    assert(!wl_callback_add_listener(wl_surface_frame(c->surface), &listener, &completed));
+    enum { count = 33 };
+    struct callback items[count];
+    for (int i = 0; i < count; i++) {
+        items[i] = (struct callback){ i, &completed };
+        assert(!wl_callback_add_listener(wl_surface_frame(c->surface), &listener, &items[i]));
+    }
     wl_surface_commit(c->surface);
     sync_client(c);
     assert(!completed);
     tick(c);
-    while (!completed) assert(wl_display_dispatch(c->display) >= 0);
-    assert(completed == 1);
+    while (completed < count) assert(wl_display_dispatch(c->display) >= 0);
+    assert(completed == count);
 }
 
 static void remap(struct client *c) {
@@ -241,6 +249,10 @@ static void dmabuf(struct client *c) {
     host_check_dma(1, 0); // first submit busy, keep the import and the buffer
     assert(c->releases == prev);
     tick(c);
+    sync_client(c);
+    host_check_dma(2, 0);
+    assert(c->releases == prev); // the GPU still owns the buffer
+    host_signal_dma();
     while (c->releases == prev) assert(wl_display_dispatch(c->display) >= 0);
     sync_client(c);
     host_check_dma(2, 1);
@@ -489,12 +501,16 @@ static void transitions(struct client *c, struct xdg_surface *parent, struct xdg
     wl_surface_commit(sd);
     wait_probe_cfg(&pd, 1);
     assert(pd.x == 280 && pd.y == 80 && pd.w == 60 && pd.h == 40 && pd.token == 0);
+    // Move after configure, before the first mapped commit exposes current.reactive.
+    host_desktop_place(350, 100);
     shm_commit(c, sd, 60, 40);
     host_wait_popup(1);
+    sync_client(c);
+    assert(pd.configured == 2 && pd.x == 230);
 
     // Moving desktop window left gives room; reactive popup slides back out without repositioned.
     host_desktop_place(100, 100);
-    wait_probe_cfg(&pd, 2);
+    wait_probe_cfg(&pd, 3);
     assert(pd.x == 320 && pd.y == 80 && pd.token == 0);
 
     // Offscreen left desktop window (dst_x=-80) constrains left-anchored popup into visible canvas.
@@ -504,7 +520,7 @@ static void transitions(struct client *c, struct xdg_surface *parent, struct xdg
         XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X, 1);
     xdg_popup_reposition(xpd, posd2, 91);
     xdg_positioner_destroy(posd2);
-    wait_probe_cfg(&pd, 3);
+    wait_probe_cfg(&pd, 4);
     assert(pd.token == 91 && pd.x == 80 && pd.y == 80);
 
     xdg_popup_destroy(xpd); xdg_surface_destroy(xsd); wl_surface_destroy(sd);

@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/types/wlr_text_input_v3.h>
 
 enum { UP_IME_MAX_BYTES = 4000 };
@@ -254,7 +255,11 @@ void up_focus(struct up_input *in, struct wlr_surface *surface_or_null) {
     in->physical = in->soft = 0;
     memset(in->synthetic, 0, sizeof(in->synthetic));
 
-    if (surface_or_null) {
+    struct wlr_xdg_popup *popup = surface_or_null ? wlr_xdg_popup_try_from_wlr_surface(surface_or_null) : NULL;
+    if (popup && popup->seat == in->seat) {
+        // The xdg keyboard grab ignores notify_enter. Focus its own mapped popup.
+        wlr_seat_keyboard_enter(in->seat, surface_or_null, NULL, 0, &in->kbd.modifiers);
+    } else if (surface_or_null) {
         wlr_seat_keyboard_notify_enter(in->seat, surface_or_null, NULL, 0, &in->kbd.modifiers);
     } else {
         wlr_seat_keyboard_notify_clear_focus(in->seat);

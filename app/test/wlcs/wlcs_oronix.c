@@ -290,10 +290,7 @@ static int wlcs_on_present_shm(struct wlgpu_win *gw, uint32_t expected_gen,
     if (row != stack_row) free(row);
     if (!ok) return -1; /* signals SIGBUS / unreadable SHM back to compositor */
 
-    if (gw) {
-        gw->attached = 1;
-        gw->has_slot = 1;
-    }
+    (void)gw;
 
     ANativeWindow *nw = g_wl_gpu.last_shm.nw;
     int wid = nw ? nw->dummy : 0;

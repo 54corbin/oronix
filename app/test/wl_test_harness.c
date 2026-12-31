@@ -208,8 +208,6 @@ int wlgpu_present_rect_try(struct wlgpu_win *gw, uint32_t expected_gen, ANativeW
     if (g_wl_gpu.ops.on_present_rect_try) {
         rc = g_wl_gpu.ops.on_present_rect_try(gw, expected_gen, out_done_fd);
     } else {
-        gw->attached = 1;
-        gw->has_slot = 1;
         if (nw && __atomic_load_n(&g_wl_gpu.sink_open, __ATOMIC_ACQUIRE) && nw == g_wl_gpu.sink_nw) {
             if (!__atomic_load_n(&gw->stream_culled, __ATOMIC_ACQUIRE)) {
                 wlgpu_stream_sink_mark_dirty();
@@ -230,16 +228,12 @@ int wlgpu_present_shm(struct wlgpu_win *gw, uint32_t expected_gen, ANativeWindow
     (void)sx; (void)sy; (void)sw; (void)sh;
     if (!lock_op_if_valid(gw, expected_gen, "wlgpu_present_shm")) return WLGPU_PRESENT_ABORTED;
     __atomic_fetch_add(&g_wl_gpu.cnt_present_shm, 1, __ATOMIC_RELAXED);
-    g_wl_gpu.last_shm = (struct wl_test_gpu_call){
-        .gw = gw, .nw = nw, .dx = dx, .dy = dy, .dw = dw, .dh = dh, .z = z,
-        .visible = 1, .opaque = opaque ? 1 : 0, .hz = hz, .w_px = bw, .h_px = bh
-    };
+    (void)z; (void)hz;
+    g_wl_gpu.last_shm = (struct wl_test_gpu_call){ .nw = nw, .dx = dx, .dy = dy, .dw = dw, .dh = dh };
     int rc;
     if (g_wl_gpu.ops.on_present_shm) {
         rc = g_wl_gpu.ops.on_present_shm(gw, expected_gen, src_base, src_stride, bw, bh, opaque);
     } else {
-        gw->attached = 1;
-        gw->has_slot = 1;
         if (nw && __atomic_load_n(&g_wl_gpu.sink_open, __ATOMIC_ACQUIRE) && nw == g_wl_gpu.sink_nw) {
             if (!__atomic_load_n(&gw->stream_culled, __ATOMIC_ACQUIRE)) {
                 wlgpu_stream_sink_mark_dirty();
@@ -256,27 +250,10 @@ int wlgpu_present_rgba(struct wlgpu_win *gw, uint32_t expected_gen, ANativeWindo
                        int32_t z, const uint32_t *rgba, uint32_t w_px, uint32_t h_px) {
     if (!lock_op_if_valid(gw, expected_gen, "wlgpu_present_rgba")) return WLGPU_PRESENT_ABORTED;
     __atomic_fetch_add(&g_wl_gpu.cnt_present_rgba, 1, __ATOMIC_RELAXED);
-    int premul_ok = 1;
-    uint32_t nz = 0;
-    if (rgba) {
-        for (uint32_t i = 0; i < w_px * h_px; i++) {
-            uint32_t p = rgba[i];
-            uint32_t r = p & 0xFFU, g = (p >> 8) & 0xFFU, b = (p >> 16) & 0xFFU, a = (p >> 24) & 0xFFU;
-            if (r > a || g > a || b > a) premul_ok = 0;
-            if (a > 0) nz++;
-        }
-    }
-    g_wl_gpu.last_rgba = (struct wl_test_gpu_call){
-        .gw = gw, .nw = nw, .dx = dx, .dy = dy, .dw = dw, .dh = dh, .z = z,
-        .visible = 1, .w_px = w_px, .h_px = h_px,
-        .first_px = (rgba && w_px && h_px) ? rgba[0] : 0,
-        .corner_px = (rgba && w_px && h_px) ? rgba[w_px - 1] : 0,
-        .center_px = (rgba && w_px && h_px) ? rgba[(size_t)(h_px / 2) * (size_t)w_px + (size_t)(w_px / 2)] : 0,
-        .non_zero_px = nz,
-        .premul_ok = premul_ok,
-    };
-    gw->attached = 1;
-    int rc = g_wl_gpu.present_rgba_rc;
+    (void)dx; (void)dy; (void)dw; (void)dh; (void)z;
+    assert(rgba && w_px && h_px);
+    g_wl_gpu.last_rgba = (struct wl_test_gpu_call){ .nw = nw, .w_px = w_px, .first_px = rgba[0] };
+    int rc = __atomic_load_n(&g_wl_gpu.present_rgba_rc, __ATOMIC_ACQUIRE);
     pthread_mutex_unlock(&gw->op_lock);
     return rc;
 }
@@ -286,9 +263,8 @@ void wlgpu_cursor_move(struct wlgpu_win *gw, uint32_t expected_gen, ANativeWindo
                        int32_t z, int visible) {
     if (!lock_op_if_valid(gw, expected_gen, "wlgpu_cursor_move")) return;
     __atomic_fetch_add(&g_wl_gpu.cnt_cursor_move, 1, __ATOMIC_RELAXED);
-    g_wl_gpu.last_move = (struct wl_test_gpu_call){
-        .gw = gw, .nw = nw, .dx = dx, .dy = dy, .dw = dw, .dh = dh, .z = z, .visible = visible
-    };
+    (void)nw; (void)dw; (void)dh; (void)z;
+    g_wl_gpu.last_move = (struct wl_test_gpu_call){ .dx = dx, .dy = dy, .visible = visible };
     pthread_mutex_unlock(&gw->op_lock);
 }
 
@@ -304,11 +280,6 @@ void wlgpu_win_detach(struct wlgpu_win *gw) {
     maybe_assert_glock_unlocked("wlgpu_win_detach");
     if (!gw) return;
     wlgpu_win_cancel_wait(gw);
-    pthread_mutex_lock(&gw->op_lock);
-    pthread_mutex_lock(&gw->lock);
-    gw->attached = 0;
-    pthread_mutex_unlock(&gw->lock);
-    pthread_mutex_unlock(&gw->op_lock);
 }
 
 void wlgpu_win_destroy(struct wlgpu_win **winp) {
@@ -321,8 +292,6 @@ void wlgpu_win_destroy(struct wlgpu_win **winp) {
     pthread_mutex_lock(&gw->op_lock);
     pthread_mutex_lock(&gw->lock);
     __atomic_store_n(&gw->destroyed, 1, __ATOMIC_RELEASE);
-    gw->attached = 0;
-    gw->has_slot = 0;
     pthread_mutex_unlock(&gw->lock);
     pthread_mutex_unlock(&gw->op_lock);
     wlgpu_win_unref(gw);
@@ -829,11 +798,8 @@ void wlgpu_desktop_free_overlay(int32_t tex_id) {
 void wlgpu_desktop_set_soft_cursor(float canvas_x, float canvas_y, int32_t hx, int32_t hy,
                                    const uint32_t *rgba, uint32_t w_px, uint32_t h_px, int visible) {
     (void)hx; (void)hy; (void)rgba; (void)w_px; (void)h_px;
-    /* Explicitly does NOT signal comp_cv! */
-    g_wl_gpu.desk_soft_cursor_x = canvas_x;
-    g_wl_gpu.desk_soft_cursor_y = canvas_y;
-    g_wl_gpu.desk_soft_cursor_vis = visible ? 1 : 0;
-    __atomic_fetch_add(&g_wl_gpu.desk_soft_cursor_updates, 1, __ATOMIC_ACQ_REL);
+    (void)canvas_x; (void)canvas_y;
+    g_wl_gpu.desk_soft_cursor_vis = visible != 0;
 }
 
 int wlgpu_stream_sink_info(ANativeWindow **out_nw, int32_t *out_w, int32_t *out_h, int32_t *out_fps) {

@@ -4,6 +4,7 @@
 #include "host.h"
 #include <assert.h>
 #include <semaphore.h>
+#include <sys/eventfd.h>
 
 static struct {
     char dir[64], path[96];
@@ -11,7 +12,7 @@ static struct {
     sem_t opened, closed, editor, popup, damage;
     int popups[4], npopups, editor_count;
     jlong token;
-    int id, truncate_fd;
+    int id, truncate_fd, dma_fence;
 } host;
 
 static void event(JNIEnv *env, jclass cls, jmethodID mid, va_list ap) {
@@ -81,8 +82,15 @@ void host_truncate_during_upload(int fd) {
 }
 
 static int submit_dma(struct wlgpu_win *gw, uint32_t gen, int *fence_fd) {
-    (void)gw; (void)gen; (void)fence_fd;
-    return __atomic_load_n(&g_wl_gpu.cnt_present_try, __ATOMIC_RELAXED) == 1 ? WLGPU_PRESENT_BUSY : 1;
+    (void)gw; (void)gen;
+    if (__atomic_load_n(&g_wl_gpu.cnt_present_try, __ATOMIC_RELAXED) == 1) return WLGPU_PRESENT_BUSY;
+    *fence_fd = dup(host.dma_fence);
+    assert(*fence_fd >= 0);
+    return 1;
+}
+
+void host_signal_dma(void) {
+    assert(!eventfd_write(host.dma_fence, 1));
 }
 
 void host_check_dma(int attempts, int freed) {
@@ -94,6 +102,8 @@ void host_check_dma(int attempts, int freed) {
 const char *host_start(void) {
     memset(&host, 0, sizeof(host));
     host.truncate_fd = -1;
+    host.dma_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    assert(host.dma_fence >= 0);
     strcpy(host.dir, "/tmp/oronix-client-XXXXXX");
     assert(mkdtemp(host.dir));
     snprintf(host.path, sizeof(host.path), "%s/w", host.dir);
@@ -135,6 +145,7 @@ void host_vsync(uint64_t ns) {
 void host_stop(void) {
     assert(!sem_wait(&host.closed));
     assert(!wl_test_server_stop());
+    close(host.dma_fence);
     assert(sem_trywait(&host.closed) == -1 && errno == EAGAIN);
     assert(!sem_destroy(&host.opened) && !sem_destroy(&host.closed));
     assert(!g_wl_gpu.live_gws && !g_wl_gpu.live_gbufs);

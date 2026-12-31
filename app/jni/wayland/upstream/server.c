@@ -14,6 +14,7 @@
 #include <wlr/util/edges.h>
 #include "input.h"
 #include "present.h"
+#include "popup.h"
 #include "wlgpu.h"
 #include "wl_log.h"
 #include <drm_fourcc.h>
@@ -47,12 +48,6 @@ struct layer {
     int x, y, w, h, z;
 };
 
-struct popup {
-    struct wlr_xdg_popup *xdg;
-    struct wl_listener commit, reposition, destroy;
-    struct wlr_box geom;
-};
-
 struct window {
     struct wl_list link;
     struct wlr_xdg_toplevel *top;
@@ -64,10 +59,9 @@ struct window {
     uint32_t states;
     int limits[4], modal, deco_mode;
     struct up_device_state devices;
-    struct wlr_box popup_box;
     ANativeWindow *target;
     float hz;
-    bool focused, armed, has_popup_box;
+    bool focused, armed;
     int64_t vsync;
     unsigned frames;
 };
@@ -79,7 +73,7 @@ static struct {
     struct wlr_output output;
     struct wlr_xdg_decoration_manager_v1 *decos;
     struct up_input input;
-    struct wl_listener surface, top, popup, activate;
+    struct wl_listener surface, top, activate;
     struct up_devices devices;
     struct window *hover;
     double hover_x, hover_y;
@@ -179,7 +173,10 @@ static void committed(struct wl_listener *listener, void *data) {
     struct wlr_surface *s = data;
     struct wlr_xdg_surface *xdg = wlr_xdg_surface_try_from_wlr_surface(s);
     if (xdg && xdg->role_resource && xdg->initial_commit &&
-        xdg->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL) {
+        xdg->role == WLR_XDG_SURFACE_ROLE_POPUP && xdg->popup) {
+        up_popup_init(xdg->popup);
+    } else if (xdg && xdg->role_resource && xdg->initial_commit &&
+               xdg->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL) {
         struct window *w = xdg->data;
         if (!w) return;
         if (!w->id) {
@@ -461,23 +458,15 @@ static void draw(struct wlr_surface *s, int sx, int sy, void *data) {
     }
 }
 
-static bool has_popup(struct wlr_xdg_surface *parent, bool reactive_only) {
-    struct wlr_xdg_popup *popup;
-    wl_list_for_each(popup, &parent->popups, link) {
-        if (reactive_only ? (popup->base->initialized && popup->current.reactive)
-                          : (popup->seat && popup->base->surface->mapped))
-            return true;
-        if (has_popup(popup->base, reactive_only)) return true;
-    }
-    return false;
-}
-
-static void publish_input(const struct up_view *v) {
+static void publish_input(const struct up_view *v, const struct up_popups *popups) {
     struct window *w = v->window;
     struct wlr_xdg_surface *base = v->base;
     struct up_ime_state ime = { .logical_width = -1, .logical_height = -1 };
     struct wlr_text_input_v3 *ti = server.input.active_ti;
-    if (base->surface->mapped && ti && up_has_text(&server.input, base->surface, true)) {
+    struct wlr_xdg_popup *grab = popups->grab;
+    struct wlr_surface *keyboard = grab ? grab->base->surface : base->surface;
+    if (w->focused && w->target && base->surface->mapped) up_focus(&server.input, keyboard);
+    if (base->surface->mapped && ti && up_has_text(&server.input, keyboard, true)) {
         const struct wlr_text_input_v3_state *st = &ti->current;
         ime.enabled = true;
         ime.session = server.input.editor;
@@ -490,8 +479,12 @@ static void publish_input(const struct up_view *v) {
         ime.cause = st->text_change_cause;
         if ((st->features & WLR_TEXT_INPUT_V3_FEATURE_CURSOR_RECTANGLE) &&
             base->geometry.width > 0 && base->geometry.height > 0) {
-            ime.x = lround(v->ox + st->cursor_rectangle.x * v->dx);
-            ime.y = lround(v->oy + st->cursor_rectangle.y * v->dy);
+            int tx = 0, ty = 0;
+            if (grab) wlr_xdg_popup_get_toplevel_coords(grab,
+                grab->current.geometry.x - grab->base->geometry.x,
+                grab->current.geometry.y - grab->base->geometry.y, &tx, &ty);
+            ime.x = lround(v->ox + (tx + (double)st->cursor_rectangle.x) * v->dx);
+            ime.y = lround(v->oy + (ty + (double)st->cursor_rectangle.y) * v->dy);
             ime.logical_width = st->cursor_rectangle.width;
             ime.logical_height = st->cursor_rectangle.height;
             ime.width = lround(st->cursor_rectangle.width * v->dx);
@@ -499,12 +492,12 @@ static void publish_input(const struct up_view *v) {
         }
     }
     up_state(w->id, up_has_text(&server.input, base->surface, false),
-             has_popup(base, false), has_popup(base, true), &ime);
+             grab != NULL, popups->reactive, &ime);
 }
 
 static void pointer(struct window *w, const struct up_cmd *cmd);
 
-static struct up_view view(struct window *w) {
+struct up_view up_window_view(struct window *w) {
     struct up_view v = {
         .id = w->id, .w = w->w, .h = w->h, .scale = w->scale, .target = w->target,
         .base = w->top->base, .pointer = pointer, .window = w, .dx = 1, .dy = 1,
@@ -526,122 +519,6 @@ static struct up_view view(struct window *w) {
     v.ox = (v.w - lround(box->width * v.dx)) / 2 - box->x * v.dx;
     v.oy = (v.h - lround(box->height * v.dy)) / 2 - box->y * v.dy;
     return v;
-}
-
-static struct window *popup_window(struct wlr_xdg_popup *popup) {
-    struct wlr_surface *parent = popup ? popup->parent : NULL;
-    while (parent) {
-        struct wlr_xdg_surface *xdg = wlr_xdg_surface_try_from_wlr_surface(parent);
-        if (!xdg) return NULL;
-        if (xdg->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL) return xdg->data;
-        if (xdg->role != WLR_XDG_SURFACE_ROLE_POPUP || !xdg->popup) return NULL;
-        parent = xdg->popup->parent;
-    }
-    return NULL;
-}
-
-/* Constraint box in the root toplevel's surface coordinates: Android rootless
- * clips to the window's SurfaceView; desktop and staged hosts use the canvas. */
-static struct wlr_box popup_bounds(const struct up_view *v) {
-    const struct wlr_box *geom = &v->base->geometry;
-    double dx = v->dx, dy = v->dy, ox = v->ox, oy = v->oy;
-    if (v->w <= 0 || v->h <= 0 || geom->width <= 0 || geom->height <= 0) {
-        double s = (v->scale > 0 ? v->scale : lround(server.output.scale * 120)) / 120.0;
-        dx = dy = s > 0 ? s : 1.0;
-        ox = -geom->x * dx;
-        oy = -geom->y * dy;
-    }
-    struct up_stage st = up_stage(v->id);
-    if (st.canvas_w <= 0 || st.canvas_h <= 0) {
-        st = (struct up_stage){ .canvas_w = v->w > 0 ? v->w : server.output.width,
-                                .canvas_h = v->h > 0 ? v->h : server.output.height };
-    }
-    double mx = (st.w > 0 && v->w > 0) ? (double)st.w / v->w : 1.0;
-    double my = (st.h > 0 && v->h > 0) ? (double)st.h / v->h : 1.0;
-    int x0 = (int)lround((-st.x / mx - ox) / dx);
-    int y0 = (int)lround((-st.y / my - oy) / dy);
-    int x1 = (int)lround(((st.canvas_w - st.x) / mx - ox) / dx);
-    int y1 = (int)lround(((st.canvas_h - st.y) / my - oy) / dy);
-    return (struct wlr_box){ x0, y0, x1 > x0 ? x1 - x0 : 1, y1 > y0 ? y1 - y0 : 1 };
-}
-
-static void unconstrain_popup(struct wlr_xdg_popup *popup) {
-    if (!popup->base->initialized) return;
-    struct window *w = popup_window(popup);
-    if (!w) { wlr_xdg_surface_schedule_configure(popup->base); return; }
-    struct up_view v = view(w);
-    struct wlr_box box = popup_bounds(&v);
-    w->popup_box = box;
-    w->has_popup_box = true;
-    wlr_xdg_positioner_rules_get_geometry(&popup->scheduled.rules, &popup->scheduled.geometry);
-    wlr_xdg_popup_unconstrain_from_box(popup, &box);
-}
-
-static void reconstrain_reactive(struct wlr_xdg_surface *parent, const struct wlr_box *box) {
-    struct wlr_xdg_popup *popup;
-    wl_list_for_each(popup, &parent->popups, link) {
-        if (popup->base->initialized && popup->current.reactive) {
-            struct wlr_box next;
-            int tx = 0, ty = 0;
-            wlr_xdg_positioner_rules_get_geometry(&popup->scheduled.rules, &next);
-            wlr_xdg_popup_get_toplevel_coords(popup, 0, 0, &tx, &ty);
-            struct wlr_box constraint = { box->x - tx, box->y - ty, box->width, box->height };
-            wlr_xdg_positioner_rules_unconstrain_box(&popup->scheduled.rules, &constraint, &next);
-            if (memcmp(&popup->scheduled.geometry, &next, sizeof(next))) {
-                popup->scheduled.geometry = next;
-                wlr_xdg_surface_schedule_configure(popup->base);
-            }
-        }
-        reconstrain_reactive(popup->base, box);
-    }
-}
-
-static void popup_commit(struct wl_listener *listener, void *data) {
-    (void)data;
-    struct popup *p = wl_container_of(listener, p, commit);
-    struct wlr_xdg_popup *xdg = p->xdg;
-    if (xdg->base->initial_commit) {
-        unconstrain_popup(xdg);
-        p->geom = xdg->current.geometry;
-        return;
-    }
-    if (memcmp(&p->geom, &xdg->current.geometry, sizeof(p->geom))) {
-        p->geom = xdg->current.geometry;
-        if (has_popup(xdg->base, true)) {
-            struct window *w = popup_window(xdg);
-            if (w) {
-                struct up_view v = view(w);
-                struct wlr_box box = popup_bounds(&v);
-                reconstrain_reactive(xdg->base, &box);
-            }
-        }
-    }
-}
-
-static void popup_reposition(struct wl_listener *listener, void *data) {
-    (void)data;
-    struct popup *p = wl_container_of(listener, p, reposition);
-    unconstrain_popup(p->xdg);
-}
-
-static void popup_destroy(struct wl_listener *listener, void *data) {
-    (void)data;
-    struct popup *p = wl_container_of(listener, p, destroy);
-    wl_list_remove(&p->commit.link);
-    wl_list_remove(&p->reposition.link);
-    wl_list_remove(&p->destroy.link);
-    free(p);
-}
-
-static void new_popup(struct wl_listener *listener, void *data) {
-    (void)listener;
-    struct wlr_xdg_popup *xdg = data;
-    struct popup *p = calloc(1, sizeof(*p));
-    if (!p) { wl_resource_post_no_memory(xdg->resource); return; }
-    p->xdg = xdg;
-    listen_to(&xdg->base->surface->events.commit, &p->commit, popup_commit);
-    listen_to(&xdg->events.reposition, &p->reposition, popup_reposition);
-    listen_to(&xdg->events.destroy, &p->destroy, popup_destroy);
 }
 
 static void cull(struct wlr_surface *s, int x, int y, void *data) {
@@ -667,30 +544,20 @@ void up_render(void) {
         if (!w->id) continue;
         bool mapped = base->surface->mapped;
         metadata(w);
-        struct up_view v = view(w);
-        publish_input(&v);
+        struct up_view v = up_window_view(w);
+        struct up_popups popups = up_popup_update(&v);
+        publish_input(&v, &popups);
         up_device_publish(&server.devices, &w->devices, &v);
         if (w->states & WL_DESK_STATE_CULLED) {
             wlr_xdg_surface_for_each_surface(base, cull, NULL);
             continue;
         }
         if (!w->target || !mapped || base->geometry.width <= 0 || base->geometry.height <= 0) continue;
-        if (has_popup(base, true)) {
-            struct wlr_box bounds = popup_bounds(&v);
-            if (w->has_popup_box && memcmp(&w->popup_box, &bounds, sizeof(bounds)))
-                reconstrain_reactive(base, &bounds);
-            w->popup_box = bounds;
-            w->has_popup_box = true;
-        } else {
-            w->has_popup_box = false;
-        }
         if (w->client_w != base->geometry.width || w->client_h != base->geometry.height) {
             w->client_w = base->geometry.width;
             w->client_h = base->geometry.height;
             up_notify(w->id, CB_CLIENT_SIZE, NULL, w->client_w, w->client_h);
         }
-        if (w->focused && server.input.seat->keyboard_state.focused_surface != base->surface)
-            up_focus(&server.input, base->surface);
         if (server.hover == w && !up_data_hovering() && !server.input.seat->pointer_state.button_count && !server.devices.active) {
             double sx = 0, sy = 0;
             struct wlr_surface *hit = up_hit(w->id, server.hover_x, server.hover_y, &sx, &sy);
@@ -740,7 +607,7 @@ static void pointer(struct window *w, const struct up_cmd *cmd) {
         up_pointer(&server.input, NULL, cmd->a, cmd->ms, cmd->x, cmd->y, cmd->b);
         return;
     }
-    struct up_view v = view(w);
+    struct up_view v = up_window_view(w);
     struct up_cmd adjusted = *cmd;
     up_adjust_pointer(&server.devices, &w->devices, &v, &adjusted);
     cmd = &adjusted;
@@ -765,7 +632,7 @@ struct wlr_surface *up_hit(int id, float x, float y, double *sx, double *sy) {
     struct window *w;
     wl_list_for_each(w, &server.windows, link) {
         if (w->id != id || !w->target || !w->top->base->surface->mapped || w->w <= 0 || w->h <= 0) continue;
-        struct up_view v = view(w);
+        struct up_view v = up_window_view(w);
         struct up_point p = up_locate(&v, NULL, x, y);
         *sx = p.x;
         *sy = p.y;
@@ -779,18 +646,10 @@ static void cancel_device(struct wlr_surface *s, int x, int y, void *data) {
     up_device_cancel(&server.devices, s);
 }
 
-static void dismiss(struct wlr_xdg_surface *base) {
-    struct wlr_xdg_popup *popup, *tmp;
-    wl_list_for_each_safe(popup, tmp, &base->popups, link) {
-        if (popup->seat) wlr_xdg_popup_destroy(popup);
-        else dismiss(popup->base);
-    }
-}
-
 static void blur(struct window *w) {
     if (server.hover == w) server.hover = NULL;
     wlr_xdg_surface_for_each_surface(w->top->base, cancel_device, NULL);
-    dismiss(w->top->base);
+    up_popup_dismiss(w->top->base);
 }
 
 static void apply_target(struct window *w, struct up_cmd *cmd) {
@@ -894,16 +753,17 @@ void up_apply(struct up_cmd *cmd) {
     wl_list_for_each(w, &server.windows, link) {
         if (w->id != cmd->id) continue;
         struct wlr_xdg_surface *base = w->top->base;
+        struct wlr_surface *focus = server.input.seat->keyboard_state.focused_surface;
         bool keyboard = w->focused && base->surface->mapped &&
-                        server.input.seat->keyboard_state.focused_surface == base->surface;
+                        (focus == base->surface || (focus && up_popup_owner(focus) == w));
         switch (cmd->type) {
         case UP_TARGET:
-            if (w->target && w->target != cmd->target && !w->owner) dismiss(base);
+            if (w->target && w->target != cmd->target && !w->owner) up_popup_dismiss(base);
             if (!w->owner || cmd->target) apply_target(w, cmd);
             break;
         case UP_DEVICE: {
             if (cmd->device.type == DEV_UNLOCK && server.hover == w) server.hover = NULL;
-            struct up_view v = view(w);
+            struct up_view v = up_window_view(w);
             up_device_apply(&server.devices, &w->devices, &v, cmd);
             break;
         }
@@ -937,7 +797,7 @@ void up_apply(struct up_cmd *cmd) {
             configure(w);
             break;
         case UP_DISMISS:
-            dismiss(base);
+            up_popup_dismiss(base);
             break;
         case UP_KEY:
             if (keyboard && cmd->a >= 0)
@@ -1025,7 +885,6 @@ bool up_prepare(int listener, int wake, int keymap, const char *path,
         !server.output.global || !wlr_xdg_output_manager_v1_create(d, server.layout)) return false;
     listen_to(&comp->events.new_surface, &server.surface, new_surface);
     listen_to(&shell->events.new_toplevel, &server.top, new_top);
-    listen_to(&shell->events.new_popup, &server.popup, new_popup);
 
     if (wlgpu_available()) {
         struct wlr_linux_dmabuf_feedback_v1 fb = {0};
@@ -1062,7 +921,6 @@ void up_destroy(void) {
         if (server.output_ready) wlr_output_finish(&server.output);
         if (server.surface.link.next) wl_list_remove(&server.surface.link);
         if (server.top.link.next) wl_list_remove(&server.top.link);
-        if (server.popup.link.next) wl_list_remove(&server.popup.link);
         if (server.listen) wl_event_source_remove(server.listen);
         if (server.wake) wl_event_source_remove(server.wake);
         wl_display_destroy(server.display);
