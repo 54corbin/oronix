@@ -57,7 +57,9 @@ struct window {
     int id, w, h, logical_w, logical_h, client_w, client_h, scale, flags;
     int64_t owner;
     uint32_t states;
-    int limits[4], modal, deco_mode;
+    int limits[4], modal;
+    struct wlr_xdg_toplevel_decoration_v1 *deco;
+    struct wl_listener deco_request, deco_destroy;
     struct up_device_state devices;
     ANativeWindow *target;
     float hz;
@@ -71,7 +73,7 @@ static struct {
     struct wl_event_loop *loop;
     struct wl_event_source *listen, *wake;
     struct wlr_output output;
-    struct wlr_xdg_decoration_manager_v1 *decos;
+    struct wl_listener decoration;
     struct up_input input;
     struct wl_listener surface, top, activate;
     struct up_devices devices;
@@ -112,11 +114,8 @@ static void configure(struct window *w) {
     struct wlr_xdg_surface *base = w->top->base;
     if (!base->initialized || !w->target) return;
     preferred_scale(base->surface, w->scale);
-    struct wlr_xdg_toplevel_decoration_v1 *deco;
-    wl_list_for_each(deco, &server.decos->decorations, link) {
-        if (deco->toplevel != w->top) continue;
-        wlr_xdg_toplevel_decoration_v1_set_mode(deco, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
-    }
+    if (w->deco)
+        wlr_xdg_toplevel_decoration_v1_set_mode(w->deco, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
     uint32_t states = window_states(w);
     uint32_t tiled = ((states & WL_DESK_STATE_TILED_LEFT) ? WLR_EDGE_LEFT : 0) |
         ((states & WL_DESK_STATE_TILED_RIGHT) ? WLR_EDGE_RIGHT : 0) |
@@ -131,7 +130,7 @@ static void configure(struct window *w) {
     wlr_xdg_toplevel_set_activated(w->top, w->focused || (states & WL_DESK_STATE_ACTIVATED));
 }
 
-/* Dialog, decoration and limits are metadata of the current xdg role. */
+/* Dialog and limits are metadata of the current xdg role. */
 static void metadata(struct window *w) {
     struct wlr_xdg_dialog_v1 *dialog = wlr_xdg_dialog_v1_try_from_wlr_xdg_toplevel(w->top);
     int modal = !dialog ? WL_MODAL_LEGACY_UNKNOWN :
@@ -147,16 +146,43 @@ static void metadata(struct window *w) {
         if (!w->owner && (w->top->scheduled.maximized != !!(states & WL_DESK_STATE_MAXIMIZED) ||
                           w->top->scheduled.fullscreen != !!(states & WL_DESK_STATE_FULLSCREEN))) configure(w);
     }
-    int mode = 0;
-    struct wlr_xdg_toplevel_decoration_v1 *deco;
-    wl_list_for_each(deco, &server.decos->decorations, link) {
-        if (deco->toplevel == w->top) mode = 1 + deco->requested_mode;
-    }
-    if (w->deco_mode != mode) {
-        w->deco_mode = mode;
-        up_event(w->id, CB_DECO_MODE, mode != 0, mode ? mode - 1 : 0, mode ? WL_DECO_MODE_SERVER : 0, 0);
-        if (mode && w->top->base->configured) configure(w);
-    }
+}
+
+// A decoration may be replaced between commits, even with the same mode.
+// Bind to its lifetime and let wlroots fold each reply into xdg_surface.configure.
+static void publish_decoration(struct window *w) {
+    up_event(w->id, CB_DECO_MODE, 1, w->deco->requested_mode, WL_DECO_MODE_SERVER, 0);
+}
+
+static void decoration_request(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct window *w = wl_container_of(listener, w, deco_request);
+    publish_decoration(w);
+    configure(w);
+}
+
+static void unlink_decoration(struct window *w) {
+    wl_list_remove(&w->deco_request.link);
+    wl_list_remove(&w->deco_destroy.link);
+    w->deco = NULL;
+}
+
+static void decoration_destroyed(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct window *w = wl_container_of(listener, w, deco_destroy);
+    unlink_decoration(w);
+    up_event(w->id, CB_DECO_MODE, 0, 0, 0, 0);
+}
+
+static void new_decoration(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_xdg_toplevel_decoration_v1 *deco = data;
+    struct window *w = deco->toplevel->base->data;
+    if (!w) return;
+    w->deco = deco;
+    listen_to(&deco->events.request_mode, &w->deco_request, decoration_request);
+    listen_to(&deco->events.destroy, &w->deco_destroy, decoration_destroyed);
+    if (w->id) decoration_request(&w->deco_request, deco);
 }
 
 static void activate(struct wl_listener *listener, void *data) {
@@ -194,6 +220,7 @@ static void committed(struct wl_listener *listener, void *data) {
             if (!w->id) { wl_resource_post_no_memory(s->resource); return; }
             LOG("wlroots open id=%d pid=%d", w->id, pid);
             if (w->top->parent) parent_changed(&w->parent, NULL);
+            if (w->deco) publish_decoration(w);
             // Before OPEN there was no host ID to receive these requests.
             if (w->top->requested.maximized)
                 up_notify(w->id, CB_TOPLEVEL_REQ, NULL, WL_TOPLEVEL_REQ_SET_MAXIMIZED, 0);
@@ -332,6 +359,7 @@ static void top_destroyed(struct wl_listener *listener, void *data) {
     (void)data;
     struct window *w = wl_container_of(listener, w, destroy);
     if (server.hover == w) server.hover = NULL;
+    if (w->deco) unlink_decoration(w);
     w->top->base->data = NULL;
     if (w->timer) wl_event_source_remove(w->timer);
     up_device_release(&w->devices);
@@ -869,8 +897,8 @@ bool up_prepare(int listener, int wake, int keymap, const char *path,
     uint32_t formats[] = { DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888 };
     struct wlr_compositor *comp = wlr_compositor_create(d, 6, NULL);
     struct wlr_xdg_shell *shell = wlr_xdg_shell_create(d, 3);
-    server.decos = wlr_xdg_decoration_manager_v1_create(d);
-    if (!comp || !shell || !server.decos || !wlr_subcompositor_create(d) ||
+    struct wlr_xdg_decoration_manager_v1 *decos = wlr_xdg_decoration_manager_v1_create(d);
+    if (!comp || !shell || !decos || !wlr_subcompositor_create(d) ||
         !wlr_shm_create(d, 1, formats, 2) || !wlr_data_device_manager_create(d) ||
         !up_input_init(&server.input, d, keymap)) return false;
     server.input_ready = true;
@@ -897,6 +925,7 @@ bool up_prepare(int listener, int wake, int keymap, const char *path,
         !server.output.global || !wlr_xdg_output_manager_v1_create(d, server.layout)) return false;
     listen_to(&comp->events.new_surface, &server.surface, new_surface);
     listen_to(&shell->events.new_toplevel, &server.top, new_top);
+    listen_to(&decos->events.new_toplevel_decoration, &server.decoration, new_decoration);
 
     if (wlgpu_available()) {
         struct wlr_linux_dmabuf_feedback_v1 fb = {0};
@@ -939,6 +968,7 @@ void up_destroy(void) {
         if (server.output_ready) wlr_output_finish(&server.output);
         if (server.surface.link.next) wl_list_remove(&server.surface.link);
         if (server.top.link.next) wl_list_remove(&server.top.link);
+        if (server.decoration.link.next) wl_list_remove(&server.decoration.link);
         if (server.listen) wl_event_source_remove(server.listen);
         if (server.wake) wl_event_source_remove(server.wake);
         wl_display_destroy(server.display);

@@ -613,9 +613,17 @@ static void run(int truncate_shm) {
         close(fd);
         wl_buffer_destroy(b);
     } else {
+        // Replace an acknowledged decoration before attaching the first buffer.
+        // Its successor must receive its own initial mode, even if identical.
+        zxdg_toplevel_decoration_v1_destroy(c.deco);
+        c.deco = zxdg_decoration_manager_v1_get_toplevel_decoration(c.deco_mgr, top);
+        assert(!zxdg_toplevel_decoration_v1_add_listener(c.deco, &deco_listener, &c));
+        zxdg_toplevel_decoration_v1_set_mode(c.deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+        next_configure(&c);
+        assert(c.deco_configures == 2);
         draw(&c, 1);
         zxdg_toplevel_decoration_v1_unset_mode(c.deco);
-        while (c.configures < 2) assert(wl_display_dispatch(c.display) >= 0);
+        next_configure(&c);
         assert(c.deco_mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
         frame(&c);
         remap(&c, top);
