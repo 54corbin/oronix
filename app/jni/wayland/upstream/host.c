@@ -7,9 +7,9 @@
 static struct slot {
     int id, pid;
     ANativeWindow *target;
-    bool text, active, popup, reactive;
-    int hint, purpose;
-    uint32_t session, serial, requested;
+    bool text, popup, reactive;
+    uint32_t requested;
+    struct ime_snapshot ime;
     struct up_tile *tiles;
     struct up_capabilities caps;
     struct up_stage stage;
@@ -60,30 +60,25 @@ void up_notify(int id, enum cb_kind kind, const char *str, int a, int b) {
     pthread_mutex_unlock(&g_lock);
 }
 
-void up_state(int id, bool text, bool popup, bool reactive, const struct up_ime_state *ime) {
+// The serial covers all committed text state. The view can move or scale
+// the cursor independently, without a new text-input commit.
+static bool ime_changed(const struct ime_snapshot *old, const struct ime_snapshot *ime) {
+    if (ime->session != old->session) return true;
+    return ime->session && (ime->serial != old->serial ||
+        ime->x != old->x || ime->y != old->y || ime->width != old->width || ime->height != old->height ||
+        ime->logical_width != old->logical_width || ime->logical_height != old->logical_height);
+}
+
+void up_state(int id, bool text, bool popup, bool reactive,
+              const struct ime_snapshot *ime, const char *surrounding) {
     pthread_mutex_lock(&g_lock);
     struct slot *s = lookup(id);
     if (s && id) {
         s->text = text;
-        bool changed = s->active != ime->enabled || ime->session != s->session ||
-                       ime->hint != s->hint || ime->purpose != s->purpose;
-        if (changed) {
-            int status = ime->enabled ? (s->active ? 2 : 1) | (ime->surrounding ? 4 : 0) : 0;
-            queue_cb_ints(CB_IME_STATE, id, status, ime->hint, ime->purpose,
-                          ime->logical_width, ime->logical_height);
-            s->session = ime->session;
-            s->hint = ime->hint;
-            s->purpose = ime->purpose;
+        if (ime_changed(&s->ime, ime)) {
+            queue_cb_ime(id, ime, surrounding);
+            s->ime = *ime;
         }
-        if (ime->enabled && (changed || ime->serial != s->serial)) {
-            s->serial = ime->serial;
-            if (ime->surrounding)
-                queue_cb_bytes(CB_IME_SURR, id, (const uint8_t *)ime->surrounding, strlen(ime->surrounding),
-                               ime->cursor, ime->anchor, ime->cause);
-            if (ime->width > 0 || ime->height > 0)
-                queue_cb_ints(CB_IME_CURSOR, id, ime->x, ime->y, ime->width, ime->height, 0);
-        }
-        s->active = ime->enabled;
         s->popup = popup;
         s->reactive = reactive;
     }
@@ -97,7 +92,7 @@ int up_query(int id, enum up_field field) {
     if (s) switch (field) {
     case UP_PID: result = s->pid; break;
     case UP_TEXT: result = s->text; break;
-    case UP_ACTIVE: result = s->active; break;
+    case UP_ACTIVE: result = s->ime.session != 0; break;
     case UP_REQUESTED: result = s->requested; break;
     }
     pthread_mutex_unlock(&g_lock);
@@ -172,8 +167,8 @@ static char *copy_bytes(JNIEnv *env, jbyteArray bytes) {
     return buf;
 }
 
-void up_text(JNIEnv *env, int id, int before, int after, jbyteArray text, jbyteArray preedit, int cursor) {
-    struct up_cmd cmd = { .id = id, .type = UP_IME, .a = before, .b = after, .c = cursor };
+void up_text(JNIEnv *env, int id, int session, int before, int after, jbyteArray text, jbyteArray preedit, int cursor) {
+    struct up_cmd cmd = { .id = id, .type = UP_IME, .a = before, .b = after, .c = cursor, .d = session };
     cmd.commit = copy_bytes(env, text);
     cmd.preedit = copy_bytes(env, preedit);
     if ((text && !cmd.commit) || (preedit && !cmd.preedit)) dispose(&cmd);

@@ -112,11 +112,6 @@ final class ExternalProjectionHost {
         return d != null ? d.physH : 0;
     }
 
-    float externalDispPxPerLogicalPx() {
-        ExternalDisplayLogic.ExternalViewport vp = activeViewport;
-        return vp != null ? vp.dispPxPerLogicalPx() : 1f;
-    }
-
     void initSession(int displayId, ExternalDisplayLogic.DisplaySpec spec,
                      ExternalDisplayLogic.ExternalViewport vp, float refreshHz) {
         externalDisplayId = displayId;

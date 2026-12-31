@@ -528,19 +528,19 @@ static void draw(struct wlr_surface *s, int sx, int sy, void *data) {
 static void publish_input(const struct up_view *v, const struct up_popups *popups) {
     struct window *w = v->window;
     struct wlr_xdg_surface *base = v->base;
-    struct up_ime_state ime = { .logical_width = -1, .logical_height = -1 };
-    struct wlr_text_input_v3 *ti = server.input.active_ti;
+    struct ime_snapshot ime = { .logical_width = -1, .logical_height = -1 };
+    const char *surrounding = NULL;
     struct wlr_xdg_popup *grab = popups->grab;
     struct wlr_surface *keyboard = grab ? grab->base->surface : base->surface;
     if (w->focused && w->target && base->surface->mapped) up_focus(&server.input, keyboard);
-    if (base->surface->mapped && ti && up_has_text(&server.input, keyboard, true)) {
+    if (w->focused && base->surface->mapped && up_has_text(&server.input, keyboard, true)) {
+        const struct wlr_text_input_v3 *ti = server.input.active_ti;
         const struct wlr_text_input_v3_state *st = &ti->current;
-        ime.enabled = true;
         ime.session = server.input.editor;
         ime.serial = ti->current_serial;
         ime.hint = st->content_type.hint;
         ime.purpose = st->content_type.purpose;
-        ime.surrounding = st->surrounding.text;
+        surrounding = st->surrounding.text;
         ime.cursor = st->surrounding.cursor;
         ime.anchor = st->surrounding.anchor;
         ime.cause = st->text_change_cause;
@@ -559,7 +559,7 @@ static void publish_input(const struct up_view *v, const struct up_popups *popup
         }
     }
     up_state(w->id, up_has_text(&server.input, base->surface, false),
-             grab != NULL, popups->reactive, &ime);
+             grab != NULL, popups->reactive, &ime, surrounding);
 }
 
 static void pointer(struct window *w, const struct up_cmd *cmd);
@@ -878,7 +878,12 @@ void up_apply(struct up_cmd *cmd) {
             if (keyboard) up_modifiers(&server.input, cmd->ms, cmd->a);
             break;
         case UP_IME:
-            if (keyboard)
+        case UP_IME_KEY:
+            // A new editor can take focus inside the same surface while the edit waits.
+            if (!keyboard || !server.input.active_ti || (uint32_t)cmd->d != server.input.editor) break;
+            if (cmd->type == UP_IME_KEY)
+                up_ime_key(&server.input, cmd->ms, cmd->a, cmd->b, cmd->c);
+            else
                 up_ime(&server.input, cmd->a, cmd->b, cmd->commit, cmd->preedit, cmd->c);
             break;
         case UP_POINTER:

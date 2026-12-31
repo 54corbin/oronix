@@ -8,15 +8,17 @@ struct java_cb {
     int win_id;
     int32_t i0, i1, i2, i3, i4;
     int64_t owner_token;
-    char a[256];
-    char b[128];
+    union {
+        struct { char a[256], b[128]; };
+        struct ime_snapshot ime;
+    };
     uint8_t *bytes;
     size_t blen;
 };
 #define CB_BATCH_SIZE 128
 jmethodID g_mid_open, g_mid_close, g_mid_title, g_mid_app_id, g_mid_activate, g_mid_parent, g_mid_vsync, g_mid_client_size;
 jmethodID g_mid_popup_open, g_mid_popup_close;
-jmethodID g_mid_clip_set, g_mid_ime_state, g_mid_ime_surr, g_mid_ime_cursor, g_mid_ptr_lock;
+jmethodID g_mid_clip_set, g_mid_ime_snapshot, g_mid_ptr_lock;
 jmethodID g_mid_modal, g_mid_clip_file;
 jmethodID g_mid_deco_mode, g_mid_toplevel_req, g_mid_toplevel_limits, g_mid_desktop_vsync;
 jmethodID g_mid_wm_client_state, g_mid_wm_focused_win, g_mid_wm_win_action, g_mid_wm_host_action;
@@ -50,9 +52,7 @@ static const struct cb_mid_entry k_cb_mids[] = {
     { &g_mid_popup_open,  "onPopupOpen",          "(IIIIII)V" },
     { &g_mid_popup_close, "onPopupClose",         "(I)V" },
     { &g_mid_clip_set,    "onGuestClipboard",     "([B)V" },
-    { &g_mid_ime_state,   "onImeState",           "(IIIIII)V" },
-    { &g_mid_ime_surr,    "onImeSurrounding",     "(I[BIII)V" },
-    { &g_mid_ime_cursor,  "onImeCursor",          "(IIIII)V" },
+    { &g_mid_ime_snapshot, "onImeSnapshot",       "(IIIII[BIIIIIIIII)V" },
     { &g_mid_ptr_lock,    "onPointerLock",        "(IZ)V" },
     { &g_mid_modal,           "onWindowModal",            "(II)V" },
     { &g_mid_clip_file,       "onGuestClipboardFile",     "(ILjava/lang/String;Ljava/lang/String;)V" },
@@ -162,21 +162,29 @@ void queue_cb_ints(enum cb_kind kind, int win_id, int32_t i0, int32_t i1, int32_
     cb->i0 = i0; cb->i1 = i1; cb->i2 = i2; cb->i3 = i3; cb->i4 = i4;
 }
 
-void queue_cb_bytes(enum cb_kind kind, int win_id, const uint8_t *data, size_t len,
-                    int32_t i0, int32_t i1, int32_t i2) {
+static struct java_cb *alloc_cb_bytes(enum cb_kind kind, int win_id, const void *data, size_t len) {
     struct java_cb *cb = alloc_cb(kind, win_id);
-    if (!cb) return;
-    if (len) {
-        cb->bytes = malloc(len);
-        if (!cb->bytes) {
-            g_ncbs--;
-            cb_fail_locked(kind, ENOMEM);
-            return;
-        }
-        memcpy(cb->bytes, data, len);
+    if (!cb || !data) return cb;
+    // A present, empty surrounding string must reach Java as byte[0].
+    cb->bytes = malloc(len ? len : 1);
+    if (!cb->bytes) {
+        g_ncbs--;
+        cb_fail_locked(kind, ENOMEM);
+        return NULL;
     }
+    memcpy(cb->bytes, data, len);
     cb->blen = len;
-    cb->i0 = i0; cb->i1 = i1; cb->i2 = i2;
+    return cb;
+}
+
+void queue_cb_clipboard(const uint8_t *data, size_t len) {
+    alloc_cb_bytes(CB_CLIP_SET, 0, data, len);
+}
+
+void queue_cb_ime(int win_id, const struct ime_snapshot *ime, const char *surrounding) {
+    struct java_cb *cb = alloc_cb_bytes(CB_IME_SNAPSHOT, win_id, surrounding,
+                                        surrounding ? strlen(surrounding) : 0);
+    if (cb) cb->ime = *ime;
 }
 
 void queue_cb_desktop_vsync_locked(void) {
@@ -242,7 +250,7 @@ static int deliver_cb(JNIEnv *env, const struct java_cb *cb) {
             b = (*env)->NewStringUTF(env, cb->b);
             if (!b || (*env)->ExceptionCheck(env)) goto out;
         }
-    } else if (cb->kind == CB_CLIP_SET || cb->kind == CB_IME_SURR) {
+    } else if (cb->bytes) {
         bytes = (*env)->NewByteArray(env, (jsize)cb->blen);
         if (!bytes || (*env)->ExceptionCheck(env)) goto out;
         if (cb->blen) {
@@ -288,18 +296,15 @@ static int deliver_cb(JNIEnv *env, const struct java_cb *cb) {
     case CB_CLIP_SET:
         (*env)->CallStaticVoidMethod(env, g_cls, g_mid_clip_set, bytes);
         break;
-    case CB_IME_STATE:
-        (*env)->CallStaticVoidMethod(env, g_cls, g_mid_ime_state, id,
-                                     cb->i0, cb->i1, cb->i2, cb->i3, cb->i4);
+    case CB_IME_SNAPSHOT: {
+        const struct ime_snapshot *ime = &cb->ime;
+        (*env)->CallStaticVoidMethod(env, g_cls, g_mid_ime_snapshot, id,
+                                     (jint)ime->session, (jint)ime->serial, ime->hint, ime->purpose,
+                                     bytes, ime->cursor, ime->anchor, ime->cause,
+                                     ime->x, ime->y, ime->width, ime->height,
+                                     ime->logical_width, ime->logical_height);
         break;
-    case CB_IME_SURR:
-        (*env)->CallStaticVoidMethod(env, g_cls, g_mid_ime_surr, id, bytes,
-                                     cb->i0, cb->i1, cb->i2);
-        break;
-    case CB_IME_CURSOR:
-        (*env)->CallStaticVoidMethod(env, g_cls, g_mid_ime_cursor, id,
-                                     cb->i0, cb->i1, cb->i2, cb->i3);
-        break;
+    }
     case CB_PTR_LOCK:
         (*env)->CallStaticVoidMethod(env, g_cls, g_mid_ptr_lock, id, cb->i0 ? JNI_TRUE : JNI_FALSE);
         break;

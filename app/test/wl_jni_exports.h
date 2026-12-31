@@ -108,8 +108,10 @@ JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeKey(
     jint modsDepressed, jint modsLocked);
 JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeSetVirtualModifiers(
     JNIEnv *env, jclass cls, jint winId, jint virtMask);
+JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeImeKey(
+    JNIEnv *env, jclass cls, jint winId, jint session, jint key, jint mods, jint count);
 JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeImeUpdate(
-    JNIEnv *env, jclass cls, jint winId, jint delBefore, jint delAfter,
+    JNIEnv *env, jclass cls, jint winId, jint session, jint delBefore, jint delAfter,
     jbyteArray jCommit, jbyteArray jPreedit, jint preeditCursor);
 
 /* Clipboard and drag-and-drop */

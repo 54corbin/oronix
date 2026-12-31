@@ -30,6 +30,7 @@ import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.gpu.TurnipLogic;
 import today.honkai.oronix.gpu.TurnipStore;
 import today.honkai.oronix.input.GraphicsTabletLogic;
+import today.honkai.oronix.input.ImeEditor;
 import today.honkai.oronix.input.InputPrefs;
 import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.x11.DndLogic;
@@ -556,10 +557,6 @@ public final class WaylandServer {
         WaylandWindowRegistry.refreshAppOverrides(inst);
     }
 
-    public static boolean isWindowImeOverlay(Context ctx, int winId) {
-        return WaylandWindowRegistry.isWindowImeOverlay(ctx, winId);
-    }
-
     public static boolean isWindowAutoImeDisabled(int winId) {
         return WaylandWindowRegistry.isWindowAutoImeDisabled(winId);
     }
@@ -586,10 +583,6 @@ public final class WaylandServer {
 
     public static boolean detachSurfaceIfMatch(int winId, Surface expectedSurface) {
         return visibleOnMain() && winId > 0 && expectedSurface != null && nativeDetachSurfaceIfMatch(winId, expectedSurface);
-    }
-
-    public static boolean isWindowImeActive(int winId) {
-        return WaylandWindowRegistry.isWindowImeActive(winId);
     }
 
     public static boolean isWindowPointerLocked(int winId) {
@@ -965,11 +958,23 @@ public final class WaylandServer {
 
     public static boolean dismissPopups(int winId) { return visibleOnMain() && nativeDismissPopups(winId); }
 
-    public static void imeUpdate(int winId, int delBefore, int delAfter,
-                          byte[] commitUtf8, byte[] preeditUtf8, int preeditCursor) {
-        if (!visibleOnMain()) return;
-        WaylandWindowRegistry.markInteracted(winId);
-        nativeImeUpdate(winId, delBefore, delAfter, commitUtf8, preeditUtf8, preeditCursor);
+    private static boolean currentEditor(ImeEditor editor) {
+        if (!visibleOnMain()) return false;
+        ImeEditor current = WaylandWindowRegistry.getWindowEditor(editor.winId);
+        return current != null && current.session == editor.session;
+    }
+
+    public static void imeUpdate(ImeEditor editor, int delBefore, int delAfter,
+                                 byte[] commitUtf8, byte[] preeditUtf8, int preeditCursor) {
+        if (!currentEditor(editor)) return;
+        WaylandWindowRegistry.markInteracted(editor.winId);
+        nativeImeUpdate(editor.winId, editor.session, delBefore, delAfter, commitUtf8, preeditUtf8, preeditCursor);
+    }
+
+    public static void imeKey(ImeEditor editor, int evdev, int modifiers, int count) {
+        if (evdev <= 0 || count <= 0 || !currentEditor(editor)) return;
+        WaylandWindowRegistry.markInteracted(editor.winId);
+        nativeImeKey(editor.winId, editor.session, evdev, modifiers, count);
     }
 
     public static void setHostClipboardNative(byte[] utf8) {
@@ -1073,16 +1078,12 @@ public final class WaylandServer {
         WaylandClipboardBridge.onGuestClipboardFile(gen, path, mime);
     }
 
-    static void onImeState(int winId, int state, int hint, int purpose, int curLogW, int curLogH) {
-        WaylandWindowRegistry.onImeState(winId, state, hint, purpose, curLogW, curLogH);
-    }
-
-    static void onImeSurrounding(int winId, byte[] utf8, int cursorByte, int anchorByte, int cause) {
-        WaylandWindowRegistry.onImeSurrounding(winId, utf8, cursorByte, anchorByte, cause);
-    }
-
-    static void onImeCursor(int winId, int x, int y, int w, int h) {
-        WaylandWindowRegistry.onImeCursor(winId, x, y, w, h);
+    static void onImeSnapshot(int winId, int session, int serial, int hint, int purpose,
+                              byte[] surrounding, int cursorByte, int anchorByte, int cause,
+                              int x, int y, int width, int height, int logicalWidth, int logicalHeight) {
+        ImeEditor editor = session == 0 ? null : new ImeEditor(winId, session, serial, hint, purpose,
+            surrounding, cursorByte, anchorByte, cause, x, y, width, height, logicalWidth, logicalHeight);
+        WaylandWindowRegistry.onEditorChanged(winId, editor);
     }
 
     static void onPointerLock(int winId, boolean locked) {
@@ -1224,7 +1225,8 @@ public final class WaylandServer {
     private static native int nativeSelectionGen();
     private static native boolean nativeSetHostClipboardRich(int expectedGen, byte[] utf8,
                                                              String[] mimes, String[] filePaths);
-    private static native void nativeImeUpdate(int winId, int delBefore, int delAfter,
+    private static native void nativeImeKey(int winId, int session, int evdev, int modifiers, int count);
+    private static native void nativeImeUpdate(int winId, int session, int delBefore, int delAfter,
                                                byte[] commitUtf8, byte[] preeditUtf8, int preeditCursor);
     private static native int nativeClientPid(int winId);
     private static native boolean nativeDndEnter(int winId, float x, float y, String[] mimes);

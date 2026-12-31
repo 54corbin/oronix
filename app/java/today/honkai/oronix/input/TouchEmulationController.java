@@ -33,7 +33,6 @@ final class TouchEmulationController {
         boolean hasWindowFocus();
         View getScheduleView();
         float getDisplayDensity();
-        void onTapInvalidated();
     }
 
     private final Host host;
@@ -152,7 +151,6 @@ final class TouchEmulationController {
             return;
         }
         if (sv != null) sv.removeCallbacks(longPressTask);
-        host.onTapInvalidated();
         emuCanDrag = false;
         emuLastTapTime = 0L;
         int winId = host.getWinId();
@@ -201,7 +199,6 @@ final class TouchEmulationController {
             if (dx * dx + dy * dy <= touchSlopSq) return;
             View sv = host.getScheduleView();
             if (sv != null) sv.removeCallbacks(longPressTask);
-            host.onTapInvalidated();
             emuLastTapTime = 0L;
             WaylandServer.pointer(winId, emuPopup, 0, t, emuDownX, emuDownY, 0);
             if (emuCanDrag) {
@@ -328,7 +325,6 @@ final class TouchEmulationController {
         emuMode = EMU_DONE;
         emuCanDrag = false;
         emuLastTapTime = 0L;
-        host.onTapInvalidated();
         View sv = host.getScheduleView();
         if (sv != null) sv.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
         int t = (int) SystemClock.uptimeMillis();

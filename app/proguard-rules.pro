@@ -29,9 +29,7 @@
     static void onPopupClose(int);
     static void onGuestClipboard(byte[]);
     static void onGuestClipboardFile(int, java.lang.String, java.lang.String);
-    static void onImeState(int, int, int, int, int, int);
-    static void onImeSurrounding(int, byte[], int, int, int);
-    static void onImeCursor(int, int, int, int, int);
+    static void onImeSnapshot(int, int, int, int, int, byte[], int, int, int, int, int, int, int, int, int);
     static void onPointerLock(int, boolean);
     static void onWindowModal(int, int);
     static void onWindowDecoration(int, boolean, int, int);

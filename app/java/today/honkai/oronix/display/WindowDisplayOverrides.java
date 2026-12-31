@@ -35,7 +35,7 @@ final class WindowDisplayOverrides {
     int scale120;           /* 0 = system density */
     int appScale120;        /* explicit per-app scale from AppOverride; 0 = inherited */
     String orientation = ""; /* "" | landscape | portrait */
-    String imeMode = "";    /* "" = inherit global | resize | overlay */
+    String imeMode = "";    /* "" = inherit global | pan | resize | overlay */
     boolean disableAutoIme;
     String backMode = "";   /* "" = inherit global | esc | nav_back | background | double_close | ignore */
     String windowSize = ""; /* resolved from AppOverride / parent / sibling */
@@ -159,9 +159,8 @@ final class WindowDisplayOverrides {
         act.applyDisplaySettings(true);
     }
 
-    static boolean isWindowImeOverlay(Context ctx, WaylandWindowRegistry.WindowEntry e) {
-        return ImePolicyLogic.isImeOverlay(
-            ImePolicyLogic.resolveImeMode(InputPrefs.getImeMode(ctx), e != null ? e.display.imeMode : ""));
+    static String imeMode(Context ctx, WaylandWindowRegistry.WindowEntry e) {
+        return ImePolicyLogic.resolveImeMode(InputPrefs.getImeMode(ctx), e != null ? e.display.imeMode : "");
     }
 
     static String resolveWindowBackMode(Context ctx, WaylandWindowRegistry.WindowEntry e) {

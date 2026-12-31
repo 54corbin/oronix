@@ -24,6 +24,10 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - 统一由 `GuestLaunchSpec` 与 `JanuxArgvBuilder` 构造启动参数与过滤后的宿主环境，Janux 默认使用真实凭据并通过 `--fake-root`、`--state-dir`、`--try-cwd`、`--binfmt` 显式配置（移除旧版 `ORONIX_BINFMT_*` 覆写）
 
 #### Bug 修复
+- 修复软键盘开合导致 VSCodium 等 Wayland 应用的菜单一闪即关的问题
+  - 无根窗口默认使用“光标避让”，保持应用窗口尺寸不变。Android 11 及以上系统会在键盘遮住应用上报的光标时向上平移画面。已选的“压缩窗口”和“悬浮覆盖”继续生效
+  - 收起键盘后，点按菜单或工具栏不会再触发自动重弹。可用悬浮按钮在原输入框重新打开键盘
+  - 切换输入框时，旧输入框排队中的文本、回车和退格不会再送到新输入框
 - 修复取消启动后应用仍可能运行、重启实例后旧终端可能重复执行脚本的问题
   - 应用在排队或准备期间就能取消。停止实例会等待终端、应用和桌面窗口管理器清理完成，旧终端和桌面的延迟回调不会附着到新会话
   - 终端和应用保留真实退出码。图形应用启动器退出后，即使后台进程仍在写日志，也会及时报告退出结果
@@ -64,6 +68,10 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - Unifies launch inputs and filtered host environment construction in `GuestLaunchSpec` and `JanuxArgvBuilder`, while Janux defaults to real credentials and accepts explicit `--fake-root`, `--state-dir`, `--try-cwd`, and `--binfmt` options (removing legacy `ORONIX_BINFMT_*` overrides)
 
 #### Fixed
+- Fixed menus closing immediately in Wayland apps such as VSCodium when the on-screen keyboard opens or closes
+  - Rootless windows now default to **Pan to Cursor**, which keeps the window size stable. On Android 11 and later, the view moves up when the keyboard covers a text cursor reported by the app. Saved **Resize Window** and **Overlay** selections still apply
+  - After dismissing the keyboard, tapping a menu or toolbar no longer brings it back. Use the floating button to reopen it in the same field
+  - Switching fields discards queued text, Enter and Backspace from the previous field
 - Fixed apps starting after cancellation and old terminal windows rerunning scripts after an instance restart
   - Apps can be cancelled while queued or preparing to start. Instance shutdown waits for terminal, app and desktop window manager cleanup. Delayed terminal and desktop callbacks cannot attach to the next session
   - Terminals and apps retain their actual exit codes. GUI launchers report exit promptly even when a background process keeps writing logs

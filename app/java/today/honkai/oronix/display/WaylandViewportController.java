@@ -23,6 +23,8 @@ import android.widget.FrameLayout;
 import java.util.ArrayList;
 import java.util.List;
 import today.honkai.oronix.WaylandServer;
+import today.honkai.oronix.input.ImeEditor;
+import today.honkai.oronix.input.ImePolicyLogic;
 
 /**
  * Manages WaylandActivity viewport sizing, surface attachment, window chrome,
@@ -130,8 +132,24 @@ final class WaylandViewportController {
     int getRawCutoutTop() { return rawCutoutTop; }
     int getRawCutoutRight() { return rawCutoutRight; }
 
-    boolean isImeOverlay() {
-        return WaylandServer.isWindowImeOverlay(act, act.winId);
+    private String imeMode() {
+        return WindowDisplayOverrides.imeMode(act, WaylandWindowRegistry.getWindowEntry(act.winId));
+    }
+
+    // Native cursor coordinates are local to the unshifted SurfaceView. Translating the
+    // view moves the whole surface tree and Android maps touches and drops back to it.
+    void updateImePan() {
+        if (act.sv == null || act.root == null) return;
+        int lift = 0;
+        if (imeInsetBottom > 0 && ImePolicyLogic.IME_MODE_PAN.equals(imeMode())) {
+            ImeEditor editor = act.ime.getEditor();
+            if (editor != null && editor.hasCursor()) {
+                lift = ViewportLayoutLogic.imePan(act.root.getHeight(), imeInsetBottom,
+                    act.sv.getTop(), act.sv.getHeight(), editor.y, editor.height);
+            }
+        }
+        act.sv.setTranslationY(-lift);
+        if (act.dropOverlay != null) act.dropOverlay.setTranslationY(-lift);
     }
 
     void setKbdGestureExclusionRect(Rect rect) {
@@ -162,9 +180,9 @@ final class WaylandViewportController {
     void installWindowInsets(FrameLayout root) {
         if (Build.VERSION.SDK_INT >= 30) {
             root.setOnApplyWindowInsetsListener((v, insets) -> {
-                boolean imeOverlay = isImeOverlay();
+                boolean resize = ImePolicyLogic.IME_MODE_RESIZE.equals(imeMode());
                 Insets sys = insets.getInsets(WindowInsets.Type.systemBars()
-                    | (imeOverlay ? 0 : WindowInsets.Type.ime()));
+                    | (resize ? WindowInsets.Type.ime() : 0));
                 Insets imeIns = insets.getInsets(WindowInsets.Type.ime());
                 Insets gest = insets.getInsets(WindowInsets.Type.systemGestures());
                 Insets cut = insets.getInsets(WindowInsets.Type.displayCutout());
@@ -180,14 +198,13 @@ final class WaylandViewportController {
                 gestureInsetLeft = gest.left;
                 gestureInsetRight = gest.right;
                 boolean imeVis = insets.isVisible(WindowInsets.Type.ime());
-                imeInsetBottom = imeVis ? imeIns.bottom : 0;
+                imeInsetBottom = imeVis && !resize ? imeIns.bottom : 0;
                 act.ime.onImeInsetsChanged(imeVis);
                 v.setPadding(left, top, right, bottom);
                 syncViewportLayout(false);
-                act.ime.updateKbdButtonImeMargin(imeOverlay ? imeInsetBottom : 0);
-                act.ime.syncManualImeButton();
+                act.ime.updateKbdButtonImeMargin(imeInsetBottom);
                 act.hud.updateInsets();
-                act.input.onViewportInsetsChanged(imeOverlay ? imeInsetBottom : 0);
+                act.input.onViewportInsetsChanged(imeInsetBottom);
                 return WindowInsets.CONSUMED;
             });
         } else {
@@ -215,6 +232,7 @@ final class WaylandViewportController {
     }
 
     void onSurfaceLayoutChanged(int l, int t, int r, int b, int ol, int ot, int or2, int ob) {
+        updateImePan();
         if (pendingViewportReattach && (r - l) > 0 && (b - t) > 0
                 && (r - l) == (or2 - ol) && (b - t) == (ob - ot)) {
             pendingViewportReattach = false;
@@ -229,7 +247,6 @@ final class WaylandViewportController {
         applyWindowChrome(act.getResources().getConfiguration(), true);
         if (act.root != null) act.root.requestApplyInsets();
         syncViewportLayout(reattachIfUnchanged);
-        act.ime.syncManualImeButton();
         act.input.syncInputSettings();
     }
 
@@ -329,13 +346,14 @@ final class WaylandViewportController {
         int wantH = vl.fillParent ? ViewGroup.LayoutParams.MATCH_PARENT : Math.max(1, vl.viewH);
         int wantGravity = vl.fillParent
             ? Gravity.CENTER
-            : ((isImeOverlay() && imeInsetBottom > 0)
+            : ((imeInsetBottom > 0 && ImePolicyLogic.IME_MODE_OVERLAY.equals(imeMode()))
                 ? (Gravity.TOP | Gravity.CENTER_HORIZONTAL)
                 : Gravity.CENTER);
 
         boolean sizeChanged = applyViewportLayoutParams(act.sv, wantW, wantH, wantGravity);
         if (act.dropOverlay != null) applyViewportLayoutParams(act.dropOverlay, wantW, wantH, wantGravity);
 
+        updateImePan();
         Surface s = act.sv.getHolder().getSurface();
         boolean hasValidSurface = act.winId > 0 && s != null && s.isValid() && act.sv.getWidth() > 0 && act.sv.getHeight() > 0;
         if ((sizeChanged || pendingViewportReattach) && hasValidSurface) {
@@ -386,7 +404,7 @@ final class WaylandViewportController {
                 }
             }
         } else {
-            int wantSoft = isImeOverlay()
+            int wantSoft = !ImePolicyLogic.IME_MODE_RESIZE.equals(imeMode())
                 ? (WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
                 : (WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
             if (win.getAttributes().softInputMode != wantSoft) win.setSoftInputMode(wantSoft);

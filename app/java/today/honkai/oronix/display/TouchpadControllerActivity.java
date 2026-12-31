@@ -16,7 +16,6 @@ import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.inputmethod.EditorInfo;
@@ -39,6 +38,7 @@ import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.input.CapturedMouseController;
 import today.honkai.oronix.input.ExternalStylusController;
 import today.honkai.oronix.input.GraphicsTabletLogic;
+import today.honkai.oronix.input.ImeEditor;
 import today.honkai.oronix.input.InputPrefs;
 import today.honkai.oronix.input.KeyBridgeClient;
 import today.honkai.oronix.input.KeyBridgeHost;
@@ -130,9 +130,7 @@ public final class TouchpadControllerActivity extends Activity
     private boolean oledDimmed = false, attachedToController = false;
     private String lastObservedHwKbdMode = ExternalDisplayLogic.DEFAULT_HW_KBD_MODE;
     private Object backCb;
-    private long lastBackExitMs = 0L, tapDownTime = 0L;
-    private boolean tapWasPopupOpen = false;
-    private int tapDownImeSeq = 0;
+    private long lastBackExitMs = 0L;
 
     private final WaylandServer.WindowListener winListener = new WaylandServer.WindowListener() {
         @Override public void onWindowOpened(int id, String t, String appId, String instId) {
@@ -226,10 +224,6 @@ public final class TouchpadControllerActivity extends Activity
         ime = new WaylandImeController(this);
         initControllers();
 
-        ViewConfiguration vc = ViewConfiguration.get(this);
-        int kbdSlop = Math.max(vc.getScaledTouchSlop() * 2, dp(14));
-        ime.initViewConfiguration(kbdSlop * kbdSlop, Math.max(250L, ViewConfiguration.getLongPressTimeout()));
-
         buildUi(initDockPos);
         setContentView(root);
         installWindowInsets();
@@ -262,16 +256,8 @@ public final class TouchpadControllerActivity extends Activity
             @Override public boolean isDockLayoutVisible() { return dockView != null && dockView.getVisibility() == View.VISIBLE; }
             @Override public boolean isMmbArmed() { return railLogic != null && railLogic.isMmbActive(); }
             @Override public boolean isGuestPointerLocked() { return mouseController != null && mouseController.isGuestPointerLocked(); }
-            @Override public boolean hasOpenPopups() { return TouchpadControllerActivity.this.hasOpenPopups(); }
-            @Override public int getImeSeq() { return ime != null ? ime.getImeSeq() : 0; }
             @Override public boolean hasWindowFocus() { return TouchpadControllerActivity.this.hasWindowFocus(); }
             @Override public boolean isActivityAlive() { return isAlive(); }
-            @Override public void onTrackpadFingerSessionStart(long timeMs) {
-                tapDownTime = timeMs; tapWasPopupOpen = hasOpenPopups(); tapDownImeSeq = ime.getImeSeq();
-            }
-            @Override public void onStylusTapCompleted(float ex, float ey, long downMs, boolean moved, boolean wasPopup, int seq, long upMs) {
-                if (activeWinId > 0 && ime != null) ime.maybeReshowImeAfterTap(0, ex, ey, downMs, moved, wasPopup, seq, upMs);
-            }
             @Override public void onTabletUiStateChanged() {
                 if (trackpadAdapter != null && stylusController != null) {
                     trackpadAdapter.setTwoFingerOnly(stylusController.isPenOnly());
@@ -285,12 +271,7 @@ public final class TouchpadControllerActivity extends Activity
     }
 
     private void initControllers() {
-        trackpadAdapter = new TrackpadSessionAdapter(new TrackpadSessionAdapter.Host() {
-            @Override public int getActiveWinId() { return activeWinId; }
-            @Override public void onSingleLeftTapAtCursor(float cx, float cy, long timeMs) {
-                ime.maybeReshowImeAfterTap(0, cx, cy, tapDownTime, false, tapWasPopupOpen, tapDownImeSeq, timeMs);
-            }
-        }, railLogic);
+        trackpadAdapter = new TrackpadSessionAdapter(() -> activeWinId, railLogic);
 
         mouseController = new CapturedMouseController(new CapturedMouseController.Host() {
             @Override public View getCaptureView() { return trackpadView; }
@@ -353,13 +334,8 @@ public final class TouchpadControllerActivity extends Activity
             WaylandServer.setSoftCursor(activeWinId, true);
             if (hasWindowFocus() && !isStartMenuOpen()) WaylandServer.setFocus(activeWinId, true);
         }
-        String curHwKbd = DisplayPrefs.getExtHwKbdMode(this);
-        boolean hwKbdChanged = !curHwKbd.equals(lastObservedHwKbdMode);
-        lastObservedHwKbdMode = curHwKbd;
+        lastObservedHwKbdMode = DisplayPrefs.getExtHwKbdMode(this);
         ime.onResume();
-        if (hwKbdChanged) ime.syncHardwareKeyboardPolicy();
-        ime.syncHwX11Ime(getResources().getConfiguration());
-        ime.syncManualImeButton();
         dockView.applyPosition(DisplayPrefs.getExtDockPos(this), false, attachedToController, activeWinId);
         if (stylusController != null) stylusController.onResume();
         syncHudState(false);
@@ -526,7 +502,6 @@ public final class TouchpadControllerActivity extends Activity
                 ime.onImeInsetsChanged(imeVisible);
                 v.setPadding(sys.left, sys.top, sys.right, sys.bottom);
                 if (dockView != null) dockView.updateVisibility();
-                ime.syncManualImeButton();
                 return WindowInsets.CONSUMED;
             });
             root.requestApplyInsets();
@@ -539,7 +514,6 @@ public final class TouchpadControllerActivity extends Activity
                     imeVisible = imeVis;
                     ime.onImeInsetsChanged(imeVis);
                     if (dockView != null) dockView.updateVisibility();
-                    ime.syncManualImeButton();
                 }
                 return out;
             });
@@ -560,7 +534,7 @@ public final class TouchpadControllerActivity extends Activity
             @Override public void onTabletPillClicked() { handleTabletPillClick(); }
             @Override public void onTabletPillLongClicked() { openExternalDisplaySettings(); }
             @Override public void onDimButtonClicked() { oledDimmed = !oledDimmed; applyOledDimState(); }
-            @Override public void onKbdButtonClicked() { ime.toggleManualIme(); }
+            @Override public void onKbdButtonClicked() { ime.pressImeButton(); }
             @Override public void onExitButtonClicked() { ExternalDisplayController.getInstance().stopProjection(true); }
         });
         root.addView(topBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -658,9 +632,7 @@ public final class TouchpadControllerActivity extends Activity
         if (ev == null || ev.getPointerCount() <= 0) return false;
         if (CapturedMouseController.isPhysicalMouseEvent(ev)) return mouseController.handleExternalFallbackTouch(ev);
         if (stylusController != null && stylusController.handleTouchEvent(ev)) return true;
-        return trackpadAdapter.handleDirectTouchEvent(ev, activeWinId, railLogic.isMmbActive(), () -> {
-            tapDownTime = ev.getEventTime(); tapWasPopupOpen = hasOpenPopups(); tapDownImeSeq = ime.getImeSeq();
-        });
+        return trackpadAdapter.handleDirectTouchEvent(ev, activeWinId, railLogic.isMmbActive());
     }
 
     private boolean handleGenericMotion(MotionEvent ev) {
@@ -887,17 +859,15 @@ public final class TouchpadControllerActivity extends Activity
     @Override public Activity getHostActivity() { return this; }
     @Override public int getImeWinId() { return activeWinId; }
     @Override public View getImeTargetView() { return trackpadView; }
-    @Override public View getImeRootView() { return root; }
     @Override public void sendSyntheticKey(int evdev, boolean shift) { keyboard.sendSyntheticKey(evdev, shift); }
     @Override public void sendPlainKey(int evdev, boolean shift) { keyboard.sendPlainKey(evdev, shift); }
     @Override public void sendIsolatedChordNoConsume(int evdev, int chordMods) { keyboard.sendIsolatedChord(evdev, chordMods, false); }
     @Override public void consumeVirtualModifiersAfterKey() { keyboard.consumeVirtualModifiersAfterKey(); }
-    @Override public boolean hasOpenPopups() {
+    private boolean hasOpenPopups() {
         return ExternalDisplayController.getInstance().hasProjectedPopups()
             || (dockMenu != null && dockMenu.isShowing());
     }
-    @Override public float getImeCursorDensity() { return ExternalDisplayController.getInstance().externalDispPxPerLogicalPx(); }
-    @Override public void onImeButtonStateChanged(boolean s, boolean active, boolean en, boolean ad) { imeBtnActive = active; syncKbdButton(); }
+    @Override public void onImeButtonStateChanged(boolean active) { imeBtnActive = active; syncKbdButton(); }
     @Override public String getHwKbdMode() { return DisplayPrefs.getExtHwKbdMode(this); }
     @Override public int getActiveVirtualModMask() { return railLogic != null ? railLogic.getActiveVirtualModMask() : 0; }
 
@@ -968,8 +938,7 @@ public final class TouchpadControllerActivity extends Activity
     }
 
     @Override
-    public void onProjectedWindowChanged(int winId, String title, int cachedImeState, int cachedImeHint,
-                                         int cachedImePurpose, boolean cachedImeSuppressAuto, boolean cachedPointerLocked) {
+    public void onProjectedWindowChanged(int winId, String title, ImeEditor editor, boolean cachedPointerLocked) {
         if (!isAlive()) return;
         long nowMs = SystemClock.uptimeMillis();
         int prevWinId = activeWinId;
@@ -991,7 +960,7 @@ public final class TouchpadControllerActivity extends Activity
         }
         mouseController.onExternalProjectedWindowActivated(winId > 0 && cachedPointerLocked);
         if (stylusController != null) stylusController.onActiveWindowChanged(winId);
-        ime.onActiveWindowChanged(winId, cachedImeState, cachedImeHint, cachedImePurpose, cachedImeSuppressAuto);
+        ime.onActiveWindowChanged(winId, editor);
         syncHudState(true); syncCaptureChip(); syncModifierBarVisuals(); syncKbdButton(); refreshWindowDock();
     }
 
@@ -1016,9 +985,9 @@ public final class TouchpadControllerActivity extends Activity
         }
     }
 
-    @Override public void onProjectedImeState(int w, int s, int h, int p, boolean sup) { if (w == activeWinId && isAlive()) ime.onImeState(s, h, p, sup); }
-    @Override public void onProjectedImeSurrounding(int w, byte[] u, int c, int a, int cs) { if (w == activeWinId && isAlive()) ime.onImeSurrounding(u, c, a, cs); }
-    @Override public void onProjectedImeCursor(int w, int x, int y, int cw, int ch) { if (w == activeWinId && isAlive()) ime.onImeCursor(x, y, cw, ch); }
+    @Override public void onProjectedEditorChanged(int winId, ImeEditor editor) {
+        if (winId == activeWinId && isAlive()) ime.onEditorChanged(editor);
+    }
     @Override public void onProjectedPointerLockChanged(int w, boolean locked) {
         if (w != activeWinId || !isAlive()) return;
         mouseController.onExternalProjectedPointerLockChanged(locked);

@@ -4,6 +4,7 @@
 #include <assert.h>
 #include <semaphore.h>
 #include <wayland-client.h>
+#include "text-input-unstable-v3-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 #define JNI(name) Java_today_honkai_oronix_WaylandServer_native##name
@@ -16,6 +17,7 @@ struct guest {
     struct wl_shm *shm;
     struct wl_seat *seat;
     struct wl_keyboard *kbd;
+    struct zwp_text_input_manager_v3 *text;
     struct xdg_wm_base *shell;
     struct wl_surface *surface;
     struct xdg_surface *base;
@@ -55,6 +57,8 @@ static void global(void *data, struct wl_registry *r, uint32_t name, const char 
     if (!strcmp(iface, "wl_shm")) g->shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
     if (!strcmp(iface, "xdg_wm_base")) g->shell = wl_registry_bind(r, name, &xdg_wm_base_interface, 1);
     if (!strcmp(iface, "wl_seat")) g->seat = wl_registry_bind(r, name, &wl_seat_interface, 3);
+    if (!strcmp(iface, "zwp_text_input_manager_v3"))
+        g->text = wl_registry_bind(r, name, &zwp_text_input_manager_v3_interface, 1);
 }
 
 static void keymap(void *data, struct wl_keyboard *k, uint32_t fmt, int fd, uint32_t size) {
@@ -129,6 +133,7 @@ static void destroy(struct guest *g) {
     xdg_surface_destroy(g->base);
     wl_surface_destroy(g->surface);
     wl_keyboard_release(g->kbd);
+    zwp_text_input_manager_v3_destroy(g->text);
     wl_seat_destroy(g->seat);
     wl_shm_destroy(g->shm);
     wl_compositor_destroy(g->compositor);
@@ -152,12 +157,29 @@ int main(void) {
     create(a, path, true);
     JNI(SetFocus)(ENV, a->id, JNI_TRUE);
     while (!a->entered) assert(wl_display_dispatch(a->display) >= 0);
+    struct zwp_text_input_v3 *ti = zwp_text_input_manager_v3_get_text_input(a->text, a->seat);
+    zwp_text_input_v3_enable(ti);
+    zwp_text_input_v3_commit(ti);
+    assert(wl_display_roundtrip(a->display) >= 0 && JNI(HasActiveTextInput)(ENV, a->id));
     create(b, path, true);
     JNI(SetFocus)(ENV, b->id, JNI_TRUE);
     JNI(Key)(ENV, b->id, 1, 30, 1, -1, -1);
     JNI(Key)(ENV, b->id, 2, 30, 0, -1, -1);
     while (b->keys < 2) assert(wl_display_dispatch(b->display) >= 0);
     assert(wl_display_roundtrip(a->display) >= 0 && !a->keys && !a->entered);
+    assert(!JNI(HasActiveTextInput)(ENV, a->id) && !JNI(HasActiveTextInput)(ENV, b->id));
+    JNI(SetFocus)(ENV, a->id, JNI_TRUE);
+    while (!a->entered) assert(wl_display_dispatch(a->display) >= 0);
+    zwp_text_input_v3_commit(ti); // A stale update cannot restore the editor after leave.
+    assert(wl_display_roundtrip(a->display) >= 0 && !JNI(HasActiveTextInput)(ENV, a->id));
+    zwp_text_input_v3_enable(ti);
+    zwp_text_input_v3_commit(ti);
+    assert(wl_display_roundtrip(a->display) >= 0 && JNI(HasActiveTextInput)(ENV, a->id));
+    // Enter queued by the old editor must not leak. The listener accepts only the new key pair.
+    JNI(ImeKey)(ENV, a->id, 1, 28, 0, 1);
+    JNI(ImeKey)(ENV, a->id, 2, 30, 0, 1);
+    while (a->keys < 2) assert(wl_display_dispatch(a->display) >= 0);
+    zwp_text_input_v3_destroy(ti);
     create(&guests[2], path, false);
     destroy(&guests[2]);
     destroy(a);

@@ -30,7 +30,6 @@ public final class WaylandInputController {
         View getSurfaceView();
         FrameLayout getRootContainer();
         WaylandImeController getImeController();
-        boolean hasOpenPopups();
         int dp(int dp);
         void setRailGestureExclusionRect(Rect rect);
         boolean isKeyBridgeActive();
@@ -71,8 +70,6 @@ public final class WaylandInputController {
         @Override public boolean isHostAlive() { return host.isInputHostAlive(); }
         @Override public boolean hasWindowFocus() { return host.hasWindowFocus(); }
         @Override public View getSurfaceView() { return host.getSurfaceView(); }
-        @Override public WaylandImeController getImeController() { return host.getImeController(); }
-        @Override public boolean hasOpenPopups() { return host.hasOpenPopups(); }
         @Override public boolean isExternalCursorMode() { return host.isExternalCursorMode(); }
     };
 

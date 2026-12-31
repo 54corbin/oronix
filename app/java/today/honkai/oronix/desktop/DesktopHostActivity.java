@@ -41,7 +41,6 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -179,7 +178,7 @@ public final class DesktopHostActivity extends Activity implements
     private float targetRefreshHz = 60f, appliedSurfaceHz, appliedViewFrameRate;
     private DisplayManager displayManager;
     private boolean displayListenerRegistered, resumed, exiting, imeVisible;
-    private int safeLeftPx, safeTopPx, safeRightPx, safeBottomPx, gestureLeftPx, gestureRightPx, imeBottomPx;
+    private int safeLeftPx, safeTopPx, safeRightPx, safeBottomPx, imeBottomPx;
     private Object backCb;
 
     private final int[] touchIds = new int[DesktopWmLogic.MAX_TOUCH_POINTERS];
@@ -208,10 +207,8 @@ public final class DesktopHostActivity extends Activity implements
 
         ViewConfiguration vc = ViewConfiguration.get(this);
         int slop = vc.getScaledTouchSlop(), dtSlop = vc.getScaledDoubleTapSlop();
-        int kbdSlop = Math.max(slop * 2, dp(14));
         long lpMs = Math.max(250L, ViewConfiguration.getLongPressTimeout());
         input.initViewConfiguration(slop * slop, dtSlop * dtSlop, lpMs, ViewConfiguration.getDoubleTapTimeout());
-        ime.initViewConfiguration(kbdSlop * kbdSlop, lpMs);
 
         root = new FrameLayout(this);
         root.setMotionEventSplittingEnabled(true);
@@ -237,7 +234,6 @@ public final class DesktopHostActivity extends Activity implements
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob) -> input.clampModifierRail());
-        ime.syncHwX11Ime(getResources().getConfiguration());
         setContentView(root);
         applyWindowChrome(getResources().getConfiguration(), true);
         if (Build.VERSION.SDK_INT >= 33) {
@@ -744,7 +740,6 @@ public final class DesktopHostActivity extends Activity implements
             if (Build.VERSION.SDK_INT >= 30) {
                 Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
                 Insets imeIns = insets.getInsets(WindowInsets.Type.ime());
-                Insets gest = insets.getInsets(WindowInsets.Type.systemGestures());
                 Insets cut = insets.getInsets(WindowInsets.Type.displayCutout());
                 int maxCutDp = DisplayPrefs.getCutoutMaxDp(this);
                 float d = getResources().getDisplayMetrics().density;
@@ -752,8 +747,6 @@ public final class DesktopHostActivity extends Activity implements
                 safeTopPx = Math.max(sys.top, WaylandTaskController.effectiveCutoutInset(cut.top, maxCutDp, d));
                 safeRightPx = Math.max(sys.right, WaylandTaskController.effectiveCutoutInset(cut.right, maxCutDp, d));
                 safeBottomPx = Math.max(sys.bottom, WaylandTaskController.effectiveCutoutInset(cut.bottom, maxCutDp, d));
-                gestureLeftPx = gest.left;
-                gestureRightPx = gest.right;
                 imeVisible = insets.isVisible(WindowInsets.Type.ime());
                 imeBottomPx = imeVisible ? imeIns.bottom : 0;
                 ime.onImeInsetsChanged(imeVisible);
@@ -1065,19 +1058,6 @@ public final class DesktopHostActivity extends Activity implements
         input.updateKeyBridgeHost();
     }
 
-    void onRequestShowIme(int winId) { if (isHostAlive() && winId > 0 && !imeVisible) ime.toggleManualIme(); }
-
-    void onRequestHideIme() {
-        if (!isHostAlive()) return;
-        if (imeVisible && getImeWinId() > 0) ime.toggleManualIme();
-        if (sv != null && sv.getWindowToken() != null) {
-            try {
-                InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-                if (imm != null) imm.hideSoftInputFromWindow(sv.getWindowToken(), 0);
-            } catch (Throwable ignored) {}
-        }
-    }
-
     void onHapticFeedback(boolean longPress) {
         View v = sv != null ? sv : root;
         if (v == null || !isHostAlive()) return;
@@ -1108,15 +1088,10 @@ public final class DesktopHostActivity extends Activity implements
     @Override public Activity getHostActivity() { return this; }
     @Override public int getImeWinId() { return sessionHost != null ? sessionHost.getEffectiveImeWinId() : 0; }
     @Override public View getImeTargetView() { return sv; }
-    @Override public View getImeRootView() { return root; }
     @Override public void sendSyntheticKey(int evdev, boolean shift) { input.sendSyntheticKey(evdev, shift); }
     @Override public void sendPlainKey(int evdev, boolean shift) { input.sendPlainKey(evdev, shift); }
     @Override public void sendIsolatedChordNoConsume(int evdev, int chordMods) { input.sendIsolatedChord(evdev, chordMods, false); }
     @Override public void consumeVirtualModifiersAfterKey() { input.consumeVirtualModifiersAfterKey(); }
-    @Override public boolean hasOpenPopups() { return sessionHost != null && sessionHost.hasOpenPopups(); }
-    @Override public int getImeGestureInsetLeft() { return gestureLeftPx; }
-    @Override public int getImeGestureInsetRight() { return gestureRightPx; }
-    @Override public int getImeOverlayBottomInset() { return imeBottomPx; }
     @Override public int getActiveVirtualModMask() { return input.getActiveVirtualModMask(); }
     @Override public String getHwKbdMode() {
         Display d = resolveActivityDisplay();

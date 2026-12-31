@@ -167,6 +167,13 @@ public final class ViewportLayoutLogic {
         return new int[]{ Math.min(availW, w), availH };
     }
 
+    /** Keep the caret above the keyboard without changing the client canvas. */
+    static int imePan(int rootHeight, int imeBottom, int viewTop, int viewHeight, int y, int height) {
+        if (imeBottom <= 0 || imeBottom >= rootHeight || y < 0 || y >= viewHeight) return 0;
+        int caretBottom = y + Math.min(Math.max(height, 0), viewHeight - y);
+        return Math.max(0, viewTop + caretBottom - (rootHeight - imeBottom));
+    }
+
     static ViewportLayout computeViewportLayout(ViewportSpec spec, int availW, int availH,
                                                 int clientW, int clientH, int scale120) {
         if (spec == null || spec.isFullscreen()) {

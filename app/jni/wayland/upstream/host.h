@@ -7,7 +7,7 @@
 #include "wl_callbacks.h"
 
 /* Only copied commands and snapshots cross the JNI / Wayland thread boundary. */
-enum up_op { UP_TARGET, UP_FOCUS, UP_CLOSE, UP_POINTER, UP_KEY, UP_MODIFIERS, UP_IME, UP_HZ, UP_VSYNC, UP_DISMISS,
+enum up_op { UP_TARGET, UP_FOCUS, UP_CLOSE, UP_POINTER, UP_KEY, UP_MODIFIERS, UP_IME, UP_IME_KEY, UP_HZ, UP_VSYNC, UP_DISMISS,
     UP_OUTPUT, UP_DATA, UP_LAYOUT, UP_DESKTOP_FRAME, UP_DESKTOP_CURSOR, UP_DEVICE };
 enum up_field { UP_PID, UP_TEXT, UP_ACTIVE, UP_REQUESTED };
 struct up_layout_item { int id, w, h, scale; uint32_t states; };
@@ -70,7 +70,7 @@ void up_finish(void);
 bool up_target(int id, ANativeWindow *target, ANativeWindow *expected,
                int w, int h, int vw, int vh, int scale, int flags);
 bool up_post(struct up_cmd cmd);
-void up_text(JNIEnv *env, int id, int before, int after, jbyteArray text, jbyteArray preedit, int cursor);
+void up_text(JNIEnv *env, int id, int session, int before, int after, jbyteArray text, jbyteArray preedit, int cursor);
 int up_query(int id, enum up_field field);
 bool up_dismiss(int id);
 
@@ -78,14 +78,8 @@ bool up_dismiss(int id);
 int up_open(int pid, const char *title, const char *app, uint32_t requested);
 void up_requests(int id, uint32_t requested, int event);
 void up_notify(int id, enum cb_kind kind, const char *str, int a, int b);
-struct up_ime_state {
-    bool enabled;
-    uint32_t session, serial;
-    int hint, purpose, cursor, anchor, cause, logical_width, logical_height;
-    int x, y, width, height;
-    const char *surrounding;
-};
-void up_state(int id, bool text, bool popup, bool reactive, const struct up_ime_state *ime);
+void up_state(int id, bool text, bool popup, bool reactive,
+              const struct ime_snapshot *ime, const char *surrounding);
 void up_apply(struct up_cmd *cmd);
 void up_render(void);
 int up_dispatch(void);
