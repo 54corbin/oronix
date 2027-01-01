@@ -110,7 +110,9 @@ Both entry points share the same profiles and controller slot, so only one can b
 Tap the down arrow at the top of the gamepad. The **gyroscope icon** turns motion controls on or off and collapses the toolbar. Cyan means on. The **Rel / Tilt** button beside it shows the current mode. Tap it to switch modes without changing the on/off setting. The phone and projection share both settings. Gyro aim is off by default.
 
 - **Rel (Relative swipe, default):** Turn the phone to move the mouse or deflect the right stick. When you stop turning, the cursor stays where it is and the stick returns to center.
-- **Tilt (Tilt to move):** Each time you enable motion controls or switch to Tilt, hold your phone at any comfortable angle. When the toolbar closes, sampling starts and that angle becomes the new center. Within about 5° of center, nothing moves. Tilt past this fixed safe zone to move slowly in that direction. Tilt farther to speed up. Return to the safe zone to stop without snapping back. To recalibrate, turn motion controls off and back on.
+- **Tilt (Tilt to move):** When you enable motion controls or switch to Tilt, hold the phone at a comfortable angle. That angle becomes the center when the toolbar closes. You don't need to lay the phone flat. To recalibrate, turn motion controls off and back on.
+
+In Tilt mode, watch the **tilt indicator** near the top of the gamepad. While the dot stays inside the cyan ring (within 5° of center), the view stays still. When the dot crosses the ring, it turns amber and the view starts moving slowly in that direction. Tilt farther to move faster. The outer arc grows with speed. Bring the dot back inside the ring to stop without snapping back.
 
 **Standard gamepad** profiles combine gyro aim with your thumb on the right stick. **Minecraft** and **General keyboard and mouse** profiles move the menu cursor. If a game locks the pointer, holding a tilt keeps turning the camera. Swipe-to-look can stay off. Two-finger scrolling pauses gyro aim.
 

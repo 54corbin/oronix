@@ -242,6 +242,8 @@ public final class SettingsSearchLogicTest {
             { "dead zone", SettingsSearchLogic.TARGET_GAMEPAD },
             { "tilt deadzone", SettingsSearchLogic.TARGET_GAMEPAD },
             { "gyro calibration", SettingsSearchLogic.TARGET_GAMEPAD },
+            { "tilt indicator", SettingsSearchLogic.TARGET_GAMEPAD },
+            { "水平仪", SettingsSearchLogic.TARGET_GAMEPAD },
             { "安全区", SettingsSearchLogic.TARGET_GAMEPAD },
             { "死区", SettingsSearchLogic.TARGET_GAMEPAD },
             { "校准", SettingsSearchLogic.TARGET_GAMEPAD },
