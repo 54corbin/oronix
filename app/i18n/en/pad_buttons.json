@@ -1,0 +1,22 @@
+{
+  "pad.button.title": "Button · %s",
+  "pad.button.affected": "%s · Buttons affected: %d",
+  "pad.button.label": "Label (optional)",
+  "pad.button.direct": "Direct",
+  "pad.button.link": "Link action",
+  "pad.button.create": "New action",
+  "pad.button.name": "Action name",
+  "pad.button.pick": "Choose an action below.",
+  "pad.button.shared": "Changing this action affects %d buttons, including this one. Choose Direct to keep a separate copy.",
+  "pad.button.conflict": "Other buttons hold this action (%d). Choose Direct before using the wheel.",
+  "pad.button.tap": "Tap",
+  "pad.button.hold": "Hold",
+  "pad.button.wheel": "Wheel scrolling only supports taps.",
+  "pad.button.preview": "Test locally",
+  "pad.button.letters": "A–Z",
+  "pad.button.numbers": "0–9 / F keys",
+  "pad.button.other": "Other keys",
+  "pad.button.modifier": "Modifier only",
+  "pad.button.mouse": "Mouse",
+  "pad.button.combo": "Combine with the selected key"
+}

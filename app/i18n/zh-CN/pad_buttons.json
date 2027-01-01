@@ -1,0 +1,22 @@
+{
+  "pad.button.title": "按钮 · %s",
+  "pad.button.affected": "%s · 影响 %d 个按钮",
+  "pad.button.label": "按钮名称（选填）",
+  "pad.button.direct": "直接设键",
+  "pad.button.link": "关联动作",
+  "pad.button.create": "新建动作",
+  "pad.button.name": "动作名称",
+  "pad.button.pick": "请在下方选择动作。",
+  "pad.button.shared": "修改此动作会影响包括当前按钮在内的 %d 个按钮。选「直接设键」可复制键位后单独修改。",
+  "pad.button.conflict": "另有 %d 个按钮按住此动作。请先选「直接设键」再使用滚轮。",
+  "pad.button.tap": "点按",
+  "pad.button.hold": "按住",
+  "pad.button.wheel": "滚轮仅支持点按。",
+  "pad.button.preview": "本地试按",
+  "pad.button.letters": "字母",
+  "pad.button.numbers": "数字 / 功能键",
+  "pad.button.other": "其他键",
+  "pad.button.modifier": "独立修饰键",
+  "pad.button.mouse": "鼠标",
+  "pad.button.combo": "与选中按键组合"
+}
