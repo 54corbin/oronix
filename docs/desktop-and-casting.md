@@ -94,6 +94,8 @@ For the full list of implemented Wayland protocols, see [Architecture](./archite
 - Exposes up to **16 connected USB, Bluetooth, or built-in handheld Android gamepads** into Linux guests as standard `/dev/input/event*` devices with live hotplug events, automatically filtering out OEM kernel `/dev/uinput` virtual injectors (such as `uinput-xiaomi`), touchscreen/alphabetic omni-injectors, and BLE HID keyboards while preserving non-rumble controllers and DualSense touchpads.
 - Supported physical controllers offer dual-motor rumble on Android 12+ and single-motor fallback on Android 10–11. **Settings → Gamepad** provides bridge and rumble switches, connected devices, and a rumble test.
 
+For instructions, go to **Settings → Gamepad** or search Settings for **Phone Gamepad**. Open Phone Gamepad from the floating modifier rail locally or from the phone’s touchpad toolbar during projection.
+
 ### On-screen gamepad without projection
 
 1. Enable **Settings → Touch & Trackpad → Floating Modifier Rail** (off by default). Check that **Settings → Gamepad → Enable Gamepad Bridge** is on (the default).
@@ -101,7 +103,7 @@ For the full list of implemented Wayland protocols, see [Architecture](./archite
 3. Tap the down arrow at the top center to expand the toolbar. Tap the **current profile name** to switch profiles or **Layout** to [customize the controls](#customize-the-controls).
 4. Expand the rail and tap **Gamepad** again to disconnect.
 
-Local and projected gamepads share profiles. Each profile saves portrait and landscape layouts separately. Both gamepads use the same controller slot, so only one can be active at a time.
+Both entry points share the same profiles and controller slot, so only one can be active at a time. Each profile saves portrait and landscape layouts separately.
 
 ### Portals & Android File Access
 
@@ -131,8 +133,8 @@ Connect a **USB-C DisplayPort Alt Mode / HDMI** monitor or **Miracast** wireless
 
 ### Use your phone as a gamepad
 
-1. Check **Settings → Gamepad → Enable Gamepad Bridge** (on by default). Tap **Project** to show a Linux game on the monitor. This requires an active Oronix projection, not Android native desktop.
-2. Tap the **gamepad icon** on the phone touchpad to enter fullscreen. The phone hides the touchpad toolbar without changing touchpad mode or the external display. Tap the down arrow at the top center to show the toolbar and the up arrow to hide it.
+1. Check **Settings → Gamepad → Enable Gamepad Bridge** (on by default). Tap **Project** to show a Linux game on the monitor. On Android native desktop, use the floating modifier rail instead.
+2. Tap the **gamepad icon** in the top bar of the phone’s touchpad to enter fullscreen. The phone hides the touchpad toolbar without changing touchpad mode or the external display. Tap the down arrow at the top center to show the toolbar and the up arrow to hide it.
    - If the game only detects controllers at startup, switch to gamepad mode with the instance running, then launch the game from **All Apps** in the toolbar. The phone uses one of the 16 shared controller slots.
 3. Press **Back** or open the toolbar and tap **Touchpad** to return without ending projection. Switching back or unplugging the display disconnects the virtual controller. This mode applies only to the current controller session.
 
