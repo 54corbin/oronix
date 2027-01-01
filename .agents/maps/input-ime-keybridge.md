@@ -29,7 +29,7 @@
 
 - Verify both peers **before reading Parcel bytes**. Require a single-package UID, `checkSignatures` and symmetric SHA-256 comparison with `MessageDigest.isEqual` under cleared calling identity.
 - The companion enforces `maxAllowedScope` (default `SCOPE_SHORTCUTS`). Reject lockscreen, screen-off and invalid window IDs. Allow `SCOPE_ALL` only fullscreen and downgrade in multi-window. Keep the leaf lock clear of Binder and framework calls.
-- Run synchronous registration and status queries off the UI thread. Enforce monotonic key sequence and reject events older than the active host attachment. Send 60-byte primitive key payloads with `FLAG_ONEWAY`.
+- Use the shared companion transport. Snapshot host state on main and resync the current host after registration or settings import. Run registration and status queries off main. Enforce monotonic key sequence and reject events older than the active host attachment. Send 60-byte primitive key payloads with `FLAG_ONEWAY`.
 - Validate at most eight custom rules and keycodes ≤1024. Preserve 32-slot stuck-key protection and clean up on Binder death, unbind and destroy.
 - Never intercept the 27 permanent system keys. These include HOME, BACK, CALL, ENDCALL, `VOLUME_*`, POWER, CAMERA, HEADSETHOOK, playback controls, MUTE, APP_SWITCH, ASSIST, `BRIGHTNESS_*`, SLEEP, WAKEUP, VOICE_ASSIST and ALL_APPS.
 

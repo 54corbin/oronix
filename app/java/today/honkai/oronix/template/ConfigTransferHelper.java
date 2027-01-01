@@ -50,6 +50,7 @@ import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.gpu.GpuDriverStore;
 import today.honkai.oronix.input.InputPrefs;
+import today.honkai.oronix.input.KeyBridgeClient;
 import today.honkai.oronix.input.KeybindingLogic;
 import today.honkai.oronix.platform.RuntimeAbiProbe;
 import today.honkai.oronix.portal.PortalBridge;
@@ -966,6 +967,9 @@ public final class ConfigTransferHelper {
         /* 1. Display & Input */
         if (doDisplay) {
             runSpecialImportHooks(app, gs, ConfigBundleLogic.SEC_DISPLAY);
+            if (gs.getString("keyBridgeScope") != null || gs.getString("keybindings") != null) {
+                KeyBridgeClient.getInstance().onConfigChanged(app);
+            }
             appliedCats++;
         }
 
