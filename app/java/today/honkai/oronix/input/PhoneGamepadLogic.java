@@ -1,5 +1,8 @@
 package today.honkai.oronix.input;
 
+import today.honkai.oronix.input.PhoneProfiles.Element;
+import today.honkai.oronix.input.PhoneProfiles.Scheme;
+
 /** Geometry, touch ownership and exclusive output routing for local and projected phone gamepads. */
 public final class PhoneGamepadLogic {
     static final float DRAG_SLOP_DP = 5f;
@@ -43,14 +46,30 @@ public final class PhoneGamepadLogic {
     public static final class Pad {
         // Four notches in either direction reach every other slot of a wrapping nine-slot bar.
         public static final int HOTBAR_NOTCHES = 4;
+        /** Null on free buttons. An anchor determines adaptive geometry, never the live binding. */
         public final Control control;
+        public final String id;
+        private Element element;
+        private PhoneBinding binding;
+        private boolean original;
+
+        public PhoneBinding binding() { return binding; }
+        public String label() { return element.label; }
+        public boolean hold() { return element.hold; }
+        public String actionId() { return element.actionId; }
+        public boolean original() { return original; }
+        private boolean tracksDrag() { return control != null && control.tracksDrag(); }
+
         private float x, y, halfW, halfH, dx, dy;
         private int pointer = -1;
         private int hotbarNotch;
         private boolean round, dragged;
         private float startX, startY;
 
-        private Pad(Control control) { this.control = control; }
+        private Pad(String id, Control control) { this.id = id; this.control = control; }
+        void place(float x, float y, float halfW, float halfH) {
+            this.x = x; this.y = y; this.halfW = halfW; this.halfH = halfH;
+        }
         public float x() { return x; }
         public float y() { return y; }
         public float halfW() { return halfW; }
@@ -89,7 +108,7 @@ public final class PhoneGamepadLogic {
         }
 
         void update(float px, float py) {
-            if (!control.tracksDrag()) return;
+            if (!tracksDrag()) return;
             if (control == Control.HOTBAR) {
                 // Touch anywhere on the track without changing items until the finger slides.
                 if (Float.isFinite(px) && Float.isFinite(py)) {
@@ -120,46 +139,80 @@ public final class PhoneGamepadLogic {
         void release() { pointer = -1; dx = dy = 0f; hotbarNotch = 0; }
     }
 
-    private final Sink sink;
+    private final PhoneGamepadOutput output;
     private final MinecraftGamepadLogic minecraft;
     private final MinecraftLookLogic look;
     private final PhoneGamepadEditor editor;
-    private boolean mapped, manual;
-    private int width, height;
+    private boolean manual;
+    private int width, height, window, target;
     private float density = 1f;
-    private int window;
-    private final Pad[] pads = new Pad[Control.values().length];
-    // Sticks, hat and triggers each have a second channel. One extra event ends the frame.
-    private final int[] previous = new int[pads.length + 5];
-    private final int[] types = new int[previous.length + 1];
-    private final int[] codes = new int[types.length], values = new int[types.length];
-    private int index, count, target;
+    private final Pad[] anchors = new Pad[Control.values().length];
+    private Pad[] visible;
 
-    public PhoneGamepadLogic(Sink sink, KeyboardMouse keyboardMouse, PhoneGamepadEditor.Store store) {
-        this.sink = sink;
-        editor = new PhoneGamepadEditor(this, store);
+    public PhoneGamepadLogic(Sink sink, KeyboardMouse keyboardMouse, PhoneProfiles profiles,
+                             PhoneGamepadEditor.Store store) {
+        output = new PhoneGamepadOutput(sink, keyboardMouse);
         minecraft = new MinecraftGamepadLogic(keyboardMouse);
-        for (Control c : Control.values()) pads[c.ordinal()] = new Pad(c);
+        for (Control c : Control.values()) anchors[c.ordinal()] = new Pad(c.name(), c);
         look = new MinecraftLookLogic(keyboardMouse, pad(Control.RIGHT_STICK));
+        editor = new PhoneGamepadEditor(this, profiles, store);
+        rebuild();
     }
 
-    public Pad pad(Control c) { return pads[c.ordinal()]; }
+    public Pad pad(Control c) { return anchors[c.ordinal()]; }
+    public int count() { return visible.length; }
+    public Pad at(int index) { return visible[index]; }
+    public Pad find(String id) {
+        for (Pad p : visible) if (p.id.equals(id)) return p;
+        return null;
+    }
 
-    /** Focus can be temporarily suspended by a menu. Only a different window resets a manual choice. */
+    /** Resolve links, labels and z order only on a scheme edit or switch, never on a touch sample. */
+    void rebuild() {
+        Scheme s = editor.scheme();
+        visible = new Pad[s.controls.size()];
+        int i = 0;
+        for (Element e : s.controls.values()) {
+            Pad p = e.anchor == null ? new Pad(e.id, null) : pad(e.anchor);
+            p.element = e;
+            p.binding = s.resolve(e);
+            p.original = e.anchor != null && e.label.isEmpty() && (p.binding == null ||
+                (s.gamepad() ? p.binding.code == e.anchor.key : s.minecraft()
+                    && p.binding.equals(MinecraftGamepadLogic.binding(e.anchor))));
+            visible[i++] = p;
+        }
+        arrange();
+    }
+
+    /** Losing focus to a dialog is not a window change. A draft never follows a new target. */
     public void setTarget(int winId, String title, boolean focused) {
         int next = focused ? Math.max(0, winId) : 0;
-        if (window != winId) manual = false;
-        boolean useMapping = manual ? mapped : winId > 0 && MinecraftGamepadLogic.matches(title);
-        if (target != next || mapped != useMapping) cancel();
+        if (window != winId) {
+            cancel();
+            editor.cancel();
+            manual = false;
+        }
+        int id = manual || editor.active() ? editor.current().id : editor.profiles().defaultId(
+            winId > 0 && MinecraftGamepadLogic.matches(title) ? PhoneGamepadEditor.Profile.MINECRAFT
+                : PhoneGamepadEditor.Profile.STANDARD);
+        if (target != next || editor.current().id != id) cancel();
         window = winId;
         target = next;
-        if (mapped != useMapping) {
-            mapped = useMapping;
-            arrange();
-        }
+        if (editor.current().id != id) editor.activate(id);
     }
 
-    public boolean isMinecraft() { return mapped; }
+    public boolean selectProfile(int id) {
+        if (window <= 0 || editor.active() || editor.saving() || editor.profiles().get(id) == null) return false;
+        cancel();
+        manual = true;
+        editor.activate(id);
+        return true;
+    }
+
+    public int window() { return window; }
+    public boolean isMinecraft() { return editor.scheme().minecraft(); }
+    public boolean gamepad() { return editor.scheme().gamepad(); }
+    public boolean hasLook() { return editor.scheme().look; }
     public boolean isSwipeLook() { return look.isSwipe(); }
     public boolean isScrolling() { return look.scrolling(); }
     public boolean isMining() { return look.mining(); }
@@ -178,16 +231,8 @@ public final class PhoneGamepadLogic {
 
     public PhoneGamepadEditor editor() { return editor; }
 
-    public void toggleMinecraft() {
-        if (window <= 0) return;
-        cancel(); // Release through the old route before accepting any new fingers.
-        mapped = !mapped;
-        manual = true;
-        arrange();
-    }
-
     public void aimFrame(long frameNanos) {
-        if (mapped && target > 0) look.frame(target, frameNanos);
+        if (hasLook() && target > 0) look.frame(target, frameNanos);
     }
 
     /** A stationary contact has no motion events to drive the normal end-of-sample flush. */
@@ -203,9 +248,9 @@ public final class PhoneGamepadLogic {
 
     void place(Control c, float x, float y, float halfW, float halfH) {
         Pad p = pad(c);
-        p.x = x; p.y = y; p.halfW = halfW; p.halfH = halfH;
+        p.place(x, y, halfW, halfH);
         // The D-pad accepts diagonal taps, the hotbar is a horizontal track and look spans the screen.
-        p.round = c != Control.DPAD && c != Control.HOTBAR && !(mapped && c == Control.RIGHT_STICK);
+        p.round = c != Control.DPAD && c != Control.HOTBAR && !(!gamepad() && c == Control.RIGHT_STICK);
     }
 
     /** The floating toolbar handle and the touch layout share the same central exclusion. */
@@ -227,12 +272,73 @@ public final class PhoneGamepadLogic {
     }
 
     void arrange() {
-        // A control absent from this mode must not keep its old hit area or be editable.
-        for (Pad p : pads) place(p.control, 0, 0, 0, 0);
+        arrangeBase();
+        if (width > 0 && height > 0) editor.apply(density);
+    }
+
+    private void arrangeBase() {
+        for (Pad p : anchors) p.place(0, 0, 0, 0);
         if (width == 0 || height == 0) return;
-        if (mapped) MinecraftGamepadLayout.arrange(this, width, height, density);
-        else arrangeStandard();
-        editor.apply(density);
+        if (gamepad()) arrangeStandard();
+        else MinecraftGamepadLayout.arrange(this, width, height, density);
+        for (Pad p : anchors) {
+            if (p.control == Control.RIGHT_STICK && hasLook()) continue;
+            if (!editor.scheme().controls.containsKey(p.id)) p.place(0, 0, 0, 0);
+        }
+        for (Pad p : visible) {
+            if (p.control != null) continue;
+            float radius = Math.min(27 * density, Math.min(width, height) * .085f);
+            p.round = true;
+            p.place(width * .5f, height * .5f, radius, radius);
+        }
+    }
+
+    /** Evaluate the other orientation on the same adaptive anchors, without changing the editor selection. */
+    boolean positionNew(Pad p, PhoneGamepadLayout layout) {
+        if (width <= 0 || height <= 0) return false;
+        int w = width, h = height;
+        boolean free;
+        try {
+            width = h;
+            height = w == h ? w + 1 : w;
+            PhoneGamepadLayout other = w >= h ? editor.scheme().tall : editor.scheme().wide;
+            arrangeBase();
+            other.apply(this, width, height, density);
+            free = placeFree(p, other);
+        } finally {
+            width = w;
+            height = h;
+            arrange();
+        }
+        return placeFree(p, layout) && free;
+    }
+
+    /** Prefer the middle (clear of the editor bar), then the least crowded reachable grid point. */
+    boolean placeFree(Pad p, PhoneGamepadLayout layout) {
+        float r = p.halfW();
+        if (r <= 0) return false;
+        float top = Math.min(height - r, handleHeight(height, density) + r);
+        int cols = Math.max(1, Math.min(40, (int) ((width - 2*r) / r)));
+        int rows = Math.max(1, Math.min(40, (int) ((height - top - r) / r)));
+        float best = -Float.MAX_VALUE, bx = 0, by = 0;
+        for (int i = 0; i <= cols; i++) {
+            float x = r + (width - 2*r) * i / cols;
+            for (int j = 0; j <= rows; j++) {
+                float y = top + (height - top - r) * j / rows;
+                float space = r * .4f;
+                for (Pad q : visible) {
+                    if (q == p || q.halfW <= 0) continue;
+                    float gap = Math.max(Math.abs(q.x - x) - q.halfW, Math.abs(q.y - y) - q.halfH) - r;
+                    space = Math.min(space, gap);
+                    if (space < 0) break;
+                }
+                float score = space - r * .25f * (Math.abs(.5f - x/width) + Math.abs(.5f - y/height));
+                if (score > best) { best = score; bx = x; by = y; }
+            }
+        }
+        layout.move(p.id, bx / width, by / height);
+        p.place(bx, by, r, r);
+        return best >= 0;
     }
 
     private void arrangeStandard() {
@@ -278,20 +384,14 @@ public final class PhoneGamepadLogic {
         place(Control.Y, face, upper - gap, r);
     }
 
-    /** Last drawn wins. The Minecraft gesture plane is not an editable button. */
+    /** Last drawn wins. The optional gesture plane is never an editable button. */
     Pad hit(float x, float y) {
-        for (int i = pads.length - 1; i >= 0; --i) {
-            Pad p = pads[i];
-            if (mapped && p.control == Control.RIGHT_STICK) continue;
-            if (p.contains(x, y)) return p;
-        }
+        for (int i = visible.length - 1; i >= 0; --i) if (visible[i].contains(x, y)) return visible[i];
         return null;
     }
 
     private Pad owner(int id) {
-        if (id >= 0) for (Pad p : pads) {
-            if (p.owns(id) && !(mapped && p.control == Control.RIGHT_STICK)) return p;
-        }
+        if (id >= 0) for (Pad p : visible) if (p.owns(id)) return p;
         return null;
     }
 
@@ -306,32 +406,31 @@ public final class PhoneGamepadLogic {
         }
         Pad area = pad(Control.RIGHT_STICK);
         // A drag from an action button can aim, but must not become half of a scroll.
-        if (!mapped || !area.contains(x, y) || owner(area.pointer) != null) return false;
-        return look.down(id, x, y, true);
+        if (!hasLook() || !area.contains(x, y) || owner(area.pointer) != null) return false;
+        return look.down(id, x, y, isMinecraft());
     }
 
     public void move(int id, float x, float y) {
         if (editor.active()) { editor.move(id, x, y); return; }
         Pad p = owner(id);
-        if (p != null && (!mapped || p.control.tracksDrag())) {
+        if (p != null && p.tracksDrag()) {
             p.update(x, y);
             return;
         }
-        if (!mapped || id < 0 || !Float.isFinite(x) || !Float.isFinite(y)) return;
+        if (id < 0 || !Float.isFinite(x) || !Float.isFinite(y)) return;
         Pad area = pad(Control.RIGHT_STICK);
-        // Ordinary action keys can also start a look. A resting finger never reserves the
-        // gesture plane. Do not reassign another finger's swipe or steal movement/hotbar drags.
         if (p != null && !p.dragged && isDrag(x - p.startX, y - p.startY)) {
             p.dragged = true;
-            if (!area.pressed()) look.down(id, p.startX, p.startY, false);
+            if (hasLook() && !area.pressed()) look.down(id, p.startX, p.startY, false);
         }
+        if (!hasLook()) return;
         // Swipe deltas rebase every sample. Slop must be measured from the original down.
         if (area.owns(id) && isDrag(x - area.startX, y - area.startY)) look.cancelPendingMine();
         look.move(id, x, y);
     }
 
     public boolean isLookPointer(int id) {
-        return mapped && look.owns(id);
+        return hasLook() && look.owns(id);
     }
 
     /** Final coordinates can arrive without a preceding MOVE. Only genuine lifts commit taps. */
@@ -341,21 +440,17 @@ public final class PhoneGamepadLogic {
             editor.release(id);
             return;
         }
-        if (mapped) {
-            Pad p = owner(id);
-            boolean action = p != null && !p.control.tracksDrag();
-            if (p != null && p.control == Control.HOTBAR) {
-                p.update(x, y);
-                minecraft.scrollHotbar(target, p);
-            } else if (isLookPointer(id) || action) move(id, x, y);
-            if (look.isSwipe() || look.scrolling()) look.update(target, density);
-            if (action && !p.dragged && Float.isFinite(x) && Float.isFinite(y)) {
-                switch (p.control) {
-                    case LOOK_MODE: look.toggleMode(); break;
-                    case LOOK_SPEED: look.cycleSpeed(); break;
-                    default: minecraft.tap(target, p.control); break;
-                }
-            }
+        Pad p = owner(id);
+        boolean action = p != null && !p.tracksDrag();
+        if (p != null && p.control == Control.HOTBAR) {
+            p.update(x, y);
+            minecraft.scrollHotbar(target, p);
+        } else if (isLookPointer(id) || action) move(id, x, y);
+        if (hasLook() && (look.isSwipe() || look.scrolling())) look.update(target, density);
+        if (action && !p.dragged && Float.isFinite(x) && Float.isFinite(y)) {
+            if (p.control == Control.LOOK_MODE) look.toggleMode();
+            else if (p.control == Control.LOOK_SPEED) look.cycleSpeed();
+            else if (!p.hold()) output.tap(target, p.binding);
         }
         release(id);
     }
@@ -363,63 +458,26 @@ public final class PhoneGamepadLogic {
     /** Canceled contacts never produce a tap, even when Android reports a final position. */
     public void release(int id) {
         if (editor.active()) { editor.release(id); return; }
-        if (mapped) look.release(id);
+        if (hasLook()) look.release(id);
         Pad p = owner(id);
         if (p != null) p.release();
     }
 
     public void cancel() {
         editor.cancelDrag();
-        for (Pad p : pads) {
-            if (mapped && p.control == Control.RIGHT_STICK) look.cancel();
-            else p.release();
-        }
+        if (hasLook()) look.cancel();
+        for (Pad p : visible) p.release();
         flush();
-    }
-
-    private void change(int type, int code, int value) {
-        if (previous[index] != value) {
-            previous[index] = value;
-            types[count] = type;
-            codes[count] = code;
-            values[count++] = value;
-        }
-        index++;
     }
 
     /** Diff once per multi-pointer sample, not once per finger. No allocation on the input path. */
     public boolean flush() {
         if (editor.active()) return false;
-        if (mapped) {
-            boolean moved = look.update(target, density);
-            return minecraft.update(target, this) || moved;
-        }
-        index = count = 0;
-        for (Pad p : pads) {
-            Control c = p.control;
-            if (c.isMinecraftOnly()) continue;
-            if (c.key >= 0) {
-                if (c == Control.LT || c == Control.RT) {
-                    change(GamepadLogic.GP_EV_ABS, c == Control.LT ? GamepadLogic.GP_ABS_Z : GamepadLogic.GP_ABS_RZ,
-                        p.pressed() ? GamepadLogic.TRIGGER_MAX : 0);
-                }
-                change(GamepadLogic.GP_EV_KEY, c.key, p.pressed() ? 1 : 0);
-            } else if (c == Control.DPAD) {
-                change(GamepadLogic.GP_EV_ABS, GamepadLogic.GP_ABS_HAT0X, (int) p.dx);
-                change(GamepadLogic.GP_EV_ABS, GamepadLogic.GP_ABS_HAT0Y, (int) p.dy);
-            } else {
-                boolean left = c == Control.LEFT_STICK;
-                change(GamepadLogic.GP_EV_ABS, left ? GamepadLogic.GP_ABS_X : GamepadLogic.GP_ABS_RX,
-                    GamepadLogic.normalizeStick(p.dx));
-                change(GamepadLogic.GP_EV_ABS, left ? GamepadLogic.GP_ABS_Y : GamepadLogic.GP_ABS_RY,
-                    GamepadLogic.normalizeStick(p.dy));
-            }
-        }
-        if (count == 0) return false;
-        types[count] = GamepadLogic.GP_EV_SYN;
-        codes[count] = GamepadLogic.GP_SYN_REPORT;
-        values[count] = 0;
-        sink.send(target, types, codes, values, count + 1);
-        return true;
+        boolean changed = hasLook() && look.update(target, density);
+        if (isMinecraft()) changed |= minecraft.scrollHotbar(target, pad(Control.HOTBAR));
+        output.begin();
+        for (Pad p : visible) if (p.pressed() && p.hold()) output.hold(p.binding);
+        return output.flush(target, gamepad(), pad(Control.LEFT_STICK), pad(Control.RIGHT_STICK),
+            pad(Control.DPAD), look.mining()) || changed;
     }
 }

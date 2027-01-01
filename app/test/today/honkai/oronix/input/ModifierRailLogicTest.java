@@ -70,6 +70,11 @@ public final class ModifierRailLogicTest {
         r.onSlotLongPress(ModifierRailLogic.SLOT_CTRL);
         r.onSlotUp(ModifierRailLogic.SLOT_CTRL, 650);
         l.clear();
+        int chord = ModifierRailLogic.MOD_ALT | ModifierRailLogic.MOD_SUPER;
+        r.setGamepadModifiers(chord | 0x4000);
+        check(r.getActiveVirtualModMask() == (chord | ctrl), "Alt/Super combine with rail Ctrl, reject unknown bits");
+        r.setGamepadModifiers(0);
+        l.clear();
         r.setGamepadModifiers(ctrl);
         r.setGamepadModifiers(ctrl | shift);
         r.setGamepadModifiers(shift);

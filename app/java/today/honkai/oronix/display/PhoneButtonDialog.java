@@ -12,7 +12,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.ArrayList;
-import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 import today.honkai.oronix.S;
@@ -124,7 +124,7 @@ final class PhoneButtonDialog {
     }
 
     private void buildPicker(boolean gamepad) {
-        EnumMap<Group, List<PhoneBinding>> pages = new EnumMap<>(Group.class);
+        LinkedHashMap<Group, List<PhoneBinding>> pages = new LinkedHashMap<>();
         for (PhoneBinding option : PhoneBinding.options(gamepad)) {
             pages.computeIfAbsent(Group.of(option), unused -> new ArrayList<>()).add(option);
         }

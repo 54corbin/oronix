@@ -1,6 +1,7 @@
 package today.honkai.oronix.input;
 
-import java.util.EnumMap;
+import java.util.LinkedHashMap;
+import java.util.Set;
 import java.util.Map;
 import today.honkai.oronix.input.PhoneGamepadLogic.Control;
 import today.honkai.oronix.input.PhoneGamepadLogic.Pad;
@@ -15,17 +16,25 @@ public final class PhoneGamepadLayout {
         int size = 100, opacity = 100;
     }
 
-    private final EnumMap<Control, Setting> settings = new EnumMap<>(Control.class);
+    private final Map<String, Setting> settings = new LinkedHashMap<>();
 
     /** NAME,size,opacity[,x,y]. Reject a malformed record without losing its neighbors. */
     public static PhoneGamepadLayout parse(String text) {
+        return parse(text, null);
+    }
+
+    /** New records must be canonical and contain only IDs in this profile. Legacy ones are salvaged. */
+    static PhoneGamepadLayout parse(String text, Set<String> ids) {
         PhoneGamepadLayout layout = new PhoneGamepadLayout();
-        if (text == null || text.length() > MAX_LENGTH) return layout;
+        if (ids == null && (text == null || text.length() > MAX_LENGTH)) return layout;
+        if (text.length() > 16384) throw new IllegalArgumentException("Layout size");
         for (String record : text.split(";")) {
             String[] fields = record.split(",", -1);
             if (fields.length != 3 && fields.length != 5) continue;
             try {
-                Control c = Control.valueOf(fields[0]);
+                String c = fields[0];
+                if (ids == null) Control.valueOf(c);
+                else if (!ids.contains(c)) throw new IllegalArgumentException("Missing control");
                 int size = Integer.parseInt(fields[1]);
                 int opacity = Integer.parseInt(fields[2]);
                 if (size < MIN_SIZE || size > MAX_SIZE || opacity < MIN_OPACITY || opacity > MAX_OPACITY) continue;
@@ -42,41 +51,56 @@ public final class PhoneGamepadLayout {
                 // Unknown control or invalid number.
             }
         }
+        if (ids != null && !text.equals(layout.encode())) throw new IllegalArgumentException("Invalid layout");
         return layout;
+    }
+
+    void retain(Set<String> ids) { settings.keySet().retainAll(ids); }
+
+    PhoneGamepadLayout copy() {
+        PhoneGamepadLayout copy = new PhoneGamepadLayout();
+        settings.forEach((id, s) -> {
+            Setting target = copy.edit(id);
+            target.x = s.x;
+            target.y = s.y;
+            target.size = s.size;
+            target.opacity = s.opacity;
+        });
+        return copy;
     }
 
     public String encode() {
         StringBuilder out = new StringBuilder();
-        for (Map.Entry<Control, Setting> entry : settings.entrySet()) {
+        for (Map.Entry<String, Setting> entry : settings.entrySet()) {
             Setting s = entry.getValue();
             if (s.x < 0 && s.size == 100 && s.opacity == 100) continue;
             if (out.length() != 0) out.append(';');
-            out.append(entry.getKey().name()).append(',').append(s.size).append(',').append(s.opacity);
+            out.append(entry.getKey()).append(',').append(s.size).append(',').append(s.opacity);
             if (s.x >= 0) out.append(',').append(s.x).append(',').append(s.y);
         }
         return out.toString();
     }
 
     public void reset() { settings.clear(); }
-    public void reset(Control c) { settings.remove(c); }
+    public void reset(String c) { settings.remove(c); }
 
-    private Setting edit(Control c) { return settings.computeIfAbsent(c, key -> new Setting()); }
+    private Setting edit(String c) { return settings.computeIfAbsent(c, key -> new Setting()); }
 
-    public void move(Control c, float xFraction, float yFraction) {
+    public void move(String c, float xFraction, float yFraction) {
         if (!Float.isFinite(xFraction) || !Float.isFinite(yFraction)) return;
         Setting s = edit(c);
         s.x = Math.max(0, Math.min(1, xFraction));
         s.y = Math.max(0, Math.min(1, yFraction));
     }
 
-    public void setSize(Control c, int percent) { edit(c).size = Math.max(MIN_SIZE, Math.min(MAX_SIZE, percent)); }
-    public int size(Control c) {
+    public void setSize(String c, int percent) { edit(c).size = Math.max(MIN_SIZE, Math.min(MAX_SIZE, percent)); }
+    public int size(String c) {
         Setting s = settings.get(c);
         return s == null ? 100 : s.size;
     }
 
-    public void setOpacity(Control c, int percent) { edit(c).opacity = Math.max(MIN_OPACITY, Math.min(MAX_OPACITY, percent)); }
-    public int opacity(Control c) {
+    public void setOpacity(String c, int percent) { edit(c).opacity = Math.max(MIN_OPACITY, Math.min(MAX_OPACITY, percent)); }
+    public int opacity(String c) {
         Setting s = settings.get(c);
         return s == null ? 100 : s.opacity;
     }
@@ -89,13 +113,12 @@ public final class PhoneGamepadLayout {
         int bottom = PhoneGamepadLogic.handleHeight(height, density);
         if (handleW == 0) bottom = 0;
         float side = (width - handleW) / 2f;
-        for (Map.Entry<Control, Setting> entry : settings.entrySet()) {
-            Control c = entry.getKey();
+        for (Map.Entry<String, Setting> entry : settings.entrySet()) {
+            String c = entry.getKey();
             Setting s = entry.getValue();
             if (s.x < 0 && s.size == 100) continue;
-            if (pad.isMinecraft() && c == Control.RIGHT_STICK) continue;
-            Pad p = pad.pad(c);
-            if (p.halfW() <= 0 || p.halfH() <= 0) continue;
+            Pad p = pad.find(c);
+            if (p == null || p.halfW() <= 0 || p.halfH() <= 0) continue;
 
             // Fit uniformly in the largest feasible region: beside or below the handle.
             float w = 2 * p.halfW(), h = 2 * p.halfH();
@@ -113,7 +136,7 @@ public final class PhoneGamepadLayout {
                     y = bottom + ry;
                 }
             }
-            pad.place(c, x, y, rx, ry);
+            p.place(x, y, rx, ry);
         }
     }
 }

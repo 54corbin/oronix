@@ -161,10 +161,10 @@ public final class ModifierRailLogic {
         syncModifiersAndVisual();
     }
 
-    /** Sneak and sprint share the Wayland virtual channel, but never own a rail slot. */
+    /** Mapped chords share the Wayland virtual channel, but never own a rail slot. */
     void setGamepadModifiers(int mask) {
         if (!gamepadActive || gamepadModifiers == mask) return;
-        gamepadModifiers = mask & (MOD_CTRL | MOD_SHIFT);
+        gamepadModifiers = mask & MOD_MASK;
         syncModifiersAndVisual();
     }
 

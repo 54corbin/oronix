@@ -1,133 +1,290 @@
 package today.honkai.oronix.input;
 
-import java.util.EnumMap;
+import java.util.ArrayList;
+import java.util.Map;
+import java.util.function.Consumer;
 import today.honkai.oronix.input.PhoneGamepadLogic.Control;
 import today.honkai.oronix.input.PhoneGamepadLogic.Pad;
+import today.honkai.oronix.input.PhoneProfiles.Action;
+import today.honkai.oronix.input.PhoneProfiles.Element;
+import today.honkai.oronix.input.PhoneProfiles.Scheme;
 
-/** One layout per orientation and input route. Edits are previews until explicitly saved. */
+/** One draft owns both orientations and its action table. No live scheme is mutated in place. */
 public final class PhoneGamepadEditor {
     public interface Store {
-        String read(String key);
-        void write(String key, String value);
+        void write(PhoneProfiles snapshot, Consumer<Boolean> done);
     }
 
-    private enum Profile {
-        GAMEPAD_WIDE("gamepad_wide"), GAMEPAD_TALL("gamepad_tall"),
-        MINECRAFT_WIDE("minecraft_wide"), MINECRAFT_TALL("minecraft_tall");
-
-        final String key;
-        Profile(String suffix) { key = "ext_phone_layout_" + suffix; }
+    public enum Profile {
+        STANDARD(PhoneProfiles.STANDARD), MINECRAFT(PhoneProfiles.MINECRAFT), KEYBOARD(PhoneProfiles.KEYBOARD);
+        public final int id;
+        Profile(int id) { this.id = id; }
     }
 
-    private static final Control[] CONTROLS = Control.values();
     private final PhoneGamepadLogic pad;
     private final Store store;
-    private final EnumMap<Profile, PhoneGamepadLayout> saved = new EnumMap<>(Profile.class);
-    private EnumMap<Profile, PhoneGamepadLayout> drafts;
-    private Profile profile;
+    private PhoneProfiles profiles;
+    private Scheme current, draft;
     private PhoneGamepadLayout layout;
-    private Control selected;
+    private Pad selected;
+    private boolean saving, overlap;
     private int finger = -1;
     private float startX, startY, offsetX, offsetY;
     private boolean dragging;
 
-    PhoneGamepadEditor(PhoneGamepadLogic pad, Store store) {
+    PhoneGamepadEditor(PhoneGamepadLogic pad, PhoneProfiles profiles, Store store) {
         this.pad = pad;
         this.store = store;
+        this.profiles = profiles;
+        current = profiles.get(profiles.defaultId(Profile.STANDARD));
     }
 
-    public boolean active() { return drafts != null; }
-    public Control selected() { return selected; }
-    public int size() { return selected == null ? 100 : layout.size(selected); }
-    public int opacity(Control c) { return layout == null || c == null ? 100 : layout.opacity(c); }
+    public PhoneProfiles profiles() { return profiles; }
+    public Scheme current() { return current; }
+    public Scheme scheme() { return active() ? draft : current; }
+    public boolean active() { return draft != null; }
+    public boolean saving() { return saving; }
+    public boolean overlap() { return overlap; }
+    public Pad selected() { return selected; }
+    public int size() { return selected == null ? 100 : layout.size(selected.id); }
+    public int opacity(Pad p) { return layout == null || p == null ? 100 : layout.opacity(p.id); }
+    public boolean canAdd() { return editable() && draft.controls.size() < PhoneProfiles.MAX_CONTROLS; }
+    private boolean editable() { return active() && !saving; }
+
+    void activate(int id) {
+        current = profiles.get(id);
+        pad.rebuild();
+    }
 
     void apply(float density) {
-        boolean wide = pad.width() >= pad.height();
-        Profile next = pad.isMinecraft() ? (wide ? Profile.MINECRAFT_WIDE : Profile.MINECRAFT_TALL)
-            : (wide ? Profile.GAMEPAD_WIDE : Profile.GAMEPAD_TALL);
-        if (profile != next) {
+        PhoneGamepadLayout next = pad.width() >= pad.height() ? scheme().wide : scheme().tall;
+        if (next != layout) {
             cancelDrag();
             selected = null;
-            profile = next;
-        }
-        PhoneGamepadLayout base = saved.get(profile);
-        if (base == null) {
-            base = PhoneGamepadLayout.parse(store.read(profile.key));
-            saved.put(profile, base);
-        }
-        layout = base;
-        if (active()) {
-            layout = drafts.get(profile);
-            if (layout == null) {
-                layout = PhoneGamepadLayout.parse(base.encode());
-                drafts.put(profile, layout);
-            }
+            layout = next;
         }
         layout.apply(pad, pad.width(), pad.height(), density);
     }
 
-    public void begin() {
-        if (active()) return;
-        pad.cancel();
-        drafts = new EnumMap<>(Profile.class);
-        pad.arrange();
+    public void begin() { begin(current.copy(current.id, current.name)); }
+    public void beginCopy() { begin(current.copy(0, current.name)); }
+    public void beginBlank(boolean gamepad) {
+        begin(new Scheme(0, "", gamepad ? Profile.STANDARD : Profile.KEYBOARD));
     }
 
-    public void finish(boolean save) {
+    private void begin(Scheme next) {
+        if (active() || saving) return;
+        pad.cancel();
+        draft = next;
+        pad.rebuild();
+    }
+
+    public void cancel() {
         if (!active()) return;
         cancelDrag();
         selected = null;
-        if (save) {
-            // Rotation or a change of game while editing must not overwrite the other layout.
-            drafts.forEach((key, draft) -> {
-                String value = draft.encode();
-                if (!value.equals(saved.get(key).encode())) {
-                    store.write(key.key, value);
-                    saved.put(key, draft);
-                }
-            });
-        }
-        drafts = null;
-        pad.arrange();
+        draft = null;
+        pad.rebuild();
     }
 
-    private boolean editable(Control c) {
-        return !(pad.isMinecraft() && c == Control.RIGHT_STICK) && pad.pad(c).halfW() > 0;
+    public boolean unchanged() {
+        return active() && draft.id == current.id && draft.look == current.look
+            && draft.actions.equals(current.actions)
+            && new ArrayList<>(draft.controls.values()).equals(new ArrayList<>(current.controls.values()))
+            && draft.wide.encode().equals(current.wide.encode()) && draft.tall.encode().equals(current.tall.encode());
+    }
+
+    public String suggestName(String base) {
+        if (draft.id > 0) return draft.name;
+        if (!draft.name.isEmpty()) base = draft.name;
+        if (base.length() > 28) base = base.substring(0, Character.isHighSurrogate(base.charAt(27)) ? 27 : 28);
+        int index = 1;
+        while (!profiles.available(0, base + " " + index)) index++;
+        return base + " " + index;
+    }
+
+    public boolean save(String name, boolean asDefault, Consumer<Boolean> done) {
+        if (!editable() || (draft.id <= 0 && !profiles.canAdd()) || !profiles.available(draft.id, name)) return false;
+        Scheme saved = draft.copy(draft.id > 0 ? draft.id : profiles.freeId(), name);
+        persist(profiles.change(saved, asDefault), saved.id, done);
+        return true;
+    }
+
+    public void makeDefault(Consumer<Boolean> done) {
+        if (!active() && !saving) persist(profiles.change(current, true), current.id, done);
+    }
+
+    public void delete(Consumer<Boolean> done) {
+        if (current.id <= 0 || active() || saving) return;
+        PhoneProfiles next = profiles.remove(current);
+        persist(next, next.defaultId(current.preset), done);
+    }
+
+    private void persist(PhoneProfiles snapshot, int id, Consumer<Boolean> done) {
+        cancelDrag();
+        saving = true;
+        Scheme origin = draft;
+        int window = pad.window();
+        store.write(snapshot, success -> {
+            saving = false;
+            if (success) {
+                profiles = snapshot;
+                // A completed write may outlive its dialog or even the originating window.
+                if (window == pad.window() && draft == origin) {
+                    cancel();
+                    pad.selectProfile(id);
+                }
+            }
+            done.accept(success);
+        });
     }
 
     public void next() {
-        if (!active()) return;
+        if (!editable() || pad.count() == 0) return;
         cancelDrag();
-        int start = selected == null ? 0 : selected.ordinal() + 1;
-        for (int i = 0; i < CONTROLS.length; i++) {
-            Control c = CONTROLS[(start + i) % CONTROLS.length];
-            if (editable(c)) { selected = c; return; }
-        }
+        int i = 0;
+        while (i < pad.count() && pad.at(i) != selected) i++;
+        selected = pad.at(i == pad.count() ? 0 : (i + 1) % pad.count());
     }
 
     public void setSize(int percent) {
-        if (selected == null) return;
-        layout.setSize(selected, percent);
+        if (selected == null || !editable()) return;
+        layout.setSize(selected.id, percent);
         pad.arrange();
     }
 
     public void setOpacity(int percent) {
-        if (selected != null) layout.setOpacity(selected, percent);
+        if (selected != null && editable()) layout.setOpacity(selected.id, percent);
     }
 
     public void reset(boolean all) {
-        if (!active() || layout == null) return;
+        if (!editable() || layout == null) return;
         cancelDrag();
         if (all) layout.reset();
-        else if (selected != null) layout.reset(selected);
+        else if (selected != null) layout.reset(selected.id);
         pad.arrange();
+        // Free buttons have no preset location. Spread them out instead of stacking at center.
+        for (int i = 0; i < pad.count(); i++) {
+            Pad p = pad.at(i);
+            if (p.control == null && (all || p == selected)) pad.placeFree(p, layout);
+        }
+    }
+
+    private static String freeId(Map<String, ?> entries, String prefix) {
+        int i = 1;
+        while (entries.containsKey(prefix + i)) i++;
+        return prefix + i;
+    }
+
+    public int users(String actionId, String exclude, boolean holdsOnly) {
+        int users = 0;
+        for (Element e : scheme().controls.values()) {
+            if (actionId.equals(e.actionId) && !e.id.equals(exclude) && (!holdsOnly || e.hold)) users++;
+        }
+        return users;
+    }
+
+    /** A null ID creates a free button. Validate all references before changing any part of the draft. */
+    public boolean button(String id, String label, boolean hold, PhoneBinding binding, String actionId,
+                          String newActionName) {
+        if (!editable() || binding == null || binding.gamepad() != draft.gamepad() || (hold && !binding.allowsHold())
+                || (!label.isEmpty() && !PhoneProfiles.validName(label, 20))) return false;
+        boolean add = id == null;
+        if (add) {
+            if (!canAdd()) return false;
+            id = freeId(draft.controls, "b");
+        } else if (!draft.controls.containsKey(id) || draft.resolve(draft.controls.get(id)) == null) return false;
+        if (newActionName != null) {
+            if (actionId != null || draft.actions.size() >= PhoneProfiles.MAX_ACTIONS
+                    || !PhoneProfiles.validName(newActionName, 20)) return false;
+            for (Action a : draft.actions.values()) if (a.name.equalsIgnoreCase(newActionName)) return false;
+            actionId = freeId(draft.actions, "a");
+            draft.actions.put(actionId, new Action(actionId, newActionName, binding));
+        } else if (actionId != null) {
+            Action action = draft.actions.get(actionId);
+            if (action == null || (!binding.allowsHold() && users(actionId, id, true) > 0)) return false;
+            draft.actions.put(actionId, new Action(actionId, action.name, binding));
+        }
+        draft.controls.put(id, new Element(id, label, hold, actionId == null ? binding : null, actionId));
+        rebuild(id);
+        if (add) overlap = !pad.positionNew(selected, layout);
+        return true;
+    }
+
+    public void unlinkAction(String actionId) {
+        if (!editable()) return;
+        Action a = draft.actions.remove(actionId);
+        if (a == null) return;
+        draft.controls.replaceAll((id, e) -> actionId.equals(e.actionId)
+            ? new Element(id, e.label, e.hold, a.binding, null) : e);
+        rebuild(selected == null ? null : selected.id);
+    }
+
+    public boolean duplicate() {
+        if (!canAdd() || selected == null || selected.binding() == null) return false;
+        String source = selected.id;
+        if (!button(null, selected.label(), selected.hold(), selected.binding(), selected.actionId(), null)) return false;
+        for (PhoneGamepadLayout l : new PhoneGamepadLayout[]{draft.wide, draft.tall}) {
+            l.setOpacity(selected.id, l.opacity(source));
+            l.setSize(selected.id, l.size(source));
+        }
+        pad.arrange();
+        overlap = !pad.positionNew(selected, layout);
+        return true;
+    }
+
+    public void remove() {
+        if (!editable() || selected == null) return;
+        remove(selected.id);
+        rebuild(null);
+    }
+
+    private void remove(String id) {
+        draft.controls.remove(id);
+        draft.wide.reset(id);
+        draft.tall.reset(id);
+    }
+
+    public void front() {
+        if (!editable() || selected == null) return;
+        String id = selected.id;
+        draft.controls.put(id, draft.controls.remove(id));
+        rebuild(id);
+    }
+
+    public boolean canRestore(Control c) {
+        return canAdd() && c.key < 0 && c != Control.CONFIRM && !draft.controls.containsKey(c.name())
+            && PhoneProfiles.supported(c, draft.gamepad(), draft.minecraft(), draft.look);
+    }
+
+    public void restore(Control c) {
+        if (!canRestore(c)) return;
+        draft.addAnchor(c);
+        rebuild(c.name());
+    }
+
+    public void toggleLook() {
+        if (!editable() || draft.preset != Profile.KEYBOARD) return;
+        draft.look = !draft.look;
+        if (!draft.look) {
+            remove(Control.LOOK_MODE.name());
+            remove(Control.LOOK_SPEED.name());
+        }
+        rebuild(null);
+    }
+
+    private void rebuild(String id) {
+        cancelDrag();
+        pad.rebuild();
+        selected = id == null ? null : pad.find(id);
+        overlap = false;
     }
 
     boolean down(int id, float x, float y) {
-        if (finger >= 0 || id < 0) return false;
+        if (!editable() || finger >= 0 || id < 0) return false;
         // A control selected by cycling stays draggable even when entirely covered by another.
-        Pad p = selected != null && pad.pad(selected).contains(x, y) ? pad.pad(selected) : pad.hit(x, y);
-        selected = p == null ? null : p.control;
+        Pad p = selected != null && selected.contains(x, y) ? selected : pad.hit(x, y);
+        selected = p;
         if (p == null) return false;
         finger = id;
         dragging = false;
@@ -143,7 +300,7 @@ public final class PhoneGamepadEditor {
         // Selection alone must not pin the default position across future resizes.
         if (!dragging && !pad.isDrag(x - startX, y - startY)) return;
         dragging = true;
-        layout.move(selected, (x + offsetX) / pad.width(), (y + offsetY) / pad.height());
+        layout.move(selected.id, (x + offsetX) / pad.width(), (y + offsetY) / pad.height());
         pad.arrange();
     }
 

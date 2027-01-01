@@ -187,7 +187,7 @@ public final class PhoneProfilesTest {
         String pad = PhoneBinding.options(true).get(0).encode();
         invalid("pad button on keyboard", r -> r.code = pad);
         invalid("unused pad action on keyboard", r -> { r.action = pad; r.code = "k:30:0"; });
-        for (String bad : List.of("z:1:0", "k:999:0", "k:30:64", "w:1:1", "w:0:0", "k:030:0")) {
+        for (String bad : List.of("z:1:0", "k:999:0", "k:30:32", "w:1:1", "w:0:0", "k:030:0")) {
             invalid("illegal binding " + bad, r -> r.code = bad);
         }
     }

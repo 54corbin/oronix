@@ -45,9 +45,12 @@ app/java/today/honkai/oronix/input/MinecraftGamepadLayout.java
 app/java/today/honkai/oronix/input/MinecraftGamepadLogic.java
 app/java/today/honkai/oronix/input/MinecraftLookLogic.java
 app/java/today/honkai/oronix/input/ModifierRailLogic.java
+app/java/today/honkai/oronix/input/PhoneBinding.java
 app/java/today/honkai/oronix/input/PhoneGamepadEditor.java
 app/java/today/honkai/oronix/input/PhoneGamepadLayout.java
 app/java/today/honkai/oronix/input/PhoneGamepadLogic.java
+app/java/today/honkai/oronix/input/PhoneGamepadOutput.java
+app/java/today/honkai/oronix/input/PhoneProfiles.java
 app/java/today/honkai/oronix/input/TrackpadLogic.java
 app/java/today/honkai/oronix/input/WaylandInputLogic.java
 app/java/today/honkai/oronix/platform/AudioFocusLogic.java

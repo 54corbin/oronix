@@ -2,6 +2,7 @@ package today.honkai.oronix.input;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Consumer;
 import today.honkai.oronix.input.PhoneGamepadLogic.Control;
 import today.honkai.oronix.input.PhoneGamepadLogic.Pad;
 
@@ -13,8 +14,20 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
     private PhoneGamepadEditor editor;
     private Pad a;
 
-    @Override public String read(String key) { return saved.get(key); }
-    @Override public void write(String key, String value) { writes++; saved.put(key, value); }
+    private PhoneProfiles snapshot;
+    @Override public void write(PhoneProfiles next, Consumer<Boolean> done) {
+        writes++;
+        try { snapshot = PhoneProfiles.decode(next.encode()); }
+        catch (java.io.IOException ex) { throw new AssertionError(ex); }
+        done.accept(true);
+    }
+
+    private void save() {
+        if (editor.unchanged()) editor.cancel();
+        else check(editor.save(editor.suggestName(pad.isMinecraft() ? "MC" : "GP"), true,
+            ok -> check(ok, "commit")), "accepted");
+    }
+
     @Override public void key(int win, int code, boolean down) {
         output++;
         if (code == KeybindingLogic.EVDEV_SPACE) held = down;
@@ -36,7 +49,7 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
             for (int i = 0; i < count; i++) {
                 if (codes[i] == Control.A.key) held = values[i] != 0;
             }
-        }, this, this);
+        }, this, snapshot == null ? PhoneProfiles.migrate(saved::get, "Pad", "MC") : snapshot, this);
         pad.setTarget(1, minecraft ? "Minecraft" : "Game", true);
         pad.layout(1600, 900, 1);
         editor = pad.editor();
@@ -74,7 +87,7 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
         pad.lift(1, 640, 360);
         pad.flush();
         check(a.x() == 640 && output == before, "new drag stays silent");
-        editor.finish(false);
+        editor.cancel();
     }
 
     private void selectWithoutMoving() {
@@ -85,8 +98,8 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
         touchA();
         pad.move(1, x + 7, y + 5);
         pad.lift(1, x - 8, y);
-        check(editor.selected() == Control.A && a.x() == x && a.y() == y, "select despite jitter");
-        editor.finish(true);
+        check(editor.selected() == pad.pad(Control.A) && a.x() == x && a.y() == y, "select despite jitter");
+        save();
         check(writes == 0, "mere selection must not pin adaptive coordinates");
     }
 
@@ -103,19 +116,19 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
         check(a.halfW() == a.halfH() && !a.contains(a.x() + .6f * radius, a.y() + .6f * radius),
             "resized A excludes points inside the original circle");
         editor.next();
-        check(editor.selected() == Control.B, "next selects B");
+        check(editor.selected() == pad.pad(Control.B), "next selects B");
         editor.setOpacity(65);
-        for (int i = 0; i < Control.values().length && editor.selected() != Control.A; i++) editor.next();
-        check(editor.selected() == Control.A && editor.size() == 75 && editor.opacity(Control.A) == 45, "cycle to covered A");
+        for (int i = 0; i < Control.values().length && editor.selected() != pad.pad(Control.A); i++) editor.next();
+        check(editor.selected() == pad.pad(Control.A) && editor.size() == 75 && editor.opacity(pad.pad(Control.A)) == 45, "cycle to covered A");
         touchA();
         pad.lift(1, 800, 450);
         check(a.x() == 800 && b.x() != 800, "drag covered selection");
         editor.reset(false);
-        check(a.x() == original && a.halfW() == radius && editor.opacity(Control.A) == 100
-            && editor.opacity(Control.B) == 65, "reset only A");
+        check(a.x() == original && a.halfW() == radius && editor.opacity(pad.pad(Control.A)) == 100
+            && editor.opacity(pad.pad(Control.B)) == 65, "reset only A");
         editor.reset(true);
-        check(editor.opacity(Control.B) == 100, "reset entire layout");
-        editor.finish(true);
+        check(editor.opacity(pad.pad(Control.B)) == 100, "reset entire layout");
+        save();
         check(writes == 0, "unchanged layout not written");
     }
 
@@ -123,18 +136,18 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
         saved.put("ext_phone_layout_minecraft_wide", "HOTBAR,80,55,0.5,0.8;LB,150,80,0.2,0.5;RB,150,80,0.8,0.5");
         open(true);
         Pad stick = pad.pad(Control.HOTBAR);
-        check(stick.x() == 800 && stick.y() == 720 && editor.opacity(Control.HOTBAR) == 55, "old hotbar settings");
+        check(stick.x() == 800 && stick.y() == 720 && editor.opacity(pad.pad(Control.HOTBAR)) == 55, "old hotbar settings");
         editor.begin();
-        check(pad.down(1, stick.x(), stick.y()) && editor.selected() == Control.HOTBAR && editor.size() == 80,
+        check(pad.down(1, stick.x(), stick.y()) && editor.selected() == pad.pad(Control.HOTBAR) && editor.size() == 80,
             "select hotbar stick");
         pad.lift(1, 1000, 600);
         check(stick.x() == 1000 && stick.y() == 600 && output == 0, "edit does not scroll");
         for (int i = 0; i < Control.values().length; i++) {
             editor.next();
-            check(editor.selected() != Control.LB && editor.selected() != Control.RB, "retired slot button");
+            check(editor.selected() != pad.pad(Control.LB) && editor.selected() != pad.pad(Control.RB), "retired slot button");
         }
-        editor.finish(false);
-        pad.toggleMinecraft();
+        editor.cancel();
+        pad.selectProfile(editor.profiles().defaultId(pad.isMinecraft() ? PhoneGamepadEditor.Profile.STANDARD : PhoneGamepadEditor.Profile.MINECRAFT));
         check(stick.halfW() == 0 && pad.pad(Control.LB).halfW() > 0 && pad.pad(Control.RB).halfW() > 0,
             "standard shoulder buttons restored");
     }
@@ -148,28 +161,28 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
             editor.setOpacity(mc ? 40 : 50);
             pad.lift(1, 800, 450);
             pad.layout(900, 1600, 1);
-            check(editor.selected() == null && editor.opacity(Control.A) == 100, "fresh portrait");
+            check(editor.selected() == null && editor.opacity(pad.pad(Control.A)) == 100, "fresh portrait");
             touchA();
             editor.setOpacity(mc ? 60 : 70);
             pad.layout(960, 1700, 1);
-            pad.toggleMinecraft();
-            editor.finish(true);
+            check(!pad.selectProfile(PhoneProfiles.MINECRAFT), "cannot retarget draft");
+            save();
         }
-        check(saved.size() == 4 && writes == 4, "four independent saves");
+        check(snapshot.hasPersonal() && writes == 2, "two saves include all four layouts");
         for (boolean mc : new boolean[]{false, true}) {
             open(mc);
-            check(a.x() == 800 && editor.opacity(Control.A) == (mc ? 40 : 50), "restore landscape");
+            check(a.x() == 800 && editor.opacity(pad.pad(Control.A)) == (mc ? 40 : 50), "restore landscape");
             editor.begin();
             touchA();
             check(editor.size() == 80, "restore size");
             editor.reset(true);
             pad.layout(900, 1600, 1);
             editor.reset(true);
-            editor.finish(false);
-            check(!editor.active() && writes == 4 && editor.opacity(Control.A) == (mc ? 60 : 70),
+            editor.cancel();
+            check(!editor.active() && writes == 2 && editor.opacity(pad.pad(Control.A)) == (mc ? 60 : 70),
                 "cancel restores portrait without writing");
             pad.layout(1600, 900, 1);
-            check(a.x() == 800 && editor.opacity(Control.A) == (mc ? 40 : 50), "discard landscape draft");
+            check(a.x() == 800 && editor.opacity(pad.pad(Control.A)) == (mc ? 40 : 50), "discard landscape draft");
         }
     }
 
@@ -178,7 +191,7 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
         float standardX = a.x();
         touchA();
         pad.flush();
-        pad.toggleMinecraft();
+        pad.selectProfile(editor.profiles().defaultId(pad.isMinecraft() ? PhoneGamepadEditor.Profile.STANDARD : PhoneGamepadEditor.Profile.MINECRAFT));
         check(!held && pad.isMinecraft(), "manual switch releases the standard button");
         int before = output;
         editor.begin();
@@ -188,25 +201,25 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
         editor.setOpacity(65);
         pad.setTarget(1, "Still not recognized", false);
         pad.setTarget(1, "Still not recognized", true);
-        check(editor.active() && pad.isMinecraft() && editor.selected() == Control.A,
+        check(editor.active() && pad.isMinecraft() && editor.selected() == pad.pad(Control.A),
             "same-window title and focus changes keep the manual layout draft");
-        editor.finish(true);
-        check(writes == 1 && saved.get("ext_phone_layout_minecraft_wide").startsWith("A,135,65,"),
+        save();
+        check(writes == 1 && snapshot.get(snapshot.defaultId(PhoneGamepadEditor.Profile.MINECRAFT)).wide.encode().startsWith("A,135,65,"),
             "manual mapping saves to the Minecraft profile");
-        pad.toggleMinecraft();
-        check(!pad.isMinecraft() && a.x() == standardX && editor.opacity(Control.A) == 100,
+        pad.selectProfile(editor.profiles().defaultId(pad.isMinecraft() ? PhoneGamepadEditor.Profile.STANDARD : PhoneGamepadEditor.Profile.MINECRAFT));
+        check(!pad.isMinecraft() && a.x() == standardX && editor.opacity(pad.pad(Control.A)) == 100,
             "standard layout untouched");
         editor.begin();
         touchA();
         pad.lift(1, 400, 300);
-        editor.finish(false);
+        editor.cancel();
         check(writes == 1 && a.x() == standardX && output == before, "discard without leaking input");
         pad.setTarget(2, "Minecraft", true);
-        check(pad.isMinecraft() && a.x() == 800 && editor.opacity(Control.A) == 65,
+        check(pad.isMinecraft() && a.x() == 800 && editor.opacity(pad.pad(Control.A)) == 65,
             "a newly detected game restores the manually edited layout");
         open(false);
-        pad.toggleMinecraft();
-        check(a.x() == 800 && a.y() == 450 && editor.opacity(Control.A) == 65,
+        pad.selectProfile(editor.profiles().defaultId(pad.isMinecraft() ? PhoneGamepadEditor.Profile.STANDARD : PhoneGamepadEditor.Profile.MINECRAFT));
+        check(a.x() == 800 && a.y() == 450 && editor.opacity(pad.pad(Control.A)) == 65,
             "reopened hand-held controller shares the saved layout");
     }
 

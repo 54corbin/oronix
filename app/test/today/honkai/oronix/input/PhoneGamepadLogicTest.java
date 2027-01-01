@@ -8,9 +8,8 @@ import today.honkai.oronix.input.PhoneGamepadLogic.Control;
 import today.honkai.oronix.input.PhoneGamepadLogic.Pad;
 
 public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, PhoneGamepadLogic.KeyboardMouse {
-    private final PhoneGamepadLogic pad = new PhoneGamepadLogic(this, this, new PhoneGamepadEditor.Store() {
-        @Override public String read(String key) { return ""; }
-        @Override public void write(String key, String value) { throw new AssertionError("unexpected save"); }
+    private final PhoneGamepadLogic pad = new PhoneGamepadLogic(this, this, new PhoneProfiles(), (snapshot, done) -> {
+        throw new AssertionError("unexpected save");
     });
     private final Map<Integer, Integer> events = new HashMap<>();
     private int frames, window;
@@ -378,7 +377,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         press(Control.A, 1);
         pad.flush();
         expect(GamepadLogic.GP_EV_KEY, GamepadLogic.GP_BTN_SOUTH, 1);
-        pad.toggleMinecraft();
+        pad.selectProfile(PhoneProfiles.MINECRAFT);
         geometry(true);
         expect(GamepadLogic.GP_EV_KEY, GamepadLogic.GP_BTN_SOUTH, 0);
         pad.setTarget(7, "Custom title", false);
@@ -553,12 +552,12 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         pad.setTarget(7, "Minecraft", true);
         for (Runnable interrupt : new Runnable[]{() -> pad.lift(4, 330, 160), pad::cancel,
                 () -> pad.setTarget(7, "Minecraft", false), () -> tap(Control.LOOK_MODE),
-                pad::toggleMinecraft, () -> pad.editor().begin()}) {
+                () -> pad.selectProfile(PhoneProfiles.STANDARD), () -> pad.editor().begin()}) {
             check(pad.down(4, 330, 160) && minePending, "arm before interruption");
             interrupt.run();
             check(!minePending && !pad.longPress() && !pad.isMining(), "late timer after interruption");
-            if (pad.editor().active()) pad.editor().finish(false);
-            if (!pad.isMinecraft()) pad.toggleMinecraft();
+            if (pad.editor().active()) pad.editor().cancel();
+            if (!pad.isMinecraft()) pad.selectProfile(PhoneProfiles.MINECRAFT);
             pad.setTarget(7, "Minecraft", true);
             expectInput();
         }
@@ -708,14 +707,14 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         pad.cancel();
         expectInput("7:k17-", "7:b272-");
         for (Runnable interrupt : new Runnable[] {pad::cancel, () -> pad.layout(310, 660, 1),
-                () -> pad.setTarget(7, "Minecraft", false), () -> pad.editor().begin(), pad::toggleMinecraft}) {
+                () -> pad.setTarget(7, "Minecraft", false), () -> pad.editor().begin(), () -> pad.selectProfile(PhoneProfiles.STANDARD)}) {
             pad.layout(660, 310, 1);
             pad.setTarget(7, "Minecraft", true);
             check(pad.down(4, 330, 160) && pad.down(5, 410, 160), "scroll before interrupt");
             pad.move(4, 330, 60);
             pad.move(5, 410, 60);
             interrupt.run();
-            if (pad.editor().active()) pad.editor().finish(false);
+            if (pad.editor().active()) pad.editor().cancel();
             pad.lift(4, 330, 60);
             pad.lift(5, 410, 60);
             pad.flush();
@@ -810,7 +809,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
             pad.setTarget(7, "Minecraft", true);
         });
         check(pad.isSwipeLook() == swipe, "mode lost on interruption");
-        interrupted(pad::toggleMinecraft);
+        interrupted(() -> pad.selectProfile(PhoneProfiles.STANDARD));
         pad.setTarget(7, "Minecraft", true);
         check(!pad.isMinecraft(), "manual evdev override lost");
         press(Control.A, 1);

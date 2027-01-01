@@ -7,12 +7,13 @@
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute Oronix
 
-# EnumMap resolves values() reflectively, including on the first gamepad open.
+# EnumMap resolves values() reflectively. Control names are persistent layout IDs.
 # Keep these two class names for the post-shrink check in verify-dex-contracts.py.
 -keep enum today.honkai.oronix.input.PhoneGamepadEditor$Profile {
     public static today.honkai.oronix.input.PhoneGamepadEditor$Profile[] values();
 }
 -keep enum today.honkai.oronix.input.PhoneGamepadLogic$Control {
+    public static final today.honkai.oronix.input.PhoneGamepadLogic$Control *;
     public static today.honkai.oronix.input.PhoneGamepadLogic$Control[] values();
 }
 
