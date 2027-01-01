@@ -156,9 +156,17 @@ The standard gamepad has twin analog sticks, an eight-way D-pad, ABXY, LB/RB, L3
 
 #### Customize the controls
 
-On the device or during projection, tap the top arrow and tap the **current profile name**. Choose **Standard gamepad**, **Minecraft**, **General keyboard and mouse**, or a personal profile. New windows use Minecraft if recognized and Standard gamepad otherwise. Manual choices apply only to the current window. Copy the current profile or start blank, then select **Use as default for this preset** when saving if desired.
+On the device or during projection, focus the Linux game window in Oronix. Tap the top arrow, then the **current profile name**.
 
-For keyboard shortcuts, mouse buttons or wheel steps, choose **General keyboard and mouse** or **Minecraft**. **Standard gamepad** only offers gamepad buttons. Personal defaults appear at the top of the picker. Select keyboard profiles manually.
+- **Bind to current app**: Choose one built-in or personal profile for this app in this Linux instance. Use **Change binding** or **Unbind profile** here later. Deleting a profile removes all its bindings.
+- **Temporary switch**: Tap a profile directly to override the binding for this window only. Tap **Resume automatic profile selection**, switch windows or reopen the window to use the binding again.
+- **No binding**: Oronix uses the **Minecraft** default for recognized Minecraft Java windows and the **Standard gamepad** default otherwise.
+
+Local and projected windows share profiles and up to 256 app bindings on this device. Neither is included in instance backups. Choose manually for apps without a reliable identifier or to distinguish games sharing one.
+
+Copy the current profile or start blank, then select **Use as default for this preset** when saving if desired.
+
+For keyboard shortcuts, mouse buttons or wheel steps, choose **General keyboard and mouse** or **Minecraft**. **Standard gamepad** only offers gamepad buttons. Personal defaults appear at the top of the picker.
 
 Tap **Layout** to edit. Scroll the toolbar horizontally for more tools. The game receives no input from the controls while you edit.
 
