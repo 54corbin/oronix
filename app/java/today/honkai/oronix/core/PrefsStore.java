@@ -546,8 +546,8 @@ public final class PrefsStore {
     public static boolean isGamepadGyroTilt(Context ctx) { return prefs(ctx).getBoolean(KEY_GAMEPAD_GYRO_TILT, false); }
     public static void setGamepadGyroEnabled(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_GAMEPAD_GYRO_ENABLED, v).apply(); }
     public static void setGamepadGyroTilt(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_GAMEPAD_GYRO_TILT, v).apply(); }
-    public static float getGamepadGyroSensitivity(Context ctx) { return clampInputSensitivity(prefs(ctx).getFloat(KEY_GAMEPAD_GYRO_SENSITIVITY, 1f)); }
-    public static void setGamepadGyroSensitivity(Context ctx, float v) { prefs(ctx).edit().putFloat(KEY_GAMEPAD_GYRO_SENSITIVITY, clampInputSensitivity(v)).apply(); }
+    public static float getGamepadGyroSpeed(Context ctx) { return GyroSpeed.clamp(prefs(ctx).getFloat(KEY_GAMEPAD_GYRO_SENSITIVITY, 1f)); }
+    public static void setGamepadGyroSpeed(Context ctx, float v) { prefs(ctx).edit().putFloat(KEY_GAMEPAD_GYRO_SENSITIVITY, GyroSpeed.clamp(v)).apply(); }
     public static boolean isGamepadGyroInvertY(Context ctx) { return prefs(ctx).getBoolean(KEY_GAMEPAD_GYRO_INVERT_Y, false); }
     public static void setGamepadGyroInvertY(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_GAMEPAD_GYRO_INVERT_Y, v).apply(); }
 

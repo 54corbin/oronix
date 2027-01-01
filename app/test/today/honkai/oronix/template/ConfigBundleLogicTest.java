@@ -61,6 +61,7 @@ public final class ConfigBundleLogicTest {
         I18n.initFromDirectory(i18nDir, I18n.TAG_EN, Locale.US);
 
         testInstanceShareRoundTripAndStripping();
+        testGyroSpeedBackup();
         testFullBackupRoundTripAndSecretExclusion();
         testDangerousEnvHardBlocking();
         testSensitiveRiskReportAndTemplateSpecConversion();
@@ -185,6 +186,24 @@ public final class ConfigBundleLogicTest {
             && parsedHostile.instance.binds.isEmpty()
             && parsedHostile.instance.vkIcd.isEmpty(),
             "share kind always strips proxy/binds/vkIcd on parse");
+    }
+
+    private static void testGyroSpeedBackup() throws Exception {
+        String key = "gamepadGyroSensitivity";
+        ConfigBundleLogic.ScalarField field = ConfigBundleLogic.SCALAR_BY_KEY.get(key);
+        check("gamepad_gyro_sensitivity".equals(field.prefKey) && Float.valueOf(1f).equals(field.defaultVal),
+            "gyro preference key and default");
+        ConfigBundleLogic.ConfigBundle b = new ConfigBundleLogic.ConfigBundle();
+        b.kind = ConfigBundleLogic.KIND_BACKUP;
+        for (float v : new float[]{-1f, 0.1f, 0.5f, 0.8f, 1f, 1.237f, 1.5f, 2.5f, 5f, 9f}) {
+            b.globalSettings.setScalar(key, v);
+            b.globalSettings.setScalar("trackpadSensitivity", v);
+            String json = ConfigBundleLogic.serialize(b);
+            ConfigBundleLogic.GlobalSettings restored = ConfigBundleLogic.parseJson(json, false).globalSettings;
+            check(restored.getFloat(key) == Math.max(0.1f, Math.min(5f, v)), "gyro backup " + v);
+            check(restored.getFloat("trackpadSensitivity") == Math.max(0.5f, Math.min(2.5f, v)),
+                "independent trackpad backup " + v);
+        }
     }
 
     private static void testFullBackupRoundTripAndSecretExclusion() throws Exception {

@@ -21,6 +21,7 @@ import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
 import today.honkai.oronix.core.GithubMirrorPolicy;
 import today.honkai.oronix.core.GuestConfigLogic;
+import today.honkai.oronix.core.GyroSpeed;
 import today.honkai.oronix.core.JsonStream;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.display.ExternalDisplayLogic;
@@ -109,11 +110,12 @@ public final class ConfigBundleLogic {
     static final int NORM_LANG = 26;
     static final int NORM_VK_ICD = 27;
     static final int NORM_BINDS = 28;
-    /* Int & float normalizer IDs (29..32). */
+    /* Int & float normalizer IDs (29..33). */
     static final int NORM_CUTOUT_MAX_DP = 29;
     static final int NORM_INPUT_SENSITIVITY = 30;
     static final int NORM_MOD_RAIL_Y = 31;
     static final int NORM_EXT_TABLET_AREA_SCALE = 32;
+    static final int NORM_GYRO_SPEED = 33;
 
     static final int EXP_PLAIN = 0;
     static final int EXP_FILE_DIALOG = 1;
@@ -226,7 +228,7 @@ public final class ConfigBundleLogic {
         addBool(o, "gamepadGyroEnabled", "gamepad_gyro_enabled", false);
         // Preserve both backup and preference keys. Legacy true selects tilt to move.
         addBool(o, "gamepadGyroAbsolute", "gamepad_gyro_absolute", false);
-        addFlt(o, "gamepadGyroSensitivity", "gamepad_gyro_sensitivity", 1f, NORM_INPUT_SENSITIVITY);
+        addFlt(o, "gamepadGyroSensitivity", "gamepad_gyro_sensitivity", 1f, NORM_GYRO_SPEED);
         addBool(o, "gamepadGyroInvertY", "gamepad_gyro_invert_y", false);
         addStr(o, "audioFocusPolicy", "audio_focus_policy", AudioFocusLogic.POLICY_STANDARD, NORM_AUDIO_FOCUS_POLICY, 0, EXP_PLAIN, IMP_AUDIO_FOCUS);
         addBool(o, "micEnabled", "audio_mic_enabled", false, 0, IMP_MIC_ENABLED);
@@ -321,6 +323,7 @@ public final class ConfigBundleLogic {
     static float normalizeFloat(int normId, float v) {
         switch (normId) {
             case NORM_INPUT_SENSITIVITY: return clampInputSensitivity(v);
+            case NORM_GYRO_SPEED: return GyroSpeed.clamp(v);
             case NORM_MOD_RAIL_Y: return clampUnit(v, 0.5f);
             case NORM_EXT_TABLET_AREA_SCALE: return GraphicsTabletLogic.clampAreaScale(v);
             default: return v;

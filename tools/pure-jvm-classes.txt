@@ -13,6 +13,7 @@ app/java/today/honkai/oronix/core/ComponentHubLogic.java
 app/java/today/honkai/oronix/core/GithubMirrorPolicy.java
 app/java/today/honkai/oronix/core/GuestConfigLogic.java
 app/java/today/honkai/oronix/core/GuestScriptAssets.java
+app/java/today/honkai/oronix/core/GyroSpeed.java
 app/java/today/honkai/oronix/core/JsonStream.java
 app/java/today/honkai/oronix/core/MirrorLogic.java
 app/java/today/honkai/oronix/core/MirrorsLogic.java
