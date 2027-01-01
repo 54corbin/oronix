@@ -642,6 +642,13 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
                     GamepadServer.setRumbleEnabled(on);
                 }));
 
+        form.section(I18n.t(S.setsec_gamepad_phone_title), card -> card
+            .nav(I18n.t(S.setsec_gamepad_phone_local_title), I18n.t(S.setsec_gamepad_phone_local_sub),
+                () -> act.startActivity(SettingsSectionActivity.intent(act, SettingsSectionActivity.SECTION_INPUT_CONTROLS)))
+            .info(I18n.t(S.setsec_gamepad_phone_projection_title), I18n.t(S.setsec_gamepad_phone_projection_sub))
+            .info(I18n.t(S.setsec_gamepad_phone_profiles_title), I18n.t(S.setsec_gamepad_phone_profiles_sub))
+            .info(I18n.t(S.ext_minecraft), I18n.t(S.setsec_gamepad_phone_minecraft_sub)));
+
         List<GamepadServer.DeviceInfo> devs = GamepadServer.listDevices();
         form.section(I18n.t(S.setsec_gamepad_sec_devices), card -> {
             if (devs.isEmpty()) {

@@ -71,7 +71,7 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         actions[Control.CONFIRM.ordinal()] = I18n.t(S.ext_mc_confirm);
         if (isOverlay()) setAlpha(.62f);
         else setBackgroundColor(0xFF000000);
-        setContentDescription(I18n.t(S.setsec_ext_phone_gamepad_title));
+        setContentDescription(I18n.t(S.setsec_gamepad_phone_title));
         setFocusable(false);
         ink.setStrokeCap(Paint.Cap.ROUND);
         ink.setTextAlign(Paint.Align.CENTER);

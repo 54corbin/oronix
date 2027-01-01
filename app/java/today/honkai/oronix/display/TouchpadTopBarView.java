@@ -195,7 +195,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
         actionsLp.setMarginEnd(dp(ctx, 4));
         row.addView(gamepadActions, actionsLp);
 
-        gamepadBtn = buildIconButton(ctx, R.drawable.ic_gamepad, I18n.t(S.setsec_ext_phone_gamepad_title));
+        gamepadBtn = buildIconButton(ctx, R.drawable.ic_gamepad, I18n.t(S.setsec_gamepad_phone_title));
         gamepadBtn.setOnClickListener(v -> {
             if (gamepadMode) host.onAppsButtonClicked();
             else host.onToggleGamepad();
@@ -302,7 +302,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
         touchpadBtn.setVisibility(active ? View.VISIBLE : View.GONE);
         // Keep a launcher available for games that enumerate controllers only at startup.
         gamepadBtn.setImageResource(active ? R.drawable.ic_apps : R.drawable.ic_gamepad);
-        gamepadBtn.setContentDescription(I18n.t(active ? S.ext_dock_apps_title : S.setsec_ext_phone_gamepad_title));
+        gamepadBtn.setContentDescription(I18n.t(active ? S.ext_dock_apps_title : S.setsec_gamepad_phone_title));
     }
 
     void syncProfile(String name, int winId) {

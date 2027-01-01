@@ -389,19 +389,22 @@ public final class SettingsSearchLogic {
 
         /* ======================== DEEP SUB-SETTINGS ======================== */
 
-        /* External Display sub-settings */
-        String grpExt = I18n.t(S.main_set_ext_display);
+        /* Phone controls share one entry across local windows, desktop and projection. */
         entries.add(new Entry(
-            TARGET_EXT_DISPLAY, grpExt, I18n.t(S.setsec_ext_phone_gamepad_title),
-            I18n.t(S.setsec_ext_phone_gamepad_sub),
-            "phone gamepad touchpad controller 手机手柄 手机游戏手柄 外屏手柄 触控板 minecraft java 我的世界 "
-                + "fullscreen gamepad swipe look swipe anywhere right stick sensitivity hotbar stick items confirm mouse click "
+            TARGET_GAMEPAD, I18n.t(S.main_set_gamepad), I18n.t(S.setsec_gamepad_phone_title),
+            I18n.t(S.setsec_gamepad_phone_profiles_title),
+            "phone gamepad touchpad controller virtual on-screen local desktop overlay floating rail projected projection external display "
+                + "手机手柄 手机游戏手柄 虚拟手柄 虚拟游戏手柄 本机手柄 桌面手柄 悬浮手柄 悬浮条 投屏虚拟手柄 外屏手柄 外接显示器 触控板 "
+                + "minecraft java 我的世界 fullscreen swipe look swipe anywhere right stick sensitivity hotbar stick items confirm mouse click "
                 + "two-finger two finger scroll mouse wheel long press hold attack mine mining left click "
-                + "gamepad profiles custom buttons keyboard mouse mapping shared actions chords binding "
-                + "操控方案 手柄方案 通用键鼠 添加按钮 关联动作 共享动作 键位映射 按键映射 组合键 "
+                + "standard general keyboard and mouse profiles custom buttons mapping shared actions chords binding "
+                + "操控方案 手柄方案 标准手柄 通用键鼠 个人方案 添加按钮 关联动作 共享动作 键位映射 按键映射 组合键 "
                 + "双指滑动 双指滚轮 双指滚动 快捷栏 单指长按攻击 长按挖掘 鼠标左键 "
                 + "edit layout button size opacity reset 全屏手柄 投屏手柄 MC专属手柄 滑动视角 视角移动 全屏滑动转向 整屏滑动 "
                 + "右摇杆 灵敏度 倍率 物品栏摇杆 快捷栏摇杆 确定键 鼠标点击 手柄布局 编辑布局 自定义按键 按钮位置 按键大小 不透明度 重置"));
+
+        /* External Display sub-settings */
+        String grpExt = I18n.t(S.main_set_ext_display);
         entries.add(new Entry(
             TARGET_EXT_DISPLAY, grpExt, I18n.t(S.setsec_ext_sec_hw_kbd),
             I18n.t(S.setsec_ext_hw_kbd_direct_title),

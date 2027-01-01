@@ -271,8 +271,7 @@ final class SettingsDisplaySection implements SettingsSectionActivity.SectionCon
                     ExternalDisplayController.getInstance().onDockSettingsChanged();
                     host.render();
                 }
-            })
-            .info(I18n.t(S.setsec_ext_phone_gamepad_title), I18n.t(S.setsec_ext_phone_gamepad_sub)));
+            }));
 
         /* Physical Keyboard */
         List<FormBuilder.RadioOption> hwKbdOpts = Arrays.asList(
