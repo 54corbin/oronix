@@ -124,7 +124,7 @@ Oronix 完全运行在 Android 标准的非特权 `untrusted_app` 应用沙盒�
 
 - **PulseAudio 音频桥**：
   - 支持 PCM 播放与**默认关闭的可选麦克风采集**（`oronix-source`，不支持 AC3/DTS 直通）。
-  - 由于所有运行中的实例共享同一个 `PulseServer` 且浏览器 / Electron 默认启用 `--no-sandbox`，开启麦克风期间任意运行中的实例（含后台进程）均可访问 `oronix-source`，直至在设置页关闭或点击通知栏「关闭麦克风」一键熔断。AAudio 采集硬件仅在存在活跃（非 cork）录音流时打开，且多路并发 Linux 录音共享单路 AAudio 采集中心。
+  - 由于使用内置音频桥的实例共享同一个 `PulseServer` 且浏览器 / Electron 默认启用 `--no-sandbox`，开启麦克风期间能连接该音频桥并通过认证的实例（含后台进程）均可访问 `oronix-source`，直至在设置页关闭或点击通知栏「关闭麦克风」一键熔断。AAudio 采集硬件仅在存在活跃（非 cork）录音流时打开，且多路并发 Linux 录音共享单路 AAudio 采集中心。
   - 遵循 Android 系统媒体输出路由（在部分原生 AOSP / Pixel ROM 外接带音频功能的有线 HDMI 显示器时，Android 系统输出切换面板可能不提供切回本机扬声器的选项）。语音通话模式的 HAL 回声消除与蓝牙 HFP 路由因机型 HAL 而异。
 - **Android API 桥接（`Oronix API`，默认关闭）与 `termux-*` 兼容层**：
   - 全局总开关（**设置 → Android API**，零线程、零 Binder 唤醒、不挂载 `/run/user/0/api.sock` 或 `/run/oronix/api-tools:ro`）与按实例开关（`Instance.apiBridgeEnabled`）均默认关闭。需安装同签名零网络 `Oronix API` 伴侣 APK、同时开启全局与目标实例开关，并在运行中实例的 API 挂载变更后重启生效。

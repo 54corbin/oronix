@@ -1,7 +1,6 @@
 package today.honkai.oronix.platform;
 
 import static today.honkai.oronix.platform.SessionResourceStack.hasBindGuest;
-import static today.honkai.oronix.platform.SessionResourceStack.hasRuntimeBind;
 
 import android.content.Context;
 import android.system.Os;
@@ -207,12 +206,13 @@ final class SessionSubsystems {
             GuestConfigLogic.ResolvedGpuConfig gpuConfig = GuestFsSync.syncRuntimeConfig(ctx, inst);
             String[] userBinds = inst.effectiveBinds(ctx);
             RuntimePaths paths = new RuntimePaths(ctx);
-            if (!hasRuntimeBind(userBinds)) {
+            List<String> sysBinds = new ArrayList<>();
+            if (!SessionResourceStack.reserveUserRuntime(sysBinds, userBinds)) {
                 runtime = stack.push(new RuntimeDirSubsystem(paths.rtRootDir()));
                 runtime.prepare();
+                wayland = stack.openOptional(() -> new WaylandSubsystem().open(ctx, paths));
+                if (wayland != null) pulse = stack.openOptional(() -> new PulseSubsystem(paths.waylandDir()).open());
             }
-            wayland = stack.openOptional(() -> new WaylandSubsystem().open(ctx, paths));
-            if (wayland != null) pulse = stack.openOptional(() -> new PulseSubsystem(paths.waylandDir()).open());
             gamepad = stack.openOptional(() -> new GamepadSubsystem().open(ctx, paths));
             // USB borrows Gamepad's udev-data and sys-dev-char. Unregister USB before deleting either.
             stack.pushCleanup(() -> removeEmptyRunOronixSubdir(root, "usb-tools"));
@@ -236,7 +236,6 @@ final class SessionSubsystems {
             if (usb == null || !usb.hasVtty()) removeEmptyRunOronixSubdir(root, "vtty");
             if (apiToolsDirName() == null) removeEmptyRunOronixSubdir(root, "api-tools");
 
-            List<String> sysBinds = new ArrayList<>();
             sysBinds.add(SharedNixStore.sharedNixBindSpec(ctx, root));
             sysBinds.add(InstanceProvisioner.sharedSshBindSpec(ctx, inst));
             stack.collectBinds(sysBinds);
@@ -247,7 +246,7 @@ final class SessionSubsystems {
                 WaylandServer::currentGeneration, () -> ensureRuntimeHealthy(app));
             if (runtime != null) runtime.syncMarkers();
             stack.pushCleanup(this::killRemainingProcesses);
-            if (runtime != null && hasRuntimeBind(binds)) openDaemons(ctx, inst, gpuConfig);
+            if (runtime != null && hasBindGuest(binds, GuestLaunchSpec.RUNTIME_GUEST_DIR)) openDaemons(ctx, inst, gpuConfig);
         }
 
         private void openDaemons(Context ctx, Instance inst, GuestConfigLogic.ResolvedGpuConfig gpuConfig) {
@@ -341,7 +340,7 @@ final class SessionSubsystems {
             }
 
             @Override public void contributeBinds(List<String> out) {
-                if (runtime != null) out.add(socket + ":" + WaylandSession.SOCKET);
+                out.add(socket + ":" + WaylandSession.SOCKET);
                 File zink = new File(nativeLibDir, "libzinkkopper.so");
                 File vgbm = new File(nativeLibDir, "libvgbm.so");
                 if (zink.isFile()) out.add(zink.getAbsolutePath() + ":" + GuestConfigLogic.ZINK_SHIM_GUEST);
@@ -375,7 +374,7 @@ final class SessionSubsystems {
             PulseSubsystem(File wlDir) { this.wlDir = wlDir; }
             PulseSubsystem open() { return PulseServer.acquire(id, wlDir) > 0 ? this : null; }
             @Override public void contributeBinds(List<String> out) {
-                if (runtime != null) out.add(new File(wlDir, PulseServer.COOKIE_NAME)
+                out.add(new File(wlDir, PulseServer.COOKIE_NAME)
                     + ":/run/user/0/" + PulseServer.COOKIE_NAME);
             }
             @Override public void close() { PulseServer.release(id); }

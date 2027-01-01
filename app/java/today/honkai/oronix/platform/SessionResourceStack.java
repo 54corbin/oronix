@@ -48,17 +48,25 @@ final class SessionResourceStack implements AutoCloseable {
         }
     }
 
-    static boolean hasRuntimeBind(String[] binds) {
-        return hasBindGuest(binds, GuestLaunchSpec.RUNTIME_GUEST_DIR);
+    /** Reserve the winning user runtime before opening any services. It must survive the bind limit. */
+    static boolean reserveUserRuntime(List<String> system, String[] user) {
+        String runtime = firstBind(user, GuestLaunchSpec.RUNTIME_GUEST_DIR);
+        if (runtime == null) return false;
+        system.add(runtime);
+        return true;
     }
 
     static boolean hasBindGuest(String[] binds, String guestPath) {
-        if (binds == null || guestPath == null || guestPath.isEmpty()) return false;
+        return firstBind(binds, guestPath) != null;
+    }
+
+    private static String firstBind(String[] binds, String guestPath) {
+        if (binds == null || guestPath == null || guestPath.isEmpty()) return null;
         for (String raw : binds) {
             GuestLaunchSpec.Bind bind = GuestLaunchSpec.Bind.parse(raw);
-            if (bind != null && guestPath.equals(bind.guest)) return true;
+            if (bind != null && guestPath.equals(bind.guest)) return raw;
         }
-        return false;
+        return null;
     }
 
     private void drainTo(int checkpoint) {

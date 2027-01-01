@@ -33,8 +33,8 @@ public final class WaylandSessionTest {
         check(binding(true, false, List.of(RT), SOCKET) == Binding.MISSING, "no borrowed lease");
         check(binding(true, true, List.of(RT)) == Binding.MISSING, "lease alone");
         check(binding(true, true, List.of(SOCKET)) == Binding.MISSING, "no runtime projection");
-        check(binding(false, true, List.of(), "/user:/run/user/0///:rw") == Binding.CUSTOM,
-            "user runtime with an unused lease");
+        check(binding(false, false, List.of(), "/user:/run/user/0///:rw") == Binding.CUSTOM,
+            "user runtime without a compositor lease");
         check(binding(false, false, List.of(), "/user:/run/user/0:ro") == Binding.CUSTOM,
             "user runtime without a lease");
         WaylandSession custom = new WaylandSession(Binding.CUSTOM, () -> true, () -> 8, () -> {

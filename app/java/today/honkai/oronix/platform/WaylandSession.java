@@ -33,7 +33,7 @@ final class WaylandSession {
     }
 
     static Binding binding(String[] merged, boolean managedRuntime, boolean leased, String hostSocket) {
-        boolean runtimeBound = SessionResourceStack.hasRuntimeBind(merged);
+        boolean runtimeBound = SessionResourceStack.hasBindGuest(merged, GuestLaunchSpec.RUNTIME_GUEST_DIR);
         if (!managedRuntime && runtimeBound) return Binding.CUSTOM;
         for (String raw : merged) {
             GuestConfigLogic.BindEntry bind = GuestConfigLogic.BindEntry.parse(raw);
