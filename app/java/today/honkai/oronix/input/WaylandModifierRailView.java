@@ -65,6 +65,8 @@ final class WaylandModifierRailView extends FrameLayout {
     private final TextView expandedHandle;
     private final ScrollView buttonScroll;
     private final TextView padBtn;
+    private final TextView gamepadBtn;
+    private final TextView capturedGamepadBtn;
     private final TextView extBtn;
     private final TextView unlockPill;
 
@@ -208,6 +210,11 @@ final class WaylandModifierRailView extends FrameLayout {
         plp.topMargin = host.dp(3);
         buttonCol.addView(padBtn, plp);
 
+        gamepadBtn = buildGamepadButton(false);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(host.dp(40), host.dp(34));
+        glp.topMargin = host.dp(3);
+        buttonCol.addView(gamepadBtn, glp);
+
         extBtn = buildRailButton(I18n.t(S.wl_rail_ext), 10.5f);
         extBtn.setContentDescription(I18n.t(S.wl_rail_ext_cd));
         binder.bindInstantButton(extBtn, logic::onExternalProjectTap, (b, pressed) -> styleExtButton(pressed));
@@ -237,7 +244,14 @@ final class WaylandModifierRailView extends FrameLayout {
         unlockPill.setBackground(makeRoundBg(COLOR_BG_UNLOCK, COLOR_STROKE_IDLE, 18f));
         unlockPill.setAlpha(0.55f);
         installDragHandle(unlockPill, logic::onUnlockTap);
-        addView(unlockPill, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, host.dp(36)));
+        addView(unlockPill, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, host.dp(36), Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+
+        capturedGamepadBtn = buildGamepadButton(true);
+        FrameLayout.LayoutParams captureLp = new FrameLayout.LayoutParams(
+            host.dp(60), host.dp(34), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        captureLp.topMargin = host.dp(40);
+        addView(capturedGamepadBtn, captureLp);
 
         syncFromLogic();
     }
@@ -264,6 +278,30 @@ final class WaylandModifierRailView extends FrameLayout {
         bg.setColor(fillColor);
         bg.setStroke(host.dp(1), strokeColor);
         return bg;
+    }
+
+    private TextView buildGamepadButton(boolean captured) {
+        TextView btn = buildRailButton(I18n.t(S.wl_rail_gamepad), 11f);
+        btn.setHorizontallyScrolling(false);
+        btn.setAutoSizeTextTypeUniformWithConfiguration(7, 11, 1, TypedValue.COMPLEX_UNIT_DIP);
+        if (captured) btn.setBackground(makeRoundBg(COLOR_BG_UNLOCK, COLOR_STROKE_IDLE, 17f));
+        binder.bindInstantButton(btn, logic::onGamepadToggleTap, (b, pressed) -> {
+            if (pressed) binder.setInstantPressed(b, true);
+            else styleGamepadButton(b, captured);
+        });
+        return btn;
+    }
+
+    private void styleGamepadButton(TextView btn, boolean captured) {
+        boolean active = logic.isGamepadActive();
+        btn.setText(I18n.t(S.wl_rail_gamepad));
+        btn.setContentDescription(I18n.t(active ? S.wl_rail_gamepad_hide_cd : S.wl_rail_gamepad_show_cd));
+        btn.setSelected(active);
+        btn.setAlpha(captured && !active ? 0.55f : 1f);
+        GradientDrawable bg = (GradientDrawable) btn.getBackground();
+        bg.setColor(active ? COLOR_BTN_PAD_ON : (captured ? COLOR_BG_UNLOCK : COLOR_BTN_OFF));
+        bg.setStroke(host.dp(1), active ? COLOR_STROKE_PAD_ON : COLOR_STROKE_IDLE);
+        btn.setTextColor(Color.WHITE);
     }
 
     private void stylePadButton(boolean active) {
@@ -396,6 +434,9 @@ final class WaylandModifierRailView extends FrameLayout {
         boolean extAvail = logic.isExternalDisplayAvailable();
 
         unlockPill.setVisibility(captured ? View.VISIBLE : View.GONE);
+        capturedGamepadBtn.setVisibility(captured ? View.VISIBLE : View.GONE);
+        styleGamepadButton(gamepadBtn, false);
+        styleGamepadButton(capturedGamepadBtn, true);
         expandedStrip.setVisibility(!captured && expanded ? View.VISIBLE : View.GONE);
         collapsedPill.setVisibility(!captured && !expanded ? View.VISIBLE : View.GONE);
 
@@ -454,7 +495,7 @@ final class WaylandModifierRailView extends FrameLayout {
         if (expandedStrip.getVisibility() == View.VISIBLE) {
             int handleHeight = host.dp(28) + host.dp(8);
             int maxScrollH = Math.max(host.dp(44), availH - handleHeight);
-            int extraBtns = logic.isExternalDisplayAvailable() ? 4 : 3;
+            int extraBtns = logic.isExternalDisplayAvailable() ? 5 : 4;
             int naturalButtonsH = RAIL_SLOT_COUNT * host.dp(41) + host.dp(8) + extraBtns * host.dp(37) + host.dp(4);
             int wantScrollH = naturalButtonsH > maxScrollH ? maxScrollH : ViewGroup.LayoutParams.WRAP_CONTENT;
             ViewGroup.LayoutParams slp = buttonScroll.getLayoutParams();

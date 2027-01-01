@@ -33,7 +33,30 @@ public final class ModifierRailLogicTest {
         @Override public void onHapticLock() { events.add("HAPTIC"); }
         @Override public void onVisualStateChanged() { visualChanges++; }
         @Override public void onTrackpadToggleRequested() { events.add("TRACKPAD_TOGGLE"); }
+        @Override public void onGamepadToggleRequested() { events.add("GAMEPAD_TOGGLE"); }
         @Override public void onExternalProjectRequested() { events.add("EXT_PROJECT"); }
+    }
+
+    private static void testGamepadToggle() {
+        RecordingListener l = new RecordingListener();
+        ModifierRailLogic r = new ModifierRailLogic(l);
+        r.setEnabled(true);
+        r.setUserExpanded(true);
+        l.clear();
+        r.onGamepadToggleTap();
+        check(l.events.equals(List.of("GAMEPAD_TOGGLE")), "gamepad tap only requests a toggle");
+        check(!r.isGamepadActive() && r.isExpanded() && l.visualChanges == 0, "wait for host confirmation");
+        r.setGamepadActive(true);
+        r.setGamepadActive(true);
+        check(r.isGamepadActive() && r.isExpanded() && l.visualChanges == 1, "show updates once without collapsing");
+        r.setPointerCaptured(true);
+        l.clear();
+        r.onGamepadToggleTap();
+        check(l.events.equals(List.of("GAMEPAD_TOGGLE")) && r.isGamepadActive(), "captured tap does not unlock or hide");
+        r.setGamepadActive(false);
+        check(!r.isGamepadActive() && l.visualChanges == 1 && r.isPointerCaptured(), "hide preserves capture");
+        r.setPointerCaptured(false);
+        check(r.isExpanded(), "gamepad leaves expansion to host");
     }
 
     private static void testDefaultsAndEnableDisable() {
@@ -596,6 +619,7 @@ public final class ModifierRailLogicTest {
 
     public static void main(String[] args) {
         testDefaultsAndEnableDisable();
+        testGamepadToggle();
         testTapOneshotDoubleTapAndLongPressLock();
         testHoldChordAndSlowChordDemotion();
         testHoldChordWithNonModifierKey();

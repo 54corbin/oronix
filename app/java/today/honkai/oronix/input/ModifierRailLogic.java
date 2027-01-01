@@ -37,6 +37,7 @@ public final class ModifierRailLogic {
         void onHapticLock();
         void onVisualStateChanged();
         default void onTrackpadToggleRequested() {}
+        default void onGamepadToggleRequested() {}
         default void onExternalProjectRequested() {}
     }
 
@@ -55,6 +56,7 @@ public final class ModifierRailLogic {
     private float yFraction = 0.5f;
     private boolean pointerCaptured = false;
     private boolean trackpadMode = false;
+    private boolean gamepadActive = false;
     private boolean externalDisplayAvailable = false;
 
     private int activeCanvasActions = 0;
@@ -83,6 +85,7 @@ public final class ModifierRailLogic {
     float getYFraction() { return yFraction; }
     boolean isPointerCaptured() { return pointerCaptured; }
     boolean isTrackpadMode() { return trackpadMode; }
+    boolean isGamepadActive() { return gamepadActive; }
     boolean isExternalDisplayAvailable() { return externalDisplayAvailable; }
     int getActiveCanvasActions() { return activeCanvasActions; }
 
@@ -147,6 +150,12 @@ public final class ModifierRailLogic {
     void setPointerCaptured(boolean captured) {
         if (this.pointerCaptured == captured) return;
         this.pointerCaptured = captured;
+        if (listener != null) listener.onVisualStateChanged();
+    }
+
+    void setGamepadActive(boolean active) {
+        if (gamepadActive == active) return;
+        gamepadActive = active;
         if (listener != null) listener.onVisualStateChanged();
     }
 
@@ -350,6 +359,10 @@ public final class ModifierRailLogic {
 
     public void onUnlockTap() {
         if (listener != null) listener.onUnlockRequested();
+    }
+
+    void onGamepadToggleTap() {
+        if (listener != null) listener.onGamepadToggleRequested();
     }
 
     void onTrackpadToggleTap() {
