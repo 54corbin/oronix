@@ -20,7 +20,7 @@ final class PhoneGamepadOverlay extends FrameLayout {
         handle.setOnClickListener(v -> setExpanded(true));
         addView(handle, topCenter());
         actions = new PhoneGamepadActions(getContext(), () -> setExpanded(false),
-            this::toggleMinecraft, this::editLayout);
+            this::showProfiles, this::editLayout);
         actions.setVisibility(GONE);
         addView(actions, topCenter());
     }
@@ -31,7 +31,11 @@ final class PhoneGamepadOverlay extends FrameLayout {
     }
 
     void syncTarget(int winId) {
-        actions.syncMinecraft(pad.isMinecraft(), winId > 0);
+        actions.syncTarget(winId);
+    }
+
+    void syncProfile(String name) {
+        actions.syncProfile(name);
     }
 
     private void setExpanded(boolean expanded) {
@@ -40,15 +44,13 @@ final class PhoneGamepadOverlay extends FrameLayout {
         actions.setVisibility(expanded ? VISIBLE : GONE);
     }
 
-    private void toggleMinecraft() {
-        if (actions.getVisibility() != VISIBLE) return;
-        pad.toggleMinecraft();
-        actions.syncMinecraft(pad.isMinecraft(), true);
-        setExpanded(false);
+    private void showProfiles() {
+        if (!isAttachedToWindow() || !collapse()) return;
+        pad.showProfiles(this, handle);
     }
 
     private void editLayout() {
-        if (actions.getVisibility() != VISIBLE) return;
+        if (!isAttachedToWindow() || actions.getVisibility() != VISIBLE) return;
         actions.setVisibility(GONE);
         pad.startEditing(this, handle);
     }

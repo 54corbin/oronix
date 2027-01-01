@@ -39,7 +39,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
         void onDimButtonClicked();
         void onKbdButtonClicked();
         void onToggleGamepad();
-        void onToggleMinecraft();
+        void onShowProfiles();
         void onEditGamepadLayout();
         void onCollapseGamepadToolbar();
         void onAppsButtonClicked();
@@ -187,7 +187,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
         row.addView(kbdBtn, kblp);
 
         gamepadActions = new PhoneGamepadActions(ctx, host::onCollapseGamepadToolbar,
-            host::onToggleMinecraft, host::onEditGamepadLayout);
+            host::onShowProfiles, host::onEditGamepadLayout);
         gamepadActions.setVisibility(View.GONE);
         gamepadActions.syncDensity(dp(ctx, 34), dp(ctx, 8), dp(ctx, 4), dp(ctx, 10), dp(ctx, 4), dp(ctx, 30));
         LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(
@@ -305,8 +305,9 @@ final class TouchpadTopBarView extends DimWakeContainer {
         gamepadBtn.setContentDescription(I18n.t(active ? S.ext_dock_apps_title : S.setsec_ext_phone_gamepad_title));
     }
 
-    void syncMinecraft(boolean enabled, boolean hasWindow) {
-        gamepadActions.syncMinecraft(enabled, hasWindow);
+    void syncProfile(String name, int winId) {
+        gamepadActions.syncProfile(name);
+        gamepadActions.syncTarget(winId);
     }
 
     void setMetricsFromSpec(ExternalDisplayLogic.DisplaySpec display,

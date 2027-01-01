@@ -6,7 +6,7 @@ import static today.honkai.oronix.display.TouchpadTopBarView.COLOR_BTN_STROKE;
 
 import android.content.Context;
 import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.widget.ImageButton;
@@ -19,11 +19,11 @@ import today.honkai.oronix.S;
 /** Shared overlay actions. Projection supplies its denser sizing and label budget. */
 final class PhoneGamepadActions extends LinearLayout {
     private final ImageButton collapseBtn;
-    private final TextView minecraftBtn;
+    private final TextView profileBtn;
     private final TextView layoutBtn;
     private int labelBudget = Integer.MAX_VALUE;
 
-    PhoneGamepadActions(Context ctx, Runnable collapse, Runnable toggleMinecraft, Runnable editLayout) {
+    PhoneGamepadActions(Context ctx, Runnable collapse, Runnable showProfiles, Runnable editLayout) {
         super(ctx);
         setOrientation(HORIZONTAL);
         setGravity(Gravity.CENTER_VERTICAL);
@@ -37,8 +37,12 @@ final class PhoneGamepadActions extends LinearLayout {
         collapseBtn.setOnClickListener(v -> collapse.run());
         addView(collapseBtn);
 
-        minecraftBtn = addPill(ctx, I18n.t(S.ext_minecraft), toggleMinecraft);
-        minecraftBtn.setContentDescription(I18n.t(S.ext_minecraft_toggle));
+        profileBtn = addPill(ctx, "", showProfiles);
+        // Keep the dropdown visible even when the name is ellipsized.
+        Drawable arrow = ctx.getDrawable(android.R.drawable.arrow_down_float).mutate();
+        arrow.setTint(Color.WHITE);
+        arrow.setBounds(0, 0, dp(ctx, 12), dp(ctx, 12));
+        profileBtn.setCompoundDrawablesRelative(null, null, arrow, null);
         layoutBtn = addPill(ctx, I18n.t(S.ext_gamepad_layout), editLayout);
         int target = dp(ctx, 48);
         syncDensity(target, dp(ctx, 10), dp(ctx, 4), dp(ctx, 8), dp(ctx, 2), target);
@@ -53,14 +57,15 @@ final class PhoneGamepadActions extends LinearLayout {
     }
 
     void syncDensity(int iconSize, int iconPad, int gap, int padH, int padV, int height) {
+        profileBtn.setCompoundDrawablePadding(gap);
         collapseBtn.setPadding(iconPad, iconPad, iconPad, iconPad);
         LayoutParams icon = new LayoutParams(iconSize, iconSize);
         icon.setMarginEnd(gap);
         collapseBtn.setLayoutParams(icon);
-        for (TextView pill : new TextView[] { minecraftBtn, layoutBtn }) {
+        for (TextView pill : new TextView[] { profileBtn, layoutBtn }) {
             pill.setPadding(padH, padV, padH, padV);
             LayoutParams params = new LayoutParams(LayoutParams.WRAP_CONTENT, height);
-            if (pill == minecraftBtn) params.setMarginEnd(gap);
+            if (pill == profileBtn) params.setMarginEnd(gap);
             pill.setLayoutParams(params);
         }
     }
@@ -78,7 +83,7 @@ final class PhoneGamepadActions extends LinearLayout {
         int space = Math.max(0, Math.min(available, labelBudget));
         int layout = (int) (space * 2L / 5);
         limitWidth(layoutBtn, layout);
-        limitWidth(minecraftBtn, space - layout);
+        limitWidth(profileBtn, space - layout);
         super.onMeasure(widthSpec, heightSpec);
     }
 
@@ -88,13 +93,14 @@ final class PhoneGamepadActions extends LinearLayout {
         if (pill.getMaxWidth() != max) pill.setMaxWidth(max);
     }
 
-    void syncMinecraft(boolean enabled, boolean hasWindow) {
-        minecraftBtn.setEnabled(hasWindow);
-        minecraftBtn.setSelected(enabled);
-        minecraftBtn.setAlpha(hasWindow ? 1f : 0.45f);
-        GradientDrawable bg = (GradientDrawable) minecraftBtn.getBackground();
-        bg.setColor(enabled ? 0xFF76DBF6 : COLOR_BTN_OFF);
-        bg.setStroke(dp(getContext(), 1), enabled ? 0xFFA2EAFF : COLOR_BTN_STROKE);
-        minecraftBtn.setTextColor(enabled ? 0xFF0D131C : 0xFFD1D5DB);
+    void syncProfile(String name) {
+        if (TextUtils.equals(profileBtn.getText(), name)) return;
+        profileBtn.setText(name);
+        profileBtn.setContentDescription(I18n.t(S.ext_gamepad_profile_cd, name));
+    }
+
+    void syncTarget(int winId) {
+        profileBtn.setEnabled(winId > 0);
+        profileBtn.setAlpha(winId > 0 ? 1f : 0.45f);
     }
 }

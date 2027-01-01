@@ -115,6 +115,9 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
     private final PhoneGamepadSession gamepad = new PhoneGamepadSession(PhoneGamepadSession.Mode.TOUCHPAD) {
         @Override protected boolean canAttach() { return attachedToController && isAlive(); }
         @Override protected void attach(View controls) { attachPhoneGamepad(controls); }
+        @Override protected void profileChanged(String name) {
+            if (view != null && canAttach() && topBar != null) topBar.syncProfile(name, activeWinId);
+        }
         @Override protected void detached() { restoreTouchpad(); }
     };
     private LinearLayout emptyOverlay;
@@ -499,10 +502,7 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
         String instId = focused ? WaylandServer.resolveInstanceIdForWindow(activeWinId) : null;
         boolean ready = instId != null && !instId.isEmpty();
         if (ready) GamepadServer.setFocusedInstance(instId, activeWinId);
-        if (gamepad.view != null) {
-            gamepad.view.setTarget(activeWinId, activeTitle, ready);
-            topBar.syncMinecraft(gamepad.view.isMinecraft(), activeWinId > 0);
-        }
+        gamepad.setTarget(activeWinId, activeTitle, ready);
         if (!ready && activeWinId > 0) GamepadServer.clearFocusedWindow(activeWinId);
         return ready;
     }
@@ -639,7 +639,7 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
                 gamepad.toggle(TouchpadControllerActivity.this, activeWinId);
             }
             @Override public void onEditGamepadLayout() {
-                if (gamepad.view == null) return;
+                if (gamepad.view == null || !gamepad.canAttach()) return;
                 dismissStartMenu();
                 setGamepadToolbarExpanded(false);
                 gamepad.view.startEditing(trackpadFrame, gamepadHandle);
@@ -649,12 +649,11 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
                 dismissStartMenu();
                 setGamepadToolbarExpanded(false);
             }
-            @Override public void onToggleMinecraft() {
-                if (gamepad.view == null || activeWinId <= 0) return;
+            @Override public void onShowProfiles() {
+                if (gamepad.view == null || !gamepad.canAttach() || activeWinId <= 0) return;
                 dismissStartMenu();
-                gamepad.view.toggleMinecraft();
-                topBar.syncMinecraft(gamepad.view.isMinecraft(), true);
                 setGamepadToolbarExpanded(false);
+                gamepad.view.showProfiles(trackpadFrame, gamepadHandle);
             }
             @Override public void onAppsButtonClicked() { onToggleStartMenu(); }
             @Override public void onExitButtonClicked() { ExternalDisplayController.getInstance().stopProjection(true); }
@@ -1081,7 +1080,7 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
     }
 
     @Override public void onProjectedWindowLeaving(int winId) {
-        if (winId == activeWinId && gamepad.view != null) gamepad.view.setTarget(0, "", false);
+        if (winId == activeWinId) gamepad.setTarget(0, "", false);
     }
 
     @Override
