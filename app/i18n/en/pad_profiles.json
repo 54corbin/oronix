@@ -1,0 +1,21 @@
+{
+  "pad.profile.standard": "Standard gamepad",
+  "pad.profile.keyboard": "General keyboard and mouse",
+  "pad.profile.title": "Control profiles",
+  "pad.profile.builtin": "Built-in presets",
+  "pad.profile.personal": "My profiles",
+  "pad.profile.default": "Default",
+  "pad.profile.create": "Create a profile",
+  "pad.profile.copy": "Copy current profile",
+  "pad.profile.blank_keyboard": "Blank keyboard and mouse",
+  "pad.profile.blank_standard": "Blank gamepad",
+  "pad.profile.restore": "Restore built-in default",
+  "pad.profile.set_default": "Use as default for this preset",
+  "pad.profile.delete": "Delete current profile",
+  "pad.profile.confirm_delete": "Delete “%s”? This cannot be undone.",
+  "pad.profile.save": "Save profile",
+  "pad.profile.name": "Profile name (up to 32 characters)",
+  "pad.profile.unset": "Uncheck to stop using this profile as the default.",
+  "pad.profile.required": "Enter a profile name.",
+  "pad.profile.conflict": "That name is already in use. Choose another."
+}

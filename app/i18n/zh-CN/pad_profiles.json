@@ -1,0 +1,21 @@
+{
+  "pad.profile.standard": "标准手柄",
+  "pad.profile.keyboard": "通用键鼠",
+  "pad.profile.title": "操控方案",
+  "pad.profile.builtin": "内置预设",
+  "pad.profile.personal": "我的方案",
+  "pad.profile.default": "默认",
+  "pad.profile.create": "新建方案",
+  "pad.profile.copy": "复制当前方案",
+  "pad.profile.blank_keyboard": "空白键鼠方案",
+  "pad.profile.blank_standard": "空白手柄方案",
+  "pad.profile.restore": "恢复内置方案为默认",
+  "pad.profile.set_default": "设为此预设的默认方案",
+  "pad.profile.delete": "删除当前方案",
+  "pad.profile.confirm_delete": "确定删除「%s」吗？删除后无法恢复。",
+  "pad.profile.save": "保存方案",
+  "pad.profile.name": "方案名称（最多 32 个字符）",
+  "pad.profile.unset": "取消勾选后，此方案将不再是默认方案。",
+  "pad.profile.required": "请输入方案名称。",
+  "pad.profile.conflict": "名称已被占用，请换一个名称。"
+}
