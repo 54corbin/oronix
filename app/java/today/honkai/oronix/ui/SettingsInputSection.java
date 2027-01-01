@@ -642,8 +642,12 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
                     GamepadServer.setRumbleEnabled(on);
                 }));
 
+        String rail = I18n.t(S.setsec_input_rail_title);
+        String localHelp = PrefsStore.isModRailEnabled(act)
+            ? I18n.t(S.setsec_gamepad_phone_local_on_sub, rail, I18n.t(S.wl_rail_gamepad))
+            : I18n.t(S.setsec_gamepad_phone_local_sub, I18n.t(S.main_set_input_controls), rail);
         form.section(I18n.t(S.setsec_gamepad_phone_title), card -> card
-            .nav(I18n.t(S.setsec_gamepad_phone_local_title), I18n.t(S.setsec_gamepad_phone_local_sub),
+            .nav(I18n.t(S.setsec_gamepad_phone_local_title), localHelp,
                 () -> act.startActivity(SettingsSectionActivity.intent(act, SettingsSectionActivity.SECTION_INPUT_CONTROLS)))
             .info(I18n.t(S.setsec_gamepad_phone_projection_title), I18n.t(S.setsec_gamepad_phone_projection_sub))
             .info(I18n.t(S.setsec_gamepad_phone_profiles_title), I18n.t(S.setsec_gamepad_phone_profiles_sub))

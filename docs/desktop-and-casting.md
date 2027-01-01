@@ -136,6 +136,7 @@ Connect a **USB-C DisplayPort Alt Mode / HDMI** monitor or **Miracast** wireless
 1. Check **Settings → Gamepad → Enable Gamepad Bridge** (on by default). Tap **Project** to show a Linux game on the monitor. On Android native desktop, use the floating modifier rail instead.
 2. Tap the **gamepad icon** in the top bar of the phone’s touchpad to enter fullscreen. The phone hides the touchpad toolbar without changing touchpad mode or the external display. Tap the down arrow at the top center to show the toolbar and the up arrow to hide it.
    - If the game only detects controllers at startup, switch to gamepad mode with the instance running, then launch the game from **All Apps** in the toolbar. The phone uses one of the 16 shared controller slots.
+   - Before a window opens, you can edit **Layout** but cannot switch profiles yet. Save the layout as the default for Standard gamepad to use it automatically in games that match that preset.
 3. Press **Back** or open the toolbar and tap **Touchpad** to return without ending projection. Switching back or unplugging the display disconnects the virtual controller. This mode applies only to the current controller session.
 
 The standard gamepad has twin analog sticks, an eight-way D-pad, ABXY, LB/RB, L3/R3, Select/Start and LT/RT. In evdev mode, each trigger reports a digital button and an axis (0 released, 1023 pressed). The phone does not rumble. Switching windows, losing focus, pausing or rotating releases held buttons and resets axes.
@@ -151,7 +152,7 @@ Tap **Layout** to edit. Scroll the toolbar horizontally for more tools. The game
 1. Tap **＋ Add button**. After you select a binding, the editor looks for free space. Drag it into place. Select a button to **Edit**, **Duplicate**, or **Delete** it. For overlapping buttons, use **› (Next)** to select one, then **Bring to front**.
 2. In button properties, choose **Direct** for an independent binding (e.g., `R` to reload) or choose **New action** to name `Space` “Jump”. On another button, select **Link action → Jump**. A single change to Jump now updates both buttons. Choose **Tap** or **Hold** (wheel scrolling is tap only), then **Test locally** to preview the binding.
 3. Adjust size and opacity. Open **More** to add a stick or enable swipe-to-look in empty areas for keyboard profiles. Deleting an action in **More → Manage actions** keeps the individual button bindings. **Reset** restores the selection and **Reset all** restores the current layout.
-4. Tap **✓** to save both orientations. To discard changes, tap **×** or press Android **Back**. Saving edits to a built-in preset creates a personal copy.
+4. Tap **✓** to save both orientations. To discard changes, tap **×** or press Android **Back**. A built-in preset creates a personal copy only if you change it. Switching windows discards an unsaved draft.
 
 Existing custom layouts migrate automatically. You can save up to 32 personal profiles, each with up to 128 controls and 128 actions.
 

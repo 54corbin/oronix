@@ -350,7 +350,7 @@ public final class SettingsSearchLogicTest {
                 check(SettingsSearchLogic.search(query, cat).get(0) != phone.get(0),
                     "[" + tag + "] phone gamepad should not outrank " + query);
             }
-            for (String query : new String[]{ "手柄桥接", "Gamepad Bridge" }) {
+            for (String query : new String[]{ "手柄桥接", "Gamepad Bridge", "启用手柄桥接", "Enable Gamepad Bridge" }) {
                 check(I18n.t(S.main_set_gamepad).equals(SettingsSearchLogic.search(query, cat).get(0).title),
                     "[" + tag + "] gamepad main entry for " + query);
             }

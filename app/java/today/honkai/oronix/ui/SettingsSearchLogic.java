@@ -280,7 +280,8 @@ public final class SettingsSearchLogic {
         entries.add(new Entry(
             TARGET_GAMEPAD, secInput, I18n.t(S.main_set_gamepad),
             I18n.t(S.main_set_gamepad_sub),
-            I18n.t(S.setsec_gamepad_sec_options) + " gamepad bridge 手柄桥接 controller joystick evdev rumble vibration force feedback sdl bluetooth usb 手柄 控制器 摇杆 震动 力反馈"));
+            I18n.t(S.setsec_gamepad_bridge_title) + " enable gamepad bridge 启用手柄桥接 手柄桥接 "
+                + "controller joystick evdev rumble vibration force feedback sdl bluetooth usb 手柄 控制器 摇杆 震动 力反馈"));
 
         /* 4. Components, Drivers & Extensions */
         entries.add(new Entry(
