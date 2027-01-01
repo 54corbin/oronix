@@ -178,10 +178,6 @@ public final class TerminalActivity extends SystemBarsActivity {
         TerminalSessionManager.closeSharedTerminalUi(instId);
     }
 
-    static void notifySharedTerminalSigkill(String instId, ReliabilityMonitor.Incident inc) {
-        TerminalSessionManager.notifySharedTerminalSigkill(instId, inc);
-    }
-
     public static boolean closeDedicatedTerminal(int termId) {
         return TerminalSessionManager.closeDedicatedTerminal(termId);
     }
@@ -195,6 +191,7 @@ public final class TerminalActivity extends SystemBarsActivity {
     private String primaryStatus;
     private Instance terminalInstance;
     private WebView webView;
+    private TerminalRecordingBar recordingBar;
 
     private final class ShellTab {
         final int id;
@@ -288,7 +285,8 @@ public final class TerminalActivity extends SystemBarsActivity {
         terminalHost.addView(primaryWebView, new android.widget.FrameLayout.LayoutParams(-1, -1));
         root.addView(terminalHost, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        root.addView(buildExtraKeysBar(), new LinearLayout.LayoutParams(
+        recordingBar = new TerminalRecordingBar(this, inst.id, () -> webView, buildExtraKeysBar());
+        root.addView(recordingBar, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         setContentView(root);
@@ -335,6 +333,10 @@ public final class TerminalActivity extends SystemBarsActivity {
         ws.setAllowFileAccess(false);
         ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
         view.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView started, String url, Bitmap favicon) {
+                if (recordingBar != null) recordingBar.cancelFor(started);
+            }
+
             @Override public void onPageFinished(WebView finished, String url) {
                 if (finished == webView) {
                     finished.requestFocus();
@@ -458,7 +460,9 @@ public final class TerminalActivity extends SystemBarsActivity {
         ctrlSticky = false;
         if (ctrlBtn != null) ctrlBtn.setBackground(UiKit.rippleRound(this, 0xFF21262D, 0xFF30363D, 8f));
         ShellTab tab = shellTabs.get(id);
-        webView = tab != null ? tab.view : primaryWebView;
+        WebView next = tab != null ? tab.view : primaryWebView;
+        if (webView != next) recordingBar.cancel();
+        webView = next;
         primaryWebView.setVisibility(id == 0 ? View.VISIBLE : View.GONE);
         for (ShellTab other : shellTabs.values()) other.view.setVisibility(other.id == id ? View.VISIBLE : View.GONE);
         showStatus(tab != null ? tab.status : (primaryStatus != null ? primaryStatus : I18n.t(S.term_connecting)));
@@ -503,6 +507,7 @@ public final class TerminalActivity extends SystemBarsActivity {
             }
             @Override public void onExited(ReliabilityMonitor.Incident inc) {
                 update(() -> {
+                    recordingBar.cancelFor(tab.view);
                     tab.status = I18n.t(S.term_exited);
                     if (tabs.selectedId() == id) showStatus(tab.status);
                     if (inc != null && inc.diagnosis.verdict != ReliabilityLogic.Verdict.USER_STOPPED) showSigkillBanner(inc);
@@ -522,6 +527,7 @@ public final class TerminalActivity extends SystemBarsActivity {
         ShellTab tab = shellTabs.remove(id);
         if (tab == null) return;
         tab.closed = true;
+        recordingBar.cancelFor(tab.view);
         tabs.remove(id);
         tabRow.removeView(tabRow.findViewWithTag(id));
         if (webView == tab.view) webView = null;
@@ -571,9 +577,11 @@ public final class TerminalActivity extends SystemBarsActivity {
                     if (!isFinishing() && !isDestroyed()) finish();
                 });
             }
-            @Override public void onSigkill(ReliabilityMonitor.Incident inc) {
+            @Override public void onExited(ReliabilityMonitor.Incident inc) {
                 runOnUiThread(() -> {
-                    if (!isFinishing() && !isDestroyed()) showSigkillBanner(inc);
+                    if (isFinishing() || isDestroyed()) return;
+                    recordingBar.cancelFor(primaryWebView);
+                    if (inc != null) showSigkillBanner(inc);
                 });
             }
         };
@@ -601,6 +609,7 @@ public final class TerminalActivity extends SystemBarsActivity {
             @Override public void onExited(ReliabilityMonitor.Incident inc) {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
+                    recordingBar.cancelFor(primaryWebView);
                     setPrimaryStatus(I18n.t(S.term_exited));
                     if (inc != null && inc.diagnosis.verdict != ReliabilityLogic.Verdict.USER_STOPPED) {
                         showSigkillBanner(inc);
@@ -681,19 +690,34 @@ public final class TerminalActivity extends SystemBarsActivity {
     }
 
     @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (recordingBar != null) recordingBar.permissionResult(requestCode, grantResults);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
+        if (recordingBar != null) recordingBar.resume();
         WaylandServer.setForeground(this, true);
     }
 
     @Override
     protected void onPause() {
+        if (recordingBar != null) recordingBar.pause();
         WaylandServer.setForeground(this, false);
         super.onPause();
     }
 
     @Override
+    protected void onStop() {
+        if (recordingBar != null) recordingBar.cancel();
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
+        if (recordingBar != null) recordingBar.destroy();
         if (dedicatedUi != null && dedicatedTermId > 0) {
             if (isFinishing() && !isChangingConfigurations()) {
                 TerminalSessionManager.closeDedicatedTerminal(dedicatedTermId);

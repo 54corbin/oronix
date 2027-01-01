@@ -54,7 +54,7 @@ public final class TerminalSessionManager {
         Activity activity();
         boolean isAlive();
         void closeUi();
-        void onSigkill(ReliabilityMonitor.Incident inc);
+        void onExited(ReliabilityMonitor.Incident sigkillIncident);
     }
 
     interface DedicatedTerminalUi {
@@ -239,8 +239,8 @@ public final class TerminalSessionManager {
         for (SharedTerminalUi ui : targets) ui.closeUi();
     }
 
-    static void notifySharedTerminalSigkill(String instId, ReliabilityMonitor.Incident inc) {
-        if (instId == null || instId.isEmpty() || inc == null) return;
+    private static void notifySharedTerminalExit(String instId, ReliabilityMonitor.Incident inc) {
+        if (instId == null || instId.isEmpty()) return;
         List<SharedTerminalUi> targets = new ArrayList<>();
         synchronized (SHARED_UIS) {
             for (Iterator<SharedTerminalUi> it = SHARED_UIS.iterator(); it.hasNext(); ) {
@@ -249,7 +249,7 @@ public final class TerminalSessionManager {
                 if (instId.equals(ui.instanceId())) targets.add(ui);
             }
         }
-        for (SharedTerminalUi ui : targets) ui.onSigkill(inc);
+        for (SharedTerminalUi ui : targets) ui.onExited(inc);
     }
 
     /* ---------------- Shared Per-Instance Terminal PTY Ownership ---------------- */
@@ -313,13 +313,13 @@ public final class TerminalSessionManager {
                     if (fd >= 0) PtyBridge.closeFd(fd);
                     int rc = PtyBridge.exitCodeOf(detailed);
                     boolean userStop = termStop.get() || sess.closed || ReliabilityMonitor.wasRecentlyUserKilled(pid);
+                    ReliabilityMonitor.Incident inc = null;
                     if (rc == 137 && !userStop) {
-                        ReliabilityMonitor.Incident inc = ReliabilityMonitor.recordSigkill(
+                        inc = ReliabilityMonitor.recordSigkill(
                             appCtx, I18n.t(S.rel_src_terminal), sess.id, detailed, true, false, ts.recentTextTail(2048));
-                        if (inc != null && inc.diagnosis.verdict != ReliabilityLogic.Verdict.USER_STOPPED) {
-                            notifySharedTerminalSigkill(sess.id, inc);
-                        }
+                        if (inc != null && inc.diagnosis.verdict == ReliabilityLogic.Verdict.USER_STOPPED) inc = null;
                     }
+                    notifySharedTerminalExit(sess.id, inc);
                     SessionManager.notifyStateChanged();
                 });
                 if (s.termServer != ts) return null;
