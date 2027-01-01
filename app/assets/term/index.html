@@ -61,9 +61,13 @@
   term.open(document.getElementById("term"));
 
   let ws = null;
+  function terminalConnected() {
+    return ws !== null && ws.readyState === WebSocket.OPEN;
+  }
+
   function sendResize() {
     fit.fit();
-    if (ws && ws.readyState === WebSocket.OPEN) {
+    if (terminalConnected()) {
       ws.send("\x01" + term.cols + "," + term.rows);
     }
   }
@@ -88,13 +92,27 @@
       if (code >= 64 && code <= 95) data = String.fromCharCode(code - 64);
       ctrlSticky = false;
     }
-    if (ws && ws.readyState === WebSocket.OPEN) ws.send("\x00" + data);
+    if (terminalConnected()) ws.send("\x00" + data);
   });
 
+  window.terminalConnected = terminalConnected;
+  window.pasteTerminal = (text) => {
+    if (!terminalConnected() || typeof text !== "string" || !text) return false;
+    // xterm emits onData synchronously, even for a single pasted character.
+    const sticky = ctrlSticky;
+    ctrlSticky = false;
+    try {
+      term.paste(text);
+    } finally {
+      ctrlSticky = sticky;
+    }
+    term.focus();
+    return true;
+  };
   window.setCtrlSticky = (v) => { ctrlSticky = !!v; term.focus(); };
   window.activateTerminal = () => { sendResize(); term.focus(); };
   window.sendKey = (s) => {
-    if (ws && ws.readyState === WebSocket.OPEN) ws.send("\x00" + s);
+    if (terminalConnected()) ws.send("\x00" + s);
     term.focus();
   };
   window.addEventListener("resize", () => setTimeout(sendResize, 50));

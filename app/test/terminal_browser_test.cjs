@@ -231,17 +231,35 @@ function assertRed(pixel, label) {
     `${label}: ${JSON.stringify(pixel)}`);
 }
 
-async function checkMouseReports(input) {
+async function checkPaste(input) {
+  const wav = '/tmp/录音 $1.wav';
+  assert.equal(await cdp.evaluate('terminalConnected()'), true);
+  for (const bracketed of [false, true]) {
+    const before = input().length;
+    sendFrame(`\x1b[?2004${bracketed ? 'h' : 'l'}`);
+    assert.equal(await drain(input, before), '');
+    const start = input().length;
+    await cdp.evaluate('document.activeElement.blur()');
+    assert.equal(await cdp.evaluate(`pasteTerminal(${JSON.stringify(wav)})`), true);
+    assert.equal(await cdp.evaluate('document.activeElement === __term.textarea'), true);
+    assert.equal(await drain(input, start), bracketed ? `\x1b[200~${wav}\x1b[201~` : wav);
+  }
+  sendFrame('\x1b[?2004l');
+  console.log('ok - plain and bracketed paste without Enter');
+}
+
+async function drain(input, start) {
   // Use xterm's device status reply as an ordered WebSocket boundary.
   const status = '\x1b[0n';
-  async function drain(start) {
-    sendFrame('\x1b[5n');
-    await until(() => input().slice(start).endsWith(status), 'terminal status reply');
-    return input().slice(start, -status.length);
-  }
+  sendFrame('\x1b[5n');
+  await until(() => input().slice(start).endsWith(status), 'terminal status reply');
+  return input().slice(start, -status.length);
+}
+
+async function checkMouseReports(input) {
   const before = input().length;
   sendFrame('\x1b[?1002h\x1b[?1006h');
-  await drain(before);
+  await drain(input, before);
   for (const [device, col, row] of [['touch', 7, 3], ['mouse', 12, 5]]) {
     const point = await cdp.evaluate(`(() => {
       const rect = document.querySelector('.xterm-screen').getBoundingClientRect();
@@ -258,7 +276,7 @@ async function checkMouseReports(input) {
       }
     }
     const sgr = `\x1b[<0;${col};${row}`;
-    const reports = await drain(start);
+    const reports = await drain(input, start);
     assert.equal(reports, sgr + 'M' + sgr + 'm', `${device}: exactly one left press and release`);
     console.log(`ok - ${device} SGR reports`, JSON.stringify(reports));
   }
@@ -339,6 +357,7 @@ async function main() {
   const screenshotPath = path.join(scratch, 'terminal-images.png');
   fs.writeFileSync(screenshotPath, Buffer.from(screenshot.data, 'base64'));
   console.log('Screenshot: ' + screenshotPath);
+  await checkPaste(input);
   await checkMouseReports(input);
   assert.deepEqual(pageErrors, [], 'no uncaught browser exceptions');
   assert.deepEqual(violations, [], 'all page HTTP/WS resources local');

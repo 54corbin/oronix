@@ -42,6 +42,7 @@ function boot(search = '?token=a%2Bb%20%26%2F', faults = {}) {
     }
     open(target) { assert.equal(target, element); events.push('open'); }
     focus() { this.focusCount++; }
+    paste(text) { this.data(text); }
     write(data) { this.writes.push(data); }
     onData(callback) { this.data = callback; events.push('onData'); }
   }
@@ -172,6 +173,27 @@ for (const name of ['color-block.sixel', 'pixel.iip']) {
     });
   }
 }
+
+test('paste requires an open socket, restores focus and leaves sticky Ctrl for typing', () => {
+  const { term, ws, window } = boot();
+  const wav = '/tmp/voice note.wav';
+  assert.equal(window.terminalConnected(), false);
+  assert.equal(window.pasteTerminal(wav), false);
+  assert.equal(term.focusCount, 0);
+  ws.open();
+  assert.equal(window.terminalConnected(), true);
+  assert.equal(window.pasteTerminal(''), false);
+  assert.equal(term.focusCount, 1);
+  window.setCtrlSticky(true);
+  assert.equal(window.pasteTerminal(wav), true);
+  assert.equal(window.pasteTerminal('a'), true);
+  term.data('c');
+  ws.close();
+  assert.equal(window.terminalConnected(), false);
+  assert.equal(window.pasteTerminal(wav), false);
+  assert.equal(term.focusCount, 4);
+  assert.deepEqual(ws.sent, ['\x0180,24', '\x00' + wav, '\x00a', '\x00\x03']);
+});
 
 test('input and resize use distinct prefixes, including control bytes', () => {
   const { term, ws, window } = boot();
