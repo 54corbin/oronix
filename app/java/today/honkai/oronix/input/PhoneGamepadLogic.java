@@ -141,7 +141,8 @@ public final class PhoneGamepadLogic {
 
     private final PhoneGamepadOutput output;
     private final MinecraftGamepadLogic minecraft;
-    private final MinecraftLookLogic look;
+    private final MinecraftLookLogic minecraftLook, keyboardLook;
+    private MinecraftLookLogic look;
     private final PhoneGamepadEditor editor;
     private boolean manual;
     private int width, height, window, target;
@@ -154,7 +155,8 @@ public final class PhoneGamepadLogic {
         output = new PhoneGamepadOutput(sink, keyboardMouse);
         minecraft = new MinecraftGamepadLogic(keyboardMouse);
         for (Control c : Control.values()) anchors[c.ordinal()] = new Pad(c.name(), c);
-        look = new MinecraftLookLogic(keyboardMouse, pad(Control.RIGHT_STICK));
+        minecraftLook = new MinecraftLookLogic(keyboardMouse, pad(Control.RIGHT_STICK));
+        keyboardLook = new MinecraftLookLogic(keyboardMouse, pad(Control.RIGHT_STICK));
         editor = new PhoneGamepadEditor(this, profiles, store);
         rebuild();
     }
@@ -170,6 +172,11 @@ public final class PhoneGamepadLogic {
     /** Resolve links, labels and z order only on a scheme edit or switch, never on a touch sample. */
     void rebuild() {
         Scheme s = editor.scheme();
+        look = s.preset == PhoneGamepadEditor.Profile.KEYBOARD ? keyboardLook : minecraftLook;
+        if (s.look && !editor.active()) {
+            look.configure(s.controls.containsKey(Control.LOOK_MODE.name()),
+                s.controls.containsKey(Control.LOOK_SPEED.name()));
+        }
         visible = new Pad[s.controls.size()];
         int i = 0;
         for (Element e : s.controls.values()) {
@@ -187,7 +194,8 @@ public final class PhoneGamepadLogic {
     /** Losing focus to a dialog is not a window change. A draft never follows a new target. */
     public void setTarget(int winId, String title, boolean focused) {
         int next = focused ? Math.max(0, winId) : 0;
-        if (window != winId) {
+        boolean switched = window != winId;
+        if (switched) {
             cancel();
             editor.cancel();
             manual = false;
@@ -195,10 +203,10 @@ public final class PhoneGamepadLogic {
         int id = manual || editor.active() ? editor.current().id : editor.profiles().defaultId(
             winId > 0 && MinecraftGamepadLogic.matches(title) ? PhoneGamepadEditor.Profile.MINECRAFT
                 : PhoneGamepadEditor.Profile.STANDARD);
-        if (target != next || editor.current().id != id) cancel();
+        if (!switched && (target != next || editor.current().id != id)) cancel();
         window = winId;
         target = next;
-        if (editor.current().id != id) editor.activate(id);
+        if (switched || editor.current().id != id) editor.activate(id);
     }
 
     public boolean selectProfile(int id) {
@@ -278,7 +286,10 @@ public final class PhoneGamepadLogic {
 
     private void arrangeBase() {
         for (Pad p : anchors) p.place(0, 0, 0, 0);
-        if (width == 0 || height == 0) return;
+        if (width == 0 || height == 0) {
+            for (Pad p : visible) if (p.control == null) p.place(0, 0, 0, 0);
+            return;
+        }
         if (gamepad()) arrangeStandard();
         else MinecraftGamepadLayout.arrange(this, width, height, density);
         for (Pad p : anchors) {
@@ -321,6 +332,7 @@ public final class PhoneGamepadLogic {
         int cols = Math.max(1, Math.min(40, (int) ((width - 2*r) / r)));
         int rows = Math.max(1, Math.min(40, (int) ((height - top - r) / r)));
         float best = -Float.MAX_VALUE, bx = 0, by = 0;
+        boolean clear = false;
         for (int i = 0; i <= cols; i++) {
             float x = r + (width - 2*r) * i / cols;
             for (int j = 0; j <= rows; j++) {
@@ -330,15 +342,21 @@ public final class PhoneGamepadLogic {
                     if (q == p || q.halfW <= 0) continue;
                     float gap = Math.max(Math.abs(q.x - x) - q.halfW, Math.abs(q.y - y) - q.halfH) - r;
                     space = Math.min(space, gap);
-                    if (space < 0) break;
+                    if (clear && space < 0) break;
                 }
+                if (clear && space < 0) continue;
                 float score = space - r * .25f * (Math.abs(.5f - x/width) + Math.abs(.5f - y/height));
-                if (score > best) { best = score; bx = x; by = y; }
+                if (score > best || (!clear && space >= 0)) {
+                    clear = space >= 0;
+                    best = score;
+                    bx = x;
+                    by = y;
+                }
             }
         }
         layout.move(p.id, bx / width, by / height);
         p.place(bx, by, r, r);
-        return best >= 0;
+        return clear;
     }
 
     private void arrangeStandard() {

@@ -25,6 +25,7 @@ public final class PhoneGamepadEditor {
     private final Store store;
     private PhoneProfiles profiles;
     private Scheme current, draft;
+    private long selectionVersion;
     private PhoneGamepadLayout layout;
     private Pad selected;
     private boolean saving, overlap;
@@ -52,6 +53,7 @@ public final class PhoneGamepadEditor {
     private boolean editable() { return active() && !saving; }
 
     void activate(int id) {
+        selectionVersion++;
         current = profiles.get(id);
         pad.rebuild();
     }
@@ -124,15 +126,19 @@ public final class PhoneGamepadEditor {
         cancelDrag();
         saving = true;
         Scheme origin = draft;
-        int window = pad.window();
+        long version = selectionVersion;
         store.write(snapshot, success -> {
             saving = false;
             if (success) {
                 profiles = snapshot;
-                // A completed write may outlive its dialog or even the originating window.
-                if (window == pad.window() && draft == origin) {
+                // Returning to the same window ID does not revive a previous selection.
+                if (version == selectionVersion && draft == origin && pad.window() > 0) {
                     cancel();
                     pad.selectProfile(id);
+                } else if (profiles.get(current.id) != current) {
+                    // A new target may still be using the old version of a default being edited/deleted.
+                    pad.cancel();
+                    activate(profiles.get(current.id) == null ? profiles.defaultId(current.preset) : current.id);
                 }
             }
             done.accept(success);

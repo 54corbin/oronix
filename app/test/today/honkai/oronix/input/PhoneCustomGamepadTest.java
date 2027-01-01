@@ -182,11 +182,67 @@ public final class PhoneCustomGamepadTest implements PhoneGamepadLogic.KeyboardM
         expect();
     }
 
+    private void lateDelete() {
+        editor.beginCopy();
+        check(editor.save("Default", true, PhoneCustomGamepadTest::check));
+        pending.accept(true);
+        int id = editor.current().id;
+        editor.delete(PhoneCustomGamepadTest::check);
+        pad.setTarget(8, "Game", true);
+        check(editor.current().id == id);
+        Pad a = pad.pad(Control.A);
+        press(1, a);
+        expect(a.binding().code + "=1");
+        pending.accept(true);
+        expect(a.binding().code + "=0");
+        check(editor.profiles().get(id) == null && editor.current() == editor.profiles().get(PhoneProfiles.STANDARD));
+        pad.setTarget(8, "Minecraft", true);
+        check(pad.isMinecraft()); // The completion didn't turn automatic selection into a manual choice.
+    }
+
+    private void returningTarget() {
+        editor.beginBlank(false);
+        publish();
+        editor.makeDefault(PhoneCustomGamepadTest::check);
+        pad.setTarget(8, "Game", true);
+        pad.setTarget(7, "Game", true);
+        pending.accept(true);
+        check(editor.current().id == PhoneProfiles.STANDARD);
+        check(editor.profiles().defaultId(PhoneGamepadEditor.Profile.KEYBOARD) > 0);
+        expect();
+    }
+
+    private void lookProfiles() {
+        check(pad.selectProfile(PhoneProfiles.MINECRAFT));
+        for (Control control : new Control[]{Control.LOOK_MODE, Control.LOOK_SPEED}) {
+            Pad p = pad.pad(control);
+            press(1, p);
+            pad.lift(1, p.x(), p.y());
+            pad.flush();
+        }
+        check(!pad.isSwipeLook() && pad.lookSpeed() == 1.5f);
+        editor.begin();
+        editor.select(Control.LOOK_MODE.name());
+        editor.remove();
+        editor.cancel();
+        check(!pad.isSwipeLook());
+        editor.beginBlank(false);
+        editor.toggleLook();
+        publish();
+        check(pad.hasLook() && pad.isSwipeLook() && pad.lookSpeed() == 1f);
+        check(pad.selectProfile(PhoneProfiles.MINECRAFT));
+        check(!pad.isSwipeLook() && pad.lookSpeed() == 1.5f);
+        expect();
+    }
+
     public static void main(String[] args) {
         new PhoneCustomGamepadTest().freeButtons();
         new PhoneCustomGamepadTest().linkedSprint();
         new PhoneCustomGamepadTest().sharedTrigger();
         new PhoneCustomGamepadTest().tapAndLook();
         new PhoneCustomGamepadTest().lateSave();
+        new PhoneCustomGamepadTest().lateDelete();
+        new PhoneCustomGamepadTest().returningTarget();
+        new PhoneCustomGamepadTest().lookProfiles();
     }
 }

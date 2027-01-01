@@ -26,6 +26,12 @@ final class MinecraftLookLogic {
         this.area = area;
     }
 
+    /** A profile without a mode or speed button must not inherit an inaccessible setting. */
+    void configure(boolean hasMode, boolean hasSpeed) {
+        if (!hasMode) swipe = true;
+        if (!hasSpeed) speed = 0;
+    }
+
     boolean isSwipe() { return swipe; }
     float speed() { return SPEEDS[speed]; }
     float stickX() { return targetX; }
