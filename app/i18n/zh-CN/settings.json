@@ -358,7 +358,7 @@
   "setsec.ext_mode_pres_title": "强制投屏",
   "setsec.ext_oled_dim_sub": "触控板默认降亮度防烧屏",
   "setsec.ext_oled_dim_title": "OLED 暗屏",
-  "setsec.ext_phone_gamepad_sub": "开启「设置 > 手柄 > 启用手柄桥接」。投屏后点手机触控板的手柄图标进入全屏。Minecraft Java 版会自动切换专属手柄。滑动可转向或移动光标，点「确定」单击。两种模式下，在空白处单指长按可攻击或挖掘，按住滑动可转向，松手即停。Minecraft 专属手柄底部的「物品」摇杆左滑切到上一格，右滑切到下一格，滑得越远切换格数越多。按住不动不切换，松手回中。双指在空白处上下滑动仍可滚动菜单或切换快捷栏。点顶部箭头可手动切换 Minecraft，或点「布局」调整按键位置、大小和不透明度。",
+  "setsec.ext_phone_gamepad_sub": "开启「设置 > 手柄 > 启用手柄桥接」。在本机悬浮条或投屏触控板上点「手柄」。展开顶部箭头，点方案名可选标准手柄、Minecraft、通用键鼠或个人方案。在「布局」中可添加按钮、设置按键或组合键、关联动作、调整大小和不透明度。Minecraft 会自动识别，滑动可转向，长按空白处挖掘，左右滑动「物品」切换快捷栏，双指上下滑动可滚动。",
   "setsec.ext_phone_gamepad_title": "手机手柄",
   "setsec.ext_res_1080p_short": "1080p",
   "setsec.ext_res_1080p_title": "1080p 适配",

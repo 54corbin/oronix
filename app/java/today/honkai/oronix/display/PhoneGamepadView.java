@@ -1,13 +1,12 @@
 package today.honkai.oronix.display;
 
-import android.content.Context;
+import android.app.Activity;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.os.SystemClock;
 import android.view.Choreographer;
-import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
@@ -19,6 +18,7 @@ import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.input.CapturedMouseController;
 import today.honkai.oronix.input.ModifierBarTouchBinder;
 import today.honkai.oronix.input.PhoneGamepadEditor;
+import today.honkai.oronix.input.PhoneProfileStore;
 import today.honkai.oronix.input.PhoneGamepadLogic;
 import today.honkai.oronix.input.PhoneGamepadLogic.Control;
 import today.honkai.oronix.input.PhoneGamepadLogic.Pad;
@@ -37,18 +37,19 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     private final PhoneGamepadLogic pad;
     private final PhoneGamepadEditor editor;
     private final Runnable mine;
-    private PhoneGamepadEditorBar editorBar;
+    private final PhoneGamepadTools tools;
     private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Choreographer frames = Choreographer.getInstance();
     private final String[] actions = new String[CONTROLS.length];
     private boolean aiming;
     private int alpha = 255;
 
-    PhoneGamepadView(Context context, PhoneGamepadLogic.Sink sink, PhoneGamepadEditor.Store layouts,
+    PhoneGamepadView(Activity context, PhoneGamepadLogic.Sink sink, PhoneProfileStore store,
                      PhoneGamepadSession session) {
         super(context);
         this.session = session;
-        pad = new PhoneGamepadLogic(sink, this, layouts);
+        pad = new PhoneGamepadLogic(sink, this, store.profiles(), store);
+        tools = new PhoneGamepadTools(context, session, this, pad, store.writable());
         editor = pad.editor();
         mine = () -> {
             if (!pad.longPress()) return;
@@ -80,68 +81,34 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     private boolean isOverlay() { return session.mode == PhoneGamepadSession.Mode.OVERLAY; }
 
     void setTarget(int winId, String title, boolean focused) {
+        if (winId != pad.window()) tools.close();
         pad.setTarget(winId, title, focused);
-        if (editor.active()) syncEditor();
+        if (editor.active()) tools.sync();
         invalidate();
     }
 
-    boolean isMinecraft() { return pad.isMinecraft(); }
+    String profileName() { return tools.profileName(); }
+    void showProfiles(FrameLayout parent, View handle) { tools.showProfiles(parent, handle); }
+    void startEditing(FrameLayout parent, View handle) { tools.edit(parent, handle); }
+    boolean cancelEditing() { return tools.close(); }
 
-    void toggleMinecraft() {
-        pad.toggleMinecraft();
-        invalidate();
+    String controlName(Pad p) {
+        if (p == null) return null;
+        if (p.original()) return anchorName(p.control);
+        return p.label().isEmpty() ? p.binding().label() : p.label();
     }
 
-    private String controlName(Control c) {
+    String anchorName(Control c) {
         if (c == null) return null;
         switch (c) {
-            case LEFT_STICK: return I18n.t(S.ext_gamepad_left);
+            case LEFT_STICK: return pad.gamepad() ? I18n.t(S.ext_gamepad_left) : "WASD";
             case RIGHT_STICK: return I18n.t(S.ext_gamepad_right);
             case DPAD: return I18n.t(S.ext_gamepad_dpad);
             case HOTBAR: return I18n.t(S.ext_gamepad_hotbar);
-            case LOOK_MODE: return I18n.t(pad.isSwipeLook() ? S.ext_mc_swipe : S.ext_mc_stick);
+            case LOOK_MODE: return I18n.t(S.pad_editor_mode);
             case LOOK_SPEED: return I18n.t(S.ext_gamepad_speed);
             default: return pad.isMinecraft() ? actions[c.ordinal()] : c.name();
         }
-    }
-
-    private void syncEditor() {
-        editorBar.sync(controlName(editor.selected()), editor.size(), editor.opacity(editor.selected()));
-        invalidate();
-    }
-
-    void startEditing(FrameLayout parent, View handle) {
-        if (editor.active()) return;
-        editorBar = new PhoneGamepadEditorBar(getContext(), new PhoneGamepadEditorBar.Host() {
-            @Override public void onSize(int percent) { editor.setSize(percent); invalidate(); }
-            @Override public void onOpacity(int percent) { editor.setOpacity(percent); invalidate(); }
-            @Override public void onNext() { editor.next(); syncEditor(); }
-            @Override public void onReset() { editor.reset(false); syncEditor(); }
-            @Override public void onResetAll() { editor.reset(true); syncEditor(); }
-            @Override public void onFinish(boolean save) {
-                if (editorBar == null) return;
-                editor.finish(save);
-                parent.removeView(editorBar);
-                editorBar = null;
-                handle.setVisibility(VISIBLE);
-                session.editingChanged(false);
-                invalidate();
-            }
-        });
-        // The handle marks the gamepad layer, below any host menus. Keep the same
-        // coordinate space when editing, even when the toolbar moves to the bottom.
-        parent.addView(editorBar, parent.indexOfChild(handle) + 1, new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP));
-        handle.setVisibility(GONE);
-        editor.begin();
-        session.editingChanged(true);
-        syncEditor();
-    }
-
-    boolean cancelEditing() {
-        if (editorBar == null) return false;
-        editorBar.cancel();
-        return true;
     }
 
     @Override public void key(int winId, int evdev, boolean down) {
@@ -195,10 +162,11 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
         pad.layout(w, h, getResources().getDisplayMetrics().density);
-        if (editor.active()) syncEditor();
+        if (editor.active()) tools.sync();
     }
 
     @Override protected void onDetachedFromWindow() {
+        tools.close();
         pad.cancel();
         super.onDetachedFromWindow();
     }
@@ -216,7 +184,7 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
             return true;
         }
         if (action == MotionEvent.ACTION_DOWN) pad.cancel();
-        Control selected = editor.selected();
+        Pad selected = editor.selected();
         boolean lifting = action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_UP;
         boolean landing = action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_DOWN;
         int index = lifting || landing ? ev.getActionIndex() : -1;
@@ -246,7 +214,7 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         }
         if (action == MotionEvent.ACTION_UP) pad.cancel();
         else pad.flush();
-        if (selected != editor.selected()) syncEditor();
+        if (selected != editor.selected()) tools.sync();
         invalidate();
         // Never hand off a drag or another contact mid-gesture, even outside the button.
         return true;
@@ -255,21 +223,21 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         Pad area = pad.pad(Control.RIGHT_STICK);
-        if (!isOverlay() && pad.isMinecraft() && !editor.active() && !area.pressed()) drawLook(canvas, area);
-        for (Control c : CONTROLS) {
-            Pad p = pad.pad(c);
-            if (p.halfW() <= 0 || p.halfH() <= 0 || c == editor.selected() || (pad.isMinecraft() && p == area)) continue;
-            drawControl(canvas, p, false);
+        if (!isOverlay() && pad.hasLook() && !editor.active() && !area.pressed()) drawLook(canvas, area);
+        for (int i = 0; i < pad.count(); i++) {
+            Pad p = pad.at(i);
+            if (p.halfW() > 0 && p.halfH() > 0 && p != editor.selected()) drawControl(canvas, p, false);
         }
-        if (editor.selected() != null) drawControl(canvas, pad.pad(editor.selected()), true);
-        if (pad.isMinecraft() && area.pressed() && !pad.isScrolling()) drawLook(canvas, area);
+        if (editor.selected() != null) drawControl(canvas, editor.selected(), true);
+        if (pad.hasLook() && area.pressed() && !pad.isScrolling()) drawLook(canvas, area);
     }
 
     private void drawControl(Canvas canvas, Pad p, boolean selected) {
         canvas.save();
         canvas.translate(p.x(), p.y());
-        alpha = (editor.opacity(p.control) * 255 + 50) / 100;
-        if (pad.isMinecraft()) drawMinecraft(canvas, p);
+        alpha = (editor.opacity(p) * 255 + 50) / 100;
+        if (!p.original()) drawButton(canvas, p, ACCENT);
+        else if (!pad.gamepad()) drawMinecraft(canvas, p);
         else switch (p.control) {
             case LEFT_STICK: case RIGHT_STICK: drawStick(canvas, p); break;
             case DPAD: drawHat(canvas, p); break;
@@ -314,7 +282,7 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     private void drawButton(Canvas canvas, Pad p, int color) {
         boolean active = p.pressed(), face = color != ACCENT;
         drawKey(canvas, p.halfW(), active ? color : SURFACE, active || face ? color : EDGE,
-            p.control.name(), active ? WELL : (face ? color : LIGHT), face ? .88f : .72f);
+            controlName(p), active ? WELL : (face ? color : LIGHT), face ? .88f : .72f);
     }
 
     private void drawKey(Canvas canvas, float r, int bg, int edge, String text, int color, float scale) {
@@ -413,7 +381,7 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
             if (!p.pressed()) {
                 canvas.translate(0, r * .50f);
                 String hint = actions[Control.RIGHT_STICK.ordinal()];
-                String hold = I18n.t(S.ext_mc_hold);
+                String hold = pad.isMinecraft() ? I18n.t(S.ext_mc_hold) : "";
                 ink.setTextSize(r * .25f);
                 float width = Math.max(ink.measureText(hint), ink.measureText(hold));
                 float size = r * .25f * Math.min(1f, (wide ? .32f : .41f) * w / width);
@@ -437,8 +405,8 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         canvas.translate(p.dx() * r * 0.62f, p.dy() * r * 0.62f);
         canvas.drawCircle(0, 0, r * 0.37f, fill(p.pressed() ? ACCENT : SURFACE));
         canvas.drawCircle(0, 0, r * 0.37f, line(p.pressed() ? LIGHT : EDGE, r * 0.027f));
-        String text = pad.isMinecraft() ? "WASD" : p.control == Control.LEFT_STICK ? "L" : "R";
-        label(canvas, text, p.pressed() ? WELL : LIGHT, r * (pad.isMinecraft() ? .2f : .26f));
+        String text = !pad.gamepad() ? "WASD" : p.control == Control.LEFT_STICK ? "L" : "R";
+        label(canvas, text, p.pressed() ? WELL : LIGHT, r * (!pad.gamepad() ? .2f : .26f));
     }
 
     private void drawHat(Canvas canvas, Pad p) {

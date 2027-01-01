@@ -25,6 +25,11 @@ final class PhoneGamepadEditorBar extends LinearLayout {
         void onSize(int percent);
         void onOpacity(int percent);
         void onNext();
+        void onButton(boolean add);
+        void onMore();
+        void onCopy();
+        void onFront();
+        void onDelete();
         void onReset();
         void onResetAll();
         void onFinish(boolean save);
@@ -33,14 +38,13 @@ final class PhoneGamepadEditorBar extends LinearLayout {
     private static final int ACCENT = 0xFFA2EAFF;
     private static final int TEXT = 0xFFE5E7EB;
     private final TextView selection;
-    private final Host host;
+    private final TextView edit, copy, delete, front;
     private final TextView reset;
     private final Adjustment sizeControl;
     private final Adjustment opacityControl;
 
     PhoneGamepadEditorBar(Context ctx, Host host) {
         super(ctx);
-        this.host = host;
         setOrientation(VERTICAL);
         setBackgroundColor(0xFA090C12);
         setPadding(dp(4), 0, dp(4), 0);
@@ -59,6 +63,9 @@ final class PhoneGamepadEditorBar extends LinearLayout {
         selection.setMaxLines(2);
         selection.setEllipsize(TextUtils.TruncateAt.END);
         selection.setPadding(dp(6), 0, dp(4), 0);
+        selection.setMinHeight(dp(44));
+        selection.setGravity(Gravity.CENTER_VERTICAL);
+        selection.setOnClickListener(v -> host.onMore());
         selection.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         header.addView(selection, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
         icon(header, R.drawable.ic_chevron_right, S.ext_gamepad_next, TEXT, v -> host.onNext());
@@ -75,6 +82,12 @@ final class PhoneGamepadEditorBar extends LinearLayout {
         controls.setGravity(Gravity.CENTER_VERTICAL);
         scroll.addView(controls);
         addView(scroll, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        pill(controls, S.pad_editor_add, ACCENT, v -> host.onButton(true));
+        edit = pill(controls, S.pad_editor_edit, TEXT, v -> host.onButton(false));
+        pill(controls, S.pad_editor_tools, TEXT, v -> host.onMore());
+        copy = pill(controls, S.pad_editor_copy, TEXT, v -> host.onCopy());
+        front = pill(controls, S.pad_editor_front, TEXT, v -> host.onFront());
+        delete = pill(controls, S.common_delete, 0xFFFCA5A5, v -> host.onDelete());
         sizeControl = new Adjustment(ctx, S.ext_gamepad_size,
             PhoneGamepadLayout.MIN_SIZE, PhoneGamepadLayout.MAX_SIZE, host::onSize);
         opacityControl = new Adjustment(ctx, S.ext_gamepad_opacity,
@@ -83,10 +96,8 @@ final class PhoneGamepadEditorBar extends LinearLayout {
         controls.addView(opacityControl, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 1));
         reset = pill(controls, S.common_reset, TEXT, v -> host.onReset());
         pill(controls, S.ext_gamepad_reset_all, 0xFFFCA5A5, v -> host.onResetAll());
-        sync(null, 100, 100);
+        sync(null, false, 100, 100);
     }
-
-    void cancel() { host.onFinish(false); }
 
     private void moveBar(View arrow) {
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) getLayoutParams();
@@ -132,12 +143,20 @@ final class PhoneGamepadEditorBar extends LinearLayout {
         row.addView(button, lp);
     }
 
-    void sync(String name, int size, int opacity) {
+    private static void enable(View v, boolean enabled) {
+        v.setEnabled(enabled);
+        v.setAlpha(enabled ? 1f : .45f);
+    }
+
+    void sync(String name, boolean button, int size, int opacity) {
         boolean selected = name != null;
         selection.setText(selected ? name : I18n.t(S.ext_gamepad_drag));
         selection.setTextColor(selected ? ACCENT : TEXT);
-        reset.setEnabled(selected);
-        reset.setAlpha(selected ? 1f : 0.45f);
+        enable(edit, button);
+        enable(copy, button);
+        enable(front, selected);
+        enable(delete, selected);
+        enable(reset, selected);
         sizeControl.sync(selected, size);
         opacityControl.sync(selected, opacity);
     }

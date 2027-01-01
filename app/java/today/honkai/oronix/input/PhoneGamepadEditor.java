@@ -147,6 +147,12 @@ public final class PhoneGamepadEditor {
         selected = pad.at(i == pad.count() ? 0 : (i + 1) % pad.count());
     }
 
+    public void select(String id) {
+        if (!editable()) return;
+        cancelDrag();
+        selected = pad.find(id);
+    }
+
     public void setSize(int percent) {
         if (selected == null || !editable()) return;
         layout.setSize(selected.id, percent);

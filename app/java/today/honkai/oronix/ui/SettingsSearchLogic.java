@@ -397,6 +397,8 @@ public final class SettingsSearchLogic {
             "phone gamepad touchpad controller 手机手柄 手机游戏手柄 外屏手柄 触控板 minecraft java 我的世界 "
                 + "fullscreen gamepad swipe look swipe anywhere right stick sensitivity hotbar stick items confirm mouse click "
                 + "two-finger two finger scroll mouse wheel long press hold attack mine mining left click "
+                + "gamepad profiles custom buttons keyboard mouse mapping shared actions chords binding "
+                + "操控方案 手柄方案 通用键鼠 添加按钮 关联动作 共享动作 键位映射 按键映射 组合键 "
                 + "双指滑动 双指滚轮 双指滚动 快捷栏 单指长按攻击 长按挖掘 鼠标左键 "
                 + "edit layout button size opacity reset 全屏手柄 投屏手柄 MC专属手柄 滑动视角 视角移动 全屏滑动转向 整屏滑动 "
                 + "右摇杆 灵敏度 倍率 物品栏摇杆 快捷栏摇杆 确定键 鼠标点击 手柄布局 编辑布局 自定义按键 按钮位置 按键大小 不透明度 重置"));

@@ -501,8 +501,8 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
         boolean focused = hasFocus && resumed && !isStartMenuOpen() && activeWinId > 0 && isAlive();
         String instId = focused ? WaylandServer.resolveInstanceIdForWindow(activeWinId) : null;
         boolean ready = instId != null && !instId.isEmpty();
-        if (ready) GamepadServer.setFocusedInstance(instId, activeWinId);
         gamepad.setTarget(activeWinId, activeTitle, ready);
+        if (ready) GamepadServer.setFocusedInstance(instId, activeWinId);
         if (!ready && activeWinId > 0) GamepadServer.clearFocusedWindow(activeWinId);
         return ready;
     }

@@ -10,7 +10,7 @@ import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.PrefsStore;
-import today.honkai.oronix.input.InputPrefs;
+import today.honkai.oronix.input.PhoneProfileStore;
 import today.honkai.oronix.ui.SettingsSectionActivity;
 
 /** Main-thread owner of a pending or attached phone pad. Closing its slot cancels queued callbacks. */
@@ -28,6 +28,7 @@ public abstract class PhoneGamepadSession {
     protected abstract void attach(View controls);
     protected abstract void detached();
     protected void editingChanged(boolean editing) {}
+    protected void profileChanged(String name) {}
     protected void modifiers(int winId, int mask) { WaylandServer.setVirtualModifiers(winId, mask); }
 
     public final void toggle(Activity activity, int winId) {
@@ -53,12 +54,22 @@ public abstract class PhoneGamepadSession {
             if (failed) Toast.makeText(activity, I18n.t(S.ext_gamepad_failed), Toast.LENGTH_LONG).show();
             return;
         }
+        GamepadServer.PhonePad owner = slot;
+        PhoneProfileStore.load(activity, store -> {
+            if (slot != owner) return;
+            if (!canAttach()) { close(); return; }
+            create(activity, store);
+        });
+    }
+
+    private void create(Activity activity, PhoneProfileStore store) {
         try {
             // Build before changing the UI or suspending the touchpad IME.
-            PhoneGamepadView pad = new PhoneGamepadView(activity, slot, InputPrefs.phoneLayouts(activity), this);
+            PhoneGamepadView pad = new PhoneGamepadView(activity, slot, store, this);
             if (mode == Mode.OVERLAY) overlay = new PhoneGamepadOverlay(pad);
             view = pad;
             attach(overlay != null ? overlay : view);
+            if (!store.writable()) Toast.makeText(activity, I18n.t(S.pad_editor_readonly), Toast.LENGTH_LONG).show();
         } catch (RuntimeException | LinkageError failure) {
             String stage = view == null ? "create" : "attach";
             close();
@@ -69,8 +80,17 @@ public abstract class PhoneGamepadSession {
     }
 
     public final void setTarget(int winId, String title, boolean focused) {
-        if (view != null) view.setTarget(winId, title, focused);
+        if (view == null) return;
+        view.setTarget(winId, title, focused);
         if (overlay != null) overlay.syncTarget(winId);
+        syncProfile();
+    }
+
+    final void syncProfile() {
+        if (view == null) return;
+        String name = view.profileName();
+        if (overlay != null) overlay.syncProfile(name);
+        else profileChanged(name);
     }
 
     public final boolean dismissTools() {

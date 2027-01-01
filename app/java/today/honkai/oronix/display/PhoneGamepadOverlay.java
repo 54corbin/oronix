@@ -50,8 +50,7 @@ final class PhoneGamepadOverlay extends FrameLayout {
     }
 
     private void editLayout() {
-        if (!isAttachedToWindow() || actions.getVisibility() != VISIBLE) return;
-        actions.setVisibility(GONE);
+        if (!isAttachedToWindow() || !collapse()) return;
         pad.startEditing(this, handle);
     }
 
