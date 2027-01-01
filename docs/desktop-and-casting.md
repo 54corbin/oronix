@@ -98,12 +98,10 @@ For the full list of implemented Wayland protocols, see [Architecture](./archite
 
 1. Enable **Settings → Touch & Trackpad → Floating Modifier Rail** (off by default). Check that **Settings → Gamepad → Enable Gamepad Bridge** is on (the default).
 2. In a local Linux app window or Linux desktop, expand the rail on the left or right edge. Tap **Gamepad** next to **Pad**. The rail collapses and translucent controls appear over the game. During pointer capture, **Gamepad** is below **Unlock**.
-3. As during projection, tap the down arrow at the top center to expand the small toolbar.
-   - **Minecraft** toggles between Minecraft Java Edition keyboard and mouse controls (highlighted) and standard gamepad input. Oronix detects each new window automatically. Your choice overrides detection only for the current window.
-   - **Layout** opens the same editor used during projection. Drag controls to reposition them and adjust their size and opacity. Tap **✓** to save or use **×** or Android **Back** to discard changes.
+3. Tap the down arrow at the top center to expand the toolbar. Tap the **current profile name** to switch profiles or **Layout** to [customize the controls](#customize-the-controls).
 4. Expand the rail and tap **Gamepad** again to disconnect.
 
-Local and projected gamepads share saved layouts, with separate portrait and landscape layouts for each mode. They share one controller slot, so only one can be active at a time.
+Local and projected gamepads share profiles. Each profile saves portrait and landscape layouts separately. Both gamepads use the same controller slot, so only one can be active at a time.
 
 ### Portals & Android File Access
 
@@ -142,15 +140,18 @@ The standard gamepad has twin analog sticks, an eight-way D-pad, ABXY, LB/RB, L3
 
 #### Customize the controls
 
-Tap the top arrow to expand the toolbar, then tap **Layout**. The game receives no gamepad input while you edit.
+On the device or during projection, tap the top arrow and tap the **current profile name**. Choose **Standard gamepad**, **Minecraft**, **General keyboard and mouse**, or a personal profile. New windows use Minecraft if recognized and Standard gamepad otherwise. Manual choices apply only to the current window. Copy the current profile or start blank, then select **Use as default for this preset** when saving if desired.
 
-1. Drag a control into place. Select it to adjust its size (50–180%) and opacity (30–100%).
-2. Tap **↓ / ↑** on the left to move the toolbar out of the way. If controls overlap, tap **→** to cycle through them, then drag the selected control.
-3. **Reset** restores only the selection. **Reset all** restores the current layout. Tap **✓** to save, or tap **×** or press **Back** to cancel. The phone saves separate portrait and landscape layouts for each gamepad (standard and Minecraft).
+Tap **Layout** to edit. The game receives no input from the controls while you edit.
+
+1. Tap **Add button**. The new button appears in open space. Drag it into place. Select a button to **Edit**, **Copy**, or **Delete** it. For overlapping buttons, use **Next** to select one, then **Bring to front**.
+2. In button properties, choose **Direct** for an independent binding (e.g., `R` to reload) or **Link action** to share a binding. Changing an action affects all linked buttons. Choose **Tap** or **Hold** (wheel scrolling is tap only), then **Test locally** to preview the binding.
+3. Adjust size and opacity. In General keyboard and mouse, you can also enable swipe-to-look in empty areas. **Reset** restores the selection and **Reset all** restores the current layout.
+4. Tap **✓** to save. To discard changes, tap **Cancel** or press Android **Back**. Saving edits to a built-in preset creates a personal copy.
 
 #### Minecraft Java Edition (vanilla defaults)
 
-Recognized Minecraft Java Edition windows open a dedicated layout automatically. No mod is needed. If detection fails, open the toolbar and tap **Minecraft**. Tap again to restore standard evdev input. This override applies only to the current projected window in this gamepad session. The layout still requires the bridge and occupies one slot, but sends only Wayland keyboard and mouse input.
+The Minecraft Java Edition preset needs no mod. If detection fails, tap the profile name in the toolbar and choose **Minecraft**. This preset still requires the bridge and occupies one slot, but sends only Wayland keyboard and mouse input.
 
 In **Swipe** mode (default), swipe anywhere on the screen to look around or move the menu cursor. You can slide across any button or hold Mine and drag to turn. Swiping from Menu, Inventory or Confirm won't trigger a tap. Drags starting on the movement stick, D-pad or hotbar stick control those instead. Movement follows swipe distance without acceleration and stops when your finger stops.
 
