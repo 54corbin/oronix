@@ -40,7 +40,7 @@ Before coding on any **Known Debt**, cross-domain lifecycle, or repeat bug, chec
 | Stop when the change would… | Structural response |
 | :--- | :--- |
 | Cancel another layer's implicit magic (e.g., env flag undoing preload injection) | Give one layer explicit policy and test its consumers. |
-| Copy a third companion bridge or extractor | Share mechanics while keeping companion permission ceilings separate. |
+| Duplicate companion connection or tool extraction code | Use the shared lifecycle, Binder transport and extractor. Keep permission checks with each companion. |
 | Fix a second bug in the same concurrency or lifecycle path | Model transitions and cleanup under one owner/state machine with host tests — never sleeps, retries, or flags. |
 | Add a static forwarding method to a root Manifest or JNI anchor | Call the owner directly. If that would create a package cycle, define a narrow interface in the consuming package. |
 
@@ -51,7 +51,7 @@ Before coding on any **Known Debt**, cross-domain lifecycle, or repeat bug, chec
 | Process-wide static locks in runtime, GPU and Nix code | Narrow synchronization around the protected state and preserve the lock order below. |
 | Screens outside `FormBuilder` that redraw with `removeAllViews()` | Describe rows through a retained `FormBuilder` so focus, scroll and animations survive. |
 | Scattered `/run/` marker files | Trace readers and writers together before consolidating guest launch policy. |
-| Duplicated `*BridgeClient` Binder transport code & Android runtime orchestration | Share companion Binder connection mechanics while preserving each companion's permission checks, and keep extracting host-testable transitions. |
+| Android runtime orchestration | Keep extracting host-testable transitions when changing lifecycle ownership. |
 
 ## 3. True Hard Invariants (Non-Negotiable)
 

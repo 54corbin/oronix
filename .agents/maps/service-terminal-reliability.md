@@ -9,6 +9,7 @@
 - `app/java/today/honkai/oronix/core/` supplies configuration, persistence and shared utilities with zero reverse dependencies. `make apk` compiles it alone with `I18n` and `S`, so it cannot reference other Oronix packages. `GuestCommandRunner` in `platform/` executes guest commands over PTY pipes and records failures.
 - `OronixApp` compares `Application.getProcessName()` with the package name. Only the main process initializes app state and handles configuration and memory callbacks. Keep script I/O and JNI loading off the cold start path.
 - Atomically sync `app/assets/scripts/bin/` into `/etc/oronix/scripts/` (0755, prune stale scripts) before guest pipe launch and during runtime config sync. Clean stale runtime and retired cache directories in the background.
+- `CompanionLinkLifecycle` owns demand, bindings and registration identity. Disabling a bridge atomically withdraws the session and fails connection waiters. Keep persistent listeners and never replay submitted calls. `CompanionBinderTransport` verifies packages off main before binding and registration. Its serial IPC queue owns each registered session through initialization and unregister, including late results after disconnect.
 - Use the least privileged active subset of `specialUse|microphone`. Preserve notification actions `ACTION_STOP_ALL`, `ACTION_DISABLE_MIC`, `ACTION_DISABLE_USB` (disconnect both device and storage sessions), `ACTION_DISABLE_API` and `ACTION_RESTORE_AUDIO`.
 - Dispatch `today.honkai.oronix.LAUNCH_APP` and `oronix://launch` only to visible, non-terminal GUI catalog apps.
 
@@ -53,7 +54,7 @@
 ## Known Debt (Do Not Imitate)
 
 - A settled dedicated terminal replays the exit event and releases the transport. If a successful short command finishes before the WebView connects, its scrollback is unavailable.
-- Pure JVM tests cover `InstanceLifecycleState`, `SessionTasks`, `SessionResourceStack`, `SharedServiceLease`, `BridgeEndpointRegistry`, `WaylandLifecycle` and `WaylandSession`. End-to-end Android service orchestration and runtime filesystem projections remain outside the host suites. Keep extracting pure-JVM state transitions when adding new lifecycle logic.
+- Pure JVM tests cover `InstanceLifecycleState`, `SessionTasks`, `SessionResourceStack`, `SharedServiceLease`, `BridgeEndpointRegistry`, `CompanionLinkLifecycle`, `WaylandLifecycle` and `WaylandSession`. End-to-end Android service orchestration and runtime filesystem projections remain outside the host suites. Keep extracting pure-JVM state transitions when adding new lifecycle logic.
 
 ## Verification
 

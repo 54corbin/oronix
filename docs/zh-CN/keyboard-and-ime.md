@@ -100,7 +100,7 @@ Oronix 同时覆盖触屏软键盘（Gboard、搜狗、百度、三星等）、U
 
 - **零权限（无 `INTERNET`）**：`oronix-keybridge.apk`（Release 约 `42 KB`，纯 Java、0 个 `.so`，独立维护于 [`Era-Nova/oronix-keyboard`](https://github.com/Era-Nova/oronix-keyboard)）不申请任何 `<uses-permission>`，物理上无法联网、无法访问存储或麦克风。
 - **禁止读取屏幕内容**：静态声明 `android:canRetrieveWindowContent="false"`（由独立仓库 [`Era-Nova/oronix-keyboard`](https://github.com/Era-Nova/oronix-keyboard) 的 `check-arch.sh` 与 `verify-apk.py` 构建门禁双重强制校验）。
-- **双向密码学鉴权**：每次 Binder 事务在读取任何 Parcel 字节前均校验 `Binder.getCallingUid()`、单包 UID 归属（`today.honkai.oronix` / `today.honkai.oronix.keybridge`）、`PackageManager.checkSignatures()` 与对称 SHA-256 证书指纹。
+- **双向身份验证。** 双方在读取 Binder 事务数据前检查调用方 UID。认证时核对 UID 是否由目标包独占，并比对双方单一签名证书的 SHA-256 指纹。同一会话内可复用已验证的身份。
 - **插件侧独立安全上限**：伴生插件自身持久化 **最大允许范围（默认：系统快捷键）**，主包无法通过 IPC 越权提升到「扩展桌面按键」或「全部实体按键」，必须由用户在插件应用内显式授权。
 - **锁屏硬门禁与双前台校验**：
   - 锁屏（`KeyguardManager.isKeyguardLocked()`）或息屏（`!PowerManager.isInteractive()`）时无条件放行全部按键，绝不触碰锁屏密码。
