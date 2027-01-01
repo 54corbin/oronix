@@ -94,7 +94,7 @@ For the full list of implemented Wayland protocols, see [Architecture](./archite
 - Exposes up to **16 connected USB, Bluetooth, or built-in handheld Android gamepads** into Linux guests as standard `/dev/input/event*` devices with live hotplug events, automatically filtering out OEM kernel `/dev/uinput` virtual injectors (such as `uinput-xiaomi`), touchscreen/alphabetic omni-injectors, and BLE HID keyboards while preserving non-rumble controllers and DualSense touchpads.
 - Supported physical controllers offer dual-motor rumble on Android 12+ and single-motor fallback on Android 10–11. **Settings → Gamepad** provides bridge and rumble switches, connected devices, and a rumble test.
 
-For instructions, go to **Settings → Gamepad** or search Settings for **Phone Gamepad**. Open Phone Gamepad from the floating modifier rail locally or from the phone’s touchpad toolbar during projection.
+For instructions, go to **Settings → Gamepad** or search Settings for **Phone Gamepad**. Tap **Local windows and desktop** to open the floating modifier rail settings. During projection, open the gamepad from the phone’s touchpad toolbar without enabling the rail.
 
 ### On-screen gamepad without projection
 

@@ -31,7 +31,7 @@ Oronix 同时覆盖触屏软键盘（Gboard、搜狗、百度、三星等）、U
 
 ### 悬浮修饰键栏 + 软键盘快捷路由
 
-现代 Android 软键盘（Gboard、搜狗、百度、三星等）在启用输入法协议时默认发送文本编辑指令（`setComposingText`、`commitText`、`deleteSurroundingText`、`deleteSurroundingTextInCodePoints`）而非原始 `KeyEvent`。开启 **悬浮修饰键与中键条**（**设置 → 触控与触控板**）或使用外接屏 **触控板控制器** 底栏时，Oronix 会将激活虚拟修饰键期间的软键盘操作准确路由为 Linux evdev 快捷键（同时兼容 `zwp_text_input_v3` 与 X11 / 手动软键盘）：
+现代 Android 软键盘（Gboard、搜狗、百度、三星等）在启用输入法协议时默认发送文本编辑指令（`setComposingText`、`commitText`、`deleteSurroundingText`、`deleteSurroundingTextInCodePoints`）而非原始 `KeyEvent`。开启 **悬浮修饰键与中键条**（**设置 → 输入与控制**）或使用外接屏 **触控板控制器** 底栏时，Oronix 会将激活虚拟修饰键期间的软键盘操作准确路由为 Linux evdev 快捷键（同时兼容 `zwp_text_input_v3` 与 X11 / 手动软键盘）：
 
 - **点按单次、按住组合与锁定连发**：
   - **点按（One-shot）**：点修饰栏 `Ctrl` / `Alt` / `Super` 再点软键盘字母或符号 → 发送对应 Linux 快捷键（如 `Ctrl+A/C/V/Z/S/F`）并自动熄灭单次修饰键。
