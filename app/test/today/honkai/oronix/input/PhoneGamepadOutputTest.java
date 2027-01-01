@@ -43,7 +43,7 @@ public final class PhoneGamepadOutputTest implements PhoneGamepadLogic.KeyboardM
         output.begin();
         for (PhoneBinding b : bindings) output.hold(b);
         int before = events.size();
-        boolean changed = output.flush(7, pad, null, null, null, mining);
+        boolean changed = output.flush(7, pad, null, 0, 0, null, mining);
         if (changed != (before != events.size())) throw new AssertionError("wrong flush result");
     }
 

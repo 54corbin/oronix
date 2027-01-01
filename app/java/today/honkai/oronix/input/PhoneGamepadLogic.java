@@ -141,6 +141,7 @@ public final class PhoneGamepadLogic {
     }
 
     private final PhoneGamepadOutput output;
+    private final PhoneGyroLogic gyro;
     private final MinecraftGamepadLogic minecraft;
     private final MinecraftLookLogic minecraftLook, keyboardLook;
     private MinecraftLookLogic look;
@@ -155,6 +156,7 @@ public final class PhoneGamepadLogic {
     public PhoneGamepadLogic(Sink sink, KeyboardMouse keyboardMouse, PhoneProfiles profiles,
                              PhoneGamepadEditor.Store store) {
         output = new PhoneGamepadOutput(sink, keyboardMouse);
+        gyro = new PhoneGyroLogic(keyboardMouse);
         minecraft = new MinecraftGamepadLogic(keyboardMouse);
         for (Control c : Control.values()) anchors[c.ordinal()] = new Pad(c.name(), c);
         minecraftLook = new MinecraftLookLogic(keyboardMouse, pad(Control.RIGHT_STICK));
@@ -248,6 +250,30 @@ public final class PhoneGamepadLogic {
     }
 
     public PhoneGamepadEditor editor() { return editor; }
+
+    public boolean acceptsGyro() {
+        return target > 0 && width > 0 && height > 0 && !editor.active();
+    }
+
+    /** Zero sensitivity disarms the sensor without releasing any touch-owned channels. */
+    public void configureGyro(float sensitivity, boolean invertY) {
+        if (gyro.configure(sensitivity, invertY)) flush();
+    }
+
+    public void gyroSample(long nanos, int rotation, float wx, float wy) {
+        if (!acceptsGyro() || isScrolling()) return;
+        if (gyro.sample(target, gamepad(), nanos, rotation, wx, wy)) flush();
+    }
+
+    /** Return the next stick expiry delay, or zero if no timer is needed. */
+    public long expireGyro(long nowNanos) {
+        if (!gyro.deflected()) return 0;
+        long delay = gyro.remainingNanos(nowNanos);
+        if (delay > 0) return delay;
+        gyro.reset();
+        flush();
+        return 0;
+    }
 
     public void aimFrame(long frameNanos) {
         if (hasLook() && target > 0) look.frame(target, frameNanos);
@@ -435,7 +461,9 @@ public final class PhoneGamepadLogic {
         Pad area = pad(Control.RIGHT_STICK);
         // A drag from an action button can aim, but must not become half of a scroll.
         if (!hasLook() || !area.contains(x, y) || owner(area.pointer) != null) return false;
-        return look.down(id, x, y, isMinecraft());
+        boolean claimed = look.down(id, x, y, isMinecraft());
+        if (look.scrolling()) gyro.reset();
+        return claimed;
     }
 
     public void move(int id, float x, float y) {
@@ -492,6 +520,12 @@ public final class PhoneGamepadLogic {
     }
 
     public void cancel() {
+        gyro.reset();
+        cancelTouches();
+    }
+
+    /** Starting or finishing a finger stream must not center an independent gyro turn. */
+    public void cancelTouches() {
         editor.cancelDrag();
         if (hasLook()) look.cancel();
         for (Pad p : visible) p.release();
@@ -505,7 +539,9 @@ public final class PhoneGamepadLogic {
         if (isMinecraft()) changed |= minecraft.scrollHotbar(target, pad(Control.HOTBAR));
         output.begin();
         for (Pad p : visible) if (p.pressed() && p.hold()) output.hold(p.binding);
-        return output.flush(target, gamepad(), pad(Control.LEFT_STICK), pad(Control.RIGHT_STICK),
+        Pad right = pad(Control.RIGHT_STICK);
+        return output.flush(target, gamepad(), pad(Control.LEFT_STICK),
+            right.dx() + gyro.stickX(), right.dy() + gyro.stickY(),
             pad(Control.DPAD), look.mining()) || changed;
     }
 }

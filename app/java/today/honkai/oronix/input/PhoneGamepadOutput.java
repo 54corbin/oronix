@@ -36,7 +36,7 @@ final class PhoneGamepadOutput {
         }
     }
 
-    boolean flush(int winId, boolean gamepad, Pad left, Pad right, Pad hat, boolean mining) {
+    boolean flush(int winId, boolean gamepad, Pad left, float rightX, float rightY, Pad hat, boolean mining) {
         boolean changed;
         if (gamepad) {
             List<PhoneBinding> buttons = PhoneBinding.options(true);
@@ -46,8 +46,10 @@ final class PhoneGamepadOutput {
             }
             axis(GamepadLogic.GP_ABS_X, GamepadLogic.normalizeStick(dx(left)));
             axis(GamepadLogic.GP_ABS_Y, GamepadLogic.normalizeStick(dy(left)));
-            axis(GamepadLogic.GP_ABS_RX, GamepadLogic.normalizeStick(dx(right)));
-            axis(GamepadLogic.GP_ABS_RY, GamepadLogic.normalizeStick(dy(right)));
+            // The thumb and gyro share one circular stick. Preserve direction at full throw.
+            float length = Math.max(1f, (float) Math.hypot(rightX, rightY));
+            axis(GamepadLogic.GP_ABS_RX, GamepadLogic.normalizeStick(rightX / length));
+            axis(GamepadLogic.GP_ABS_RY, GamepadLogic.normalizeStick(rightY / length));
             axis(GamepadLogic.GP_ABS_HAT0X, (int) dx(hat));
             axis(GamepadLogic.GP_ABS_HAT0Y, (int) dy(hat));
             changed = count != 0;
