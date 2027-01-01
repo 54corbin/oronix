@@ -88,8 +88,33 @@ final class PhoneGamepadTools implements PhoneGamepadEditorBar.Host {
             entries.add(new PhoneProfileDialog.Entry(s.id, name(s), presetName(s), profiles.isDefault(s)));
         }
         long selection = editor.selectionVersion();
-        track(PhoneProfileDialog.show(activity, entries, editor.current().id, new PhoneProfileDialog.Host() {
-            private boolean current() { return selection == editor.selectionVersion(); }
+        String appKey = pad.appKey();
+        String appLabel = pad.appLabel();
+        int boundId = pad.boundProfileId();
+        int unavailable = !writable ? S.pad_editor_readonly : appKey.isEmpty() ? S.pad_profile_unknown_app
+            : !pad.canBindProfile() ? S.pad_profile_bindings_full : 0;
+        track(PhoneProfileDialog.show(activity, entries, editor.current().id, appLabel, boundId,
+                unavailable, editor.bindingCount(), new PhoneProfileDialog.Host() {
+            private boolean current() {
+                return selection == editor.selectionVersion() && appKey.equals(pad.appKey()) && pad.window() > 0;
+            }
+
+            @Override public void chooseBinding() {
+                if (current() && ready() && unavailable == 0) {
+                    track(PhoneProfileDialog.chooseBinding(activity, entries, appLabel, boundId, this::bind));
+                }
+            }
+            @Override public void bind(int id) {
+                if (!current() || !ready() || unavailable != 0) return;
+                boolean started = editor.bindProfile(appKey, id, success -> {
+                    if (!current() || !ready()) return;
+                    if (success) {
+                        changed();
+                        notifyUser(id == 0 ? S.pad_profile_unbound : S.pad_profile_bound);
+                    } else notifyUser(S.pad_editor_failed);
+                });
+                if (!started) notifyUser(S.pad_editor_failed);
+            }
 
             @Override public void select(int id) {
                 if (current() && ready() && pad.selectProfile(id)) changed();

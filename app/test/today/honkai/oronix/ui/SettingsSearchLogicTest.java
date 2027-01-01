@@ -372,7 +372,9 @@ public final class SettingsSearchLogicTest {
                     && SettingsSearchLogic.search("本机手柄", cat).equals(phone),
                 "[" + tag + "] both phone controls lead to the same entry");
             for (String query : new String[]{ "本机窗口与桌面", "Local windows and desktop",
-                    "Oronix 投屏", "Oronix projection", "方案与布局", "Profiles and layout" }) {
+                    "Oronix 投屏", "Oronix projection", "方案与布局", "Profiles and layout",
+                    "绑定到当前应用", "解除绑定 手柄方案", "游戏绑定", "bind to current app",
+                    "per-game profile", "unbind profile", "automatic profile selection" }) {
                 check(SettingsSearchLogic.search(query, cat).equals(phone),
                     "[" + tag + "] same phone gamepad entry for " + query);
             }

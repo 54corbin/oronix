@@ -415,6 +415,8 @@ public final class SettingsSearchLogic {
                 + "minecraft java 我的世界 fullscreen swipe look swipe anywhere right stick sensitivity hotbar stick items confirm mouse click "
                 + "two-finger two finger scroll mouse wheel long press hold attack mine mining left click "
                 + "standard general keyboard and mouse profiles custom buttons mapping shared actions chords binding "
+                + "bind to current app change binding unbind profile app binding per-app per-game automatic profile selection "
+                + "绑定到当前应用 更改绑定 解除绑定 应用绑定 游戏绑定 绑定方案 自动切换方案 自动选择方案 "
                 + "操控方案 手柄方案 标准手柄 通用键鼠 个人方案 添加按钮 关联动作 共享动作 键位映射 按键映射 组合键 "
                 + "双指滑动 双指滚轮 双指滚动 快捷栏 单指长按攻击 长按挖掘 鼠标左键 "
                 + "edit layout button size opacity reset 全屏手柄 投屏手柄 MC专属手柄 滑动视角 视角移动 全屏滑动转向 整屏滑动 "

@@ -10,6 +10,7 @@ import android.widget.TextView;
 
 import java.util.List;
 import java.util.function.BiPredicate;
+import java.util.function.IntConsumer;
 
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
@@ -38,6 +39,8 @@ final class PhoneProfileDialog {
     }
 
     interface Host {
+        void chooseBinding();
+        void bind(int id);
         void select(int id);
         void copy();
         void blank(boolean gamepad);
@@ -49,9 +52,42 @@ final class PhoneProfileDialog {
         return I18n.t(gamepad ? S.pad_profile_standard : minecraft ? S.ext_minecraft : S.pad_profile_keyboard);
     }
 
-    static UiKit.StyledDialog show(Activity activity, List<Entry> entries, int selectedId, Host host) {
+    static UiKit.StyledDialog show(Activity activity, List<Entry> entries, int selectedId, String appLabel,
+                                    int boundId, int unavailable, int bindingCount, Host host) {
         UiKit.Palette p = new UiKit.Palette(UiKit.isDark(activity));
         UiKit.StyledDialog dialog = UiKit.detailDialog(activity, p, I18n.t(S.pad_profile_title), 0.52f);
+        String summary = appLabel;
+        for (Entry entry : entries) {
+            if (entry.id == boundId) summary = I18n.t(S.pad_profile_bound_to, appLabel, entry.name);
+        }
+        FormBuilder.CardBuilder binding = dialog.addActionCard(p, 0);
+        binding.action(I18n.t(boundId == 0 ? S.pad_profile_bind : S.pad_profile_change_binding),
+            summary, false, unavailable == 0 ? host::chooseBinding : null);
+        if (unavailable != 0) dialog.addInfoText(p, I18n.t(unavailable));
+        if (boundId != 0 && unavailable == 0) {
+            binding.action(I18n.t(S.pad_profile_unbind), I18n.t(S.pad_profile_auto), false, () -> host.bind(0));
+        }
+        dialog.addInfoText(p, I18n.t(S.pad_profile_temporary));
+        Entry active = addGroups(activity, p, dialog, entries, selectedId, host::select);
+        if (unavailable != S.pad_editor_readonly) addManagement(activity, p, dialog, active, bindingCount, host);
+        dialog.addCloseAction(p);
+        dialog.show();
+        return dialog;
+    }
+
+    static UiKit.StyledDialog chooseBinding(Activity activity, List<Entry> entries, String appLabel,
+                                             int boundId, IntConsumer bind) {
+        UiKit.Palette p = new UiKit.Palette(UiKit.isDark(activity));
+        UiKit.StyledDialog dialog = UiKit.detailDialog(activity, p, I18n.t(S.pad_profile_bind), 0.52f);
+        dialog.addInfoText(p, I18n.t(S.pad_profile_choose_binding, appLabel));
+        addGroups(activity, p, dialog, entries, boundId, bind);
+        dialog.addCancelAction(p);
+        dialog.show();
+        return dialog;
+    }
+
+    private static Entry addGroups(Activity activity, UiKit.Palette p, UiKit.StyledDialog dialog,
+                                   List<Entry> entries, int selectedId, IntConsumer select) {
         Entry active = null;
         // Keyboard profiles have no title detector. Make their default just as easy to reach.
         for (int section : new int[] {S.pad_profile_pinned, S.pad_profile_builtin, S.pad_profile_personal}) {
@@ -67,9 +103,14 @@ final class PhoneProfileDialog {
                 View marker = entry.isDefault ? UiKit.pill(activity, I18n.t(S.pad_profile_default),
                     p.accentSoft, p.accentText, 0, 24, 12f, 12f) : null;
                 group.option(entry.name, entry.id < 0 ? null : entry.preset, selected, marker,
-                    () -> host.select(entry.id));
+                    () -> select.accept(entry.id));
             }
         }
+        return active;
+    }
+
+    private static void addManagement(Activity activity, UiKit.Palette p, UiKit.StyledDialog dialog,
+                                      Entry active, int bindingCount, Host host) {
         dialog.body().addView(UiKit.sectionHeader(activity, p, I18n.t(S.pad_profile_create)));
         FormBuilder.CardBuilder actions = dialog.addActionCard(p, 0);
         if (active != null) actions.action(I18n.t(S.pad_profile_copy), active.name, false, host::copy);
@@ -79,18 +120,16 @@ final class PhoneProfileDialog {
             int label = active.id < 0 ? S.pad_profile_restore : S.pad_profile_set_default;
             dialog.addActionCard(p, 10).action(I18n.t(label), active.name, false, host::setDefault);
         }
-        if (active != null && active.id > 0) addDelete(activity, p, dialog, active.name, host);
-        dialog.addCloseAction(p);
-        dialog.show();
-        return dialog;
+        if (active != null && active.id > 0) addDelete(activity, p, dialog, active.name, bindingCount, host);
     }
 
     // Replace the contents, not the window: the host can always dismiss the same dialog.
     private static void addDelete(Activity activity, UiKit.Palette p, UiKit.StyledDialog dialog,
-                                  String name, Host host) {
+                                  String name, int bindingCount, Host host) {
         LinearLayout body = dialog.body();
-        TextView question = UiKit.text(activity, I18n.t(S.pad_profile_confirm_delete, name),
-            15f, p.textPrimary, UiKit.SANS);
+        String message = I18n.t(S.pad_profile_confirm_delete, name);
+        if (bindingCount > 0) message += "\n" + I18n.t(S.pad_profile_delete_bindings, bindingCount);
+        TextView question = UiKit.text(activity, message, 15f, p.textPrimary, UiKit.SANS);
         question.setVisibility(View.GONE);
         body.addView(question);
         LinearLayout confirm = dialog.addDangerAction(p, I18n.t(S.common_delete), () -> {
