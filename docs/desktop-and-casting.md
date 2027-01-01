@@ -116,7 +116,11 @@ In Tilt mode, watch the **tilt indicator** near the top of the gamepad. While th
 
 **Standard gamepad** profiles combine gyro aim with your thumb on the right stick. **Minecraft** and **General keyboard and mouse** profiles move the menu cursor. If a game locks the pointer, holding a tilt keeps turning the camera. Swipe-to-look can stay off. Two-finger scrolling pauses gyro aim.
 
-You can also select the mode, adjust sensitivity (0.5× to 2.5×, default 1×) or invert the Y axis in **Settings → Gamepad → Motion controls**. Aiming pauses while the toolbar or layout editor is open or the game loses focus. If the sensor is unavailable, Oronix turns the switch off and shows a message. Touch controls still work.
+**Long-press the gyroscope icon** to adjust aim speed on any screen. If the toolbar has room, you can also tap the current multiplier. **Settings → Gamepad → Motion controls → Gyro aim speed** opens the same slider.
+
+Drag the slider from **0.1× to 5×**, tap **+ / −** for 0.05× steps, or reset to **1×**. Tap **Save** to apply. Both modes and all profiles share this speed on the phone and during projection. Your previous sensitivity carries over. Speed affects gyro input to the right stick and mouse, not touch controls or the safe zone.
+
+**Motion controls** also lets you switch modes or invert the Y axis. Aiming pauses while the toolbar or layout editor is open or the game loses focus. If the sensor is unavailable, Oronix turns the switch off and shows a message. Touch controls still work.
 
 ### Portals & Android File Access
 
