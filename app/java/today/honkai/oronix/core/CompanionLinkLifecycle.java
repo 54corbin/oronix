@@ -14,7 +14,7 @@ public final class CompanionLinkLifecycle<S> {
     interface Driver<S> {
         boolean permitted();
         boolean hasDemand();
-        boolean bind(Binding binding);
+        void bind(Binding binding);
         void unbind();
         void connected(S session);
         void retired(S old);
@@ -131,13 +131,34 @@ public final class CompanionLinkLifecycle<S> {
             cancelIdle();
             if (binding != null || retry != null) return;
             binding = new Binding();
-            if (!driver.bind(binding)) disable();
+            driver.bind(binding);
         }
+    }
+
+    /** An explicit refresh needs a local update while waiting. Unbind already notifies. */
+    S refresh(Runnable offline) {
+        Binding previous = binding;
+        reconcile();
+        S session = active();
+        if (session == null && (previous == null || binding != null)) offline.run();
+        return session;
+    }
+
+    /** Recheck the original request on main when package verification finishes. */
+    boolean mayBind(Binding source) {
+        if (source != binding) return false;
+        if (!driver.permitted()) {
+            disable();
+            return false;
+        }
+        if (needed()) return true;
+        releaseBinding(detach());
+        return false;
     }
 
     Slot<S> connected(Binding source) {
         if (source != binding) return null;
-        retireSlot();
+        retire(detach());
         synchronized (this) {
             current = new Slot<>();
             return current;
@@ -166,7 +187,7 @@ public final class CompanionLinkLifecycle<S> {
 
     void disconnected(Binding source) {
         if (source == binding) {
-            retireSlot();
+            retire(detach());
             checkIdle();
         }
     }
@@ -177,7 +198,7 @@ public final class CompanionLinkLifecycle<S> {
 
     void lost(Binding source) {
         if (source != binding) return;
-        releaseBinding();
+        releaseBinding(detach());
         if (!needed() || !driver.permitted() || attempts >= 3) {
             disable();
             return;
@@ -195,11 +216,14 @@ public final class CompanionLinkLifecycle<S> {
     void disable() {
         cancelRetry();
         attempts = 0;
+        Slot<S> old;
         synchronized (this) {
+            // Admission must see the waiting queue and registration retire together.
+            old = detach();
             for (Operation<S> op : waiting) op.assign(null);
             waiting.clear();
         }
-        releaseBinding();
+        releaseBinding(old);
     }
 
     private synchronized Slot<S> detach() {
@@ -208,16 +232,15 @@ public final class CompanionLinkLifecycle<S> {
         return old;
     }
 
-    private void retireSlot() {
-        Slot<S> old = detach();
+    private void retire(Slot<S> old) {
         if (old != null) driver.retired(old.session);
     }
 
-    private void releaseBinding() {
+    private void releaseBinding(Slot<S> old) {
         cancelIdle();
         if (binding == null) return;
         binding = null;
-        retireSlot();
+        retire(old);
         driver.unbind();
     }
 
@@ -237,9 +260,7 @@ public final class CompanionLinkLifecycle<S> {
                     if (busy()) return;
                     old = detach();
                 }
-                binding = null;
-                if (old != null) driver.retired(old.session);
-                driver.unbind();
+                releaseBinding(old);
             }
         };
         driver.delay(idle, 5_000L);

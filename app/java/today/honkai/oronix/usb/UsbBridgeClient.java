@@ -81,10 +81,13 @@ public final class UsbBridgeClient {
         private long issued, applied;
         private UsbBridgeProtocol.ListDevicesReply snapshot;
 
-        UsbSession(UsbBridgeProtocol.ServiceProxy proxy, UsbBridgeProtocol.RegisterReply reply) {
+        UsbSession(UsbBridgeProtocol.ServiceProxy proxy, int token) {
             this.proxy = proxy;
-            token = reply.sessionToken;
-            snapshot = new UsbBridgeProtocol.ListDevicesReply(reply.statusFlags, null);
+            this.token = token;
+        }
+
+        @Override public void initialize() throws RemoteException {
+            snapshot = proxy.listDevices(token);
         }
 
         @Override public void unregister() throws RemoteException { proxy.unregisterSession(token); }
@@ -157,12 +160,12 @@ public final class UsbBridgeClient {
                 UsbBridgeProtocol.RegisterReply reply = proxy.registerSession(new Callback(peer));
                 if (reply == null || reply.protocolVersion != UsbBridgeLogic.PROTOCOL_VERSION
                         || reply.sessionToken <= 0) return null;
-                return new UsbSession(proxy, reply);
+                return new UsbSession(proxy, reply.sessionToken);
             };
         }
 
         @Override public void connected(UsbSession session) {
-            // Refresh after publication so a device change during registration cannot be lost.
+            // Catch hot-plug events between the first LIST and publication of the callback.
             refresh(session, UsbBridgeLogic.REASON_REFRESH);
         }
         @Override public void retired(UsbSession old) { old.cancelPermissions(); }
@@ -219,10 +222,8 @@ public final class UsbBridgeClient {
 
     public void refreshDevices(Context ctx) {
         transport.onMain(() -> {
-            transport.reconcile(ctx);
-            UsbSession s = transport.active();
+            UsbSession s = transport.refresh(ctx, () -> notifyListeners(UsbBridgeLogic.REASON_REFRESH));
             if (s != null) refresh(s, UsbBridgeLogic.REASON_REFRESH);
-            else notifyListeners(UsbBridgeLogic.REASON_REFRESH);
         });
     }
 

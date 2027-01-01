@@ -241,10 +241,8 @@ public final class ApiBridgeClient {
 
     public void refreshStatus(Context ctx) {
         transport.onMain(() -> {
-            transport.reconcile(ctx);
-            ApiSession s = transport.active();
+            ApiSession s = transport.refresh(ctx, this::notifyListeners);
             if (s != null) refresh(s);
-            else notifyListeners();
         });
     }
 
@@ -359,7 +357,7 @@ public final class ApiBridgeClient {
                 deliverImmediateError(listener, ApiBridgeLogic.ERR_INVALID_ARGS, "Invalid method name");
                 return null;
             }
-            Context c = ctx.getApplicationContext();
+            Context c = ctx != null ? ctx.getApplicationContext() : null;
             if (c == null || !PrefsStore.isApiBridgeEnabled(c)) {
                 deliverImmediateError(listener, ApiBridgeLogic.ERR_DISABLED, "API Bridge disabled in Oronix");
                 return null;

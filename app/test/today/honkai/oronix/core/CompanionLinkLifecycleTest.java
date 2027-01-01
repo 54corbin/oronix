@@ -32,18 +32,20 @@ public final class CompanionLinkLifecycleTest {
 
         public boolean permitted() { return enabled; }
         public boolean hasDemand() { return host != null; }
-        public boolean bind(Binding b) {
+        public void bind(Binding b) {
             check(binding == null, "overlapping system bindings");
             binding = b;
-            return accepts;
+            if (!accepts) state.rejected(b);
         }
         public void unbind() {
+            check(!Thread.holdsLock(state), "unbind under handoff lock");
             check(binding != null, "double release");
             binding = null;
             unbinds++;
         }
         public void connected(Session s) { s.host = host; }
         public void retired(Session old) {
+            check(!Thread.holdsLock(state) && state.active() == null, "retired before detach");
             if (old != null) {
                 cancelled += old.pending.size();
                 old.pending.clear();
@@ -87,15 +89,20 @@ public final class CompanionLinkLifecycleTest {
     private static void disableWhileWaiting() throws Exception {
         Link l = new Link();
         FutureTask<Operation<Session>> first = l.request();
+        Binding verifying = l.binding;
         l.enabled = false;
         l.state.reconcile();
         check(first.get(2, TimeUnit.SECONDS) == null, "disable must wake immediately");
         l.enabled = true;
         FutureTask<Operation<Session>> second = l.request();
+        check(!l.state.mayBind(verifying) && l.state.mayBind(l.binding), "stale package check");
+        Slot<Session> registering = l.state.connected(l.binding);
         l.state.disable();
+        check(!l.state.owns(registering) && second.get(2, TimeUnit.SECONDS) == null,
+            "disable left a registration or waiter live");
         FutureTask<Operation<Session>> third = l.request();
+        l.state.publish(registering, new Session());
         Session live = l.connect();
-        check(second.get(2, TimeUnit.SECONDS) == null, "old request inherited new session");
         try (Operation<Session> op = third.get(2, TimeUnit.SECONDS)) {
             check(op.session() == live, "new request lost");
         }
@@ -206,6 +213,16 @@ public final class CompanionLinkLifecycleTest {
 
     private static void replaceHost() {
         Link l = new Link();
+        List<String> updates = new ArrayList<>();
+        Runnable offline = () -> updates.add(l.host);
+        l.state.refresh(offline);
+        l.host = "desktop";
+        l.state.refresh(offline);
+        check(updates.size() == 2, "offline or connecting refresh was silent");
+        l.host = null;
+        l.state.reconcile();
+        check(!l.state.mayBind(l.binding) && l.binding == null && l.timer == null,
+            "verification woke companion after host left");
         l.host = "desktop";
         l.state.reconcile();
         Slot<Session> slot = l.state.connected(l.binding);
@@ -214,9 +231,14 @@ public final class CompanionLinkLifecycleTest {
         Session s = new Session();
         l.state.publish(slot, s);
         check("recorder".equals(s.host), "published obsolete host");
+        check(l.state.refresh(offline) == s, "refresh lost the active session");
         l.state.disconnected(l.binding);
         l.connect();
         check(!l.state.owns(slot), "old host callback still accepted");
+        l.enabled = false;
+        int before = l.unbinds;
+        l.state.refresh(offline);
+        check(l.unbinds == before + 1 && updates.size() == 2, "duplicate update on sync or unbind");
     }
 
     public static void main(String[] args) throws Exception {

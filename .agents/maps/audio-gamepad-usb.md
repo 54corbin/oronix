@@ -40,7 +40,7 @@ Pulse and Gamepad use `SharedServiceLease` directly. `UsbServer` and `ApiServer`
 
 ## Companion connections
 
-`CompanionLinkLifecycle` owns demand, system bindings and session identity. `CompanionBinderTransport` serializes registration and unregister per companion. Disconnect retires the current registration even when the binding survives. An operation keeps the link in use from admission through completion. Attach USB permission waiters to their exact session before sending. Disable cancels waiters and operations without dropping persistent listeners. Never replay submitted calls.
+Publish the USB session only after the first device list arrives. An empty list means no devices and can remove guest VFS entries. Refresh after publication to catch hot-plug events during registration. Attach permission waiters to their exact session before sending. Only a prompt needs a callback.
 
 ## Verification
 

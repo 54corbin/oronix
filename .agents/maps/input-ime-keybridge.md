@@ -27,7 +27,7 @@
 
 `app/java/today/honkai/oronix/input/KeyBridgeProtocol.java` defines the frozen contract with `today.honkai.oronix.keybridge` (versionCode ≥27). Keep Accessibility in the separate, same-cert, zero-permission companion UID with no INTERNET and `canRetrieveWindowContent=false`. The main Manifest and APK may query the package but cannot declare `BIND_ACCESSIBILITY_SERVICE` or `AccessibilityService`.
 
-- Verify both peers **before reading Parcel bytes**. Require a single-package UID, `checkSignatures` and symmetric SHA-256 comparison with `MessageDigest.isEqual` under cleared calling identity.
+- Check the calling UID **before reading Parcel bytes**. Authenticate each peer under cleared calling identity using exclusive UID ownership, `checkSignatures` and SHA-256 comparison with `MessageDigest.isEqual`. A verified callback UID belongs to one registration. Host focus updates must not repeat package verification.
 - The companion enforces `maxAllowedScope` (default `SCOPE_SHORTCUTS`). Reject lockscreen, screen-off and invalid window IDs. Allow `SCOPE_ALL` only fullscreen and downgrade in multi-window. Keep the leaf lock clear of Binder and framework calls.
 - Use the shared companion transport. Snapshot host state on main and resync the current host after registration or settings import. Run registration and status queries off main. Enforce monotonic key sequence and reject events older than the active host attachment. Send 60-byte primitive key payloads with `FLAG_ONEWAY`.
 - Validate at most eight custom rules and keycodes ≤1024. Preserve 32-slot stuck-key protection and clean up on Binder death, unbind and destroy.

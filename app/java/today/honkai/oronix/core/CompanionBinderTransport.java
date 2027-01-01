@@ -17,6 +17,8 @@ import today.honkai.oronix.core.CompanionLinkLifecycle.Slot;
 /** One independent main queue owner and serial IPC queue per companion. */
 public final class CompanionBinderTransport<S extends CompanionBinderTransport.Session> {
     public interface Session {
+        /** Load required state on the IPC queue after taking ownership, before publication. */
+        default void initialize() throws RemoteException {}
         void unregister() throws RemoteException;
     }
 
@@ -89,6 +91,11 @@ public final class CompanionBinderTransport<S extends CompanionBinderTransport.S
         link.reconcile();
     }
 
+    public S refresh(Context ctx, Runnable offline) {
+        if (ctx != null) app = ctx.getApplicationContext();
+        return link.refresh(offline);
+    }
+
     public Operation<S> acquire(Context ctx, long timeoutMs) {
         if (Looper.myLooper() == main.getLooper()) return null;
         app = ctx.getApplicationContext();
@@ -97,37 +104,56 @@ public final class CompanionBinderTransport<S extends CompanionBinderTransport.S
 
     public void failed(S session) {
         main.post(() -> {
-            if (session == active() && connection != null) link.lost(connection.binding);
+            if (session == active() && connection != null) connection.lost("session IPC failed");
         });
     }
 
+    private void event(String message) {
+        AppLogStore.append("", AppLogStore.CAT_EVENT, logSource, message);
+    }
+
     private int verifiedUid() {
-        CompanionPackageVerifier.VerifiedPackage pkg =
-            CompanionPackageVerifier.verifySameSignaturePackage(app, component.getPackageName());
-        return pkg.isOk() ? pkg.uid : -1;
+        try {
+            CompanionPackageVerifier.VerifiedPackage pkg =
+                CompanionPackageVerifier.verifySameSignaturePackage(app, component.getPackageName());
+            return pkg.isOk() ? pkg.uid : -1;
+        } catch (RuntimeException unavailable) {
+            // A failed package query must also settle the pending binding on main.
+            return -1;
+        }
     }
 
     private final class Driver implements CompanionLinkLifecycle.Driver<S> {
         @Override public boolean permitted() {
-            return app != null && protocol.enabled(app)
-                && (connection == null || connection.uid == verifiedUid());
+            return app != null && protocol.enabled(app);
         }
         @Override public boolean hasDemand() { return protocol.hasDemand(); }
         @Override public void post(Runnable task) { main.post(task); }
         @Override public void delay(Runnable task, long ms) { main.postDelayed(task, ms); }
         @Override public void cancel(Runnable task) { main.removeCallbacks(task); }
 
-        @Override public boolean bind(Binding binding) {
-            int uid = verifiedUid();
-            if (uid < 0) return false;
+        @Override public void bind(Binding binding) {
+            ipc.execute(() -> {
+                int uid = verifiedUid();
+                main.post(() -> bindVerified(binding, uid));
+            });
+        }
+
+        private void bindVerified(Binding binding, int uid) {
+            if (!link.mayBind(binding)) return;
+            if (uid < 0) {
+                event("Companion package verification failed before binding");
+                link.rejected(binding);
+                return;
+            }
             connection = new Connection(binding, uid);
             try {
-                return app.bindService(new Intent().setComponent(component), connection, Context.BIND_AUTO_CREATE);
+                if (app.bindService(new Intent().setComponent(component), connection, Context.BIND_AUTO_CREATE)) return;
+                event("bindService returned false");
             } catch (RuntimeException e) {
-                AppLogStore.append("", AppLogStore.CAT_EVENT, logSource,
-                    "bindService failed: " + e.getClass().getSimpleName());
-                return false;
+                event("bindService failed: " + e.getClass().getSimpleName());
             }
+            link.rejected(binding);
         }
 
         @Override public void unbind() {
@@ -165,7 +191,11 @@ public final class CompanionBinderTransport<S extends CompanionBinderTransport.S
         @Override public void onServiceConnected(ComponentName name, IBinder service) {
             Slot<S> slot = link.connected(binding);
             if (slot == null) return;
-            if (service == null || !protocol.enabled(app)) {
+            if (service == null) {
+                onNullBinding(name);
+                return;
+            }
+            if (!protocol.enabled(app)) {
                 link.rejected(binding);
                 return;
             }
@@ -176,18 +206,29 @@ public final class CompanionBinderTransport<S extends CompanionBinderTransport.S
                 Registration<S> registration = protocol.prepare(next);
                 ipc.execute(() -> next.register(registration));
             } catch (RemoteException | RuntimeException dead) {
-                link.lost(binding);
+                lost("connection setup failed: " + dead.getClass().getSimpleName());
             }
         }
 
         @Override public void onServiceDisconnected(ComponentName name) {
-            if (connection != this) return;
+            if (connection != this || endpoint == null) return;
+            event("Companion session lost (service disconnected)");
             link.disconnected(binding);
             protocol.changed();
         }
 
-        @Override public void onBindingDied(ComponentName name) { link.lost(binding); }
-        @Override public void onNullBinding(ComponentName name) { link.rejected(binding); }
+        void lost(String reason) {
+            if (connection != this) return;
+            event("Companion session lost (" + reason + ")");
+            link.lost(binding);
+        }
+
+        @Override public void onBindingDied(ComponentName name) { lost("binding died"); }
+        @Override public void onNullBinding(ComponentName name) {
+            if (connection != this) return;
+            event("Companion returned a null binding");
+            link.rejected(binding);
+        }
     }
 
     private final class Endpoint implements Peer<S>, IBinder.DeathRecipient {
@@ -215,22 +256,45 @@ public final class CompanionBinderTransport<S extends CompanionBinderTransport.S
             synchronized (link) { return link.owns(slot) ? link.active() : null; }
         }
 
-        @Override public void binderDied() {
+        @Override public void binderDied() { lost("binder died"); }
+
+        private void lost(String reason) {
             main.post(() -> {
-                if (link.owns(slot)) link.lost(owner.binding);
+                if (link.owns(slot)) owner.lost(reason);
+            });
+        }
+
+        private void reject(String reason) {
+            main.post(() -> {
+                if (!link.owns(slot)) return;
+                event(reason);
+                link.rejected(owner.binding);
             });
         }
 
         void register(Registration<S> registration) {
             if (!link.owns(slot)) return;
             try {
-                if (verifiedUid() == owner.uid && link.owns(slot)) {
-                    registered = registration.register(service);
+                if (verifiedUid() != owner.uid) {
+                    reject("Companion package verification failed before registration");
+                    return;
                 }
+                if (!link.owns(slot)) return;
+                registered = registration.register(service);
+                if (registered == null) {
+                    reject("Companion rejected session registration");
+                    return;
+                }
+                // Retirement already owns the token if initialization fails or is interrupted.
+                if (!link.owns(slot)) return;
+                registered.initialize();
             } catch (SecurityException rejected) {
-                // A rejected registration is terminal for the current waiters.
+                reject(registered == null ? "Companion rejected session registration (SecurityException)"
+                    : "Companion rejected session initialization (SecurityException)");
+                return;
             } catch (RemoteException | RuntimeException failure) {
-                binderDied();
+                String action = registered == null ? "registerSession" : "session initialization";
+                lost(action + " failed: " + failure.getClass().getSimpleName());
                 return;
             }
             S result = registered;

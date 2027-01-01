@@ -12,6 +12,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import today.honkai.oronix.core.CompanionBinderTransport;
 import today.honkai.oronix.core.CompanionBinderTransport.Peer;
 import today.honkai.oronix.core.CompanionBinderTransport.Registration;
+import today.honkai.oronix.core.CompanionPackageVerifier;
 
 /**
  * Main-app client managing bound Binder IPC sessions with the standalone zero-network
@@ -210,6 +211,11 @@ public final class KeyBridgeClient {
         transport.reconcile(appCtx);
     }
 
+    private KeySession refreshMain(Context ctx) {
+        appCtx = ctx.getApplicationContext();
+        return transport.refresh(appCtx, this::notifyStatusListeners);
+    }
+
     public void addStatusListener(Context ctx, Runnable listener) {
         if (listener == null) return;
         transport.onMain(() -> {
@@ -228,8 +234,7 @@ public final class KeyBridgeClient {
     public void refreshStatus(Context ctx) {
         if (ctx == null) return;
         transport.onMain(() -> {
-            reconcileMain(ctx);
-            KeySession session = transport.active();
+            KeySession session = refreshMain(ctx);
             if (session == null) return;
             transport.update(session, () -> {
                 KeyBridgeProtocol.StatusReply reply = session.proxy.getStatus();
@@ -265,12 +270,14 @@ public final class KeyBridgeClient {
                 CompanionState.NOT_INSTALLED, false, false, false, false, false, false, false,
                 scope, requestedScope, 0, KeyBridgeLogic.SCOPE_OFF);
         }
-        boolean installed = KeyBridgeVerifier.isPackageInstalled(c, KeyBridgeLogic.COMPANION_PACKAGE);
-        boolean sigValid = installed
-            && KeyBridgeVerifier.verifyInstalledPackage(c, KeyBridgeLogic.COMPANION_PACKAGE);
+        CompanionPackageVerifier.VerifiedPackage pkg =
+            CompanionPackageVerifier.verifySameSignaturePackage(c, KeyBridgeLogic.COMPANION_PACKAGE);
+        boolean installed = pkg.status != CompanionPackageVerifier.Status.NOT_INSTALLED
+            && pkg.status != CompanionPackageVerifier.Status.INVALID_ARGS;
+        boolean sigValid = pkg.isOk();
         boolean enabled = sigValid && isServiceEnabledInSettings(c);
         KeySession session = transport.active();
-        boolean bound = session != null;
+        boolean bound = session != null && enabled && requestedScope != KeyBridgeLogic.SCOPE_OFF;
         int sf = bound ? session.statusFlags : 0;
         boolean a11yConn = (sf & KeyBridgeLogic.STATUS_A11Y_CONNECTED) != 0;
         boolean a11yConf = (sf & KeyBridgeLogic.STATUS_A11Y_CONFIRMED) != 0;
@@ -283,6 +290,8 @@ public final class KeyBridgeClient {
         CompanionState state;
         if (!installed) {
             state = CompanionState.NOT_INSTALLED;
+        } else if (pkg.status == CompanionPackageVerifier.Status.DISABLED) {
+            state = CompanionState.NOT_ENABLED;
         } else if (!sigValid) {
             state = CompanionState.SIGNATURE_MISMATCH;
         } else if (!enabled) {
@@ -336,12 +345,10 @@ public final class KeyBridgeClient {
     public void onConfigChanged(Context ctx) {
         if (ctx == null) return;
         transport.onMain(() -> {
-            reconcileMain(ctx);
-            KeySession session = transport.active();
-            if (session != null) {
-                pushHostStateMain(session, hostStateMain(), null);
-                notifyStatusListeners();
-            }
+            KeySession session = refreshMain(ctx);
+            if (session == null) return;
+            pushHostStateMain(session, hostStateMain(), null);
+            notifyStatusListeners();
         });
     }
 
