@@ -258,7 +258,7 @@ public final class SettingsSearchLogic {
         entries.add(new Entry(
             TARGET_EXT_DISPLAY, secWindow, I18n.t(S.main_set_ext_display),
             I18n.t(S.main_set_ext_display_short),
-            "external display monitor usb-c hdmi dp dex presentation projection oled dim resolution hidpi 1080p 4k stylus pen tablet 外接 显示器 投屏 扩展屏 分辨率 缩放 暗屏 数位板 手写笔"));
+            "external display monitor usb-c hdmi dp dex presentation projection oled dim resolution hidpi 1080p 4k stylus pen tablet 外接显示器 外接 显示器 投屏 扩展屏 分辨率 缩放 暗屏 数位板 手写笔"));
 
         /* 3. Input & Keyboard */
         entries.add(new Entry(
@@ -280,7 +280,7 @@ public final class SettingsSearchLogic {
         entries.add(new Entry(
             TARGET_GAMEPAD, secInput, I18n.t(S.main_set_gamepad),
             I18n.t(S.main_set_gamepad_sub),
-            "gamepad controller joystick evdev rumble vibration force feedback sdl bluetooth usb 手柄 控制器 摇杆 震动 力反馈"));
+            I18n.t(S.setsec_gamepad_sec_options) + " gamepad bridge 手柄桥接 controller joystick evdev rumble vibration force feedback sdl bluetooth usb 手柄 控制器 摇杆 震动 力反馈"));
 
         /* 4. Components, Drivers & Extensions */
         entries.add(new Entry(
@@ -393,7 +393,11 @@ public final class SettingsSearchLogic {
         entries.add(new Entry(
             TARGET_GAMEPAD, I18n.t(S.main_set_gamepad), I18n.t(S.setsec_gamepad_phone_title),
             I18n.t(S.setsec_gamepad_phone_profiles_title),
-            "phone gamepad touchpad controller virtual on-screen local desktop overlay floating rail projected projection external display "
+            I18n.t(S.setsec_gamepad_phone_local_title) + " "
+                + I18n.t(S.setsec_gamepad_phone_projection_title) + " "
+                + (I18n.isChinese() ? "Local windows and desktop Oronix projection Profiles and layout "
+                                    : "本机窗口与桌面 Oronix 投屏 方案与布局 ")
+                + "phone gamepad touchpad controller virtual on-screen overlay floating rail projected external display "
                 + "手机手柄 手机游戏手柄 虚拟手柄 虚拟游戏手柄 本机手柄 桌面手柄 悬浮手柄 悬浮条 投屏虚拟手柄 外屏手柄 外接显示器 触控板 "
                 + "minecraft java 我的世界 fullscreen swipe look swipe anywhere right stick sensitivity hotbar stick items confirm mouse click "
                 + "two-finger two finger scroll mouse wheel long press hold attack mine mining left click "
@@ -427,7 +431,7 @@ public final class SettingsSearchLogic {
         entries.add(new Entry(
             TARGET_INPUT_CONTROLS, grpInput, I18n.t(S.setsec_input_rail_title),
             I18n.t(S.setsec_input_rail_sec),
-            "modifier rail pill ctrl shift alt esc mmb middle click blender edge dock 修饰条 修饰键条 悬浮药丸 中键 停靠"));
+            "floating modifier rail 悬浮修饰键条 pill ctrl shift alt esc mmb middle click blender edge dock 修饰条 修饰键条 悬浮药丸 中键 停靠"));
         entries.add(new Entry(
             TARGET_INPUT_CONTROLS, grpInput, I18n.t(S.setsec_input_three_finger_title),
             I18n.t(S.setsec_input_gesture_sec),

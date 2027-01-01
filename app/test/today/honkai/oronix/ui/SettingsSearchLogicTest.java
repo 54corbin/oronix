@@ -214,6 +214,10 @@ public final class SettingsSearchLogicTest {
             { "麦克风", SettingsSearchLogic.TARGET_AUDIO },
             { "mic", SettingsSearchLogic.TARGET_AUDIO },
             { "音频焦点", SettingsSearchLogic.TARGET_AUDIO },
+            { "外接显示器", SettingsSearchLogic.TARGET_EXT_DISPLAY },
+            { "external display", SettingsSearchLogic.TARGET_EXT_DISPLAY },
+            { "悬浮修饰键条", SettingsSearchLogic.TARGET_INPUT_CONTROLS },
+            { "Floating Modifier Rail", SettingsSearchLogic.TARGET_INPUT_CONTROLS },
             { "外接", SettingsSearchLogic.TARGET_EXT_DISPLAY },
             { "投屏", SettingsSearchLogic.TARGET_EXT_DISPLAY },
             { "projection", SettingsSearchLogic.TARGET_EXT_DISPLAY },
@@ -337,6 +341,19 @@ public final class SettingsSearchLogicTest {
             check(SettingsSearchLogic.search("投屏手柄", cat).equals(phone)
                     && SettingsSearchLogic.search("本机手柄", cat).equals(phone),
                 "[" + tag + "] both phone controls lead to the same entry");
+            for (String query : new String[]{ "本机窗口与桌面", "Local windows and desktop",
+                    "Oronix 投屏", "Oronix projection", "方案与布局", "Profiles and layout" }) {
+                check(SettingsSearchLogic.search(query, cat).equals(phone),
+                    "[" + tag + "] same phone gamepad entry for " + query);
+            }
+            for (String query : new String[]{ "桌面", "desktop", "Oronix desktop" }) {
+                check(SettingsSearchLogic.search(query, cat).get(0) != phone.get(0),
+                    "[" + tag + "] phone gamepad should not outrank " + query);
+            }
+            for (String query : new String[]{ "手柄桥接", "Gamepad Bridge" }) {
+                check(I18n.t(S.main_set_gamepad).equals(SettingsSearchLogic.search(query, cat).get(0).title),
+                    "[" + tag + "] gamepad main entry for " + query);
+            }
             /* Multi-token bilingual queries */
             assertTopTarget(tag, cat, "外接 键盘", SettingsSearchLogic.TARGET_EXT_DISPLAY);
             assertTopTarget(tag, cat, "github token", SettingsSearchLogic.TARGET_NETWORK);
