@@ -1,7 +1,8 @@
 package today.honkai.oronix.input;
 
-import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Consumer;
 import today.honkai.oronix.input.PhoneGamepadLogic.Control;
 import today.honkai.oronix.input.PhoneGamepadLogic.Pad;
@@ -89,10 +90,23 @@ public final class PhoneGamepadEditor {
     }
 
     public boolean unchanged() {
-        return active() && draft.id == current.id && draft.look == current.look
-            && draft.actions.equals(current.actions)
-            && new ArrayList<>(draft.controls.values()).equals(new ArrayList<>(current.controls.values()))
-            && draft.wide.encode().equals(current.wide.encode()) && draft.tall.encode().equals(current.tall.encode());
+        if (!active() || draft.id != current.id || draft.look != current.look
+                || draft.actions.size() != current.actions.size() || draft.controls.size() != current.controls.size()) {
+            return false;
+        }
+        // A confirmed or reverted binding can be a new object with the same value.
+        for (Action a : draft.actions.values()) {
+            Action saved = current.actions.get(a.id);
+            if (saved == null || !a.name.equals(saved.name) || !a.binding.equals(saved.binding)) return false;
+        }
+        // Control order is also the hit-test order, so ordinary map equality is insufficient.
+        Iterator<Element> original = current.controls.values().iterator();
+        for (Element e : draft.controls.values()) {
+            Element saved = original.next();
+            if (e != saved && (!e.id.equals(saved.id) || !e.label.equals(saved.label) || e.hold != saved.hold
+                    || !Objects.equals(e.direct, saved.direct) || !Objects.equals(e.actionId, saved.actionId))) return false;
+        }
+        return draft.wide.encode().equals(current.wide.encode()) && draft.tall.encode().equals(current.tall.encode());
     }
 
     public String suggestName(String base) {
@@ -207,7 +221,7 @@ public final class PhoneGamepadEditor {
         } else if (actionId != null) {
             Action action = draft.actions.get(actionId);
             if (action == null || (!binding.allowsHold() && users(actionId, id, true) > 0)) return false;
-            draft.actions.put(actionId, new Action(actionId, action.name, binding));
+            if (!action.binding.equals(binding)) draft.actions.put(actionId, new Action(actionId, action.name, binding));
         }
         draft.controls.put(id, new Element(id, label, hold, actionId == null ? binding : null, actionId));
         rebuild(id);
@@ -226,13 +240,13 @@ public final class PhoneGamepadEditor {
 
     public boolean duplicate() {
         if (!canAdd() || selected == null || selected.binding() == null) return false;
-        String source = selected.id;
-        if (!button(null, selected.label(), selected.hold(), selected.binding(), selected.actionId(), null)) return false;
-        for (PhoneGamepadLayout l : new PhoneGamepadLayout[]{draft.wide, draft.tall}) {
-            l.setOpacity(selected.id, l.opacity(source));
-            l.setSize(selected.id, l.size(source));
-        }
-        pad.arrange();
+        Element source = draft.controls.get(selected.id);
+        String id = freeId(draft.controls, "b");
+        draft.controls.put(id, new Element(id, source.label, source.hold, source.direct, source.actionId));
+        // Place once per orientation, with the final dimensions and the same action link.
+        draft.wide.copyStyle(source.id, id);
+        draft.tall.copyStyle(source.id, id);
+        rebuild(id);
         overlap = !pad.positionNew(selected, layout);
         return true;
     }

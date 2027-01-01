@@ -86,6 +86,14 @@ public final class PhoneGamepadLayout {
 
     private Setting edit(String c) { return settings.computeIfAbsent(c, key -> new Setting()); }
 
+    void copyStyle(String from, String to) {
+        Setting source = settings.get(from);
+        if (source == null) return;
+        Setting copy = edit(to);
+        copy.size = source.size;
+        copy.opacity = source.opacity;
+    }
+
     public void move(String c, float xFraction, float yFraction) {
         if (!Float.isFinite(xFraction) || !Float.isFinite(yFraction)) return;
         Setting s = edit(c);

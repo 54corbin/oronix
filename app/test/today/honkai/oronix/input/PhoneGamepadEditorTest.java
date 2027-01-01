@@ -103,6 +103,57 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
         check(writes == 0, "mere selection must not pin adaptive coordinates");
     }
 
+    private void unchangedMappings() {
+        open(false);
+        editor.begin();
+        PhoneBinding original = a.binding();
+        check(editor.button(a.id, a.label(), a.hold(), original, null, null), "confirm binding");
+        check(editor.unchanged(), "confirming an unchanged preset must not create a copy");
+        check(editor.button(a.id, "Fire", false, PhoneBinding.pad(Control.B.key), null, null), "rebind");
+        check(!editor.unchanged(), "changed mapping");
+        check(editor.button(a.id, "", true, original, null, null) && editor.unchanged(), "undo mapping");
+        editor.front();
+        check(!editor.unchanged(), "draw order affects hit testing");
+        editor.cancel();
+
+        editor.begin();
+        check(editor.button(a.id, "", true, original, null, "Jump"), "link action");
+        save();
+        editor.begin();
+        check(editor.button(a.id, "", true, PhoneBinding.pad(Control.B.key), a.actionId(), null), "edit link");
+        check(!editor.unchanged(), "linked binding counts even without control changes");
+        check(editor.button(a.id, "", true, original, a.actionId(), null) && editor.unchanged(), "undo linked mapping");
+        save();
+        check(writes == 1, "only the new action was written");
+    }
+
+    private void duplicateStyle() {
+        open(false);
+        editor.beginBlank(true);
+        PhoneBinding fire = PhoneBinding.pad(Control.RT.key);
+        check(editor.button(null, "Fire", false, fire, null, null), "create free button");
+        String original = editor.selected().id;
+        editor.setSize(150);
+        editor.setOpacity(75);
+        pad.layout(900, 1600, 1);
+        editor.select(original);
+        editor.setSize(60);
+        editor.setOpacity(35);
+        check(editor.duplicate() && !editor.overlap(), "duplicate fits both orientations");
+        String copy = editor.selected().id;
+        for (boolean wide : new boolean[]{false, true}) {
+            if (wide) pad.layout(1600, 900, 1);
+            editor.select(copy);
+            Pad first = pad.find(original), second = editor.selected();
+            check(first != second && !first.contains(second.x(), second.y()), "independent placement");
+            check(fire.equals(second.binding()) && !second.hold() && second.label().equals("Fire"), "same mapping");
+            check(editor.size() == (wide ? 150 : 60) && editor.opacity(second) == (wide ? 75 : 35), "same style");
+            editor.setOpacity(90);
+            check(editor.opacity(first) == (wide ? 75 : 35), "style not shared");
+        }
+        editor.cancel();
+    }
+
     private void overlapAndReset() {
         open(false);
         Pad b = pad.pad(Control.B);
@@ -230,6 +281,8 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
         test.selectWithoutMoving();
         test.overlapAndReset();
         test.profiles();
+        new PhoneGamepadEditorTest().unchangedMappings();
+        new PhoneGamepadEditorTest().duplicateStyle();
         new PhoneGamepadEditorTest().hotbarStick();
         new PhoneGamepadEditorTest().manualModeAndLayout();
     }
