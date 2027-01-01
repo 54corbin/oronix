@@ -272,10 +272,15 @@ final class TouchpadTopBarView extends DimWakeContainer {
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         if (gamepadMode) {
-            // Reserve both icons and their margins even with large fonts or long translations.
-            int space = Math.max(0, MeasureSpec.getSize(widthSpec) - dp(getContext(), 112));
+            // Only the three labels may shrink. Reserve the icons, row padding and margins first.
+            LinearLayout.LayoutParams apps = (LinearLayout.LayoutParams) gamepadBtn.getLayoutParams();
+            int fixed = row.getPaddingLeft() + row.getPaddingRight() + gamepadActions.fixedWidth()
+                + apps.width + apps.getMarginEnd()
+                + ((LinearLayout.LayoutParams) infoCol.getLayoutParams()).getMarginEnd()
+                + ((LinearLayout.LayoutParams) gamepadActions.getLayoutParams()).getMarginEnd();
+            int space = Math.max(0, MeasureSpec.getSize(widthSpec) - fixed);
             int limit = space * 3 / 8;
-            gamepadActions.setLabelBudget(limit + space / 4);
+            gamepadActions.setLabelBudget(space - limit);
             if (touchpadBtn.getMaxWidth() != limit) touchpadBtn.setMaxWidth(limit);
         }
         super.onMeasure(widthSpec, heightSpec);

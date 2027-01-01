@@ -5,7 +5,9 @@ import static today.honkai.oronix.display.TouchpadTopBarView.COLOR_BTN_OFF;
 import static today.honkai.oronix.display.TouchpadTopBarView.COLOR_BTN_STROKE;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -15,10 +17,15 @@ import android.widget.TextView;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.R;
 import today.honkai.oronix.S;
+import today.honkai.oronix.core.PrefsStore;
 
 /** Shared overlay actions. Projection supplies its denser sizing and label budget. */
 final class PhoneGamepadActions extends LinearLayout {
     private final ImageButton collapseBtn;
+    private final ImageButton gyroBtn;
+    private final SharedPreferences.OnSharedPreferenceChangeListener gyroListener = (prefs, key) -> {
+        if (key == null || PrefsStore.isGamepadGyroKey(key)) syncGyro();
+    };
     private final TextView profileBtn;
     private final TextView layoutBtn;
     private int labelBudget = Integer.MAX_VALUE;
@@ -37,6 +44,15 @@ final class PhoneGamepadActions extends LinearLayout {
         collapseBtn.setOnClickListener(v -> collapse.run());
         addView(collapseBtn);
 
+        gyroBtn = TouchpadTopBarView.buildIconButton(ctx, R.drawable.ic_gyro_aim,
+            I18n.t(S.setsec_gamepad_gyro_title));
+        gyroBtn.setOnClickListener(v -> {
+            boolean current = PrefsStore.isGamepadGyroEnabled(ctx);
+            PrefsStore.setGamepadGyroEnabled(ctx, !current);
+            collapse.run();
+        });
+        addView(gyroBtn);
+
         profileBtn = addPill(ctx, "", showProfiles);
         // Keep the dropdown visible even when the name is ellipsized.
         Drawable arrow = ctx.getDrawable(android.R.drawable.arrow_down_float).mutate();
@@ -46,6 +62,30 @@ final class PhoneGamepadActions extends LinearLayout {
         layoutBtn = addPill(ctx, I18n.t(S.ext_gamepad_layout), editLayout);
         int target = dp(ctx, 48);
         syncDensity(target, dp(ctx, 10), dp(ctx, 4), dp(ctx, 8), dp(ctx, 2), target);
+    }
+
+    @Override public void onVisibilityAggregated(boolean visible) {
+        super.onVisibilityAggregated(visible);
+        SharedPreferences prefs = PrefsStore.prefs(getContext());
+        if (visible) {
+            prefs.registerOnSharedPreferenceChangeListener(gyroListener);
+            syncGyro();
+        } else {
+            prefs.unregisterOnSharedPreferenceChangeListener(gyroListener);
+        }
+    }
+
+    private void syncGyro() {
+        boolean enabled = PrefsStore.isGamepadGyroEnabled(getContext());
+        gyroBtn.setSelected(enabled);
+        gyroBtn.setColorFilter(enabled ? 0xFF67E8F9 : 0xFFE5E7EB);
+        GradientDrawable bg = (GradientDrawable) gyroBtn.getBackground();
+        bg.setColor(enabled ? 0xFF103047 : COLOR_BTN_OFF);
+        bg.setStroke(dp(getContext(), 1), enabled ? 0xFF22D3EE : COLOR_BTN_STROKE);
+        String description = I18n.t(S.setsec_gamepad_gyro_title) + ": "
+            + I18n.t(enabled ? S.common_enabled : S.common_disabled);
+        gyroBtn.setContentDescription(description);
+        gyroBtn.setTooltipText(description);
     }
 
     private TextView addPill(Context ctx, String label, Runnable action) {
@@ -58,10 +98,12 @@ final class PhoneGamepadActions extends LinearLayout {
 
     void syncDensity(int iconSize, int iconPad, int gap, int padH, int padV, int height) {
         profileBtn.setCompoundDrawablePadding(gap);
-        collapseBtn.setPadding(iconPad, iconPad, iconPad, iconPad);
-        LayoutParams icon = new LayoutParams(iconSize, iconSize);
-        icon.setMarginEnd(gap);
-        collapseBtn.setLayoutParams(icon);
+        for (ImageButton button : new ImageButton[] { collapseBtn, gyroBtn }) {
+            button.setPadding(iconPad, iconPad, iconPad, iconPad);
+            LayoutParams icon = new LayoutParams(iconSize, iconSize);
+            icon.setMarginEnd(gap);
+            button.setLayoutParams(icon);
+        }
         for (TextView pill : new TextView[] { profileBtn, layoutBtn }) {
             pill.setPadding(padH, padV, padH, padV);
             LayoutParams params = new LayoutParams(LayoutParams.WRAP_CONTENT, height);
@@ -76,12 +118,16 @@ final class PhoneGamepadActions extends LinearLayout {
         forceLayout();
     }
 
-    @Override protected void onMeasure(int widthSpec, int heightSpec) {
+    int fixedWidth() {
         LayoutParams icon = (LayoutParams) collapseBtn.getLayoutParams();
+        return 2 * icon.width + 3 * icon.getMarginEnd();
+    }
+
+    @Override protected void onMeasure(int widthSpec, int heightSpec) {
         int available = MeasureSpec.getMode(widthSpec) == MeasureSpec.UNSPECIFIED
-            ? Integer.MAX_VALUE : MeasureSpec.getSize(widthSpec) - icon.width - 2 * icon.getMarginEnd();
+            ? Integer.MAX_VALUE : MeasureSpec.getSize(widthSpec) - fixedWidth();
         int space = Math.max(0, Math.min(available, labelBudget));
-        int layout = (int) (space * 2L / 5);
+        int layout = Math.max((int) (space * 2L / 5), Math.min(space / 2, layoutBtn.getLayoutParams().height));
         limitWidth(layoutBtn, layout);
         limitWidth(profileBtn, space - layout);
         super.onMeasure(widthSpec, heightSpec);
