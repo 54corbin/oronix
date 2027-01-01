@@ -57,9 +57,6 @@ public final class SessionManager {
         final String label;
         final String rootfs;
         final String shell;
-        final boolean fakeRoot;
-        final String username;
-        final String[] binds;
         final SessionResources resources;
         final SessionTasks tasks = new SessionTasks(SESSIONS, this);
 
@@ -70,19 +67,13 @@ public final class SessionManager {
             this.label = inst.name;
             this.rootfs = inst.rootfsPath;
             this.shell = inst.shell;
-            this.fakeRoot = inst.fakeRoot;
-            this.username = inst.effectiveUsername();
-            this.binds = resources.binds();
             this.resources = resources;
         }
 
         public GuestLaunchSpec captureLaunchSpec(Context ctx) {
             if (!current()) return null;
-            boolean usbSdlHid = resources.wantUsbSdlHid(ctx);
-            if (!current()) return null;
-            XwaylandSupervisor xwayland = resources.xwayland();
-            return new GuestLaunchSpec(rootfs, shell, binds, fakeRoot, username, usbSdlHid,
-                () -> !current() || xwayland == null ? null : xwayland.display());
+            GuestLaunchSpec spec = resources.captureLaunchSpec(ctx, shell);
+            return current() ? spec : null;
         }
 
         /** Stop on MAIN, then release on the serial desktop worker after IPC and child teardown. */
@@ -168,7 +159,7 @@ public final class SessionManager {
 
     public static String[] sessionBinds(String instanceId) {
         InstanceSession s = getRunningSession(instanceId);
-        return s != null ? s.binds.clone() : null;
+        return s != null ? s.resources.binds().clone() : null;
     }
 
     public static File sessionRtDir(String instanceId) {

@@ -72,7 +72,7 @@ public final class GuestCommandRunner {
             : cmd;
         String[] binds = SharedNixStore.withSharedNixBind(ctx, rootfs, extraBinds != null ? extraBinds : new String[0]);
         GuestScriptSync.ensureGuestScriptsSynced(ctx, rootfs);
-        GuestLaunchSpec spec = new GuestLaunchSpec(rootfs.getAbsolutePath(), "/bin/sh", binds, true, null, false, null);
+        GuestLaunchSpec spec = GuestLaunchSpec.forStandalone(rootfs.getAbsolutePath(), "/bin/sh", binds);
         Supplier<GuestProcess> launch = GuestProcessLauncher.preparePipe(ctx, spec, full);
         if (cancel != null) cancel.check();
         GuestProcess proc = launch == null ? null : launch.get();

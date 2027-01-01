@@ -7,10 +7,11 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Supplier;
 import today.honkai.oronix.core.GuestConfigLogic;
 
-/** Fixed inputs shared by argv and envp, plus an optional live Xwayland display. */
+/** Fixed inputs shared by argv and envp, with live Portal and Xwayland sources. */
 public final class GuestLaunchSpec {
     private static final int MAX_RO_WRITABLES = 128;
     static final String RUNTIME_GUEST_DIR = "/run/user/0";
@@ -21,7 +22,7 @@ public final class GuestLaunchSpec {
     public final String shellPath;
     public final boolean fakeRoot;
     public final boolean usbSdlHid;
-    final Supplier<String> displaySource;
+    final Endpoints endpoints;
     final boolean valid;
     final String effectiveUsername;
     final String homePath;
@@ -31,10 +32,29 @@ public final class GuestLaunchSpec {
     final boolean hasApiTools;
     final List<String> writablePaths;
 
-    public GuestLaunchSpec(String rootfsPath, String shellPath, String[] binds,
-                           boolean fakeRoot, String username, boolean usbSdlHid,
-                           Supplier<String> displaySource) {
-        this(rootfsPath, shellPath, binds, fakeRoot, username, usbSdlHid, displaySource, true);
+    /** Addresses supplied by the session owner. A shell can have a session with no active endpoints. */
+    static final class Endpoints {
+        final String waylandDisplay;
+        final String pulseServer;
+        final Supplier<String> busSource;
+        final Supplier<String> displaySource;
+
+        Endpoints(String waylandDisplay, String pulseServer, Supplier<String> busSource, Supplier<String> displaySource) {
+            this.waylandDisplay = waylandDisplay;
+            this.pulseServer = pulseServer;
+            this.busSource = busSource;
+            this.displaySource = displaySource;
+        }
+    }
+
+    static GuestLaunchSpec forSession(String rootfsPath, String shellPath, String[] binds,
+                                      boolean fakeRoot, String username, boolean usbSdlHid, Endpoints endpoints) {
+        return new GuestLaunchSpec(rootfsPath, shellPath, binds, fakeRoot, username, usbSdlHid,
+            Objects.requireNonNull(endpoints), true);
+    }
+
+    static GuestLaunchSpec forStandalone(String rootfsPath, String shellPath, String[] binds) {
+        return new GuestLaunchSpec(rootfsPath, shellPath, binds, true, null, false, null, true);
     }
 
     public static GuestLaunchSpec forDirect(String rootfsPath, String[] binds,
@@ -44,18 +64,17 @@ public final class GuestLaunchSpec {
 
     private GuestLaunchSpec(String rootfsPath, String shellPath, String[] binds,
                             boolean fakeRoot, String username, boolean usbSdlHid,
-                            Supplier<String> displaySource, boolean requireShell) {
+                            Endpoints endpoints, boolean requireShell) {
         this.rootfsPath = rootfsPath;
         this.shellPath = shellPath;
         this.fakeRoot = fakeRoot;
-        this.usbSdlHid = usbSdlHid;
-        this.displaySource = displaySource;
 
         String user = fakeRoot || username == null ? "" : username;
         effectiveUsername = user.isEmpty() ? "" : GuestConfigLogic.sanitizeUsername(user);
         homePath = effectiveUsername.isEmpty() ? "/root" : "/home/" + effectiveUsername;
         boolean inputsValid = validPath(rootfsPath) && (!requireShell || validPath(shellPath))
-            && !hasNul(username) && user.equals(effectiveUsername);
+            && !hasNul(username) && user.equals(effectiveUsername)
+            && (endpoints == null || (!hasNul(endpoints.waylandDisplay) && !hasNul(endpoints.pulseServer)));
 
         LinkedHashSet<String> writable = new LinkedHashSet<>();
         if (!fakeRoot) Collections.addAll(writable, "/tmp", "/var/tmp", RUNTIME_GUEST_DIR, homePath, "/mnt");
@@ -88,6 +107,8 @@ public final class GuestLaunchSpec {
         valid = inputsValid;
         preparedBinds = Collections.unmodifiableList(snapshot);
         runtimeHostDir = resolveRuntimeHostDir(runtime);
+        this.endpoints = endpoints;
+        this.usbSdlHid = runtimeHostDir != null && usbSdlHid;
         hasUsbTools = usbTools;
         hasApiTools = apiTools;
         writablePaths = Collections.unmodifiableList(new ArrayList<>(writable));

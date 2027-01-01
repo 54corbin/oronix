@@ -145,16 +145,16 @@ final class PortalFileChooser {
 
     private final PortalDbusSession dbus;
     private final File portalDir;
-    private final Supplier<String> displaySource;
+    private final GuestLaunchSpec launchSpec;
     // A Close removes the handle immediately. Its native worker can still be
     // preparing a launch or reading a child and must retire before directory cleanup.
     private final Set<CompletableFuture<Void>> nativeWorkers = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<String, ActiveRequest> activeByHandle = new ConcurrentHashMap<>();
 
-    PortalFileChooser(PortalDbusSession dbus, File portalDir, Supplier<String> displaySource) {
+    PortalFileChooser(PortalDbusSession dbus, File portalDir, GuestLaunchSpec launchSpec) {
         this.dbus = dbus;
         this.portalDir = portalDir;
-        this.displaySource = displaySource;
+        this.launchSpec = launchSpec;
     }
 
     /** Probes the directories that portal-filechooser.sh puts on PATH. Reads the disk. */
@@ -385,12 +385,9 @@ final class PortalFileChooser {
             String script = PortalFileChooserLogic.buildBackendScript(
                 backend, chooserReq, dbus.homeDir, dbus.nixProfileDir, outGuestPath);
             if (req.inactive()) return null;
-            GuestScriptSync.ensureGuestScriptsSynced(dbus.ctx, new File(dbus.rootfsPath));
+            GuestScriptSync.ensureGuestScriptsSynced(dbus.ctx, new File(launchSpec.rootfsPath));
 
-            // Always invoke POSIX /bin/sh, independent of the user's login shell.
-            GuestLaunchSpec spec = new GuestLaunchSpec(dbus.rootfsPath, "/bin/sh", dbus.binds,
-                dbus.fakeRoot, dbus.username, false, displaySource);
-            Supplier<GuestProcess> launch = GuestProcessLauncher.preparePipe(dbus.ctx, spec, script);
+            Supplier<GuestProcess> launch = GuestProcessLauncher.preparePipe(dbus.ctx, launchSpec, script);
             if (req.inactive()) return null;
             try (GuestProcess child = launch == null ? null : launch.get()) {
                 if (child == null) {

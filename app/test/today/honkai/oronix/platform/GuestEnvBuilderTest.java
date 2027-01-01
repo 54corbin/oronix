@@ -14,12 +14,13 @@ public final class GuestEnvBuilderTest {
     private static final GuestLaunchSpec UNNAMED = spec(false, "", false);
     private static final Map<String, String> DEFAULTS = Map.of(
         "PATH", PATH, "HOME", "/root", "TMPDIR", "/tmp",
-        "TERM", "xterm-256color", "XDG_RUNTIME_DIR", "/run/user/0",
+        "TERM", "xterm-256color",
         "SDL_JOYSTICK_DISABLE_UDEV", "1", "SDL_HINT_HIDAPI_LIBUSB", "0", "APPIMAGE_EXTRACT_AND_RUN", "1");
     private static int passed;
 
     private static GuestLaunchSpec spec(boolean fakeRoot, String username, boolean sdlHid, String... binds) {
-        return new GuestLaunchSpec("/rootfs", "/bin/sh", binds, fakeRoot, username, sdlHid, null);
+        return GuestLaunchSpec.forSession("/rootfs", "/bin/sh", binds, fakeRoot, username, sdlHid,
+            new GuestLaunchSpec.Endpoints(null, null, null, null));
     }
 
     private static void expect(Object expected, Object actual) {
@@ -31,12 +32,11 @@ public final class GuestEnvBuilderTest {
 
     private static void testPulseServer() {
         for (int port : new int[] { -1, 0, 65536, 70000 }) {
-            expect("", GuestEnvBuilder.formatPulseServer(port, true));
+            expect(null, GuestEnvBuilder.formatPulseServer(port));
         }
-        expect("", GuestEnvBuilder.formatPulseServer(4713, false));
-        expect("tcp:127.0.0.1:1", GuestEnvBuilder.formatPulseServer(1, true));
-        expect(PULSE, GuestEnvBuilder.formatPulseServer(4713, true));
-        expect("tcp:127.0.0.1:65535", GuestEnvBuilder.formatPulseServer(65535, true));
+        expect("tcp:127.0.0.1:1", GuestEnvBuilder.formatPulseServer(1));
+        expect(PULSE, GuestEnvBuilder.formatPulseServer(4713));
+        expect("tcp:127.0.0.1:65535", GuestEnvBuilder.formatPulseServer(65535));
     }
 
     private static void testDisplay() {
@@ -102,18 +102,18 @@ public final class GuestEnvBuilderTest {
         host.putAll(keep);
         Map<String, String> expected = new LinkedHashMap<>(DEFAULTS);
         expected.putAll(keep);
-        expect(expected, entries(GuestEnvBuilder.build(UNNAMED, host, "", false, "", "")));
+        expect(expected, entries(GuestEnvBuilder.build(UNNAMED, host, "", "")));
 
         GuestLaunchSpec root = spec(true, "alice", false);
         expected.put("USER", "root");
         expected.put("LOGNAME", "root");
-        expect(expected, entries(GuestEnvBuilder.build(root, host, "", false, "", "")));
+        expect(expected, entries(GuestEnvBuilder.build(root, host, "", "")));
 
         GuestLaunchSpec alice = spec(false, "alice", false);
         expected.put("HOME", "/home/alice");
         expected.put("USER", "alice");
         expected.put("LOGNAME", "alice");
-        expect(expected, entries(GuestEnvBuilder.build(alice, host, "", false, "", "")));
+        expect(expected, entries(GuestEnvBuilder.build(alice, host, "", "")));
     }
 
     private static void testToolPath() {
@@ -121,14 +121,14 @@ public final class GuestEnvBuilderTest {
         String usb = "/run/oronix/usb-tools";
         GuestLaunchSpec neither = spec(false, null, false, "/host:" + api + "/sub", "/host:" + usb + "-extra:ro",
             "/host:" + api + ":RO", "/host:" + usb + ":rw:extra");
-        expect(PATH, entries(GuestEnvBuilder.build(neither, null, "", false, "", "")).get("PATH"));
+        expect(PATH, entries(GuestEnvBuilder.build(neither, null, "", "")).get("PATH"));
         for (String tool : new String[] { api, usb }) {
             GuestLaunchSpec single = spec(true, null, false, tool, "/other:" + tool + "/:ro");
-            expect(PATH + ":" + tool, entries(GuestEnvBuilder.build(single, null, "", false, "", "")).get("PATH"));
+            expect(PATH + ":" + tool, entries(GuestEnvBuilder.build(single, null, "", "")).get("PATH"));
         }
         GuestLaunchSpec both = spec(false, "alice", false, "/api:" + api + "///:ro", "/usb:" + usb + ":rw");
         expect(PATH + ":" + usb + ":" + api,
-            entries(GuestEnvBuilder.build(both, Map.of("PATH", "/host"), "", false, "", "")).get("PATH"));
+            entries(GuestEnvBuilder.build(both, Map.of("PATH", "/host"), "", "")).get("PATH"));
     }
 
     private static void testBuild() {
@@ -138,8 +138,10 @@ public final class GuestEnvBuilderTest {
             "VK_ICD_FILENAMES", "/old.json", "SDL_JOYSTICK_DISABLE_UDEV", "custom0", "DISPLAY_EXTRA", "keep");
 
         // A. All optional bridges enabled, overwriting stale endpoints.
-        GuestLaunchSpec session = spec(false, "", false, "/rt:/run/user/0");
-        Map<String, String> full = entries(GuestEnvBuilder.build(session, base, PULSE, true, ":3", HW));
+        GuestLaunchSpec session = GuestLaunchSpec.forSession("/rootfs", "/bin/sh",
+            new String[]{"/rt:/run/user/0", "/wl:/run/user/0/wayland-0", "/cookie:/run/user/0/pulse-cookie"},
+            false, "", false, new GuestLaunchSpec.Endpoints("wayland-0", PULSE, () -> "unix:path=/run/user/0/bus", null));
+        Map<String, String> full = entries(GuestEnvBuilder.build(session, base, ":3", HW));
         expect(PATH, full.get("PATH"));
         expect("xterm-256color", full.get("TERM"));
         expect("/run/user/0", full.get("XDG_RUNTIME_DIR"));
@@ -159,12 +161,12 @@ public final class GuestEnvBuilderTest {
         expect(HW, full.get("VK_ICD_FILENAMES"));
 
         // B. Disabled bridges clear stale endpoints, preserving inherited PulseAudio settings.
-        Map<String, String> minimal = entries(GuestEnvBuilder.build(UNNAMED, base, "", false, "", ""));
+        Map<String, String> minimal = entries(GuestEnvBuilder.build(UNNAMED, base, "", ""));
         expect(DEFAULTS.size() + 1, minimal.size());
         expect("keep", minimal.get("DISPLAY_EXTRA"));
         expect("xterm-256color", minimal.get("TERM"));
         expect("1", minimal.get("APPIMAGE_EXTRACT_AND_RUN"));
-        for (String key : new String[] { "PULSE_SERVER", "PULSE_COOKIE", "ALSOFT_DRIVERS", "DISPLAY", "WAYLAND_DISPLAY",
+        for (String key : new String[] { "PULSE_SERVER", "PULSE_COOKIE", "ALSOFT_DRIVERS", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR",
                 "_JAVA_AWT_WM_NONREPARENTING", "DBUS_SESSION_BUS_ADDRESS", "NO_AT_BRIDGE", "GTK_A11Y",
                 "VK_DRIVER_FILES", "VK_ICD_FILENAMES" }) {
             expect(null, minimal.get(key));
@@ -172,16 +174,14 @@ public final class GuestEnvBuilderTest {
         Map<String, String> inherited = Map.of("PULSE_SERVER", "old", "PULSE_COOKIE", "cookie",
             "ALSOFT_DRIVERS", "alsa", "NO_AT_BRIDGE", "0", "GTK_A11Y", "atspi",
             "_JAVA_AWT_WM_NONREPARENTING", "0", "APPIMAGE_EXTRACT_AND_RUN", "0", "SDL_JOYSTICK_DISABLE_UDEV", "");
-        for (String disabled : new String[] { null, "" }) {
-            Map<String, String> env = entries(GuestEnvBuilder.build(UNNAMED, inherited, disabled, false, null, null));
-            inherited.forEach((key, value) -> expect(value, env.get(key)));
-        }
+        Map<String, String> env = entries(GuestEnvBuilder.build(UNNAMED, inherited, null, null));
+        inherited.forEach((key, value) -> expect(value, env.get(key)));
 
         // C. Null base and nullable arguments.
-        expect(DEFAULTS, entries(GuestEnvBuilder.build(UNNAMED, null, null, false, null, null)));
+        expect(DEFAULTS, entries(GuestEnvBuilder.build(UNNAMED, null, null, null)));
 
         // D. Explicit defaults survive even when the corresponding bridges are active.
-        Map<String, String> overrides = entries(GuestEnvBuilder.build(session, inherited, PULSE, true, ":7", ""));
+        Map<String, String> overrides = entries(GuestEnvBuilder.build(session, inherited, ":7", ""));
         expect(PULSE, overrides.get("PULSE_SERVER"));
         expect("/run/user/0/pulse-cookie", overrides.get("PULSE_COOKIE"));
         for (String key : new String[] { "ALSOFT_DRIVERS", "NO_AT_BRIDGE", "GTK_A11Y",
@@ -193,9 +193,9 @@ public final class GuestEnvBuilderTest {
         String usb = "SDL_HINT_HIDAPI_LIBUSB";
         for (boolean enabled : new boolean[] { false, true }) {
             GuestLaunchSpec hid = spec(true, null, enabled, "/rt:/run/user/0");
-            expect(enabled ? "1" : "0", entries(GuestEnvBuilder.build(hid, null, "", false, "", "")).get(usb));
+            expect(enabled ? "1" : "0", entries(GuestEnvBuilder.build(hid, null, "", "")).get(usb));
             String preset = enabled ? "0" : "1";
-            expect(preset, entries(GuestEnvBuilder.build(hid, Map.of(usb, preset), "", false, "", "")).get(usb));
+            expect(preset, entries(GuestEnvBuilder.build(hid, Map.of(usb, preset), "", "")).get(usb));
         }
     }
 
@@ -229,10 +229,12 @@ public final class GuestEnvBuilderTest {
     }
 
     private static void testDbusActivationEnv() {
-        String[] binds = {"/rt:/run/user/0", "/api:/run/oronix/api-tools:ro", "/usb:/run/oronix/usb-tools:ro"};
-        GuestLaunchSpec alice = GuestLaunchSpec.forDirect("/rootfs", binds, false, "alice");
+        String[] binds = {"/rt:/run/user/0", "/api:/run/oronix/api-tools:ro", "/usb:/run/oronix/usb-tools:ro",
+            "/wl:/run/user/0/wayland-0", "/cookie:/run/user/0/pulse-cookie"};
+        GuestLaunchSpec alice = GuestLaunchSpec.forSession("/rootfs", "/bin/sh", binds, false, "alice", false,
+            new GuestLaunchSpec.Endpoints("wayland-0", PULSE, () -> "unix:path=/run/user/0/bus", null));
         ResolvedGpuConfig gpu = new ResolvedGpuConfig(HW, false, true, true, true, Map.of("TU_DEBUG", "sysmem"));
-        Map<String, String> env = GuestEnvBuilder.buildDbusActivationEnv(alice, gpu, true, true, PULSE, true, null);
+        Map<String, String> env = GuestEnvBuilder.buildDbusActivationEnv(alice, gpu, true, true, null);
         expect("/run/user/0/bin:" + GuestConfigLogic.buildNixPathPrefix("/home/alice") + ":" + PATH
             + ":/run/oronix/usb-tools:/run/oronix/api-tools", env.get("PATH"));
         expect(GuestConfigLogic.buildGuestXdgDataDirs("/home/alice"), env.get("XDG_DATA_DIRS"));
@@ -266,8 +268,9 @@ public final class GuestEnvBuilderTest {
         }
 
         for (boolean wayland : new boolean[] { true, false }) {
-            Map<String, String> fallback = GuestEnvBuilder.buildDbusActivationEnv(
-                alice, gpu, wayland, !wayland, "", false, null);
+            GuestLaunchSpec partial = GuestLaunchSpec.forSession("/rootfs", "/bin/sh", binds, false, "alice", false,
+                new GuestLaunchSpec.Endpoints(wayland ? "wayland-0" : null, null, () -> "unix:path=/run/user/0/bus", null));
+            Map<String, String> fallback = GuestEnvBuilder.buildDbusActivationEnv(partial, gpu, !wayland, false, null);
             expect(wayland ? "wayland-0" : null, fallback.get("WAYLAND_DISPLAY"));
             expect("0", fallback.get("SDL_HINT_HIDAPI_LIBUSB"));
             for (String key : new String[] { "PULSE_SERVER", "PULSE_COOKIE", "ALSOFT_DRIVERS", "VK_DRIVER_FILES",
@@ -276,7 +279,7 @@ public final class GuestEnvBuilderTest {
             }
         }
 
-        Map<String, String> custom = GuestEnvBuilder.buildDbusActivationEnv(alice, gpu, true, true, null, false,
+        Map<String, String> custom = GuestEnvBuilder.buildDbusActivationEnv(alice, gpu, true, false,
             "TEST_INSTANCE=old\nunset TEST_INSTANCE\nTEST_INSTANCE=active\nORONIX_DISABLE_ZINK_SHIM=1\n"
                 + "LD_PRELOAD=/run/user/0/libother.so\n!VK_DRIVER_FILES\nunset GALLIUM_DRIVER\nBAD=bad\0value");
         expect("active", custom.get("TEST_INSTANCE"));
@@ -287,7 +290,7 @@ public final class GuestEnvBuilderTest {
         expect(null, custom.get("LD_PRELOAD"));
         expect(null, custom.get("BAD"));
 
-        Map<String, String> explicitPreload = GuestEnvBuilder.buildDbusActivationEnv(alice, gpu, true, true, null, false,
+        Map<String, String> explicitPreload = GuestEnvBuilder.buildDbusActivationEnv(alice, gpu, true, false,
             "LD_PRELOAD=/run/user/0/libother.so\nTEST_INSTANCE=active");
         expect("active", explicitPreload.get("TEST_INSTANCE"));
         expect(null, explicitPreload.get("LD_PRELOAD"));
@@ -305,14 +308,16 @@ public final class GuestEnvBuilderTest {
         Map<String, String> original = new LinkedHashMap<>(base);
         Map<String, String> expected = new LinkedHashMap<>(DEFAULTS);
         expected.putAll(valid);
-        String[] envp = GuestEnvBuilder.build(UNNAMED, base, "", false, "", "");
+        String[] envp = GuestEnvBuilder.build(UNNAMED, base, "", "");
         expect(expected, entries(envp));
         expect(original, base);
-        expect(null, GuestEnvBuilder.build(null, base, "", false, "", ""));
-        expect(null, GuestEnvBuilder.build(spec(false, "guest", false), base, "", false, "", ""));
-        expect(null, GuestEnvBuilder.build(UNNAMED, base, PULSE + "\0", false, "", ""));
-        expect(null, GuestEnvBuilder.build(UNNAMED, base, "", false, ":\0", ""));
-        expect(null, GuestEnvBuilder.build(UNNAMED, base, "", false, "", "/bad\0path"));
+        expect(null, GuestEnvBuilder.build(null, base, "", ""));
+        expect(null, GuestEnvBuilder.build(spec(false, "guest", false), base, "", ""));
+        GuestLaunchSpec bad = GuestLaunchSpec.forSession("/rootfs", "/bin/sh", null, true, null, false,
+            new GuestLaunchSpec.Endpoints(null, PULSE + "\0", null, null));
+        expect(null, GuestEnvBuilder.build(bad, base, "", ""));
+        expect(null, GuestEnvBuilder.build(UNNAMED, base, ":\0", ""));
+        expect(null, GuestEnvBuilder.build(UNNAMED, base, "", "/bad\0path"));
     }
 
     public static void main(String[] args) {

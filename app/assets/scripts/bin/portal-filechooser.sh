@@ -20,12 +20,12 @@ if [ -z "$_oronix_out" ] || [ -z "$_oronix_backend" ]; then
   exit 2
 fi
 
-export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
-export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/0}"
 if [ -z "${HOME:-}" ]; then
   export HOME="$_oronix_home"
 fi
-export XDG_SESSION_TYPE='wayland'
+if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+  export XDG_SESSION_TYPE='wayland'
+fi
 export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-Oronix}"
 export GDK_BACKEND='wayland,x11'
 export QT_QPA_PLATFORM='wayland;xcb'

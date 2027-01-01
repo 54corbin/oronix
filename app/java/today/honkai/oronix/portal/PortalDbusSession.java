@@ -76,8 +76,6 @@ final class PortalDbusSession {
 
     final Context ctx;
     final String instanceId;
-    final String rootfsPath;
-    final String username;
     final String homeDir;
     final String nixProfileDir;
     private final File busFile;
@@ -111,8 +109,6 @@ final class PortalDbusSession {
                       String[] binds, GuestProcess daemon, String machineId, Map<String, String> initialActivationEnv) {
         this.ctx = ctx;
         this.instanceId = inst.id;
-        this.rootfsPath = inst.rootfsPath;
-        this.username = inst.effectiveUsername();
         this.homeDir = inst.effectiveHome();
         this.nixProfileDir = nixProfileDir != null ? nixProfileDir : "";
         this.busFile = busFile;

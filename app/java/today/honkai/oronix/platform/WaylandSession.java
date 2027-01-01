@@ -34,14 +34,19 @@ final class WaylandSession {
 
     static Binding binding(String[] merged, boolean managedRuntime, boolean leased, String hostSocket) {
         boolean runtimeBound = SessionResourceStack.hasBindGuest(merged, GuestLaunchSpec.RUNTIME_GUEST_DIR);
-        if (!managedRuntime && runtimeBound) return Binding.CUSTOM;
         for (String raw : merged) {
             GuestConfigLogic.BindEntry bind = GuestConfigLogic.BindEntry.parse(raw);
             if (bind == null || !SOCKET.equals(bind.guest)) continue;
             if (!hostSocket.equals(bind.host)) return Binding.CUSTOM;
-            return leased && runtimeBound ? Binding.BUILTIN : Binding.MISSING;
+            return managedRuntime && leased && runtimeBound ? Binding.BUILTIN : Binding.MISSING;
         }
-        return Binding.MISSING;
+        return !managedRuntime && runtimeBound ? Binding.CUSTOM : Binding.MISSING;
+    }
+
+    // CUSTOM can mean just a user directory. Only an actual socket bind supplies an address.
+    String defaultDisplay(String[] merged) {
+        return binding != Binding.MISSING && SessionResourceStack.hasBindGuest(merged, SOCKET)
+            ? "wayland-0" : null;
     }
 
     private static boolean externalDisplay(String instanceEnv, String appEnv) {

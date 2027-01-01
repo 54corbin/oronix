@@ -20,7 +20,9 @@ public final class GuestProcessLauncher {
         String janux = JanuxBinary.path(ctx);
         String[] argv = JanuxArgvBuilder.build(janux, spec, cmd);
         if (argv == null) return null;
-        String[] envp = GuestEnvProbe.buildLaunchEnv(spec);
+        // Standalone maintenance still uses -lc, but has no session to probe.
+        String[] envp = spec.endpoints == null ? GuestEnvBuilder.buildMinimalEnv(spec, null, null)
+            : GuestEnvProbe.buildLaunchEnv(spec);
         return envp == null ? null : new GuestProcessLauncher(janux, argv, envp);
     }
 

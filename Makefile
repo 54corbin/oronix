@@ -404,7 +404,7 @@ JDK_DIR = $(or $(shell jdk="$(JAVA_HOME)"; \
 HOST_JNI_CFLAGS = -D_GNU_SOURCE -O2 -Wall -Wextra -Werror -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 \
 	-shared -fPIC -I"$(JDK_DIR)/include" -I"$(JDK_DIR)/include/linux" -Ibuild/jni-headers
 PTY_JAVA_SRCS := $(addprefix app/java/today/honkai/oronix/, \
-	I18n.java PulseServer.java PtyBridge.java \
+	I18n.java PtyBridge.java \
 	core/PosixFs.java core/AppLogStore.java core/SharedServiceLease.java core/GuestConfigLogic.java \
 	platform/GuestLaunchSpec.java platform/GuestProcess.java platform/GuestProcessLauncher.java platform/JanuxBinary.java platform/JanuxArgvBuilder.java \
 	platform/GuestEnvProbe.java platform/GuestEnvBuilder.java platform/TerminalSessionManager.java platform/TermServer.java \

@@ -1,9 +1,11 @@
 package today.honkai.oronix.platform;
 
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.List;
 import java.util.function.Supplier;
+import today.honkai.oronix.core.GuestConfigLogic;
 
 /**
  * Single owner, from startup through rollback or stop. Collect host binds in acquisition order,
@@ -54,6 +56,23 @@ final class SessionResourceStack implements AutoCloseable {
         if (runtime == null) return false;
         system.add(runtime);
         return true;
+    }
+
+    static String[] mergeBinds(List<String> system, String[] user) {
+        String[] merged = GuestConfigLogic.mergeBinds(system, user);
+        // Janux's static and dynamic tables break ties differently. Keep the first
+        // effective socket without promoting a late user bind past the slot limit.
+        int count = 0;
+        String socket = null;
+        for (String raw : merged) {
+            GuestLaunchSpec.Bind bind = GuestLaunchSpec.Bind.parse(raw);
+            if (bind != null && WaylandSession.SOCKET.equals(bind.guest)) {
+                if (socket != null) continue;
+                socket = raw;
+            }
+            merged[count++] = raw;
+        }
+        return count == merged.length ? merged : Arrays.copyOf(merged, count);
     }
 
     static boolean hasBindGuest(String[] binds, String guestPath) {

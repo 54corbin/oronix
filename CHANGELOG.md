@@ -5,6 +5,22 @@ Each release entry is automatically extracted by `.github/workflows/release.yml`
 Starting from `v0.3.1`, entries are grouped under both Chinese and English into four categories (omitting empty sections): `新增功能 / Added`, `优化改进 / Improved`, `Bug 修复 / Fixed`, and `破坏性变更 / Breaking Changes`.
 For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`](docs/changelogs/v0.3-v0.5.md).
 
+## Unreleased
+
+### 中文
+
+#### Bug 修复
+- 修复终端和应用启动时可能收到无效显示地址或其他实例音频端口的问题
+  - 自定义整个 `/run/user/0` 时不再启动内置图形和音频服务或挂载 GPU 垫片。仅当运行目录可用且明确绑定了 `wayland-0` 时才自动设置显示地址
+  - 自定义运行目录或单独绑定 `/run/user/0/bus` 时，由用户配置会话总线。内置文件选择器沿用所属会话的显示设置
+
+### English
+
+#### Fixed
+- Fixed terminals and apps receiving an unavailable display address or another instance’s audio port
+  - Binding a custom `/run/user/0` no longer starts built-in graphics or audio services or mounts GPU shims. Automatic display setup requires a usable runtime and a `wayland-0` socket bind
+  - Users manage the session bus when binding their own runtime or `/run/user/0/bus`. The native file chooser inherits the session’s display settings
+
 ## v0.7.1 (2026-12-31)
 
 ### 中文
