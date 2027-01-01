@@ -612,6 +612,16 @@ public final class GamepadServer {
             });
         }
 
+        private boolean focusedLocked(int winId) {
+            return phonePad == this && slot >= 0 && isRunning() && enabled && winId > 0
+                && focusedWinId == winId && FOCUS_DEBOUNCE.isFocused() && !FOCUS_DEBOUNCE.isBlurPending();
+        }
+
+        /** Mouse motion bypasses send(), including samples queued before a slot handoff. */
+        public boolean isFocused(int winId) {
+            synchronized (FOCUS_LOCK) { return focusedLocked(winId); }
+        }
+
         @Override public void send(int winId, int[] types, int[] codes, int[] values, int count) {
             if (winId <= 0 || count < 2 || count > MAX_FRAME_EVENTS || types == null
                     || codes == null || values == null || count > types.length
@@ -619,8 +629,7 @@ public final class GamepadServer {
                     || types[count - 1] != GamepadLogic.GP_EV_SYN
                     || codes[count - 1] != GamepadLogic.GP_SYN_REPORT) return;
             synchronized (FOCUS_LOCK) {
-                if (phonePad != this || slot < 0 || !isRunning() || !enabled || focusedWinId != winId
-                        || !FOCUS_DEBOUNCE.isFocused() || FOCUS_DEBOUNCE.isBlurPending()) return;
+                if (!focusedLocked(winId)) return;
                 // JNI copies the complete frame synchronously, before the UI reuses its arrays.
                 nativeSendFrame(slot, types, codes, values, count);
             }

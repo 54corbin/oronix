@@ -12,6 +12,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
+import today.honkai.oronix.GamepadServer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
@@ -23,7 +24,7 @@ import today.honkai.oronix.input.PhoneGamepadLogic;
 import today.honkai.oronix.input.PhoneGamepadLogic.Control;
 import today.honkai.oronix.input.PhoneGamepadLogic.Pad;
 
-/** Touch-only controls. Keyboard focus and physical mouse capture stay with the underlying surface. */
+/** Touch and gyro controls. Keyboard focus and physical mouse capture stay with the underlying surface. */
 final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardMouse, Choreographer.FrameCallback {
     private static final int WELL = 0xFF0D131C;
     private static final int SURFACE = 0xFF1C2635;
@@ -35,20 +36,22 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     private static final Control[] CONTROLS = Control.values();
     private final PhoneGamepadSession session;
     private final PhoneGamepadLogic pad;
+    private final PhoneGyroController gyro;
     private final PhoneGamepadEditor editor;
     private final Runnable mine;
     private final PhoneGamepadTools tools;
     private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Choreographer frames = Choreographer.getInstance();
     private final String[] actions = new String[CONTROLS.length];
-    private boolean aiming;
+    private boolean aiming, visible, toolbarExpanded;
     private int alpha = 255;
 
-    PhoneGamepadView(Activity context, PhoneGamepadLogic.Sink sink, PhoneProfileStore store,
+    PhoneGamepadView(Activity context, GamepadServer.PhonePad slot, PhoneProfileStore store,
                      PhoneGamepadSession session) {
         super(context);
         this.session = session;
-        pad = new PhoneGamepadLogic(sink, this, store.profiles(), store);
+        pad = new PhoneGamepadLogic(slot, this, store.profiles(), store);
+        gyro = new PhoneGyroController(this, slot, pad);
         tools = new PhoneGamepadTools(context, session, this, pad, store.writable());
         editor = pad.editor();
         mine = () -> {
@@ -86,7 +89,29 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         // A late title can replace the automatic profile even without a window switch.
         if (selection != editor.selectionVersion()) tools.close();
         else if (editor.active()) tools.sync();
+        syncGyro();
         invalidate();
+    }
+
+    void setToolbarExpanded(boolean expanded) {
+        toolbarExpanded = expanded;
+        cancelInputs();
+        syncGyro();
+    }
+
+    void syncGyro() {
+        gyro.setActive(visible && hasWindowFocus() && !toolbarExpanded && !tools.showing() && pad.acceptsGyro());
+    }
+
+    @Override public void onVisibilityAggregated(boolean isVisible) {
+        super.onVisibilityAggregated(isVisible);
+        visible = isVisible;
+        syncGyro();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        syncGyro();
     }
 
     String profileName() { return tools.profileName(); }
@@ -151,25 +176,32 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         if (aiming) frames.postFrameCallback(this);
     }
 
-    void cancelTouches() {
+    private void cancelInputs() {
         pad.cancel();
         invalidate();
     }
 
     @Override protected void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        cancelTouches();
+        cancelInputs();
     }
 
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
         pad.layout(w, h, getResources().getDisplayMetrics().density);
         if (editor.active()) tools.sync();
+        syncGyro();
+    }
+
+    void deactivate() {
+        visible = false;
+        pad.cancel();
+        gyro.setActive(false);
+        tools.close();
     }
 
     @Override protected void onDetachedFromWindow() {
-        tools.close();
-        pad.cancel();
+        deactivate();
         super.onDetachedFromWindow();
     }
 
@@ -182,10 +214,10 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         if (CapturedMouseController.isPhysicalMouseEvent(ev)) return editor.active() && isOverlay();
         int action = ev.getActionMasked();
         if (action == MotionEvent.ACTION_CANCEL) {
-            cancelTouches();
+            cancelInputs();
             return true;
         }
-        if (action == MotionEvent.ACTION_DOWN) pad.cancel();
+        if (action == MotionEvent.ACTION_DOWN) pad.cancelTouches();
         Pad selected = editor.selected();
         boolean lifting = action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_UP;
         boolean landing = action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_DOWN;
@@ -214,7 +246,7 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
                 return false;
             }
         }
-        if (action == MotionEvent.ACTION_UP) pad.cancel();
+        if (action == MotionEvent.ACTION_UP) pad.cancelTouches();
         else pad.flush();
         if (selected != editor.selected()) tools.sync();
         invalidate();

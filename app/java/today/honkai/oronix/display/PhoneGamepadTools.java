@@ -49,6 +49,7 @@ final class PhoneGamepadTools implements PhoneGamepadEditorBar.Host {
 
     private static String name(Scheme s) { return s.name.isEmpty() ? presetName(s) : s.name; }
     String profileName() { return name(editor.current()); }
+    boolean showing() { return bar != null || dialog != null && dialog.isShowing(); }
 
     private void notifyUser(int message) {
         Toast.makeText(activity, t(message), Toast.LENGTH_SHORT).show();
@@ -64,12 +65,17 @@ final class PhoneGamepadTools implements PhoneGamepadEditorBar.Host {
         // A dismiss callback can arrive after an action has already opened the next dialog.
         dialog = shown.isShowing() ? shown : null;
         if (dialog != null) shown.dialog.setOnDismissListener(ignored -> {
-            if (dialog == shown) dialog = null;
+            if (dialog == shown) {
+                dialog = null;
+                view.syncGyro();
+            }
         });
+        view.syncGyro();
     }
 
     private void changed() {
         session.syncProfile();
+        view.syncGyro();
         view.invalidate();
     }
 
@@ -118,6 +124,7 @@ final class PhoneGamepadTools implements PhoneGamepadEditorBar.Host {
         parent.addView(bar, parent.indexOfChild(handle) + 1, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP));
         handle.setVisibility(View.GONE);
+        view.syncGyro();
         session.editingChanged(true);
         sync();
     }
@@ -133,7 +140,10 @@ final class PhoneGamepadTools implements PhoneGamepadEditorBar.Host {
         boolean showing = dialog != null && dialog.isShowing();
         if (showing) dialog.dismiss();
         dialog = null;
-        if (bar == null) return showing;
+        if (bar == null) {
+            view.syncGyro();
+            return showing;
+        }
         if (editor.active()) {
             editor.cancel();
             session.syncProfile();
@@ -143,6 +153,7 @@ final class PhoneGamepadTools implements PhoneGamepadEditorBar.Host {
         handle.setVisibility(View.VISIBLE);
         handle = null;
         session.editingChanged(false);
+        view.syncGyro();
         view.invalidate();
         return true;
     }

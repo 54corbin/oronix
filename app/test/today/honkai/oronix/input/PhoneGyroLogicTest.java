@@ -49,7 +49,12 @@ public final class PhoneGyroLogicTest implements PhoneGamepadLogic.KeyboardMouse
     @Override public void setAiming(boolean active) { throw new AssertionError(); }
     @Override public void setMinePending(boolean pending) {}
 
-    private void sample(float wx, float wy) { pad.gyroSample(time += 10_000_000L, 0, wx, wy); }
+    private void sample(float wx, float wy) { sample(0, wx, wy); }
+
+    private void sample(int turns, float wx, float wy) {
+        time += 10_000_000L;
+        pad.gyroSample(time, time, turns, wx, wy);
+    }
 
     private void start(String title) {
         pad.setTarget(7, title, true);
@@ -69,9 +74,9 @@ public final class PhoneGyroLogicTest implements PhoneGamepadLogic.KeyboardMouse
         for (int turns = 0; turns < 4; ++turns) {
             dx = dy = 0;
             float[] w = rates[turns];
-            pad.gyroSample(time += 10_000_000L, turns, w[0], w[1]);
+            sample(turns, w[0], w[1]);
             check(moves == turns, "no jump on orientation change");
-            pad.gyroSample(time += 10_000_000L, turns, w[0], w[1]);
+            sample(turns, w[0], w[1]);
             check(window == 7 && moves == turns + 1 && dx > 0 && dy < 0, "aim right and up");
             if (turns == 0) unit = dx;
             close(dx, unit);
@@ -91,7 +96,7 @@ public final class PhoneGyroLogicTest implements PhoneGamepadLogic.KeyboardMouse
         check(pad.selectProfile(PhoneProfiles.KEYBOARD) && !pad.hasLook(), "no touch look required");
         for (int i = 0; i <= hz; ++i) {
             long t = time + i * 1_000_000_000L / hz;
-            pad.gyroSample(t, 0, 0, -1);
+            pad.gyroSample(t, t + (i % 2) * 9_000_000L, 0, 0, -1);
             check(pad.expireGyro(t) == 0, "mouse must not schedule stick timer");
         }
         check(moves == hz && dx > 0 && dy == 0 && frames == 0, "mouse motion");
@@ -102,10 +107,13 @@ public final class PhoneGyroLogicTest implements PhoneGamepadLogic.KeyboardMouse
         start("Minecraft");
         sample(1, 1);
         sample(.005f, .005f);
-        pad.gyroSample(time, 0, 3, 3);
-        pad.gyroSample(time - 1, 0, 3, 3);
+        pad.gyroSample(time, time, 0, 3, 3);
+        pad.gyroSample(time - 1, time, 0, 3, 3);
+        pad.gyroSample(time + 100_000_000L, time, 0, 3, 3);
         sample(Float.NaN, 1);
         sample(1, 1);
+        pad.gyroSample(time + 10_000_000L, time + 500_000_000L, 0, 1, 1);
+        pad.gyroSample(time + 20_000_000L, time + 500_000_000L, 0, 1, 1);
         time += 500_000_000L;
         sample(1, 1);
         check(moves == 0, "stationary jitter, invalid, duplicate or stale samples");

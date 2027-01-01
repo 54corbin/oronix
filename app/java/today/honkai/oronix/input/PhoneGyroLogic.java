@@ -40,9 +40,10 @@ final class PhoneGyroLogic {
     long remainingNanos(long now) { return TIMEOUT_NS - (now - lastSample); }
 
     /** Returns true only when the evdev axes need a new frame. Rotation is in display quarter turns. */
-    boolean sample(int winId, boolean gamepad, long nanos, int turns, float wx, float wy) {
+    boolean sample(int winId, boolean gamepad, long nanos, long now, int turns, float wx, float wy) {
         if (gain == 0 || nanos <= 0 || !Float.isFinite(wx) || !Float.isFinite(wy)) return reset();
-        if (nanos <= lastSample) return false;
+        // A stalled event queue can deliver a whole burst of otherwise well-spaced samples.
+        if (nanos <= lastSample || now - nanos >= TIMEOUT_NS || nanos - now >= TIMEOUT_NS) return false;
         long elapsed = nanos - lastSample;
         boolean rebase = lastSample == 0 || elapsed > TIMEOUT_NS || rotation != turns;
         lastSample = nanos;

@@ -1,0 +1,128 @@
+package today.honkai.oronix.display;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Display;
+import android.view.View;
+import android.widget.Toast;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import today.honkai.oronix.GamepadServer;
+import today.honkai.oronix.I18n;
+import today.honkai.oronix.S;
+import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.input.PhoneGamepadLogic;
+
+/** Main-thread input owner. Serialize sensor service calls off-thread, never the motion itself. */
+final class PhoneGyroController implements SharedPreferences.OnSharedPreferenceChangeListener {
+    private static final Executor SENSORS = Executors.newSingleThreadExecutor();
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private final View view;
+    private final Context app;
+    private final GamepadServer.PhonePad slot;
+    private final PhoneGamepadLogic pad;
+    private SharedPreferences prefs;
+    private volatile Stream stream;
+
+    PhoneGyroController(View view, GamepadServer.PhonePad slot, PhoneGamepadLogic pad) {
+        this.view = view;
+        app = view.getContext().getApplicationContext();
+        this.slot = slot;
+        this.pad = pad;
+    }
+
+    void setActive(boolean active) {
+        if (active) {
+            if (prefs == null) {
+                prefs = PrefsStore.prefs(app);
+                prefs.registerOnSharedPreferenceChangeListener(this);
+            } else {
+                if (stream == null || stream.selection == pad.editor().selectionVersion()) return;
+                stop();
+            }
+            syncSettings();
+        } else if (prefs != null) {
+            prefs.unregisterOnSharedPreferenceChangeListener(this);
+            prefs = null;
+            stop();
+        }
+    }
+
+    @Override public void onSharedPreferenceChanged(SharedPreferences changed, String key) {
+        if (prefs == changed && PrefsStore.isGamepadGyroKey(key)) syncSettings();
+    }
+
+    private void syncSettings() {
+        if (!PrefsStore.isGamepadGyroEnabled(app)) { stop(); return; }
+        pad.configureGyro(PrefsStore.getGamepadGyroSensitivity(app), PrefsStore.isGamepadGyroInvertY(app));
+        if (stream == null) {
+            stream = new Stream();
+            SENSORS.execute(stream::register);
+        }
+    }
+
+    private void stop() {
+        Stream previous = stream;
+        if (previous == null) return;
+        stream = null;
+        MAIN.removeCallbacks(previous);
+        pad.configureGyro(0, false);
+        SENSORS.execute(previous::unregister);
+    }
+
+    /** A fresh listener identity fences late samples, failed probes and timeouts from old windows. */
+    private final class Stream implements SensorEventListener, Runnable {
+        private static final int PERIOD_US = 10_000;
+        private final long selection = pad.editor().selectionVersion();
+        private final long since = SystemClock.elapsedRealtimeNanos();
+        private SensorManager manager; // Only touched on SENSORS.
+        private boolean expiryPending;
+
+        void register() {
+            if (stream != this) return;
+            try {
+                manager = app.getSystemService(SensorManager.class);
+                Sensor sensor = manager == null ? null : manager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+                if (sensor != null && manager.registerListener(this, sensor, PERIOD_US, MAIN)) return;
+            } catch (RuntimeException unavailable) {
+                // Missing hardware and OEM sensor restrictions must not close the touch controller.
+            }
+            MAIN.post(() -> {
+                if (stream != this) return;
+                stop();
+                PrefsStore.setGamepadGyroEnabled(app, false);
+                Toast.makeText(app, I18n.t(S.ext_gamepad_gyro_unavailable), Toast.LENGTH_SHORT).show();
+            });
+        }
+
+        void unregister() {
+            if (manager == null) return;
+            try { manager.unregisterListener(this); } catch (RuntimeException ignored) {}
+        }
+
+        @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+
+        @Override public void onSensorChanged(SensorEvent event) {
+            if (stream != this || event.timestamp < since || !slot.isFocused(pad.window())) return;
+            Display display = view.getDisplay();
+            if (display == null || event.values.length < 2) return;
+            pad.gyroSample(event.timestamp, SystemClock.elapsedRealtimeNanos(), display.getRotation(),
+                event.values[0], event.values[1]);
+            if (pad.gamepad() && !expiryPending) run();
+        }
+
+        @Override public void run() {
+            if (stream != this) return;
+            long delay = pad.expireGyro(SystemClock.elapsedRealtimeNanos());
+            expiryPending = delay > 0;
+            if (expiryPending) MAIN.postDelayed(this, (delay + 999_999L) / 1_000_000L);
+        }
+    }
+}

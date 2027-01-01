@@ -604,6 +604,7 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
         desktopSurface = surf;
         surfaceW = width;
         surfaceH = height;
+        input.onGamepadSurfaceReady();
     }
 
     private void teardownSurfaceSink(boolean notifyRestore) {

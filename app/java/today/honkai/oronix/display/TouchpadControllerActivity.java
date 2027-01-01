@@ -613,7 +613,7 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
     }
 
     private void setGamepadToolbarExpanded(boolean expanded) {
-        gamepad.cancelTouches();
+        if (gamepad.view != null) gamepad.view.setToolbarExpanded(expanded);
         topBar.setVisibility(expanded ? View.VISIBLE : View.GONE);
         topDivider.setVisibility(topBar.getVisibility());
         gamepadHandle.setVisibility(expanded ? View.GONE : View.VISIBLE);

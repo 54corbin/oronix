@@ -7,8 +7,8 @@ import static today.honkai.oronix.display.TouchpadTopBarView.COLOR_BTN_STROKE;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.widget.ImageButton;
@@ -24,7 +24,7 @@ final class PhoneGamepadActions extends LinearLayout {
     private final ImageButton collapseBtn;
     private final ImageButton gyroBtn;
     private final SharedPreferences.OnSharedPreferenceChangeListener gyroListener = (prefs, key) -> {
-        if (key == null || PrefsStore.isGamepadGyroKey(key)) syncGyro();
+        if (PrefsStore.isGamepadGyroKey(key)) syncGyro();
     };
     private final TextView profileBtn;
     private final TextView layoutBtn;

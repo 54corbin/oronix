@@ -260,9 +260,9 @@ public final class PhoneGamepadLogic {
         if (gyro.configure(sensitivity, invertY)) flush();
     }
 
-    public void gyroSample(long nanos, int rotation, float wx, float wy) {
+    public void gyroSample(long nanos, long nowNanos, int rotation, float wx, float wy) {
         if (!acceptsGyro() || isScrolling()) return;
-        if (gyro.sample(target, gamepad(), nanos, rotation, wx, wy)) flush();
+        if (gyro.sample(target, gamepad(), nanos, nowNanos, rotation, wx, wy)) flush();
     }
 
     /** Return the next stick expiry delay, or zero if no timer is needed. */

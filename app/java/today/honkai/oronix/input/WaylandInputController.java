@@ -61,6 +61,7 @@ public final class WaylandInputController {
     final WaylandKeyboardController keyboard;
     private WaylandModifierRailView railView;
     private int lastImeLiftPx = 0;
+    private boolean gamepadSurfaceReady;
 
     private final PhoneGamepadSession gamepad = new PhoneGamepadSession(PhoneGamepadSession.Mode.OVERLAY) {
         @Override protected boolean canAttach() {
@@ -353,7 +354,9 @@ public final class WaylandInputController {
         String instance = focused ? host.getActiveWindowInstanceId() : null;
         boolean ready = instance != null && !instance.isEmpty();
         // Cancel held inputs on the previous route before transferring the bridge focus.
-        if (railLogic.isGamepadActive()) gamepad.setTarget(wid, WaylandServer.windowTitle(wid), ready);
+        if (railLogic.isGamepadActive()) {
+            gamepad.setTarget(wid, WaylandServer.windowTitle(wid), ready && gamepadSurfaceReady);
+        }
         if (ready) GamepadServer.setFocusedInstance(instance, wid);
         else if (wid > 0) GamepadServer.clearFocusedWindow(wid);
     }
@@ -415,6 +418,14 @@ public final class WaylandInputController {
 
     public void onSurfaceChanged() {
         pointer.onSurfaceChanged();
+        onGamepadSurfaceReady();
+    }
+
+    /** Desktop owns its own sink. Neither host should aim into a detached surface. */
+    public void onGamepadSurfaceReady() {
+        if (gamepadSurfaceReady) return;
+        gamepadSurfaceReady = true;
+        if (railLogic.isGamepadActive()) syncGamepadFocus();
     }
 
     public void onDestroy() {
@@ -432,7 +443,11 @@ public final class WaylandInputController {
     }
 
     public void onSurfaceDestroyed() {
-        gamepad.cancelTouches();
+        gamepadSurfaceReady = false;
+        if (railLogic.isGamepadActive()) {
+            int wid = host.getActiveWinId();
+            gamepad.setTarget(wid, WaylandServer.windowTitle(wid), false);
+        }
         keyboard.resetEscapeState();
         if (railView != null) railView.cancelPendingTimers();
         railLogic.resetAll(true);

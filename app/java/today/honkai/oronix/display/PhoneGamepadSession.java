@@ -98,17 +98,10 @@ public abstract class PhoneGamepadSession {
         return overlay != null && overlay.collapse();
     }
 
-    public final void cancelTouches() {
-        if (view != null) view.cancelTouches();
-    }
-
     public final boolean close() {
         if (slot == null) return false;
-        if (view != null) {
-            view.cancelEditing();
-            // Release through the old route without loading a different layout on close.
-            view.cancelTouches();
-        }
+        // Stop new input and release held channels while the slot is still ours.
+        if (view != null) view.deactivate();
         slot.close();
         slot = null;
         if (view != null) {

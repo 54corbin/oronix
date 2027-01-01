@@ -39,7 +39,7 @@ final class PhoneGamepadOverlay extends FrameLayout {
     }
 
     private void setExpanded(boolean expanded) {
-        pad.cancelTouches();
+        pad.setToolbarExpanded(expanded);
         handle.setVisibility(expanded ? GONE : VISIBLE);
         actions.setVisibility(expanded ? VISIBLE : GONE);
     }
