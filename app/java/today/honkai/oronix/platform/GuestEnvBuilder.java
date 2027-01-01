@@ -9,8 +9,8 @@ import today.honkai.oronix.core.GuestConfigLogic;
 final class GuestEnvBuilder {
     private GuestEnvBuilder() {}
 
-    static String formatPulseServer(int pulsePort, boolean hasRuntimeDir) {
-        return pulsePort > 0 && pulsePort <= 65535 && hasRuntimeDir ? "tcp:127.0.0.1:" + pulsePort : "";
+    static String formatPulseServer(int pulsePort) {
+        return pulsePort > 0 && pulsePort <= 65535 ? "tcp:127.0.0.1:" + pulsePort : null;
     }
 
     private static String trimLineEndings(String raw) {
@@ -101,25 +101,24 @@ final class GuestEnvBuilder {
         return serialize(env);
     }
 
-    private static void putSessionEnv(Map<String, String> env, boolean hasWayland, String pulseServer,
-                                      boolean hasSessionBus, boolean usbSdlHid) {
-        env.put("XDG_RUNTIME_DIR", GuestLaunchSpec.RUNTIME_GUEST_DIR);
-        if (hasWayland) {
-            env.put("WAYLAND_DISPLAY", "wayland-0");
-        } else {
-            env.remove("WAYLAND_DISPLAY");
-        }
+    private static void putSessionEnv(Map<String, String> env, GuestLaunchSpec spec, boolean usbSdlHid) {
+        if (spec.runtimeHostDir != null) env.put("XDG_RUNTIME_DIR", GuestLaunchSpec.RUNTIME_GUEST_DIR);
+        else env.remove("XDG_RUNTIME_DIR");
+        GuestLaunchSpec.Endpoints endpoints = spec.runtimeHostDir == null ? null : spec.endpoints;
+        if (endpoints != null && endpoints.waylandDisplay != null) env.put("WAYLAND_DISPLAY", endpoints.waylandDisplay);
+        else env.remove("WAYLAND_DISPLAY");
         env.putIfAbsent("SDL_JOYSTICK_DISABLE_UDEV", "1");
         env.putIfAbsent("SDL_HINT_HIDAPI_LIBUSB", usbSdlHid ? "1" : "0");
         env.putIfAbsent("APPIMAGE_EXTRACT_AND_RUN", "1");
-        if (pulseServer != null && !pulseServer.isEmpty()) {
-            env.put("PULSE_SERVER", pulseServer);
+        if (endpoints != null && endpoints.pulseServer != null) {
+            env.put("PULSE_SERVER", endpoints.pulseServer);
             env.put("PULSE_COOKIE", GuestLaunchSpec.RUNTIME_GUEST_DIR + "/pulse-cookie");
             // Skip PipeWire probing in OpenAL Soft.
             env.putIfAbsent("ALSOFT_DRIVERS", "pulse,null");
         }
-        if (hasSessionBus) {
-            env.put("DBUS_SESSION_BUS_ADDRESS", "unix:path=" + GuestLaunchSpec.RUNTIME_GUEST_DIR + "/bus");
+        String busAddress = endpoints == null || endpoints.busSource == null ? null : endpoints.busSource.get();
+        if (busAddress != null && !busAddress.isEmpty() && !hasNul(busAddress)) {
+            env.put("DBUS_SESSION_BUS_ADDRESS", busAddress);
             // PortalBridge does not run org.a11y.Bus.
             env.putIfAbsent("NO_AT_BRIDGE", "1");
             env.putIfAbsent("GTK_A11Y", "none");
@@ -135,28 +134,26 @@ final class GuestEnvBuilder {
      * from {@code dbus-daemon}'s own minimal environment.
      */
     static Map<String, String> buildDbusActivationEnv(GuestLaunchSpec spec, GuestConfigLogic.ResolvedGpuConfig gpuConfig,
-                                                      boolean hasWayland, boolean hasWlDmabuf, String pulseServer,
-                                                      boolean usbSdlHid, String extraEnv) {
-        if (spec == null || !spec.valid) return Collections.emptyMap();
+                                                      boolean hasWlDmabuf, boolean usbSdlHid, String extraEnv) {
+        if (spec == null || !spec.valid || spec.endpoints == null || spec.runtimeHostDir == null) return Collections.emptyMap();
         Map<String, String> env = new LinkedHashMap<>();
         env.put("PATH", GuestLaunchSpec.RUNTIME_GUEST_DIR + "/bin:" + GuestConfigLogic.buildNixPathPrefix(spec.homePath)
             + ":" + standardGuestPath(spec));
         env.put("XDG_DATA_DIRS", GuestConfigLogic.buildGuestXdgDataDirs(spec.homePath));
         env.put("XDG_CONFIG_DIRS", GuestConfigLogic.buildGuestXdgConfigDirs());
-        putSessionEnv(env, hasWayland, pulseServer, true, usbSdlHid);
+        putSessionEnv(env, spec, usbSdlHid);
         env.put("GSETTINGS_BACKEND", "keyfile");
         env.put("SSL_CERT_FILE", "/etc/ssl/certs/ca-certificates.crt");
         env.put("NIX_SSL_CERT_FILE", "/etc/ssl/certs/ca-certificates.crt");
-        env.putAll(GuestConfigLogic.buildGpuActivationEnv(gpuConfig, hasWayland && hasWlDmabuf));
+        env.putAll(GuestConfigLogic.buildGpuActivationEnv(gpuConfig, spec.endpoints.waylandDisplay != null && hasWlDmabuf));
         GuestConfigLogic.applyInstanceEnvDirectives(env, extraEnv);
         env.remove("LD_PRELOAD");
         env.entrySet().removeIf(e -> !validEntry(e.getKey(), e.getValue()));
         return Collections.unmodifiableMap(env);
     }
 
-    static String[] build(GuestLaunchSpec spec, Map<String, String> baseEnv, String pulseServer,
-                          boolean hasSessionBus, String xdisplay, String vkIcd) {
-        if (spec == null || !spec.valid || hasNul(pulseServer) || hasNul(xdisplay) || hasNul(vkIcd)) return null;
+    static String[] build(GuestLaunchSpec spec, Map<String, String> baseEnv, String xdisplay, String vkIcd) {
+        if (spec == null || !spec.valid || hasNul(xdisplay) || hasNul(vkIcd)) return null;
         LinkedHashMap<String, String> env = new LinkedHashMap<>();
         if (baseEnv != null) {
             for (Map.Entry<String, String> entry : baseEnv.entrySet()) {
@@ -168,8 +165,7 @@ final class GuestEnvBuilder {
         }
 
         putBaseEnv(env, spec, standardGuestPath(spec));
-        boolean hasRuntimeDir = spec.runtimeHostDir != null;
-        putSessionEnv(env, hasRuntimeDir, pulseServer, hasSessionBus, hasRuntimeDir && spec.usbSdlHid);
+        putSessionEnv(env, spec, spec.usbSdlHid);
         if (xdisplay != null && !xdisplay.isEmpty()) {
             env.put("DISPLAY", xdisplay);
             // AWT needs this hint to handle resizes under xwayland-satellite.

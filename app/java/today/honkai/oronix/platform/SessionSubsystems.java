@@ -1,7 +1,6 @@
 package today.honkai.oronix.platform;
 
 import static today.honkai.oronix.platform.SessionResourceStack.hasBindGuest;
-import static today.honkai.oronix.platform.SessionResourceStack.hasRuntimeBind;
 
 import android.content.Context;
 import android.system.Os;
@@ -167,6 +166,8 @@ final class SessionSubsystems {
         private final SessionResourceStack stack = new SessionResourceStack();
         private final String id;
         private final File root;
+        private final boolean fakeRoot;
+        private final String username;
         private final String runtimeId;
         private RuntimeDirSubsystem runtime;
         private WaylandSubsystem wayland;
@@ -184,6 +185,8 @@ final class SessionSubsystems {
         SessionResources(Instance inst, String runtimeId, AutoCloseable runtimeIdLease) {
             id = inst.id;
             root = inst.rootfsDir();
+            fakeRoot = inst.fakeRoot;
+            username = inst.effectiveUsername();
             this.runtimeId = runtimeId;
             stack.push(runtimeIdLease);
         }
@@ -207,12 +210,17 @@ final class SessionSubsystems {
             GuestConfigLogic.ResolvedGpuConfig gpuConfig = GuestFsSync.syncRuntimeConfig(ctx, inst);
             String[] userBinds = inst.effectiveBinds(ctx);
             RuntimePaths paths = new RuntimePaths(ctx);
-            if (!hasRuntimeBind(userBinds)) {
+            List<String> sysBinds = new ArrayList<>();
+            if (!SessionResourceStack.reserveUserRuntime(sysBinds, userBinds)) {
                 runtime = stack.push(new RuntimeDirSubsystem(paths.rtRootDir()));
                 runtime.prepare();
+                wayland = stack.openOptional(() -> new WaylandSubsystem().open(ctx, paths));
+                if (wayland != null) pulse = stack.openOptional(() -> {
+                    File dir = paths.waylandDir();
+                    int port = PulseServer.acquire(id, dir);
+                    return port > 0 ? new PulseSubsystem(dir, port) : null;
+                });
             }
-            wayland = stack.openOptional(() -> new WaylandSubsystem().open(ctx, paths));
-            if (wayland != null) pulse = stack.openOptional(() -> new PulseSubsystem(paths.waylandDir()).open());
             gamepad = stack.openOptional(() -> new GamepadSubsystem().open(ctx, paths));
             // USB borrows Gamepad's udev-data and sys-dev-char. Unregister USB before deleting either.
             stack.pushCleanup(() -> removeEmptyRunOronixSubdir(root, "usb-tools"));
@@ -236,36 +244,48 @@ final class SessionSubsystems {
             if (usb == null || !usb.hasVtty()) removeEmptyRunOronixSubdir(root, "vtty");
             if (apiToolsDirName() == null) removeEmptyRunOronixSubdir(root, "api-tools");
 
-            List<String> sysBinds = new ArrayList<>();
             sysBinds.add(SharedNixStore.sharedNixBindSpec(ctx, root));
             sysBinds.add(InstanceProvisioner.sharedSshBindSpec(ctx, inst));
             stack.collectBinds(sysBinds);
-            binds = GuestConfigLogic.mergeBinds(sysBinds, userBinds);
+            binds = SessionResourceStack.mergeBinds(sysBinds, userBinds);
             Context app = ctx.getApplicationContext();
             display = new WaylandSession(WaylandSession.binding(binds, runtime != null, wayland != null,
                 paths.waylandSocketFile().getAbsolutePath()), this::isPublished,
                 WaylandServer::currentGeneration, () -> ensureRuntimeHealthy(app));
             if (runtime != null) runtime.syncMarkers();
             stack.pushCleanup(this::killRemainingProcesses);
-            if (runtime != null && hasRuntimeBind(binds)) openDaemons(ctx, inst, gpuConfig);
+            if (runtime != null && hasBindGuest(binds, GuestLaunchSpec.RUNTIME_GUEST_DIR)) openDaemons(ctx, inst, gpuConfig);
+        }
+
+        GuestLaunchSpec captureLaunchSpec(Context ctx, String shell) {
+            return sessionSpec(shell, wantUsbSdlHid(ctx), portal == null ? null : this::activeBusAddress);
+        }
+
+        private String activeBusAddress() {
+            return isPublished() && portal.isReady() && PosixFs.isSocketNoFollow(new File(rtDir(), "bus"))
+                ? "unix:path=/run/user/0/bus" : null;
+        }
+
+        private GuestLaunchSpec sessionSpec(String shell, boolean usbSdlHid, Supplier<String> busSource) {
+            GuestLaunchSpec.Endpoints endpoints = new GuestLaunchSpec.Endpoints(display.defaultDisplay(binds),
+                pulse == null ? null : pulse.server(), busSource, xwayland == null ? null : xwayland::display);
+            return GuestLaunchSpec.forSession(root.getPath(), shell, binds, fakeRoot, username, usbSdlHid, endpoints);
         }
 
         private void openDaemons(Context ctx, Instance inst, GuestConfigLogic.ResolvedGpuConfig gpuConfig) {
             if (display.binding == WaylandSession.Binding.BUILTIN) {
-                xwayland = new XwaylandSupervisor(ctx, id, root, inst.fakeRoot,
-                    inst.effectiveUsername(), rtDir(), binds, display);
+                xwayland = new XwaylandSupervisor(ctx, id, root, fakeRoot, username, rtDir(), binds, display);
             }
-            // Startup snapshot only. Later DISPLAY changes and Wayland restarts do not refresh it.
-            // Applies structured extraEnv without LD_PRELOAD or ~/.config/oronix/profile.sh; unsets omit
-            // snapshot keys but cannot remove base vars inherited from dbus-daemon's minimal environment.
-            GuestLaunchSpec spec = GuestLaunchSpec.forDirect(inst.rootfsPath, binds, inst.fakeRoot, inst.effectiveUsername());
-            Map<String, String> dbusActivationEnv = GuestEnvBuilder.buildDbusActivationEnv(
-                spec, gpuConfig, wayland != null, wayland != null && WaylandServer.isGpuAvailable(),
-                pulse != null ? GuestEnvBuilder.formatPulseServer(PulseServer.port(), true) : "",
-                wantUsbSdlHid(ctx), inst.extraEnv);
-            portal = PortalBridge.start(ctx, inst, rtDir(), binds,
-                xwayland != null ? xwayland::display : null, dbusActivationEnv);
-            if (portal != null) stack.pushCleanup(portal::close);
+            // An explicit bus bind belongs to the user. Portal connects to its own host socket.
+            if (!hasBindGuest(binds, "/run/user/0/bus")) {
+                // Activation and chooser requests can only run on this bus, even before publication.
+                GuestLaunchSpec chooser = sessionSpec("/bin/sh", false, () -> "unix:path=/run/user/0/bus");
+                Map<String, String> activation = GuestEnvBuilder.buildDbusActivationEnv(chooser, gpuConfig,
+                    display.binding == WaylandSession.Binding.BUILTIN && WaylandServer.isGpuAvailable(),
+                    wantUsbSdlHid(ctx), inst.extraEnv);
+                portal = PortalBridge.start(ctx, inst, rtDir(), binds, chooser, activation);
+                if (portal != null) stack.pushCleanup(portal::close);
+            }
             if (xwayland != null) stack.pushCleanup(xwayland::close);
             if (usb != null && usb.hasVtty() && hasBindGuest(binds, UsbToolsLogic.GUEST_TOOLS_DIR)
                     && hasBindGuest(binds, UsbToolsLogic.GUEST_VTTY_DIR)) {
@@ -341,7 +361,7 @@ final class SessionSubsystems {
             }
 
             @Override public void contributeBinds(List<String> out) {
-                if (runtime != null) out.add(socket + ":" + WaylandSession.SOCKET);
+                out.add(socket + ":" + WaylandSession.SOCKET);
                 File zink = new File(nativeLibDir, "libzinkkopper.so");
                 File vgbm = new File(nativeLibDir, "libvgbm.so");
                 if (zink.isFile()) out.add(zink.getAbsolutePath() + ":" + GuestConfigLogic.ZINK_SHIM_GUEST);
@@ -371,12 +391,18 @@ final class SessionSubsystems {
         }
 
         private final class PulseSubsystem implements Resource {
-            private final File wlDir;
-            PulseSubsystem(File wlDir) { this.wlDir = wlDir; }
-            PulseSubsystem open() { return PulseServer.acquire(id, wlDir) > 0 ? this : null; }
+            private final File cookie;
+            private final int port;
+            PulseSubsystem(File dir, int port) {
+                cookie = new File(dir, PulseServer.COOKIE_NAME);
+                this.port = port;
+            }
+            String server() {
+                return hasBindGuest(binds, "/run/user/0/" + PulseServer.COOKIE_NAME)
+                    ? GuestEnvBuilder.formatPulseServer(port) : null;
+            }
             @Override public void contributeBinds(List<String> out) {
-                if (runtime != null) out.add(new File(wlDir, PulseServer.COOKIE_NAME)
-                    + ":/run/user/0/" + PulseServer.COOKIE_NAME);
+                out.add(cookie + ":/run/user/0/" + PulseServer.COOKIE_NAME);
             }
             @Override public void close() { PulseServer.release(id); }
         }
@@ -491,7 +517,7 @@ final class SessionSubsystems {
             @Override public void close() { ApiServer.unregisterInstance(id); }
         }
 
-        boolean wantUsbSdlHid(Context ctx) {
+        private boolean wantUsbSdlHid(Context ctx) {
             if (ctx == null || runtime == null || usb == null) return false;
             return UsbToolsLogic.shouldEnableSdlHidLibusb(UsbServer.isInstanceEndpointActive(id),
                 PrefsStore.isUsbBridgeEnabled(ctx), PrefsStore.isUsbSdlHidLibusbEnabled(ctx));

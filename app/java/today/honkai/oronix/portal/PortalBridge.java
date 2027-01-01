@@ -13,7 +13,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Supplier;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
@@ -23,6 +22,7 @@ import today.honkai.oronix.display.ExternalDisplayLogic;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.distro.SharedNixStore;
+import today.honkai.oronix.platform.GuestLaunchSpec;
 import today.honkai.oronix.platform.GuestProcess;
 import today.honkai.oronix.widget.UiKit;
 
@@ -126,19 +126,19 @@ public final class PortalBridge {
     }
 
     public static Session start(Context ctx, Instance inst, File rtDir, String[] binds,
-                                Supplier<String> displaySource, Map<String, String> initialActivationEnv) {
+                                GuestLaunchSpec chooser, Map<String, String> initialActivationEnv) {
         String dbusBin = PortalDbusSession.findDbusDaemon(inst.rootfsDir());
         if (dbusBin == null) return null;
 
         // A replacement must not share paths with a retiring daemon or its workers.
         return SESSIONS.compute(inst.id, (id, previous) -> {
             if (previous != null) previous.finish();
-            return open(ctx, inst, rtDir, binds, displaySource, initialActivationEnv, dbusBin);
+            return open(ctx, inst, rtDir, binds, chooser, initialActivationEnv, dbusBin);
         });
     }
 
     private static Session open(Context ctx, Instance inst, File rtDir, String[] binds,
-                                Supplier<String> displaySource, Map<String, String> initialActivationEnv,
+                                GuestLaunchSpec chooser, Map<String, String> initialActivationEnv,
                                 String dbusBin) {
         File busFile = new File(rtDir, "bus");
         File xdgOpenFile = new File(new File(rtDir, "bin"), "xdg-open");
@@ -163,7 +163,7 @@ public final class PortalBridge {
             PortalDbusSession dbus = new PortalDbusSession(
                 ctx.getApplicationContext(), inst, nixProfileDir, rtDir, busFile, xdgOpenFile,
                 binds.clone(), proc, PortalDbusSession.readMachineId(inst.rootfsDir()), initialActivationEnv);
-            session = new Session(dbus, portalDir, displaySource);
+            session = new Session(dbus, portalDir, chooser);
             dbus.startReader(session);
             return session;
         } catch (Throwable failure) {
@@ -191,9 +191,9 @@ public final class PortalBridge {
         final PortalFileChooser fileChooser;
         final PortalNotification notifications;
 
-        Session(PortalDbusSession dbus, File portalDir, Supplier<String> displaySource) {
+        Session(PortalDbusSession dbus, File portalDir, GuestLaunchSpec chooser) {
             this.dbus = dbus;
-            this.fileChooser = new PortalFileChooser(dbus, portalDir, displaySource);
+            this.fileChooser = new PortalFileChooser(dbus, portalDir, chooser);
             this.notifications = new PortalNotification(dbus);
         }
 

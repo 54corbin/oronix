@@ -457,9 +457,9 @@ public final class PortalFileChooserLogicTest {
             checkEq(Collections.frequency(xdgParts, profShare.toString()), 1,
                 "XDG_DATA_DIRS has no duplicate profShare");
 
-            check(dumped.contains("WAYLAND_DISPLAY=wayland-0\n"), "child env WAYLAND_DISPLAY=wayland-0");
-            check(dumped.contains("XDG_RUNTIME_DIR=/run/user/0\n"), "child env XDG_RUNTIME_DIR=/run/user/0");
-            check(dumped.contains("XDG_SESSION_TYPE=wayland\n"), "child env XDG_SESSION_TYPE=wayland");
+            check(dumped.contains("WAYLAND_DISPLAY=\n"), "chooser must not invent a Wayland socket");
+            check(dumped.contains("XDG_RUNTIME_DIR=\n"), "chooser must not invent a runtime");
+            check(dumped.contains("XDG_SESSION_TYPE=\n"), "chooser must not invent a session type");
             check(dumped.contains("XDG_CURRENT_DESKTOP=Oronix\n"), "child env XDG_CURRENT_DESKTOP=Oronix");
             check(dumped.contains("GTK_USE_PORTAL=0\n"), "child env GTK_USE_PORTAL=0");
             check(dumped.contains("GDK_DEBUG=no-portals\n"), "child env GDK_DEBUG=no-portals");
@@ -471,9 +471,13 @@ public final class PortalFileChooserLogicTest {
             check(dumped.contains("ARG:[--separator=\n]\n"), "literal LF separator delivered verbatim");
 
             /* 1b. Pre-populated XDG_DATA_DIRS deduplicates existing entries cleanly */
-            ProcRes rDedup = runSh(zRunnable, "/usr/bin:/bin", null, homeNixShare.toString());
+            ProcRes rDedup = runSh("export WAYLAND_DISPLAY=custom XDG_RUNTIME_DIR=/custom\n" + zRunnable,
+                "/usr/bin:/bin", null, homeNixShare.toString());
             checkEq(rDedup.exitCode, 0, "pre-populated XDG_DATA_DIRS exit 0");
-            String xdgDedup = extractBracketValue(new String(Files.readAllBytes(argsDump), StandardCharsets.UTF_8), "XDG_DATA_DIRS");
+            String inherited = Files.readString(argsDump);
+            check(inherited.contains("WAYLAND_DISPLAY=custom\n") && inherited.contains("XDG_RUNTIME_DIR=/custom\n"),
+                "chooser keeps supplied endpoints");
+            String xdgDedup = extractBracketValue(inherited, "XDG_DATA_DIRS");
             checkEq(Collections.frequency(Arrays.asList(xdgDedup.split(":", -1)), homeNixShare.toString()), 1,
                 "XDG_DATA_DIRS does not duplicate pre-existing homeNixShare: " + xdgDedup);
 
@@ -600,6 +604,7 @@ public final class PortalFileChooserLogicTest {
         pb.environment().remove("DISPLAY");
         pb.environment().remove("WAYLAND_DISPLAY");
         pb.environment().remove("XDG_RUNTIME_DIR");
+        pb.environment().remove("XDG_SESSION_TYPE");
         pb.environment().remove("XDG_CURRENT_DESKTOP");
         if (xdgDataDirsEnv == null) pb.environment().remove("XDG_DATA_DIRS");
         else pb.environment().put("XDG_DATA_DIRS", xdgDataDirsEnv);

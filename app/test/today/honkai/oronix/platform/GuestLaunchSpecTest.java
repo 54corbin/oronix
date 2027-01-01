@@ -7,18 +7,19 @@ import java.util.List;
 import java.util.function.Supplier;
 
 public final class GuestLaunchSpecTest {
+    private static final GuestLaunchSpec.Endpoints EMPTY = new GuestLaunchSpec.Endpoints(null, null, null, null);
     private static void check(boolean ok, String message) {
         if (!ok) throw new AssertionError(message);
     }
 
     private static GuestLaunchSpec spec(String... binds) {
-        return new GuestLaunchSpec("/rootfs", "/bin/sh", binds, false, "alice", true, null);
+        return GuestLaunchSpec.forSession("/rootfs", "/bin/sh", binds, false, "alice", true, EMPTY);
     }
 
     private static void testSnapshot() {
         String[] binds = { "/a:/run/user/0:rw", "/tools:/run/oronix/usb-tools/:ro", "/work///" };
         Supplier<String> source = () -> { throw new AssertionError("display read during construction"); };
-        GuestLaunchSpec launch = new GuestLaunchSpec("/rootfs", "/bin/sh", binds, false, "alice", true, source);
+        GuestLaunchSpec launch = GuestLaunchSpec.forSession("/rootfs", "/bin/sh", binds, false, "alice", true, new GuestLaunchSpec.Endpoints(null, null, null, source));
         Arrays.fill(binds, "/b:/other");
         check(launch.valid && "/a:/run/user/0:rw".equals(launch.preparedBinds.get(0)), "caller changed the snapshot");
         check("/a".equals(launch.runtimeHostDir) && launch.hasUsbTools && !launch.hasApiTools, "derived binds");
@@ -81,20 +82,20 @@ public final class GuestLaunchSpecTest {
         check(alice.valid && "alice".equals(alice.effectiveUsername) && "/home/alice".equals(alice.homePath),
             "non-root home");
         for (String user : new String[] { null, "" }) {
-            GuestLaunchSpec empty = new GuestLaunchSpec("/rootfs", "/bin/sh", null, false, user, false, null);
+            GuestLaunchSpec empty = GuestLaunchSpec.forSession("/rootfs", "/bin/sh", null, false, user, false, EMPTY);
             check(empty.valid && empty.effectiveUsername.isEmpty() && "/root".equals(empty.homePath),
                 "no non-root username");
         }
         for (String user : new String[] { "root", "guest", "nobody", " alice", "alice ", " ", "Bad/user",
                 "1name", "a".repeat(33) }) {
-            check(!new GuestLaunchSpec("/rootfs", "/bin/sh", null, false, user, false, null).valid,
+            check(!GuestLaunchSpec.forSession("/rootfs", "/bin/sh", null, false, user, false, EMPTY).valid,
                 "accepted invalid username " + user);
-            GuestLaunchSpec root = new GuestLaunchSpec("/rootfs", "/bin/sh", null, true, user, false, null);
+            GuestLaunchSpec root = GuestLaunchSpec.forSession("/rootfs", "/bin/sh", null, true, user, false, EMPTY);
             check(root.valid && root.effectiveUsername.isEmpty() && "/root".equals(root.homePath)
                 && root.writablePaths.isEmpty(), "fake root ignores username " + user);
         }
         for (boolean fakeRoot : new boolean[] { true, false }) {
-            check(!new GuestLaunchSpec("/rootfs", "/bin/sh", null, fakeRoot, "a\0b", false, null).valid,
+            check(!GuestLaunchSpec.forSession("/rootfs", "/bin/sh", null, fakeRoot, "a\0b", false, EMPTY).valid,
                 "NUL in username");
         }
     }

@@ -1,12 +1,13 @@
 package today.honkai.oronix.platform;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.platform.WaylandSession.Binding;
 import today.honkai.oronix.platform.WaylandSession.Launch;
 
@@ -23,7 +24,7 @@ public final class WaylandSessionTest {
     }
 
     private static Binding binding(boolean runtime, boolean leased, List<String> system, String... user) {
-        return WaylandSession.binding(GuestConfigLogic.mergeBinds(system, user), runtime, leased, HOST);
+        return WaylandSession.binding(SessionResourceStack.mergeBinds(new ArrayList<>(system), user), runtime, leased, HOST);
     }
 
     private static void projections() {
@@ -31,10 +32,14 @@ public final class WaylandSessionTest {
             "system socket wins over user bind to the same guest path");
         check(binding(true, false, List.of(RT), CUSTOM) == Binding.CUSTOM, "effective custom socket");
         check(binding(true, false, List.of(RT), SOCKET) == Binding.MISSING, "no borrowed lease");
+        for (String[] user : List.of(new String[]{CUSTOM, SOCKET}, new String[]{SOCKET, CUSTOM})) {
+            String[] merged = SessionResourceStack.mergeBinds(new ArrayList<>(List.of(RT)), user);
+            check(merged.length == 2 && merged[1].equals(user[0]), "keep only the first user socket");
+        }
         check(binding(true, true, List.of(RT)) == Binding.MISSING, "lease alone");
         check(binding(true, true, List.of(SOCKET)) == Binding.MISSING, "no runtime projection");
-        check(binding(false, true, List.of(), "/user:/run/user/0///:rw") == Binding.CUSTOM,
-            "user runtime with an unused lease");
+        check(binding(false, false, List.of(), "/user:/run/user/0///:rw") == Binding.CUSTOM,
+            "user runtime without a compositor lease");
         check(binding(false, false, List.of(), "/user:/run/user/0:ro") == Binding.CUSTOM,
             "user runtime without a lease");
         WaylandSession custom = new WaylandSession(Binding.CUSTOM, () -> true, () -> 8, () -> {
@@ -45,6 +50,24 @@ public final class WaylandSessionTest {
         WaylandSession unbound = new WaylandSession(Binding.MISSING, () -> true, () -> 8, () -> 0);
         check(unbound.prepareTerminal() && !unbound.refresh(8, () -> { throw new AssertionError(); }),
             "CLI without a lease cannot be upgraded by a sibling's recovery");
+    }
+
+    private static void launchEnvironment() {
+        String user = "/user:/run/user/0";
+        for (String[] binds : List.of(new String[]{user}, new String[]{user, CUSTOM}, new String[]{user, SOCKET},
+                new String[]{user + ":ro", CUSTOM}, new String[]{RT, CUSTOM}, new String[]{RT, SOCKET})) {
+            Binding binding = WaylandSession.binding(binds, binds[0].equals(RT), false, HOST);
+            WaylandSession display = new WaylandSession(binding, () -> true, () -> 0, () -> 0);
+            GuestLaunchSpec spec = GuestLaunchSpec.forSession("/root", "/bin/sh", binds, true, null, false,
+                new GuestLaunchSpec.Endpoints(display.defaultDisplay(binds), null, null, null));
+            List<String> shell = List.of(GuestEnvBuilder.build(spec, Map.of(), "", ""));
+            boolean socket = binds.length > 1 && binds[1].equals(CUSTOM) && !binds[0].endsWith(":ro");
+            check(shell.contains("WAYLAND_DISPLAY=wayland-0") == socket, "effective socket " + List.of(binds));
+            if (binds[0].equals(RT)) {
+                Map<String, String> activation = GuestEnvBuilder.buildDbusActivationEnv(spec, null, false, false, null);
+                check(activation.containsKey("WAYLAND_DISPLAY") == socket, "activation follows the same binding");
+            }
+        }
     }
 
     private static void overrides() {
@@ -153,6 +176,7 @@ public final class WaylandSessionTest {
 
     public static void main(String[] args) throws Exception {
         projections();
+        launchEnvironment();
         overrides();
         recovery();
         concurrentRefresh();
