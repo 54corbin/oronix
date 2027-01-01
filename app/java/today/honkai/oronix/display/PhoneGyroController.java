@@ -64,6 +64,7 @@ final class PhoneGyroController implements SharedPreferences.OnSharedPreferenceC
         if (!PrefsStore.isGamepadGyroEnabled(app)) { stop(); return; }
         boolean tilt = PrefsStore.isGamepadGyroTilt(app);
         if (stream != null && stream.tilt != tilt) stop();
+        if (pad.tiltVisible()) view.invalidate();
         pad.configureGyro(PrefsStore.getGamepadGyroSensitivity(app), PrefsStore.isGamepadGyroInvertY(app));
         if (stream == null) {
             stream = new Stream(tilt);
@@ -76,6 +77,7 @@ final class PhoneGyroController implements SharedPreferences.OnSharedPreferenceC
         if (previous == null) return;
         stream = null;
         MAIN.removeCallbacks(previous);
+        if (pad.tiltVisible()) view.invalidate();
         pad.configureGyro(0, false);
         SENSORS.execute(previous::unregister);
     }
@@ -88,6 +90,7 @@ final class PhoneGyroController implements SharedPreferences.OnSharedPreferenceC
         private final boolean tilt;
         private SensorManager manager; // Only touched on SENSORS.
         private boolean expiryPending;
+        private float shownX, shownY, shownPower;
 
         Stream(boolean tilt) { this.tilt = tilt; }
 
@@ -140,14 +143,31 @@ final class PhoneGyroController implements SharedPreferences.OnSharedPreferenceC
                 case Sensor.TYPE_ACCELEROMETER: input = GyroInput.ACCELEROMETER; break;
                 default: return;
             }
+            boolean visible = pad.tiltVisible();
             pad.gyroSample(event.timestamp, SystemClock.elapsedRealtimeNanos(), display.getRotation(),
                 input, event.values);
-            if (pad.gamepad() && !expiryPending) run();
+            if (tilt) refreshLevel(visible);
+            if (!expiryPending && (tilt || pad.gamepad())) run();
+        }
+
+        private void refreshLevel(boolean wasVisible) {
+            // Don't repaint all controls at sensor frequency for subpixel jitter. Never skip a
+            // transition between moving and stopped, even for the smallest boundary crossing.
+            float x = pad.tiltX(), y = pad.tiltY(), power = pad.tiltPower();
+            if (pad.tiltVisible() == wasVisible && (power > 0) == (shownPower > 0)
+                    && Math.abs(x - shownX) < .01f && Math.abs(y - shownY) < .01f
+                    && Math.abs(power - shownPower) < .01f) return;
+            shownX = x;
+            shownY = y;
+            shownPower = power;
+            view.invalidate();
         }
 
         @Override public void run() {
             if (stream != this) return;
+            boolean visible = pad.tiltVisible();
             long delay = pad.expireGyro(SystemClock.elapsedRealtimeNanos());
+            if (visible && !pad.tiltVisible()) view.invalidate();
             expiryPending = delay > 0;
             if (expiryPending) MAIN.postDelayed(this, (delay + 999_999L) / 1_000_000L);
         }

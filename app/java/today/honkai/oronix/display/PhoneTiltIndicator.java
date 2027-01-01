@@ -12,25 +12,44 @@ final class PhoneTiltIndicator {
     private static final int AMBER = 0xFFFFBF52;
     private static final float SAFE = PhoneGamepadLogic.TILT_SAFE_FRACTION;
     private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private long selection = -1;
+    private int lastWidth, lastHeight;
+    private float lastDensity, centerX, centerY, radius;
 
     PhoneTiltIndicator() {
         ink.setStrokeCap(Paint.Cap.ROUND);
     }
 
     void draw(Canvas canvas, PhoneGamepadLogic pad, int width, int height, float density) {
+        // Controls only move on resize or profile selection. The live editor never shows the dial.
+        if (selection != pad.editor().selectionVersion() || width != lastWidth || height != lastHeight
+                || density != lastDensity) {
+            selection = pad.editor().selectionVersion();
+            lastWidth = width;
+            lastHeight = height;
+            lastDensity = density;
+            place(pad, width, height, density);
+        }
+        if (radius > 0) drawDial(canvas, pad, centerX, centerY, radius);
+    }
+
+    private void place(PhoneGamepadLogic pad, int width, int height, float density) {
+        radius = 0;
         float top = PhoneGamepadLogic.handleHeight(height, density) + 4 * density;
         float bottom = height * .38f;
         float max = Math.min(36 * density, Math.min(width * .11f, (bottom - top) * .5f));
         // Prefer the center column. Try smaller dials there before moving beside a custom key.
         // If the whole band is occupied, the player's controls take precedence.
-        if (max <= 0) return;
+        if (max < 1) return;
         for (int column = 0; column < 3; column++) {
             float x = width * .5f + (column == 0 ? 0 : column == 1 ? -2.3f : 2.3f) * max;
             for (int size = 0; size < 4; size++) {
                 float r = max * (1 - size * .15f);
                 for (float y = top + r; y + r <= bottom + .01f; y += r * .5f) {
                     if (!clear(pad, x, y, r + 2 * density)) continue;
-                    drawDial(canvas, pad, x, y, r);
+                    centerX = x;
+                    centerY = y;
+                    radius = r;
                     return;
                 }
             }

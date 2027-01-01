@@ -37,6 +37,7 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     private final PhoneGamepadSession session;
     private final PhoneGamepadLogic pad;
     private final PhoneGyroController gyro;
+    private final PhoneTiltIndicator level = new PhoneTiltIndicator();
     private final PhoneGamepadEditor editor;
     private final Runnable mine;
     private final PhoneGamepadTools tools;
@@ -260,6 +261,7 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         super.onDraw(canvas);
         Pad area = pad.pad(Control.RIGHT_STICK);
         if (!isOverlay() && pad.hasLook() && !editor.active() && !area.pressed()) drawLook(canvas, area);
+        if (pad.tiltVisible()) level.draw(canvas, pad, getWidth(), getHeight(), getResources().getDisplayMetrics().density);
         for (int i = 0; i < pad.count(); i++) {
             Pad p = pad.at(i);
             if (p.halfW() > 0 && p.halfH() > 0 && p != editor.selected()) drawControl(canvas, p, false);
