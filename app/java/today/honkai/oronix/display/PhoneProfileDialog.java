@@ -30,6 +30,11 @@ final class PhoneProfileDialog {
             this.preset = preset;
             this.isDefault = isDefault;
         }
+
+        int section() {
+            if (id < 0) return S.pad_profile_builtin;
+            return isDefault ? S.pad_profile_pinned : S.pad_profile_personal;
+        }
     }
 
     interface Host {
@@ -48,20 +53,20 @@ final class PhoneProfileDialog {
         UiKit.Palette p = new UiKit.Palette(UiKit.isDark(activity));
         UiKit.StyledDialog dialog = UiKit.detailDialog(activity, p, I18n.t(S.pad_profile_title), 0.52f);
         Entry active = null;
-        for (boolean builtin : new boolean[] {true, false}) {
+        // Keyboard profiles have no title detector. Make their default just as easy to reach.
+        for (int section : new int[] {S.pad_profile_pinned, S.pad_profile_builtin, S.pad_profile_personal}) {
             FormBuilder.CardBuilder group = null;
             for (Entry entry : entries) {
-                if ((entry.id < 0) != builtin) continue;
+                if (entry.section() != section) continue;
                 if (group == null) {
-                    int label = builtin ? S.pad_profile_builtin : S.pad_profile_personal;
-                    dialog.body().addView(UiKit.sectionHeader(activity, p, I18n.t(label)));
+                    dialog.body().addView(UiKit.sectionHeader(activity, p, I18n.t(section)));
                     group = dialog.addActionCard(p, 0);
                 }
                 boolean selected = entry.id == selectedId;
                 if (selected) active = entry;
                 View marker = entry.isDefault ? UiKit.pill(activity, I18n.t(S.pad_profile_default),
                     p.accentSoft, p.accentText, 0, 24, 12f, 12f) : null;
-                group.option(entry.name, builtin ? null : entry.preset, selected, marker,
+                group.option(entry.name, entry.id < 0 ? null : entry.preset, selected, marker,
                     () -> host.select(entry.id));
             }
         }

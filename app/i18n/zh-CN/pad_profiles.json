@@ -3,6 +3,7 @@
   "pad.profile.keyboard": "通用键鼠",
   "pad.profile.title": "操控方案",
   "pad.profile.builtin": "内置预设",
+  "pad.profile.pinned": "我的默认方案",
   "pad.profile.personal": "我的方案",
   "pad.profile.default": "默认",
   "pad.profile.create": "新建方案",

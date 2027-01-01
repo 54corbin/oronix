@@ -18,5 +18,6 @@
   "pad.button.other": "其他键",
   "pad.button.modifier": "独立修饰键",
   "pad.button.mouse": "鼠标",
+  "pad.button.mouse_hint": "LMB 左键 · RMB 右键 · MMB 中键 · Wheel 滚轮",
   "pad.button.combo": "与选中按键组合"
 }

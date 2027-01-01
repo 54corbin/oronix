@@ -2,6 +2,7 @@
   "pad.profile.standard": "Standard gamepad",
   "pad.profile.keyboard": "General keyboard and mouse",
   "pad.profile.title": "Control profiles",
+  "pad.profile.pinned": "My default profiles",
   "pad.profile.builtin": "Built-in presets",
   "pad.profile.personal": "My profiles",
   "pad.profile.default": "Default",

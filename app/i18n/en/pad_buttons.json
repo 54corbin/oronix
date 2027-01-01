@@ -18,5 +18,6 @@
   "pad.button.other": "Other keys",
   "pad.button.modifier": "Modifier only",
   "pad.button.mouse": "Mouse",
+  "pad.button.mouse_hint": "LMB: left button · RMB: right button · MMB: middle button",
   "pad.button.combo": "Combine with the selected key"
 }

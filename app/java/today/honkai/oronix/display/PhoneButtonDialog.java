@@ -131,6 +131,7 @@ final class PhoneButtonDialog {
         UiKit.FlowLayout tabs = row();
         tabs.setVisibility(gamepad ? View.GONE : View.VISIBLE);
         if (!gamepad) {
+            visible(note(S.pad_button_mouse_hint), () -> group == Group.MOUSE);
             TextView hint = note(S.pad_button_combo);
             UiKit.FlowLayout modifiers = row();
             visible(hint, this::showCombo);
