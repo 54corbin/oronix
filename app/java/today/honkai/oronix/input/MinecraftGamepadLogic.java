@@ -69,8 +69,8 @@ final class MinecraftGamepadLogic {
 
     boolean update(int winId, PhoneGamepadLogic pad) {
         changed = false;
-        // The hidden modifier rail is reset on entry. Use its virtual channel so a physical
-        // keyboard can still change its depressed/locked state without cancelling sneak or sprint.
+        // The host combines these with any visible rail. Keep the physical keyboard's
+        // depressed/locked state independent of sneak and sprint.
         int mask = (pad.pad(Control.B).pressed() ? ModifierRailLogic.MOD_SHIFT : 0)
             | (pad.pad(Control.L3).pressed() ? ModifierRailLogic.MOD_CTRL : 0);
         if (mask != modifiers) {

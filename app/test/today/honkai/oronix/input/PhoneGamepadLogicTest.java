@@ -174,6 +174,20 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         expect(GamepadLogic.GP_EV_ABS, GamepadLogic.GP_ABS_Z, 0);
     }
 
+    private void overlayGestures() {
+        pad.layout(1920, 900, 3);
+        pad.setTarget(7, "Game", true);
+        check(!pad.down(1, 960, 450), "empty space must leave the gesture to the underlying app");
+        press(Control.A, 2);
+        pad.move(2, 960, 450);
+        check(pad.pad(Control.A).pressed() && pad.flush(), "a drag out of a button stays on the pad");
+        pad.setTarget(7, "Minecraft", true);
+        expect(GamepadLogic.GP_EV_KEY, GamepadLogic.GP_BTN_SOUTH, 0);
+        check(pad.down(1, 960, 450) && pad.isLookPointer(1), "a late recognized title enables the look plane");
+        pad.setTarget(7, "Minecraft", false);
+        check(!minePending && !pad.down(1, 960, 450), "an inactive window cannot intercept a new gesture");
+    }
+
     private void fullFrame() {
         pad.layout(1080, 2200, 3);
         pad.setTarget(42, "Game", true);
@@ -887,6 +901,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         new PhoneGamepadLogicTest().layouts(true);
         new PhoneGamepadLogicTest().directions();
         new PhoneGamepadLogicTest().ownership();
+        new PhoneGamepadLogicTest().overlayGestures();
         new PhoneGamepadLogicTest().fullFrame();
         new PhoneGamepadLogicTest().mappedControls();
         new PhoneGamepadLogicTest().walkThresholds();

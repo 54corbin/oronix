@@ -1,6 +1,7 @@
 package today.honkai.oronix.display;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
@@ -22,7 +23,7 @@ import today.honkai.oronix.input.PhoneGamepadLogic;
 import today.honkai.oronix.input.PhoneGamepadLogic.Control;
 import today.honkai.oronix.input.PhoneGamepadLogic.Pad;
 
-/** Touch-only overlay. Keyboard focus and physical mouse capture stay with the trackpad. */
+/** Touch-only controls. Keyboard focus and physical mouse capture stay with the underlying surface. */
 final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardMouse, Choreographer.FrameCallback {
     private static final int WELL = 0xFF0D131C;
     private static final int SURFACE = 0xFF1C2635;
@@ -32,6 +33,7 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     private static final int GREEN = 0xFF8BE39B;
     private static final int AMBER = 0xFFFFD282;
     private static final Control[] CONTROLS = Control.values();
+    private final PhoneGamepadSession session;
     private final PhoneGamepadLogic pad;
     private final PhoneGamepadEditor editor;
     private final Runnable mine;
@@ -42,8 +44,10 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     private boolean aiming;
     private int alpha = 255;
 
-    PhoneGamepadView(Context context, PhoneGamepadLogic.Sink sink, PhoneGamepadEditor.Store layouts) {
+    PhoneGamepadView(Context context, PhoneGamepadLogic.Sink sink, PhoneGamepadEditor.Store layouts,
+                     PhoneGamepadSession session) {
         super(context);
+        this.session = session;
         pad = new PhoneGamepadLogic(sink, this, layouts);
         editor = pad.editor();
         mine = () -> {
@@ -64,13 +68,16 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         actions[Control.START.ordinal()] = I18n.t(S.ext_mc_menu);
         actions[Control.RIGHT_STICK.ordinal()] = I18n.t(S.ext_mc_look);
         actions[Control.CONFIRM.ordinal()] = I18n.t(S.ext_mc_confirm);
-        setBackgroundColor(0xFF000000);
+        if (isOverlay()) setAlpha(.62f);
+        else setBackgroundColor(0xFF000000);
         setContentDescription(I18n.t(S.setsec_ext_phone_gamepad_title));
         setFocusable(false);
         ink.setStrokeCap(Paint.Cap.ROUND);
         ink.setTextAlign(Paint.Align.CENTER);
         ink.setTypeface(Typeface.DEFAULT_BOLD);
     }
+
+    private boolean isOverlay() { return session.mode == PhoneGamepadSession.Mode.OVERLAY; }
 
     void setTarget(int winId, String title, boolean focused) {
         pad.setTarget(winId, title, focused);
@@ -138,7 +145,7 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     }
 
     @Override public void modifiers(int winId, int mask) {
-        WaylandServer.setVirtualModifiers(winId, mask);
+        session.modifiers(winId, mask);
     }
 
     @Override public void button(int winId, int button, boolean down) {
@@ -174,6 +181,11 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     void cancelTouches() {
         pad.cancel();
         invalidate();
+    }
+
+    @Override protected void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        cancelTouches();
     }
 
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
@@ -214,24 +226,31 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         }
         if (index >= 0) {
             int id = ev.getPointerId(index);
-            if (!isFinger(ev, index) || ModifierBarTouchBinder.isCanceledEvent(ev)) pad.release(id);
-            else if (lifting) pad.lift(id, ev.getX(index), ev.getY(index));
-            else if (pad.down(id, ev.getX(index), ev.getY(index)) && !pad.isLookPointer(id)) {
-                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            if (!isFinger(ev, index) || ModifierBarTouchBinder.isCanceledEvent(ev)) {
+                if (isOverlay() && action == MotionEvent.ACTION_DOWN) return false;
+                pad.release(id);
+            } else if (lifting) {
+                pad.lift(id, ev.getX(index), ev.getY(index));
+            } else if (pad.down(id, ev.getX(index), ev.getY(index))) {
+                if (!pad.isLookPointer(id)) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            } else if (isOverlay() && action == MotionEvent.ACTION_DOWN) {
+                // Let the application own gestures starting in empty space. Minecraft's
+                // look plane instead claims these contacts in down(), including long presses.
+                return false;
             }
         }
         if (action == MotionEvent.ACTION_UP) pad.cancel();
         else pad.flush();
         if (selected != editor.selected()) syncEditor();
         invalidate();
-        // Consume even empty space so another finger can land on a control without clicking the game.
+        // Never hand off a drag or another contact mid-gesture, even outside the button.
         return true;
     }
 
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         Pad area = pad.pad(Control.RIGHT_STICK);
-        if (pad.isMinecraft() && !editor.active() && !area.pressed()) drawLook(canvas, area);
+        if (!isOverlay() && pad.isMinecraft() && !editor.active() && !area.pressed()) drawLook(canvas, area);
         for (Control c : CONTROLS) {
             Pad p = pad.pad(c);
             if (p.halfW() <= 0 || p.halfH() <= 0 || c == editor.selected() || (pad.isMinecraft() && p == area)) continue;

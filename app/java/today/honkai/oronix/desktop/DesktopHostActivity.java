@@ -281,6 +281,7 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
     }
 
     private void switchSessionHost(LaunchSpec next) {
+        input.closeGamepad();
         if (startMenu != null && startMenu.isShowing()) startMenu.dismiss();
         if (sessionHost != null) {
             teardownSurfaceSink(false);
@@ -452,7 +453,6 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
         sessionHost.setPaused(false);
         if (hasWindowFocus()) {
             WaylandServer.syncClipboardFromAndroid(this);
-            syncGamepadFocus(true);
             input.onWindowFocusGained();
             input.syncPointerCapture();
         }
@@ -463,7 +463,6 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
         resumed = false;
         if (sessionHost != null) sessionHost.setPaused(true);
         input.onPause();
-        syncGamepadFocus(false);
         ime.onPause();
         if (displayListenerRegistered && displayManager != null) {
             displayListenerRegistered = false;
@@ -485,7 +484,6 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
             backCb = null;
         }
         if (startMenu != null && startMenu.isShowing()) startMenu.dismiss();
-        syncGamepadFocus(false);
         input.onDestroy();
         ime.onDestroy();
         if (sessionHost != null) {
@@ -524,7 +522,6 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
         } else {
             input.onWindowFocusLost();
         }
-        syncGamepadFocus(hasFocus && !isStartMenuOpen());
         if (hasFocus) {
             input.onWindowFocusGained();
             input.syncPointerCapture();
@@ -637,6 +634,7 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
     @SuppressWarnings("deprecation")
     void exitDesktop(boolean fallback, String detail) {
         if (exiting) return;
+        input.closeGamepad();
         exiting = true;
         if (startMenu != null && startMenu.isShowing()) startMenu.dismiss();
         int preferredWinId = sessionHost != null ? sessionHost.focusedWinId : 0;
@@ -1012,15 +1010,6 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
         moveTaskToBack(true);
     }
 
-    private void syncGamepadFocus(boolean hasFocus) {
-        int wid = sessionHost != null ? sessionHost.focusedWinId : 0;
-        if (hasFocus && wid > 0 && isHostAlive() && !exiting) {
-            String instId = sessionHost != null ? sessionHost.instanceId : WaylandServer.resolveInstanceIdForWindow(wid);
-            if (instId != null && !instId.isEmpty()) { GamepadServer.setFocusedInstance(instId, wid); return; }
-        }
-        if (wid > 0) GamepadServer.clearFocusedWindow(wid);
-    }
-
     boolean isHostAlive() { return !isFinishing() && !isDestroyed(); }
     boolean isResumedForHost() { return resumed && isHostAlive() && !exiting; }
     void toggleStartMenu() { if (isHostAlive() && startMenu != null) startMenu.toggle(); }
@@ -1028,7 +1017,7 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
     void onFocusedWinChanged(int prevWinId, int newWinId) {
         if (!isHostAlive()) return;
         if (prevWinId > 0 && prevWinId != newWinId) GamepadServer.clearFocusedWindow(prevWinId);
-        syncGamepadFocus(resumed && hasWindowFocus() && !isStartMenuOpen());
+        input.syncGamepadFocus();
         input.onPointerLockChanged(newWinId > 0 && WaylandWindowRegistry.isWindowPointerLocked(newWinId));
         input.syncPointerCapture();
         input.updateKeyBridgeHost();
@@ -1070,7 +1059,7 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
     @Override public boolean isHardwareKeyboardActive() { return ime.isHardwareKeyboardActive(); }
     @Override public void onStartMenuVisibilityChanged(boolean open) {
         input.updateKeyBridgeHost();
-        syncGamepadFocus(!open && resumed && hasWindowFocus());
+        input.syncGamepadFocus();
         if (!open && sv != null) sv.requestFocus();
     }
 
@@ -1098,7 +1087,6 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
             ? ImePolicyLogic.HW_KBD_IME_WIN_OFF : InputPrefs.getLocalHwKbdImeWindowMode(this);
     }
 
-    @Override public Context getHostContext() { return this; }
     @Override public int getActiveWinId() { return sessionHost != null ? sessionHost.focusedWinId : 0; }
     @Override public boolean isInputHostAlive() { return isHostAlive() && !exiting; }
     @Override public View getSurfaceView() { return sv; }
@@ -1106,7 +1094,7 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
     @Override public WaylandImeController getImeController() { return ime; }
     @Override public boolean isStartMenuOpen() { return startMenu != null && startMenu.isShowing(); }
     @Override public View getKeyBridgeAnchorView() { return getWindow() != null ? getWindow().getDecorView() : root; }
-    @Override public boolean isKeyBridgeActive() { return resumed && hasWindowFocus() && isHostAlive() && !exiting; }
+    @Override public boolean isInputHostActive() { return isResumedForHost() && hasWindowFocus(); }
     @Override public boolean hasDesktopKeyInterceptor() { return sessionHost != null && sessionHost.isWmConnected(); }
     @Override public boolean onDesktopKeyEvent(
             int action, int effEvdev, int effMods, int lockedMods,

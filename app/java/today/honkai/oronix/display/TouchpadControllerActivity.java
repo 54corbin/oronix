@@ -34,7 +34,6 @@ import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.MainActivity;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
-import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.Instance;
@@ -113,8 +112,11 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
     private TouchpadModifierBarView modBar;
     private FrameLayout trackpadFrame;
     private TrackpadView trackpadView;
-    private GamepadServer.PhonePad phonePad;
-    private PhoneGamepadView gamepadView;
+    private final PhoneGamepadSession gamepad = new PhoneGamepadSession(PhoneGamepadSession.Mode.TOUCHPAD) {
+        @Override protected boolean canAttach() { return attachedToController && isAlive(); }
+        @Override protected void attach(View controls) { attachPhoneGamepad(controls); }
+        @Override protected void detached() { restoreTouchpad(); }
+    };
     private LinearLayout emptyOverlay;
     private TouchpadDockView dockView;
     private DockWindowContextMenu dockMenu;
@@ -445,7 +447,6 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        if (gamepadView != null) gamepadView.cancelTouches();
         dismissDockMenu();
         syncLayoutForConfig(newConfig);
         trackpadAdapter.syncSettings(this);
@@ -465,7 +466,7 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
     @Override
     protected void onDestroy() {
         resumed = false;
-        closePhoneGamepad();
+        gamepad.close();
         KeyBridgeClient.getInstance().detachHost(this);
         dismissDockMenu(); dismissStartMenu();
         pendingStartLaunches.clear();
@@ -498,52 +499,15 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
         String instId = focused ? WaylandServer.resolveInstanceIdForWindow(activeWinId) : null;
         boolean ready = instId != null && !instId.isEmpty();
         if (ready) GamepadServer.setFocusedInstance(instId, activeWinId);
-        if (gamepadView != null) {
-            gamepadView.setTarget(activeWinId, activeTitle, ready);
-            topBar.syncMinecraft(gamepadView.isMinecraft(), activeWinId > 0);
+        if (gamepad.view != null) {
+            gamepad.view.setTarget(activeWinId, activeTitle, ready);
+            topBar.syncMinecraft(gamepad.view.isMinecraft(), activeWinId > 0);
         }
         if (!ready && activeWinId > 0) GamepadServer.clearFocusedWindow(activeWinId);
         return ready;
     }
 
-    private void togglePhoneGamepad() {
-        if (phonePad != null) { closePhoneGamepad(); return; }
-        if (!attachedToController || !isAlive()) return;
-        if (!PrefsStore.isGamepadEnabled(this)) {
-            Toast.makeText(this, I18n.t(S.ext_gamepad_disabled), Toast.LENGTH_SHORT).show();
-            startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_GAMEPAD));
-            return;
-        }
-        if (activeWinId <= 0 && !GamepadServer.isRunning()) {
-            Toast.makeText(this, I18n.t(S.ext_empty_sub), Toast.LENGTH_LONG).show();
-            return;
-        }
-        // Keep the touchpad usable until the bridge has actually reserved a device slot.
-        phonePad = GamepadServer.openPhonePad(this::onPhoneGamepadReady);
-    }
-
-    private void onPhoneGamepadReady(boolean ready) {
-        if (phonePad == null) return;
-        if (!ready || !isAlive() || !attachedToController) {
-            boolean failedToOpen = gamepadView == null && resumed && isAlive() && attachedToController;
-            closePhoneGamepad();
-            if (failedToOpen) Toast.makeText(this, I18n.t(S.ext_gamepad_failed), Toast.LENGTH_LONG).show();
-            return;
-        }
-        try {
-            // Construct before suspending the IME or changing the touchpad. The slot is
-            // already ours, even if loading the gamepad's classes or resources fails.
-            attachPhoneGamepad(new PhoneGamepadView(this, phonePad, InputPrefs.phoneLayouts(this)));
-        } catch (RuntimeException | LinkageError failure) {
-            String stage = gamepadView == null ? "create" : "attach";
-            closePhoneGamepad();
-            AppLogStore.append("", AppLogStore.CAT_EVENT, "gamepad",
-                "Phone gamepad " + stage + " failed: " + failure.getClass().getName());
-            Toast.makeText(this, I18n.t(S.ext_gamepad_init_failed), Toast.LENGTH_LONG).show();
-        }
-    }
-
-    private void attachPhoneGamepad(PhoneGamepadView view) {
+    private void attachPhoneGamepad(View controls) {
         dismissDockMenu();
         dismissStartMenu();
         if (oledDimmed) onWakeFromDim();
@@ -553,10 +517,9 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
         railLogic.resetAll(true);
         trackpadAdapter.cancelActiveGesture(now);
         if (stylusController != null) stylusController.onWindowFocusLost(now);
-        gamepadView = view;
         ime.setSoftInputSuspended(true);
         // Leave the app launcher above the controller, and the keyboard/mouse target underneath.
-        trackpadFrame.addView(gamepadView, trackpadFrame.indexOfChild(gamepadHandle),
+        trackpadFrame.addView(controls, trackpadFrame.indexOfChild(gamepadHandle),
             new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         modBar.setVisibility(View.GONE);
         topBar.setGamepadMode(true);
@@ -566,18 +529,7 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
         syncGamepadFocus(hasWindowFocus());
     }
 
-    private void closePhoneGamepad() {
-        if (phonePad == null) return;
-        if (gamepadView != null) {
-            gamepadView.cancelEditing();
-            // Release the old route without loading another layout on the way out.
-            gamepadView.cancelTouches();
-        }
-        phonePad.close();
-        phonePad = null;
-        if (gamepadView == null) return;
-        trackpadFrame.removeView(gamepadView);
-        gamepadView = null;
+    private void restoreTouchpad() {
         ime.setSoftInputSuspended(false);
         modBar.setVisibility(View.VISIBLE);
         topBar.setGamepadMode(false);
@@ -613,7 +565,7 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
     /* ======================== UI ASSEMBLY & INSETS ======================== */
 
     private boolean immersivePad() {
-        return gamepadView != null && ViewportLayoutLogic.shouldHideSystemBars(
+        return gamepad.view != null && ViewportLayoutLogic.shouldHideSystemBars(
             DisplayPrefs.getStatusBarMode(this), isLandscape, isInMultiWindowMode());
     }
 
@@ -661,7 +613,7 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
     }
 
     private void setGamepadToolbarExpanded(boolean expanded) {
-        if (gamepadView != null) gamepadView.cancelTouches();
+        gamepad.cancelTouches();
         topBar.setVisibility(expanded ? View.VISIBLE : View.GONE);
         topDivider.setVisibility(topBar.getVisibility());
         gamepadHandle.setVisibility(expanded ? View.GONE : View.VISIBLE);
@@ -682,23 +634,26 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
             @Override public void onTabletPillLongClicked() { openExternalDisplaySettings(); }
             @Override public void onDimButtonClicked() { oledDimmed = !oledDimmed; applyOledDimState(); }
             @Override public void onKbdButtonClicked() { ime.toggleManualIme(); }
-            @Override public void onToggleGamepad() { dismissStartMenu(); togglePhoneGamepad(); }
+            @Override public void onToggleGamepad() {
+                dismissStartMenu();
+                gamepad.toggle(TouchpadControllerActivity.this, activeWinId);
+            }
             @Override public void onEditGamepadLayout() {
-                if (gamepadView == null) return;
+                if (gamepad.view == null) return;
                 dismissStartMenu();
                 setGamepadToolbarExpanded(false);
-                gamepadView.startEditing(trackpadFrame, gamepadHandle, startMenu.getRootView());
+                gamepad.view.startEditing(trackpadFrame, gamepadHandle, startMenu.getRootView());
             }
             @Override public void onCollapseGamepadToolbar() {
-                if (gamepadView == null) return;
+                if (gamepad.view == null) return;
                 dismissStartMenu();
                 setGamepadToolbarExpanded(false);
             }
             @Override public void onToggleMinecraft() {
-                if (gamepadView == null || activeWinId <= 0) return;
+                if (gamepad.view == null || activeWinId <= 0) return;
                 dismissStartMenu();
-                gamepadView.toggleMinecraft();
-                topBar.syncMinecraft(gamepadView.isMinecraft(), true);
+                gamepad.view.toggleMinecraft();
+                topBar.syncMinecraft(gamepad.view.isMinecraft(), true);
                 setGamepadToolbarExpanded(false);
             }
             @Override public void onAppsButtonClicked() { onToggleStartMenu(); }
@@ -743,7 +698,7 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
             @Override public boolean isActivityAlive() { return isAlive(); }
             @Override public boolean isStartMenuOpen() { return TouchpadControllerActivity.this.isStartMenuOpen(); }
             @Override public boolean shouldHideDock() {
-                return gamepadView != null || (stylusController != null && stylusController.shouldHideDock());
+                return gamepad.view != null || (stylusController != null && stylusController.shouldHideDock());
             }
             @Override public boolean isLandscape() { return isLandscape; }
             @Override public boolean isWideLandscape() { return wideLandscape; }
@@ -779,7 +734,7 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
         gamepadHandle = TouchpadTopBarView.buildGamepadHandle(this);
         gamepadHandle.setVisibility(View.GONE);
         gamepadHandle.setOnClickListener(v -> {
-            if (gamepadView != null && !isStartMenuOpen()) setGamepadToolbarExpanded(true);
+            if (gamepad.view != null && !isStartMenuOpen()) setGamepadToolbarExpanded(true);
         });
         trackpadFrame.addView(gamepadHandle, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -810,7 +765,7 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
     private boolean handleTouchOrMouse(MotionEvent ev) {
         if (ev == null || ev.getPointerCount() <= 0) return false;
         if (CapturedMouseController.isPhysicalMouseEvent(ev)) return mouseController.handleExternalFallbackTouch(ev);
-        if (gamepadView != null) return true;
+        if (gamepad.view != null) return true;
         if (stylusController != null && stylusController.handleTouchEvent(ev)) return true;
         return trackpadAdapter.handleDirectTouchEvent(ev, activeWinId, railLogic.isMmbActive(), () -> {
             tapDownTime = ev.getEventTime(); tapWasPopupOpen = hasOpenPopups(); tapDownImeSeq = ime.getImeSeq();
@@ -820,7 +775,7 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
     private boolean handleGenericMotion(MotionEvent ev) {
         if (!isStartMenuOpen() && GamepadServer.dispatchGenericMotionEvent(ev)) return true;
         if (ev == null || ev.getPointerCount() <= 0) return false;
-        if (gamepadView == null && stylusController != null && stylusController.handleGenericMotion(ev)) return true;
+        if (gamepad.view == null && stylusController != null && stylusController.handleGenericMotion(ev)) return true;
         if (!CapturedMouseController.isPhysicalMouseEvent(ev)) return false;
         return mouseController.handleExternalFallbackGenericMotion(ev);
     }
@@ -1021,8 +976,8 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
         if (!isAlive()) return;
         if (isStartMenuOpen()) { dismissStartMenu(); return; }
         if (dockMenu != null && dockMenu.isShowing()) { dismissDockMenu(); return; }
-        if (gamepadView != null && gamepadView.cancelEditing()) return;
-        if (phonePad != null) { closePhoneGamepad(); return; }
+        if (gamepad.view != null && gamepad.view.cancelEditing()) return;
+        if (gamepad.close()) return;
         if (activeWinId > 0 && hasOpenPopups() && WaylandServer.dismissPopups(activeWinId)) return;
         if (oledDimmed) { oledDimmed = false; applyOledDimState(); return; }
         long now = SystemClock.uptimeMillis();
@@ -1083,7 +1038,7 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
     }
     @Override public boolean onToggleIme() {
         if (activeWinId <= 0 || ime == null) return false;
-        closePhoneGamepad();
+        gamepad.close();
         ime.toggleManualIme();
         return true;
     }
@@ -1126,7 +1081,7 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
     }
 
     @Override public void onProjectedWindowLeaving(int winId) {
-        if (winId == activeWinId && gamepadView != null) gamepadView.setTarget(0, "", false);
+        if (winId == activeWinId && gamepad.view != null) gamepad.view.setTarget(0, "", false);
     }
 
     @Override
@@ -1163,7 +1118,7 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
         if (winId == activeWinId && activeWinId > 0) {
             activeTitle = (title != null && !title.isEmpty()) ? title : ("Linux #" + winId);
             // Native Wayland clients can publish both the title and instance attribution after mapping.
-            if (gamepadView != null) syncGamepadFocus(hasWindowFocus());
+            if (gamepad.view != null) syncGamepadFocus(hasWindowFocus());
             if (topBar != null) topBar.setTitleText(activeTitle);
         }
         refreshWindowDock();
@@ -1191,7 +1146,7 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
     }
     @Override public void onProjectionEnded(boolean disconnected) {
         attachedToController = false;
-        closePhoneGamepad();
+        gamepad.close();
         dismissDockMenu(); dismissStartMenu();
         if (disconnected && isAlive()) Toast.makeText(this, I18n.t(S.ext_toast_disconnected), Toast.LENGTH_SHORT).show();
         if (isAlive()) finish();

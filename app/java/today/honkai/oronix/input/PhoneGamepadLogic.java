@@ -1,6 +1,6 @@
 package today.honkai.oronix.input;
 
-/** Geometry, touch ownership and exclusive output routing for the projected phone gamepad. */
+/** Geometry, touch ownership and exclusive output routing for local and projected phone gamepads. */
 public final class PhoneGamepadLogic {
     static final float DRAG_SLOP_DP = 5f;
 

@@ -57,6 +57,7 @@ public final class ModifierRailLogic {
     private boolean pointerCaptured = false;
     private boolean trackpadMode = false;
     private boolean gamepadActive = false;
+    private int gamepadModifiers;
     private boolean externalDisplayAvailable = false;
 
     private int activeCanvasActions = 0;
@@ -109,7 +110,7 @@ public final class ModifierRailLogic {
     }
 
     public int getActiveVirtualModMask() {
-        int mask = 0;
+        int mask = gamepadModifiers;
         if (states[SLOT_CTRL] != STATE_OFF) mask |= MOD_CTRL;
         if (states[SLOT_SHIFT] != STATE_OFF) mask |= MOD_SHIFT;
         if (states[SLOT_ALT] != STATE_OFF) mask |= MOD_ALT;
@@ -156,7 +157,15 @@ public final class ModifierRailLogic {
     void setGamepadActive(boolean active) {
         if (gamepadActive == active) return;
         gamepadActive = active;
-        if (listener != null) listener.onVisualStateChanged();
+        if (!active) gamepadModifiers = 0;
+        syncModifiersAndVisual();
+    }
+
+    /** Sneak and sprint share the Wayland virtual channel, but never own a rail slot. */
+    void setGamepadModifiers(int mask) {
+        if (!gamepadActive || gamepadModifiers == mask) return;
+        gamepadModifiers = mask & (MOD_CTRL | MOD_SHIFT);
+        syncModifiersAndVisual();
     }
 
     void setTrackpadMode(boolean trackpadMode) {
@@ -374,6 +383,7 @@ public final class ModifierRailLogic {
     }
 
     public void onFocusLost() {
+        gamepadModifiers = 0;
         boolean changed = false;
         for (int s = 0; s < SLOT_COUNT; s++) {
             boolean keepLocked = (states[s] == STATE_LOCKED && !lockedByCurrentPress[s]);
@@ -401,6 +411,7 @@ public final class ModifierRailLogic {
     }
 
     public void resetAll(boolean emitCallbacks) {
+        gamepadModifiers = 0;
         boolean hadAny = false;
         for (int s = 0; s < SLOT_COUNT; s++) {
             if (states[s] != STATE_OFF || fingerDown[s]) hadAny = true;

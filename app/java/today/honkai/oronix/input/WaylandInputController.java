@@ -1,5 +1,6 @@
 package today.honkai.oronix.input;
 
+import android.app.Activity;
 import android.content.Context;
 import android.graphics.Rect;
 import android.os.SystemClock;
@@ -11,10 +12,12 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.Toast;
+import today.honkai.oronix.GamepadServer;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.display.PhoneGamepadSession;
 
 /**
  * Coordinates pointer/touch/stylus, keyboard, and optional floating modifier rail controllers
@@ -23,8 +26,9 @@ import today.honkai.oronix.core.PrefsStore;
  */
 public final class WaylandInputController {
     public interface Host {
-        Context getHostContext();
+        Activity getHostActivity();
         int getActiveWinId();
+        String getActiveWindowInstanceId();
         boolean isInputHostAlive();
         boolean hasWindowFocus();
         View getSurfaceView();
@@ -33,7 +37,7 @@ public final class WaylandInputController {
         boolean hasOpenPopups();
         int dp(int dp);
         void setRailGestureExclusionRect(Rect rect);
-        boolean isKeyBridgeActive();
+        boolean isInputHostActive();
 
         default boolean isInMultiWindowMode() { return false; }
         default boolean isExternalCursorMode() { return false; }
@@ -58,15 +62,40 @@ public final class WaylandInputController {
     private WaylandModifierRailView railView;
     private int lastImeLiftPx = 0;
 
+    private final PhoneGamepadSession gamepad = new PhoneGamepadSession(PhoneGamepadSession.Mode.OVERLAY) {
+        @Override protected boolean canAttach() {
+            return railView != null && host.isInputHostActive() && !host.isStartMenuOpen();
+        }
+
+        @Override protected void attach(View controls) {
+            FrameLayout root = host.getRootContainer();
+            // Above the client, below the rail, IME button, and desktop menus. Keep surface focus.
+            root.addView(controls, root.indexOfChild(host.getSurfaceView()) + 1,
+                new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            pointer.cancelActiveGestures((int) SystemClock.uptimeMillis());
+            railLogic.setGamepadActive(true);
+            syncGamepadFocus();
+            railLogic.setUserExpanded(false);
+        }
+
+        @Override protected void detached() { railLogic.setGamepadActive(false); }
+
+        @Override protected void modifiers(int winId, int mask) {
+            // A desktop focus change may already have published the next window ID.
+            if (winId != host.getActiveWinId()) WaylandServer.setVirtualModifiers(winId, 0);
+            railLogic.setGamepadModifiers(mask);
+        }
+    };
+
     private final WaylandModifierRailView.Host railViewHost = new WaylandModifierRailView.Host() {
-        @Override public Context getContext() { return host.getHostContext(); }
+        @Override public Context getContext() { return host.getHostActivity(); }
         @Override public int dp(int dp) { return host.dp(dp); }
         @Override public FrameLayout getRootContainer() { return host.getRootContainer(); }
         @Override public void setRailGestureExclusionRect(Rect rect) { host.setRailGestureExclusionRect(rect); }
     };
 
     private final WaylandPointerController.Host pointerHost = new WaylandPointerController.Host() {
-        @Override public Context getContext() { return host.getHostContext(); }
+        @Override public Context getContext() { return host.getHostActivity(); }
         @Override public int getActiveWinId() { return host.getActiveWinId(); }
         @Override public boolean isHostAlive() { return host.isInputHostAlive(); }
         @Override public boolean hasWindowFocus() { return host.hasWindowFocus(); }
@@ -104,7 +133,7 @@ public final class WaylandInputController {
         @Override
         public void onUnlockRequested() {
             pointer.escapePointerConstraint(SystemClock.uptimeMillis());
-            Toast.makeText(host.getHostContext(), I18n.t(S.wayland_pointer_released), Toast.LENGTH_SHORT).show();
+            Toast.makeText(host.getHostActivity(), I18n.t(S.wayland_pointer_released), Toast.LENGTH_SHORT).show();
         }
 
         @Override
@@ -122,6 +151,10 @@ public final class WaylandInputController {
         @Override
         public void onTrackpadToggleRequested() {
             WaylandInputController.this.onTrackpadToggleRequested();
+        }
+
+        @Override public void onGamepadToggleRequested() {
+            gamepad.toggle(host.getHostActivity(), host.getActiveWinId());
         }
 
         @Override
@@ -154,7 +187,7 @@ public final class WaylandInputController {
         @Override public boolean isPointerLockedOrCaptured() { return pointer.isPointerLockedOrCaptured(); }
         @Override public void onEscapePointerConstraint(long timeMs) {
             pointer.escapePointerConstraint(timeMs);
-            Toast.makeText(host.getHostContext(), I18n.t(S.wayland_pointer_released), Toast.LENGTH_SHORT).show();
+            Toast.makeText(host.getHostActivity(), I18n.t(S.wayland_pointer_released), Toast.LENGTH_SHORT).show();
         }
         @Override public boolean shouldSuppressMouseNavKey(int keyCode, long nowMs) {
             return pointer.shouldSuppressMouseNavKey(keyCode, nowMs);
@@ -163,7 +196,7 @@ public final class WaylandInputController {
             pointer.toggleStylusEraser();
         }
         @Override public KeybindingLogic.Config getKeybindingConfig() {
-            return InputPrefs.getKeybindings(host.getHostContext());
+            return InputPrefs.getKeybindings(host.getHostActivity());
         }
         @Override public int getKeyContextFlags() {
             int flags = 0;
@@ -178,7 +211,7 @@ public final class WaylandInputController {
             return true;
         }
         @Override public boolean isKeyHostActive() {
-            return host.isKeyBridgeActive();
+            return host.isInputHostActive();
         }
         @Override public boolean hasDesktopKeyInterceptor() {
             return host.hasDesktopKeyInterceptor();
@@ -195,7 +228,7 @@ public final class WaylandInputController {
         @Override public int getKeyBridgeRole() { return KeyBridgeLogic.HOST_ROLE_WAYLAND; }
         @Override public int getKeyBridgeHostFlags() {
             int flags = 0;
-            if (host.isKeyBridgeActive()) flags |= KeyBridgeLogic.HOST_FLAG_ACTIVE;
+            if (host.isInputHostActive()) flags |= KeyBridgeLogic.HOST_FLAG_ACTIVE;
             if (host.isInMultiWindowMode()) flags |= KeyBridgeLogic.HOST_FLAG_MULTI_WINDOW;
             if (host.isStartMenuOpen()) flags |= KeyBridgeLogic.HOST_FLAG_START_MENU_OPEN;
             int wid = host.getActiveWinId();
@@ -246,7 +279,7 @@ public final class WaylandInputController {
     }
 
     void onTrackpadToggleRequested() {
-        Context ctx = host.getHostContext();
+        Context ctx = host.getHostActivity();
         boolean next = !PrefsStore.isTrackpadMode(ctx);
         PrefsStore.setTrackpadMode(ctx, next);
         syncInputSettings();
@@ -258,10 +291,11 @@ public final class WaylandInputController {
     }
 
     void syncModifierRailSettings() {
-        Context ctx = host.getHostContext();
+        Context ctx = host.getHostActivity();
         FrameLayout root = host.getRootContainer();
         boolean enabled = PrefsStore.isModRailEnabled(ctx);
         if (!enabled) {
+            gamepad.close();
             if (railView != null) {
                 railView.cleanup();
                 if (root != null) root.removeView(railView);
@@ -297,6 +331,24 @@ public final class WaylandInputController {
         railLogic.setExternalDisplayAvailable(available);
     }
 
+    public void closeGamepad() { gamepad.close(); }
+
+    public void onWindowTitleChanged(int winId) {
+        // Title and instance attribution can both arrive after the initial focus event.
+        if (railLogic.isGamepadActive() && winId == host.getActiveWinId()) syncGamepadFocus();
+    }
+
+    public void syncGamepadFocus() {
+        int wid = host.getActiveWinId();
+        boolean focused = wid > 0 && host.isInputHostActive() && !host.isStartMenuOpen();
+        String instance = focused ? host.getActiveWindowInstanceId() : null;
+        boolean ready = instance != null && !instance.isEmpty();
+        // Cancel held inputs on the previous route before transferring the bridge focus.
+        if (railLogic.isGamepadActive()) gamepad.setTarget(wid, WaylandServer.windowTitle(wid), ready);
+        if (ready) GamepadServer.setFocusedInstance(instance, wid);
+        else if (wid > 0) GamepadServer.clearFocusedWindow(wid);
+    }
+
     public void onViewportInsetsChanged(int imeLiftPx) {
         lastImeLiftPx = Math.max(0, imeLiftPx);
         if (railView != null) railView.setImeLiftPx(lastImeLiftPx);
@@ -309,6 +361,7 @@ public final class WaylandInputController {
     }
 
     public void onPause() {
+        syncGamepadFocus();
         KeyBridgeClient.getInstance().detachHost(keyBridgeHost);
         keyboard.resetEscapeState();
         if (railView != null) railView.cancelPendingTimers();
@@ -318,6 +371,7 @@ public final class WaylandInputController {
     }
 
     public void onWindowFocusLost() {
+        syncGamepadFocus();
         KeyBridgeClient.getInstance().detachHost(keyBridgeHost);
         keyboard.resetEscapeState();
         if (railView != null) railView.cancelPendingTimers();
@@ -326,23 +380,24 @@ public final class WaylandInputController {
     }
 
     public void onWindowFocusGained() {
+        syncGamepadFocus();
         int mask = railLogic.getActiveVirtualModMask();
         int wid = host.getActiveWinId();
         if (mask != 0 && wid > 0) {
             WaylandServer.setVirtualModifiers(wid, mask);
         }
         pointer.onWindowFocusGained();
-        if (host.isKeyBridgeActive()) {
-            KeyBridgeClient.getInstance().attachHost(host.getHostContext(), keyBridgeHost);
+        if (host.isInputHostActive()) {
+            KeyBridgeClient.getInstance().attachHost(host.getHostActivity(), keyBridgeHost);
         }
     }
 
     public void onMultiWindowModeChanged() {
-        KeyBridgeClient.getInstance().updateHost(host.getHostContext(), keyBridgeHost);
+        KeyBridgeClient.getInstance().updateHost(host.getHostActivity(), keyBridgeHost);
     }
 
     public void updateKeyBridgeHost() {
-        KeyBridgeClient.getInstance().updateHost(host.getHostContext(), keyBridgeHost);
+        KeyBridgeClient.getInstance().updateHost(host.getHostActivity(), keyBridgeHost);
     }
 
     public void detachKeyBridge() {
@@ -354,6 +409,9 @@ public final class WaylandInputController {
     }
 
     public void onDestroy() {
+        gamepad.close();
+        int wid = host.getActiveWinId();
+        if (wid > 0) GamepadServer.clearFocusedWindow(wid);
         KeyBridgeClient.getInstance().detachHost(keyBridgeHost);
         keyboard.resetEscapeState();
         if (railView != null) {
@@ -365,6 +423,7 @@ public final class WaylandInputController {
     }
 
     public void onSurfaceDestroyed() {
+        gamepad.cancelTouches();
         keyboard.resetEscapeState();
         if (railView != null) railView.cancelPendingTimers();
         railLogic.resetAll(true);
@@ -385,7 +444,7 @@ public final class WaylandInputController {
 
     public void onPointerLockChanged(boolean locked) {
         pointer.onPointerLockChanged(locked);
-        KeyBridgeClient.getInstance().updateHost(host.getHostContext(), keyBridgeHost);
+        KeyBridgeClient.getInstance().updateHost(host.getHostActivity(), keyBridgeHost);
     }
 
     public void syncPointerCapture() {
@@ -394,7 +453,7 @@ public final class WaylandInputController {
 
     public void handlePointerCaptureChange(boolean hasCapture) {
         pointer.handlePointerCaptureChange(hasCapture);
-        KeyBridgeClient.getInstance().updateHost(host.getHostContext(), keyBridgeHost);
+        KeyBridgeClient.getInstance().updateHost(host.getHostActivity(), keyBridgeHost);
     }
 
     public boolean handleCapturedPointer(MotionEvent ev) {

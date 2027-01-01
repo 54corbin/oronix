@@ -588,6 +588,7 @@ public final class DesktopSessionHost implements
     public void onDesktopWindowMetaChanged(int winId) {
         WaylandServer.WindowSnapshot s = !destroyed && winId > 0 ? WaylandWindowRegistry.getWindowSnapshot(winId) : null;
         if (s != null && wmConnected && belongsToThisInstance(s.instanceId)) {
+            act.input.onWindowTitleChanged(winId);
             sendWindowMeta(true, s);
             kickVsync();
         }

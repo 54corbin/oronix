@@ -59,6 +59,33 @@ public final class ModifierRailLogicTest {
         check(r.isExpanded(), "gamepad leaves expansion to host");
     }
 
+    private static void testGamepadAndRailModifiers() {
+        RecordingListener l = new RecordingListener();
+        ModifierRailLogic r = new ModifierRailLogic(l);
+        r.setEnabled(true);
+        r.setGamepadActive(true);
+        r.setTrackpadMode(true);
+        int ctrl = ModifierRailLogic.MOD_CTRL, shift = ModifierRailLogic.MOD_SHIFT;
+        r.onSlotDown(ModifierRailLogic.SLOT_CTRL, 100);
+        r.onSlotLongPress(ModifierRailLogic.SLOT_CTRL);
+        r.onSlotUp(ModifierRailLogic.SLOT_CTRL, 650);
+        l.clear();
+        r.setGamepadModifiers(ctrl);
+        r.setGamepadModifiers(ctrl | shift);
+        r.setGamepadModifiers(shift);
+        r.setGamepadActive(false);
+        check(l.modMasks.equals(List.of(ctrl | shift, ctrl)), "sprint and sneak preserve locked rail Ctrl");
+        r.setGamepadModifiers(shift);
+        check(r.getActiveVirtualModMask() == ctrl && r.isTrackpadMode(), "late pad input cannot change rail state");
+        r.setGamepadActive(true);
+        r.setGamepadModifiers(shift);
+        r.onFocusLost();
+        check(r.isGamepadActive() && r.getActiveVirtualModMask() == ctrl, "blur releases pad, not rail lock");
+        r.setGamepadModifiers(shift);
+        r.resetAll(true);
+        check(r.getActiveVirtualModMask() == 0 && r.isGamepadActive(), "surface reset releases both sources");
+    }
+
     private static void testDefaultsAndEnableDisable() {
         RecordingListener l = new RecordingListener();
         ModifierRailLogic r = new ModifierRailLogic(l);
@@ -620,6 +647,7 @@ public final class ModifierRailLogicTest {
     public static void main(String[] args) {
         testDefaultsAndEnableDisable();
         testGamepadToggle();
+        testGamepadAndRailModifiers();
         testTapOneshotDoubleTapAndLongPressLock();
         testHoldChordAndSlowChordDemotion();
         testHoldChordWithNonModifierKey();

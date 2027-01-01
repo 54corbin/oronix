@@ -248,7 +248,6 @@ public final class WaylandActivity extends SystemBarsActivity
         syncExternalDisplayBanner();
         if (hasWindowFocus()) {
             if (winId > 0) WaylandServer.setFocus(winId, true);
-            syncGamepadFocus(true);
             input.onWindowFocusGained();
             input.syncPointerCapture();
         }
@@ -279,7 +278,6 @@ public final class WaylandActivity extends SystemBarsActivity
         ExternalDisplayController.getInstance().removeListener(extDisplayListener);
         dismissExtQuickPill();
         input.onPause();
-        syncGamepadFocus(false);
         if (winId > 0) WaylandServer.setFocus(winId, false);
         ime.onPause();
         hud.onPause();
@@ -309,7 +307,6 @@ public final class WaylandActivity extends SystemBarsActivity
             input.onWindowFocusLost();
         }
         if (winId > 0) WaylandServer.setFocus(winId, hasFocus);
-        syncGamepadFocus(hasFocus);
         if (hasFocus) {
             input.onWindowFocusGained();
             input.syncPointerCapture();
@@ -347,7 +344,6 @@ public final class WaylandActivity extends SystemBarsActivity
         dragDropDispatched = false;
         dragDesc = null;
         if (winId > 0) {
-            GamepadServer.clearFocusedWindow(winId);
             WaylandServer.unregisterActivity(winId, this);
             if (!closedByServer && isFinishing()) WaylandServer.requestClose(winId);
         }
@@ -374,11 +370,12 @@ public final class WaylandActivity extends SystemBarsActivity
 
     boolean hasBeenResumed() { return hasBeenResumed; }
 
-    public boolean isKeyBridgeActive() {
+    @Override public boolean isInputHostActive() {
         return resumed && hasWindowFocus() && !detachedForProjection && !isFinishing() && !isDestroyed();
     }
 
     void markHandoffPending() {
+        input.closeGamepad();
         handoffPending = true;
         closedByServer = true;
     }
@@ -396,6 +393,7 @@ public final class WaylandActivity extends SystemBarsActivity
      */
     void detachForExternalProjection() {
         if (detachedForProjection) return;
+        input.closeGamepad();
         detachedForProjection = true;
         input.detachKeyBridge();
         dismissExtQuickPill();
@@ -420,6 +418,7 @@ public final class WaylandActivity extends SystemBarsActivity
     @SuppressWarnings("deprecation")
     void updateTitle(String title) {
         setTitle(title);
+        input.onWindowTitleChanged(winId);
         Bitmap icon = winId > 0 ? WaylandServer.getWindowIcon(winId) : null;
         if (icon != null) {
             setTaskDescription(new ActivityManager.TaskDescription(title, icon, Color.BLACK));
@@ -485,8 +484,8 @@ public final class WaylandActivity extends SystemBarsActivity
     @Override public int getActiveVirtualModMask() { return input != null ? input.getActiveVirtualModMask() : 0; }
 
     /* --- WaylandInputController.Host --- */
-    @Override public Context getHostContext() { return this; }
     @Override public int getActiveWinId() { return winId; }
+    @Override public String getActiveWindowInstanceId() { return WaylandServer.resolveInstanceIdForWindow(winId); }
     @Override public boolean isInputHostAlive() { return !isFinishing() && !isDestroyed(); }
     @Override public View getSurfaceView() { return sv; }
     @Override public FrameLayout getRootContainer() { return root; }
@@ -743,19 +742,6 @@ public final class WaylandActivity extends SystemBarsActivity
                 return true;
             default:
                 return false;
-        }
-    }
-
-    private void syncGamepadFocus(boolean hasFocus) {
-        if (hasFocus && winId > 0 && !detachedForProjection && !isFinishing() && !isDestroyed()) {
-            String instId = WaylandServer.resolveInstanceIdForWindow(winId);
-            if (instId != null && !instId.isEmpty()) {
-                GamepadServer.setFocusedInstance(instId, winId);
-                return;
-            }
-        }
-        if (winId > 0) {
-            GamepadServer.clearFocusedWindow(winId);
         }
     }
 
