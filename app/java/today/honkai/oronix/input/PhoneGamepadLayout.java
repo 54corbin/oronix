@@ -113,12 +113,11 @@ public final class PhoneGamepadLayout {
         int bottom = PhoneGamepadLogic.handleHeight(height, density);
         if (handleW == 0) bottom = 0;
         float side = (width - handleW) / 2f;
-        for (Map.Entry<String, Setting> entry : settings.entrySet()) {
-            String c = entry.getKey();
-            Setting s = entry.getValue();
-            if (s.x < 0 && s.size == 100) continue;
-            Pad p = pad.find(c);
-            if (p == null || p.halfW() <= 0 || p.halfH() <= 0) continue;
+        for (int i = 0; i < pad.count(); i++) {
+            Pad p = pad.at(i);
+            if (p.halfW() <= 0 || p.halfH() <= 0) continue;
+            Setting s = settings.get(p.id);
+            if (s == null || (s.x < 0 && s.size == 100)) continue;
 
             // Fit uniformly in the largest feasible region: beside or below the handle.
             float w = 2 * p.halfW(), h = 2 * p.halfH();

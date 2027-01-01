@@ -98,8 +98,46 @@ public final class PhoneGamepadLayoutTest {
         near(a.x(), 0);
     }
 
+    private static void denseFreeButtons() {
+        PhoneGamepadLogic pad = new PhoneGamepadLogic(null, null, new PhoneProfiles(), null);
+        pad.layout(1200, 720, 1);
+        pad.setTarget(7, "Game", true);
+        PhoneGamepadEditor editor = pad.editor();
+        editor.beginBlank(false);
+        for (int i = 0; i < 28; i++) {
+            check(editor.button(null, "Key " + i, true, PhoneBinding.key(i + 1, 0), null, null), "add key");
+        }
+        check(pad.count() == 28, "free buttons only");
+        PhoneGamepadLayout layout = new PhoneGamepadLayout();
+        layout.move(Control.A.name(), 1, 1); // absent from this profile
+        // Reverse insertion order and leave one button unconfigured.
+        for (int i = pad.count() - 1; i >= 0; i--) {
+            Pad p = pad.at(i);
+            check(p.control == null, "free button");
+            p.place(42, 55, 10, 8);
+            if (i == 7) continue;
+            layout.move(p.id, (i + 1) / 30f, .5f);
+            layout.setSize(p.id, 100 + i);
+        }
+        pad.at(12).place(23, 31, 0, 8);
+        pad.at(13).place(27, 35, 10, 0);
+        layout.apply(pad, 1200, 720, 1);
+        near(pad.at(12).x(), 23);
+        near(pad.at(12).halfH(), 8);
+        near(pad.at(13).y(), 35);
+        near(pad.at(13).halfW(), 10);
+        for (int i = 0; i < pad.count(); i++) {
+            if (i == 12 || i == 13) continue;
+            Pad p = pad.at(i);
+            near(p.x(), i == 7 ? 42 : (i + 1) * 40);
+            near(p.y(), i == 7 ? 55 : 360);
+            near(p.halfW(), i == 7 ? 10 : 10 + i / 10f);
+        }
+    }
+
     public static void main(String[] args) {
         preferences();
         geometry();
+        denseFreeButtons();
     }
 }
