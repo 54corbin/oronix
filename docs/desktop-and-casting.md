@@ -142,12 +142,16 @@ The standard gamepad has twin analog sticks, an eight-way D-pad, ABXY, LB/RB, L3
 
 On the device or during projection, tap the top arrow and tap the **current profile name**. Choose **Standard gamepad**, **Minecraft**, **General keyboard and mouse**, or a personal profile. New windows use Minecraft if recognized and Standard gamepad otherwise. Manual choices apply only to the current window. Copy the current profile or start blank, then select **Use as default for this preset** when saving if desired.
 
-Tap **Layout** to edit. The game receives no input from the controls while you edit.
+For keyboard shortcuts, mouse buttons or wheel steps, choose **General keyboard and mouse** or **Minecraft**. **Standard gamepad** only offers gamepad buttons. Personal defaults appear at the top of the picker. Select keyboard profiles manually.
 
-1. Tap **Add button**. The new button appears in open space. Drag it into place. Select a button to **Edit**, **Copy**, or **Delete** it. For overlapping buttons, use **Next** to select one, then **Bring to front**.
-2. In button properties, choose **Direct** for an independent binding (e.g., `R` to reload) or **Link action** to share a binding. Changing an action affects all linked buttons. Choose **Tap** or **Hold** (wheel scrolling is tap only), then **Test locally** to preview the binding.
-3. Adjust size and opacity. In General keyboard and mouse, you can also enable swipe-to-look in empty areas. **Reset** restores the selection and **Reset all** restores the current layout.
-4. Tap **✓** to save. To discard changes, tap **Cancel** or press Android **Back**. Saving edits to a built-in preset creates a personal copy.
+Tap **Layout** to edit. Scroll the toolbar horizontally for more tools. The game receives no input from the controls while you edit.
+
+1. Tap **＋ Add button**. After you select a binding, the editor looks for free space. Drag it into place. Select a button to **Edit**, **Duplicate**, or **Delete** it. For overlapping buttons, use **› (Next)** to select one, then **Bring to front**.
+2. In button properties, choose **Direct** for an independent binding (e.g., `R` to reload) or choose **New action** to name `Space` “Jump”. On another button, select **Link action → Jump**. A single change to Jump now updates both buttons. Choose **Tap** or **Hold** (wheel scrolling is tap only), then **Test locally** to preview the binding.
+3. Adjust size and opacity. Open **More** to add a stick or enable swipe-to-look in empty areas for keyboard profiles. Deleting an action in **More → Manage actions** keeps the individual button bindings. **Reset** restores the selection and **Reset all** restores the current layout.
+4. Tap **✓** to save both orientations. To discard changes, tap **×** or press Android **Back**. Saving edits to a built-in preset creates a personal copy.
+
+Existing custom layouts migrate automatically. You can save up to 32 personal profiles, each with up to 128 controls and 128 actions.
 
 #### Minecraft Java Edition (vanilla defaults)
 
