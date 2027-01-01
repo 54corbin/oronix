@@ -46,6 +46,8 @@
   "ext.gamepad_gyro_unavailable": "Gyroscope unavailable. Touch controls still work.",
   "ext.gamepad_init_failed": "Couldn't open the phone gamepad. See the app log for details.",
   "ext.gamepad_hotbar": "Hotbar stick",
+  "ext.gamepad_gyro_abs": "Abs",
+  "ext.gamepad_gyro_rel": "Rel",
   "ext.gamepad_layout": "Layout",
   "ext.gamepad_left": "Left stick",
   "ext.gamepad_move_bar": "Move toolbar",

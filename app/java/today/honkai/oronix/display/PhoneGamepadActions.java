@@ -26,6 +26,7 @@ final class PhoneGamepadActions extends LinearLayout {
     private final SharedPreferences.OnSharedPreferenceChangeListener gyroListener = (prefs, key) -> {
         if (PrefsStore.isGamepadGyroKey(key)) syncGyro();
     };
+    private final TextView modeBtn;
     private final TextView profileBtn;
     private final TextView layoutBtn;
     private int labelBudget = Integer.MAX_VALUE;
@@ -44,7 +45,7 @@ final class PhoneGamepadActions extends LinearLayout {
         collapseBtn.setOnClickListener(v -> collapse.run());
         addView(collapseBtn);
 
-        gyroBtn = TouchpadTopBarView.buildIconButton(ctx, R.drawable.ic_gyro_aim,
+        gyroBtn = TouchpadTopBarView.buildIconButton(ctx, R.drawable.ic_gyroscope,
             I18n.t(S.setsec_gamepad_gyro_title));
         gyroBtn.setOnClickListener(v -> {
             boolean current = PrefsStore.isGamepadGyroEnabled(ctx);
@@ -52,6 +53,10 @@ final class PhoneGamepadActions extends LinearLayout {
             collapse.run();
         });
         addView(gyroBtn);
+
+        modeBtn = addPill(ctx, "", () ->
+            PrefsStore.setGamepadGyroAbsolute(ctx, !PrefsStore.isGamepadGyroAbsolute(ctx)));
+        syncGyro();
 
         profileBtn = addPill(ctx, "", showProfiles);
         // Keep the dropdown visible even when the name is ellipsized.
@@ -86,6 +91,14 @@ final class PhoneGamepadActions extends LinearLayout {
             + I18n.t(enabled ? S.common_enabled : S.common_disabled);
         gyroBtn.setContentDescription(description);
         gyroBtn.setTooltipText(description);
+
+        boolean absolute = PrefsStore.isGamepadGyroAbsolute(getContext());
+        modeBtn.setText(I18n.t(absolute ? S.ext_gamepad_gyro_abs : S.ext_gamepad_gyro_rel));
+        modeBtn.setTextColor(absolute ? 0xFFC4B5FD : 0xFF93C5FD);
+        String mode = I18n.t(S.setsec_gamepad_gyro_mode) + ": "
+            + I18n.t(absolute ? S.setsec_gamepad_gyro_absolute : S.setsec_gamepad_gyro_relative);
+        modeBtn.setContentDescription(mode);
+        modeBtn.setTooltipText(mode);
     }
 
     private TextView addPill(Context ctx, String label, Runnable action) {
@@ -97,6 +110,11 @@ final class PhoneGamepadActions extends LinearLayout {
     }
 
     void syncDensity(int iconSize, int iconPad, int gap, int padH, int padV, int height) {
+        // Both mode labels share a fixed slot so toggling never shifts neighboring targets.
+        LayoutParams mode = new LayoutParams(Math.max(height, dp(getContext(), 40)), height);
+        mode.setMarginEnd(gap);
+        modeBtn.setPadding(0, 0, 0, 0);
+        modeBtn.setLayoutParams(mode);
         profileBtn.setCompoundDrawablePadding(gap);
         for (ImageButton button : new ImageButton[] { collapseBtn, gyroBtn }) {
             button.setPadding(iconPad, iconPad, iconPad, iconPad);
@@ -120,7 +138,7 @@ final class PhoneGamepadActions extends LinearLayout {
 
     int fixedWidth() {
         LayoutParams icon = (LayoutParams) collapseBtn.getLayoutParams();
-        return 2 * icon.width + 3 * icon.getMarginEnd();
+        return 2 * icon.width + modeBtn.getLayoutParams().width + 4 * icon.getMarginEnd();
     }
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {

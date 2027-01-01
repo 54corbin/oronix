@@ -1,0 +1,17 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <group android:pivotX="12" android:pivotY="12" android:rotation="32">
+        <!-- Gimbal and projecting spindle. -->
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8"
+            android:strokeLineCap="round"
+            android:pathData="M12,2.8 A8.2,9.2 0,1 1,12,21.2 A8.2,9.2 0,1 1,12,2.8 Z M12,0.9 V23.1" />
+        <!-- Edge-on flywheel, with the far rim behind the hub. -->
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.7" android:strokeAlpha="0.65"
+            android:pathData="M1,12 C1,6.8 23,6.8 23,12" />
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round"
+            android:pathData="M1,12 C1,17.2 23,17.2 23,12" />
+        <path android:fillColor="#FFFFFFFF"
+            android:pathData="M9.5,12 A2.5,2.5 0,1 1,14.5,12 A2.5,2.5 0,1 1,9.5,12 Z" />
+    </group>
+</vector>

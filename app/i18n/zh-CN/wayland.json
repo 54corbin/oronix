@@ -46,6 +46,8 @@
   "ext.gamepad_gyro_unavailable": "陀螺仪不可用，仍可使用触控",
   "ext.gamepad_init_failed": "无法打开手机手柄。可在应用日志中查看原因。",
   "ext.gamepad_hotbar": "物品栏摇杆",
+  "ext.gamepad_gyro_abs": "绝对",
+  "ext.gamepad_gyro_rel": "相对",
   "ext.gamepad_layout": "布局",
   "ext.gamepad_left": "左摇杆",
   "ext.gamepad_move_bar": "移动工具栏",

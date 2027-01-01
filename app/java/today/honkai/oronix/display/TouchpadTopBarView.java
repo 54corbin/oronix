@@ -438,7 +438,8 @@ final class TouchpadTopBarView extends DimWakeContainer {
             infoCol.setLayoutParams(infoLp);
         }
 
-        gamepadActions.syncDensity(iconSize, iconPad, gap, pillPadH, pillPadV, pillHeight);
+        gamepadActions.syncDensity(iconSize, iconPad, gap, narrow ? dp(ctx, 4) : pillPadH,
+            pillPadV, pillHeight);
         LinearLayout.LayoutParams actionsLp = (LinearLayout.LayoutParams) gamepadActions.getLayoutParams();
         actionsLp.setMarginEnd(gap);
         gamepadActions.setLayoutParams(actionsLp);
