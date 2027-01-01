@@ -29,8 +29,8 @@ import today.honkai.oronix.input.PhoneGamepadLogic;
  */
 final class TouchpadTopBarView extends DimWakeContainer {
     private static final int COLOR_BG_OLED = 0xFF000000;
-    private static final int COLOR_BTN_OFF = 0xFF161A22;
-    private static final int COLOR_BTN_STROKE = 0xFF2B3140;
+    static final int COLOR_BTN_OFF = 0xFF161A22;
+    static final int COLOR_BTN_STROKE = 0xFF2B3140;
 
     interface Host {
         void onCapturePillClicked();
@@ -59,9 +59,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
     private final ImageButton dimBtn;
     private final ImageButton kbdBtn;
     private final ImageButton gamepadBtn;
-    private final ImageButton collapseBtn;
-    private final TextView minecraftBtn;
-    private final TextView layoutBtn;
+    private final PhoneGamepadActions gamepadActions;
     private final TextView touchpadBtn;
     private final TextView exitBtn;
     private boolean gamepadMode;
@@ -188,22 +186,14 @@ final class TouchpadTopBarView extends DimWakeContainer {
         kblp.setMarginEnd(dp(ctx, 4));
         row.addView(kbdBtn, kblp);
 
-        collapseBtn = buildIconButton(ctx, R.drawable.ic_chevron_right, I18n.t(S.ext_gamepad_collapse));
-        collapseBtn.setRotation(-90f);
-        collapseBtn.setVisibility(View.GONE);
-        collapseBtn.setOnClickListener(v -> host.onCollapseGamepadToolbar());
-        row.addView(collapseBtn, new LinearLayout.LayoutParams(kblp));
-
-        minecraftBtn = buildPill(ctx, I18n.t(S.ext_minecraft), COLOR_BTN_OFF, COLOR_BTN_STROKE, Color.WHITE);
-        minecraftBtn.setVisibility(View.GONE);
-        minecraftBtn.setContentDescription(I18n.t(S.ext_minecraft_toggle));
-        minecraftBtn.setOnClickListener(v -> host.onToggleMinecraft());
-        row.addView(minecraftBtn, new LinearLayout.LayoutParams(cplp));
-
-        layoutBtn = buildPill(ctx, I18n.t(S.ext_gamepad_layout), COLOR_BTN_OFF, COLOR_BTN_STROKE, Color.WHITE);
-        layoutBtn.setVisibility(View.GONE);
-        layoutBtn.setOnClickListener(v -> host.onEditGamepadLayout());
-        row.addView(layoutBtn, new LinearLayout.LayoutParams(cplp));
+        gamepadActions = new PhoneGamepadActions(ctx, host::onCollapseGamepadToolbar,
+            host::onToggleMinecraft, host::onEditGamepadLayout);
+        gamepadActions.setVisibility(View.GONE);
+        gamepadActions.syncDensity(dp(ctx, 34), dp(ctx, 8), dp(ctx, 4), dp(ctx, 10), dp(ctx, 4), dp(ctx, 30));
+        LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        actionsLp.setMarginEnd(dp(ctx, 4));
+        row.addView(gamepadActions, actionsLp);
 
         gamepadBtn = buildIconButton(ctx, R.drawable.ic_gamepad, I18n.t(S.setsec_ext_phone_gamepad_title));
         gamepadBtn.setOnClickListener(v -> {
@@ -213,6 +203,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
         row.addView(gamepadBtn, new LinearLayout.LayoutParams(kblp));
 
         touchpadBtn = buildPill(ctx, I18n.t(S.ext_btn_open_touchpad), 0xFF103047, 0xFF4589AC, 0xFFA2EAFF);
+        touchpadBtn.setEllipsize(TextUtils.TruncateAt.END);
         touchpadBtn.setVisibility(View.GONE);
         touchpadBtn.setOnClickListener(v -> host.onToggleGamepad());
         row.addView(touchpadBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 30)));
@@ -242,7 +233,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
         return tv;
     }
 
-    private static ImageButton buildIconButton(Context ctx, int iconRes, String desc) {
+    static ImageButton buildIconButton(Context ctx, int iconRes, String desc) {
         ImageButton btn = new ImageButton(ctx);
         btn.setImageResource(iconRes);
         btn.setColorFilter(0xFFE5E7EB);
@@ -284,9 +275,8 @@ final class TouchpadTopBarView extends DimWakeContainer {
             // Reserve both icons and their margins even with large fonts or long translations.
             int space = Math.max(0, MeasureSpec.getSize(widthSpec) - dp(getContext(), 112));
             int limit = space * 3 / 8;
-            if (minecraftBtn.getMaxWidth() != limit) minecraftBtn.setMaxWidth(limit);
+            gamepadActions.setLabelBudget(limit + space / 4);
             if (touchpadBtn.getMaxWidth() != limit) touchpadBtn.setMaxWidth(limit);
-            if (layoutBtn.getMaxWidth() != space / 4) layoutBtn.setMaxWidth(space / 4);
         }
         super.onMeasure(widthSpec, heightSpec);
     }
@@ -308,9 +298,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
         dimBtn.setVisibility(active ? View.GONE : View.VISIBLE);
         kbdBtn.setVisibility(active ? View.GONE : View.VISIBLE);
         exitBtn.setVisibility(active ? View.GONE : View.VISIBLE);
-        minecraftBtn.setVisibility(active ? View.VISIBLE : View.GONE);
-        layoutBtn.setVisibility(active ? View.VISIBLE : View.GONE);
-        collapseBtn.setVisibility(active ? View.VISIBLE : View.GONE);
+        gamepadActions.setVisibility(active ? View.VISIBLE : View.GONE);
         touchpadBtn.setVisibility(active ? View.VISIBLE : View.GONE);
         // Keep a launcher available for games that enumerate controllers only at startup.
         gamepadBtn.setImageResource(active ? R.drawable.ic_apps : R.drawable.ic_gamepad);
@@ -318,13 +306,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
     }
 
     void syncMinecraft(boolean enabled, boolean hasWindow) {
-        minecraftBtn.setEnabled(hasWindow);
-        minecraftBtn.setSelected(enabled);
-        minecraftBtn.setAlpha(hasWindow ? 1f : 0.45f);
-        GradientDrawable bg = (GradientDrawable) minecraftBtn.getBackground();
-        bg.setColor(enabled ? 0xFF76DBF6 : COLOR_BTN_OFF);
-        bg.setStroke(dp(getContext(), 1), enabled ? 0xFFA2EAFF : COLOR_BTN_STROKE);
-        minecraftBtn.setTextColor(enabled ? 0xFF0D131C : 0xFFD1D5DB);
+        gamepadActions.syncMinecraft(enabled, hasWindow);
     }
 
     void setMetricsFromSpec(ExternalDisplayLogic.DisplaySpec display,
@@ -450,7 +432,12 @@ final class TouchpadTopBarView extends DimWakeContainer {
             infoCol.setLayoutParams(infoLp);
         }
 
-        ImageButton[] iconBtns = { dimBtn, kbdBtn, gamepadBtn, collapseBtn };
+        gamepadActions.syncDensity(iconSize, iconPad, gap, pillPadH, pillPadV, pillHeight);
+        LinearLayout.LayoutParams actionsLp = (LinearLayout.LayoutParams) gamepadActions.getLayoutParams();
+        actionsLp.setMarginEnd(gap);
+        gamepadActions.setLayoutParams(actionsLp);
+
+        ImageButton[] iconBtns = { dimBtn, kbdBtn, gamepadBtn };
         for (ImageButton b : iconBtns) {
             b.setPadding(iconPad, iconPad, iconPad, iconPad);
             ViewGroup.LayoutParams lp = b.getLayoutParams();
@@ -462,7 +449,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
                 b.setLayoutParams(llp);
             }
         }
-        TextView[] pills = { capturePill, tabletPill, minecraftBtn, layoutBtn, exitBtn, touchpadBtn };
+        TextView[] pills = { capturePill, tabletPill, exitBtn, touchpadBtn };
         for (TextView pill : pills) {
             pill.setPadding(pillPadH, pillPadV, pillPadH, pillPadV);
             ViewGroup.LayoutParams lp = pill.getLayoutParams();
