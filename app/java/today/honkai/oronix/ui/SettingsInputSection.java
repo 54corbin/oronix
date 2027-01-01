@@ -656,15 +656,15 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
             .info(I18n.t(S.setsec_gamepad_phone_profiles_title), I18n.t(S.setsec_gamepad_phone_profiles_sub))
             .info(I18n.t(S.ext_minecraft), I18n.t(S.setsec_gamepad_phone_minecraft_sub)));
 
-        boolean absoluteGyro = PrefsStore.isGamepadGyroAbsolute(act);
+        boolean tiltGyro = PrefsStore.isGamepadGyroTilt(act);
         form.section(I18n.t(S.setsec_gamepad_gyro_section), card -> card
             .toggle(I18n.t(S.setsec_gamepad_gyro_title), I18n.t(S.setsec_gamepad_gyro_sub),
                 PrefsStore.isGamepadGyroEnabled(act), on -> PrefsStore.setGamepadGyroEnabled(act, on))
             .segmented(I18n.t(S.setsec_gamepad_gyro_mode),
-                I18n.t(absoluteGyro ? S.setsec_gamepad_gyro_absolute_sub : S.setsec_gamepad_gyro_relative_sub),
-                new String[] { I18n.t(S.setsec_gamepad_gyro_relative), I18n.t(S.setsec_gamepad_gyro_absolute) },
-                absoluteGyro ? 1 : 0, idx -> {
-                    PrefsStore.setGamepadGyroAbsolute(act, idx == 1);
+                I18n.t(tiltGyro ? S.setsec_gamepad_gyro_tilt_sub : S.setsec_gamepad_gyro_relative_sub),
+                new String[] { I18n.t(S.setsec_gamepad_gyro_relative), I18n.t(S.setsec_gamepad_gyro_tilt) },
+                tiltGyro ? 1 : 0, idx -> {
+                    PrefsStore.setGamepadGyroTilt(act, idx == 1);
                     host.render();
                 })
             .segmented(I18n.t(S.setsec_gamepad_gyro_sensitivity), INPUT_SENS_LABELS,

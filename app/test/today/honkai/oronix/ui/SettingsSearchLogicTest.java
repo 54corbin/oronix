@@ -236,6 +236,8 @@ public final class SettingsSearchLogicTest {
             { "gyro aim", SettingsSearchLogic.TARGET_GAMEPAD },
             { "gyro mode", SettingsSearchLogic.TARGET_GAMEPAD },
             { "relative swipe", SettingsSearchLogic.TARGET_GAMEPAD },
+            { "tilt to move", SettingsSearchLogic.TARGET_GAMEPAD },
+            { "倾斜持续移动", SettingsSearchLogic.TARGET_GAMEPAD },
             { "absolute movement", SettingsSearchLogic.TARGET_GAMEPAD },
             { "crosshair", SettingsSearchLogic.TARGET_GAMEPAD },
             { "陀螺仪模式", SettingsSearchLogic.TARGET_GAMEPAD },

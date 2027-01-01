@@ -55,7 +55,7 @@ final class PhoneGamepadActions extends LinearLayout {
         addView(gyroBtn);
 
         modeBtn = addPill(ctx, "", () ->
-            PrefsStore.setGamepadGyroAbsolute(ctx, !PrefsStore.isGamepadGyroAbsolute(ctx)));
+            PrefsStore.setGamepadGyroTilt(ctx, !PrefsStore.isGamepadGyroTilt(ctx)));
         syncGyro();
 
         profileBtn = addPill(ctx, "", showProfiles);
@@ -92,11 +92,11 @@ final class PhoneGamepadActions extends LinearLayout {
         gyroBtn.setContentDescription(description);
         gyroBtn.setTooltipText(description);
 
-        boolean absolute = PrefsStore.isGamepadGyroAbsolute(getContext());
-        modeBtn.setText(I18n.t(absolute ? S.ext_gamepad_gyro_abs : S.ext_gamepad_gyro_rel));
-        modeBtn.setTextColor(absolute ? 0xFFC4B5FD : 0xFF93C5FD);
+        boolean tilt = PrefsStore.isGamepadGyroTilt(getContext());
+        modeBtn.setText(I18n.t(tilt ? S.ext_gamepad_gyro_tilt : S.ext_gamepad_gyro_rel));
+        modeBtn.setTextColor(tilt ? 0xFFC4B5FD : 0xFF93C5FD);
         String mode = I18n.t(S.setsec_gamepad_gyro_mode) + ": "
-            + I18n.t(absolute ? S.setsec_gamepad_gyro_absolute : S.setsec_gamepad_gyro_relative);
+            + I18n.t(tilt ? S.setsec_gamepad_gyro_tilt : S.setsec_gamepad_gyro_relative);
         modeBtn.setContentDescription(mode);
         modeBtn.setTooltipText(mode);
     }

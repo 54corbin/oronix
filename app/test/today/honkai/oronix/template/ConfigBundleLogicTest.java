@@ -293,6 +293,10 @@ public final class ConfigBundleLogicTest {
         ConfigBundleLogic.ConfigBundle p = ConfigBundleLogic.parseJson(json, false);
         check(p.isBackup() && p.instances.size() == 1, "backup parsed with 1 instance");
         ConfigBundleLogic.GlobalSettings pgs = p.globalSettings;
+        ConfigBundleLogic.ScalarField tilt = ConfigBundleLogic.SCALAR_BY_KEY.get("gamepadGyroAbsolute");
+        check(tilt != null && "gamepad_gyro_absolute".equals(tilt.prefKey)
+            && Boolean.FALSE.equals(tilt.defaultVal) && Boolean.TRUE.equals(pgs.getBool(tilt.jsonKey)),
+            "tilt mode retains legacy backup and preference keys with relative swipe as default");
         check("zh-CN".equals(pgs.getString("appLang")) && "dark".equals(pgs.getString("theme"))
             && "landscape".equals(pgs.getString("statusBarMode"))
             && Integer.valueOf(48).equals(pgs.getInt("cutoutMaxDp")) && "overlay".equals(pgs.getString("imeMode"))
@@ -312,7 +316,6 @@ public final class ConfigBundleLogicTest {
             && "extended".equals(pgs.getString("keyBridgeScope")) && Boolean.TRUE.equals(pgs.getBool("gamepadEnabled"))
             && Boolean.FALSE.equals(pgs.getBool("gamepadRumbleEnabled"))
             && Boolean.TRUE.equals(pgs.getBool("gamepadGyroEnabled"))
-            && Boolean.TRUE.equals(pgs.getBool("gamepadGyroAbsolute"))
             && Float.valueOf(1.5f).equals(pgs.getFloat("gamepadGyroSensitivity"))
             && Boolean.TRUE.equals(pgs.getBool("gamepadGyroInvertY"))
             && "duck_only".equals(pgs.getString("audioFocusPolicy"))

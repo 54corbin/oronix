@@ -85,7 +85,8 @@ public final class PrefsStore {
     static final String KEY_GAMEPAD_ENABLED = "gamepad_enabled";
     static final String KEY_GAMEPAD_RUMBLE_ENABLED = "gamepad_rumble_enabled";
     static final String KEY_GAMEPAD_GYRO_ENABLED = "gamepad_gyro_enabled";
-    static final String KEY_GAMEPAD_GYRO_ABSOLUTE = "gamepad_gyro_absolute";
+// Keep the legacy preference key: true now selects continuous tilt movement.
+    static final String KEY_GAMEPAD_GYRO_TILT = "gamepad_gyro_absolute";
     static final String KEY_GAMEPAD_GYRO_SENSITIVITY = "gamepad_gyro_sensitivity";
     static final String KEY_GAMEPAD_GYRO_INVERT_Y = "gamepad_gyro_invert_y";
     public static final String KEY_AUDIO_FOCUS_POLICY = "audio_focus_policy";
@@ -538,13 +539,13 @@ public final class PrefsStore {
 
     public static boolean isGamepadGyroKey(String key) {
         return key == null || KEY_GAMEPAD_GYRO_ENABLED.equals(key)
-            || KEY_GAMEPAD_GYRO_ABSOLUTE.equals(key)
+            || KEY_GAMEPAD_GYRO_TILT.equals(key)
             || KEY_GAMEPAD_GYRO_SENSITIVITY.equals(key) || KEY_GAMEPAD_GYRO_INVERT_Y.equals(key);
     }
     public static boolean isGamepadGyroEnabled(Context ctx) { return prefs(ctx).getBoolean(KEY_GAMEPAD_GYRO_ENABLED, false); }
-    public static boolean isGamepadGyroAbsolute(Context ctx) { return prefs(ctx).getBoolean(KEY_GAMEPAD_GYRO_ABSOLUTE, false); }
+    public static boolean isGamepadGyroTilt(Context ctx) { return prefs(ctx).getBoolean(KEY_GAMEPAD_GYRO_TILT, false); }
     public static void setGamepadGyroEnabled(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_GAMEPAD_GYRO_ENABLED, v).apply(); }
-    public static void setGamepadGyroAbsolute(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_GAMEPAD_GYRO_ABSOLUTE, v).apply(); }
+    public static void setGamepadGyroTilt(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_GAMEPAD_GYRO_TILT, v).apply(); }
     public static float getGamepadGyroSensitivity(Context ctx) { return clampInputSensitivity(prefs(ctx).getFloat(KEY_GAMEPAD_GYRO_SENSITIVITY, 1f)); }
     public static void setGamepadGyroSensitivity(Context ctx, float v) { prefs(ctx).edit().putFloat(KEY_GAMEPAD_GYRO_SENSITIVITY, clampInputSensitivity(v)).apply(); }
     public static boolean isGamepadGyroInvertY(Context ctx) { return prefs(ctx).getBoolean(KEY_GAMEPAD_GYRO_INVERT_Y, false); }
