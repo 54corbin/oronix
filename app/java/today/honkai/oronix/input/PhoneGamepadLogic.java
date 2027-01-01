@@ -33,12 +33,17 @@ public final class PhoneGamepadLogic {
         void send(int winId, int[] types, int[] codes, int[] values, int count);
     }
 
+    /** Rates are device radians/s. A pose is a row-major 3x3 device-to-world matrix. */
+    public enum GyroInput { RELATIVE_RATE, ABSOLUTE_POSE, ABSOLUTE_RATE }
+
     public interface KeyboardMouse {
         void key(int winId, int evdev, boolean down);
         void modifiers(int winId, int mask);
         void button(int winId, int button, boolean down);
         void wheel(int winId, int steps);
         void move(int winId, float dx, float dy);
+        /** Normalized viewport coordinates. A fresh baseline must not turn a locked camera. */
+        void moveTo(int winId, float x, float y, boolean rebase);
         void setAiming(boolean active);
         void setMinePending(boolean pending);
     }
@@ -260,9 +265,9 @@ public final class PhoneGamepadLogic {
         if (gyro.configure(sensitivity, invertY)) flush();
     }
 
-    public void gyroSample(long nanos, long nowNanos, int rotation, float wx, float wy) {
+    public void gyroSample(long nanos, long nowNanos, int rotation, GyroInput input, float[] values) {
         if (!acceptsGyro() || isScrolling()) return;
-        if (gyro.sample(target, gamepad(), nanos, nowNanos, rotation, wx, wy)) flush();
+        if (gyro.sample(target, gamepad(), nanos, nowNanos, rotation, input, values)) flush();
     }
 
     /** Return the next stick expiry delay, or zero if no timer is needed. */
@@ -270,7 +275,7 @@ public final class PhoneGamepadLogic {
         if (!gyro.deflected()) return 0;
         long delay = gyro.remainingNanos(nowNanos);
         if (delay > 0) return delay;
-        gyro.reset();
+        gyro.pause();
         flush();
         return 0;
     }
@@ -462,7 +467,7 @@ public final class PhoneGamepadLogic {
         // A drag from an action button can aim, but must not become half of a scroll.
         if (!hasLook() || !area.contains(x, y) || owner(area.pointer) != null) return false;
         boolean claimed = look.down(id, x, y, isMinecraft());
-        if (look.scrolling()) gyro.reset();
+        if (look.scrolling()) gyro.pause();
         return claimed;
     }
 

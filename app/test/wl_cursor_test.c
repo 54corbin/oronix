@@ -836,8 +836,8 @@ static void test_suite7_move_constraints_at_cursor_and_pos(void) {
 
     /* ButtonAtCursor while locked dispatches button down/up onto locked focus */
     clear_evs();
-    Java_today_honkai_oronix_WaylandServer_nativePointerButtonAtCursor(&g_mock_env, g_cls, tc.win_id, 201, 0x110, JNI_TRUE);
-    Java_today_honkai_oronix_WaylandServer_nativePointerButtonAtCursor(&g_mock_env, g_cls, tc.win_id, 202, 0x110, JNI_FALSE);
+    Java_today_honkai_oronix_WaylandServer_nativePointerButtonAtCursor(&g_mock_env, g_cls, tc.win_id, 206, 0x110, JNI_TRUE);
+    Java_today_honkai_oronix_WaylandServer_nativePointerButtonAtCursor(&g_mock_env, g_cls, tc.win_id, 207, 0x110, JNI_FALSE);
     drain_client_out(0, tc.peer_fd);
     assert(count_ev(8, 3) == 2);
 

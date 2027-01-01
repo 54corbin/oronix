@@ -23,6 +23,7 @@ public final class PhoneCustomGamepadTest implements PhoneGamepadLogic.KeyboardM
     @Override public void modifiers(int win, int mask) { events.add("m" + mask); }
     @Override public void button(int win, int code, boolean down) { events.add("b" + code + (down ? "+" : "-")); }
     @Override public void move(int win, float dx, float dy) { events.add("move"); }
+    @Override public void moveTo(int win, float x, float y, boolean rebase) { events.add("moveTo"); }
     @Override public void wheel(int win, int steps) { events.add("wheel"); }
     @Override public void setAiming(boolean active) { events.add("aim" + active); }
     @Override public void setMinePending(boolean pending) { throw new AssertionError("generic mining timer"); }

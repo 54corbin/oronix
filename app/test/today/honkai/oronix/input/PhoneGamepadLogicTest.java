@@ -228,6 +228,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
     @Override public void wheel(int win, int steps) { input.add(win + ":wheel" + steps); }
     @Override public void setMinePending(boolean pending) { minePending = pending; }
     @Override public void setAiming(boolean active) { aimChanges++; aiming = active; }
+    @Override public void moveTo(int win, float x, float y, boolean rebase) { throw new AssertionError(); }
     @Override public void move(int win, float dx, float dy) {
         check(win == 7 && (pad.isSwipeLook() || aiming), "unexpected motion to " + win);
         motions++;

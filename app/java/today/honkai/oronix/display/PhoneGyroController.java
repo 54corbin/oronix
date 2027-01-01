@@ -19,6 +19,7 @@ import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.input.PhoneGamepadLogic;
+import today.honkai.oronix.input.PhoneGamepadLogic.GyroInput;
 
 /** Main-thread input owner. Serialize sensor service calls off-thread, never the motion itself. */
 final class PhoneGyroController implements SharedPreferences.OnSharedPreferenceChangeListener {
@@ -61,9 +62,11 @@ final class PhoneGyroController implements SharedPreferences.OnSharedPreferenceC
 
     private void syncSettings() {
         if (!PrefsStore.isGamepadGyroEnabled(app)) { stop(); return; }
+        boolean absolute = PrefsStore.isGamepadGyroAbsolute(app);
+        if (stream != null && stream.absolute != absolute) stop();
         pad.configureGyro(PrefsStore.getGamepadGyroSensitivity(app), PrefsStore.isGamepadGyroInvertY(app));
         if (stream == null) {
-            stream = new Stream();
+            stream = new Stream(absolute);
             SENSORS.execute(stream::register);
         }
     }
@@ -82,17 +85,34 @@ final class PhoneGyroController implements SharedPreferences.OnSharedPreferenceC
         private static final int PERIOD_US = 10_000;
         private final long selection = pad.editor().selectionVersion();
         private final long since = SystemClock.elapsedRealtimeNanos();
+        private final boolean absolute;
+        private final float[] attitude = new float[9];
         private SensorManager manager; // Only touched on SENSORS.
         private boolean expiryPending;
+
+        Stream(boolean absolute) { this.absolute = absolute; }
+
+        private boolean listen(int type) {
+            if (stream != this) return false;
+            try {
+                Sensor sensor = manager.getDefaultSensor(type);
+                return sensor != null && manager.registerListener(this, sensor, PERIOD_US, MAIN);
+            } catch (RuntimeException restricted) {
+                return false;
+            }
+        }
 
         void register() {
             if (stream != this) return;
             try {
                 manager = app.getSystemService(SensorManager.class);
-                Sensor sensor = manager == null ? null : manager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
-                if (sensor != null && manager.registerListener(this, sensor, PERIOD_US, MAIN)) return;
             } catch (RuntimeException unavailable) {
                 // Missing hardware and OEM sensor restrictions must not close the touch controller.
+            }
+            if (manager != null) {
+                // Prefer a fused attitude without magnetic north corrections for gaming.
+                if (absolute && (listen(Sensor.TYPE_GAME_ROTATION_VECTOR) || listen(Sensor.TYPE_ROTATION_VECTOR))) return;
+                if (listen(Sensor.TYPE_GYROSCOPE)) return;
             }
             MAIN.post(() -> {
                 if (stream != this) return;
@@ -112,9 +132,19 @@ final class PhoneGyroController implements SharedPreferences.OnSharedPreferenceC
         @Override public void onSensorChanged(SensorEvent event) {
             if (stream != this || event.timestamp < since || !slot.isFocused(pad.window())) return;
             Display display = view.getDisplay();
-            if (display == null || event.values.length < 2) return;
+            if (display == null) return;
+            GyroInput input;
+            float[] values = event.values;
+            if (event.sensor.getType() == Sensor.TYPE_GYROSCOPE) {
+                input = absolute ? GyroInput.ABSOLUTE_RATE : GyroInput.RELATIVE_RATE;
+            } else {
+                if (!absolute || values.length < 3) return;
+                SensorManager.getRotationMatrixFromVector(attitude, values);
+                values = attitude;
+                input = GyroInput.ABSOLUTE_POSE;
+            }
             pad.gyroSample(event.timestamp, SystemClock.elapsedRealtimeNanos(), display.getRotation(),
-                event.values[0], event.values[1]);
+                input, values);
             if (pad.gamepad() && !expiryPending) run();
         }
 

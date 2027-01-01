@@ -12,6 +12,7 @@ public final class PhoneGamepadOutputTest implements PhoneGamepadLogic.KeyboardM
     @Override public void modifiers(int win, int mask) { record(win, "m" + mask); }
     @Override public void wheel(int win, int steps) { record(win, "w" + steps); }
     @Override public void move(int win, float x, float y) { throw new AssertionError(); }
+    @Override public void moveTo(int win, float x, float y, boolean rebase) { throw new AssertionError(); }
     @Override public void setAiming(boolean active) { throw new AssertionError(); }
     @Override public void setMinePending(boolean pending) { throw new AssertionError(); }
     @Override public void send(int win, int[] type, int[] code, int[] value, int count) {

@@ -159,6 +159,11 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         WaylandServer.pointerMoveDelta(winId, (int) SystemClock.uptimeMillis(), dx, dy);
     }
 
+    @Override public void moveTo(int winId, float x, float y, boolean rebase) {
+        WaylandServer.pointer(winId, 0, WaylandServer.PTR_MOTION_NORMALIZED,
+            (int) SystemClock.uptimeMillis(), x, y, rebase ? 1 : 0);
+    }
+
     @Override public void setAiming(boolean active) {
         aiming = active;
         if (active) frames.postFrameCallback(this);
@@ -214,7 +219,9 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         if (CapturedMouseController.isPhysicalMouseEvent(ev)) return editor.active() && isOverlay();
         int action = ev.getActionMasked();
         if (action == MotionEvent.ACTION_CANCEL) {
-            cancelInputs();
+            // A parent intercepting a finger stream is not a gyro recalibration request.
+            pad.cancelTouches();
+            invalidate();
             return true;
         }
         if (action == MotionEvent.ACTION_DOWN) pad.cancelTouches();
