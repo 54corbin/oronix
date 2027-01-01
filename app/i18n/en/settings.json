@@ -422,7 +422,7 @@
   "setsec.gamepad_phone_local_sub": "Go to %1$s and turn on %2$s to show the Gamepad button.",
   "setsec.gamepad_phone_local_title": "Local windows and desktop",
   "setsec.gamepad_phone_minecraft_sub": "Minecraft windows are recognized automatically. Swipe to look, hold empty space to mine, drag Items to switch slots or scroll with two fingers.",
-  "setsec.gamepad_phone_profiles_sub": "Both modes share profiles. Tap the top arrow, then the profile name to choose Standard gamepad, Minecraft, General keyboard and mouse or your own profile. Use Layout to add or remap buttons and link actions.",
+  "setsec.gamepad_phone_profiles_sub": "Both modes share profiles. Tap the top arrow, then the profile name. Choose “Bind to current app” to use a profile every time you return to the game. Tapping a profile directly switches temporarily. Use Layout to add or remap buttons and link actions.",
   "setsec.gamepad_phone_profiles_title": "Profiles and layout",
   "setsec.gamepad_phone_projection_sub": "Tap the gamepad icon on the phone’s touchpad toolbar for full-screen controls. Back returns to the touchpad without ending projection.",
   "setsec.gamepad_phone_projection_title": "Oronix projection",

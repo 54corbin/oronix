@@ -422,7 +422,7 @@
   "setsec.gamepad_phone_local_sub": "前往「%1$s」开启「%2$s」，即可在悬浮条上找到「手柄」。",
   "setsec.gamepad_phone_local_title": "本机窗口与桌面",
   "setsec.gamepad_phone_minecraft_sub": "自动识别 Minecraft 窗口。滑动转向，长按空白处挖掘，左右拖动「物品」切换快捷栏，双指滑动可滚动菜单。",
-  "setsec.gamepad_phone_profiles_sub": "本机和投屏共用方案。点顶部箭头，再点方案名切换标准手柄、Minecraft、通用键鼠或个人方案。点「布局」添加按钮、改键或关联动作。",
+  "setsec.gamepad_phone_profiles_sub": "本机和投屏共用方案。点顶部箭头和方案名，选「绑定到当前应用」，下次切回游戏时自动使用所选方案。直接点方案只临时切换。点「布局」添加按钮、改键或关联动作。",
   "setsec.gamepad_phone_profiles_title": "方案与布局",
   "setsec.gamepad_phone_projection_sub": "点手机触控板顶栏的手柄图标进入全屏。按返回键切回触控板，不会结束投屏。",
   "setsec.gamepad_phone_projection_title": "Oronix 投屏",
