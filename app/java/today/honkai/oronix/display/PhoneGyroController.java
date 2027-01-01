@@ -62,11 +62,11 @@ final class PhoneGyroController implements SharedPreferences.OnSharedPreferenceC
 
     private void syncSettings() {
         if (!PrefsStore.isGamepadGyroEnabled(app)) { stop(); return; }
-        boolean absolute = PrefsStore.isGamepadGyroAbsolute(app);
-        if (stream != null && stream.absolute != absolute) stop();
+        boolean tilt = PrefsStore.isGamepadGyroTilt(app);
+        if (stream != null && stream.tilt != tilt) stop();
         pad.configureGyro(PrefsStore.getGamepadGyroSensitivity(app), PrefsStore.isGamepadGyroInvertY(app));
         if (stream == null) {
-            stream = new Stream(absolute);
+            stream = new Stream(tilt);
             SENSORS.execute(stream::register);
         }
     }
@@ -85,12 +85,11 @@ final class PhoneGyroController implements SharedPreferences.OnSharedPreferenceC
         private static final int PERIOD_US = 10_000;
         private final long selection = pad.editor().selectionVersion();
         private final long since = SystemClock.elapsedRealtimeNanos();
-        private final boolean absolute;
-        private final float[] attitude = new float[9];
+        private final boolean tilt;
         private SensorManager manager; // Only touched on SENSORS.
         private boolean expiryPending;
 
-        Stream(boolean absolute) { this.absolute = absolute; }
+        Stream(boolean tilt) { this.tilt = tilt; }
 
         private boolean listen(int type) {
             if (stream != this) return false;
@@ -110,9 +109,10 @@ final class PhoneGyroController implements SharedPreferences.OnSharedPreferenceC
                 // Missing hardware and OEM sensor restrictions must not close the touch controller.
             }
             if (manager != null) {
-                // Prefer a fused attitude without magnetic north corrections for gaming.
-                if (absolute && (listen(Sensor.TYPE_GAME_ROTATION_VECTOR) || listen(Sensor.TYPE_ROTATION_VECTOR))) return;
-                if (listen(Sensor.TYPE_GYROSCOPE)) return;
+                // A gyro alone cannot tell whether a stationary phone is tilted or flat.
+                if (tilt) {
+                    if (listen(Sensor.TYPE_GRAVITY) || listen(Sensor.TYPE_ACCELEROMETER)) return;
+                } else if (listen(Sensor.TYPE_GYROSCOPE)) return;
             }
             MAIN.post(() -> {
                 if (stream != this) return;
@@ -134,17 +134,14 @@ final class PhoneGyroController implements SharedPreferences.OnSharedPreferenceC
             Display display = view.getDisplay();
             if (display == null) return;
             GyroInput input;
-            float[] values = event.values;
-            if (event.sensor.getType() == Sensor.TYPE_GYROSCOPE) {
-                input = absolute ? GyroInput.ABSOLUTE_RATE : GyroInput.RELATIVE_RATE;
-            } else {
-                if (!absolute || values.length < 3) return;
-                SensorManager.getRotationMatrixFromVector(attitude, values);
-                values = attitude;
-                input = GyroInput.ABSOLUTE_POSE;
+            switch (event.sensor.getType()) {
+                case Sensor.TYPE_GYROSCOPE: input = GyroInput.RELATIVE_RATE; break;
+                case Sensor.TYPE_GRAVITY: input = GyroInput.GRAVITY; break;
+                case Sensor.TYPE_ACCELEROMETER: input = GyroInput.ACCELEROMETER; break;
+                default: return;
             }
             pad.gyroSample(event.timestamp, SystemClock.elapsedRealtimeNanos(), display.getRotation(),
-                input, values);
+                input, event.values);
             if (pad.gamepad() && !expiryPending) run();
         }
 

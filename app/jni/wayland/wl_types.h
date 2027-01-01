@@ -750,7 +750,6 @@ struct wl_client {
     int ptr_pos_valid;
     int32_t ptr_fx, ptr_fy;
     int ptr_view_valid;
-    int ptr_view_normalized; /* Never diff a normalized aim position against touch or mouse input. */
     float ptr_view_x, ptr_view_y;
     int ptr_view_win_id;
     int ptr_view_popup_id;

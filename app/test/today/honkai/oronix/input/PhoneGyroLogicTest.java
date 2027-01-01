@@ -10,9 +10,7 @@ public final class PhoneGyroLogicTest implements PhoneGamepadLogic.KeyboardMouse
         (profiles, done) -> done.accept(true));
     private long time = 1_000_000_000L;
     private int frames, moves, rx, ry, window;
-    private float dx, dy, u, v;
-    private int positions;
-    private boolean rebased;
+    private float dx, dy;
     private boolean aHeld;
 
     private static void check(boolean ok, String why) {
@@ -44,14 +42,6 @@ public final class PhoneGyroLogicTest implements PhoneGamepadLogic.KeyboardMouse
         moves++;
         dx += x;
         dy += y;
-    }
-    @Override public void moveTo(int win, float x, float y, boolean rebase) {
-        check(win > 0 && x >= 0 && x <= 1 && y >= 0 && y <= 1, "bad absolute motion");
-        window = win;
-        positions++;
-        u = x;
-        v = y;
-        rebased = rebase;
     }
     @Override public void key(int win, int code, boolean down) { throw new AssertionError(); }
     @Override public void modifiers(int win, int mask) { throw new AssertionError(); }
@@ -207,119 +197,152 @@ public final class PhoneGyroLogicTest implements PhoneGamepadLogic.KeyboardMouse
         pad.gyroSample(time, time, turns, source, values);
     }
 
-    private void pose(int turns, double yaw, double pitch) {
-        float c = (float) Math.cos(yaw), s = (float) Math.sin(yaw);
-        float a = (float) Math.cos(pitch), b = (float) Math.sin(pitch);
-        input(turns, GyroInput.ABSOLUTE_POSE, c, s*b, s*a, 0, a, -b, -s, c*b, c*a);
+    private void gravity(float gx, float gy) {
+        input(0, GyroInput.GRAVITY, gx, gy, (float) Math.sqrt(9.81f * 9.81f - gx * gx - gy * gy));
     }
 
-    private void absoluteMouse() {
+    private float holdTilt(int hz) {
+        start("Game");
+        check(pad.selectProfile(PhoneProfiles.KEYBOARD) && !pad.hasLook(), "standalone mouse");
+        // Start while already tilted. The first pose must never become the center.
+        for (int i = 0; i <= hz; ++i) {
+            long t = time + i * 1_000_000_000L / hz;
+            pad.gyroSample(t, t, 0, GyroInput.GRAVITY, new float[] {-5, 0, 8.5f});
+            check(moves == i && dy == 0, "constant right tilt yields a delta each sample");
+            check(pad.expireGyro(t) == 0, "mouse needs no stick timer");
+        }
+        check(dx > 1000 && frames == 0 && window == 7, "held tilt must not stop at an absolute position");
+        time += 1_000_000_000L;
+        float end = dx;
+        for (int i = 0; i < 30; ++i) gravity(0, 0);
+        check(moves == hz && dx == end && dy == 0, "level stops in place without warping back");
+        return dx;
+    }
+
+    private void tiltMouse() {
         start("Minecraft");
-        pose(0, .8, 0);
-        check(positions == 1 && window == 7 && rebased && u == .5f && v == .5f, "start at center");
-        pose(0, .799, 0);
-        check(positions == 1, "neutral noise");
-        pose(0, .6, 0);
-        float right = u;
-        check(positions == 2 && !rebased && right > .7f && right < .75f && v == .5f, "neutral-relative yaw");
+        gravity(0, 0);
+        gravity(.2f, -.2f);
+        check(moves == 0, "flat phone and minor hand shake");
+        gravity(-1, 0);
+        float slow = dx;
+        gravity(-3, 0);
+        float fast = dx - slow;
+        check(slow > 0 && fast > slow && dy == 0, "lower right edge moves right, steeper is faster");
         pad.cancelTouches();
-        for (int i = 0; i < 100; i++) pose(0, .6, 0);
-        check(positions == 2 && moves == 0 && frames == 0, "no drift at held angle");
-        pose(0, .2, .6);
-        check(u == 1 && v == 0, "corner");
-        pose(0, .8, 0);
-        check(u == .5f && v == .5f && !rebased, "return to original posture");
+        gravity(-3, 0);
+        close(dx, slow + 2 * fast);
+        gravity(-1, 0);
+        close(dx, 2 * (fast + slow));
+        gravity(0, 0);
+        check(moves == 4, "approaching level does not reverse aim");
+        gravity(3, 0);
+        close(dx, fast + 2 * slow);
+        gravity(0, -3);
+        close(dy, -fast);
+        gravity(0, 3);
+        close(dy, 0);
+        dx = dy = 0;
+        gravity(-2, -2);
+        check(dx > 0 && dy < 0, "diagonal");
+        close(dx, -dy);
+        pad.configureGyro(.5f, true);
+        dx = dy = 0;
+        gravity(0, 0);
+        gravity(0, -3);
+        close(dy, fast * .5f);
+        int count = moves;
         check(pad.down(1, 900, 450) && pad.down(2, 1000, 450) && pad.isScrolling(), "scroll");
-        pose(0, .6, 0);
-        check(positions == 4, "no movement during scroll");
+        gravity(0, -3);
         pad.release(2);
         pad.release(1);
-        pose(0, .6, 0);
-        check(rebased && positions == 5, "no locked-camera jump on resume");
-        close(u, right);
-        time += 250_000_000L;
-        pose(0, .8, 0);
-        check(rebased && u == .5f, "gap retains original neutral");
-        pad.configureGyro(.5f, true);
-        pose(0, 0, 0);
-        pose(0, 0, .2);
-        close(v, .5f + (right - .5f) * .5f);
+        gravity(0, -3);
+        check(moves == count, "scroll pauses without banking motion");
+        gravity(0, -3);
+        close(dy, fast);
+        time += 150_000_000L;
+        gravity(0, -3);
+        check(moves == count + 1, "gap never adds travel");
         sample(1, 1);
-        check(moves == 0, "relative switch must start a new baseline");
-        sample(1, 1);
-        check(moves == 1 && dy > 0, "relative after absolute");
-        pose(0, .6, .4);
-        check(rebased && u == .5f && v == .5f, "absolute after relative");
-        int count = positions;
+        sample(0, 0);
+        check(moves == count + 1, "relative mode drops tilt immediately");
         pad.setTarget(7, "Minecraft", false);
-        pose(0, 0, 0);
-        check(positions == count, "blur");
+        gravity(0, 3);
+        gravity(0, 3);
+        check(moves == count + 1, "no tilt motion on blur");
         pad.setTarget(9, "Minecraft", true);
-        pose(0, 1, .8);
-        check(positions == count + 1 && rebased && window == 9 && u == .5f && v == .5f, "fresh target");
+        gravity(0, 3);
+        gravity(0, 3);
+        check(moves == count + 2 && window == 9, "new route uses current tilt");
         pad.configureGyro(0, false);
-        pose(0, 0, 0);
-        check(positions == count + 1, "disabled");
+        gravity(0, 3);
+        gravity(0, 3);
+        check(moves == count + 2, "disabled");
     }
 
-    private void absoluteOrientation() {
-        start("Game");
-        check(pad.selectProfile(PhoneProfiles.KEYBOARD) && !pad.hasLook(), "keyboard");
-        double[][] angles = {{-.2, 0}, {0, -.2}, {.2, 0}, {0, .2}};
-        float right = 0;
+    private void tiltOrientation() {
+        start("Minecraft");
+        float[][] right = {{-3,0}, {0,3}, {3,0}, {0,-3}};
         for (int turns = 0; turns < 4; ++turns) {
-            pose(turns, 0, 0);
-            check(rebased && u == .5f && v == .5f, "rotation calibrates");
-            input(turns, GyroInput.ABSOLUTE_POSE, 0,-1,0, 1,0,0, 0,0,1);
-            check(positions == turns * 2 + 1, "roll ignored");
-            pose(turns, angles[turns][0], angles[turns][1]);
-            check(!rebased && u > .7f && v == .5f, "absolute right for each rotation");
-            if (turns == 0) right = u;
-            close(u, right);
+            dx = dy = 0;
+            float[] g = right[turns];
+            input(turns, GyroInput.GRAVITY, g[0], g[1], 9.3f);
+            check(moves == turns, "don't integrate across display changes");
+            input(turns, GyroInput.GRAVITY, g[0], g[1], 9.3f);
+            check(dx > 0 && dy == 0 && moves == turns + 1, "right in each orientation");
         }
-        input(3, GyroInput.ABSOLUTE_POSE, 0, 1);
-        input(3, GyroInput.ABSOLUTE_POSE, 1,0,0, 0,1,0, 0,0,Float.NaN);
-        check(positions == 8 && moves == 0 && frames == 0, "invalid pose rejected");
+        input(3, GyroInput.GRAVITY, 0, -3);
+        input(3, GyroInput.GRAVITY, 0, -3, Float.NaN);
+        input(3, GyroInput.GRAVITY, 0, 0, 0);
+        input(3, GyroInput.GRAVITY, 1, 20, 10);
+        check(moves == 4, "incomplete, invalid or implausible gravity ignored");
     }
 
-    private void absoluteStick() {
+    private void tiltStick() {
         start("Game");
-        pose(0, 0, .3);
-        pose(0, 0, .31);
-        check(frames == 0, "neutral stick dead zone");
-        pose(0, 0, .9);
-        check(ry == -32768 && rx == 0, "up");
-        pose(0, 0, .3);
-        check(ry == 0, "return to center");
+        gravity(0, -5);
+        check(ry == -32768 && rx == 0, "tilted on entry already deflects the stick");
+        gravity(0, 0);
+        check(ry == 0, "flat stops");
         Pad right = pad.pad(Control.RIGHT_STICK);
         check(pad.down(2, right.x(), right.y()), "thumb down");
         pad.move(2, right.x() + right.halfW(), right.y());
         pad.flush();
-        pose(0, 0, -.3);
-        check(rx == 23170 && ry == 23170, "absolute stick plus thumb");
+        gravity(0, 5);
+        check(rx == 23170 && ry == 23170, "thumb plus tilt");
         int count = frames;
-        for (int i = 0; i < 20; i++) pose(0, 0, -.3);
-        check(frames == count && pad.expireGyro(time + 60_000_000L) > 0, "steady tilt renews stick");
-        check(pad.expireGyro(time + 90_000_000L) == 0 && rx == 32767 && ry == 0, "restore only thumb");
+        for (int i = 0; i < 100; i++) gravity(0, 5);
+        check(frames == count && pad.expireGyro(time + 60_000_000L) > 0, "tilt keeps axis held");
+        check(pad.expireGyro(time + 90_000_000L) == 0 && rx == 32767 && ry == 0, "loss restores thumb only");
         time += 90_000_000L;
-        pose(0, 0, -.3);
-        check(rx == 23170 && ry == 23170, "keep center across missed samples");
+        gravity(0, 5);
+        check(rx == 23170 && ry == 23170, "no calibration on resume");
+        gravity(0, 0);
+        check(rx == 32767 && ry == 0, "level retains thumb");
+        pad.cancelTouches();
+        gravity(0, 2);
+        check(ry > 0 && ry < 32767, "partial tilt");
         sample(1, 1);
-        check(rx == 32767 && ry == 0 && moves == 0 && positions == 0, "mode switch clears tilt only");
+        check(rx == 0 && ry == 0 && moves == 0, "switching modes releases the held tilt");
     }
 
-    private void absoluteRateFallback() {
+    private void tiltFallback() {
         start("Minecraft");
-        input(0, GyroInput.ABSOLUTE_RATE, 0, -3);
-        check(rebased && u == .5f, "fallback calibrated");
-        for (int i = 0; i < 20; ++i) input(0, GyroInput.ABSOLUTE_RATE, 0, -3);
-        check(u == 1 && v == .5f, "integrated to edge");
-        int count = positions;
-        input(0, GyroInput.ABSOLUTE_RATE, .005f, .005f);
-        input(0, GyroInput.ABSOLUTE_RATE, 0, 3);
-        check(positions == count, "noise rejected and overshoot retained");
-        for (int i = 1; i < 20; ++i) input(0, GyroInput.ABSOLUTE_RATE, 0, 3);
-        check(u == .5f && v == .5f && moves == 0, "equal and opposite rates restore center");
+        for (int i = 0; i < 25; ++i) input(0, GyroInput.ACCELEROMETER, -3, 0, 9.3f);
+        check(dx > 0 && dy == 0 && moves >= 20, "raw accelerometer sustains motion");
+        int count = moves;
+        input(0, GyroInput.ACCELEROMETER, 0, 0, 9.81f);
+        input(0, GyroInput.ACCELEROMETER, .1f, -.1f, 9.81f);
+        check(moves == count, "no smoothing tail at level");
+        dx = 0;
+        for (int i = 0; i < 15; ++i) input(0, GyroInput.ACCELEROMETER, 3, 0, 9.3f);
+        check(dx < 0 && dy == 0, "fallback reverses direction");
+        dx = 0;
+        input(0, GyroInput.ACCELEROMETER, -3, 0, 9.3f);
+        check(dx >= 0, "never keep moving against a reversed tilt");
+        input(0, GyroInput.ACCELEROMETER, 0, 0, 0);
+        input(0, GyroInput.ACCELEROMETER, -3, 0, 9.3f);
+        check(dx >= 0, "free fall clears the filter");
     }
 
     public static void main(String[] args) {
@@ -327,10 +350,11 @@ public final class PhoneGyroLogicTest implements PhoneGamepadLogic.KeyboardMouse
         close(new PhoneGyroLogicTest().travel(50), new PhoneGyroLogicTest().travel(100));
         new PhoneGyroLogicTest().mouseSafety();
         new PhoneGyroLogicTest().stick();
-        new PhoneGyroLogicTest().absoluteMouse();
-        new PhoneGyroLogicTest().absoluteOrientation();
-        new PhoneGyroLogicTest().absoluteStick();
-        new PhoneGyroLogicTest().absoluteRateFallback();
+        close(new PhoneGyroLogicTest().holdTilt(50), new PhoneGyroLogicTest().holdTilt(100));
+        new PhoneGyroLogicTest().tiltMouse();
+        new PhoneGyroLogicTest().tiltOrientation();
+        new PhoneGyroLogicTest().tiltStick();
+        new PhoneGyroLogicTest().tiltFallback();
         System.out.println("PhoneGyroLogicTest passed");
     }
 }

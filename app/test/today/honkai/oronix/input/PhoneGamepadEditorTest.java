@@ -36,7 +36,6 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
     @Override public void button(int win, int button, boolean down) { output++; }
     @Override public void wheel(int win, int steps) { output++; }
     @Override public void move(int win, float dx, float dy) { output++; }
-    @Override public void moveTo(int win, float x, float y, boolean rebase) { output++; }
     @Override public void setMinePending(boolean pending) { if (pending) output++; }
     @Override public void setAiming(boolean active) { if (active) output++; }
 

@@ -33,8 +33,8 @@ public final class PhoneGamepadLogic {
         void send(int winId, int[] types, int[] codes, int[] values, int count);
     }
 
-    /** Rates are device radians/s. A pose is a row-major 3x3 device-to-world matrix. */
-    public enum GyroInput { RELATIVE_RATE, ABSOLUTE_POSE, ABSOLUTE_RATE }
+    /** Relative aim uses rad/s. Both tilt sources report the device axes in m/s². */
+    public enum GyroInput { RELATIVE_RATE, GRAVITY, ACCELEROMETER }
 
     public interface KeyboardMouse {
         void key(int winId, int evdev, boolean down);
@@ -42,8 +42,6 @@ public final class PhoneGamepadLogic {
         void button(int winId, int button, boolean down);
         void wheel(int winId, int steps);
         void move(int winId, float dx, float dy);
-        /** Normalized viewport coordinates. A fresh baseline must not turn a locked camera. */
-        void moveTo(int winId, float x, float y, boolean rebase);
         void setAiming(boolean active);
         void setMinePending(boolean pending);
     }
@@ -275,7 +273,7 @@ public final class PhoneGamepadLogic {
         if (!gyro.deflected()) return 0;
         long delay = gyro.remainingNanos(nowNanos);
         if (delay > 0) return delay;
-        gyro.pause();
+        gyro.reset();
         flush();
         return 0;
     }
@@ -467,7 +465,7 @@ public final class PhoneGamepadLogic {
         // A drag from an action button can aim, but must not become half of a scroll.
         if (!hasLook() || !area.contains(x, y) || owner(area.pointer) != null) return false;
         boolean claimed = look.down(id, x, y, isMinecraft());
-        if (look.scrolling()) gyro.pause();
+        if (look.scrolling()) gyro.reset();
         return claimed;
     }
 

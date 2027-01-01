@@ -778,24 +778,6 @@ static void test_suite7_move_constraints_at_cursor_and_pos(void) {
     run_pending();
     assert(g_cursor.visible == 1);
 
-    /* A normalized controller uses the target surface, including on a differently sized display. */
-    drain_client_out(0, tc.peer_fd);
-    clear_evs();
-    move_before = g_cnt_cursor_move;
-    Java_today_honkai_oronix_WaylandServer_nativePointer(
-        &g_mock_env, g_cls, tc.win_id, 0, PTR_MOTION_NORMALIZED, 150, .5f, .5f, 1);
-    assert(g_cursor.x == 399.5f && g_cursor.y == 299.5f && g_cnt_cursor_move == move_before + 1);
-    drain_client_out(0, tc.peer_fd);
-    int motion = find_ev(8, 2);
-    assert(motion >= 0 && g_evs[motion].args[1] == 799 * 128 && g_evs[motion].args[2] == 599 * 128);
-    assert(find_ev(13, 0) < 0);
-    Java_today_honkai_oronix_WaylandServer_nativePointer(
-        &g_mock_env, g_cls, tc.win_id, 0, PTR_MOTION_NORMALIZED, 151, 1.f, 0.f, 0);
-    assert(g_cursor.x == 799.f && g_cursor.y == 0.f);
-    Java_today_honkai_oronix_WaylandServer_nativePointer(
-        &g_mock_env, g_cls, tc.win_id, 0, PTR_MOTION_NORMALIZED, 152, -1.f, .5f, 0);
-    assert(g_cursor.x == 799.f && g_cursor.y == 0.f);
-
     /* 7c. locked_pointer: hides cursor, MoveDelta keeps (x,y) fixed & emits unscaled 1:1 relative_motion,
      * ButtonAtCursor works in locked mode, unlock with cursor_position_hint warps cursor & restores visibility! */
     {
@@ -817,22 +799,15 @@ static void test_suite7_move_constraints_at_cursor_and_pos(void) {
     int rmi = find_ev(13, 0);
     assert(rmi >= 0 && (int32_t)g_evs[rmi].args[2] == 33 * 256 && (int32_t)g_evs[rmi].args[3] == -17 * 256);
 
-    /* Recentring, or changing coordinate source, must not turn the camera. */
+    /* Holding a phone tilt yields equal deltas on successive samples, not a cursor position. */
     clear_evs();
-    Java_today_honkai_oronix_WaylandServer_nativePointer(
-        &g_mock_env, g_cls, tc.win_id, 0, PTR_MOTION_NORMALIZED, 201, .5f, .5f, 1);
-    Java_today_honkai_oronix_WaylandServer_nativePointer(
-        &g_mock_env, g_cls, tc.win_id, 0, PTR_MOTION_NORMALIZED, 202, .75f, .25f, 0);
-    Java_today_honkai_oronix_WaylandServer_nativePointer(
-        &g_mock_env, g_cls, tc.win_id, 0, PTR_MOTION_NORMALIZED, 203, .5f, .5f, 1);
-    Java_today_honkai_oronix_WaylandServer_nativePointer(&g_mock_env, g_cls, tc.win_id, 0, 0, 204, 10.f, 20.f, 0);
-    Java_today_honkai_oronix_WaylandServer_nativePointer(
-        &g_mock_env, g_cls, tc.win_id, 0, PTR_MOTION_NORMALIZED, 205, .25f, .25f, 0);
+    for (int i = 0; i < 4; ++i) {
+        Java_today_honkai_oronix_WaylandServer_nativePointerMoveDelta(
+            &g_mock_env, g_cls, tc.win_id, 201 + i, 2.5f, 0.f);
+    }
     drain_client_out(0, tc.peer_fd);
+    assert(count_ev(13, 0) == 4 && find_ev(8, 2) < 0);
     assert(g_cursor.x == lx && g_cursor.y == ly && !g_cursor.visible);
-    assert(find_ev(8, 2) < 0 && count_ev(13, 0) == 1);
-    rmi = find_ev(13, 0);
-    assert((int32_t)g_evs[rmi].args[2] == 799 * 64 && (int32_t)g_evs[rmi].args[3] == -599 * 64);
 
     /* ButtonAtCursor while locked dispatches button down/up onto locked focus */
     clear_evs();
@@ -866,9 +841,6 @@ static void test_suite7_move_constraints_at_cursor_and_pos(void) {
         mb_u32(&cm, 311); mb_u32(&cm, 20); mb_u32(&cm, 8); mb_u32(&cm, 310); mb_u32(&cm, PTR_LIFETIME_PERSISTENT);
         send_req(0, 14, 2, &cm); /* confine_pointer(311, 20, 8, reg=310) */
     }
-    Java_today_honkai_oronix_WaylandServer_nativePointer(
-        &g_mock_env, g_cls, tc.win_id, 0, PTR_MOTION_NORMALIZED, 219, 0.f, 0.f, 0);
-    assert(g_cursor.x == 100.f && g_cursor.y == 100.f);
     /* Move far right/down -> clamped to < 300 */
     Java_today_honkai_oronix_WaylandServer_nativePointerMoveDelta(&g_mock_env, g_cls, tc.win_id, 220, 500.0f, 500.0f);
     assert(g_cursor.x >= 299.0f && g_cursor.x < 300.0f);

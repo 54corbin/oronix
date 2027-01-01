@@ -85,7 +85,7 @@ public final class PrefsStore {
     static final String KEY_GAMEPAD_ENABLED = "gamepad_enabled";
     static final String KEY_GAMEPAD_RUMBLE_ENABLED = "gamepad_rumble_enabled";
     static final String KEY_GAMEPAD_GYRO_ENABLED = "gamepad_gyro_enabled";
-// Keep the legacy preference key: true now selects continuous tilt movement.
+    // Keep the legacy preference key: true now selects continuous tilt movement.
     static final String KEY_GAMEPAD_GYRO_TILT = "gamepad_gyro_absolute";
     static final String KEY_GAMEPAD_GYRO_SENSITIVITY = "gamepad_gyro_sensitivity";
     static final String KEY_GAMEPAD_GYRO_INVERT_Y = "gamepad_gyro_invert_y";
