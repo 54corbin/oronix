@@ -394,6 +394,9 @@ public final class SettingsSearchLogic {
             TARGET_GAMEPAD, I18n.t(S.main_set_gamepad), I18n.t(S.setsec_gamepad_gyro_title),
             I18n.t(S.setsec_gamepad_gyro_section),
             I18n.t(S.setsec_gamepad_gyro_sensitivity) + " " + I18n.t(S.setsec_gamepad_gyro_invert_y)
+                + " " + I18n.t(S.setsec_gamepad_gyro_mode) + " " + I18n.t(S.setsec_gamepad_gyro_relative)
+                + " " + I18n.t(S.setsec_gamepad_gyro_absolute)
+                + " gyro mode relative swipe absolute movement 陀螺仪模式 相对滑动 绝对移动"
                 + " gyro aim gyroscope motion controls gyro mouse right stick gyro sensitivity invert gyro Y axis crosshair "
                 + "虚拟手柄陀螺仪瞄准 陀螺仪控制视角 陀螺仪鼠标移动 体感瞄准 手机体感控制 陀螺仪灵敏度 反转陀螺仪 Y 轴 准星"));
 

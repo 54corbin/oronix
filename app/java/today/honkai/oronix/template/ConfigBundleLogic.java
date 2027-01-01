@@ -224,6 +224,7 @@ public final class ConfigBundleLogic {
         addBool(o, "gamepadEnabled", "gamepad_enabled", true);
         addBool(o, "gamepadRumbleEnabled", "gamepad_rumble_enabled", true);
         addBool(o, "gamepadGyroEnabled", "gamepad_gyro_enabled", false);
+        addBool(o, "gamepadGyroAbsolute", "gamepad_gyro_absolute", false);
         addFlt(o, "gamepadGyroSensitivity", "gamepad_gyro_sensitivity", 1f, NORM_INPUT_SENSITIVITY);
         addBool(o, "gamepadGyroInvertY", "gamepad_gyro_invert_y", false);
         addStr(o, "audioFocusPolicy", "audio_focus_policy", AudioFocusLogic.POLICY_STANDARD, NORM_AUDIO_FOCUS_POLICY, 0, EXP_PLAIN, IMP_AUDIO_FOCUS);

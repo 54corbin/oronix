@@ -229,6 +229,7 @@ public final class ConfigBundleLogicTest {
         gs.setScalar("gamepadEnabled", true);
         gs.setScalar("gamepadRumbleEnabled", false);
         gs.setScalar("gamepadGyroEnabled", true);
+        gs.setScalar("gamepadGyroAbsolute", true);
         gs.setScalar("gamepadGyroSensitivity", 1.5f);
         gs.setScalar("gamepadGyroInvertY", true);
         gs.setScalar("audioFocusPolicy", "duck_only");
@@ -311,6 +312,7 @@ public final class ConfigBundleLogicTest {
             && "extended".equals(pgs.getString("keyBridgeScope")) && Boolean.TRUE.equals(pgs.getBool("gamepadEnabled"))
             && Boolean.FALSE.equals(pgs.getBool("gamepadRumbleEnabled"))
             && Boolean.TRUE.equals(pgs.getBool("gamepadGyroEnabled"))
+            && Boolean.TRUE.equals(pgs.getBool("gamepadGyroAbsolute"))
             && Float.valueOf(1.5f).equals(pgs.getFloat("gamepadGyroSensitivity"))
             && Boolean.TRUE.equals(pgs.getBool("gamepadGyroInvertY"))
             && "duck_only".equals(pgs.getString("audioFocusPolicy"))
@@ -812,7 +814,7 @@ public final class ConfigBundleLogicTest {
         b.exportedAtMs = 1766654600000L;
         b.appVersion = "0.5.11";
 
-        /* All 43 displayAndInput scalar fields */
+        /* All 44 displayAndInput scalar fields */
         ConfigBundleLogic.GlobalSettings gs = b.globalSettings;
         gs.setScalar("appLang", "zh-CN");
         gs.setScalar("theme", "dark");
@@ -845,6 +847,7 @@ public final class ConfigBundleLogicTest {
         gs.setScalar("gamepadEnabled", true);
         gs.setScalar("gamepadRumbleEnabled", false);
         gs.setScalar("gamepadGyroEnabled", true);
+        gs.setScalar("gamepadGyroAbsolute", true);
         gs.setScalar("gamepadGyroSensitivity", 1.5f);
         gs.setScalar("gamepadGyroInvertY", true);
         gs.setScalar("audioFocusPolicy", "duck_only");
@@ -919,6 +922,7 @@ public final class ConfigBundleLogicTest {
             + "      \"gamepadEnabled\": true,\n"
             + "      \"gamepadRumbleEnabled\": false,\n"
             + "      \"gamepadGyroEnabled\": true,\n"
+            + "      \"gamepadGyroAbsolute\": true,\n"
             + "      \"gamepadGyroSensitivity\": 1.5,\n"
             + "      \"gamepadGyroInvertY\": true,\n"
             + "      \"audioFocusPolicy\": \"duck_only\",\n"
@@ -958,12 +962,12 @@ public final class ConfigBundleLogicTest {
             + "}\n";
 
         String actualJson = ConfigBundleLogic.serialize(b);
-        checkExact(expectedJson, actualJson, "full 60-scalar backup matches byte-exact schema v1 golden JSON");
+        checkExact(expectedJson, actualJson, "full 61-scalar backup matches byte-exact schema v1 golden JSON");
 
         /* Parse and re-serialize must remain byte-for-byte identical */
         ConfigBundleLogic.ConfigBundle parsed = ConfigBundleLogic.parseJson(actualJson, false);
         checkExact(expectedJson, ConfigBundleLogic.serialize(parsed),
-            "full 60-scalar round-trip re-serialization matches byte-exact golden JSON");
+            "full 61-scalar round-trip re-serialization matches byte-exact golden JSON");
 
         /* Verify category predicates, default ImportOptions, and exact inspectRisks lines */
         check(parsed.globalSettings.safeCategoryCount() == 3
@@ -972,7 +976,7 @@ public final class ConfigBundleLogicTest {
             && parsed.globalSettings.hasGpuAndSystem()
             && parsed.globalSettings.hasNetworkSensitive()
             && parsed.globalSettings.hasGpuSensitive(),
-            "full 60-scalar bundle satisfies all safe & sensitive category predicates");
+            "full 61-scalar bundle satisfies all safe & sensitive category predicates");
 
         ConfigBundleLogic.ImportOptions defOpts = ConfigBundleLogic.ImportOptions.defaultFor(parsed);
         check(defOpts.applyDisplayAndInput && defOpts.applyNetworkAndMirrors && defOpts.applyGpuAndSystem
@@ -983,7 +987,7 @@ public final class ConfigBundleLogicTest {
         ConfigBundleLogic.ImportRiskReport risks = ConfigBundleLogic.inspectRisks(parsed);
         check(risks.networkAndSources.size() == 1
             && "[Global] proxy: http://10.0.0.2:7890".equals(risks.networkAndSources.get(0)),
-            "inspectRisks networkAndSources exact string for 60-scalar backup");
+            "inspectRisks networkAndSources exact string for 61-scalar backup");
         check(risks.hostBindsAndIcd.size() == 3
             && "[Global] bind: /storage/emulated/0:/mnt/sdcard".equals(risks.hostBindsAndIcd.get(0))
             && "[Global] bind: /system/fonts:/usr/share/fonts/android".equals(risks.hostBindsAndIcd.get(1))
@@ -1244,18 +1248,18 @@ public final class ConfigBundleLogicTest {
 
     private static void testScalarTableInvariantsAndPrefsStoreCrossCheck() throws Exception {
         ConfigBundleLogic.ScalarField[] fields = ConfigBundleLogic.SCALAR_FIELDS;
-        /* 1. Exact count (60), contiguous section ranges (43 / 8 / 9), and index alignment */
+        /* 1. Exact count (61), contiguous section ranges (44 / 8 / 9), and index alignment */
         check(ConfigBundleLogic.SECTION_COUNT == 3, "SECTION_COUNT == 3");
-        check(fields.length == 60, "SCALAR_FIELDS.length == 60 (got " + fields.length + ")");
+        check(fields.length == 61, "SCALAR_FIELDS.length == 61 (got " + fields.length + ")");
         check(ConfigBundleLogic.SECTION_START[ConfigBundleLogic.SEC_DISPLAY] == 0
-            && ConfigBundleLogic.SECTION_END[ConfigBundleLogic.SEC_DISPLAY] == 43,
-            "SEC_DISPLAY range is [0, 43) (43 scalars)");
-        check(ConfigBundleLogic.SECTION_START[ConfigBundleLogic.SEC_NETWORK] == 43
-            && ConfigBundleLogic.SECTION_END[ConfigBundleLogic.SEC_NETWORK] == 51,
-            "SEC_NETWORK range is [43, 51) (8 scalars)");
-        check(ConfigBundleLogic.SECTION_START[ConfigBundleLogic.SEC_GPU] == 51
-            && ConfigBundleLogic.SECTION_END[ConfigBundleLogic.SEC_GPU] == 60,
-            "SEC_GPU range is [51, 60) (9 scalars)");
+            && ConfigBundleLogic.SECTION_END[ConfigBundleLogic.SEC_DISPLAY] == 44,
+            "SEC_DISPLAY range is [0, 44) (44 scalars)");
+        check(ConfigBundleLogic.SECTION_START[ConfigBundleLogic.SEC_NETWORK] == 44
+            && ConfigBundleLogic.SECTION_END[ConfigBundleLogic.SEC_NETWORK] == 52,
+            "SEC_NETWORK range is [44, 52) (8 scalars)");
+        check(ConfigBundleLogic.SECTION_START[ConfigBundleLogic.SEC_GPU] == 52
+            && ConfigBundleLogic.SECTION_END[ConfigBundleLogic.SEC_GPU] == 61,
+            "SEC_GPU range is [52, 61) (9 scalars)");
 
         /* 2. Unique non-empty jsonKeys & prefKeys, contiguous sections, defaultVal type alignment */
         Set<String> seenJsonKeys = new HashSet<>();
@@ -1296,7 +1300,7 @@ public final class ConfigBundleLogicTest {
                     "sensitive scalar " + f.jsonKey + " uses IMP_PLAIN (gated only by sensitive batch)");
             }
         }
-        check(ConfigBundleLogic.SCALAR_BY_KEY.size() == 60, "SCALAR_BY_KEY.size() == 60");
+        check(ConfigBundleLogic.SCALAR_BY_KEY.size() == 61, "SCALAR_BY_KEY.size() == 61");
 
         /* 3. Exact sensitive scalar whitelist lock (no silent gain or loss of FLAG_SENSITIVE) */
         Set<String> expectedSensitiveKeys = new HashSet<>(Arrays.asList(
@@ -1360,7 +1364,7 @@ public final class ConfigBundleLogicTest {
         while (m.find()) {
             declaredPrefsKeys.add(m.group(1));
         }
-        check(declaredPrefsKeys.size() >= 60,
+        check(declaredPrefsKeys.size() >= 61,
             "extracted KEY_* declarations from PrefsStore.java (" + declaredPrefsKeys.size() + ")");
         for (ConfigBundleLogic.ScalarField f : fields) {
             check(declaredPrefsKeys.contains(f.prefKey),
