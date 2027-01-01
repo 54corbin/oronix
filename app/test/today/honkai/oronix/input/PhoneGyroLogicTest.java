@@ -1,5 +1,7 @@
 package today.honkai.oronix.input;
 
+import static today.honkai.oronix.input.PhoneGamepadTarget.unidentified;
+
 import today.honkai.oronix.input.PhoneGamepadLogic.Control;
 import today.honkai.oronix.input.PhoneGamepadLogic.Pad;
 import today.honkai.oronix.input.PhoneGamepadLogic.GyroInput;
@@ -62,7 +64,7 @@ public final class PhoneGyroLogicTest implements PhoneGamepadLogic.KeyboardMouse
     }
 
     private void start(String title) {
-        pad.setTarget(7, title, true);
+        pad.setTarget(unidentified(7, title), true);
         check(!pad.acceptsGyro(), "no layout");
         pad.layout(1920, 900, 3);
         check(pad.acceptsGyro(), "ready");
@@ -131,11 +133,11 @@ public final class PhoneGyroLogicTest implements PhoneGamepadLogic.KeyboardMouse
         check(moves == 1, "scroll neither aims nor banks motion");
         sample(1, 1);
         check(moves == 2, "resume aim with one finger");
-        pad.setTarget(7, "Minecraft", false);
+        pad.setTarget(unidentified(7, "Minecraft"), false);
         sample(1, 1);
         sample(1, 1);
         check(!pad.acceptsGyro() && moves == 2, "blur");
-        pad.setTarget(8, "Minecraft", true);
+        pad.setTarget(unidentified(8, "Minecraft"), true);
         sample(1, 1);
         check(moves == 2, "no motion carried across windows");
         sample(1, 1);
@@ -184,7 +186,7 @@ public final class PhoneGyroLogicTest implements PhoneGamepadLogic.KeyboardMouse
         check(rx == 0 && ry == 0, "stop without coasting");
         sample(2, 0);
         check(ry == -32768, "up");
-        pad.setTarget(8, "Minecraft", true);
+        pad.setTarget(unidentified(8, "Minecraft"), true);
         check(window == 7 && ry == 0 && moves == 0, "center on old route");
         sample(1, 0);
         check(moves == 0, "route rebase");
@@ -343,11 +345,11 @@ public final class PhoneGyroLogicTest implements PhoneGamepadLogic.KeyboardMouse
         sample(1, 1);
         sample(0, 0);
         check(moves == count + 1 && !pad.tiltVisible(), "relative mode drops tilt immediately");
-        pad.setTarget(7, "Minecraft", false);
+        pad.setTarget(unidentified(7, "Minecraft"), false);
         gravity(0, 3);
         gravity(0, 3);
         check(moves == count + 1, "no tilt motion on blur");
-        pad.setTarget(9, "Minecraft", true);
+        pad.setTarget(unidentified(9, "Minecraft"), true);
         gravity(0, 0);
         gravity(0, 3);
         check(moves == count + 2 && window == 9, "new route uses a fresh center");

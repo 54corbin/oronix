@@ -23,6 +23,7 @@ import today.honkai.oronix.input.PhoneProfileStore;
 import today.honkai.oronix.input.PhoneGamepadLogic;
 import today.honkai.oronix.input.PhoneGamepadLogic.Control;
 import today.honkai.oronix.input.PhoneGamepadLogic.Pad;
+import today.honkai.oronix.input.PhoneGamepadTarget;
 
 /** Touch and gyro controls. Keyboard focus and physical mouse capture stay with the underlying surface. */
 final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardMouse, Choreographer.FrameCallback {
@@ -86,9 +87,14 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
 
     void setTarget(int winId, String title, boolean focused) {
         long selection = editor.selectionVersion();
-        pad.setTarget(winId, title, focused);
-        // A late title can replace the automatic profile even without a window switch.
-        if (selection != editor.selectionVersion()) tools.close();
+        String appKey = pad.appKey();
+        WaylandWindowRegistry.WindowEntry entry = WaylandWindowRegistry.getWindowEntry(winId);
+        // Read only authoritative launch metadata, not app keys guessed during icon lookup.
+        PhoneGamepadTarget next = entry == null ? PhoneGamepadTarget.unidentified(winId, title)
+            : PhoneGamepadTarget.identify(winId, title, entry.instanceId, entry.appId, entry.appKey);
+        pad.setTarget(next, focused);
+        // Invalidate the picker even when late identity data doesn't change the scheme. Keep live drafts.
+        if (selection != editor.selectionVersion() || !editor.active() && !appKey.equals(pad.appKey())) tools.close();
         else if (editor.active()) tools.sync();
         syncGyro();
         invalidate();

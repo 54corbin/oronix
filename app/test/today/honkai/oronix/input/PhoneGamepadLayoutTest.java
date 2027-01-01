@@ -1,5 +1,7 @@
 package today.honkai.oronix.input;
 
+import static today.honkai.oronix.input.PhoneGamepadTarget.unidentified;
+
 import today.honkai.oronix.input.PhoneGamepadLogic.Control;
 import today.honkai.oronix.input.PhoneGamepadLogic.Pad;
 
@@ -88,7 +90,7 @@ public final class PhoneGamepadLayoutTest {
                 }
             }
         }
-        pad.setTarget(1, "Minecraft", true);
+        pad.setTarget(unidentified(1, "Minecraft"), true);
         check(pad.isMinecraft(), "MC fixture");
         pad.place(Control.RIGHT_STICK, 42, 42, 30, 30);
         layout.move(Control.RIGHT_STICK.name(), 1, 1);
@@ -101,7 +103,7 @@ public final class PhoneGamepadLayoutTest {
     private static void denseFreeButtons() {
         PhoneGamepadLogic pad = new PhoneGamepadLogic(null, null, new PhoneProfiles(), null);
         pad.layout(1200, 720, 1);
-        pad.setTarget(7, "Game", true);
+        pad.setTarget(unidentified(7, "Game"), true);
         PhoneGamepadEditor editor = pad.editor();
         editor.beginBlank(false);
         for (int i = 0; i < 28; i++) {

@@ -745,16 +745,12 @@ public final class WaylandWindowRegistry {
             WindowEntry e = WINDOWS.get(winId);
             if (e == null) return;
             e.appId = appId != null ? appId : "";
-            syncX11WindowCache(e);
             if (!e.instanceId.isEmpty()) {
                 WindowDisplayOverrides.resolveOnAppIdChanged(e, WINDOWS, WaylandWindowRegistry::applyWindowDisplay);
                 if (!e.iconReal) resolveWindowIcon(e);
             }
-            DesktopHostBridge dh = activeDesktopHost();
-            if (dh != null && e.externalHost == null) {
-                dh.onDesktopWindowMetaChanged(winId);
-            }
-            notifyWindowChanged(winId);
+            // The active phone pad also needs late app IDs on local and projected windows.
+            publishWindowMetadata(e);
         });
     }
 

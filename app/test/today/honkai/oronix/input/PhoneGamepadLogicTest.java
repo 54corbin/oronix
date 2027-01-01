@@ -1,5 +1,7 @@
 package today.honkai.oronix.input;
 
+import static today.honkai.oronix.input.PhoneGamepadTarget.unidentified;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -46,7 +48,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
     }
 
     private void layouts(boolean mapped) {
-        pad.setTarget(7, mapped ? "Minecraft" : "Game", true);
+        pad.setTarget(unidentified(7, mapped ? "Minecraft" : "Game"), true);
         int[][] sizes = {{360,430,1}, {630,252,1}, {1080,2200,3}, {2200,1080,3},
             {660,310,1}, {360,572,1}, {400,401,2}, {1920,1080,3}, {1024,768,1},
             {2560,720,2}, {800,800,2}, {1349,1000,3}, {1350,1000,3}, {320,160,2}};
@@ -108,7 +110,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
 
     private void directions() {
         pad.layout(1920, 900, 3);
-        pad.setTarget(7, "Game", true);
+        pad.setTarget(unidentified(7, "Game"), true);
         for (Control c : new Control[]{Control.LEFT_STICK, Control.RIGHT_STICK, Control.DPAD}) {
             Pad p = pad.pad(c);
             boolean hat = c == Control.DPAD;
@@ -141,7 +143,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         pad.layout(1080, 2200, 3);
         Pad a = pad.pad(Control.A), b = pad.pad(Control.B);
         check(!pad.down(0, a.x(), a.y()), "no target");
-        pad.setTarget(7, "Game", true);
+        pad.setTarget(unidentified(7, "Game"), true);
         press(Control.RIGHT_STICK, 2);
         check(!minePending && !pad.longPress(), "standard stick armed mining");
         pad.release(2);
@@ -151,14 +153,14 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         check(pad.flush() && frames == 1 && events.size() == 2, "one sample");
         expect(GamepadLogic.GP_EV_KEY, GamepadLogic.GP_BTN_SOUTH, 1);
         expect(GamepadLogic.GP_EV_KEY, GamepadLogic.GP_BTN_EAST, 1);
-        pad.setTarget(7, "Game", true);
+        pad.setTarget(unidentified(7, "Game"), true);
         pad.move(23, b.x(), b.y());
         pad.release(1);
         check(!pad.flush() && a.pressed() && b.pressed(), "retain owners");
         pad.release(0);
         check(pad.flush() && events.size() == 1 && a.pressed(), "independent release");
         expect(GamepadLogic.GP_EV_KEY, GamepadLogic.GP_BTN_EAST, 0);
-        pad.setTarget(8, "Game", true);
+        pad.setTarget(unidentified(8, "Game"), true);
         check(window == 7 && frames == 3 && !a.pressed(), "release old target");
         expect(GamepadLogic.GP_EV_KEY, GamepadLogic.GP_BTN_SOUTH, 0);
         pad.move(23, a.x(), a.y());
@@ -175,21 +177,21 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
 
     private void overlayGestures() {
         pad.layout(1920, 900, 3);
-        pad.setTarget(7, "Game", true);
+        pad.setTarget(unidentified(7, "Game"), true);
         check(!pad.down(1, 960, 450), "empty space must leave the gesture to the underlying app");
         press(Control.A, 2);
         pad.move(2, 960, 450);
         check(pad.pad(Control.A).pressed() && pad.flush(), "a drag out of a button stays on the pad");
-        pad.setTarget(7, "Minecraft", true);
+        pad.setTarget(unidentified(7, "Minecraft"), true);
         expect(GamepadLogic.GP_EV_KEY, GamepadLogic.GP_BTN_SOUTH, 0);
         check(pad.down(1, 960, 450) && pad.isLookPointer(1), "a late recognized title enables the look plane");
-        pad.setTarget(7, "Minecraft", false);
+        pad.setTarget(unidentified(7, "Minecraft"), false);
         check(!minePending && !pad.down(1, 960, 450), "an inactive window cannot intercept a new gesture");
     }
 
     private void fullFrame() {
         pad.layout(1080, 2200, 3);
-        pad.setTarget(42, "Game", true);
+        pad.setTarget(unidentified(42, "Game"), true);
         for (Control c : Control.values()) {
             if (c.isMinecraftOnly()) continue;
             press(c, c.ordinal());
@@ -271,7 +273,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
 
     private void mappedControls() {
         pad.layout(1920, 900, 3);
-        pad.setTarget(7, "Minecraft 26.4.1", true);
+        pad.setTarget(unidentified(7, "Minecraft 26.4.1"), true);
         hold(Control.A, "k" + KeybindingLogic.EVDEV_SPACE);
         click(Control.X, "k33"); // F
         click(Control.Y, "k18"); // E
@@ -325,7 +327,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
     private void hotbar(boolean portrait) {
         if (portrait) pad.layout(1080, 2160, 3);
         else pad.layout(660, 310, 1);
-        pad.setTarget(7, "Minecraft", true);
+        pad.setTarget(unidentified(7, "Minecraft"), true);
         geometry(true);
         Pad bar = pad.pad(Control.HOTBAR);
         float step = (bar.halfW() - bar.halfH()) / 4;
@@ -367,11 +369,11 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         pad.layout(1920, 900, 3);
         for (String title : new String[]{"Minecraft 26.4.1", "Minecraft 26.4.1 - 单人游戏", "Minecraft* 1.21.4",
                                         "Minecraft 24w14a", "Minecraft: Java Edition", "Minecraft"}) {
-            pad.setTarget(7, title, true);
+            pad.setTarget(unidentified(7, title), true);
             check(pad.isMinecraft(), title);
         }
         for (String title : new String[]{"Minecraft Launcher", "Minecraft 1.21 Guide", "Minecraft Dungeons", "HMCL", "Terminal"}) {
-            pad.setTarget(7, title, true);
+            pad.setTarget(unidentified(7, title), true);
             check(!pad.isMinecraft(), title);
         }
         press(Control.A, 1);
@@ -380,19 +382,19 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         pad.selectProfile(PhoneProfiles.MINECRAFT);
         geometry(true);
         expect(GamepadLogic.GP_EV_KEY, GamepadLogic.GP_BTN_SOUTH, 0);
-        pad.setTarget(7, "Custom title", false);
-        pad.setTarget(7, "Custom title", true);
+        pad.setTarget(unidentified(7, "Custom title"), false);
+        pad.setTarget(unidentified(7, "Custom title"), true);
         check(pad.isMinecraft() && !pad.flush(), "manual mapping lost on modal");
         expectInput();
         click(Control.Y, "k18");
-        pad.setTarget(8, "Terminal", true);
+        pad.setTarget(unidentified(8, "Terminal"), true);
         geometry(false);
         check(!pad.isMinecraft() && frames == 2, "manual mapping crossed windows");
     }
 
     private void walkThresholds() {
         pad.layout(1920, 900, 3);
-        pad.setTarget(7, "Minecraft", true);
+        pad.setTarget(unidentified(7, "Minecraft"), true);
         press(Control.LEFT_STICK, 1);
         Pad left = pad.pad(Control.LEFT_STICK);
         for (float offset : new float[]{.22f, .30f, .22f, .18f}) {
@@ -419,7 +421,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
 
     private float swipe(int density, int samples) {
         pad.layout(640 * density, 300 * density, density);
-        pad.setTarget(7, "Minecraft", true);
+        pad.setTarget(unidentified(7, "Minecraft"), true);
         check(pad.isSwipeLook(), "default swipe");
         Pad p = pad.pad(Control.RIGHT_STICK);
         press(Control.RIGHT_STICK, 1);
@@ -454,7 +456,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
 
     private void fullscreen() {
         pad.layout(660, 310, 1);
-        pad.setTarget(7, "Minecraft", true);
+        pad.setTarget(unidentified(7, "Minecraft"), true);
         check(!pad.down(1, -1, 0) && !pad.down(1, Float.NaN, 2), "invalid look contact");
         for (int[] xy : new int[][] {{1,1}, {1,308}, {658,1}, {658,308}, {6,145}, {317,131}}) {
             check(pad.down(3, xy[0], xy[1]) && pad.isLookPointer(3), "missing background");
@@ -509,7 +511,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         pad.cancel();
         expectInput("7:k17-");
         press(Control.CONFIRM, 2);
-        pad.setTarget(7, "Minecraft", false);
+        pad.setTarget(unidentified(7, "Minecraft"), false);
         pad.lift(2, 492, 219);
         expectInput();
         check(frames == 0, "fullscreen leaked evdev");
@@ -517,7 +519,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
 
     private void mining(boolean stick) {
         pad.layout(1920, 900, 3);
-        pad.setTarget(7, "Minecraft", true);
+        pad.setTarget(unidentified(7, "Minecraft"), true);
         if (stick) tap(Control.LOOK_MODE);
         press(Control.RIGHT_STICK, 1);
         pad.move(1, 969, 462); // 15 px = 5 dp from the initial contact.
@@ -549,16 +551,16 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
 
     private void mineOwnership() {
         pad.layout(660, 310, 1);
-        pad.setTarget(7, "Minecraft", true);
+        pad.setTarget(unidentified(7, "Minecraft"), true);
         for (Runnable interrupt : new Runnable[]{() -> pad.lift(4, 330, 160), pad::cancel,
-                () -> pad.setTarget(7, "Minecraft", false), () -> tap(Control.LOOK_MODE),
+                () -> pad.setTarget(unidentified(7, "Minecraft"), false), () -> tap(Control.LOOK_MODE),
                 () -> pad.selectProfile(PhoneProfiles.STANDARD), () -> pad.editor().begin()}) {
             check(pad.down(4, 330, 160) && minePending, "arm before interruption");
             interrupt.run();
             check(!minePending && !pad.longPress() && !pad.isMining(), "late timer after interruption");
             if (pad.editor().active()) pad.editor().cancel();
             if (!pad.isMinecraft()) pad.selectProfile(PhoneProfiles.MINECRAFT);
-            pad.setTarget(7, "Minecraft", true);
+            pad.setTarget(unidentified(7, "Minecraft"), true);
             expectInput();
         }
         for (boolean active : new boolean[]{false, true}) {
@@ -595,7 +597,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
             expectInput("7:b273-");
         }
         for (Runnable stop : new Runnable[]{pad::cancel, () -> pad.layout(310, 660, 1),
-                () -> pad.setTarget(7, "Minecraft", false)}) {
+                () -> pad.setTarget(unidentified(7, "Minecraft"), false)}) {
             pad.layout(660, 310, 1);
             press(Control.RIGHT_STICK, 4);
             check(pad.longPress(), "mine before interrupt");
@@ -608,7 +610,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
 
     private void quickSwipe() {
         pad.layout(660, 310, 1);
-        pad.setTarget(7, "Minecraft", true);
+        pad.setTarget(unidentified(7, "Minecraft"), true);
         Pad p = pad.pad(Control.RIGHT_STICK);
         press(Control.RIGHT_STICK, 1);
         pad.lift(2, p.x() + 30, p.y());
@@ -628,7 +630,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
 
     private void twoFingerScroll(int d, boolean stick, boolean liftFirst) {
         pad.layout(660 * d, 310 * d, d);
-        pad.setTarget(7, "Minecraft", true);
+        pad.setTarget(unidentified(7, "Minecraft"), true);
         if (stick) tap(Control.LOOK_MODE);
         tap(Control.LOOK_SPEED); // Look sensitivity must not change the wheel threshold.
         check(pad.down(23, 310*d, 160*d), "first background finger");
@@ -680,7 +682,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
 
     private void scrollOwnership() {
         pad.layout(660, 310, 1);
-        pad.setTarget(7, "Minecraft", true);
+        pad.setTarget(unidentified(7, "Minecraft"), true);
         press(Control.LEFT_STICK, 1);
         drag(Control.LEFT_STICK, 1, 0, -1);
         press(Control.RT, 2);
@@ -707,9 +709,9 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         pad.cancel();
         expectInput("7:k17-", "7:b272-");
         for (Runnable interrupt : new Runnable[] {pad::cancel, () -> pad.layout(310, 660, 1),
-                () -> pad.setTarget(7, "Minecraft", false), () -> pad.editor().begin(), () -> pad.selectProfile(PhoneProfiles.STANDARD)}) {
+                () -> pad.setTarget(unidentified(7, "Minecraft"), false), () -> pad.editor().begin(), () -> pad.selectProfile(PhoneProfiles.STANDARD)}) {
             pad.layout(660, 310, 1);
-            pad.setTarget(7, "Minecraft", true);
+            pad.setTarget(unidentified(7, "Minecraft"), true);
             check(pad.down(4, 330, 160) && pad.down(5, 410, 160), "scroll before interrupt");
             pad.move(4, 330, 60);
             pad.move(5, 410, 60);
@@ -726,7 +728,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
 
     private void lookSettings() {
         pad.layout(1920, 900, 3);
-        pad.setTarget(7, "Minecraft", true);
+        pad.setTarget(unidentified(7, "Minecraft"), true);
         check(pad.lookSpeed() == 1f && pad.isSwipeLook(), "look defaults");
         for (boolean swipe : new boolean[]{true, false}) {
             float base = 0;
@@ -764,14 +766,14 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         }
         tap(Control.LOOK_MODE);
         tap(Control.LOOK_SPEED);
-        pad.setTarget(8, "Terminal", true);
-        pad.setTarget(7, "Minecraft", true);
+        pad.setTarget(unidentified(8, "Terminal"), true);
+        pad.setTarget(unidentified(7, "Minecraft"), true);
         check(!pad.isSwipeLook() && pad.lookSpeed() == 1.5f && frames == 0, "session settings");
     }
 
     private void interrupted(Runnable interrupt) {
         pad.layout(1920, 900, 3);
-        pad.setTarget(7, "Minecraft", true);
+        pad.setTarget(unidentified(7, "Minecraft"), true);
         boolean swipe = pad.isSwipeLook();
         press(Control.A, 1);
         press(Control.RT, 2);
@@ -779,7 +781,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
         press(Control.RIGHT_STICK, 4);
         drag(Control.RIGHT_STICK, 4, 1, 0);
         expectInput("7:k57+", "7:b" + TrackpadLogic.BTN_LEFT + "+", "7:mod" + ModifierRailLogic.MOD_SHIFT);
-        pad.setTarget(7, "Minecraft* 1.21.4", true);
+        pad.setTarget(unidentified(7, "Minecraft* 1.21.4"), true);
         check(aiming != swipe && input.isEmpty(), "same route title update");
         int before = motions;
         interrupt.run();
@@ -796,21 +798,21 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
 
     private void interruptions(boolean swipe) {
         pad.layout(1920, 900, 3);
-        pad.setTarget(7, "Minecraft", true);
+        pad.setTarget(unidentified(7, "Minecraft"), true);
         if (!swipe) tap(Control.LOOK_MODE);
         interrupted(pad::cancel);
         interrupted(() -> pad.layout(900, 1920, 3));
-        interrupted(() -> pad.setTarget(8, "Minecraft", true));
-        interrupted(() -> pad.setTarget(7, "Minecraft Launcher", true));
+        interrupted(() -> pad.setTarget(unidentified(8, "Minecraft"), true));
+        interrupted(() -> pad.setTarget(unidentified(7, "Minecraft Launcher"), true));
         interrupted(() -> {
-            pad.setTarget(7, "Minecraft", false);
+            pad.setTarget(unidentified(7, "Minecraft"), false);
             Pad a = pad.pad(Control.A);
             check(!pad.down(5, a.x(), a.y()), "modal accepted input");
-            pad.setTarget(7, "Minecraft", true);
+            pad.setTarget(unidentified(7, "Minecraft"), true);
         });
         check(pad.isSwipeLook() == swipe, "mode lost on interruption");
         interrupted(() -> pad.selectProfile(PhoneProfiles.STANDARD));
-        pad.setTarget(7, "Minecraft", true);
+        pad.setTarget(unidentified(7, "Minecraft"), true);
         check(!pad.isMinecraft(), "manual evdev override lost");
         press(Control.A, 1);
         pad.flush();
@@ -820,7 +822,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
 
     private float aim(int hz) {
         pad.layout(1920, 900, 3);
-        pad.setTarget(7, "Minecraft", true);
+        pad.setTarget(unidentified(7, "Minecraft"), true);
         tap(Control.LOOK_MODE);
         Pad p = pad.pad(Control.RIGHT_STICK);
         float x0 = p.x() + p.halfW() / 3, y0 = p.y() - p.halfH() / 4;
@@ -860,7 +862,7 @@ public final class PhoneGamepadLogicTest implements PhoneGamepadLogic.Sink, Phon
 
     private void steadyStick() {
         pad.layout(660, 310, 1);
-        pad.setTarget(7, "Minecraft", true);
+        pad.setTarget(unidentified(7, "Minecraft"), true);
         tap(Control.LOOK_MODE);
         Pad p = pad.pad(Control.RIGHT_STICK);
         press(Control.RIGHT_STICK, 1);

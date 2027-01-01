@@ -1,5 +1,9 @@
 package today.honkai.oronix.input;
 
+import static today.honkai.oronix.input.PhoneGamepadTarget.identify;
+import static today.honkai.oronix.input.PhoneGamepadTarget.unidentified;
+
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -16,7 +20,7 @@ public final class PhoneCustomGamepadTest implements PhoneGamepadLogic.KeyboardM
 
     private PhoneCustomGamepadTest() {
         pad.layout(1200, 720, 1);
-        pad.setTarget(7, "Game", true);
+        pad.setTarget(unidentified(7, "Game"), true);
     }
 
     @Override public void key(int win, int code, boolean down) { events.add("k" + code + (down ? "+" : "-")); }
@@ -174,7 +178,7 @@ public final class PhoneCustomGamepadTest implements PhoneGamepadLogic.KeyboardM
         pending.accept(false);
         check(editor.active() && !editor.saving() && !editor.profiles().hasPersonal());
         check(editor.save("Jump", false, results::add));
-        pad.setTarget(8, "Other", true);
+        pad.setTarget(unidentified(8, "Other"), true);
         Pad a = pad.pad(Control.A);
         press(1, a);
         expect(a.binding().code + "=1");
@@ -189,7 +193,7 @@ public final class PhoneCustomGamepadTest implements PhoneGamepadLogic.KeyboardM
 
     private void beforeLaunch(boolean asDefault) {
         // Projection can register the controller and edit its layout before a game starts.
-        pad.setTarget(0, "", false);
+        pad.setTarget(unidentified(0, ""), false);
         editor.begin();
         editor.select(Control.A.name());
         editor.setOpacity(55);
@@ -197,9 +201,9 @@ public final class PhoneCustomGamepadTest implements PhoneGamepadLogic.KeyboardM
         pending.accept(true);
         check(!editor.active() && !editor.saving() && editor.profiles().hasPersonal());
         check(editor.opacity(pad.pad(Control.A)) == (asDefault ? 55 : 100));
-        pad.setTarget(8, "Minecraft", true);
+        pad.setTarget(unidentified(8, "Minecraft"), true);
         check(pad.isMinecraft());
-        pad.setTarget(9, "Game", true);
+        pad.setTarget(unidentified(9, "Game"), true);
         check(editor.opacity(pad.pad(Control.A)) == (asDefault ? 55 : 100));
         expect();
     }
@@ -209,7 +213,7 @@ public final class PhoneCustomGamepadTest implements PhoneGamepadLogic.KeyboardM
         editor.select(Control.A.name());
         editor.setOpacity(55);
         check(editor.save("Default", true, PhoneCustomGamepadTest::check));
-        pad.setTarget(8, "Game", true);
+        pad.setTarget(unidentified(8, "Game"), true);
         Pad a = pad.pad(Control.A);
         press(1, a);
         expect(a.binding().code + "=1");
@@ -223,25 +227,25 @@ public final class PhoneCustomGamepadTest implements PhoneGamepadLogic.KeyboardM
         // Removing the default while another window is using it falls back to the preset.
         editor.begin();
         check(editor.save("Default", false, PhoneCustomGamepadTest::check));
-        pad.setTarget(9, "Game", true);
+        pad.setTarget(unidentified(9, "Game"), true);
         check(editor.current().id > 0);
         pending.accept(true);
         check(editor.current().id == PhoneProfiles.STANDARD && editor.opacity(a) == 100);
-        pad.setTarget(9, "Minecraft", true);
+        pad.setTarget(unidentified(9, "Minecraft"), true);
         check(pad.isMinecraft());
         expect();
     }
 
     private void retitleDuringDraft() {
         editor.begin();
-        pad.setTarget(7, "Minecraft", false);
-        pad.setTarget(7, "Minecraft", true);
+        pad.setTarget(unidentified(7, "Minecraft"), false);
+        pad.setTarget(unidentified(7, "Minecraft"), true);
         check(editor.active() && !pad.isMinecraft());
         editor.cancel();
         check(!editor.active() && pad.isMinecraft());
         check(pad.selectProfile(PhoneProfiles.STANDARD));
         editor.begin();
-        pad.setTarget(7, "Minecraft: Java Edition", true);
+        pad.setTarget(unidentified(7, "Minecraft: Java Edition"), true);
         editor.cancel();
         check(!pad.isMinecraft()); // An explicit choice still owns this window.
         expect();
@@ -249,14 +253,14 @@ public final class PhoneCustomGamepadTest implements PhoneGamepadLogic.KeyboardM
 
     private void pickerLifetime() {
         long opening = editor.selectionVersion();
-        pad.setTarget(7, "Game", false);
-        pad.setTarget(7, "Game - loading", true);
+        pad.setTarget(unidentified(7, "Game"), false);
+        pad.setTarget(unidentified(7, "Game - loading"), true);
         check(editor.selectionVersion() == opening);
-        pad.setTarget(7, "Minecraft", false);
+        pad.setTarget(unidentified(7, "Minecraft"), false);
         check(editor.selectionVersion() != opening);
         long minecraft = editor.selectionVersion();
-        pad.setTarget(8, "Minecraft", true);
-        pad.setTarget(7, "Minecraft", true);
+        pad.setTarget(unidentified(8, "Minecraft"), true);
+        pad.setTarget(unidentified(7, "Minecraft"), true);
         check(editor.selectionVersion() != minecraft);
         expect();
     }
@@ -267,7 +271,7 @@ public final class PhoneCustomGamepadTest implements PhoneGamepadLogic.KeyboardM
         pending.accept(true);
         int id = editor.current().id;
         editor.delete(PhoneCustomGamepadTest::check);
-        pad.setTarget(8, "Game", true);
+        pad.setTarget(unidentified(8, "Game"), true);
         check(editor.current().id == id);
         Pad a = pad.pad(Control.A);
         press(1, a);
@@ -275,7 +279,7 @@ public final class PhoneCustomGamepadTest implements PhoneGamepadLogic.KeyboardM
         pending.accept(true);
         expect(a.binding().code + "=0");
         check(editor.profiles().get(id) == null && editor.current() == editor.profiles().get(PhoneProfiles.STANDARD));
-        pad.setTarget(8, "Minecraft", true);
+        pad.setTarget(unidentified(8, "Minecraft"), true);
         check(pad.isMinecraft()); // The completion didn't turn automatic selection into a manual choice.
     }
 
@@ -283,8 +287,8 @@ public final class PhoneCustomGamepadTest implements PhoneGamepadLogic.KeyboardM
         editor.beginBlank(false);
         publish();
         editor.makeDefault(PhoneCustomGamepadTest::check);
-        pad.setTarget(8, "Game", true);
-        pad.setTarget(7, "Game", true);
+        pad.setTarget(unidentified(8, "Game"), true);
+        pad.setTarget(unidentified(7, "Game"), true);
         pending.accept(true);
         check(editor.current().id == PhoneProfiles.STANDARD);
         check(editor.profiles().defaultId(PhoneGamepadEditor.Profile.KEYBOARD) > 0);
@@ -314,7 +318,125 @@ public final class PhoneCustomGamepadTest implements PhoneGamepadLogic.KeyboardM
         expect();
     }
 
-    public static void main(String[] args) {
+    private void bind(int id) {
+        check(editor.bindProfile(pad.appKey(), id, PhoneCustomGamepadTest::check));
+        check(editor.saving() && !pad.selectProfile(PhoneProfiles.STANDARD));
+        pending.accept(true);
+        check(!editor.saving() && !pad.manualProfile() && pad.boundProfileId() == id);
+    }
+
+    private void appIdentity() {
+        check(!pad.canBindProfile() && !editor.bindProfile("", PhoneProfiles.KEYBOARD, null));
+        for (PhoneGamepadTarget unknown : new PhoneGamepadTarget[]{
+                identify(0, "Minecraft", "a", "game", ""), identify(1, "Game", "", "game", ""),
+                identify(2, "Game", "bad:id:x", "game", ""), identify(3, "Game", "a", "SDL_App", ""),
+                identify(4, "Secret document", "a", "", ""), identify(5, "Game", "a", "/home/u", "C:\\foo"),
+                identify(6, "Game", "a", "Wine", ""), identify(7, "Minecraft Launcher", "a", "java", "")}) {
+            check(unknown.key.isEmpty() && unknown.label.isEmpty());
+        }
+        PhoneGamepadTarget named = identify(8, "Game", "a", "Java", "custom:Arcade-42");
+        check(named.key.equals("a:key:custom:Arcade-42"));
+        check(identify(9, "", "a", "", "Org.Game.desktop").key.equals(identify(10, "", "a", "org.game", "").key));
+        pad.setTarget(identify(7, "Minecraft 1.21.4", "a", "java", "launcher.desktop"), true);
+        check(pad.canBindProfile() && pad.isMinecraft() && pad.appLabel().equals("Minecraft"));
+        bind(PhoneProfiles.STANDARD);
+        pad.setTarget(identify(8, "Minecraft: Java Edition", "a", "", ""), true);
+        check(pad.gamepad());
+        pad.setTarget(identify(9, "Minecraft", "b", "java", ""), true);
+        check(pad.isMinecraft() && pad.boundProfileId() == 0);
+        pad.setTarget(identify(10, "Minecraft", "a", "java", ""), true);
+        check(pad.gamepad());
+        bind(0);
+        check(pad.isMinecraft() && !editor.bindProfile(pad.appKey(), 0, null));
+    }
+
+    private void appProfiles() throws IOException {
+        PhoneGamepadTarget game = identify(7, "Level 1", "a", "Steam_App_123", "steam.desktop");
+        PhoneGamepadTarget other = identify(8, "Level 1", "a", "steam_app_456", "steam.desktop");
+        pad.setTarget(game, true);
+        check(pad.appKey().equals("a:id:steam_app_123") && pad.appLabel().equals("Steam_App_123"));
+        editor.beginBlank(false);
+        check(editor.button(null, "Jump", true, PhoneBinding.key(57, 0), null, null));
+        check(!editor.bindProfile(game.key, PhoneProfiles.STANDARD, null));
+        publish();
+        int id = editor.current().id;
+        check(!editor.bindProfile(other.key, id, null) && !editor.bindProfile(game.key, 999, null));
+        bind(id);
+        check(editor.bindingCount() == 1);
+        press(1, pad.at(0));
+        expect("k57+");
+        pad.setTarget(identify(7, "Level 2", "a", " steam_app_123.desktop ", ""), true);
+        expect(); // Neither a retitle nor a normalized ID should release a held key.
+        pad.setTarget(other, true);
+        expect("k57-");
+        check(pad.gamepad() && pad.boundProfileId() == 0);
+        bind(PhoneProfiles.KEYBOARD);
+        pad.setTarget(game, true);
+        check(editor.current().id == id && pad.selectProfile(PhoneProfiles.STANDARD));
+        pad.setTarget(game, false);
+        pad.setTarget(game, true);
+        check(pad.manualProfile() && pad.gamepad() && pad.boundProfileId() == id);
+        check(pad.selectProfile(0) && !pad.manualProfile() && editor.current().id == id);
+        check(pad.selectProfile(PhoneProfiles.STANDARD));
+        pad.setTarget(other, true);
+        check(editor.current().id == PhoneProfiles.KEYBOARD);
+        pad.setTarget(game, true);
+        check(editor.current().id == id);
+        editor.begin();
+        check(editor.save("Renamed", false, PhoneCustomGamepadTest::check));
+        pending.accept(true);
+        PhoneProfiles disk = PhoneProfiles.decode(editor.profiles().encode());
+        PhoneGamepadLogic reopened = new PhoneGamepadLogic(this, this, disk, null);
+        reopened.setTarget(identify(101, "New session", "a", "steam_app_123", ""), true);
+        check(reopened.editor().current().name.equals("Renamed") && !reopened.manualProfile());
+        editor.delete(PhoneCustomGamepadTest::check);
+        pending.accept(true);
+        check(pad.gamepad() && pad.boundProfileId() == 0 && !pad.manualProfile());
+        pad.setTarget(other, true);
+        check(editor.current().id == PhoneProfiles.KEYBOARD);
+        expect();
+    }
+
+    private void lateBinding() {
+        PhoneGamepadTarget game = identify(7, "Game", "a", "game", "");
+        PhoneGamepadTarget other = identify(8, "Game", "a", "other", "");
+        pad.setTarget(game, true);
+        check(editor.bindProfile(game.key, PhoneProfiles.KEYBOARD, success -> check(!success)));
+        check(!editor.bindProfile(game.key, PhoneProfiles.KEYBOARD, null));
+        pending.accept(false);
+        check(pad.gamepad() && pad.boundProfileId() == 0);
+        check(editor.bindProfile(game.key, PhoneProfiles.KEYBOARD, PhoneCustomGamepadTest::check));
+        pad.setTarget(other, true);
+        Pad a = pad.pad(Control.A);
+        press(1, a);
+        expect(a.binding().code + "=1");
+        pending.accept(true);
+        check(a.pressed() && pad.gamepad());
+        expect();
+        pad.setTarget(identify(8, "Game", "a", "game", ""), true); // app ID after initial focus
+        expect(GamepadLogic.GP_BTN_SOUTH + "=0");
+        check(editor.current().id == PhoneProfiles.KEYBOARD && !a.pressed());
+        editor.begin();
+        pad.setTarget(other, false);
+        check(editor.active() && !pad.gamepad());
+        editor.cancel();
+        check(pad.gamepad() && !pad.manualProfile());
+        pad.setTarget(game, true);
+        check(pad.selectProfile(PhoneProfiles.MINECRAFT));
+        check(editor.bindProfile(game.key, 0, PhoneCustomGamepadTest::check));
+        pad.setTarget(identify(7, "Another", "a", "other", ""), true);
+        pending.accept(true);
+        check(pad.manualProfile() && pad.isMinecraft()); // A stale write cannot drop the live override.
+        pad.setTarget(other, true);
+        pad.setTarget(game, true);
+        check(pad.gamepad() && pad.boundProfileId() == 0);
+        expect();
+    }
+
+    public static void main(String[] args) throws IOException {
+        new PhoneCustomGamepadTest().appIdentity();
+        new PhoneCustomGamepadTest().appProfiles();
+        new PhoneCustomGamepadTest().lateBinding();
         new PhoneCustomGamepadTest().freeButtons();
         new PhoneCustomGamepadTest().linkedSprint();
         new PhoneCustomGamepadTest().sharedTrigger();

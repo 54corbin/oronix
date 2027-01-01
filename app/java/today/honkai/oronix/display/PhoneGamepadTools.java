@@ -93,7 +93,7 @@ final class PhoneGamepadTools implements PhoneGamepadEditorBar.Host {
         int boundId = pad.boundProfileId();
         int unavailable = !writable ? S.pad_editor_readonly : appKey.isEmpty() ? S.pad_profile_unknown_app
             : !pad.canBindProfile() ? S.pad_profile_bindings_full : 0;
-        track(PhoneProfileDialog.show(activity, entries, editor.current().id, appLabel, boundId,
+        track(PhoneProfileDialog.show(activity, entries, editor.current().id, pad.manualProfile(), appLabel, boundId,
                 unavailable, editor.bindingCount(), new PhoneProfileDialog.Host() {
             private boolean current() {
                 return selection == editor.selectionVersion() && appKey.equals(pad.appKey()) && pad.window() > 0;
@@ -107,11 +107,11 @@ final class PhoneGamepadTools implements PhoneGamepadEditorBar.Host {
             @Override public void bind(int id) {
                 if (!current() || !ready() || unavailable != 0) return;
                 boolean started = editor.bindProfile(appKey, id, success -> {
-                    if (!current() || !ready()) return;
-                    if (success) {
-                        changed();
-                        notifyUser(id == 0 ? S.pad_profile_unbound : S.pad_profile_bound);
-                    } else notifyUser(S.pad_editor_failed);
+                    // Applying a binding can itself advance selectionVersion, including on a new window.
+                    if (!ready()) return;
+                    if (success) changed();
+                    if (!appKey.equals(pad.appKey())) return;
+                    notifyUser(!success ? S.pad_editor_failed : id == 0 ? S.pad_profile_unbound : S.pad_profile_bound);
                 });
                 if (!started) notifyUser(S.pad_editor_failed);
             }

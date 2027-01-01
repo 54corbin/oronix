@@ -152,9 +152,9 @@ public final class PhoneGamepadLogic {
     private final MinecraftLookLogic minecraftLook, keyboardLook;
     private MinecraftLookLogic look;
     private final PhoneGamepadEditor editor;
-    private Profile automatic = Profile.STANDARD;
-    private int manualId; // Zero follows the detected preset's current default.
-    private int width, height, window, target;
+    private PhoneGamepadTarget window = PhoneGamepadTarget.unidentified(0, "");
+    private int manualId; // Zero follows the application binding, then the detected preset's default.
+    private int width, height, target;
     private float density = 1f;
     private final Pad[] anchors = new Pad[Control.values().length];
     private Pad[] visible;
@@ -202,40 +202,50 @@ public final class PhoneGamepadLogic {
     }
 
     /** Losing focus to a dialog is not a window change. A draft never follows a new target. */
-    public void setTarget(int winId, String title, boolean focused) {
-        if (window != winId) manualId = 0;
-        // Titles can arrive while a dialog or draft has focus. Remember the preset, not the title.
-        if (manualId == 0) {
-            automatic = winId > 0 && MinecraftGamepadLogic.matches(title) ? Profile.MINECRAFT : Profile.STANDARD;
-        }
-        route(winId, focused ? Math.max(0, winId) : 0, window == winId && editor.active());
+    public void setTarget(PhoneGamepadTarget next, boolean focused) {
+        boolean sameWindow = window.winId == next.winId;
+        if (!sameWindow) manualId = 0;
+        route(next, focused ? Math.max(0, next.winId) : 0, sameWindow && editor.active());
     }
 
+    public boolean manualProfile() { return manualId != 0; }
+
+    /** Zero drops just the temporary override, without touching the stored binding. */
     public boolean selectProfile(int id) {
-        if (window <= 0 || editor.active() || editor.saving() || editor.profiles().get(id) == null) return false;
+        if (window.winId <= 0 || editor.active() || editor.saving()) return false;
+        if (id != 0 && editor.profiles().get(id) == null) return false;
         applyProfile(id);
         return true;
     }
 
-    /** A zero choice reconciles the live window after cancel or a different window's save. */
+    /** Binding, unbinding and deletion resume automatic selection for the initiating window. */
     void applyProfile(int choice) {
-        if (choice != 0 && window > 0) manualId = choice;
+        manualId = window.winId > 0 ? choice : 0;
+        reconcileProfile();
+    }
+
+    void reconcileProfile() {
+        if (manualId != 0 && editor.profiles().get(manualId) == null) manualId = 0;
         route(window, target, false);
     }
 
-    private void route(int winId, int nextTarget, boolean keepDraft) {
+    private void route(PhoneGamepadTarget app, int nextTarget, boolean keepDraft) {
         PhoneProfiles profiles = editor.profiles();
-        int id = manualId != 0 ? manualId : profiles.defaultId(automatic);
-        Scheme next = keepDraft ? editor.scheme() : profiles.get(id);
+        int id = manualId != 0 ? manualId : profiles.boundId(app.key);
+        Scheme next = keepDraft ? editor.scheme() : profiles.get(id != 0 ? id : profiles.defaultId(app.preset));
         // A save can replace a scheme without changing its ID. Unrelated saves keep held inputs.
-        boolean replace = window != winId || next != editor.scheme();
+        boolean replace = window.winId != app.winId || next != editor.scheme();
         if (replace || target != nextTarget) cancel();
-        window = winId;
+        window = app;
         target = nextTarget;
         if (replace) editor.activate(next);
     }
 
-    public int window() { return window; }
+    public int window() { return window.winId; }
+    public String appKey() { return window.key; }
+    public String appLabel() { return window.label; }
+    public int boundProfileId() { return editor.profiles().boundId(window.key); }
+    public boolean canBindProfile() { return editor.profiles().canBind(window.key); }
     public boolean isMinecraft() { return editor.scheme().minecraft(); }
     public boolean gamepad() { return editor.scheme().gamepad(); }
     public boolean hasLook() { return editor.scheme().look; }

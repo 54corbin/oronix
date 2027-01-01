@@ -1,5 +1,7 @@
 package today.honkai.oronix.input;
 
+import static today.honkai.oronix.input.PhoneGamepadTarget.unidentified;
+
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -50,7 +52,7 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
                 if (codes[i] == Control.A.key) held = values[i] != 0;
             }
         }, this, snapshot == null ? PhoneProfiles.migrate(saved::get, "Pad", "MC") : snapshot, this);
-        pad.setTarget(1, minecraft ? "Minecraft" : "Game", true);
+        pad.setTarget(unidentified(1, minecraft ? "Minecraft" : "Game"), true);
         pad.layout(1600, 900, 1);
         editor = pad.editor();
         a = pad.pad(Control.A);
@@ -75,8 +77,8 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
         pad.move(1, 800, 450);
         check(!pad.flush() && !a.pressed() && a.x() == 800, "drag without game input");
         String title = minecraft ? "Minecraft" : "Game";
-        pad.setTarget(1, title, false);
-        pad.setTarget(1, title, true);
+        pad.setTarget(unidentified(1, title), false);
+        pad.setTarget(unidentified(1, title), true);
         pad.lift(1, 600, 300);
         check(editor.active() && a.x() == 800, "focus loss ends drag, not draft");
         touchA();
@@ -250,8 +252,8 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
         pad.lift(1, 800, 450);
         editor.setSize(135);
         editor.setOpacity(65);
-        pad.setTarget(1, "Still not recognized", false);
-        pad.setTarget(1, "Still not recognized", true);
+        pad.setTarget(unidentified(1, "Still not recognized"), false);
+        pad.setTarget(unidentified(1, "Still not recognized"), true);
         check(editor.active() && pad.isMinecraft() && editor.selected() == pad.pad(Control.A),
             "same-window title and focus changes keep the manual layout draft");
         save();
@@ -265,7 +267,7 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
         pad.lift(1, 400, 300);
         editor.cancel();
         check(writes == 1 && a.x() == standardX && output == before, "discard without leaking input");
-        pad.setTarget(2, "Minecraft", true);
+        pad.setTarget(unidentified(2, "Minecraft"), true);
         check(pad.isMinecraft() && a.x() == 800 && editor.opacity(pad.pad(Control.A)) == 65,
             "a newly detected game restores the manually edited layout");
         open(false);

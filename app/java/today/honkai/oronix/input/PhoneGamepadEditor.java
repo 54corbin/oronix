@@ -43,6 +43,7 @@ public final class PhoneGamepadEditor {
 
     public PhoneProfiles profiles() { return profiles; }
     public Scheme current() { return current; }
+    public int bindingCount() { return profiles.bindingCount(current.id); }
     public long selectionVersion() { return selectionVersion; }
     public Scheme scheme() { return active() ? draft : current; }
     public boolean active() { return draft != null; }
@@ -86,7 +87,7 @@ public final class PhoneGamepadEditor {
     }
 
     public void cancel() {
-        if (active()) pad.applyProfile(0);
+        if (active()) pad.reconcileProfile();
     }
 
     public boolean unchanged() {
@@ -131,21 +132,29 @@ public final class PhoneGamepadEditor {
 
     public void delete(Consumer<Boolean> done) {
         if (current.id <= 0 || active() || saving) return;
-        PhoneProfiles next = profiles.remove(current);
-        persist(next, next.defaultId(current.preset), done);
+        persist(profiles.remove(current), 0, done);
+    }
+
+    /** A picker may outlive the metadata that identified its window. Zero removes the binding. */
+    public boolean bindProfile(String expectedAppKey, int id, Consumer<Boolean> done) {
+        if (active() || saving || !pad.appKey().equals(expectedAppKey) || !pad.canBindProfile()) return false;
+        if (id == 0 ? pad.boundProfileId() == 0 : profiles.get(id) == null) return false;
+        persist(profiles.bind(expectedAppKey, id), 0, done);
+        return true;
     }
 
     private void persist(PhoneProfiles snapshot, int id, Consumer<Boolean> done) {
         cancelDrag();
         saving = true;
         long version = selectionVersion;
+        String appKey = pad.appKey();
         store.write(snapshot, success -> {
             saving = false;
             if (success) {
                 profiles = snapshot;
-                // Publish globally, but only the initiating selection may adopt a manual choice.
-                // Returning to the same window ID does not revive a previous selection.
-                pad.applyProfile(version == selectionVersion ? id : 0);
+                // Late app metadata can change the identity even if the active scheme stayed the same.
+                if (version == selectionVersion && appKey.equals(pad.appKey())) pad.applyProfile(id);
+                else pad.reconcileProfile();
             }
             done.accept(success);
         });

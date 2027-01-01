@@ -52,8 +52,8 @@ final class PhoneProfileDialog {
         return I18n.t(gamepad ? S.pad_profile_standard : minecraft ? S.ext_minecraft : S.pad_profile_keyboard);
     }
 
-    static UiKit.StyledDialog show(Activity activity, List<Entry> entries, int selectedId, String appLabel,
-                                    int boundId, int unavailable, int bindingCount, Host host) {
+    static UiKit.StyledDialog show(Activity activity, List<Entry> entries, int selectedId, boolean manual,
+                                    String appLabel, int boundId, int unavailable, int bindingCount, Host host) {
         UiKit.Palette p = new UiKit.Palette(UiKit.isDark(activity));
         UiKit.StyledDialog dialog = UiKit.detailDialog(activity, p, I18n.t(S.pad_profile_title), 0.52f);
         String summary = appLabel;
@@ -63,10 +63,11 @@ final class PhoneProfileDialog {
         FormBuilder.CardBuilder binding = dialog.addActionCard(p, 0);
         binding.action(I18n.t(boundId == 0 ? S.pad_profile_bind : S.pad_profile_change_binding),
             summary, false, unavailable == 0 ? host::chooseBinding : null);
-        if (unavailable != 0) dialog.addInfoText(p, I18n.t(unavailable));
+        if (manual) binding.action(I18n.t(S.pad_profile_auto), null, false, () -> host.select(0));
         if (boundId != 0 && unavailable == 0) {
-            binding.action(I18n.t(S.pad_profile_unbind), I18n.t(S.pad_profile_auto), false, () -> host.bind(0));
+            binding.action(I18n.t(S.pad_profile_unbind), null, true, () -> host.bind(0));
         }
+        if (unavailable != 0) dialog.addInfoText(p, I18n.t(unavailable));
         dialog.addInfoText(p, I18n.t(S.pad_profile_temporary));
         Entry active = addGroups(activity, p, dialog, entries, selectedId, host::select);
         if (unavailable != S.pad_editor_readonly) addManagement(activity, p, dialog, active, bindingCount, host);
