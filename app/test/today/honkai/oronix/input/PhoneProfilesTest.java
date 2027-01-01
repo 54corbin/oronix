@@ -89,6 +89,8 @@ public final class PhoneProfilesTest {
         int id = 1, preset = Profile.KEYBOARD.id;
         String name = "Keys", action = "k:30:0", control = "b1", code = "a1", layout = "";
         boolean primary, hold;
+        int lookFlag;
+        String secondAction = "a1";
         int actions = 1, controls = 1;
 
         void write(DataOutputStream out) throws IOException {
@@ -96,11 +98,11 @@ public final class PhoneProfilesTest {
             out.writeUTF(name);
             out.writeInt(preset);
             out.writeBoolean(primary);
-            out.writeBoolean(false);
+            out.writeByte(lookFlag);
             out.writeInt(actions);
             for (int i = 0; i < actions; i++) {
-                out.writeUTF("a1");
-                out.writeUTF("Action");
+                out.writeUTF(i == 0 ? "a1" : secondAction);
+                out.writeUTF(i == 0 ? "Action" : "action");
                 out.writeUTF(action);
             }
             out.writeInt(controls);
@@ -170,6 +172,8 @@ public final class PhoneProfilesTest {
         first.primary = second.primary = true;
         reject("two defaults", wire(first, second));
         invalid("duplicate action", r -> r.actions = 2);
+        invalid("duplicate action name", r -> { r.actions = 2; r.secondAction = "a2"; });
+        invalid("malformed boolean", r -> r.lookFlag = 2);
         invalid("duplicate button", r -> r.controls = 2);
         invalid("unsupported preset", r -> r.preset = -99);
         invalid("oversized name", r -> r.name = "x".repeat(33));

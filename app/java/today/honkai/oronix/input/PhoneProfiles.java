@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.TreeSet;
 import java.util.function.Function;
 import today.honkai.oronix.input.PhoneGamepadEditor.Profile;
 import today.honkai.oronix.input.PhoneGamepadLogic.Control;
@@ -94,8 +95,10 @@ public final class PhoneProfiles {
             require(!gamepad() || !look);
             require(!minecraft() || look);
             require(actions.size() <= MAX_ACTIONS && controls.size() <= MAX_CONTROLS);
+            TreeSet<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
             for (Action a : actions.values()) {
                 require(numbered(a.id, 'a') && validName(a.name, 20) && a.binding.gamepad() == gamepad());
+                require(names.add(a.name));
             }
             for (Element e : controls.values()) {
                 Control c = e.anchor;
@@ -258,6 +261,12 @@ public final class PhoneProfiles {
         return n;
     }
 
+    private static boolean flag(DataInputStream in) throws IOException {
+        int value = in.readUnsignedByte();
+        require(value <= 1);
+        return value == 1;
+    }
+
     public static PhoneProfiles decode(byte[] bytes) throws IOException {
         if (bytes.length > 1 << 20) throw new IOException("Oversized phone settings");
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes));
@@ -270,16 +279,16 @@ public final class PhoneProfiles {
                 Scheme base = result.get(in.readInt());
                 require(base != null && base.id < 0 && result.get(id) == null && result.available(id, name));
                 Scheme s = new Scheme(id, name, base.preset);
-                boolean asDefault = in.readBoolean();
+                boolean asDefault = flag(in);
                 require(!asDefault || result.isDefault(base));
-                s.look = in.readBoolean();
+                s.look = flag(in);
                 for (int a = count(in, MAX_ACTIONS); a > 0; a--) {
                     Action action = new Action(in.readUTF(), in.readUTF(), PhoneBinding.parse(in.readUTF()));
                     require(s.actions.put(action.id, action) == null);
                 }
                 for (int b = count(in, MAX_CONTROLS); b > 0; b--) {
                     String key = in.readUTF(), label = in.readUTF();
-                    boolean hold = in.readBoolean();
+                    boolean hold = flag(in);
                     String code = in.readUTF();
                     String link = numbered(code, 'a') ? code : null;
                     PhoneBinding binding = code.isEmpty() || link != null ? null : PhoneBinding.parse(code);
