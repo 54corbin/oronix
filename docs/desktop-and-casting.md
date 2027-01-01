@@ -105,6 +105,15 @@ For instructions, go to **Settings → Gamepad** or search Settings for **Phone 
 
 Both entry points share the same profiles and controller slot, so only one can be active at a time. Each profile saves portrait and landscape layouts separately.
 
+### Gyro aim on the device and during projection
+
+Tap the down arrow at the top of the gamepad, then tap the **crosshair**. The toolbar collapses. Turn the phone left or right and tilt it up or down to aim without touching the screen. Tap the crosshair again to turn it off. Gyro aim is off by default. The crosshair turns cyan when enabled, and both modes remember the same setting.
+
+- **Standard gamepad** and personal profiles based on it: motion controls the right stick. Turn with your thumb and fine-tune your aim with your phone.
+- **Minecraft** and **General keyboard and mouse**: motion turns the camera when the game locks the pointer and moves the cursor in menus when unlocked. Swipe-to-look can stay off. Two-finger scrolling pauses gyro aim.
+
+Adjust sensitivity (0.5× to 2.5×, default 1×) or invert the Y axis in **Settings → Gamepad → Motion controls**. Aiming pauses while the toolbar or layout editor is open or the game loses focus. If the gyroscope is unavailable, Oronix turns the switch off and shows a message. Touch controls still work.
+
 ### Portals & Android File Access
 
 - Runs an on-demand `dbus-daemon` and minimal `xdg-desktop-portal` providing:
