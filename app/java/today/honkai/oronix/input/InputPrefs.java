@@ -13,25 +13,13 @@ public final class InputPrefs {
 
     private InputPrefs() {}
 
-    /** Device-local geometry, intentionally separate from portable guest settings. */
-    public static PhoneGamepadEditor.Store phoneLayouts(Context ctx) {
-        SharedPreferences prefs = PrefsStore.prefs(ctx);
-        return new PhoneGamepadEditor.Store() {
-            @Override public String read(String key) {
-                try {
-                    return prefs.getString(key, "");
-                } catch (ClassCastException wrongType) {
-                    // A damaged profile must not abort the first Android layout pass.
-                    return "";
-                }
-            }
-            @Override public void write(String key, String value) {
-                SharedPreferences.Editor edit = prefs.edit();
-                if (value.isEmpty()) edit.remove(key);
-                else edit.putString(key, value);
-                edit.apply();
-            }
-        };
+    /** Migration only. A malformed legacy entry must not hide the other layouts. */
+    static String legacyPhoneLayout(Context ctx, String key) {
+        try {
+            return PrefsStore.prefs(ctx).getString(key, "");
+        } catch (ClassCastException wrongType) {
+            return "";
+        }
     }
 
     public static String getImeMode(Context ctx) {
