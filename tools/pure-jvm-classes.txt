@@ -58,6 +58,7 @@ app/java/today/honkai/oronix/platform/InstanceLifecycleState.java
 app/java/today/honkai/oronix/platform/JanuxArgvBuilder.java
 app/java/today/honkai/oronix/platform/ReliabilityLogic.java
 app/java/today/honkai/oronix/platform/SessionResourceStack.java
+app/java/today/honkai/oronix/platform/TerminalRecording.java
 app/java/today/honkai/oronix/platform/TerminalTabsLogic.java
 app/java/today/honkai/oronix/portal/DbusCodec.java
 app/java/today/honkai/oronix/portal/DocumentsLogic.java
