@@ -409,7 +409,7 @@
   "setsec.gamepad_empty_sub": "连接 USB 或蓝牙手柄后刷新",
   "setsec.gamepad_empty_title": "未检测到实体手柄",
   "setsec.gamepad_gyro_tilt": "倾斜持续移动",
-  "setsec.gamepad_gyro_tilt_sub": "手机向哪边倾斜，就向哪边持续移动。倾角越大，移动越快，放平即停。适用于手柄右摇杆、鼠标和锁定视角，无需校准。",
+  "setsec.gamepad_gyro_tilt_sub": "收起工具栏时的握姿就是中心。倾斜超出 5° 安全区后开始慢移，偏得越远越快，回到区内即停。",
   "setsec.gamepad_gyro_invert_y": "反转陀螺仪 Y 轴",
   "setsec.gamepad_gyro_mode": "陀螺仪模式",
   "setsec.gamepad_gyro_relative": "相对滑动",

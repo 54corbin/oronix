@@ -409,7 +409,7 @@
   "setsec.gamepad_empty_sub": "Connect a USB or Bluetooth controller",
   "setsec.gamepad_empty_title": "No physical gamepads detected",
   "setsec.gamepad_gyro_tilt": "Tilt to move",
-  "setsec.gamepad_gyro_tilt_sub": "Tilt your phone to keep moving in that direction. Tilt farther to move faster. Hold it flat to stop. Works with the right stick, mouse and locked camera. No calibration needed.",
+  "setsec.gamepad_gyro_tilt_sub": "Hold your phone at any angle as the toolbar closes. Tilt past the 5° safe zone to move slowly, then farther to speed up. Return to stop.",
   "setsec.gamepad_gyro_invert_y": "Invert gyro Y axis",
   "setsec.gamepad_gyro_mode": "Gyro mode",
   "setsec.gamepad_gyro_relative": "Relative swipe",

@@ -397,6 +397,7 @@ public final class SettingsSearchLogic {
                 + " " + I18n.t(S.setsec_gamepad_gyro_mode) + " " + I18n.t(S.setsec_gamepad_gyro_relative)
                 + " " + I18n.t(S.setsec_gamepad_gyro_tilt)
                 + " gyro mode relative swipe tilt to move 倾斜持续移动 absolute movement 陀螺仪模式 相对滑动 绝对移动"
+                + " safe zone dead zone deadzone calibration calibrate recalibrate 初始握姿 倾斜安全区 体感死区 陀螺仪校准 重新校准"
                 + " gyro aim gyroscope motion controls gyro mouse right stick gyro sensitivity invert gyro Y axis crosshair "
                 + "虚拟手柄陀螺仪瞄准 陀螺仪控制视角 陀螺仪鼠标移动 体感瞄准 手机体感控制 陀螺仪灵敏度 反转陀螺仪 Y 轴 准星"));
 
