@@ -80,6 +80,13 @@ public final class WaylandInputController {
 
         @Override protected void detached() { railLogic.setGamepadActive(false); }
 
+        @Override protected void editingChanged(boolean editing) {
+            // A gesture that started in empty space can still be owned by the client.
+            if (editing) pointer.cancelActiveGestures((int) SystemClock.uptimeMillis());
+            if (railView != null) railView.setEditingGamepad(editing);
+            host.getImeController().setSoftInputSuspended(editing);
+        }
+
         @Override protected void modifiers(int winId, int mask) {
             // A desktop focus change may already have published the next window ID.
             if (winId != host.getActiveWinId()) WaylandServer.setVirtualModifiers(winId, 0);
@@ -332,6 +339,8 @@ public final class WaylandInputController {
     }
 
     public void closeGamepad() { gamepad.close(); }
+
+    public boolean dismissGamepadTools() { return gamepad.dismissTools(); }
 
     public void onWindowTitleChanged(int winId) {
         // Title and instance attribution can both arrive after the initial focus event.

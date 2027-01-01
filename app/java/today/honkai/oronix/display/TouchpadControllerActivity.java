@@ -642,7 +642,7 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
                 if (gamepad.view == null) return;
                 dismissStartMenu();
                 setGamepadToolbarExpanded(false);
-                gamepad.view.startEditing(trackpadFrame, gamepadHandle, startMenu.getRootView());
+                gamepad.view.startEditing(trackpadFrame, gamepadHandle);
             }
             @Override public void onCollapseGamepadToolbar() {
                 if (gamepad.view == null) return;
@@ -976,7 +976,7 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
         if (!isAlive()) return;
         if (isStartMenuOpen()) { dismissStartMenu(); return; }
         if (dockMenu != null && dockMenu.isShowing()) { dismissDockMenu(); return; }
-        if (gamepad.view != null && gamepad.view.cancelEditing()) return;
+        if (gamepad.dismissTools()) return;
         if (gamepad.close()) return;
         if (activeWinId > 0 && hasOpenPopups() && WaylandServer.dismissPopups(activeWinId)) return;
         if (oledDimmed) { oledDimmed = false; applyOledDimState(); return; }

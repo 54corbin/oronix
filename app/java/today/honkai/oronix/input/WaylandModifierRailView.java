@@ -5,6 +5,7 @@ import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -420,6 +421,18 @@ final class WaylandModifierRailView extends FrameLayout {
         binder.cancelPendingTimers();
         dragActive = false;
         dragging = false;
+    }
+
+    void setEditingGamepad(boolean editing) {
+        if (editing) {
+            binder.cancelActiveTouchesIntoLogic(SystemClock.uptimeMillis());
+            dragActive = dragging = false;
+            setVisibility(GONE);
+            host.setRailGestureExclusionRect(null);
+        } else {
+            setVisibility(VISIBLE);
+            syncFromLogic();
+        }
     }
 
     void cleanup() {

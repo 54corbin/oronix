@@ -649,6 +649,7 @@ public final class WaylandActivity extends SystemBarsActivity
             return;
         }
         if (winId <= 0 || isFinishing() || isDestroyed()) return;
+        if (input.dismissGamepadTools()) return;
         if (popups.hasPopups() && WaylandServer.dismissPopups(winId)) return;
         String mode = WaylandServer.windowBackMode(this, winId);
         if (ViewportLayoutLogic.BACK_MODE_IGNORE.equals(mode)) return;

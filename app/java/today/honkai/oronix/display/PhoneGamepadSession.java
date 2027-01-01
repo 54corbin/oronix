@@ -20,12 +20,14 @@ public abstract class PhoneGamepadSession {
     final Mode mode;
     private GamepadServer.PhonePad slot;
     PhoneGamepadView view;
+    private PhoneGamepadOverlay overlay;
 
     protected PhoneGamepadSession(Mode mode) { this.mode = mode; }
 
     protected abstract boolean canAttach();
     protected abstract void attach(View controls);
     protected abstract void detached();
+    protected void editingChanged(boolean editing) {}
     protected void modifiers(int winId, int mask) { WaylandServer.setVirtualModifiers(winId, mask); }
 
     public final void toggle(Activity activity, int winId) {
@@ -53,8 +55,10 @@ public abstract class PhoneGamepadSession {
         }
         try {
             // Build before changing the UI or suspending the touchpad IME.
-            view = new PhoneGamepadView(activity, slot, InputPrefs.phoneLayouts(activity), this);
-            attach(view);
+            PhoneGamepadView pad = new PhoneGamepadView(activity, slot, InputPrefs.phoneLayouts(activity), this);
+            if (mode == Mode.OVERLAY) overlay = new PhoneGamepadOverlay(pad);
+            view = pad;
+            attach(overlay != null ? overlay : view);
         } catch (RuntimeException | LinkageError failure) {
             String stage = view == null ? "create" : "attach";
             close();
@@ -66,6 +70,12 @@ public abstract class PhoneGamepadSession {
 
     public final void setTarget(int winId, String title, boolean focused) {
         if (view != null) view.setTarget(winId, title, focused);
+        if (overlay != null) overlay.syncTarget(winId);
+    }
+
+    public final boolean dismissTools() {
+        if (view != null && view.cancelEditing()) return true;
+        return overlay != null && overlay.collapse();
     }
 
     public final void cancelTouches() {
@@ -82,7 +92,9 @@ public abstract class PhoneGamepadSession {
         slot.close();
         slot = null;
         if (view != null) {
-            if (view.getParent() instanceof ViewGroup) ((ViewGroup) view.getParent()).removeView(view);
+            View controls = overlay != null ? overlay : view;
+            if (controls.getParent() instanceof ViewGroup) ((ViewGroup) controls.getParent()).removeView(controls);
+            overlay = null;
             view = null;
             detached();
         }

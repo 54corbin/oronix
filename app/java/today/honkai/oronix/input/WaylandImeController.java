@@ -467,9 +467,11 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
     /** Keep text-input state and physical keyboard routing while a touch controller covers the editor. */
     public void setSoftInputSuspended(boolean suspended) {
         softInputSuspended = suspended;
-        if (!suspended) return;
-        if (imeManual) setManualIme(false);
-        else if (imeEnabled && (imeWantShow || imeWasVisible || imeManualOverride)) toggleManualIme();
+        if (suspended) {
+            if (imeManual) setManualIme(false);
+            else if (imeEnabled && (imeWantShow || imeWasVisible || imeManualOverride)) toggleManualIme();
+        }
+        if (kbdBtn != null) syncManualImeButton();
     }
 
     private boolean showIme(boolean userInitiated) {
@@ -571,7 +573,7 @@ public final class WaylandImeController implements WaylandInputConnection.Host {
             autoDisabled, imeEnabled, imeManual, hasTextInput, imeHwX11);
         boolean active = wid > 0 && (imeEnabled ? (imeWasVisible || imeWantShow || imeManualOverride) : imeManual);
         host.onImeButtonStateChanged(show, active, imeEnabled, autoDisabled);
-        if (kbdBtn != null) kbdBtn.syncState(show, active, autoDisabled);
+        if (kbdBtn != null) kbdBtn.syncState(show && !softInputSuspended, active, autoDisabled);
     }
 
     public void toggleManualIme() {

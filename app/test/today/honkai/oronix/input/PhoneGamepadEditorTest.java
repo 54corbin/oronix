@@ -173,6 +173,43 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
         }
     }
 
+    private void manualModeAndLayout() {
+        open(false);
+        float standardX = a.x();
+        touchA();
+        pad.flush();
+        pad.toggleMinecraft();
+        check(!held && pad.isMinecraft(), "manual switch releases the standard button");
+        int before = output;
+        editor.begin();
+        touchA();
+        pad.lift(1, 800, 450);
+        editor.setSize(135);
+        editor.setOpacity(65);
+        pad.setTarget(1, "Still not recognized", false);
+        pad.setTarget(1, "Still not recognized", true);
+        check(editor.active() && pad.isMinecraft() && editor.selected() == Control.A,
+            "same-window title and focus changes keep the manual layout draft");
+        editor.finish(true);
+        check(writes == 1 && saved.get("ext_phone_layout_minecraft_wide").startsWith("A,135,65,"),
+            "manual mapping saves to the Minecraft profile");
+        pad.toggleMinecraft();
+        check(!pad.isMinecraft() && a.x() == standardX && editor.opacity(Control.A) == 100,
+            "standard layout untouched");
+        editor.begin();
+        touchA();
+        pad.lift(1, 400, 300);
+        editor.finish(false);
+        check(writes == 1 && a.x() == standardX && output == before, "discard without leaking input");
+        pad.setTarget(2, "Minecraft", true);
+        check(pad.isMinecraft() && a.x() == 800 && editor.opacity(Control.A) == 65,
+            "a newly detected game restores the manually edited layout");
+        open(false);
+        pad.toggleMinecraft();
+        check(a.x() == 800 && a.y() == 450 && editor.opacity(Control.A) == 65,
+            "reopened hand-held controller shares the saved layout");
+    }
+
     public static void main(String[] args) {
         PhoneGamepadEditorTest test = new PhoneGamepadEditorTest();
         test.isolation(false);
@@ -181,5 +218,6 @@ public final class PhoneGamepadEditorTest implements PhoneGamepadEditor.Store, P
         test.overlapAndReset();
         test.profiles();
         new PhoneGamepadEditorTest().hotbarStick();
+        new PhoneGamepadEditorTest().manualModeAndLayout();
     }
 }

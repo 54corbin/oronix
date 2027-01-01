@@ -110,9 +110,8 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         invalidate();
     }
 
-    void startEditing(FrameLayout parent, View handle, View menu) {
+    void startEditing(FrameLayout parent, View handle) {
         if (editor.active()) return;
-        editor.begin();
         editorBar = new PhoneGamepadEditorBar(getContext(), new PhoneGamepadEditorBar.Host() {
             @Override public void onSize(int percent) { editor.setSize(percent); invalidate(); }
             @Override public void onOpacity(int percent) { editor.setOpacity(percent); invalidate(); }
@@ -125,12 +124,17 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
                 parent.removeView(editorBar);
                 editorBar = null;
                 handle.setVisibility(VISIBLE);
+                session.editingChanged(false);
                 invalidate();
             }
         });
-        handle.setVisibility(GONE);
-        parent.addView(editorBar, parent.indexOfChild(menu), new FrameLayout.LayoutParams(
+        // The handle marks the gamepad layer, below any host menus. Keep the same
+        // coordinate space when editing, even when the toolbar moves to the bottom.
+        parent.addView(editorBar, parent.indexOfChild(handle) + 1, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+        handle.setVisibility(GONE);
+        editor.begin();
+        session.editingChanged(true);
         syncEditor();
     }
 
@@ -205,7 +209,7 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     }
 
     @Override public boolean onTouchEvent(MotionEvent ev) {
-        if (CapturedMouseController.isPhysicalMouseEvent(ev)) return false;
+        if (CapturedMouseController.isPhysicalMouseEvent(ev)) return editor.active() && isOverlay();
         int action = ev.getActionMasked();
         if (action == MotionEvent.ACTION_CANCEL) {
             cancelTouches();
@@ -227,15 +231,16 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
         if (index >= 0) {
             int id = ev.getPointerId(index);
             if (!isFinger(ev, index) || ModifierBarTouchBinder.isCanceledEvent(ev)) {
-                if (isOverlay() && action == MotionEvent.ACTION_DOWN) return false;
+                if (isOverlay() && !editor.active() && action == MotionEvent.ACTION_DOWN) return false;
                 pad.release(id);
             } else if (lifting) {
                 pad.lift(id, ev.getX(index), ev.getY(index));
             } else if (pad.down(id, ev.getX(index), ev.getY(index))) {
                 if (!pad.isLookPointer(id)) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-            } else if (isOverlay() && action == MotionEvent.ACTION_DOWN) {
+            } else if (isOverlay() && !editor.active() && action == MotionEvent.ACTION_DOWN) {
                 // Let the application own gestures starting in empty space. Minecraft's
-                // look plane instead claims these contacts in down(), including long presses.
+                // look plane claims them in down(). In the editor a miss clears selection
+                // and must still update the sliders without tapping the game underneath.
                 return false;
             }
         }

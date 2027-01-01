@@ -1004,6 +1004,7 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
 
     private void handleBackAction() {
         if (isStartMenuOpen()) { startMenu.dismiss(); return; }
+        if (input.dismissGamepadTools()) return;
         if (sessionHost != null && sessionHost.sendBack()) return;
         int wid = sessionHost != null ? sessionHost.focusedWinId : 0;
         if (wid > 0 && sessionHost != null && sessionHost.hasOpenPopups() && WaylandServer.dismissPopups(wid)) return;
