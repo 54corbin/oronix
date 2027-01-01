@@ -107,12 +107,14 @@ Both entry points share the same profiles and controller slot, so only one can b
 
 ### Gyro aim on the device and during projection
 
-Tap the down arrow at the top of the gamepad, then tap the **crosshair**. The toolbar collapses. Turn the phone left or right and tilt it up or down to aim without touching the screen. Tap the crosshair again to turn it off. Gyro aim is off by default. The crosshair turns cyan when enabled, and both modes remember the same setting.
+Tap the down arrow at the top of the gamepad. The **gyroscope icon** turns motion controls on or off and collapses the toolbar. Cyan means on. The **Rel / Abs** button beside it shows the current mode. Tap it to switch modes without changing the on/off setting. The phone and projection share both settings. Gyro aim is off by default.
 
-- **Standard gamepad** and personal profiles based on it: motion controls the right stick. Turn with your thumb and fine-tune your aim with your phone.
-- **Minecraft** and **General keyboard and mouse**: motion turns the camera when the game locks the pointer and moves the cursor in menus when unlocked. Swipe-to-look can stay off. Two-finger scrolling pauses gyro aim.
+- **Rel (Relative swipe, default):** Turn the phone to move the mouse or deflect the right stick. When you stop turning, the cursor stays where it is and the stick returns to center.
+- **Abs (Absolute movement):** Hold the phone comfortably when enabling gyro aim or collapsing the toolbar. This sets the center. Tilt to position the cursor or hold the right stick at an angle. Return to your starting pose to center it. To recalibrate, expand the toolbar, then tap the up arrow in the new pose.
 
-Adjust sensitivity (0.5× to 2.5×, default 1×) or invert the Y axis in **Settings → Gamepad → Motion controls**. Aiming pauses while the toolbar or layout editor is open or the game loses focus. If the gyroscope is unavailable, Oronix turns the switch off and shows a message. Touch controls still work.
+**Standard gamepad** profiles combine gyro aim with your thumb on the right stick. **Minecraft** and **General keyboard and mouse** profiles move the menu cursor. If a game locks the pointer, only changes in aim reach the camera, so recalibration does not turn it. Swipe-to-look can stay off. Two-finger scrolling pauses gyro aim.
+
+You can also select the mode, adjust sensitivity (0.5× to 2.5×, default 1×) or invert the Y axis in **Settings → Gamepad → Motion controls**. Aiming pauses while the toolbar or layout editor is open or the game loses focus. If the sensor is unavailable, Oronix turns the switch off and shows a message. Touch controls still work.
 
 ### Portals & Android File Access
 

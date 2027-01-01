@@ -28,7 +28,7 @@
 | Region and pointer | Honor input regions in tree hit tests (16 fixed rectangles, four-way subtract, bounding-box fallback). Clamp confinement to `(x1 - 1) * 256`. Preserve implicit drag grabs and re-hit-test stationary pointers on commit. |
 | `wp_viewporter` | Source coordinates are surface-local 24.8. Avoid dividing by scale twice. Enforce `BAD_SIZE` and `OUT_OF_BUFFER`. |
 | xdg shell and decoration | Validate existing role and buffer, reject cyclic parents, handle `ORPHANED` and configure decorations immediately. |
-| `zwp_pointer_constraints_v1` | Coordinate locked/confined relative motion with Android pointer capture. Invalidate cached view geometry on scale or layout changes. |
+| `zwp_pointer_constraints_v1` | Coordinate lock and confinement with Android capture. Map normalized gyro positions to the target viewport. Reset relative baselines on recalibration, source, scale or layout changes. |
 | `zwp_text_input_v3` | Floor cursor offsets to UTF-8 boundaries. Clear preedit with `preedit_string(NULL, 0, 0)`. |
 | Clipboard | Keep ext and zwlr data-control managers off unless explicitly enabled. Preserve focused `wl_data_device`. Isolate `zwp_primary_selection_v1` from Android and hide it from Box64. Never issue `CB_CLIP_*` for primary selection. |
 
