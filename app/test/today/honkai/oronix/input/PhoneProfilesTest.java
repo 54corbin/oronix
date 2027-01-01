@@ -189,7 +189,7 @@ public final class PhoneProfilesTest {
         check(!PhoneProfiles.decode(wire(Arrays.copyOf(many, 32))).canAdd(), "full catalogue");
         reject("profile count", wire(many));
         byte[] header = wire();
-        header[3] = 3;
+        header[3] = 4;
         reject("unknown version", header);
         header[3] = 2;
         header[0] = 0;
@@ -229,7 +229,82 @@ public final class PhoneProfilesTest {
         }
     }
 
+    private static void rejectBind(PhoneProfiles profiles, String key, int id) {
+        try {
+            profiles.bind(key, id);
+            throw new AssertionError("accepted invalid binding");
+        } catch (IllegalArgumentException expected) {
+            // Invalid changes never publish a snapshot.
+        }
+    }
+
+    private static byte[] mapped(int count, String key, int id) throws IOException {
+        byte[] base = wire(new Record());
+        base[3] = 3;
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        bytes.write(base);
+        DataOutputStream out = new DataOutputStream(bytes);
+        out.writeInt(count);
+        out.writeUTF("a:id:first");
+        out.writeInt(1);
+        out.writeUTF(key);
+        out.writeInt(id);
+        return bytes.toByteArray();
+    }
+
+    private static void bindings() throws IOException {
+        byte[] legacy = wire(new Record());
+        PhoneProfiles base = PhoneProfiles.decode(legacy);
+        check(Arrays.equals(base.encode(), legacy), "unbound v2 preserved");
+        String game = "Ab.0_-:game:中文 游戏:2", other = "b:key:app", first = "a:id:first";
+        int pad = PhoneProfiles.STANDARD;
+        PhoneProfiles linked = base.bind(first, 1).bind(game, pad);
+        byte[] bytes = linked.encode();
+        check(Arrays.equals(bytes, mapped(2, game, pad)), "v3 extends complete v2 records");
+        PhoneProfiles saved = PhoneProfiles.decode(bytes).bind(other, 1).change(base.get(1), true);
+        check(base.boundId(first) == 0 && saved.boundId(game) == pad && saved.bindingCount(1) == 2,
+            "copy on write and edit preserves references");
+        PhoneProfiles removed = saved.remove(saved.get(1));
+        PhoneProfiles reused = removed.change(base.get(1).copy(removed.freeId(), "New"), false);
+        check(reused.get(1) != null && reused.bindingCount(1) == 0 && reused.boundId(game) == pad
+            && saved.boundId(first) == 1, "ID reuse does not inherit references");
+        check(Arrays.equals(removed.bind(game, 0).encode(), wire()), "last unbind restores v2");
+        for (String bad : new String[]{null, "", "x", ":id:x", "a b:id:x", "a:bad:x", "a:key:",
+                "a:id: x", "a:id:x ", "a:id:x/y", "a:id:x\\y", "a:id:x\ny", "a:id:x\u0085y",
+                "a".repeat(129) + ":id:x", "a:id:" + "x".repeat(257)}) {
+            check(!PhoneProfiles.validAppKey(bad) && !base.canBind(bad) && base.boundId(bad) == 0, "bad key");
+            rejectBind(base, bad, pad);
+            rejectBind(base, bad, 0);
+            if (bad != null) reject("invalid stored key", mapped(2, bad, pad));
+        }
+        for (int id : new int[]{0, 2, -99}) {
+            reject("invalid stored id", mapped(2, game, id));
+            if (id != 0) rejectBind(base, game, id);
+        }
+        reject("duplicate key", mapped(2, first, pad));
+        reject("negative bindings", mapped(-1, game, pad));
+        reject("trailing mapping", mapped(1, game, pad));
+        for (int i = legacy.length; i < bytes.length; i++) reject("v3 prefix", Arrays.copyOf(bytes, i));
+
+        String limit = "x".repeat(128) + ":game:" + "中".repeat(256);
+        PhoneProfiles full = base.bind(limit, pad);
+        for (int i = 1; i < 256; i++) full = full.bind("a:id:" + i, pad);
+        full = PhoneProfiles.decode(full.encode());
+        check(full.bindingCount(pad) == 256 && full.canBind(limit) && !full.canBind(game), "capacity");
+        rejectBind(full, game, pad);
+        check(full.bind(limit, 1).boundId(limit) == 1 && full.bind(limit, 0).canBind(game), "replace or free");
+        ByteArrayOutputStream oversized = new ByteArrayOutputStream();
+        oversized.write(full.encode());
+        DataOutputStream out = new DataOutputStream(oversized);
+        out.writeUTF(game);
+        out.writeInt(pad);
+        byte[] overflow = oversized.toByteArray();
+        overflow[legacy.length + 3] = 1; // 0x100 -> 0x101
+        reject("257 complete bindings", overflow);
+    }
+
     public static void main(String[] args) throws IOException {
+        bindings();
         migration();
         roundTrip();
         boundedRead();

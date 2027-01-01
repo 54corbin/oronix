@@ -18,7 +18,8 @@ import today.honkai.oronix.input.PhoneGamepadLogic.Control;
 
 /** Built-ins are regenerated, never overwritten. Published catalogues are copy-on-write snapshots. */
 public final class PhoneProfiles {
-    private static final int FORMAT = 0x50414402; // PAD, version 2. Presence is the legacy migration marker.
+    private static final int FORMAT_V2 = 0x50414402, FORMAT_V3 = 0x50414403;
+    private static final int MAX_BINDINGS = 256;
     static final int MAX_BYTES = 1 << 20;
     private static final int MAX_PROFILES = 32;
     static final int MAX_CONTROLS = 128, MAX_ACTIONS = 128;
@@ -141,6 +142,7 @@ public final class PhoneProfiles {
     }
 
     private final Map<Integer, Scheme> schemes = new LinkedHashMap<>();
+    private final Map<String, Integer> bindings = new LinkedHashMap<>();
     private final EnumMap<Profile, Integer> defaults = new EnumMap<>(Profile.class);
 
     public PhoneProfiles() {
@@ -153,6 +155,35 @@ public final class PhoneProfiles {
     private PhoneProfiles(PhoneProfiles src) {
         schemes.putAll(src.schemes);
         defaults.putAll(src.defaults);
+        bindings.putAll(src.bindings);
+    }
+
+    static boolean validAppKey(String key) {
+        if (key == null || key.length() > 128 + 6 + 256) return false;
+        String[] parts = key.split(":", 3);
+        if (parts.length != 3 || !parts[0].matches("[A-Za-z0-9._-]{1,128}")) return false;
+        String kind = parts[1], token = parts[2];
+        if (!kind.equals("id") && !kind.equals("key") && !kind.equals("game")) return false;
+        return validName(token, 256) && token.indexOf('/') < 0 && token.indexOf('\\') < 0;
+    }
+
+    int boundId(String key) { return bindings.getOrDefault(key, 0); }
+
+    boolean canBind(String key) {
+        return validAppKey(key) && (bindings.size() < MAX_BINDINGS || bindings.containsKey(key));
+    }
+
+    PhoneProfiles bind(String key, int id) {
+        require(id == 0 ? validAppKey(key) : canBind(key) && schemes.containsKey(id));
+        if (boundId(key) == id) return this;
+        PhoneProfiles next = new PhoneProfiles(this);
+        if (id == 0) next.bindings.remove(key);
+        else next.bindings.put(key, id);
+        return next;
+    }
+
+    int bindingCount(int id) {
+        return Collections.frequency(bindings.values(), id);
     }
 
     public Collection<Scheme> schemes() { return Collections.unmodifiableCollection(schemes.values()); }
@@ -188,6 +219,7 @@ public final class PhoneProfiles {
         require(s.id > 0);
         PhoneProfiles next = change(s, false);
         next.schemes.remove(s.id);
+        next.bindings.values().removeIf(id -> id == s.id);
         return next;
     }
 
@@ -226,7 +258,7 @@ public final class PhoneProfiles {
     public byte[] encode() throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(bytes);
-        out.writeInt(FORMAT);
+        out.writeInt(bindings.isEmpty() ? FORMAT_V2 : FORMAT_V3);
         require(schemes.size() - defaults.size() <= MAX_PROFILES);
         out.writeInt(schemes.size() - defaults.size());
         for (Scheme s : schemes.values()) {
@@ -252,6 +284,13 @@ public final class PhoneProfiles {
             }
             out.writeUTF(s.wide.encode());
             out.writeUTF(s.tall.encode());
+        }
+        if (!bindings.isEmpty()) {
+            out.writeInt(bindings.size());
+            for (Map.Entry<String, Integer> entry : bindings.entrySet()) {
+                out.writeUTF(entry.getKey());
+                out.writeInt(entry.getValue());
+            }
         }
         if (bytes.size() > MAX_BYTES) throw new IOException("Too many phone settings");
         return bytes.toByteArray();
@@ -281,7 +320,8 @@ public final class PhoneProfiles {
     public static PhoneProfiles decode(byte[] bytes) throws IOException {
         if (bytes.length > MAX_BYTES) throw new IOException("Oversized phone settings");
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes));
-        if (in.readInt() != FORMAT) throw new IOException("Unknown phone settings version");
+        int format = in.readInt();
+        if (format != FORMAT_V2 && format != FORMAT_V3) throw new IOException("Unknown phone settings version");
         PhoneProfiles result = new PhoneProfiles();
         try {
             for (int n = count(in, MAX_PROFILES); n > 0; n--) {
@@ -310,6 +350,14 @@ public final class PhoneProfiles {
                 s.tall = PhoneGamepadLayout.parse(in.readUTF(), s.controls.keySet());
                 result.schemes.put(id, s);
                 if (asDefault) result.defaults.put(s.preset, id);
+            }
+            if (format == FORMAT_V3) {
+                for (int n = count(in, MAX_BINDINGS); n > 0; n--) {
+                    String key = in.readUTF();
+                    int id = in.readInt();
+                    require(validAppKey(key) && result.get(id) != null && !result.bindings.containsKey(key));
+                    result.bindings.put(key, id);
+                }
             }
             require(in.read() == -1);
         } catch (IllegalArgumentException invalid) {
