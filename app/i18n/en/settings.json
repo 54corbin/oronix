@@ -442,7 +442,7 @@
   "setsec.input_rail_edge_right": "Right",
   "setsec.input_rail_edge_sec": "Dock Edge",
   "setsec.input_rail_sec": "Modifier Rail",
-  "setsec.input_rail_sub": "Edge pill with Ctrl, Alt, Esc & MMB",
+  "setsec.input_rail_sub": "Ctrl, Alt, Esc, MMB and gamepad",
   "setsec.input_rail_title": "Floating Modifier Rail",
   "setsec.input_three_finger_sub": "Disable OEM 3-finger screenshot if intercepted",
   "setsec.input_three_finger_title": "3-Finger Drag Middle Click",

@@ -94,6 +94,14 @@ For the full list of implemented Wayland protocols, see [Architecture](./archite
 - Exposes up to **16 connected USB, Bluetooth, or built-in handheld Android gamepads** into Linux guests as standard `/dev/input/event*` devices with live hotplug events, automatically filtering out OEM kernel `/dev/uinput` virtual injectors (such as `uinput-xiaomi`), touchscreen/alphabetic omni-injectors, and BLE HID keyboards while preserving non-rumble controllers and DualSense touchpads.
 - Supported physical controllers offer dual-motor rumble on Android 12+ and single-motor fallback on Android 10–11. **Settings → Gamepad** provides bridge and rumble switches, connected devices, and a rumble test.
 
+### On-screen gamepad without projection
+
+1. Enable **Settings → Touch & Trackpad → Floating Modifier Rail** (off by default). Check that **Settings → Gamepad → Enable Gamepad Bridge** is on (the default).
+2. In a local Linux app window or Linux desktop, expand the rail on the left or right edge. Tap **Gamepad** next to **Pad**. The rail collapses and translucent controls appear over the game. During pointer capture, **Gamepad** is below **Unlock**.
+3. Expand the rail and tap **Gamepad** again to disconnect.
+
+The overlay and the phone gamepad used during projection share one controller slot and your saved layouts. Only one can be active at a time. Recognized Minecraft Java Edition windows automatically use the dedicated keyboard and mouse mapping.
+
 ### Portals & Android File Access
 
 - Runs an on-demand `dbus-daemon` and minimal `xdg-desktop-portal` providing:

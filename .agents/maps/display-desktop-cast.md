@@ -21,7 +21,7 @@
 - Rootless and single-window external presentation render directly through `ASurfaceControl`. Reserve the EGL sink for desktop composition. On API 35 use `View.setRequestedFrameRate` and `WindowManager.LayoutParams.setFrameRatePowerSavingsBalanced(false)` for adaptive refresh.
 - Preserve caller display ID with `ActivityOptions.setLaunchDisplayId` when opening desktop, rootless or terminal activities from secondary displays including `scrcpy --new-display`.
 - Exclude scrcpy virtual displays from auto-projection and phone touchpad activation. Preserve USB-C DP Alt Mode, HDMI and wireless Miracast detection. Yield by default to DeX and Android Desktop.
-- Build the phone gamepad before suspending the IME. On attachment failure use the normal close path to release the reserved slot and restore the touchpad. Do not load a different layout on close.
+- Local rootless and desktop rails toggle the gamepad overlay. During projection, build the phone gamepad before suspending the IME. On attachment failure use the normal close path to release the reserved slot and restore the touchpad. Do not load a different layout on close.
 - Marshal close requests and notifications to the main thread to protect the Android view tree. Apply configuration changes without recreating the desktop host. Recreation destroys the surface and active WM session.
 
 ## External Linux WM protocol

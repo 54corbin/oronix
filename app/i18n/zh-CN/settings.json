@@ -442,7 +442,7 @@
   "setsec.input_rail_edge_right": "右侧",
   "setsec.input_rail_edge_sec": "停靠边缘",
   "setsec.input_rail_sec": "悬浮修饰条",
-  "setsec.input_rail_sub": "边缘药丸提供 Ctrl / Alt / Esc / 中键",
+  "setsec.input_rail_sub": "Ctrl、Alt、Esc、中键和虚拟手柄",
   "setsec.input_rail_title": "悬浮修饰键条",
   "setsec.input_three_finger_sub": "若被系统三指截屏拦截，请先关闭系统手势",
   "setsec.input_three_finger_title": "三指拖动中键",
