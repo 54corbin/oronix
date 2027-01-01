@@ -11,6 +11,7 @@
 Oronix 完全运行在 Android 标准的非特权 `untrusted_app` 应用沙盒内——**不需要 Root 权限**，也**无法访问其他应用的私有数据**。在应用内部，宿主机各桥接层默认遵循纵深防御策略：
 
 - **仅监听回环地址的本地终端服务**：`TermServer` 仅绑定 `127.0.0.1` 的随机临时端口，采用 128 位随机 Token 鉴权，拒绝重复的 `Origin` 请求头，并严格校验 WebSocket `Origin`（拒绝 `"null"` 及跨源请求）。
+  - **终端录音**无需联网，不依赖也不会开启全局 PulseAudio 麦克风桥接，不向 Linux 传送实时音频，也不会上传录音或将其传到 SSH 远端。点击 **发送** 后，WAV 文件（16 kHz、单声道、16 位 PCM）保存在当前实例由 Oronix 管理的 `/run/user/0/` 中，实例内的进程可读取。实例正常停止时会删除录音，如需保留请提前复制到别处。若自定义绑定挂载覆盖了 `/run/user/0/`，则无法使用终端录音。
 - **带认证的音频桥**：`PulseServer` 使用 256 字节、`0600` 权限的随机 Cookie 对 PulseAudio TCP 连接进行认证；麦克风采集源（`oronix-source`）**默认关闭**（需手动开启并授予运行时 `RECORD_AUDIO` 权限，且在通知栏展示就绪/录音状态并提供一键「关闭麦克风」熔断）。
 - **防符号链接逃逸的文件共享与 `.ssh` 保护**：`OronixDocumentsProvider` 与 `PortalOpenUri`（`OpenFile`）强制执行 `S_ISREG` 与 `O_NOFOLLOW` 校验，防止符号链接越权并阻止 `.ssh` 暴露。按实例共享的 `~/.ssh` 存放在 `0700` 权限的宿主机私有目录中，且被排除在 Android 云备份与 SAF 访问范围之外。
 - **HTTP 重定向与 SSRF 加固、随频道签名的镜像列表与种子 SHA-256 校验**：`HttpClient` 与 `VerifiedFetch` 通过 `MirrorLogic.validateHttpRedirect()` 逐跳拦截 `https:// → http://` 降级与指向回环、私网、CGNAT（`100.64/10`）、`198.18/15`、NAT64/6to4/Teredo 及异常八进制/纯数字后缀域名的 SSRF 重定向，并在无代理的镜像候选上启用 `requirePublicDns`。Nix 镜像与 GitHub 加速节点来自经 Nix 签名的软件包频道中的 `mirrors.json`，取得频道之前使用 APK 内置的副本。`InstanceProvisioner.ensureBootstrapTar()` 在缓存复用与重新下载两条路径均强制校验静态种子（经 GitHub 镜像下载）的 SHA-256 摘要与大小上限，种子之后的一切都来自签名的 Nix 二进制缓存；宿主机 `GithubFlakeFetcher` 强制执行 64 MiB tarball 体积上限、`<rootfs>/tmp` 与解包 `/nix/store` 目录的防符号链接逃逸校验、显式 commit SHA 校验及 `narHash` 钉死。
