@@ -175,10 +175,89 @@ public final class PhoneCustomGamepadTest implements PhoneGamepadLogic.KeyboardM
         check(editor.active() && !editor.saving() && !editor.profiles().hasPersonal());
         check(editor.save("Jump", false, results::add));
         pad.setTarget(8, "Other", true);
+        Pad a = pad.pad(Control.A);
+        press(1, a);
+        expect(a.binding().code + "=1");
         pending.accept(true);
         check(results.equals(List.of(false, true)));
         check(!editor.active() && !editor.saving() && editor.current().id == PhoneProfiles.STANDARD);
-        check(editor.profiles().hasPersonal());
+        check(editor.profiles().hasPersonal() && a.pressed());
+        expect(); // An unrelated save must not interrupt the new window's controls.
+        pad.cancel();
+        expect(a.binding().code + "=0");
+    }
+
+    private void beforeLaunch(boolean asDefault) {
+        // Projection can register the controller and edit its layout before a game starts.
+        pad.setTarget(0, "", false);
+        editor.begin();
+        editor.select(Control.A.name());
+        editor.setOpacity(55);
+        check(editor.save("Before launch", asDefault, PhoneCustomGamepadTest::check));
+        pending.accept(true);
+        check(!editor.active() && !editor.saving() && editor.profiles().hasPersonal());
+        check(editor.opacity(pad.pad(Control.A)) == (asDefault ? 55 : 100));
+        pad.setTarget(8, "Minecraft", true);
+        check(pad.isMinecraft());
+        pad.setTarget(9, "Game", true);
+        check(editor.opacity(pad.pad(Control.A)) == (asDefault ? 55 : 100));
+        expect();
+    }
+
+    private void lateDefaultChange() {
+        editor.beginCopy();
+        editor.select(Control.A.name());
+        editor.setOpacity(55);
+        check(editor.save("Default", true, PhoneCustomGamepadTest::check));
+        pad.setTarget(8, "Game", true);
+        Pad a = pad.pad(Control.A);
+        press(1, a);
+        expect(a.binding().code + "=1");
+        pending.accept(true);
+        expect(a.binding().code + "=0");
+        check(!a.pressed() && editor.current().id > 0 && editor.opacity(a) == 55);
+        pad.lift(1, a.x(), a.y());
+        pad.flush();
+        expect();
+
+        // Removing the default while another window is using it falls back to the preset.
+        editor.begin();
+        check(editor.save("Default", false, PhoneCustomGamepadTest::check));
+        pad.setTarget(9, "Game", true);
+        check(editor.current().id > 0);
+        pending.accept(true);
+        check(editor.current().id == PhoneProfiles.STANDARD && editor.opacity(a) == 100);
+        pad.setTarget(9, "Minecraft", true);
+        check(pad.isMinecraft());
+        expect();
+    }
+
+    private void retitleDuringDraft() {
+        editor.begin();
+        pad.setTarget(7, "Minecraft", false);
+        pad.setTarget(7, "Minecraft", true);
+        check(editor.active() && !pad.isMinecraft());
+        editor.cancel();
+        check(!editor.active() && pad.isMinecraft());
+        check(pad.selectProfile(PhoneProfiles.STANDARD));
+        editor.begin();
+        pad.setTarget(7, "Minecraft: Java Edition", true);
+        editor.cancel();
+        check(!pad.isMinecraft()); // An explicit choice still owns this window.
+        expect();
+    }
+
+    private void pickerLifetime() {
+        long opening = editor.selectionVersion();
+        pad.setTarget(7, "Game", false);
+        pad.setTarget(7, "Game - loading", true);
+        check(editor.selectionVersion() == opening);
+        pad.setTarget(7, "Minecraft", false);
+        check(editor.selectionVersion() != opening);
+        long minecraft = editor.selectionVersion();
+        pad.setTarget(8, "Minecraft", true);
+        pad.setTarget(7, "Minecraft", true);
+        check(editor.selectionVersion() != minecraft);
         expect();
     }
 
@@ -241,6 +320,11 @@ public final class PhoneCustomGamepadTest implements PhoneGamepadLogic.KeyboardM
         new PhoneCustomGamepadTest().sharedTrigger();
         new PhoneCustomGamepadTest().tapAndLook();
         new PhoneCustomGamepadTest().lateSave();
+        new PhoneCustomGamepadTest().beforeLaunch(true);
+        new PhoneCustomGamepadTest().beforeLaunch(false);
+        new PhoneCustomGamepadTest().lateDefaultChange();
+        new PhoneCustomGamepadTest().retitleDuringDraft();
+        new PhoneCustomGamepadTest().pickerLifetime();
         new PhoneCustomGamepadTest().lateDelete();
         new PhoneCustomGamepadTest().returningTarget();
         new PhoneCustomGamepadTest().lookProfiles();

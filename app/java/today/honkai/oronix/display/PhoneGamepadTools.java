@@ -60,6 +60,14 @@ final class PhoneGamepadTools implements PhoneGamepadEditorBar.Host {
         return dialog == null || !dialog.isShowing();
     }
 
+    private void track(UiKit.StyledDialog shown) {
+        // A dismiss callback can arrive after an action has already opened the next dialog.
+        dialog = shown.isShowing() ? shown : null;
+        if (dialog != null) shown.dialog.setOnDismissListener(ignored -> {
+            if (dialog == shown) dialog = null;
+        });
+    }
+
     private void changed() {
         session.syncProfile();
         view.invalidate();
@@ -73,21 +81,26 @@ final class PhoneGamepadTools implements PhoneGamepadEditorBar.Host {
         for (Scheme s : profiles.schemes()) {
             entries.add(new PhoneProfileDialog.Entry(s.id, name(s), presetName(s), profiles.isDefault(s)));
         }
-        dialog = PhoneProfileDialog.show(activity, entries, editor.current().id, new PhoneProfileDialog.Host() {
+        long selection = editor.selectionVersion();
+        track(PhoneProfileDialog.show(activity, entries, editor.current().id, new PhoneProfileDialog.Host() {
+            private boolean current() { return selection == editor.selectionVersion(); }
+
             @Override public void select(int id) {
-                if (ready() && pad.selectProfile(id)) changed();
+                if (current() && ready() && pad.selectProfile(id)) changed();
             }
-            @Override public void copy() { start(parent, handle, editor::beginCopy, true); }
+            @Override public void copy() {
+                if (current()) start(parent, handle, editor::beginCopy, true);
+            }
             @Override public void blank(boolean gamepad) {
-                start(parent, handle, () -> editor.beginBlank(gamepad), true);
+                if (current()) start(parent, handle, () -> editor.beginBlank(gamepad), true);
             }
             @Override public void setDefault() {
-                if (ready()) editor.makeDefault(PhoneGamepadTools.this::saved);
+                if (current() && ready()) editor.makeDefault(PhoneGamepadTools.this::saved);
             }
             @Override public void delete() {
-                if (ready()) editor.delete(PhoneGamepadTools.this::saved);
+                if (current() && ready()) editor.delete(PhoneGamepadTools.this::saved);
             }
-        });
+        }));
     }
 
     void edit(FrameLayout parent, View handle) {
@@ -121,7 +134,10 @@ final class PhoneGamepadTools implements PhoneGamepadEditorBar.Host {
         if (showing) dialog.dismiss();
         dialog = null;
         if (bar == null) return showing;
-        editor.cancel();
+        if (editor.active()) {
+            editor.cancel();
+            session.syncProfile();
+        }
         if (bar.getParent() instanceof FrameLayout) ((FrameLayout) bar.getParent()).removeView(bar);
         bar = null;
         handle.setVisibility(View.VISIBLE);
@@ -149,8 +165,8 @@ final class PhoneGamepadTools implements PhoneGamepadEditorBar.Host {
         Scheme draft = editor.scheme();
         String suggestion = editor.suggestName(presetName(draft));
         boolean asDefault = draft.id != 0 && editor.profiles().isDefault(draft);
-        dialog = PhoneProfileDialog.save(activity, suggestion, asDefault,
-            (name, primary) -> editor.save(name, primary, this::saved));
+        track(PhoneProfileDialog.save(activity, suggestion, asDefault,
+            (name, primary) -> editor.save(name, primary, this::saved)));
     }
 
     @Override public void onSize(int percent) { editor.setSize(percent); view.invalidate(); }
@@ -179,7 +195,7 @@ final class PhoneGamepadTools implements PhoneGamepadEditorBar.Host {
             actions.add(new PhoneButtonDialog.Action(a.id, a.name, a.binding,
                 editor.users(a.id, id, false), editor.users(a.id, id, true)));
         }
-        dialog = PhoneButtonDialog.show(activity, pad.gamepad(), add ? "" : p.label(), add ? pad.gamepad() : p.hold(),
+        track(PhoneButtonDialog.show(activity, pad.gamepad(), add ? "" : p.label(), add ? pad.gamepad() : p.hold(),
             binding, add ? null : p.actionId(), actions, (label, hold, output, link, create) -> {
                 if (!editor.button(id, label, hold, output, link, create)) {
                     notifyUser(S.pad_editor_invalid);
@@ -188,13 +204,13 @@ final class PhoneGamepadTools implements PhoneGamepadEditorBar.Host {
                 if (add && editor.overlap()) notifyUser(S.pad_editor_overlap);
                 sync();
                 return true;
-            });
+            }));
     }
 
     @Override public void onMore() {
         if (!ready() || !editor.active()) return;
         UiKit.Palette p = new UiKit.Palette(UiKit.isDark(activity));
-        dialog = UiKit.detailDialog(activity, p, t(S.pad_editor_controls), .61f);
+        UiKit.StyledDialog dialog = UiKit.detailDialog(activity, p, t(S.pad_editor_controls), .61f);
         FormBuilder.CardBuilder commands = dialog.addActionCard(p, 0);
         if (editor.scheme().preset == PhoneGamepadEditor.Profile.KEYBOARD) {
             commands.action(t(pad.hasLook() ? S.pad_editor_look_on : S.pad_editor_look_off), null, false,
@@ -223,11 +239,12 @@ final class PhoneGamepadTools implements PhoneGamepadEditorBar.Host {
         }
         dialog.addCloseAction(p);
         dialog.show();
+        track(dialog);
     }
 
     private void actions(UiKit.Palette p) {
         if (!ready() || !editor.active()) return;
-        dialog = UiKit.detailDialog(activity, p, t(S.pad_editor_actions), .55f);
+        UiKit.StyledDialog dialog = UiKit.detailDialog(activity, p, t(S.pad_editor_actions), .55f);
         if (editor.scheme().actions().isEmpty()) dialog.addInfoText(p, t(S.pad_editor_empty));
         else {
             FormBuilder.CardBuilder list = dialog.addActionCard(p, 0);
@@ -235,13 +252,14 @@ final class PhoneGamepadTools implements PhoneGamepadEditorBar.Host {
                 int count = editor.users(a.id, null, false);
                 list.action(a.name, t(S.pad_editor_action_users, a.binding.label(), count), false, () -> {
                     if (!ready() || !editor.active()) return;
-                    dialog = UiKit.styledConfirmDialog(activity, p, t(S.common_delete),
+                    track(UiKit.styledConfirmDialog(activity, p, t(S.common_delete),
                         t(S.pad_editor_detach, a.name, count), t(S.common_delete), true,
-                        () -> { editor.unlinkAction(a.id); sync(); });
+                        () -> { editor.unlinkAction(a.id); sync(); }));
                 });
             }
         }
         dialog.addCloseAction(p);
         dialog.show();
+        track(dialog);
     }
 }

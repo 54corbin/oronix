@@ -1,5 +1,6 @@
 package today.honkai.oronix.input;
 
+import today.honkai.oronix.input.PhoneGamepadEditor.Profile;
 import today.honkai.oronix.input.PhoneProfiles.Element;
 import today.honkai.oronix.input.PhoneProfiles.Scheme;
 
@@ -144,7 +145,8 @@ public final class PhoneGamepadLogic {
     private final MinecraftLookLogic minecraftLook, keyboardLook;
     private MinecraftLookLogic look;
     private final PhoneGamepadEditor editor;
-    private boolean manual;
+    private Profile automatic = Profile.STANDARD;
+    private int manualId; // Zero follows the detected preset's current default.
     private int width, height, window, target;
     private float density = 1f;
     private final Pad[] anchors = new Pad[Control.values().length];
@@ -172,7 +174,7 @@ public final class PhoneGamepadLogic {
     /** Resolve links, labels and z order only on a scheme edit or switch, never on a touch sample. */
     void rebuild() {
         Scheme s = editor.scheme();
-        look = s.preset == PhoneGamepadEditor.Profile.KEYBOARD ? keyboardLook : minecraftLook;
+        look = s.preset == Profile.KEYBOARD ? keyboardLook : minecraftLook;
         if (s.look && !editor.active()) {
             look.configure(s.controls.containsKey(Control.LOOK_MODE.name()),
                 s.controls.containsKey(Control.LOOK_SPEED.name()));
@@ -193,28 +195,36 @@ public final class PhoneGamepadLogic {
 
     /** Losing focus to a dialog is not a window change. A draft never follows a new target. */
     public void setTarget(int winId, String title, boolean focused) {
-        int next = focused ? Math.max(0, winId) : 0;
-        boolean switched = window != winId;
-        if (switched) {
-            cancel();
-            editor.cancel();
-            manual = false;
+        if (window != winId) manualId = 0;
+        // Titles can arrive while a dialog or draft has focus. Remember the preset, not the title.
+        if (manualId == 0) {
+            automatic = winId > 0 && MinecraftGamepadLogic.matches(title) ? Profile.MINECRAFT : Profile.STANDARD;
         }
-        int id = manual || editor.active() ? editor.current().id : editor.profiles().defaultId(
-            winId > 0 && MinecraftGamepadLogic.matches(title) ? PhoneGamepadEditor.Profile.MINECRAFT
-                : PhoneGamepadEditor.Profile.STANDARD);
-        if (!switched && (target != next || editor.current().id != id)) cancel();
-        window = winId;
-        target = next;
-        if (switched || editor.current().id != id) editor.activate(id);
+        route(winId, focused ? Math.max(0, winId) : 0, window == winId && editor.active());
     }
 
     public boolean selectProfile(int id) {
         if (window <= 0 || editor.active() || editor.saving() || editor.profiles().get(id) == null) return false;
-        cancel();
-        manual = true;
-        editor.activate(id);
+        applyProfile(id);
         return true;
+    }
+
+    /** A zero choice reconciles the live window after cancel or a different window's save. */
+    void applyProfile(int choice) {
+        if (choice != 0 && window > 0) manualId = choice;
+        route(window, target, false);
+    }
+
+    private void route(int winId, int nextTarget, boolean keepDraft) {
+        PhoneProfiles profiles = editor.profiles();
+        int id = manualId != 0 ? manualId : profiles.defaultId(automatic);
+        Scheme next = keepDraft ? editor.scheme() : profiles.get(id);
+        // A save can replace a scheme without changing its ID. Unrelated saves keep held inputs.
+        boolean replace = window != winId || next != editor.scheme();
+        if (replace || target != nextTarget) cancel();
+        window = winId;
+        target = nextTarget;
+        if (replace) editor.activate(next);
     }
 
     public int window() { return window; }

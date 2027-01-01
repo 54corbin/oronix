@@ -81,9 +81,11 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     private boolean isOverlay() { return session.mode == PhoneGamepadSession.Mode.OVERLAY; }
 
     void setTarget(int winId, String title, boolean focused) {
-        if (winId != pad.window()) tools.close();
+        long selection = editor.selectionVersion();
         pad.setTarget(winId, title, focused);
-        if (editor.active()) tools.sync();
+        // A late title can replace the automatic profile even without a window switch.
+        if (selection != editor.selectionVersion()) tools.close();
+        else if (editor.active()) tools.sync();
         invalidate();
     }
 

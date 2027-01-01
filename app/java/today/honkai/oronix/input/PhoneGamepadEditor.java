@@ -42,6 +42,7 @@ public final class PhoneGamepadEditor {
 
     public PhoneProfiles profiles() { return profiles; }
     public Scheme current() { return current; }
+    public long selectionVersion() { return selectionVersion; }
     public Scheme scheme() { return active() ? draft : current; }
     public boolean active() { return draft != null; }
     public boolean saving() { return saving; }
@@ -52,9 +53,11 @@ public final class PhoneGamepadEditor {
     public boolean canAdd() { return editable() && draft.controls.size() < PhoneProfiles.MAX_CONTROLS; }
     private boolean editable() { return active() && !saving; }
 
-    void activate(int id) {
+    void activate(Scheme next) {
         selectionVersion++;
-        current = profiles.get(id);
+        draft = null;
+        selected = null;
+        current = next;
         pad.rebuild();
     }
 
@@ -82,11 +85,7 @@ public final class PhoneGamepadEditor {
     }
 
     public void cancel() {
-        if (!active()) return;
-        cancelDrag();
-        selected = null;
-        draft = null;
-        pad.rebuild();
+        if (active()) pad.applyProfile(0);
     }
 
     public boolean unchanged() {
@@ -125,21 +124,14 @@ public final class PhoneGamepadEditor {
     private void persist(PhoneProfiles snapshot, int id, Consumer<Boolean> done) {
         cancelDrag();
         saving = true;
-        Scheme origin = draft;
         long version = selectionVersion;
         store.write(snapshot, success -> {
             saving = false;
             if (success) {
                 profiles = snapshot;
+                // Publish globally, but only the initiating selection may adopt a manual choice.
                 // Returning to the same window ID does not revive a previous selection.
-                if (version == selectionVersion && draft == origin && pad.window() > 0) {
-                    cancel();
-                    pad.selectProfile(id);
-                } else if (profiles.get(current.id) != current) {
-                    // A new target may still be using the old version of a default being edited/deleted.
-                    pad.cancel();
-                    activate(profiles.get(current.id) == null ? profiles.defaultId(current.preset) : current.id);
-                }
+                pad.applyProfile(version == selectionVersion ? id : 0);
             }
             done.accept(success);
         });
