@@ -153,15 +153,14 @@ public final class LinuxService extends Service {
         Context app = ctx != null ? ctx.getApplicationContext() : instance;
         if (app == null) return;
         PrefsStore.setUsbBridgeEnabled(app, enabled);
-        UsbBridgeClient.getInstance().onConfigChanged(app);
+        UsbBridgeClient.getInstance().refreshDevices(app);
         if (enabled) {
-            UsbServer.onUsbBridgeEnabledChanged(app, true);
+            UsbServer.reconnectAllSessions();
             SessionManager.onUsbBridgeReenabled(app);
             if (PrefsStore.isUsbStorageMountEnabled(app) && UsbStorageManager.hasStoragePermission(app)) {
                 UsbStorageManager.reconnectAllSessions(app);
                 UsbStorageManager.refreshAsync(app);
             }
-            UsbBridgeClient.getInstance().refreshDevices(app);
         } else {
             SessionManager.onUsbBridgeDisabled();
             UsbServer.disconnectAllSessions();

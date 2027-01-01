@@ -24,7 +24,7 @@ Pulse and Gamepad use `SharedServiceLease` directly. `UsbServer` and `ApiServer`
 ## USB authority and teardown
 
 - Main APK declares no USB permissions. Query only `today.honkai.oronix.usbbridge` for USB. The same-cert, zero-network companion owns the Binder v1 policy ceiling (`off`, `ask`, `allow_attach`).
-- Require both global and instance switches. New instances default off. Migrate existing instances once if the legacy global setting was on. Allocate no broker threads, sockets or Binder connections until enabled and registered. Inactive storage needs no threads or receivers.
+- Guest USB requires both switches and instance registration. New instances default off. Keep the one-time migration from the legacy global setting. Settings may bind a verified companion with just the global switch. Disabled bridges never start a binding. Inactive storage needs no threads or receivers.
 - Route global toggles and `ACTION_DISABLE_USB` through one transition. For each OFF, pause serial daemons and wipe their directories exactly once, disconnect all device and storage sessions, and recheck global state at session, broker and storage registration commit to defeat in-flight startup.
 - `janux/include/jx_vusb_proto.h` defines USB1 at `/run/user/0/usb.sock` (per-instance seqpacket with SCM_RIGHTS). Preserve OPEN, LIST, REQ_PERM, STATUS and SUBSCRIBE_UEVENT. Deliver NETLINK_KOBJECT_UEVENT without blocking to at most 16 subscribers per instance.
 - Project symlink-safe `/dev/bus/usb` and `/sys/bus/usb/devices`. Prune only `c189:*` in `/run/udev/data` and `189:*` in `/sys/dev/char` to preserve gamepads.
@@ -38,9 +38,9 @@ Pulse and Gamepad use `SharedServiceLease` directly. `UsbServer` and `ApiServer`
 - One owner per enabled session runs `oronix-usb-serial --vtty-daemon /run/oronix/vtty` with fake root. Serialize lifecycle separately from nonblocking state access. Bind each pause to the generation observed at the USB toggle. A pause allows resume and permanent close forbids it. Await child reaping, output release and directory cleanup before restart. Back off 250/500/1000/2000 ms on crashes.
 - Poll until a real deadline without idle clamps. Hold nonblocking flock on `<vttyDir>/.lock`. Verify socket device and inode before unlink.
 
-## Known Debt (Do Not Imitate)
+## Companion connections
 
-Companion Binder clients (`UsbBridgeClient`, `ApiBridgeClient`, `KeyBridgeClient`) still duplicate connection, rebind and idle-unbind mechanics. Verification, tool extraction and endpoint leasing now live in `core/`. Extract shared Binder client mechanics before adding another companion while keeping permission ceilings separate.
+`CompanionLinkLifecycle` owns demand, system bindings and session identity. `CompanionBinderTransport` serializes registration and unregister per companion. Disconnect retires the current registration even when the binding survives. An operation keeps the link in use from admission through completion. Attach USB permission waiters to their exact session before sending. Disable cancels waiters and operations without dropping persistent listeners. Never replay submitted calls.
 
 ## Verification
 

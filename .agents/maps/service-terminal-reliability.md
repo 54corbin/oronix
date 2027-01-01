@@ -53,7 +53,7 @@
 ## Known Debt (Do Not Imitate)
 
 - A settled dedicated terminal replays the exit event and releases the transport. If a successful short command finishes before the WebView connects, its scrollback is unavailable.
-- Pure JVM tests cover `InstanceLifecycleState`, `SessionTasks`, `SessionResourceStack`, `SharedServiceLease`, `BridgeEndpointRegistry`, `WaylandLifecycle` and `WaylandSession`. End-to-end Android service orchestration and runtime filesystem projections remain outside the host suites. Keep extracting pure-JVM state transitions when adding new lifecycle logic.
+- Pure JVM tests cover `InstanceLifecycleState`, `SessionTasks`, `SessionResourceStack`, `SharedServiceLease`, `BridgeEndpointRegistry`, `CompanionLinkLifecycle`, `WaylandLifecycle` and `WaylandSession`. End-to-end Android service orchestration and runtime filesystem projections remain outside the host suites. Keep extracting pure-JVM state transitions when adding new lifecycle logic.
 
 ## Verification
 
