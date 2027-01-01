@@ -276,9 +276,9 @@ public final class PhoneGamepadLogic {
     public float tiltY() { return gyro.tiltY(); }
     public float tiltPower() { return gyro.tiltPower(); }
 
-    /** Zero sensitivity disarms the sensor without releasing any touch-owned channels. */
-    public void configureGyro(float sensitivity, boolean invertY) {
-        if (gyro.configure(sensitivity, invertY)) flush();
+    /** Zero disarms the sensor without releasing any touch-owned channels. */
+    public void configureGyro(float speed, boolean invertY) {
+        if (gyro.configure(speed, invertY)) flush();
     }
 
     public void gyroSample(long nanos, long nowNanos, int rotation, GyroInput input, float[] values) {

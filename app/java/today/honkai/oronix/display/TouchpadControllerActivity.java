@@ -638,6 +638,9 @@ public final class TouchpadControllerActivity extends SystemBarsActivity
                 dismissStartMenu();
                 gamepad.toggle(TouchpadControllerActivity.this, activeWinId);
             }
+            @Override public void onGamepadGyroSpeed() {
+                if (gamepad.view != null && gamepad.canAttach()) gamepad.view.showGyroSpeed();
+            }
             @Override public void onEditGamepadLayout() {
                 if (gamepad.view == null || !gamepad.canAttach()) return;
                 dismissStartMenu();

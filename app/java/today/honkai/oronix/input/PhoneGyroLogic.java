@@ -23,8 +23,8 @@ final class PhoneGyroLogic {
 
     PhoneGyroLogic(PhoneGamepadLogic.KeyboardMouse out) { this.out = out; }
 
-    boolean configure(float sensitivity, boolean inverted) {
-        gain = Float.isFinite(sensitivity) && sensitivity > 0 ? sensitivity : 0;
+    boolean configure(float speed, boolean inverted) {
+        gain = Float.isFinite(speed) && speed > 0 ? speed : 0;
         invertY = inverted;
         // Changing speed or direction is not a request to choose a new center.
         return gain == 0 ? reset() : pause();

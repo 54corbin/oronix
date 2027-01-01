@@ -122,6 +122,7 @@ final class PhoneGamepadView extends View implements PhoneGamepadLogic.KeyboardM
     }
 
     String profileName() { return tools.profileName(); }
+    void showGyroSpeed() { tools.showGyroSpeed(); }
     void showProfiles(FrameLayout parent, View handle) { tools.showProfiles(parent, handle); }
     void startEditing(FrameLayout parent, View handle) { tools.edit(parent, handle); }
     boolean cancelEditing() { return tools.close(); }

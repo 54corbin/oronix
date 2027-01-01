@@ -65,7 +65,7 @@ final class PhoneGyroController implements SharedPreferences.OnSharedPreferenceC
         boolean tilt = PrefsStore.isGamepadGyroTilt(app);
         if (stream != null && stream.tilt != tilt) stop();
         if (pad.tiltVisible()) view.invalidate();
-        pad.configureGyro(PrefsStore.getGamepadGyroSensitivity(app), PrefsStore.isGamepadGyroInvertY(app));
+        pad.configureGyro(PrefsStore.getGamepadGyroSpeed(app), PrefsStore.isGamepadGyroInvertY(app));
         if (stream == null) {
             stream = new Stream(tilt);
             SENSORS.execute(stream::register);

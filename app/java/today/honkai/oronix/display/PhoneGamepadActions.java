@@ -17,6 +17,7 @@ import android.widget.TextView;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.R;
 import today.honkai.oronix.S;
+import today.honkai.oronix.core.GyroSpeed;
 import today.honkai.oronix.core.PrefsStore;
 
 /** Shared overlay actions. Projection supplies its denser sizing and label budget. */
@@ -27,11 +28,13 @@ final class PhoneGamepadActions extends LinearLayout {
         if (PrefsStore.isGamepadGyroKey(key)) syncGyro();
     };
     private final TextView modeBtn;
+    private final TextView speedBtn;
     private final TextView profileBtn;
     private final TextView layoutBtn;
     private int labelBudget = Integer.MAX_VALUE;
+    private int speedSlot;
 
-    PhoneGamepadActions(Context ctx, Runnable collapse, Runnable showProfiles, Runnable editLayout) {
+    PhoneGamepadActions(Context ctx, Runnable collapse, Runnable showSpeed, Runnable showProfiles, Runnable editLayout) {
         super(ctx);
         setOrientation(HORIZONTAL);
         setGravity(Gravity.CENTER_VERTICAL);
@@ -54,8 +57,16 @@ final class PhoneGamepadActions extends LinearLayout {
         });
         addView(gyroBtn);
 
+        Runnable adjustSpeed = () -> {
+            // Track the dialog before collapsing so the sensor never starts behind it.
+            showSpeed.run();
+            collapse.run();
+        };
+        gyroBtn.setOnLongClickListener(v -> { adjustSpeed.run(); return true; });
         modeBtn = addPill(ctx, "", () ->
             PrefsStore.setGamepadGyroTilt(ctx, !PrefsStore.isGamepadGyroTilt(ctx)));
+        speedBtn = addPill(ctx, "", adjustSpeed);
+        speedBtn.setTextColor(0xFF67E8F9);
         syncGyro();
 
         profileBtn = addPill(ctx, "", showProfiles);
@@ -87,8 +98,14 @@ final class PhoneGamepadActions extends LinearLayout {
         GradientDrawable bg = (GradientDrawable) gyroBtn.getBackground();
         bg.setColor(enabled ? 0xFF103047 : COLOR_BTN_OFF);
         bg.setStroke(dp(getContext(), 1), enabled ? 0xFF22D3EE : COLOR_BTN_STROKE);
+        String speed = GyroSpeed.label(PrefsStore.getGamepadGyroSpeed(getContext()));
+        speedBtn.setText(speed);
+        String speedDescription = I18n.t(S.setsec_gamepad_gyro_speed) + ": " + speed;
+        speedBtn.setContentDescription(speedDescription);
+        speedBtn.setTooltipText(speedDescription);
         String description = I18n.t(S.setsec_gamepad_gyro_title) + ": "
-            + I18n.t(enabled ? S.common_enabled : S.common_disabled);
+            + I18n.t(enabled ? S.common_enabled : S.common_disabled) + " · " + speed
+            + " · " + I18n.t(S.setsec_gamepad_gyro_hold);
         gyroBtn.setContentDescription(description);
         gyroBtn.setTooltipText(description);
 
@@ -115,6 +132,12 @@ final class PhoneGamepadActions extends LinearLayout {
         mode.setMarginEnd(gap);
         modeBtn.setPadding(0, 0, 0, 0);
         modeBtn.setLayoutParams(mode);
+        int speedWidth = (int) Math.ceil(speedBtn.getPaint().measureText("0.00×")) + dp(getContext(), 10);
+        LayoutParams speed = new LayoutParams(Math.max(speedWidth, dp(getContext(), 48)), height);
+        speed.setMarginEnd(gap);
+        speedSlot = speed.width + gap;
+        speedBtn.setPadding(0, 0, 0, 0);
+        speedBtn.setLayoutParams(speed);
         profileBtn.setCompoundDrawablePadding(gap);
         for (ImageButton button : new ImageButton[] { collapseBtn, gyroBtn }) {
             button.setPadding(iconPad, iconPad, iconPad, iconPad);
@@ -130,13 +153,19 @@ final class PhoneGamepadActions extends LinearLayout {
         }
     }
 
-    void setLabelBudget(int pixels) {
-        if (labelBudget == pixels) return;
-        labelBudget = pixels;
-        forceLayout();
+    /** Split the remaining width with the projected touchpad button, reserving the speed shortcut first. */
+    int setProjectedWidth(int pixels) {
+        int space = Math.max(0, pixels - fixedWidth());
+        int shortcut = space >= speedSlot + dp(getContext(), 160) ? speedSlot : 0;
+        int touchpad = (space - shortcut) * 3 / 8;
+        if (labelBudget != space - touchpad) {
+            labelBudget = space - touchpad;
+            forceLayout();
+        }
+        return touchpad;
     }
 
-    int fixedWidth() {
+    private int fixedWidth() {
         LayoutParams icon = (LayoutParams) collapseBtn.getLayoutParams();
         return 2 * icon.width + modeBtn.getLayoutParams().width + 4 * icon.getMarginEnd();
     }
@@ -145,6 +174,10 @@ final class PhoneGamepadActions extends LinearLayout {
         int available = MeasureSpec.getMode(widthSpec) == MeasureSpec.UNSPECIFIED
             ? Integer.MAX_VALUE : MeasureSpec.getSize(widthSpec) - fixedWidth();
         int space = Math.max(0, Math.min(available, labelBudget));
+        // Long-pressing the gyro remains available even on a narrow split-screen toolbar.
+        boolean showSpeed = space >= speedSlot + dp(getContext(), 100);
+        speedBtn.setVisibility(showSpeed ? VISIBLE : GONE);
+        if (showSpeed) space -= speedSlot;
         int layout = Math.max((int) (space * 2L / 5), Math.min(space / 2, layoutBtn.getLayoutParams().height));
         limitWidth(layoutBtn, layout);
         limitWidth(profileBtn, space - layout);

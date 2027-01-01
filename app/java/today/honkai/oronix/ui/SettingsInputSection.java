@@ -19,6 +19,7 @@ import today.honkai.oronix.R;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.ComponentHubLogic;
+import today.honkai.oronix.core.GyroSpeed;
 import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.core.SystemSettingsIntents;
 import today.honkai.oronix.core.UpdateManifestLogic;
@@ -32,6 +33,7 @@ import today.honkai.oronix.input.KeyBridgeLogic;
 import today.honkai.oronix.input.KeybindingLogic;
 import today.honkai.oronix.platform.UpdateHubStore;
 import today.honkai.oronix.widget.FormBuilder;
+import today.honkai.oronix.widget.GyroSpeedDialog;
 import today.honkai.oronix.widget.SelectionDialog;
 import today.honkai.oronix.widget.UiKit;
 
@@ -667,11 +669,8 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
                     PrefsStore.setGamepadGyroTilt(act, idx == 1);
                     host.render();
                 })
-            .segmented(I18n.t(S.setsec_gamepad_gyro_sensitivity), INPUT_SENS_LABELS,
-                sensitivityIndex(PrefsStore.getGamepadGyroSensitivity(act)), idx -> {
-                    PrefsStore.setGamepadGyroSensitivity(act, INPUT_SENS_VALS[idx]);
-                    host.render();
-                })
+            .nav(I18n.t(S.setsec_gamepad_gyro_speed), null, GyroSpeed.label(PrefsStore.getGamepadGyroSpeed(act)),
+                () -> GyroSpeedDialog.show(act, this::refreshGamepadSection))
             .toggle(I18n.t(S.setsec_gamepad_gyro_invert_y), null,
                 PrefsStore.isGamepadGyroInvertY(act), on -> PrefsStore.setGamepadGyroInvertY(act, on)));
 

@@ -2,6 +2,7 @@ package today.honkai.oronix.input;
 
 import static today.honkai.oronix.input.PhoneGamepadTarget.unidentified;
 
+import today.honkai.oronix.core.GyroSpeed;
 import today.honkai.oronix.input.PhoneGamepadLogic.Control;
 import today.honkai.oronix.input.PhoneGamepadLogic.Pad;
 import today.honkai.oronix.input.PhoneGamepadLogic.GyroInput;
@@ -415,6 +416,55 @@ public final class PhoneGyroLogicTest implements PhoneGamepadLogic.KeyboardMouse
         check(rx == 0 && ry == 0 && moves == 0, "switching modes releases the held tilt");
     }
 
+    private void adjustableSpeed() {
+        start("Minecraft");
+        for (int step = 0; step <= GyroSpeed.MAX_STEP; step++) {
+            float speed = GyroSpeed.fromStep(step);
+            dx = dy = 0;
+            pad.configureGyro(speed, false);
+            sample(0, -1.015f);
+            sample(0, -1.015f);
+            close(dx, 9f * speed); // 1 rad/s after the rate dead zone, integrated over 10 ms.
+            close(dy, 0);
+        }
+        dx = 0;
+        sample(0, -12);
+        close(dx, 72); // The per-sample safety limit still applies at 5×.
+
+        pose(65, 0, 0);
+        for (int step = GyroSpeed.MAX_STEP; step >= 0; step--) {
+            float speed = GyroSpeed.fromStep(step);
+            dx = 0;
+            pad.configureGyro(speed, false);
+            pose(65, 5, 0);
+            pose(65, 5, 0);
+            check(dx == 0 && pad.tiltPower() == 0, "speed cannot shrink the safe zone");
+            pose(65, 15, 0);
+            close(dx, 13.5f * .22f * speed);
+            close(pad.tiltX(), .5f); // The dial tracks pose, not the speed multiplier.
+        }
+
+        check(pad.selectProfile(PhoneProfiles.STANDARD), "standard pad");
+        Pad a = pad.pad(Control.A);
+        check(pad.down(1, a.x(), a.y()), "hold A across speed changes");
+        pad.flush();
+        for (int step = 0; step <= GyroSpeed.MAX_STEP; step++) {
+            float speed = GyroSpeed.fromStep(step);
+            pad.configureGyro(speed, false);
+            sample(0, -.315f);
+            sample(0, -.315f);
+            close(rx / 32767f, .2f * speed);
+            pose(40, 0, 0);
+            pose(40, 15, 0);
+            close(rx / 32767f, Math.min(1, .22f * speed));
+            check(aHeld && ry == 0, "speed changes only the gyro axes");
+        }
+        check(rx == 32767, "stick saturates instead of overflowing");
+        pad.configureGyro(0, false);
+        check(aHeld && rx == 0, "disarm never clamps up to the minimum speed");
+        pad.cancel();
+    }
+
     private void tiltFallback() {
         start("Minecraft");
         input(0, GyroInput.ACCELEROMETER, 0, 0, 9.81f);
@@ -436,6 +486,7 @@ public final class PhoneGyroLogicTest implements PhoneGamepadLogic.KeyboardMouse
     }
 
     public static void main(String[] args) {
+        new PhoneGyroLogicTest().adjustableSpeed();
         new PhoneGyroLogicTest().orientation();
         close(new PhoneGyroLogicTest().travel(50), new PhoneGyroLogicTest().travel(100));
         new PhoneGyroLogicTest().mouseSafety();

@@ -19,6 +19,7 @@ import today.honkai.oronix.input.PhoneProfiles;
 import today.honkai.oronix.input.PhoneProfiles.Action;
 import today.honkai.oronix.input.PhoneProfiles.Scheme;
 import today.honkai.oronix.widget.FormBuilder;
+import today.honkai.oronix.widget.GyroSpeedDialog;
 import today.honkai.oronix.widget.UiKit;
 
 /** The local and projected controllers share the same tools, lifecycle and draft. */
@@ -77,6 +78,12 @@ final class PhoneGamepadTools implements PhoneGamepadEditorBar.Host {
         session.syncProfile();
         view.syncGyro();
         view.invalidate();
+    }
+
+    void showGyroSpeed() {
+        if (!ready() || editor.active()) return;
+        pad.cancel();
+        track(GyroSpeedDialog.show(activity, null));
     }
 
     void showProfiles(FrameLayout parent, View handle) {

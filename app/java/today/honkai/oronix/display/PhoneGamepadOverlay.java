@@ -20,7 +20,7 @@ final class PhoneGamepadOverlay extends FrameLayout {
         handle.setOnClickListener(v -> setExpanded(true));
         addView(handle, topCenter());
         actions = new PhoneGamepadActions(getContext(), () -> setExpanded(false),
-            this::showProfiles, this::editLayout);
+            pad::showGyroSpeed, this::showProfiles, this::editLayout);
         actions.setVisibility(GONE);
         addView(actions, topCenter());
     }

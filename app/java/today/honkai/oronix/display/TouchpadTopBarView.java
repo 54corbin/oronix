@@ -40,6 +40,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
         void onKbdButtonClicked();
         void onToggleGamepad();
         void onShowProfiles();
+        void onGamepadGyroSpeed();
         void onEditGamepadLayout();
         void onCollapseGamepadToolbar();
         void onAppsButtonClicked();
@@ -187,7 +188,7 @@ final class TouchpadTopBarView extends DimWakeContainer {
         row.addView(kbdBtn, kblp);
 
         gamepadActions = new PhoneGamepadActions(ctx, host::onCollapseGamepadToolbar,
-            host::onShowProfiles, host::onEditGamepadLayout);
+            host::onGamepadGyroSpeed, host::onShowProfiles, host::onEditGamepadLayout);
         gamepadActions.setVisibility(View.GONE);
         gamepadActions.syncDensity(dp(ctx, 34), dp(ctx, 8), dp(ctx, 4), dp(ctx, 10), dp(ctx, 4), dp(ctx, 30));
         LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(
@@ -272,15 +273,13 @@ final class TouchpadTopBarView extends DimWakeContainer {
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         if (gamepadMode) {
-            // Only the three labels may shrink. Reserve the icons, row padding and margins first.
+            // Let the shared gamepad row apportion its optional speed shortcut and the three labels.
             LinearLayout.LayoutParams apps = (LinearLayout.LayoutParams) gamepadBtn.getLayoutParams();
-            int fixed = row.getPaddingLeft() + row.getPaddingRight() + gamepadActions.fixedWidth()
+            int fixed = row.getPaddingLeft() + row.getPaddingRight()
                 + apps.width + apps.getMarginEnd()
                 + ((LinearLayout.LayoutParams) infoCol.getLayoutParams()).getMarginEnd()
                 + ((LinearLayout.LayoutParams) gamepadActions.getLayoutParams()).getMarginEnd();
-            int space = Math.max(0, MeasureSpec.getSize(widthSpec) - fixed);
-            int limit = space * 3 / 8;
-            gamepadActions.setLabelBudget(space - limit);
+            int limit = gamepadActions.setProjectedWidth(MeasureSpec.getSize(widthSpec) - fixed);
             if (touchpadBtn.getMaxWidth() != limit) touchpadBtn.setMaxWidth(limit);
         }
         super.onMeasure(widthSpec, heightSpec);
