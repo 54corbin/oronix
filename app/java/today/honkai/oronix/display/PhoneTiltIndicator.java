@@ -8,8 +8,9 @@ import today.honkai.oronix.input.PhoneGamepadLogic.Pad;
 
 /** Screen-space tilt relative to the calibrated pose. Never claims touch input. */
 final class PhoneTiltIndicator {
-    private static final int CYAN = 0xFF6FEAFF;
-    private static final int AMBER = 0xFFFFBF52;
+    // Keep the game visible through the face. Only the moving cues need stronger contrast.
+    private static final int CYAN = 0x906FEAFF;
+    private static final int AMBER = 0x90FFBF52;
     private static final float SAFE = PhoneGamepadLogic.TILT_SAFE_FRACTION;
     private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
     private long selection = -1;
@@ -79,24 +80,24 @@ final class PhoneTiltIndicator {
         float px = x + tx * scale, py = y + ty * scale;
         int tint = power > 0 ? AMBER : CYAN;
 
-        canvas.drawCircle(x, y, r, fill(0xFF08121E));
+        canvas.drawCircle(x, y, r, fill(0x1808121E));
         float rim = .92f * r;
-        canvas.drawCircle(x, y, rim, line(0xFF52677F, .075f * r));
+        canvas.drawCircle(x, y, rim, line(0x5052677F, .075f * r));
         if (power > 0) {
             canvas.drawArc(x - rim, y - rim, x + rim, y + rim, -90, 360 * power,
                 false, line(AMBER, .095f * r));
         }
         for (int side = -1; side <= 1; side += 2) {
             float a = side * .61f * r, b = side * .76f * r;
-            canvas.drawLine(x + a, y, x + b, y, line(0xFF839BB3, .045f * r));
+            canvas.drawLine(x + a, y, x + b, y, line(0x64839BB3, .045f * r));
             canvas.drawLine(x, y + a, x, y + b, ink);
         }
-        canvas.drawCircle(x, y, safe, fill(0xFF103748));
+        canvas.drawCircle(x, y, safe, fill(0x20103748));
         canvas.drawCircle(x, y, safe, line(CYAN, .055f * r));
         canvas.drawLine(x, y, px, py, line(tint, .075f * r));
-        canvas.drawCircle(px, py, .157f * r, fill(0xFF08121E));
+        canvas.drawCircle(px, py, .157f * r, fill(0x6008121E));
         canvas.drawCircle(px, py, .125f * r, fill(tint));
-        canvas.drawCircle(px, py, .055f * r, fill(0xFFFFFFFF));
+        canvas.drawCircle(px, py, .055f * r, fill(0xA0FFFFFF));
     }
 
     private Paint fill(int color) {
