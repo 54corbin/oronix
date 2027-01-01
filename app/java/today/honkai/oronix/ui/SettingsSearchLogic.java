@@ -390,6 +390,13 @@ public final class SettingsSearchLogic {
 
         /* ======================== DEEP SUB-SETTINGS ======================== */
 
+        entries.add(new Entry(
+            TARGET_GAMEPAD, I18n.t(S.main_set_gamepad), I18n.t(S.setsec_gamepad_gyro_title),
+            I18n.t(S.setsec_gamepad_gyro_section),
+            I18n.t(S.setsec_gamepad_gyro_sensitivity) + " " + I18n.t(S.setsec_gamepad_gyro_invert_y)
+                + " gyro aim gyroscope motion controls gyro sensitivity invert gyro Y axis crosshair "
+                + "陀螺仪瞄准 体感瞄准 手机体感控制 陀螺仪灵敏度 反转陀螺仪 Y 轴 准星"));
+
         /* Phone controls share one entry across local windows, desktop and projection. */
         entries.add(new Entry(
             TARGET_GAMEPAD, I18n.t(S.main_set_gamepad), I18n.t(S.setsec_gamepad_phone_title),

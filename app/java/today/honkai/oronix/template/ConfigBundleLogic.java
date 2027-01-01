@@ -111,7 +111,7 @@ public final class ConfigBundleLogic {
     static final int NORM_BINDS = 28;
     /* Int & float normalizer IDs (29..32). */
     static final int NORM_CUTOUT_MAX_DP = 29;
-    static final int NORM_TRACKPAD_SENSITIVITY = 30;
+    static final int NORM_INPUT_SENSITIVITY = 30;
     static final int NORM_MOD_RAIL_Y = 31;
     static final int NORM_EXT_TABLET_AREA_SCALE = 32;
 
@@ -191,7 +191,7 @@ public final class ConfigBundleLogic {
         int omitBoth = FLAG_OMIT_EMPTY_RAW | FLAG_OMIT_EMPTY_NORM;
         List<ScalarField> o = new ArrayList<>(64);
 
-        /* SEC_DISPLAY (40) */
+        /* SEC_DISPLAY (43) */
         SECTION_START[SEC_DISPLAY] = o.size();
         addStr(o, "appLang", "app_lang", "", NORM_APP_LANG, 0, EXP_PLAIN, IMP_APP_LANG);
         addStr(o, "theme", "theme", THEME_SYSTEM, NORM_THEME, 0, EXP_PLAIN, IMP_THEME);
@@ -212,7 +212,7 @@ public final class ConfigBundleLogic {
         addStr(o, "localHwKbdImeWindow", "wayland_local_hw_kbd_ime_window", ImePolicyLogic.DEFAULT_HW_KBD_IME_WIN, NORM_LOCAL_HW_KBD_IME_WIN);
         addStr(o, "fileDialogMode", "file_dialog_mode", ExternalDisplayLogic.DEFAULT_FILE_DIALOG_MODE, NORM_FILE_DIALOG_MODE, 0, EXP_FILE_DIALOG, IMP_FILE_DIALOG);
         addStr(o, "touchMode", "wayland_touch_mode", TOUCH_DIRECT, NORM_TOUCH_MODE);
-        addFlt(o, "trackpadSensitivity", "wayland_trackpad_sensitivity", 1.0f, NORM_TRACKPAD_SENSITIVITY);
+        addFlt(o, "trackpadSensitivity", "wayland_trackpad_sensitivity", 1.0f, NORM_INPUT_SENSITIVITY);
         addBool(o, "trackpadNaturalScroll", "wayland_trackpad_natural_scroll", true);
         addBool(o, "trackpadTapClick", "wayland_trackpad_tap_click", true);
         addBool(o, "modRailEnabled", "wayland_mod_rail_enabled", false);
@@ -223,6 +223,9 @@ public final class ConfigBundleLogic {
         addStr(o, "keyBridgeScope", "keybridge_scope", KeyBridgeLogic.DEFAULT_SCOPE, NORM_KEYBRIDGE_SCOPE);
         addBool(o, "gamepadEnabled", "gamepad_enabled", true);
         addBool(o, "gamepadRumbleEnabled", "gamepad_rumble_enabled", true);
+        addBool(o, "gamepadGyroEnabled", "gamepad_gyro_enabled", false);
+        addFlt(o, "gamepadGyroSensitivity", "gamepad_gyro_sensitivity", 1f, NORM_INPUT_SENSITIVITY);
+        addBool(o, "gamepadGyroInvertY", "gamepad_gyro_invert_y", false);
         addStr(o, "audioFocusPolicy", "audio_focus_policy", AudioFocusLogic.POLICY_STANDARD, NORM_AUDIO_FOCUS_POLICY, 0, EXP_PLAIN, IMP_AUDIO_FOCUS);
         addBool(o, "micEnabled", "audio_mic_enabled", false, 0, IMP_MIC_ENABLED);
         addStr(o, "micPreset", "audio_mic_preset", AudioFocusLogic.MIC_PRESET_VOICE_COMM, NORM_MIC_PRESET, 0, EXP_PLAIN, IMP_MIC_PRESET);
@@ -315,7 +318,7 @@ public final class ConfigBundleLogic {
 
     static float normalizeFloat(int normId, float v) {
         switch (normId) {
-            case NORM_TRACKPAD_SENSITIVITY: return clampTrackpadSensitivity(v);
+            case NORM_INPUT_SENSITIVITY: return clampInputSensitivity(v);
             case NORM_MOD_RAIL_Y: return clampUnit(v, 0.5f);
             case NORM_EXT_TABLET_AREA_SCALE: return GraphicsTabletLogic.clampAreaScale(v);
             default: return v;
@@ -1760,7 +1763,7 @@ public final class ConfigBundleLogic {
         return GithubMirrorPolicy.GH_MIRROR_MODE_AUTO;
     }
 
-    private static float clampTrackpadSensitivity(float v) {
+    private static float clampInputSensitivity(float v) {
         return Float.isFinite(v) ? Math.max(0.5f, Math.min(2.5f, v)) : 1.0f;
     }
 

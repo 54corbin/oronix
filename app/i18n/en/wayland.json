@@ -43,6 +43,7 @@
   "ext.gamepad_drag": "Drag a button to move it",
   "ext.gamepad_expand": "Show gamepad toolbar",
   "ext.gamepad_failed": "Couldn't connect the phone gamepad. Check that a Linux instance is running and a gamepad slot is free.",
+  "ext.gamepad_gyro_unavailable": "Gyroscope unavailable. Touch controls still work.",
   "ext.gamepad_init_failed": "Couldn't open the phone gamepad. See the app log for details.",
   "ext.gamepad_hotbar": "Hotbar stick",
   "ext.gamepad_layout": "Layout",

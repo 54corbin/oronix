@@ -84,6 +84,9 @@ public final class PrefsStore {
     static final String KEY_API_TERMUX_COMPAT = "api_termux_compat";
     static final String KEY_GAMEPAD_ENABLED = "gamepad_enabled";
     static final String KEY_GAMEPAD_RUMBLE_ENABLED = "gamepad_rumble_enabled";
+    static final String KEY_GAMEPAD_GYRO_ENABLED = "gamepad_gyro_enabled";
+    static final String KEY_GAMEPAD_GYRO_SENSITIVITY = "gamepad_gyro_sensitivity";
+    static final String KEY_GAMEPAD_GYRO_INVERT_Y = "gamepad_gyro_invert_y";
     public static final String KEY_AUDIO_FOCUS_POLICY = "audio_focus_policy";
     static final String KEY_MIC_ENABLED = "audio_mic_enabled";
     public static final String KEY_MIC_PRESET = "audio_mic_preset";
@@ -435,9 +438,9 @@ public final class PrefsStore {
     }
     public static boolean isTrackpadMode(Context ctx) { return TOUCH_MODE_TRACKPAD.equals(getTouchMode(ctx)); }
     public static void setTrackpadMode(Context ctx, boolean trackpad) { setTouchMode(ctx, trackpad ? TOUCH_MODE_TRACKPAD : TOUCH_MODE_DIRECT); }
-    static float clampTrackpadSensitivity(float v) { return Float.isFinite(v) ? Math.max(0.5f, Math.min(2.5f, v)) : 1.0f; }
-    public static float getTrackpadSensitivity(Context ctx) { return clampTrackpadSensitivity(prefs(ctx).getFloat(KEY_TRACKPAD_SENSITIVITY, 1.0f)); }
-    public static void setTrackpadSensitivity(Context ctx, float v) { prefs(ctx).edit().putFloat(KEY_TRACKPAD_SENSITIVITY, clampTrackpadSensitivity(v)).apply(); }
+    static float clampInputSensitivity(float v) { return Float.isFinite(v) ? Math.max(0.5f, Math.min(2.5f, v)) : 1.0f; }
+    public static float getTrackpadSensitivity(Context ctx) { return clampInputSensitivity(prefs(ctx).getFloat(KEY_TRACKPAD_SENSITIVITY, 1.0f)); }
+    public static void setTrackpadSensitivity(Context ctx, float v) { prefs(ctx).edit().putFloat(KEY_TRACKPAD_SENSITIVITY, clampInputSensitivity(v)).apply(); }
     public static boolean isTrackpadNaturalScroll(Context ctx) { return prefs(ctx).getBoolean(KEY_TRACKPAD_NATURAL_SCROLL, true); }
     public static void setTrackpadNaturalScroll(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_TRACKPAD_NATURAL_SCROLL, v).apply(); }
     public static boolean isTrackpadTapClick(Context ctx) { return prefs(ctx).getBoolean(KEY_TRACKPAD_TAP_CLICK, true); }
@@ -531,6 +534,17 @@ public final class PrefsStore {
     public static void setGamepadEnabled(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_GAMEPAD_ENABLED, v).apply(); }
     public static boolean isGamepadRumbleEnabled(Context ctx) { return prefs(ctx).getBoolean(KEY_GAMEPAD_RUMBLE_ENABLED, true); }
     public static void setGamepadRumbleEnabled(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_GAMEPAD_RUMBLE_ENABLED, v).apply(); }
+
+    public static boolean isGamepadGyroKey(String key) {
+        return key == null || KEY_GAMEPAD_GYRO_ENABLED.equals(key)
+            || KEY_GAMEPAD_GYRO_SENSITIVITY.equals(key) || KEY_GAMEPAD_GYRO_INVERT_Y.equals(key);
+    }
+    public static boolean isGamepadGyroEnabled(Context ctx) { return prefs(ctx).getBoolean(KEY_GAMEPAD_GYRO_ENABLED, false); }
+    public static void setGamepadGyroEnabled(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_GAMEPAD_GYRO_ENABLED, v).apply(); }
+    public static float getGamepadGyroSensitivity(Context ctx) { return clampInputSensitivity(prefs(ctx).getFloat(KEY_GAMEPAD_GYRO_SENSITIVITY, 1f)); }
+    public static void setGamepadGyroSensitivity(Context ctx, float v) { prefs(ctx).edit().putFloat(KEY_GAMEPAD_GYRO_SENSITIVITY, clampInputSensitivity(v)).apply(); }
+    public static boolean isGamepadGyroInvertY(Context ctx) { return prefs(ctx).getBoolean(KEY_GAMEPAD_GYRO_INVERT_Y, false); }
+    public static void setGamepadGyroInvertY(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_GAMEPAD_GYRO_INVERT_Y, v).apply(); }
 
     public static boolean isMicEnabled(Context ctx) {
         return ctx != null && prefs(ctx).getBoolean(KEY_MIC_ENABLED, false);

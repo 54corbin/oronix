@@ -39,8 +39,8 @@ import today.honkai.oronix.widget.UiKit;
  * Input-related settings sections: IME Mode, Back Button Mode, Input Controls, and Gamepad.
  */
 final class SettingsInputSection implements SettingsSectionActivity.SectionController {
-    private static final float[] TRACKPAD_SENS_VALS = { 0.5f, 0.8f, 1.0f, 1.5f, 2.5f };
-    private static final String[] TRACKPAD_SENS_LABELS = { "0.5x", "0.8x", "1.0x", "1.5x", "2.5x" };
+    private static final float[] INPUT_SENS_VALS = { 0.5f, 0.8f, 1.0f, 1.5f, 2.5f };
+    private static final String[] INPUT_SENS_LABELS = { "0.5x", "0.8x", "1.0x", "1.5x", "2.5x" };
 
     private final SettingsSectionActivity.Host host;
 
@@ -254,19 +254,9 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
             });
 
         /* 2. Trackpad Options */
-        int sensSel = 2;
-        float bestDiff = Float.MAX_VALUE;
-        for (int i = 0; i < TRACKPAD_SENS_VALS.length; i++) {
-            float d = Math.abs(sens - TRACKPAD_SENS_VALS[i]);
-            if (d < bestDiff) {
-                bestDiff = d;
-                sensSel = i;
-            }
-        }
-        final int initSensSel = sensSel;
         form.section(I18n.t(S.setsec_input_trackpad_sec), card -> card
-            .segmented(I18n.t(S.setsec_input_tp_sens_title), TRACKPAD_SENS_LABELS, initSensSel, idx -> {
-                PrefsStore.setTrackpadSensitivity(act, TRACKPAD_SENS_VALS[idx]);
+            .segmented(I18n.t(S.setsec_input_tp_sens_title), INPUT_SENS_LABELS, sensitivityIndex(sens), idx -> {
+                PrefsStore.setTrackpadSensitivity(act, INPUT_SENS_VALS[idx]);
                 WaylandServer.refreshDisplaySettings();
                 host.render();
             })
@@ -623,6 +613,19 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
 
     /* ======================== GAMEPAD ======================== */
 
+    private static int sensitivityIndex(float sens) {
+        int sensSel = 2;
+        float bestDiff = Float.MAX_VALUE;
+        for (int i = 0; i < INPUT_SENS_VALS.length; i++) {
+            float d = Math.abs(sens - INPUT_SENS_VALS[i]);
+            if (d < bestDiff) {
+                bestDiff = d;
+                sensSel = i;
+            }
+        }
+        return sensSel;
+    }
+
     private void renderGamepad(FormBuilder form) {
         Activity act = host.activity();
         UiKit.Palette p = host.palette();
@@ -652,6 +655,17 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
             .info(I18n.t(S.setsec_gamepad_phone_projection_title), I18n.t(S.setsec_gamepad_phone_projection_sub))
             .info(I18n.t(S.setsec_gamepad_phone_profiles_title), I18n.t(S.setsec_gamepad_phone_profiles_sub))
             .info(I18n.t(S.ext_minecraft), I18n.t(S.setsec_gamepad_phone_minecraft_sub)));
+
+        form.section(I18n.t(S.setsec_gamepad_gyro_section), card -> card
+            .toggle(I18n.t(S.setsec_gamepad_gyro_title), I18n.t(S.setsec_gamepad_gyro_sub),
+                PrefsStore.isGamepadGyroEnabled(act), on -> PrefsStore.setGamepadGyroEnabled(act, on))
+            .segmented(I18n.t(S.setsec_gamepad_gyro_sensitivity), INPUT_SENS_LABELS,
+                sensitivityIndex(PrefsStore.getGamepadGyroSensitivity(act)), idx -> {
+                    PrefsStore.setGamepadGyroSensitivity(act, INPUT_SENS_VALS[idx]);
+                    host.render();
+                })
+            .toggle(I18n.t(S.setsec_gamepad_gyro_invert_y), null,
+                PrefsStore.isGamepadGyroInvertY(act), on -> PrefsStore.setGamepadGyroInvertY(act, on)));
 
         List<GamepadServer.DeviceInfo> devs = GamepadServer.listDevices();
         form.section(I18n.t(S.setsec_gamepad_sec_devices), card -> {
