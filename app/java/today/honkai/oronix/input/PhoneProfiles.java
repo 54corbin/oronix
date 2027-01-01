@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumMap;
@@ -18,6 +19,7 @@ import today.honkai.oronix.input.PhoneGamepadLogic.Control;
 /** Built-ins are regenerated, never overwritten. Published catalogues are copy-on-write snapshots. */
 public final class PhoneProfiles {
     private static final int FORMAT = 0x50414402; // PAD, version 2. Presence is the legacy migration marker.
+    static final int MAX_BYTES = 1 << 20;
     private static final int MAX_PROFILES = 32;
     static final int MAX_CONTROLS = 128, MAX_ACTIONS = 128;
     public static final int STANDARD = -1, MINECRAFT = -2, KEYBOARD = -3;
@@ -251,7 +253,7 @@ public final class PhoneProfiles {
             out.writeUTF(s.wide.encode());
             out.writeUTF(s.tall.encode());
         }
-        if (bytes.size() > 1 << 20) throw new IOException("Too many phone settings");
+        if (bytes.size() > MAX_BYTES) throw new IOException("Too many phone settings");
         return bytes.toByteArray();
     }
 
@@ -267,8 +269,17 @@ public final class PhoneProfiles {
         return value == 1;
     }
 
+    static byte[] readBytes(InputStream in, long size) throws IOException {
+        // Even an empty catalogue contains the format and profile count.
+        if (size < 2 * Integer.BYTES || size > MAX_BYTES) throw new IOException("Invalid phone settings size");
+        byte[] bytes = new byte[(int) size];
+        new DataInputStream(in).readFully(bytes);
+        if (in.read() != -1) throw new IOException("Phone settings grew during read");
+        return bytes;
+    }
+
     public static PhoneProfiles decode(byte[] bytes) throws IOException {
-        if (bytes.length > 1 << 20) throw new IOException("Oversized phone settings");
+        if (bytes.length > MAX_BYTES) throw new IOException("Oversized phone settings");
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes));
         if (in.readInt() != FORMAT) throw new IOException("Unknown phone settings version");
         PhoneProfiles result = new PhoneProfiles();

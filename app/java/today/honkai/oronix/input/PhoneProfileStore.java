@@ -21,7 +21,6 @@ import today.honkai.oronix.S;
 public final class PhoneProfileStore implements PhoneGamepadEditor.Store {
     private static final Executor IO = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final int MAX_BYTES = 1 << 20;
 
     private final AtomicFile file;
     private final PhoneProfiles profiles;
@@ -65,14 +64,7 @@ public final class PhoneProfileStore implements PhoneGamepadEditor.Store {
 
     private static byte[] read(AtomicFile file) throws IOException {
         try (FileInputStream in = file.openRead()) {
-            byte[] data = new byte[MAX_BYTES + 1];
-            int used = 0;
-            while (used < data.length) {
-                int count = in.read(data, used, data.length - used);
-                if (count < 0) return Arrays.copyOf(data, used);
-                used += count;
-            }
-            throw new IOException("Oversized phone profiles");
+            return PhoneProfiles.readBytes(in, in.getChannel().size());
         }
     }
 
@@ -86,7 +78,7 @@ public final class PhoneProfileStore implements PhoneGamepadEditor.Store {
     private static boolean save(AtomicFile file, PhoneProfiles snapshot) {
         try {
             byte[] bytes = snapshot.encode();
-            if (bytes.length > MAX_BYTES) return false;
+            if (bytes.length > PhoneProfiles.MAX_BYTES) return false;
             FileOutputStream out = file.startWrite();
             try {
                 out.write(bytes);

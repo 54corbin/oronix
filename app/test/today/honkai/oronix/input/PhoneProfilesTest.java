@@ -1,5 +1,6 @@
 package today.honkai.oronix.input;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -141,12 +142,44 @@ public final class PhoneProfilesTest {
         reject(reason, wire(record));
     }
 
+    private static void rejectRead(ByteArrayInputStream in, long size) {
+        try {
+            PhoneProfiles.readBytes(in, size);
+            throw new AssertionError("accepted mismatched size " + size);
+        } catch (IOException expected) {
+            // Invalid length or file changed after the size check.
+        }
+    }
+
+    private static void boundedRead() throws IOException {
+        byte[] marker = new PhoneProfiles().encode();
+        ByteArrayInputStream chunks = new ByteArrayInputStream(marker) {
+            @Override public int read(byte[] dst, int off, int len) {
+                check(dst.length == marker.length, "allocate only the reported size");
+                return super.read(dst, off, Math.min(2, len));
+            }
+        };
+        check(Arrays.equals(marker, PhoneProfiles.readBytes(chunks, marker.length)), "short reads");
+        int max = PhoneProfiles.MAX_BYTES;
+        for (long size : new long[] {-1, 0, marker.length - 1, max + 1, (1L << 32) + marker.length}) {
+            ByteArrayInputStream in = new ByteArrayInputStream(marker);
+            rejectRead(in, size);
+            check(in.available() == marker.length, "reject before reading " + size);
+        }
+        rejectRead(new ByteArrayInputStream(marker), marker.length + 1);
+        rejectRead(new ByteArrayInputStream(Arrays.copyOf(marker, marker.length + 1)), marker.length);
+        byte[] data = new byte[max + 1];
+        check(PhoneProfiles.readBytes(new ByteArrayInputStream(data, 0, max), max).length == max,
+            "exact size limit");
+        rejectRead(new ByteArrayInputStream(data), max);
+    }
+
     private static void corruption() throws IOException {
         byte[] valid = wire(new Record());
         check(PhoneProfiles.decode(valid).get(1) != null, "fixture is valid before corruption");
         for (int n = 0; n < valid.length; n++) reject("prefix " + n, Arrays.copyOf(valid, n));
         reject("trailing byte", Arrays.copyOf(valid, valid.length + 1));
-        reject("oversized file", Arrays.copyOf(valid, (1 << 20) + 1));
+        reject("oversized file", Arrays.copyOf(valid, PhoneProfiles.MAX_BYTES + 1));
         Record[] many = new Record[33];
         for (int i = 0; i < many.length; i++) {
             many[i] = new Record();
@@ -199,6 +232,7 @@ public final class PhoneProfilesTest {
     public static void main(String[] args) throws IOException {
         migration();
         roundTrip();
+        boundedRead();
         corruption();
     }
 }
