@@ -36,6 +36,9 @@ public final class PhoneGamepadLogic {
     /** Relative aim uses rad/s. Both tilt sources report the device axes in m/s². */
     public enum GyroInput { RELATIVE_RATE, GRAVITY, ACCELEROMETER }
 
+    /** The level uses the same angular range as tilt input, not the thumb's combined position. */
+    public static final float TILT_SAFE_FRACTION = PhoneGyroLogic.SAFE_FRACTION;
+
     public interface KeyboardMouse {
         void key(int winId, int evdev, boolean down);
         void modifiers(int winId, int mask);
@@ -258,6 +261,11 @@ public final class PhoneGamepadLogic {
         return target > 0 && width > 0 && height > 0 && !editor.active();
     }
 
+    public boolean tiltVisible() { return gyro.tiltVisible(); }
+    public float tiltX() { return gyro.tiltX(); }
+    public float tiltY() { return gyro.tiltY(); }
+    public float tiltPower() { return gyro.tiltPower(); }
+
     /** Zero sensitivity disarms the sensor without releasing any touch-owned channels. */
     public void configureGyro(float sensitivity, boolean invertY) {
         if (gyro.configure(sensitivity, invertY)) flush();
@@ -268,13 +276,12 @@ public final class PhoneGamepadLogic {
         if (gyro.sample(target, gamepad(), nanos, nowNanos, rotation, input, values)) flush();
     }
 
-    /** Return the next stick expiry delay, or zero if no timer is needed. */
+    /** Return the next stick or level expiry delay, or zero if no timer is needed. */
     public long expireGyro(long nowNanos) {
-        if (!gyro.deflected()) return 0;
+        if (!gyro.needsExpiry()) return 0;
         long delay = gyro.remainingNanos(nowNanos);
         if (delay > 0) return delay;
-        gyro.reset();
-        flush();
+        if (gyro.pause()) flush();
         return 0;
     }
 
@@ -465,7 +472,7 @@ public final class PhoneGamepadLogic {
         // A drag from an action button can aim, but must not become half of a scroll.
         if (!hasLook() || !area.contains(x, y) || owner(area.pointer) != null) return false;
         boolean claimed = look.down(id, x, y, isMinecraft());
-        if (look.scrolling()) gyro.reset();
+        if (look.scrolling()) gyro.pause();
         return claimed;
     }
 
