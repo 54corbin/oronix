@@ -53,6 +53,23 @@ static void dispatch_pointer_locked(struct wl_win *win, int popupId, int kind,
     uint32_t root_sid = win->surf_id;
     int hit_pi = -1;
 
+    /* Use the target's live viewport, not the phone controller's dimensions. A fresh
+     * stream seeds the locked-pointer delta without moving the camera. */
+    int normalized = kind == PTR_MOTION_NORMALIZED;
+    if (normalized) {
+        if (popupId != 0 || !(x >= 0.f && x <= 1.f && y >= 0.f && y <= 1.f)) return;
+        float w, h;
+        cursor_win_disp_bounds(win, &w, &h);
+        x *= w - 1.f;
+        y *= h - 1.f;
+        kind = 0;
+        if (arg) c->ptr_view_valid = 0;
+    }
+    if (kind == 0 || kind == 1 || kind == 2) {
+        if (normalized != c->ptr_view_normalized) c->ptr_view_valid = 0;
+        c->ptr_view_normalized = normalized;
+    }
+
     if (kind == 5 || kind == 6) {
         /* Captured-mode button down/up without moving or warping the pointer position. */
         if (g_cursor.enabled && g_cursor.win_id == win->win_id &&
@@ -382,7 +399,7 @@ Java_today_honkai_oronix_WaylandServer_nativePointer(JNIEnv *env, jclass cls, ji
         struct wl_client *c = &g_clients[win->client_idx];
         if (c->in_use && !c->dead) {
             dispatch_pointer_locked(win, popupId, kind, (uint32_t)timeMs, x, y, arg);
-            if ((kind == 0 || kind == 1 || kind == 2) &&
+            if ((kind == 0 || kind == 1 || kind == 2 || kind == PTR_MOTION_NORMALIZED) &&
                 g_cursor.enabled && g_cursor.win_id == win->win_id && g_cursor.needs_move) {
                 do_fast_move = cursor_prepare_fast_move_locked(win, &fast_move);
             }

@@ -48,6 +48,8 @@ public final class WaylandServer {
     public static final int MODAL_EXPLICIT_TRUE = 2;
     public static final int WIN_FLAG_UNMAXIMIZED = 1;
     public static final int WIN_FLAG_EXTERNAL_VSYNC = 2;
+    /** Root-window [0,1] motion. Nonzero arg starts a new baseline, never a relative jump. */
+    public static final int PTR_MOTION_NORMALIZED = 7;
     public static final int PTR_GESTURE_SWIPE = 1;
     public static final int PTR_GESTURE_PINCH = 2;
     static final int PTR_GESTURE_HOLD = 3;

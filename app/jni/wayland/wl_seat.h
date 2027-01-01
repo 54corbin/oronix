@@ -120,6 +120,7 @@ void dispatch_activation(struct wl_client *c, uint32_t oid, struct wl_obj *o, ui
 void dispatch_input_ext(struct wl_client *c, uint32_t oid, struct wl_obj *o, uint16_t op, struct rd *r);
 
 /* wl_jni_input.c helpers shared with wl_jni_data.c / wl_wm_ipc.c / host tests */
+enum { PTR_MOTION_NORMALIZED = 7 }; /* WaylandServer.pointer: root [0,1] coordinates, arg rebases */
 int32_t to_fixed(jfloat px, int32_t scale120);
 int32_t to_fixed_raw(double v);
 void surf_local_fixed(struct wl_client *c, struct wl_win *win, int popupId,
