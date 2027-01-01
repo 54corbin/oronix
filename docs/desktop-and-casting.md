@@ -98,9 +98,12 @@ For the full list of implemented Wayland protocols, see [Architecture](./archite
 
 1. Enable **Settings → Touch & Trackpad → Floating Modifier Rail** (off by default). Check that **Settings → Gamepad → Enable Gamepad Bridge** is on (the default).
 2. In a local Linux app window or Linux desktop, expand the rail on the left or right edge. Tap **Gamepad** next to **Pad**. The rail collapses and translucent controls appear over the game. During pointer capture, **Gamepad** is below **Unlock**.
-3. Expand the rail and tap **Gamepad** again to disconnect.
+3. As during projection, tap the down arrow at the top center to expand the small toolbar.
+   - **Minecraft** toggles between Minecraft Java Edition keyboard and mouse controls (highlighted) and standard gamepad input. Oronix detects each new window automatically. Your choice overrides detection only for the current window.
+   - **Layout** opens the same editor used during projection. Drag controls to reposition them and adjust their size and opacity. Tap **✓** to save or use **×** or Android **Back** to discard changes.
+4. Expand the rail and tap **Gamepad** again to disconnect.
 
-The overlay and the phone gamepad used during projection share one controller slot and your saved layouts. Only one can be active at a time. Recognized Minecraft Java Edition windows automatically use the dedicated keyboard and mouse mapping.
+Local and projected gamepads share saved layouts, with separate portrait and landscape layouts for each mode. They share one controller slot, so only one can be active at a time.
 
 ### Portals & Android File Access
 
