@@ -10,6 +10,9 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 ### 中文
 
 #### Bug 修复
+- 修复 USB 授权等待可能提前中断、关闭伴侣后旧请求仍在等待的问题
+  - USB 和 Android API 会在关闭时取消等待中的请求。API 断连时由请求线程回复 Linux 应用，避免阻塞界面
+  - KeyBridge 在重新连接及导入键盘设置后同步当前窗口与快捷键规则
 - 修复终端和应用启动时可能收到无效显示地址或其他实例音频端口的问题
   - 自定义整个 `/run/user/0` 时不再启动内置图形和音频服务或挂载 GPU 垫片。仅当运行目录可用且明确绑定了 `wayland-0` 时才自动设置显示地址
   - 自定义运行目录或单独绑定 `/run/user/0/bus` 时，由用户配置会话总线。内置文件选择器沿用所属会话的显示设置
@@ -17,6 +20,9 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 ### English
 
 #### Fixed
+- Fixed USB permission prompts ending early and requests lingering after a bridge was disabled
+  - Disabling USB or Android API cancels pending requests. API workers reply to Linux apps on disconnect without blocking the UI
+  - KeyBridge syncs the current window and shortcut rules after reconnecting or importing keyboard settings
 - Fixed terminals and apps receiving an unavailable display address or another instance’s audio port
   - Binding a custom `/run/user/0` no longer starts built-in graphics or audio services or mounts GPU shims. Automatic display setup requires a usable runtime and a `wayland-0` socket bind
   - Users manage the session bus when binding their own runtime or `/run/user/0/bus`. The native file chooser inherits the session’s display settings

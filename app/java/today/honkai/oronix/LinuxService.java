@@ -192,11 +192,8 @@ public final class LinuxService extends Service {
         Context app = ctx != null ? ctx.getApplicationContext() : instance;
         if (app == null) return;
         PrefsStore.setApiBridgeEnabled(app, enabled);
-        ApiBridgeClient.getInstance().onConfigChanged(app);
-        ApiServer.onApiBridgeEnabledChanged(app, enabled);
-        if (enabled) {
-            ApiBridgeClient.getInstance().refreshStatus(app);
-        }
+        ApiBridgeClient.getInstance().refreshStatus(app);
+        ApiServer.onApiBridgeEnabledChanged(enabled);
         syncApiNotifState();
     }
 
