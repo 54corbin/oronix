@@ -262,7 +262,7 @@ final class SessionSubsystems {
         }
 
         private String activeBusAddress() {
-            return portal.isReady() && PosixFs.isSocketNoFollow(new File(rtDir(), "bus"))
+            return isPublished() && portal.isReady() && PosixFs.isSocketNoFollow(new File(rtDir(), "bus"))
                 ? "unix:path=/run/user/0/bus" : null;
         }
 

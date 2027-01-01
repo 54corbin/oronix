@@ -199,6 +199,21 @@ public final class GuestEnvBuilderTest {
         }
     }
 
+    private static void testEmptyEndpoints() {
+        String[] binds = {"/rt:/run/user/0"};
+        GuestLaunchSpec absent = spec(false, "", false, binds);
+        ResolvedGpuConfig gpu = new ResolvedGpuConfig(HW, false, true, true, true, Map.of());
+        Map<String, String> stale = Map.of("WAYLAND_DISPLAY", "old", "DBUS_SESSION_BUS_ADDRESS", "unix:path=/old");
+        for (String bus : new String[] {"", "unix:path=/bad\0bus"}) {
+            GuestLaunchSpec empty = GuestLaunchSpec.forSession("/rootfs", "/bin/sh", binds, false, "", false,
+                new GuestLaunchSpec.Endpoints("", "", () -> bus, null));
+            expect(entries(GuestEnvBuilder.build(absent, null, "", "")),
+                entries(GuestEnvBuilder.build(empty, stale, "", "")));
+            expect(GuestEnvBuilder.buildDbusActivationEnv(absent, gpu, true, false, null),
+                GuestEnvBuilder.buildDbusActivationEnv(empty, gpu, true, false, null));
+        }
+    }
+
     private static void testMinimalEnv() {
         GuestLaunchSpec unnamed = GuestLaunchSpec.forDirect("/rootfs", null, false, null);
         expect(Map.of("PATH", PATH, "HOME", "/root", "TMPDIR", "/tmp", "TERM", "xterm-256color"),
@@ -327,6 +342,7 @@ public final class GuestEnvBuilderTest {
         testInitialEnv();
         testToolPath();
         testBuild();
+        testEmptyEndpoints();
         testMinimalEnv();
         testDbusActivationEnv();
         testValidation();

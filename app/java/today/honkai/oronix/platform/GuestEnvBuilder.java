@@ -117,7 +117,7 @@ final class GuestEnvBuilder {
             env.putIfAbsent("ALSOFT_DRIVERS", "pulse,null");
         }
         String busAddress = endpoints == null || endpoints.busSource == null ? null : endpoints.busSource.get();
-        if (busAddress != null && !hasNul(busAddress)) {
+        if (busAddress != null && !busAddress.isEmpty() && !hasNul(busAddress)) {
             env.put("DBUS_SESSION_BUS_ADDRESS", busAddress);
             // PortalBridge does not run org.a11y.Bus.
             env.putIfAbsent("NO_AT_BRIDGE", "1");

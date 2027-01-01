@@ -76,13 +76,17 @@ public final class SessionResourceStackTest {
 
     private static void bindTargets() {
         for (String mode : List.of("", ":ro", ":rw", "/", "//:ro", "///:rw")) {
-            check(SessionResourceStack.reserveUserRuntime(new ArrayList<>(), new String[]{null, "/user:/run/user/0" + mode}),
-                "user runtime override " + mode);
+            String[] user = {null, "/run/user/0/", "/user:/run/user/0" + mode};
+            List<String> system = new ArrayList<>();
+            check(SessionResourceStack.reserveUserRuntime(system, user), "user runtime override " + mode);
+            expect(Arrays.asList(SessionResourceStack.mergeBinds(system, user)), user[2]);
         }
-        check(SessionResourceStack.reserveUserRuntime(new ArrayList<>(), new String[]{"/run/user/0/"}), "bare runtime bind");
-        for (String invalid : List.of(":/run/user/0", "relative:host:/run/user/0", "/a:/run/user/0:",
+        for (String invalid : List.of("/run/user/0/", ":/run/user/0", "relative:host:/run/user/0", "/a:/run/user/0:",
                 "/a:/run/user/0:RO", "/b:/run/user/0:rw:ro", "/c:/run/user/0:other", "/d\0:/run/user/0")) {
-            check(!SessionResourceStack.reserveUserRuntime(new ArrayList<>(), new String[]{invalid}), "invalid runtime bind " + invalid);
+            String[] user = {invalid};
+            List<String> system = new ArrayList<>();
+            check(!SessionResourceStack.reserveUserRuntime(system, user), "invalid runtime bind " + invalid);
+            check(SessionResourceStack.mergeBinds(system, user).length == 0, "merged invalid runtime bind " + invalid);
         }
         String[] crowded = new String[GuestConfigLogic.MAX_BINDS + 2];
         for (int i = 0; i < crowded.length - 2; i++) crowded[i] = "/dir:/mnt/" + i;
@@ -90,7 +94,7 @@ public final class SessionResourceStackTest {
         crowded[crowded.length - 1] = "/second:/run/user/0";
         List<String> system = new ArrayList<>();
         check(SessionResourceStack.reserveUserRuntime(system, crowded), "custom runtime wins before acquisition");
-        String[] merged = GuestConfigLogic.mergeBinds(system, crowded);
+        String[] merged = SessionResourceStack.mergeBinds(system, crowded);
         check(merged.length == GuestConfigLogic.MAX_BINDS && "/first:/run/user/0:ro".equals(merged[0]),
             "user runtime survives a full bind table");
         check(!SessionResourceStack.hasBindGuest(new String[]{"/a:relative", "relative"}, "relative"),

@@ -110,7 +110,7 @@ Oronix 的多个实例共享 `libwlbridge.so`。libwayland-server 管理连接�
   - 模拟 Root 时传入 `--fake-root`。非 Root 实例启用 `--ro-root`，可写路径（`-w`）总计最多 128 条。快照提供 5 条基础路径，并从受保护目录之外的可写绑定中提取最多 123 条不重复的自定义路径。
   - 非 Root 用户有用户名时，`--try-cwd` 指向 `/home/<用户名>`，其余情况指向 `/`。Janux 在挂载完成后按客体符号链接和绑定解析该路径。若无法进入目标目录，进程仍从 `/` 启动，`HOME` 保持不变。
   - 快照提供运行目录时，构造器传入 `--state-dir <runtimeHostDir>/.sysv`，用于存放 SysV IPC 和目录缓存的 `dirgen` 文件等共享状态。否则 Janux 使用 `<rootfs>/dev/shm/.sysv`，缺少 `dev/shm` 目录时回退到 `<rootfs>/tmp/.janux-sysv`。Janux 不从绑定推断状态目录。
-- **`SessionResources`** 在获取服务前为用户指定的首条 `/run/user/0` 绑定预留位置。自定义整个目录的实例不申请内置 Wayland 和 Pulse 租约，也不自动挂载 GPU 垫片或启动实例守护进程。托管音频环境需要本会话获得的端口及有效的 Cookie 挂载。仅当托管 Portal 已就绪且其套接字仍存在时，才给新建的会话 Shell 提供总线地址。
+- **`SessionResources`** 在获取服务前为用户指定的首条有效 `/run/user/0` 绑定预留位置。会话配置要求显式指定宿主路径，忽略只写单一路径的绑定。自定义整个目录的实例不申请内置 Wayland 和 Pulse 租约，也不自动挂载 GPU 垫片或启动实例守护进程。托管音频环境需要本会话获得的端口及有效的 Cookie 挂载。仅当所属会话处于 `RUNNING`、托管 Portal 已就绪且其套接字仍存在时，才给新建的 Shell 提供总线地址。
 - **`GuestEnvProbe`** 为会话内 Shell 检查 Vulkan ICD 文件。运行目录可用时还会检查 `wl-dmabuf`，并通过所属会话的 `XwaylandSupervisor` 查询当前 `DISPLAY`。原生文件选择器使用同样的实时回调以便回退到 X11。
 - **`GuestEnvBuilder`** 用纯 Java 构造初始 `envp`。各入口均设置 `TMPDIR=/tmp` 和 `TERM=xterm-256color`，并按 USB、API 的顺序将已绑定的工具目录追加到客体标准 `PATH`。Janux 将该环境原样传给 ELF 加载器。
   - 模拟 Root 时，`HOME=/root`，`USER` 和 `LOGNAME` 均为 `root`。非 Root 用户有用户名时，`HOME=/home/<用户名>`，两个身份变量均为有效用户名。未指定用户名的非 Root 进程使用 `HOME=/root`，省略两个身份变量。

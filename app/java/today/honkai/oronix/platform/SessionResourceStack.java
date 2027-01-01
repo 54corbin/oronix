@@ -65,7 +65,7 @@ final class SessionResourceStack implements AutoCloseable {
         int count = 0;
         String socket = null;
         for (String raw : merged) {
-            GuestLaunchSpec.Bind bind = GuestLaunchSpec.Bind.parse(raw);
+            GuestConfigLogic.BindEntry bind = GuestConfigLogic.BindEntry.parse(raw);
             if (bind != null && WaylandSession.SOCKET.equals(bind.guest)) {
                 if (socket != null) continue;
                 socket = raw;
@@ -82,7 +82,7 @@ final class SessionResourceStack implements AutoCloseable {
     private static String firstBind(String[] binds, String guestPath) {
         if (binds == null || guestPath == null || guestPath.isEmpty()) return null;
         for (String raw : binds) {
-            GuestLaunchSpec.Bind bind = GuestLaunchSpec.Bind.parse(raw);
+            GuestConfigLogic.BindEntry bind = GuestConfigLogic.BindEntry.parse(raw);
             if (bind != null && guestPath.equals(bind.guest)) return raw;
         }
         return null;

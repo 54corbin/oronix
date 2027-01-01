@@ -40,8 +40,8 @@ public final class GuestLaunchSpec {
         final Supplier<String> displaySource;
 
         Endpoints(String waylandDisplay, String pulseServer, Supplier<String> busSource, Supplier<String> displaySource) {
-            this.waylandDisplay = waylandDisplay;
-            this.pulseServer = pulseServer;
+            this.waylandDisplay = "".equals(waylandDisplay) ? null : waylandDisplay;
+            this.pulseServer = "".equals(pulseServer) ? null : pulseServer;
             this.busSource = busSource;
             this.displaySource = displaySource;
         }
@@ -126,7 +126,7 @@ public final class GuestLaunchSpec {
     }
 
     /** Parse one Janux -b for launch decisions. A bare path has no explicit Android host. */
-    static final class Bind {
+    private static final class Bind {
         final String explicitHost;
         final String guest;
         final boolean readOnly;

@@ -13,13 +13,13 @@
 
 `GuestEnvBuilder.buildMinimalEnv` inherits nothing from the host. It supplies the base guest environment, `XDG_RUNTIME_DIR` for a usable runtime bind and only the requested path prefix and extra variables. Standalone maintenance commands use this same minimal environment with a login shell (`forStandalone`). Keep daemon inputs separate from the session’s D-Bus activation snapshot.
 
-`SessionResourceStack` uses the same parser to respect user binds, including read-only overrides. Reserve the first user runtime bind before merging. Keep the first effective `/run/user/0/wayland-0` bind after the merge limit. Drop later duplicate runtime binds in `preparedBinds` so static and `--ro-root` mounts agree.
+`SessionResourceStack` uses `GuestConfigLogic.BindEntry` for reservation, merging and lookup. Session binds require an explicit host path. Reserve the first user runtime bind, including read-only overrides, before merging. Keep the first effective `/run/user/0/wayland-0` bind after the merge limit. Drop later duplicate runtime binds in `preparedBinds` so static and `--ro-root` mounts agree.
 
-Relative explicit runtime host paths resolve to absolute paths before the 4064-byte UTF-8 check, probes and `--state-dir`. A bare, read-only or oversized first match disables probes and omits `--state-dir`.
+For raw Janux `-b` arguments, relative explicit runtime host paths resolve to absolute paths before the 4064-byte UTF-8 check, probes and `--state-dir`. A bare, read-only or oversized first match disables probes and omits `--state-dir`.
 
 `JanuxArgvBuilder` emits `--state-dir <runtimeHostDir>/.sysv` only when `runtimeHostDir` is set. Janux never infers state from binds and rejects existing non-directories, dangling symlinks and missing or non-directory parents with exit 2. Without it, Janux uses `<rootfs>/dev/shm/.sysv` or `<rootfs>/tmp/.janux-sysv` for `dirgen`, SysV IPC, TCP and mount state.
 
-`SessionResources` supplies endpoints from the merged binds and acquired resources. A custom runtime skips managed graphics, audio and Portal. Automatically set `WAYLAND_DISPLAY=wayland-0` only with a usable runtime and an effective default socket bind. Pulse needs the session’s acquired port and cookie bind. Only a ready managed Portal supplies the shell bus address.
+`SessionResources` supplies endpoints from the merged binds and acquired resources. A custom runtime skips managed graphics, audio and Portal. Automatically set `WAYLAND_DISPLAY=wayland-0` only with a usable runtime and an effective default socket bind. Pulse needs the session’s acquired port and cookie bind. Only a published session with a ready managed Portal and a live socket supplies the shell bus address.
 
 `GuestEnvProbe` reads Vulkan ICD files for session shells. With a usable runtime it also checks `wl-dmabuf` and calls the optional live `XwaylandSupervisor` display supplier once. Portal helpers use the same session endpoints with SDL HID disabled. Maintenance commands skip all session probes.
 
