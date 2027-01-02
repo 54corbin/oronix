@@ -9,6 +9,11 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 
 ### 中文
 
+#### 新增功能
+- 内置终端支持多标签页与内联图片
+  - 点击「+」在同一实例中打开独立 Shell，含主标签页最多 8 个。切换标签页会保留各自的终端内容，关闭额外标签页前会提示确认
+  - 可离线显示程序输出的 SIXEL 和 iTerm2 内联图片。每个标签页的图片缓存上限为 16 MiB，图片插件加载失败时仍可使用文本终端
+
 #### 优化改进
 - 全应用默认隐藏状态栏和导航栏，从屏幕边缘滑入可临时显示
   - 「窗口与显示 → 状态栏」更名为「系统栏」，默认改为「始终隐藏」。原选择继续生效，多窗口模式下由系统决定。
@@ -30,6 +35,11 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - 自定义运行目录或单独绑定 `/run/user/0/bus` 时，由用户配置会话总线。内置文件选择器沿用所属会话的显示设置
 
 ### English
+
+#### Added
+- Open multiple tabs and view inline images in the built-in terminal
+  - Tap **+** to start independent shells in the same instance, up to 8 tabs including the main tab. Switching tabs preserves their contents, and closing an extra tab requires confirmation
+  - Display SIXEL and iTerm2 inline images offline with a 16 MiB image cache per tab. The text terminal remains usable if the image addon fails to load
 
 #### Improved
 - Oronix now hides the status and navigation bars by default throughout the app. Swipe from an edge to reveal them briefly.

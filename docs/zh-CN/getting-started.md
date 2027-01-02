@@ -138,9 +138,11 @@ Oronix 使用统一、轻量且可读的便携 JSON 格式（`schemaVersion: 2`�
   在客体 Shell 中，可用标准 Shell 工具发送 IIP 显示本地 `image.png`，无需另装图片工具：
 
   ```sh
-  printf '\033]1337;File=inline=1;size=%s:' "$(wc -c < image.png | tr -d '[:space:]')"
-  base64 < image.png | tr -d '\r\n'
-  printf '\007\n'
+  {
+    printf '\033]1337;File=inline=1;size=%s:' "$(wc -c < image.png | tr -d '[:space:]')"
+    base64 < image.png | tr -d '\r\n'
+    printf '\007\n'
+  }
   ```
 
 - **集中日志与脱敏诊断报告**：在 **设置 → 查看全部日志** 中统一查看应用、Wayland（在屏蔽 `logcat` 的 OEM ROM 上内置 `OronixWL` 进程内原生日志环自动兜底）、音频与运行时日志；支持**一键复制 / 导出（`.txt`）/ 上报（`OX-XXXXXX`）脱敏诊断报告**（含运行时 ABI 与 GPU 变体告警），提交 Issue 前会自动抹除密码、令牌、代理地址与用户名等敏感信息。

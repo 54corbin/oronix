@@ -138,9 +138,11 @@ Open **Settings → Components & Extensions** (under **Components, Drivers & Ext
   To display a local `image.png` from the guest shell without installing an additional image utility, emit IIP with standard shell tools:
 
   ```sh
-  printf '\033]1337;File=inline=1;size=%s:' "$(wc -c < image.png | tr -d '[:space:]')"
-  base64 < image.png | tr -d '\r\n'
-  printf '\007\n'
+  {
+    printf '\033]1337;File=inline=1;size=%s:' "$(wc -c < image.png | tr -d '[:space:]')"
+    base64 < image.png | tr -d '\r\n'
+    printf '\007\n'
+  }
   ```
 
 - **Logs & redacted diagnostics**: View centralized app, Wayland (backed by an in-process `OronixWL` native log ring on OEM ROMs that suppress `logcat`), audio, and runtime logs in **Settings → View All Logs**, or use **one-tap copy / export (`.txt`) / upload (`OX-XXXXXX`)** for a redacted diagnostics report (including runtime ABI and GPU variant warnings) that automatically strips passwords, tokens, proxy URLs, and usernames before you attach it to an issue.

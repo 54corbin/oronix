@@ -125,7 +125,7 @@ Janux 默认使用调用者的真实 UID 和 GID，传入 `--fake-root` 可模�
 | `make bench-janux` | `gcc`、`readelf`、`make` | 对 Oronix 版运行相同的[微基准测试](./benchmarks.md) |
 | `make test-jni` | GCC, binutils, Make, Python 3, curl, patch, tar, xz | 运行真实 Wayland 客户端、窗口与服务生命周期、桌面与 WM IPC、GPU 和其他原生桥接测试。 |
 | `make test-ptybridge-jni` | Linux、C 工具链、Bash、带 JNI 头文件的 JDK 11+ | 在宿主 Janux 上启用 `-Xcheck:jni`，运行生产版 PTY 桥、终端和 GUI 启动器、Xwayland 与虚拟串口管理器 |
-| `make test-java` | JDK 11+ | 运行架构检查、脚本检查及 Python 测试，编译多语言资源表，并以 `--release 11 -Xlint:deprecation` 编译 Java 测试。纯 JVM 生产类仅在 [`tools/pure-jvm-classes.txt`](../../tools/pure-jvm-classes.txt) 中登记。[`PureJvmTestRunner`](../../app/test/today/honkai/oronix/PureJvmTestRunner.java) 自动发现 `*Test` 套件，在同一 JVM 中为每个套件创建独立的类加载器 |
+| `make test-java` | JDK 11+ | 运行架构检查、脚本检查及 Python 测试，编译多语言资源表，并以 `--release 11 -Xlint:deprecation` 编译 Java 测试。纯 JVM 生产类仅在 [`tools/pure-jvm-classes.txt`](../../tools/pure-jvm-classes.txt) 中登记。[`PureJvmTestRunner`](../../app/test/today/honkai/oronix/PureJvmTestRunner.java) 自动发现 `*Test` 套件，在同一 JVM 中为每个套件创建独立的类加载器。包括 `platform/TerminalTabsLogicTest` 的标签恢复、切换、容量与主标签保护测试。 |
 | `./tools/check-arch.sh` | `bash`、`awk`、`python3` | 校验 6 项约束，涵盖包目录、根包锚点、纯 JVM 边界、AndroidX 与旧版控件禁用规则、Manifest 与无障碍声明、Agent 文档（[`tools/check-agents.py`](../../tools/check-agents.py)） |
 | `make test-wl-client` | 与 `make test-jni` 相同 | 运行三组真实 Wayland 客户端测试，模拟 Android 宿主和 GPU，验证窗口与缓冲区、输入设备、跨客户端剪贴板与拖放。 |
 | `make test-wlcs` | 宿主 C 工具链、pkg-config、启用断言的 WLCS 1.8.1、libwayland-dev、Python 3 | 使用系统 libwayland-client 运行 Canonical WLCS。结果和原始日志保存在 `build/wlcs-report.json` 和 `build/wlcs-raw.log`。 |

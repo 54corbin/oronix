@@ -27,7 +27,9 @@
 
 - Returning home destroys only the shared terminal UI. Keep each PTY and loopback `TermServer` serving offline `app/assets/term/` alive across detachment. `TerminalSessionManager` builds tab snapshots from existing PTY records, not a `Bundle`. Reattach all running or starting shells for that instance and restore selection unless the task panel targets a tab.
 - Never restore sessions after ×, shell exit or instance stop. Isolate dedicated CLI document tabs from shared tabs and end their shells on document finish. Do not promise recovery after app process death or restoration of full WebView history or images.
-- `TerminalTabsLogic` keeps the main tab and up to seven independent shells. Closing a shell tab ends only its session. Keep SIXEL and iTerm2 image decoding bounded and offline. Run `make test-terminal` for frontend changes.
+- `TerminalActivity` keeps one WebView per tab. `TerminalTabsLogic` manages order and selection for the permanent main tab and up to seven independent shells. Closing a shell tab ends only its session.
+- Keep `addon-image.min.js` (`@xterm/addon-image` 0.8.0) offline with `xterm.js` 5.5.0, `VENDOR.md` and license notices. Preserve text fallback if addon initialization fails. Run `make test-terminal` for frontend changes.
+- Per tab, limit the image cache to 16 MiB and each image to 4,194,304 pixels. The 8 MiB limit applies to a SIXEL sequence or the declared original iTerm2 IIP file size, not its Base64 encoding.
 - `GuestProcess` owns signals, reaping and I/O for commands, terminals, GUI launchers, daemons and chooser helpers. Requesting stop leaves the real exit status intact. The reader finishes output independently of exit. Synchronous teardown waits for both.
 - Shared shells and dedicated scripts use a loopback `TermServer` serving offline `app/assets/term/`. Closing transport never announces child exit. Activity recreation detaches the WebView. Reattach by document and request identity to the live terminal or replay its failure or exit. Close a retired document without relaunching the script.
 - Keep only unbound requests in the service queue. Each published `InstanceSession` owns its terminals, desktop hosts and GUI launches through `SessionTasks`. Match callbacks and cancellation to the original request and session even after an ID is reused. Cancellation revokes that request’s window metadata. Successful launchers can exit before their windows appear. Report that exit immediately and continue consuming inherited logs until EOF or teardown.
@@ -68,6 +70,7 @@ make test-java
 make test-ptybridge-jni
 
 # Focused pure-JVM tests
+java -cp build/test-classes today.honkai.oronix.platform.TerminalTabsLogicTest
 java -cp build/test-classes today.honkai.oronix.platform.ReliabilityLogicTest
 java -cp build/test-classes today.honkai.oronix.platform.DiagnosticsLogicTest
 
