@@ -18,7 +18,6 @@ import java.io.File;
 import java.io.FileDescriptor;
 import java.io.FileNotFoundException;
 import java.io.IOException;
-import today.honkai.oronix.core.AppBuild;
 import today.honkai.oronix.x11.ClipboardLogic;
 
 /**
@@ -26,7 +25,7 @@ import today.honkai.oronix.x11.ClipboardLogic;
  * Enforces strict filename validation, canonical containment, non-symlink lstat, and O_NOFOLLOW.
  */
 public final class OronixClipProvider extends ContentProvider {
-    public static final String AUTHORITY = AppBuild.PACKAGE_NAME + ".clipboard";
+    public static final String AUTHORITY = BuildConfig.APPLICATION_ID + ".clipboard";
 
     private static final String[] DEFAULT_PROJECTION = {
         OpenableColumns.DISPLAY_NAME,

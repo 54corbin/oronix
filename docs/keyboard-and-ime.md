@@ -23,10 +23,14 @@ Oronix supports touch soft keyboards (Gboard, Sogou, Baidu, Samsung, etc.), phys
 
 ### On-Screen Keyboard & X11 IME
 
-- **Wayland CJK / Unicode IME (`zwp_text_input_v3`)**: Configure **Settings → On-Screen Keyboard** (controls soft-keyboard layout only; local physical keyboard mode is under **Settings → Hardware Keyboard & Shortcuts**) to:
-  - **Resize Window (Default)**: Shrinks the Wayland viewport above the keyboard so editor and terminal inputs stay visible.
-  - **Floating Overlay**: Floats the soft keyboard over the window without triggering a resize (ideal for games and fullscreen apps).
-  - Auto-popup behavior can also be overridden per app by long-pressing an app card inside an instance.
+- **Wayland CJK / Unicode IME (`zwp_text_input_v3`)**. Choose how rootless windows handle the keyboard in **Settings → Soft Keyboard**.
+  - **Pan to Cursor (default)** keeps the Linux window size stable. On Android 11 or later, the view moves up just enough to reveal the text cursor when the app reports its position. Until the app reports one, the view moves for the line you tapped. On Android 10 the keyboard overlays the content.
+  - **Floating Overlay** keeps the keyboard over the content without following the cursor.
+  - **Resize Window** gives the app a smaller window above the keyboard. Apps that dismiss menus on resize may close them when the keyboard opens or closes.
+  - Long-press an app card to override the layout or disable automatic opening. Saved layout choices still apply. After dismissing the keyboard on a touchscreen, tap the text field again or use the floating keyboard button to reopen it. Some apps do not ask for the keyboard again when you tap a field that already has focus; use the button there. Tapping a menu or toolbar does not request the keyboard.
+  - Hold the floating keyboard button to open a menu for showing or hiding the keyboard and switching the Android input method.
+  - **Settings → Performance HUD → Show Input Method State** overlays the IME state, recent events and the caret reported by the app, and writes them to logcat under the `OronixIme` tag. Turn it on when reporting a keyboard problem.
+  - The text cursor position is reported to the Android IME when the IME asks for it, so candidate windows for a physical keyboard (Fcitx5, for example) follow the cursor. Some apps report the cursor only after the first committed text; until then the IME decides where its candidate window goes.
 - **Rootless X11 IME (`X11ImeBridge`)**: Works when committing Unicode/CJK text from a manually opened soft keyboard or an attached physical keyboard using Android IME.
 
 ### Floating Modifier Rail + Soft-Keyboard Shortcut Routing
@@ -50,7 +54,7 @@ Modern Android soft keyboards (Gboard, Sogou, Baidu, Samsung) send text edits (`
 
 ## Hardware Keyboard Mode, Host Shortcuts & Physical Key Remapping
 
-Configure under **Settings → Hardware Keyboard & Shortcuts** (also reachable from **Settings → External Display**). This screen places **Physical Keyboard Input (Local / Desktop / XR)** (**Android IME Bridge (Default)** vs. **Direct Passthrough (Desktop / XR)**) at the top, followed by single-screen **Android IME Window with Physical Keyboard** (**Hidden (Default)** / **Floating Button (Manual On-Demand)** / **Auto-Follow Text Input (Candidate Bar)**, shown under **Android IME Bridge** so IMEs with compact hardware candidate bars like Xime or Gboard can display candidates instead of blind typing — pair with **Floating Overlay** in **On-Screen Keyboard** to avoid resizing), host shortcuts, key remapping, and KeyBridge. Changes apply live across all open windows and external displays with **zero extra permissions**.
+Configure under **Settings → Hardware Keyboard & Shortcuts** (also reachable from **Settings → External Display**). This screen places **Physical Keyboard Input (Local / Desktop / XR)** (**Android IME Bridge (Default)** vs. **Direct Passthrough (Desktop / XR)**) at the top, followed by single-screen **Android IME Window with Physical Keyboard** (**Hidden (Default)** / **Floating Button (Manual On-Demand)** / **Auto-Follow Text Input (Candidate Bar)**, shown under **Android IME Bridge** so IMEs with compact hardware candidate bars like Gboard can display candidates instead of blind typing), host shortcuts, key remapping, and KeyBridge. Changes apply live across all open windows and external displays with **zero extra permissions**.
 
 ### Host Shortcuts
 
@@ -97,7 +101,7 @@ On non-rooted Android, only an `AccessibilityService` (`FLAG_REQUEST_FILTER_KEY_
 
 - **Zero permissions (zero `INTERNET`)**: `oronix-keybridge.apk` (`~42 KB` release, pure Java, zero `.so` libraries, maintained in [`Era-Nova/oronix-keyboard`](https://github.com/Era-Nova/oronix-keyboard)) declares **zero `<uses-permission>` entries** — it physically cannot access the network, storage, microphone, or other apps' data.
 - **Cannot read screen content**: Declares `android:canRetrieveWindowContent="false"` (enforced statically and at APK build time by [`Era-Nova/oronix-keyboard`](https://github.com/Era-Nova/oronix-keyboard)'s `check-arch.sh` and `verify-apk.py` gates).
-- **Mutual cryptographic peer verification**: Every Binder transaction authenticates `Binder.getCallingUid()`, requires a single-package UID matching `today.honkai.oronix` / `today.honkai.oronix.keybridge`, and verifies `PackageManager.checkSignatures()` + symmetric SHA-256 signing-certificate equality before reading any Parcel bytes.
+- **Mutual verification.** Both sides check the caller UID before reading the transaction payload. They verify exclusive package ownership and matching single-signer SHA-256 certificates when authenticating a peer. Later calls may reuse that identity for the same session.
 - **Companion-owned scope ceiling**: The companion app persists its own **Maximum Allowed Scope** (default: **System Shortcuts**). Even if `today.honkai.oronix` were compromised, it cannot silently escalate interception to `Extended` or `All Hardware Keys` without explicit user opt-in inside the companion app.
 - **Hardware lock-screen & dual foreground gates**:
   - Unconditionally passes through all keys whenever `KeyguardManager.isKeyguardLocked()` or `!PowerManager.isInteractive()` (lock-screen PIN/passwords are never touched).

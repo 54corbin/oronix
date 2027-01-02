@@ -3,10 +3,10 @@ package today.honkai.oronix.input;
 import java.util.Locale;
 import today.honkai.oronix.display.ExternalDisplayLogic;
 /**
- * Pure-JVM IME mode resolution, Qt/SDL3/hardware-keyboard IME heuristics,
- * tap-near-IME-cursor geometry, ASCII-to-evdev mapping, and non-ASCII detection.
+ * Pure-JVM IME policy, ASCII-to-evdev mapping and soft keyboard shortcut handling.
  */
 public final class ImePolicyLogic {
+    public static final String IME_MODE_PAN = "pan";
     public static final String IME_MODE_RESIZE = "resize";
     public static final String IME_MODE_OVERLAY = "overlay";
 
@@ -120,10 +120,12 @@ public final class ImePolicyLogic {
     }
 
     public static String normalizeImeMode(String v) {
-        return IME_MODE_OVERLAY.equals(v) ? IME_MODE_OVERLAY : IME_MODE_RESIZE;
+        String mode = normalizeImeModeOverride(v);
+        return mode.isEmpty() ? IME_MODE_PAN : mode;
     }
 
     public static String normalizeImeModeOverride(String v) {
+        if (IME_MODE_PAN.equals(v)) return IME_MODE_PAN;
         if (IME_MODE_RESIZE.equals(v)) return IME_MODE_RESIZE;
         if (IME_MODE_OVERLAY.equals(v)) return IME_MODE_OVERLAY;
         return "";
@@ -132,10 +134,6 @@ public final class ImePolicyLogic {
     public static String resolveImeMode(String globalMode, String appOverride) {
         String ov = normalizeImeModeOverride(appOverride);
         return !ov.isEmpty() ? ov : normalizeImeMode(globalMode);
-    }
-
-    public static boolean isImeOverlay(String mode) {
-        return IME_MODE_OVERLAY.equals(mode);
     }
 
     public static String normalizeHwKbdImeWindowMode(String raw) {
@@ -152,20 +150,6 @@ public final class ImePolicyLogic {
     }
 
     /**
-     * Returns true when a tap is near the client's zwp_text_input_v3 cursor rectangle.
-     * Clients like SDL3/osu! report a zero-width left-edge caret for wide LTR search boxes,
-     * so narrow carets extend further to the right while keeping a tight vertical band.
-     */
-    static boolean isTapNearImeCursor(float tapX, float tapY, int curX, int curY, int curW, int curH, float density) {
-        float d = density > 0f ? density : 1f;
-        float padY = 24f * d;
-        float padLeft = 100f * d;
-        float padRight = (curW <= Math.round(4f * d)) ? 960f * d : 120f * d;
-        return tapY >= curY - padY && tapY <= curY + curH + padY
-            && tapX >= curX - padLeft && tapX <= curX + curW + padRight;
-    }
-
-    /**
      * Returns true when a zwp_text_input_v3 enable commit matches Qt QAbstractItemView
      * (QListView/QTreeView/QTableView) type-ahead search rather than a text editor: no
      * surrounding text, default/unchanged content type (hint=0 or 7, purpose=0 — Qt omits
@@ -178,17 +162,6 @@ public final class ImePolicyLogic {
     }
 
     /**
-     * Binds an Android InputConnection for X11/Xwayland windows when a hardware keyboard is active
-     * (so host IMEs can compose CJK and commit through X11ImeBridge without popping up a soft keyboard).
-     */
-    static boolean shouldBindHwX11Ime(boolean hasWindow, boolean hwKeyboard, boolean imeEnabled,
-                                      boolean clientHasTextInput, boolean isX11Window,
-                                      boolean hasX11Socket) {
-        return hasWindow && hwKeyboard && !imeEnabled && !clientHasTextInput
-            && isX11Window && hasX11Socket;
-    }
-
-    /**
      * Determines whether an active physical alphabetic keyboard is attached.
      * Combines Android Configuration state with an InputManager probe so OEM overrides
      * (e.g. ColorOS hardKeyboardHidden=YES) and USB-C/Bluetooth Configuration lag still
@@ -198,96 +171,6 @@ public final class ImePolicyLogic {
     static boolean isHardwareKeyboardActive(boolean configHasHwKbd, boolean configHwKbdVisible,
                                             boolean hasEnabledExternalAlphaKeyboard) {
         return (configHasHwKbd && configHwKbdVisible) || hasEnabledExternalAlphaKeyboard;
-    }
-
-    /**
-     * Suppresses Android InputConnection binding when a physical keyboard is active in
-     * {@code direct} mode (unless manually overridden via kbdBtn or shortcut). Applies to both
-     * external display projection hosts and single-screen/desktop/XR hosts configured for direct mode.
-     */
-    static boolean shouldSuppressAndroidImeBinding(boolean hwKeyboardActive,
-                                                   String hwKbdMode, boolean manualImeOverride) {
-        return hwKeyboardActive && !manualImeOverride && !isAndroidImeHwKbdMode(hwKbdMode);
-    }
-
-    /**
-     * Returns true when automatic / tap-to-reshow IME window requests are permitted under the
-     * current hardware-keyboard mode. Always true without a physical keyboard; with a physical
-     * keyboard, permitted only in {@code android_ime} mode with {@link #HW_KBD_IME_WIN_AUTO}.
-     */
-    public static boolean shouldAllowAutoImeWindow(boolean hwKeyboardActive,
-                                                   boolean suppressEditorBinding,
-                                                   String hwKbdMode,
-                                                   String hwKbdImeWindowMode) {
-        if (suppressEditorBinding) return false;
-        if (!hwKeyboardActive) return true;
-        return isAndroidImeHwKbdMode(hwKbdMode)
-            && HW_KBD_IME_WIN_AUTO.equals(normalizeHwKbdImeWindowMode(hwKbdImeWindowMode));
-    }
-
-    /**
-     * Returns true only when soft IME should be auto-shown for a Wayland text-input field.
-     * Preserves legacy behavior where an active physical keyboard blocks auto-show unless
-     * {@link #HW_KBD_IME_WIN_AUTO} is explicitly enabled in {@code android_ime} mode.
-     */
-    static boolean shouldAutoShowSoftIme(boolean autoImeDisabled, boolean suppressAuto,
-                                         boolean hwKeyboardActive, boolean suppressEditorBinding) {
-        return shouldAutoShowSoftIme(autoImeDisabled, suppressAuto, hwKeyboardActive,
-            suppressEditorBinding, ExternalDisplayLogic.HW_KBD_DIRECT, HW_KBD_IME_WIN_OFF);
-    }
-
-    public static boolean shouldAutoShowSoftIme(boolean autoImeDisabled, boolean suppressAuto,
-                                                boolean hwKeyboardActive, boolean suppressEditorBinding,
-                                                String hwKbdMode, String hwKbdImeWindowMode) {
-        return !autoImeDisabled && !suppressAuto
-            && shouldAllowAutoImeWindow(hwKeyboardActive, suppressEditorBinding,
-                hwKbdMode, hwKbdImeWindowMode);
-    }
-
-    /**
-     * Decides whether the single-screen draggable floating IME toggle button should be shown.
-     * Touch-only keeps the legacy visibility rule. With a physical keyboard attached:
-     * {@code direct} mode and {@link #HW_KBD_IME_WIN_OFF} always hide it;
-     * {@link #HW_KBD_IME_WIN_MANUAL} shows it for any active window (including active
-     * {@code zwp_text_input_v3} editors) so candidate bars can be summoned on demand;
-     * {@link #HW_KBD_IME_WIN_AUTO} shows it only for non-auto-popup or X11/non-text-input windows.
-     */
-    public static boolean shouldShowFloatingImeButton(boolean hasWindow,
-                                                      boolean hwKeyboardActive,
-                                                      boolean suppressEditorBinding,
-                                                      String hwKbdMode,
-                                                      String hwKbdImeWindowMode,
-                                                      boolean autoImeDisabled,
-                                                      boolean imeEnabled,
-                                                      boolean imeManual,
-                                                      boolean hasTextInput,
-                                                      boolean imeHwX11) {
-        if (!hasWindow) return false;
-        if (!hwKeyboardActive) {
-            return autoImeDisabled || (!imeEnabled && (imeManual || !hasTextInput));
-        }
-        if (suppressEditorBinding || !isAndroidImeHwKbdMode(hwKbdMode)) {
-            return false;
-        }
-        String mode = normalizeHwKbdImeWindowMode(hwKbdImeWindowMode);
-        if (HW_KBD_IME_WIN_MANUAL.equals(mode)) {
-            return true;
-        }
-        if (HW_KBD_IME_WIN_AUTO.equals(mode)) {
-            return autoImeDisabled || (!imeEnabled && (imeManual || imeHwX11 || !hasTextInput));
-        }
-        return false;
-    }
-
-    /**
-     * Keeps {@code imeManualOverride} active when {@code showSoftInput()} produces no visible IME
-     * window only in hardware-keyboard {@code direct} mode (where the override is needed to keep
-     * the Android {@code InputConnection} bound). In {@code android_ime} mode binding is already
-     * unsuppressed, so clearing the override avoids leaving the toggle button stuck active.
-     */
-    public static boolean shouldKeepManualOverrideWhenImeHidden(boolean hwKeyboardActive,
-                                                                String hwKbdMode) {
-        return hwKeyboardActive && !isAndroidImeHwKbdMode(hwKbdMode);
     }
 
     /**

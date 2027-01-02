@@ -26,7 +26,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
-import today.honkai.oronix.core.AppBuild;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.distro.Instance;
@@ -39,7 +38,7 @@ import today.honkai.oronix.portal.DocumentsLogic;
  * special files, or exposing ~/.ssh private keys.
  */
 public final class OronixDocumentsProvider extends DocumentsProvider {
-    public static final String AUTHORITY = AppBuild.PACKAGE_NAME + ".documents";
+    public static final String AUTHORITY = BuildConfig.APPLICATION_ID + ".documents";
 
     private static final long MAX_THUMB_BYTES = 64L * 1024L * 1024L;
     private static final int MAX_CREATE_COLLISIONS = 999;

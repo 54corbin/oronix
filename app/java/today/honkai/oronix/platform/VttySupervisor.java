@@ -2,14 +2,8 @@ package today.honkai.oronix.platform;
 
 import android.content.Context;
 import android.os.SystemClock;
-import android.system.Os;
-import android.system.OsConstants;
 import android.util.Log;
 import java.io.File;
-import java.nio.charset.StandardCharsets;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.PosixFs;
@@ -17,15 +11,9 @@ import today.honkai.oronix.core.PrefsStore;
 import today.honkai.oronix.usb.UsbToolsLogic;
 
 /**
- * Per-instance {@code oronix-usb-serial --vtty-daemon /run/oronix/vtty} supervisor with a
- * serialized single-owner lifecycle ({@link #startAndAwait(long)}, {@link #stop()},
- * {@link #restartIfAllowed(long)}, {@link #close()}), bounded exponential crash restart backoff
- * ({@code 250ms/500ms/1000ms/2000ms}), and kill-switch pause vs. permanent teardown isolation.
- *
- * <p>Lock order: {@code lifecycleLock} -&gt; {@code stateLock}. {@code stateLock} is a non-blocking
- * leaf lock safe on the main thread ({@link #markStopping()}, {@link #markClosing()});
- * {@code readLoop} signals {@code readerDone} before acquiring {@code lifecycleLock} so
- * {@link #stop()} and {@link #close()} waiting for process reap and reader exit can never deadlock.
+ * Serializes vtty launches and directory cleanup on lifecycleLock. A USB toggle can
+ * revoke a launch under stateLock without waiting for fork, exit or filesystem I/O.
+ * Readers release process I/O before competing for lifecycleLock to handle a crash.
  */
 final class VttySupervisor {
     private static final String TAG = "Oronix";
@@ -33,63 +21,8 @@ final class VttySupervisor {
     private static final long CRASH_UPTIME_RESET_MS = 10_000L;
     private static final long[] RESTART_BACKOFF_MS = { 250L, 500L, 1000L, 2000L };
     private static final long READY_POLL_MS = 25L;
-    private static final long NATURAL_REAP_GRACE_MS = 200L;
-    private static final long READER_JOIN_TIMEOUT_MS = 2_000L;
 
-    private static final class ProcessState {
-        final Context appCtx;
-        final String instanceId;
-        final int pid;
-        final long startElapsedMs;
-        final AtomicBoolean reaped = new AtomicBoolean(false);
-        final AtomicBoolean terminated = new AtomicBoolean(false);
-        final CountDownLatch readerDone = new CountDownLatch(1);
-        volatile boolean reapFinished;
-        volatile boolean exited;
-        volatile boolean userStopped;
-
-        ProcessState(Context appCtx, String instanceId, int pid) {
-            this.appCtx = appCtx;
-            this.instanceId = instanceId;
-            this.pid = pid;
-            this.startElapsedMs = SystemClock.elapsedRealtime();
-        }
-
-        void markUserStopped() {
-            userStopped = true;
-            if (pid > 0) ReliabilityMonitor.markUserKilledPid(pid);
-        }
-
-        boolean isDead() {
-            return terminated.get() || exited;
-        }
-
-        boolean awaitReaderDone(long timeoutMs) {
-            try {
-                return readerDone.await(Math.max(0L, timeoutMs), TimeUnit.MILLISECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return readerDone.getCount() == 0L;
-            }
-        }
-
-        void terminateAndAwaitReader() {
-            markUserStopped();
-            terminated.set(true);
-            if (pid > 0) {
-                if (reaped.compareAndSet(false, true)) {
-                    PtyBridge.killGroup(pid, true);
-                } else if (!reapFinished) {
-                    /* readLoop saw pipe EOF and entered waitPidDetailed(); allow brief natural exit,
-                     * otherwise terminate the process group without double-reaping the PID. */
-                    if (!awaitReaderDone(NATURAL_REAP_GRACE_MS) && !reapFinished) {
-                        PtyBridge.killGroup(pid, false);
-                    }
-                }
-            }
-            awaitReaderDone(READER_JOIN_TIMEOUT_MS);
-        }
-    }
+    private enum Phase { PAUSED, ACTIVE, PAUSING, CLOSED }
 
     private final Context appCtx;
     private final String instanceId;
@@ -99,11 +32,8 @@ final class VttySupervisor {
     private final Object lifecycleLock = new Object();
     private final Object stateLock = new Object();
 
-    private volatile ProcessState current;
-    private volatile boolean stopped = true;
-    private volatile boolean closed;
-    private volatile boolean spawnedAny;
-    private boolean closeCompleted;
+    private GuestProcess current;
+    private Phase phase = Phase.PAUSED;
     private long generation;
     private int consecutiveCrashes;
 
@@ -115,7 +45,7 @@ final class VttySupervisor {
         this.binds = binds != null ? binds.clone() : new String[0];
     }
 
-    static void cleanVttyDirContents(File vttyDir) {
+    private void cleanVttyDirContents() {
         if (vttyDir == null || !vttyDir.isDirectory() || PosixFs.isSymlink(vttyDir)) return;
         File[] children = vttyDir.listFiles();
         if (children == null) return;
@@ -124,252 +54,161 @@ final class VttySupervisor {
         }
     }
 
-    private static boolean isUnixSocketPresent(File f) {
-        if (f == null) return false;
-        try {
-            return OsConstants.S_ISSOCK(Os.lstat(f.getPath()).st_mode);
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    private static boolean areSocketsReady(File vttyDir) {
-        if (vttyDir == null) return false;
-        return isUnixSocketPresent(new File(vttyDir, "ctl"))
-            && isUnixSocketPresent(new File(vttyDir, "data"));
-    }
-
-    boolean hadSpawnAttempt() {
-        return spawnedAny;
-    }
-
-    boolean isClosed() {
-        return closed;
+    private boolean areSocketsReady() {
+        return PosixFs.isSocketNoFollow(new File(vttyDir, "ctl"))
+            && PosixFs.isSocketNoFollow(new File(vttyDir, "data"));
     }
 
     int activePid() {
-        ProcessState cur = current;
-        return (cur != null && !cur.isDead() && cur.pid > 0) ? cur.pid : -1;
+        synchronized (stateLock) {
+            return current != null && active(current) ? current.pid() : -1;
+        }
     }
 
     boolean startAndAwait(long timeoutMs) {
         return startOrRestart(timeoutMs, false);
     }
 
-    /**
-     * Re-starts {@code vtty-daemon} after a global USB pause ({@link #stop()}) if this supervisor
-     * has not been permanently {@link #close()}d and global USB Bridge is currently enabled.
-     */
     boolean restartIfAllowed(long timeoutMs) {
         return startOrRestart(timeoutMs, true);
     }
 
     private boolean startOrRestart(long timeoutMs, boolean resetBackoff) {
-        if (closed || vttyDir == null || rootfs == null || !rootfs.isDirectory()) return false;
         long deadline = SystemClock.elapsedRealtime() + Math.max(0L, timeoutMs);
-        ProcessState ps;
-        long myGen;
+        GuestProcess process;
         synchronized (lifecycleLock) {
-            if (closed) return false;
-            if (appCtx != null && !PrefsStore.isUsbBridgeEnabled(appCtx)) return false;
-
-            ProcessState existing = null;
-            long existingGen = 0L;
-            ProcessState stale = null;
+            if (vttyDir == null || rootfs == null || !rootfs.isDirectory()
+                    || !PrefsStore.isUsbBridgeEnabled(appCtx)) return false;
+            long attempt;
+            GuestProcess stale;
             synchronized (stateLock) {
-                if (closed) return false;
-                if (!stopped && current != null && !current.isDead() && !current.userStopped) {
-                    existing = current;
-                    existingGen = generation;
+                if (phase == Phase.CLOSED) return false;
+                process = current != null && active(current) ? current : null;
+                if (process == null) {
+                    phase = Phase.ACTIVE;
+                    generation++;
+                    stale = detachLocked();
                 } else {
-                    stale = current;
-                    current = null;
-                    if (stale != null) stale.markUserStopped();
+                    stale = null;
                 }
+                attempt = generation;
             }
-
-            if (existing != null) {
-                ps = existing;
-                myGen = existingGen;
-            } else {
-                if (stale != null) {
-                    stale.terminateAndAwaitReader();
-                    cleanVttyDirContents(vttyDir);
-                }
-                synchronized (stateLock) {
-                    if (closed) return false;
-                    if (appCtx != null && !PrefsStore.isUsbBridgeEnabled(appCtx)) return false;
-                    stopped = false;
-                    if (resetBackoff) {
-                        consecutiveCrashes = 0;
-                    }
-                    myGen = ++generation;
-                }
-                ps = spawnLocked(myGen);
+            if (process == null) {
+                retire(stale);
+                if (resetBackoff) consecutiveCrashes = 0;
+                process = spawnLocked(attempt);
             }
         }
-        return ps != null && awaitSockets(ps, myGen, deadline);
+        return process != null && awaitSockets(process, deadline);
     }
 
-    private boolean awaitSockets(ProcessState ps, long expectedGen, long deadlineElapsedMs) {
+    private boolean active(GuestProcess process) {
+        return phase == Phase.ACTIVE && current == process && !process.hasExited();
+    }
+
+    private boolean awaitSockets(GuestProcess process, long deadline) {
         while (true) {
+            boolean ready = areSocketsReady();
             synchronized (stateLock) {
-                if (closed || stopped || generation != expectedGen || ps.isDead()) {
-                    return false;
-                }
-            }
-            if (areSocketsReady(vttyDir)) {
-                synchronized (stateLock) {
-                    return !closed && !stopped && generation == expectedGen && !ps.isDead();
-                }
-            }
-            long rem = deadlineElapsedMs - SystemClock.elapsedRealtime();
-            if (rem <= 0L) return false;
-            long waitMs = Math.min(READY_POLL_MS, rem);
-            synchronized (stateLock) {
-                if (closed || stopped || generation != expectedGen || ps.isDead()) {
-                    return false;
-                }
+                if (!active(process)) return false;
+                if (ready) return true;
+                long remaining = deadline - SystemClock.elapsedRealtime();
+                if (remaining <= 0) return false;
                 try {
-                    stateLock.wait(waitMs);
+                    stateLock.wait(Math.min(READY_POLL_MS, remaining));
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    return !closed && !stopped && generation == expectedGen && !ps.isDead()
-                        && areSocketsReady(vttyDir);
+                    return false;
                 }
             }
         }
     }
 
-    private ProcessState spawnLocked(long expectedGen) {
+    private GuestProcess spawnLocked(long attempt) {
         synchronized (stateLock) {
-            if (closed || stopped || generation != expectedGen) return null;
+            if (phase != Phase.ACTIVE || generation != attempt) return null;
         }
-        if (vttyDir == null || rootfs == null || !rootfs.isDirectory()) return null;
+        if (!PrefsStore.isUsbBridgeEnabled(appCtx)) return null;
         if (!PosixFs.ensurePrivateDirNoFollow(vttyDir, 0700)) {
             Log.w(TAG, "Failed to prepare vtty directory for " + instanceId);
             return null;
         }
-        cleanVttyDirContents(vttyDir);
+        cleanVttyDirContents();
 
-        /* Run vtty-daemon with fakeRoot=true so it can manage /run/oronix/vtty even in
-         * non-root (--ro-root) instances while keeping /run/oronix/vtty unwritable to user apps. */
+        // Only the daemon gets fake root. The bind stays read-only in non-root guest apps.
         GuestLaunchSpec spec = GuestLaunchSpec.forDirect(rootfs.getAbsolutePath(), binds, true, "");
-        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnDirectPipe(
-            appCtx, spec, UsbToolsLogic.buildVttyDaemonArgv(), null, null);
-        if (proc == null) {
-            Log.w(TAG, "Failed to spawn vtty-daemon for " + instanceId);
-            AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, LOG_SOURCE,
-                "Failed to spawn vtty-daemon");
-            return null;
-        }
-        spawnedAny = true;
-        ProcessState ps = new ProcessState(appCtx, instanceId, proc.pid);
-        int pipeFd = proc.fd;
-        boolean aborted;
-        synchronized (stateLock) {
-            aborted = closed || stopped || generation != expectedGen;
-            if (aborted) {
-                ps.markUserStopped();
-                ps.terminated.set(true);
-            } else {
-                current = ps;
-            }
-        }
-        if (aborted) {
-            PtyBridge.closeFd(pipeFd);
-            if (ps.pid > 0 && ps.reaped.compareAndSet(false, true)) {
-                PtyBridge.killGroup(ps.pid, true);
-            }
-            ps.reapFinished = true;
-            ps.exited = true;
-            ps.readerDone.countDown();
-            cleanVttyDirContents(vttyDir);
-            return null;
-        }
-        String shortId = instanceId != null && instanceId.length() > 8
-            ? instanceId.substring(0, 8) : (instanceId != null ? instanceId : "");
-        Thread reader = new Thread(() -> readLoop(ps, pipeFd), "Vtty-" + shortId);
-        reader.setDaemon(true);
-        reader.start();
-        return ps;
-    }
-
-    private void readLoop(ProcessState ps, int pipeFd) {
-        byte[] buf = new byte[2048];
-        StringBuilder lineBuf = new StringBuilder();
-        StringBuilder tail = new StringBuilder();
-        long detailed = 0L;
+        GuestProcess child = null;
         try {
-            int n;
-            while ((n = PtyBridge.readFd(pipeFd, buf)) > 0) {
-                lineBuf.append(new String(buf, 0, n, StandardCharsets.UTF_8));
-                int nl;
-                while ((nl = lineBuf.indexOf("\n")) >= 0) {
-                    String line = lineBuf.substring(0, nl).trim();
-                    lineBuf.delete(0, nl + 1);
-                    if (line.isEmpty()) continue;
-                    AppLogStore.append(instanceId, AppLogStore.CAT_APP, LOG_SOURCE, line);
-                    if (tail.length() > 1500) tail.delete(0, tail.length() - 900);
-                    if (tail.length() > 0) tail.append('\n');
-                    tail.append(line);
-                }
+            child = GuestProcessLauncher.spawnDirectPipe(
+                appCtx, spec, UsbToolsLogic.buildVttyDaemonArgv(), null, null);
+            if (child == null) {
+                Log.w(TAG, "Failed to spawn vtty-daemon for " + instanceId);
+                AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, LOG_SOURCE,
+                    "Failed to spawn vtty-daemon");
+                return null;
+            }
+            GuestProcess process = child;
+            long start = SystemClock.elapsedRealtime();
+            Thread reader = new Thread(() -> readLoop(process, start), "Vtty-" + instanceId);
+            reader.setDaemon(true);
+            reader.start();
+        } catch (Throwable failure) {
+            if (child != null) child.close();
+            cleanVttyDirContents();
+            throw failure;
+        }
+        // The reader owns I/O now. A pause can revoke this attempt during fork
+        // or reader startup, before the child becomes visible to PID lookups.
+        try {
+            if (!PrefsStore.isUsbBridgeEnabled(appCtx)) return null;
+            synchronized (stateLock) {
+                if (phase != Phase.ACTIVE || generation != attempt) return null;
+                current = child;
+                return child;
             }
         } finally {
-            PtyBridge.closeFd(pipeFd);
-            if (ps.pid > 0 && ps.reaped.compareAndSet(false, true)) {
-                detailed = PtyBridge.waitPidDetailed(ps.pid);
-            }
-            ps.reapFinished = true;
-            ps.exited = true;
-            synchronized (stateLock) {
-                stateLock.notifyAll();
-            }
-            /* Release stop()/close() waiters BEFORE acquiring lifecycleLock below. */
-            ps.readerDone.countDown();
-        }
-
-        int rc = PtyBridge.exitCodeOf(detailed);
-        boolean unexpected;
-        long restartDelayMs = -1L;
-        long crashGen = 0L;
-        synchronized (stateLock) {
-            unexpected = !ps.userStopped && !ps.terminated.get()
-                && !stopped && !closed && current == ps;
-            if (unexpected) {
-                restartDelayMs = recordCrashBackoffLocked(ps, rc);
-                crashGen = generation;
-            }
-        }
-
-        if (unexpected && rc == 137 && !ReliabilityMonitor.wasRecentlyUserKilled(ps.pid)) {
-            ReliabilityMonitor.recordSigkill(ps.appCtx, "oronix-usb-serial", instanceId,
-                detailed, false, false, tail.toString());
-        }
-
-        if (!unexpected) return;
-
-        synchronized (lifecycleLock) {
-            boolean stillCurrent;
-            synchronized (stateLock) {
-                stillCurrent = !closed && !stopped && current == ps && generation == crashGen;
-                if (stillCurrent) {
-                    current = null;
-                }
-            }
-            if (stillCurrent) {
-                cleanVttyDirContents(vttyDir);
-            }
-        }
-
-        if (restartDelayMs > 0L) {
-            respawnAfterBackoff(crashGen, restartDelayMs);
+            if (current != child) retire(child);
         }
     }
 
-    private long recordCrashBackoffLocked(ProcessState ps, int rc) {
+    private void readLoop(GuestProcess process, long start) {
+        StringBuilder tail = new StringBuilder();
+        try {
+            process.readLines(line -> {
+                AppLogStore.append(instanceId, AppLogStore.CAT_APP, LOG_SOURCE, line);
+                if (tail.length() > 1500) tail.delete(0, tail.length() - 900);
+                if (tail.length() > 0) tail.append('\n');
+                tail.append(line);
+            });
+        } finally {
+            long detailed = process.awaitExit();
+            onExit(process, start, detailed, tail);
+        }
+    }
+
+    private void onExit(GuestProcess process, long start, long detailed, StringBuilder tail) {
+        long attempt;
+        long delay;
+        int rc = PtyBridge.exitCodeOf(detailed);
+        synchronized (lifecycleLock) {
+            synchronized (stateLock) {
+                if (current != process || phase != Phase.ACTIVE) return;
+                detachLocked();
+                attempt = generation;
+            }
+            cleanVttyDirContents();
+            delay = recordCrashBackoffLocked(start, rc);
+        }
+        if (rc == 137 && !ReliabilityMonitor.wasRecentlyUserKilled(process.pid())) {
+            ReliabilityMonitor.recordSigkill(appCtx, "oronix-usb-serial", instanceId,
+                detailed, false, false, tail.toString());
+        }
+        if (delay > 0) respawnAfterBackoff(attempt, delay);
+    }
+
+    private long recordCrashBackoffLocked(long start, int rc) {
         long now = SystemClock.elapsedRealtime();
-        long uptimeMs = Math.max(0L, now - ps.startElapsedMs);
+        long uptimeMs = Math.max(0L, now - start);
         if (uptimeMs >= CRASH_UPTIME_RESET_MS) {
             consecutiveCrashes = 1;
         } else {
@@ -391,103 +230,73 @@ final class VttySupervisor {
         return -1L;
     }
 
-    private void respawnAfterBackoff(long crashGen, long delayMs) {
-        long targetElapsed = SystemClock.elapsedRealtime() + delayMs;
+    private void respawnAfterBackoff(long attempt, long delayMs) {
+        long target = SystemClock.elapsedRealtime() + delayMs;
         synchronized (stateLock) {
-            while (!closed && !stopped && generation == crashGen) {
-                long rem = targetElapsed - SystemClock.elapsedRealtime();
-                if (rem <= 0L) break;
+            while (phase == Phase.ACTIVE && generation == attempt) {
+                long remaining = target - SystemClock.elapsedRealtime();
+                if (remaining <= 0) break;
                 try {
-                    stateLock.wait(rem);
+                    stateLock.wait(remaining);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     return;
                 }
             }
-            if (closed || stopped || generation != crashGen) return;
+            if (phase != Phase.ACTIVE || generation != attempt) return;
         }
         synchronized (lifecycleLock) {
-            synchronized (stateLock) {
-                if (closed || stopped || generation != crashGen) return;
-                if (current != null && !current.isDead()) return;
-            }
-            if (appCtx != null && !PrefsStore.isUsbBridgeEnabled(appCtx)) return;
-            spawnLocked(crashGen);
+            spawnLocked(attempt);
         }
     }
 
-    /** Non-blocking pause signal safe to invoke on the main thread before async {@link #stop()}. */
     long markStopping() {
         synchronized (stateLock) {
-            if (closed) return generation;
-            stopped = true;
-            generation++;
-            ProcessState cur = current;
-            if (cur != null) cur.markUserStopped();
-            stateLock.notifyAll();
+            if (phase == Phase.ACTIVE) {
+                phase = Phase.PAUSING;
+                generation++;
+                stateLock.notifyAll();
+            }
             return generation;
         }
     }
 
-    /**
-     * Pauses {@code vtty-daemon} (global USB switch turned OFF while the instance keeps running):
-     * waits for process reap, reader exit, and {@code <vttyDir>} cleanup before releasing
-     * {@code lifecycleLock}, while allowing later {@link #restartIfAllowed(long)}.
-     */
-    void stop() {
-        markStopping();
+    void stopIfGeneration(long attempt) {
         synchronized (lifecycleLock) {
-            if (closed) return;
-            stopLocked(false);
-        }
-    }
-
-    /** Completes a pause initiated by {@link #markStopping()} unless a newer start superseded it. */
-    void stopIfGeneration(long expectedGen) {
-        synchronized (lifecycleLock) {
+            GuestProcess old;
             synchronized (stateLock) {
-                if (closed || generation != expectedGen) return;
+                if (phase != Phase.PAUSING || generation != attempt) return;
+                phase = Phase.PAUSED;
+                old = detachLocked();
             }
-            stopLocked(false);
+            if (old == null) cleanVttyDirContents();
+            else retire(old);
         }
     }
 
-    /** Non-blocking permanent pre-close signal safe on the main thread before {@link #close()}. */
-    void markClosing() {
-        synchronized (stateLock) {
-            closed = true;
-            stopped = true;
-            generation++;
-            ProcessState cur = current;
-            if (cur != null) cur.markUserStopped();
-            stateLock.notifyAll();
-        }
-    }
-
-    /** Permanently terminates {@code vtty-daemon}, awaits reap/reader exit, and wipes {@code <vttyDir>}. */
     void close() {
-        markClosing();
+        synchronized (stateLock) {
+            phase = Phase.CLOSED;
+            stateLock.notifyAll();
+        }
         synchronized (lifecycleLock) {
-            if (closeCompleted) return;
-            stopLocked(true);
-            closeCompleted = true;
+            GuestProcess old;
+            synchronized (stateLock) { old = detachLocked(); }
+            retire(old);
         }
     }
 
-    private void stopLocked(boolean permanent) {
-        ProcessState old;
-        synchronized (stateLock) {
-            stopped = true;
-            if (permanent) closed = true;
-            generation++;
-            old = current;
-            current = null;
-            if (old != null) old.markUserStopped();
-            stateLock.notifyAll();
-        }
-        if (old != null) {
-            old.terminateAndAwaitReader();
-        }
-        cleanVttyDirContents(vttyDir);
+    private GuestProcess detachLocked() {
+        GuestProcess old = current;
+        current = null;
+        stateLock.notifyAll();
+        return old;
+    }
+
+    private void retire(GuestProcess old) {
+        if (old == null) return;
+        if (old.requestStop()) ReliabilityMonitor.markUserKilledPid(old.pid());
+        old.awaitCompletion();
+        cleanVttyDirContents();
     }
 }

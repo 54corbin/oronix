@@ -1,27 +1,22 @@
 package today.honkai.oronix.platform;
 
 import java.io.File;
-import today.honkai.oronix.PulseServer;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.PosixFs;
 
-/** Read the current display, PulseAudio port and runtime markers for each launch. */
+/** Resolve the live X11 display and GPU files for a session shell. */
 final class GuestEnvProbe {
     private GuestEnvProbe() {}
 
     static String[] buildLaunchEnv(GuestLaunchSpec spec) {
-        if (spec == null || !spec.valid) return null;
+        if (spec == null || !spec.valid || spec.endpoints == null) return null;
         String rtDir = spec.runtimeHostDir;
-        boolean hasRt = rtDir != null;
-        String pulseServer = GuestEnvBuilder.formatPulseServer(PulseServer.port(), hasRt);
-        boolean hasBus = false;
         boolean hasWlDmabuf = false;
         String xdisplay = "";
-        if (hasRt) {
-            hasBus = PosixFs.isSocketNoFollow(new File(rtDir, "bus"));
+        if (rtDir != null) {
             hasWlDmabuf = PosixFs.isRegularFileNoFollow(new File(rtDir, GuestConfigLogic.WL_DMABUF_MARKER));
-            if (spec.displaySource != null) {
-                xdisplay = GuestEnvBuilder.parseXwaylandDisplay(spec.displaySource.get());
+            if (spec.endpoints.displaySource != null) {
+                xdisplay = GuestEnvBuilder.parseXwaylandDisplay(spec.endpoints.displaySource.get());
             }
         }
 
@@ -34,6 +29,6 @@ final class GuestEnvProbe {
                 vkIcd = GuestEnvBuilder.resolveSpawnVkIcd(rawIcd, hasCustom, hasWlDmabuf);
             }
         }
-        return GuestEnvBuilder.build(spec, System.getenv(), pulseServer, hasBus, xdisplay, vkIcd);
+        return GuestEnvBuilder.build(spec, System.getenv(), xdisplay, vkIcd);
     }
 }

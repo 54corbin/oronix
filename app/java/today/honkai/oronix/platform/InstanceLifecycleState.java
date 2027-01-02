@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
@@ -33,6 +34,40 @@ public final class InstanceLifecycleState<T> {
     }
 
     private final Map<String, Slot<T>> slots = new LinkedHashMap<>();
+
+    // Only unbound commands live here. An intent identifies its own request, never a
+    // bucket of waiters for the same ID. Binding moves the entry into one SessionTasks.
+    private final Map<Integer, SessionTasks.Request> pending = new LinkedHashMap<>();
+    private int nextToken = 1;
+
+    synchronized <R extends SessionTasks.Request> R submit(R request) {
+        if (request.token != 0) throw new IllegalStateException("Request already submitted");
+        request.token = nextToken++;
+        pending.put(request.token, request);
+        return request;
+    }
+
+    synchronized boolean drop(SessionTasks.Request request) {
+        return pending.remove(request.token, request);
+    }
+
+    synchronized <R extends SessionTasks.Request> R pending(int token, Class<R> type) {
+        SessionTasks.Request r = pending.get(token);
+        return type.isInstance(r) ? type.cast(r) : null;
+    }
+
+    synchronized <R extends SessionTasks.Task> List<R> waiting(Class<R> type) {
+        List<R> result = new ArrayList<>();
+        for (SessionTasks.Request r : pending.values()) if (type.isInstance(r)) result.add(type.cast(r));
+        return result;
+    }
+
+    /** Includes detached owners until teardown finishes, e.g. to protect their PTY PIDs. */
+    synchronized List<T> snapshotOwned() {
+        List<T> owned = new ArrayList<>();
+        for (Slot<T> slot : slots.values()) if (slot.session != null) owned.add(slot.session);
+        return owned;
+    }
 
     public synchronized State state(String id) {
         Slot<T> slot = slots.get(id);
@@ -105,6 +140,30 @@ public final class InstanceLifecycleState<T> {
             if (session != null) detached.add(session);
         }
         return detached;
+    }
+
+    interface StopBatch<T> extends Runnable {
+        void signal(T session);
+    }
+
+    /** Detach on receipt to cancel in-flight work. Only the original worker can
+     * also drain starts queued ahead of STOP. Later commands are behind it in FIFO. */
+    void scheduleStop(String id, Executor worker, BooleanSupplier active, StopBatch<T> batch) {
+        detach(id).forEach(batch::signal);
+        worker.execute(() -> {
+            List<T> earlier;
+            synchronized (this) {
+                earlier = active.getAsBoolean() ? detach(id) : Collections.emptyList();
+            }
+            earlier.forEach(batch::signal);
+            batch.run();
+        });
+    }
+
+    private synchronized List<T> detach(String id) {
+        if (id == null) return beginStopAll();
+        T session = beginStop(id);
+        return session == null ? Collections.emptyList() : Collections.singletonList(session);
     }
 
     /** Invalidate the service and its in-flight starts under the same lock as commitStart. */

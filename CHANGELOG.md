@@ -16,6 +16,54 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - 点顶部箭头展开工具栏，选「布局」调整按钮位置、大小和不透明度。标准手柄和 Minecraft 专属手柄的横竖屏布局分别保存在本机。
   - Minecraft Java 版专属手柄用动作名称替代 ABXY，支持物品栏 1 至 9 直选。默认全屏滑动转向，可滑过任意按钮。菜单中滑到目标后点「确定」即可单击。无加速滑动和浮动视角摇杆均支持三档速度。
   - 两种视角模式下，在空白处单指长按可攻击或挖掘，按住滑动可转向，松手即停。改用双指上下滑动可滚动菜单或切换快捷栏。
+
+#### Bug 修复
+- 修复发布版投屏时点击手机手柄图标导致应用闪退的问题
+- 修复投屏时手机手柄无法操作原版 Minecraft Java 版的问题
+  - 识别到游戏窗口时自动切换为键鼠输入。也可展开工具栏点 **Minecraft** 手动切换，使用手柄模组时可切回标准手柄。
+- 修复 USB 授权等待可能提前中断、关闭伴侣后旧请求仍在等待的问题
+  - USB 和 Android API 会在关闭时取消等待中的请求。API 断连时由请求线程回复 Linux 应用，避免阻塞界面
+  - USB 连接时先读取设备列表，避免设置页短暂显示没有设备
+  - KeyBridge 切换窗口时不再重复验包。重新连接及导入键盘设置后同步当前窗口与快捷键规则
+- 修复终端和应用启动时可能收到无效显示地址或其他实例音频端口的问题
+  - 自定义整个 `/run/user/0` 时不再启动内置图形和音频服务或挂载 GPU 垫片。仅当运行目录可用且明确绑定了 `wayland-0` 时才自动设置显示地址
+  - 自定义运行目录或单独绑定 `/run/user/0/bus` 时，由用户配置会话总线。内置文件选择器沿用所属会话的显示设置
+
+### English
+
+#### Improved
+- Oronix now hides the status and navigation bars by default throughout the app. Swipe from an edge to reveal them briefly.
+  - **Window & Display → System Bars** (formerly **Status Bar**) now defaults to **Always Hide**. Existing selections still apply. Android controls the bars in multi-window mode.
+- The fullscreen phone gamepad now supports custom layouts during projection.
+  - Tap the top arrow and choose **Layout** to move buttons, resize them or change their opacity. Each gamepad saves its portrait and landscape layouts separately on the phone.
+  - Minecraft Java Edition replaces ABXY with named actions and adds hotbar slots 1 to 9. Swipe anywhere, even across buttons, to look around. In menus, move the pointer and tap **Confirm** to click. Both swipe (default, no acceleration) and floating stick modes offer three speeds.
+  - In either mode, press and hold an empty area to attack or mine. Drag to turn and release to stop. Switch to a two-finger vertical swipe to scroll menus or change hotbar slots.
+
+#### Fixed
+- Fixed a crash when opening the phone gamepad during projection in release builds
+- Fixed the projected phone gamepad not controlling vanilla Minecraft Java Edition
+  - Recognized game windows automatically use keyboard and mouse input. Open the toolbar and tap **Minecraft** to switch manually or return to standard controller input for mods.
+- Fixed USB permission prompts ending early and requests lingering after a bridge was disabled
+  - Disabling USB or Android API cancels pending requests. API workers reply to Linux apps on disconnect without blocking the UI
+  - USB reads the device list before reporting a connection so Settings no longer briefly shows an empty list
+  - KeyBridge avoids repeated package checks on window changes and syncs the current window and shortcut rules after reconnecting or importing keyboard settings
+- Fixed terminals and apps receiving an unavailable display address or another instance’s audio port
+  - Binding a custom `/run/user/0` no longer starts built-in graphics or audio services or mounts GPU shims. Automatic display setup requires a usable runtime and a `wayland-0` socket bind
+  - Users manage the session bus when binding their own runtime or `/run/user/0/bus`. The native file chooser inherits the session’s display settings
+
+## v0.7.1 (2026-12-31)
+
+### 中文
+
+#### 新增功能
+- 长按悬浮键盘按钮可打开菜单，用于显示或隐藏键盘、切换 Android 输入法
+- 新增输入法状态调试浮层，可在 **设置 → 性能浮窗 → 调试** 中开启
+  - 在窗口上显示输入法状态、最近事件和应用上报的光标位置，并以 `OronixIme` 标签写入 logcat
+
+#### 优化改进
+- 内置 Wayland 合成器改用 libwayland-server 和 wlroots，改善多窗口应用的显示与输入体验
+  - 弹窗和子窗口按应用已提交的布局显示并接收输入，固定尺寸对话框按当前缩放比例居中
+  - 图形服务首次启动失败时仍可使用命令行。已运行的服务意外退出后，启动图形应用或新建终端可触发恢复
 - Android 文件选择器改为只用于打开文件，保存与选目录始终使用 Linux 对话框
   - 已挂载的文件直接使用真实路径，其他文件生成真正只读的临时副本，直接保存会报错而不再静默丢失
   - 未安装 `zenity` 或 `kdialog` 时保存会失败并提示；**设置 → 文件选择** 会列出缺少对话框的实例
@@ -25,11 +73,27 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - D-Bus 启动时由会话层按已解析的 GPU 配置与实例结构化 `extraEnv` 一次性下发激活环境（剥离 `LD_PRELOAD`，图形子进程按需动态恢复 Zink 垫片），不再执行 `~/.config/oronix/profile.sh`；`unset` 仅省略激活快照中的变量，不清除守护进程已继承的基础环境
 - 解耦 Janux 与 Oronix 启动策略：初始环境、伪装 root、共享状态目录与 x86_64 Box64 解释器改由启动侧显式传入
   - 统一由 `GuestLaunchSpec` 与 `JanuxArgvBuilder` 构造启动参数与过滤后的宿主环境，Janux 默认使用真实凭据并通过 `--fake-root`、`--state-dir`、`--try-cwd`、`--binfmt` 显式配置（移除旧版 `ORONIX_BINFMT_*` 覆写）
+- 向 Android 输入法上报文本光标位置，使用实体键盘时候选窗会跟随光标
+  - 需要输入法主动请求光标位置，已在 Fcitx5 上验证。应用还没上报光标时，候选窗的位置由输入法决定
 
 #### Bug 修复
-- 修复发布版投屏时点击手机手柄图标导致应用闪退的问题
-- 修复投屏时手机手柄无法操作原版 Minecraft Java 版的问题
-  - 识别到游戏窗口时自动切换为键鼠输入。也可展开工具栏点 **Minecraft** 手动切换，使用手柄模组时可切回标准手柄。
+- 修复软键盘开合导致 VSCodium 等 Wayland 应用的菜单一闪即关的问题
+  - 无根窗口默认使用“光标避让”，保持应用窗口尺寸不变。Android 11 及以上系统会在键盘遮住应用上报的光标时向上平移画面。应用还没上报光标时，先按刚点按的那一行避让。已选的“压缩窗口”和“悬浮覆盖”继续生效
+  - 收起键盘后，点按菜单或工具栏不会再触发自动重弹。再次点按输入框或使用悬浮按钮可重新打开键盘。部分应用在点按已聚焦的输入框时不会再次请求键盘，此时请用悬浮按钮
+  - 切换输入框时，旧输入框排队中的文本、回车和退格不会再送到新输入框
+- 修复编辑过程中切换 Android 输入法后无法继续输入的问题
+- 修复下拉通知栏或出现系统弹窗时 Linux 应用丢失键盘焦点的问题
+  - 返回后软键盘和输入状态保持不变。按住修饰键时切走，不会留下卡住的修饰键
+- 修复取消启动后应用仍可能运行、重启实例后旧终端可能重复执行脚本的问题
+  - 应用在排队或准备期间就能取消。停止实例会等待终端、应用和桌面窗口管理器清理完成，旧终端和桌面的延迟回调不会附着到新会话
+  - 终端和应用保留真实退出码。图形应用启动器退出后，即使后台进程仍在写日志，也会及时报告退出结果
+- 修复桌面拖放和文件选择在实例停止或重启时的清理问题
+  - 拖入文件时，即使来源应用迟迟不返回数据，也能停止桌面和实例
+  - 取消 Android 文件选择后，未完成的副本不会写入重启后的实例。D-Bus 意外退出时，已交付的只读副本会保留到实例停止
+- 修复 Wayland 窗口在自定尺寸模式下最大化或全屏时显示区域偏小的问题
+  - 可用区域变化时同步更新窗口布局和输入坐标。桌面窗口管理器重连后会重新收到仍有效的最大化和全屏请求
+- 修复在 Wayland 应用中复制后立即切换窗口，目标应用可能收不到新内容的问题
+  - 原应用可凭聚焦时最后一次按下事件的序号完成一次延迟复制。若剪贴板已更新或清空，旧请求会失效
 - 修复带 `:ro`、`:rw` 或使用 `/sdcard` 等别名的挂载目录返回错误路径或多余副本的问题
 - 修复多路径自定义软件 Vulkan ICD 丢失配置及 `VK_DRIVER_FILES` 空值误回退的问题
   - 分离 Vulkan ICD 导出与 Zink 垫片加载：冒号分隔的多路径自定义软件 ICD 完整保留且不启用 Zink，托管硬件驱动仅在启用 `wl-dmabuf` 时加载垫片
@@ -45,13 +109,15 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
 
 ### English
 
+#### Added
+- Hold the floating keyboard button to open a menu for showing or hiding the keyboard and switching the Android input method
+- Added an input method debug overlay under **Settings → Performance HUD → Debugging**
+  - Shows the IME state, recent events and the caret reported by the app on top of the window, and writes them to logcat under the `OronixIme` tag
+
 #### Improved
-- Oronix now hides the status and navigation bars by default throughout the app. Swipe from an edge to reveal them briefly.
-  - **Window & Display → System Bars** (formerly **Status Bar**) now defaults to **Always Hide**. Existing selections still apply. Android controls the bars in multi-window mode.
-- The fullscreen phone gamepad now supports custom layouts during projection.
-  - Tap the top arrow and choose **Layout** to move buttons, resize them or change their opacity. Each gamepad saves its portrait and landscape layouts separately on the phone.
-  - Minecraft Java Edition replaces ABXY with named actions and adds hotbar slots 1 to 9. Swipe anywhere, even across buttons, to look around. In menus, move the pointer and tap **Confirm** to click. Both swipe (default, no acceleration) and floating stick modes offer three speeds.
-  - In either mode, press and hold an empty area to attack or mine. Drag to turn and release to stop. Switch to a two-finger vertical swipe to scroll menus or change hotbar slots.
+- The built-in Wayland compositor now uses libwayland-server and wlroots for window layout and input handling
+  - Popups and subsurfaces receive input at their committed positions. Fixed-size dialogs stay centered at the current display scale
+  - The command line remains available if graphics startup fails. If the compositor exits unexpectedly, launching a graphical app or opening a new terminal can restart it
 - The Android file picker now only opens files; saving and folder selection always use a Linux dialog
   - Mounted files keep their real path and other files become truly read-only temporary copies, so saving over one reports an error instead of silently losing edits
   - Saving fails with a notice when neither `zenity` nor `kdialog` is installed; **Settings → File Dialogs** lists the affected instances
@@ -61,11 +127,27 @@ For older releases (`v0.3.0` – `v0.5.10`), see [`docs/changelogs/v0.3-v0.5.md`
   - Pushes a startup D-Bus activation snapshot from the session's resolved GPU config and structured instance `extraEnv` (stripping `LD_PRELOAD` while graphical children load the Zink shim dynamically), skipping `~/.config/oronix/profile.sh`; `unset` omits keys from the snapshot without clearing base vars inherited by `dbus-daemon`
 - Decouple Janux from Oronix launch policy by passing initial environment, fake root, shared state dir, and x86_64 Box64 binfmt explicitly
   - Unifies launch inputs and filtered host environment construction in `GuestLaunchSpec` and `JanuxArgvBuilder`, while Janux defaults to real credentials and accepts explicit `--fake-root`, `--state-dir`, `--try-cwd`, and `--binfmt` options (removing legacy `ORONIX_BINFMT_*` overrides)
+- The text cursor position is now reported to the Android IME, so candidate windows follow the cursor when typing on a physical keyboard
+  - The IME has to ask for cursor updates; verified with Fcitx5. Until the app reports a cursor, the IME decides where its candidate window goes
 
 #### Fixed
-- Fixed a crash when opening the phone gamepad during projection in release builds
-- Fixed the projected phone gamepad not controlling vanilla Minecraft Java Edition
-  - Recognized game windows automatically use keyboard and mouse input. Open the toolbar and tap **Minecraft** to switch manually or return to standard controller input for mods.
+- Fixed menus closing immediately in Wayland apps such as VSCodium when the on-screen keyboard opens or closes
+  - Rootless windows now default to **Pan to Cursor**, which keeps the window size stable. On Android 11 and later, the view moves up when the keyboard covers a text cursor reported by the app. Until the app reports one, the view moves for the line you tapped. Saved **Resize Window** and **Overlay** selections still apply
+  - After dismissing the keyboard, tapping a menu or toolbar no longer brings it back. Tap the text field again or use the floating button to reopen it. Some apps do not ask for the keyboard again when you tap a field that already has focus; use the button there
+  - Switching fields discards queued text, Enter and Backspace from the previous field
+- Fixed typing no longer working after switching the Android input method while editing
+- Fixed Linux apps losing keyboard focus when the notification shade or a system dialog opens
+  - The on-screen keyboard and text input state are unchanged on return. A modifier held while switching away does not stay stuck
+- Fixed apps starting after cancellation and old terminal windows rerunning scripts after an instance restart
+  - Apps can be cancelled while queued or preparing to start. Instance shutdown waits for terminal, app and desktop window manager cleanup. Delayed terminal and desktop callbacks cannot attach to the next session
+  - Terminals and apps retain their actual exit codes. GUI launchers report exit promptly even when a background process keeps writing logs
+- Fixed file transfer cleanup when stopping or restarting an instance
+  - A stalled file provider during a desktop drop no longer blocks desktop or instance shutdown
+  - Cancelling the Android file picker prevents unfinished copies from reaching a restarted instance. Delivered read-only copies remain available until instance shutdown if D-Bus exits unexpectedly
+- Fixed Wayland windows appearing too small when maximized or fullscreen in client-sized modes
+  - Window layout and input coordinates now track changes to the available area. A reconnecting desktop window manager receives outstanding maximize and fullscreen requests
+- Fixed copies getting lost when switching Wayland apps immediately after copying
+  - The source app can finish one delayed copy using the serial of its last press while focused. Updating or clearing the clipboard invalidates the pending copy
 - Fixed wrong paths or needless copies for mounts that use `:ro`, `:rw` or aliases such as `/sdcard`
 - Fixed custom multi-path software Vulkan ICD configs being dropped and empty `VK_DRIVER_FILES` falling back unexpectedly
   - Separates Vulkan ICD export from Zink shim loading so colon-separated custom software ICDs stay intact without enabling Zink, and managed hardware drivers preload the shim only when `wl-dmabuf` is active

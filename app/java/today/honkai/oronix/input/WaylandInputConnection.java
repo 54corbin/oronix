@@ -26,15 +26,16 @@ final class WaylandInputConnection extends BaseInputConnection {
         Activity getHostActivity();
         int getWinId();
         boolean isHostAlive();
-        boolean isWaylandImeEnabled();
+        ImeEditor getEditor();
+        boolean isCurrent(WaylandInputConnection conn);
         int getActiveVirtualModMask();
         void sendSyntheticKey(int evdev, boolean shift);
-        void sendPlainKey(int evdev, boolean shift);
         void sendPlainKeyDirect(int evdev, boolean shift);
         void sendPlainKeys(int evdev, int count);
         void sendManualText(String text);
         void scheduleDeferredRestartInput(WaylandInputConnection conn);
         void onConnectionClosed(WaylandInputConnection conn);
+        boolean requestCursorUpdates(WaylandInputConnection conn, int mode);
     }
 
     /** Tracks client-reported zwp_text_input_v3 surrounding text and UTF-16 selection offsets. */
@@ -55,16 +56,19 @@ final class WaylandInputConnection extends BaseInputConnection {
             anchor = 0;
         }
 
-        void updateFromUtf8(byte[] utf8, int cursorByte, int anchorByte) {
-            hasSurr = true;
-            if (utf8 != null && utf8.length > 0) {
-                text = new String(utf8, StandardCharsets.UTF_8);
-                cursor = utf8ByteToUtf16(utf8, cursorByte);
-                anchor = utf8ByteToUtf16(utf8, anchorByte);
-            } else {
-                text = "";
-                cursor = anchor = 0;
+        boolean update(ImeEditor editor) {
+            if (editor == null || editor.surrounding == null) {
+                clear();
+                return false;
             }
+            if (hasSurr && cursor == editor.cursor && anchor == editor.anchor && text.equals(editor.surrounding)) {
+                return false;
+            }
+            hasSurr = true;
+            text = editor.surrounding;
+            cursor = editor.cursor;
+            anchor = editor.anchor;
+            return true;
         }
 
         void populateInitialSelection(EditorInfo outAttrs) {
@@ -150,12 +154,6 @@ final class WaylandInputConnection extends BaseInputConnection {
             return new SurroundingText(base.substring(start, end), selS - start, selE - start, start);
         }
 
-        static int utf8ByteToUtf16(byte[] utf8, int byteOff) {
-            int n = Math.max(0, Math.min(byteOff, utf8.length));
-            while (n > 0 && n < utf8.length && (utf8[n] & 0xC0) == 0x80) n--;
-            return new String(utf8, 0, n, StandardCharsets.UTF_8).length();
-        }
-
         static int utf16RangeByteLen(String s, int start, int end) {
             int a = Math.max(0, Math.min(start, s.length()));
             int b = Math.max(a, Math.min(end, s.length()));
@@ -183,8 +181,9 @@ final class WaylandInputConnection extends BaseInputConnection {
         void commitKeyChars(Host host, String s) {
             int wid = host.getWinId();
             if (wid <= 0) return;
-            if (host.isWaylandImeEnabled()) {
-                WaylandServer.imeUpdate(wid, 0, 0, s.getBytes(StandardCharsets.UTF_8), null, 0);
+            ImeEditor editor = host.getEditor();
+            if (editor != null) {
+                WaylandServer.imeUpdate(editor, 0, 0, s.getBytes(StandardCharsets.UTF_8), null, 0);
             } else {
                 sendManualText(host, s);
             }
@@ -200,7 +199,7 @@ final class WaylandInputConnection extends BaseInputConnection {
                     Activity a = host.getHostActivity();
                     if (a != null) {
                         X11ImeBridge.submit(socks, s, () -> a.runOnUiThread(() -> {
-                            if (host.isHostAlive()) sendAsciiManualText(host, s);
+                            if (host.isHostAlive() && host.getWinId() == wid && host.getEditor() == null) sendAsciiManualText(host, s);
                         }));
                         return;
                     }
@@ -230,9 +229,9 @@ final class WaylandInputConnection extends BaseInputConnection {
         }
     }
 
-    static void configureEditorInfo(EditorInfo outAttrs, boolean waylandImeEnabled, boolean x11WithSocket,
-                                    int imeHint, int imePurpose, SurroundingState surr) {
-        if (!waylandImeEnabled) {
+    static void configureEditorInfo(EditorInfo outAttrs, ImeEditor editor, boolean x11WithSocket,
+                                    SurroundingState surr) {
+        if (editor == null) {
             /* Manual/hardware fallback (e.g. Xwayland): enable CJK composing when an X11 bridge socket is available. */
             outAttrs.inputType = x11WithSocket
                 ? (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
@@ -244,27 +243,27 @@ final class WaylandInputConnection extends BaseInputConnection {
             return;
         }
         int type = InputType.TYPE_CLASS_TEXT;
-        if (imePurpose == 8 || (imeHint & 0x40) != 0) {
+        if (editor.purpose == 8 || (editor.hint & 0x40) != 0) {
             type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
-        } else if (imePurpose == 9) {
+        } else if (editor.purpose == 9) {
             type = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD;
-        } else if (imePurpose == 2 || imePurpose == 3) {
+        } else if (editor.purpose == 2 || editor.purpose == 3) {
             type = InputType.TYPE_CLASS_NUMBER;
-        } else if (imePurpose == 4) {
+        } else if (editor.purpose == 4) {
             type = InputType.TYPE_CLASS_PHONE;
-        } else if (imePurpose == 5) {
+        } else if (editor.purpose == 5) {
             type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
-        } else if (imePurpose == 6) {
+        } else if (editor.purpose == 6) {
             type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;
-        } else if (imePurpose == 13) {
+        } else if (editor.purpose == 13) {
             /* Avoid VISIBLE_PASSWORD: fcitx5/Gboard disable CJK composing on password variants */
             type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
         } else {
-            if ((imeHint & 0x4) != 0) type |= InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
-            if ((imeHint & 0x200) != 0) type |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+            if ((editor.hint & 0x4) != 0) type |= InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+            if ((editor.hint & 0x200) != 0) type |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
         }
         outAttrs.inputType = type;
-        int action = (imePurpose == 5) ? EditorInfo.IME_ACTION_GO : EditorInfo.IME_ACTION_NONE;
+        int action = (editor.purpose == 5) ? EditorInfo.IME_ACTION_GO : EditorInfo.IME_ACTION_NONE;
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI | action;
         surr.populateInitialSelection(outAttrs);
     }
@@ -325,8 +324,9 @@ final class WaylandInputConnection extends BaseInputConnection {
     }
 
     private void flushNow() {
-        int wid = host.getWinId();
-        if (!dirty || !host.isWaylandImeEnabled() || wid <= 0) return;
+        if (!dirty || !host.isCurrent(this)) return;
+        ImeEditor editor = host.getEditor();
+        if (editor == null) return;
         dirty = false;
         String cs = pendCommit.length() > 0 ? pendCommit.toString() : null;
         byte[] cb = cs != null ? cs.getBytes(StandardCharsets.UTF_8) : null;
@@ -339,7 +339,7 @@ final class WaylandInputConnection extends BaseInputConnection {
         pendDelAfterBytes = 0;
         sentPreedit = (pb != null && pb.length > 0);
         if (cs != null) surr.applyCommittedText(cs);
-        WaylandServer.imeUpdate(wid, db, da, cb, pb, pcur);
+        WaylandServer.imeUpdate(editor, db, da, cb, pb, pcur);
     }
 
     private void maybeFlush() {
@@ -370,7 +370,7 @@ final class WaylandInputConnection extends BaseInputConnection {
     }
 
     private void commitPlainText(String s, boolean hadComp) {
-        if (!host.isWaylandImeEnabled()) {
+        if (host.getEditor() == null) {
             host.sendManualText(s);
             return;
         }
@@ -379,14 +379,14 @@ final class WaylandInputConnection extends BaseInputConnection {
                 dirty = true;
                 flushNow();
             }
-            host.sendPlainKey(ImePolicyLogic.EVDEV_ENTER, false);
+            host.sendPlainKeys(ImePolicyLogic.EVDEV_ENTER, 1);
             return;
         }
         if (s.endsWith("\n") && s.length() > 1) {
             pendCommit.append(s, 0, s.length() - 1);
             dirty = true;
             flushNow();
-            host.sendPlainKey(ImePolicyLogic.EVDEV_ENTER, false);
+            host.sendPlainKeys(ImePolicyLogic.EVDEV_ENTER, 1);
             return;
         }
         if (!s.isEmpty() || hadComp) {
@@ -414,12 +414,14 @@ final class WaylandInputConnection extends BaseInputConnection {
 
     @Override
     public boolean beginBatchEdit() {
+        if (!host.isCurrent(this)) return false;
         batchDepth++;
         return true;
     }
 
     @Override
     public boolean endBatchEdit() {
+        if (!host.isCurrent(this)) return false;
         if (batchDepth > 0 && --batchDepth == 0) {
             flushNow();
             if (pendingRestartAfterBatch) {
@@ -434,6 +436,7 @@ final class WaylandInputConnection extends BaseInputConnection {
 
     @Override
     public boolean setComposingText(CharSequence text, int newCursorPosition) {
+        if (!host.isCurrent(this)) return false;
         String s = text != null ? text.toString() : "";
         if (host.getWinId() > 0) {
             ImePolicyLogic.SoftImeAction action = ImePolicyLogic.evaluateComposingShortcut(
@@ -477,7 +480,7 @@ final class WaylandInputConnection extends BaseInputConnection {
         pendingRestartAfterBatch = false;
         composing = s;
         composingCursor = newCursorPosition > 0 ? s.length() : 0;
-        if (!host.isWaylandImeEnabled()) return true;
+        if (host.getEditor() == null) return true;
         dirty = true;
         maybeFlush();
         return true;
@@ -485,6 +488,7 @@ final class WaylandInputConnection extends BaseInputConnection {
 
     @Override
     public boolean commitText(CharSequence text, int newCursorPosition) {
+        if (!host.isCurrent(this)) return false;
         String s = text != null ? text.toString() : "";
         boolean hadComp = hasComposing();
         if (host.getWinId() > 0) {
@@ -515,9 +519,10 @@ final class WaylandInputConnection extends BaseInputConnection {
 
     @Override
     public boolean finishComposingText() {
+        if (!host.isCurrent(this)) return false;
         suppressedComposing = "";
         pendingRestartAfterBatch = false;
-        if (!host.isWaylandImeEnabled()) {
+        if (host.getEditor() == null) {
             if (!composing.isEmpty()) {
                 String s = composing;
                 composing = "";
@@ -538,6 +543,7 @@ final class WaylandInputConnection extends BaseInputConnection {
 
     @Override
     public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+        if (!host.isCurrent(this)) return false;
         if (beforeLength <= 0 && afterLength <= 0) return true;
         if (host.getWinId() > 0) {
             CharSequence before = (beforeLength == 2 && afterLength == 0 && surr.hasSurrounding())
@@ -553,6 +559,7 @@ final class WaylandInputConnection extends BaseInputConnection {
 
     @Override
     public boolean deleteSurroundingTextInCodePoints(int beforeLength, int afterLength) {
+        if (!host.isCurrent(this)) return false;
         if (beforeLength <= 0 && afterLength <= 0) return true;
         if (host.getWinId() > 0) {
             int evdev = ImePolicyLogic.resolveVirtualModDeleteShortcut(
@@ -566,45 +573,52 @@ final class WaylandInputConnection extends BaseInputConnection {
 
     @Override
     public CharSequence getTextBeforeCursor(int n, int flags) {
-        return surr.textBeforeCursor(n);
+        return host.isCurrent(this) ? surr.textBeforeCursor(n) : null;
     }
 
     @Override
     public CharSequence getTextAfterCursor(int n, int flags) {
-        return surr.textAfterCursor(n);
+        return host.isCurrent(this) ? surr.textAfterCursor(n) : null;
     }
 
     @Override
     public CharSequence getSelectedText(int flags) {
-        return surr.selectedText();
+        return host.isCurrent(this) ? surr.selectedText() : null;
     }
 
     @Override
     public SurroundingText getSurroundingText(int beforeLength, int afterLength, int flags) {
-        return surr.toSurroundingText(beforeLength, afterLength);
+        return host.isCurrent(this) ? surr.toSurroundingText(beforeLength, afterLength) : null;
     }
 
     @Override
     public boolean performEditorAction(int editorAction) {
+        if (!host.isCurrent(this)) return false;
         suppressedComposing = "";
         pendingRestartAfterBatch = false;
         batchDepth = 0;
         flushNow();
-        host.sendPlainKey(ImePolicyLogic.EVDEV_ENTER, false);
+        host.sendPlainKeys(ImePolicyLogic.EVDEV_ENTER, 1);
         return true;
     }
 
     @Override
     public boolean sendKeyEvent(KeyEvent event) {
+        if (!host.isCurrent(this)) return false;
         Activity a = host.getHostActivity();
         return event != null && ((a != null && a.dispatchKeyEvent(event)) || super.sendKeyEvent(event));
+    }
+
+    @Override
+    public boolean requestCursorUpdates(int cursorUpdateMode) {
+        return host.requestCursorUpdates(this, cursorUpdateMode);
     }
 
     @Override
     public void closeConnection() {
         suppressedComposing = "";
         pendingRestartAfterBatch = false;
-        if (host.isWaylandImeEnabled() && (sentPreedit || !composing.isEmpty() || dirty)) {
+        if (host.getEditor() != null && (sentPreedit || !composing.isEmpty() || dirty)) {
             composing = "";
             composingCursor = 0;
             batchDepth = 0;

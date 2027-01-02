@@ -730,7 +730,7 @@ public final class DiagnosticsLogic {
     }
 
     public static String formatWaylandServiceState(boolean running, int socketState) {
-        if (!running) return "stopped";
+        if (!running) return socketState == PROBE_OK ? "stopped (socket present)" : "stopped";
         if (socketState == PROBE_OK) return "running (socket ok)";
         if (socketState == PROBE_MISSING) return "running (SOCKET MISSING!)";
         return "running";

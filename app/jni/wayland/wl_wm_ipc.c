@@ -3,7 +3,7 @@
  *
  * Lock hierarchy (strictly acyclic):
  *   g_ipc.ctl_lock (start/stop only; never acquired by wl-wm-ipc or under g_lock/g_stream_ctl_lock)
- *   L6 pure leaf locks: g_ipc.hit_lock, g_ipc.out_lock (never held across syscalls, g_lock, or GPU calls)
+ *   Leaf locks: hit_lock and out_lock. Only out_lock spans a syscall, the nonblocking eventfd wake.
  */
 #include "wlbridge_priv.h"
 #include "wl_wm_ipc.h"
@@ -24,12 +24,10 @@ struct wm_overlay_slot {
 
 struct wm_ipc_state {
     pthread_mutex_t ctl_lock;
-    int running;
+    int64_t owner_token; /* Nonzero until joined, even after asynchronous sink retirement. */
     int stop_req;
     pthread_t thread;
     int listen_fd;
-    int wake_fd;
-    int64_t owner_token;
     char sock_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
     struct wl_wm_ipc_cbs cbs;
 
@@ -52,6 +50,7 @@ struct wm_ipc_state {
 
     /* Leaf lock: bounded non-blocking H2C output ring & cached output snapshot */
     pthread_mutex_t out_lock;
+    int wake_fd;
     struct orwm_h2c_hello cached_hello;
     uint8_t *out_buf;
     size_t out_cap;
@@ -88,13 +87,24 @@ static inline int wm_f32_finite(float x) {
     return (u & 0x7F800000U) != 0x7F800000U;
 }
 
-static void ipc_wake(void) {
-    int fd = __atomic_load_n(&g_ipc.wake_fd, __ATOMIC_ACQUIRE);
-    if (fd >= 0) {
+/* Pin wake_fd under out_lock until the nonblocking write completes. */
+static void ipc_wake_locked(void) {
+    if (g_ipc.wake_fd >= 0) {
         uint64_t one = 1ULL;
-        ssize_t r = write(fd, &one, sizeof(one));
-        (void)r;
+        ssize_t r;
+        do { r = write(g_ipc.wake_fd, &one, sizeof(one)); } while (r < 0 && errno == EINTR);
     }
+}
+
+static int ipc_stopping(void) {
+    return __atomic_load_n(&g_ipc.stop_req, __ATOMIC_ACQUIRE);
+}
+
+void wl_wm_ipc_request_stop(void) {
+    __atomic_store_n(&g_ipc.stop_req, 1, __ATOMIC_RELEASE);
+    pthread_mutex_lock(&g_ipc.out_lock);
+    ipc_wake_locked();
+    pthread_mutex_unlock(&g_ipc.out_lock);
 }
 
 static void ring_push_locked(const void *src, size_t len) {
@@ -124,7 +134,7 @@ static void ipc_enqueue_parts(uint16_t type, uint16_t flags,
     int do_wake = 0;
 
     pthread_mutex_lock(&g_ipc.out_lock);
-    if (g_ipc.out_client_fd >= 0 && g_ipc.out_buf && !g_ipc.out_overflow) {
+    if (!ipc_stopping() && g_ipc.out_client_fd >= 0 && g_ipc.out_buf && !g_ipc.out_overflow) {
         if (g_ipc.out_used + total > g_ipc.out_cap) {
             g_ipc.out_overflow = 1;
             do_wake = 1;
@@ -136,9 +146,8 @@ static void ipc_enqueue_parts(uint16_t type, uint16_t flags,
             if (n2 > 0) ring_push_locked(p2, n2);
         }
     }
+    if (do_wake) ipc_wake_locked();
     pthread_mutex_unlock(&g_ipc.out_lock);
-
-    if (do_wake) ipc_wake();
 }
 
 static void ipc_unmap_overlay_slot(uint32_t idx) {
@@ -220,7 +229,7 @@ static void ipc_disconnect_client(void) {
     ipc_reset_hit_state();
 
     if (was_hello && g_ipc.cbs.on_client_state) {
-        g_ipc.cbs.on_client_state(0, "");
+        g_ipc.cbs.on_client_state(g_ipc.owner_token, 0, "");
     }
 }
 
@@ -229,6 +238,7 @@ static int ipc_flush_out(void) {
     if (g_ipc.client_fd < 0) return 0;
     uint8_t chunk[WM_IPC_SEND_CHUNK];
     for (;;) {
+        if (ipc_stopping()) return 0;
         size_t ncopy = 0;
         int overflow = 0;
         pthread_mutex_lock(&g_ipc.out_lock);
@@ -271,7 +281,7 @@ static int ipc_flush_out(void) {
 }
 
 static void ipc_accept_client(void) {
-    for (;;) {
+    while (!ipc_stopping()) {
         int cfd = accept4(g_ipc.listen_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
         if (cfd < 0) {
             if (errno == EINTR) continue;
@@ -324,7 +334,7 @@ static int ipc_handle_frame(uint16_t type, uint16_t flags, const uint8_t *body, 
         g_ipc.client_hello_ok = 1;
         __atomic_store_n(&g_ipc.connected, 1, __ATOMIC_RELEASE);
         if (g_ipc.cbs.on_client_state) {
-            g_ipc.cbs.on_client_state(1, name);
+            g_ipc.cbs.on_client_state(g_ipc.owner_token, 1, name);
         }
         return 1;
     }
@@ -356,7 +366,7 @@ static int ipc_handle_frame(uint16_t type, uint16_t flags, const uint8_t *body, 
         if (sh.focused_win_id != g_ipc.last_focused_win_id) {
             g_ipc.last_focused_win_id = sh.focused_win_id;
             if (g_ipc.cbs.on_focused_win_changed) {
-                g_ipc.cbs.on_focused_win_changed((int)sh.focused_win_id);
+                g_ipc.cbs.on_focused_win_changed(g_ipc.owner_token, (int)sh.focused_win_id);
             }
         }
         return 1;
@@ -418,7 +428,7 @@ static int ipc_handle_frame(uint16_t type, uint16_t flags, const uint8_t *body, 
         memcpy(&wa, body, sizeof(wa));
         if (wa.action < ORWM_WIN_ACT_CLOSE || wa.action > ORWM_WIN_ACT_HIDE_IME) return 0;
         if (g_ipc.cbs.on_win_action) {
-            g_ipc.cbs.on_win_action((int)wa.win_id, (int)wa.action);
+            g_ipc.cbs.on_win_action(g_ipc.owner_token, (int)wa.win_id, (int)wa.action);
         }
         return 1;
     }
@@ -462,7 +472,7 @@ static int ipc_handle_frame(uint16_t type, uint16_t flags, const uint8_t *body, 
             return 0;
         }
         if (g_ipc.cbs.on_host_action) {
-            g_ipc.cbs.on_host_action((int)ha.action, ha.arg);
+            g_ipc.cbs.on_host_action(g_ipc.owner_token, (int)ha.action, ha.arg);
         }
         return 1;
     }
@@ -555,6 +565,7 @@ static int ipc_read_client(void) {
     for (;;) {
         int eof = 0;
         for (;;) {
+            if (ipc_stopping()) return 0;
             if (g_ipc.in_cap - g_ipc.in_len < 4096U) break;
             struct iovec iov = {
                 .iov_base = g_ipc.in_buf + g_ipc.in_len,
@@ -600,6 +611,7 @@ static int ipc_read_client(void) {
 
         size_t off = 0;
         while (g_ipc.in_len - off >= sizeof(struct orwm_hdr)) {
+            if (ipc_stopping()) return 0;
             struct orwm_hdr hdr;
             memcpy(&hdr, g_ipc.in_buf + off, sizeof(hdr));
             if (hdr.len > ORWM_MAX_PAYLOAD) return -1;
@@ -623,13 +635,33 @@ static int ipc_read_client(void) {
     return 0;
 }
 
+/* The worker can lose its sink before a background stop gets to join it. */
+static void ipc_release(void) {
+    close(g_ipc.listen_fd);
+    g_ipc.listen_fd = -1;
+    unlink(g_ipc.sock_path);
+    g_ipc.sock_path[0] = '\0';
+    ipc_disconnect_client();
+
+    pthread_mutex_lock(&g_ipc.out_lock);
+    int fd = g_ipc.wake_fd;
+    g_ipc.wake_fd = -1;
+    uint8_t *out = g_ipc.out_buf;
+    g_ipc.out_buf = NULL;
+    g_ipc.out_cap = 0;
+    pthread_mutex_unlock(&g_ipc.out_lock);
+    close(fd);
+    free(out);
+    free(g_ipc.in_buf);
+    g_ipc.in_buf = NULL;
+    g_ipc.in_cap = 0;
+}
+
 static void *wm_ipc_loop(void *arg) {
     (void)arg;
     prctl(PR_SET_NAME, "wl-wm-ipc", 0, 0, 0);
 
-    for (;;) {
-        if (__atomic_load_n(&g_ipc.stop_req, __ATOMIC_ACQUIRE)) break;
-
+    while (!ipc_stopping()) {
         if (g_ipc.client_fd >= 0 && ipc_flush_out() < 0) {
             ipc_disconnect_client();
         }
@@ -655,7 +687,7 @@ static void *wm_ipc_loop(void *arg) {
             if (errno == EINTR) continue;
             break;
         }
-        if (__atomic_load_n(&g_ipc.stop_req, __ATOMIC_ACQUIRE)) break;
+        if (ipc_stopping()) break;
 
         if (pfds[1].revents & POLLIN) {
             uint64_t tmp = 0;
@@ -685,48 +717,15 @@ static void *wm_ipc_loop(void *arg) {
         }
     }
 
-    ipc_disconnect_client();
+    ipc_release();
     return NULL;
 }
 
 static void wl_wm_ipc_stop_locked(void) {
-    if (!g_ipc.running) return;
-    __atomic_store_n(&g_ipc.stop_req, 1, __ATOMIC_RELEASE);
-    ipc_wake();
+    if (!g_ipc.owner_token) return;
+    wl_wm_ipc_request_stop();
     pthread_join(g_ipc.thread, NULL);
-
-    g_ipc.running = 0;
-    __atomic_store_n(&g_ipc.stop_req, 0, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_ipc.connected, 0, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_ipc.wants_vsync, 0, __ATOMIC_RELEASE);
-
-    if (g_ipc.listen_fd >= 0) {
-        close(g_ipc.listen_fd);
-        g_ipc.listen_fd = -1;
-    }
-    int wfd = __atomic_exchange_n(&g_ipc.wake_fd, -1, __ATOMIC_ACQ_REL);
-    if (wfd >= 0) close(wfd);
-    if (g_ipc.sock_path[0]) {
-        unlink(g_ipc.sock_path);
-        g_ipc.sock_path[0] = '\0';
-    }
-
-    pthread_mutex_lock(&g_ipc.out_lock);
-    free(g_ipc.out_buf);
-    g_ipc.out_buf = NULL;
-    g_ipc.out_cap = 0;
-    g_ipc.out_head = 0;
-    g_ipc.out_used = 0;
-    g_ipc.out_overflow = 0;
-    g_ipc.out_client_fd = -1;
-    pthread_mutex_unlock(&g_ipc.out_lock);
-
-    free(g_ipc.in_buf);
-    g_ipc.in_buf = NULL;
-    g_ipc.in_cap = 0;
-    g_ipc.in_len = 0;
     g_ipc.owner_token = 0;
-    memset(&g_ipc.cbs, 0, sizeof(g_ipc.cbs));
 }
 
 int wl_wm_ipc_start(uint64_t owner_token, const char *sock_path,
@@ -737,15 +736,23 @@ int wl_wm_ipc_start(uint64_t owner_token, const char *sock_path,
     if (plen >= sizeof(g_ipc.sock_path)) return 0;
 
     pthread_mutex_lock(&g_ipc.ctl_lock);
-    wl_wm_ipc_stop_locked();
+    /* Finish revokes the run before taking ctl_lock. Reject stale starts
+     * before disturbing a successor, then recheck after a blocking join. */
+    if (g_ipc.owner_token) {
+        if (!wl_desktop_sink_current((int64_t)owner_token)) goto fail;
+        wl_wm_ipc_stop_locked();
+    }
+    /* Arm cancellation before checking the sink under its lock. A close
+     * either invalidated the token already or will set stop_req from here. */
+    __atomic_store_n(&g_ipc.stop_req, 0, __ATOMIC_RELEASE);
+    if (!wl_desktop_sink_current((int64_t)owner_token)) goto fail;
 
     uint8_t *ibuf = malloc(WM_IPC_IN_CAP);
     uint8_t *obuf = malloc(WM_IPC_OUT_CAP);
     if (!ibuf || !obuf) {
         free(ibuf);
         free(obuf);
-        pthread_mutex_unlock(&g_ipc.ctl_lock);
-        return 0;
+        goto fail;
     }
 
     unlink(sock_path);
@@ -753,8 +760,7 @@ int wl_wm_ipc_start(uint64_t owner_token, const char *sock_path,
     if (sfd < 0) {
         free(ibuf);
         free(obuf);
-        pthread_mutex_unlock(&g_ipc.ctl_lock);
-        return 0;
+        goto fail;
     }
 
     struct sockaddr_un un;
@@ -770,8 +776,7 @@ int wl_wm_ipc_start(uint64_t owner_token, const char *sock_path,
         unlink(sock_path);
         free(ibuf);
         free(obuf);
-        pthread_mutex_unlock(&g_ipc.ctl_lock);
-        return 0;
+        goto fail;
     }
 
     int efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
@@ -780,8 +785,7 @@ int wl_wm_ipc_start(uint64_t owner_token, const char *sock_path,
         unlink(sock_path);
         free(ibuf);
         free(obuf);
-        pthread_mutex_unlock(&g_ipc.ctl_lock);
-        return 0;
+        goto fail;
     }
 
     g_ipc.owner_token = (int64_t)owner_token;
@@ -789,8 +793,6 @@ int wl_wm_ipc_start(uint64_t owner_token, const char *sock_path,
     if (cbs) g_ipc.cbs = *cbs;
     else memset(&g_ipc.cbs, 0, sizeof(g_ipc.cbs));
     g_ipc.listen_fd = sfd;
-    __atomic_store_n(&g_ipc.wake_fd, efd, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_ipc.stop_req, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&g_ipc.connected, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&g_ipc.wants_vsync, 0, __ATOMIC_RELEASE);
     g_ipc.client_fd = -1;
@@ -803,6 +805,7 @@ int wl_wm_ipc_start(uint64_t owner_token, const char *sock_path,
     memset(g_ipc.overlays, 0, sizeof(g_ipc.overlays));
 
     pthread_mutex_lock(&g_ipc.out_lock);
+    g_ipc.wake_fd = efd;
     if (initial_hello) {
         g_ipc.cached_hello = *initial_hello;
     } else {
@@ -820,28 +823,21 @@ int wl_wm_ipc_start(uint64_t owner_token, const char *sock_path,
 
     ipc_reset_hit_state();
 
-    if (pthread_create(&g_ipc.thread, NULL, wm_ipc_loop, NULL) != 0) {
-        close(sfd);
-        close(efd);
-        unlink(g_ipc.sock_path);
-        g_ipc.sock_path[0] = '\0';
-        g_ipc.listen_fd = -1;
-        __atomic_store_n(&g_ipc.wake_fd, -1, __ATOMIC_RELEASE);
-        pthread_mutex_lock(&g_ipc.out_lock);
-        g_ipc.out_buf = NULL;
-        g_ipc.out_cap = 0;
-        pthread_mutex_unlock(&g_ipc.out_lock);
-        free(ibuf);
-        free(obuf);
-        g_ipc.in_buf = NULL;
-        g_ipc.in_cap = 0;
-        pthread_mutex_unlock(&g_ipc.ctl_lock);
-        return 0;
+    if (ipc_stopping() || pthread_create(&g_ipc.thread, NULL, wm_ipc_loop, NULL) != 0) {
+        ipc_release();
+        g_ipc.owner_token = 0;
+        goto fail;
     }
-
-    g_ipc.running = 1;
+    if (!wl_desktop_sink_current((int64_t)owner_token)) {
+        wl_wm_ipc_stop_locked();
+        goto fail;
+    }
     pthread_mutex_unlock(&g_ipc.ctl_lock);
     return 1;
+
+fail:
+    pthread_mutex_unlock(&g_ipc.ctl_lock);
+    return 0;
 }
 
 void wl_wm_ipc_stop(void) {
@@ -850,12 +846,18 @@ void wl_wm_ipc_stop(void) {
     pthread_mutex_unlock(&g_ipc.ctl_lock);
 }
 
+void wl_wm_ipc_stop_owner(int64_t owner_token) {
+    pthread_mutex_lock(&g_ipc.ctl_lock);
+    if (owner_token > 0 && owner_token == g_ipc.owner_token) wl_wm_ipc_stop_locked();
+    pthread_mutex_unlock(&g_ipc.ctl_lock);
+}
+
 int wl_wm_ipc_is_connected(void) {
-    return __atomic_load_n(&g_ipc.connected, __ATOMIC_ACQUIRE);
+    return !ipc_stopping() && __atomic_load_n(&g_ipc.connected, __ATOMIC_ACQUIRE);
 }
 
 int wl_wm_ipc_wants_vsync(void) {
-    return __atomic_load_n(&g_ipc.wants_vsync, __ATOMIC_ACQUIRE);
+    return !ipc_stopping() && __atomic_load_n(&g_ipc.wants_vsync, __ATOMIC_ACQUIRE);
 }
 
 /* --- Hit-rect helpers & zero-roundtrip C input fast-path --- */
@@ -907,6 +909,7 @@ static void hit_refresh_rect_locked(uint32_t win_id, struct orwm_hit_rect *inout
 
 int wl_wm_ipc_dispatch_touch(uint32_t action, uint32_t time_ms, uint32_t active_id,
                              uint32_t count, const struct orwm_touch_pt *pts) {
+    if (ipc_stopping()) return 0;
     if (count > ORWM_MAX_TOUCH) count = ORWM_MAX_TOUCH;
     if (count > 0U && !pts) return 0;
 
@@ -986,6 +989,7 @@ int wl_wm_ipc_dispatch_touch(uint32_t action, uint32_t time_ms, uint32_t active_
 }
 
 int wl_wm_ipc_dispatch_pointer(uint32_t kind, uint32_t time_ms, float x, float y, int32_t arg) {
+    if (ipc_stopping()) return 0;
     uint32_t route_win = 0, leave_win = 0;
     float lx = 0.0f, ly = 0.0f;
     int fast = 0;

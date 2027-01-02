@@ -13,7 +13,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Supplier;
 import today.honkai.oronix.core.MirrorLogic;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
@@ -23,7 +22,8 @@ import today.honkai.oronix.display.ExternalDisplayLogic;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.distro.SharedNixStore;
-import today.honkai.oronix.platform.GuestProcessLauncher;
+import today.honkai.oronix.platform.GuestLaunchSpec;
+import today.honkai.oronix.platform.GuestProcess;
 import today.honkai.oronix.widget.UiKit;
 
 /**
@@ -46,10 +46,6 @@ public final class PortalBridge {
     public static void refreshNotificationChannel(Context ctx) {
         PortalDbusSession.refreshNotificationChannel(ctx);
         PortalNotification.refreshNotificationChannels(ctx);
-    }
-
-    static String findDbusDaemon(File rootfs) {
-        return PortalDbusSession.findDbusDaemon(rootfs);
     }
 
     static int currentColorScheme(Context ctx, Configuration cfg) {
@@ -130,13 +126,20 @@ public final class PortalBridge {
     }
 
     public static Session start(Context ctx, Instance inst, File rtDir, String[] binds,
-                                Supplier<String> displaySource, Map<String, String> initialActivationEnv) {
+                                GuestLaunchSpec chooser, Map<String, String> initialActivationEnv) {
         String dbusBin = PortalDbusSession.findDbusDaemon(inst.rootfsDir());
         if (dbusBin == null) return null;
 
-        Session prev = SESSIONS.remove(inst.id);
-        if (prev != null) prev.close();
+        // A replacement must not share paths with a retiring daemon or its workers.
+        return SESSIONS.compute(inst.id, (id, previous) -> {
+            if (previous != null) previous.finish();
+            return open(ctx, inst, rtDir, binds, chooser, initialActivationEnv, dbusBin);
+        });
+    }
 
+    private static Session open(Context ctx, Instance inst, File rtDir, String[] binds,
+                                GuestLaunchSpec chooser, Map<String, String> initialActivationEnv,
+                                String dbusBin) {
         File busFile = new File(rtDir, "bus");
         File xdgOpenFile = new File(new File(rtDir, "bin"), "xdg-open");
         File useAndroidMarker = new File(rtDir, PortalDbusSession.USE_ANDROID_FILECHOOSER_MARKER);
@@ -148,22 +151,27 @@ public final class PortalBridge {
         legacyNoFileChooserMarker.delete();
         PosixFs.deleteRecursive(portalDir);
 
-        GuestProcessLauncher.SpawnedProcess proc = PortalDbusSession.spawnDaemon(ctx, inst, dbusBin, binds);
-        if (proc == null) {
-            Log.w(TAG, "Failed to spawn dbus-daemon for " + inst.id);
-            return null;
+        GuestProcess proc = null;
+        Session session = null;
+        try {
+            proc = PortalDbusSession.spawnDaemon(ctx, inst, dbusBin, binds);
+            if (proc == null) {
+                Log.w(TAG, "Failed to spawn dbus-daemon for " + inst.id);
+                return null;
+            }
+            String nixProfileDir = MirrorLogic.nixInstanceProfilePath(SharedNixStore.safeNixId(inst.id));
+            PortalDbusSession dbus = new PortalDbusSession(
+                ctx.getApplicationContext(), inst, nixProfileDir, rtDir, busFile, xdgOpenFile,
+                binds.clone(), proc, PortalDbusSession.readMachineId(inst.rootfsDir()), initialActivationEnv);
+            session = new Session(dbus, portalDir, chooser);
+            dbus.startReader(session);
+            return session;
+        } catch (Throwable failure) {
+            if (proc != null) proc.close();
+            if (session != null) session.finish();
+            else busFile.delete();
+            throw failure;
         }
-
-        String nixProfileDir = MirrorLogic.nixInstanceProfilePath(SharedNixStore.safeNixId(inst.id));
-        PortalDbusSession dbus = new PortalDbusSession(
-            ctx.getApplicationContext(), inst, nixProfileDir, rtDir, busFile, xdgOpenFile,
-            binds.clone(), proc.pid, PortalDbusSession.readMachineId(inst.rootfsDir()), initialActivationEnv);
-        Session sess = new Session(dbus, portalDir, displaySource);
-        Session raced = SESSIONS.put(inst.id, sess);
-        if (raced != null) raced.close();
-
-        sess.start(proc.fd);
-        return sess;
     }
 
     static boolean attachPickerActivity(int reqId, PortalActivity act) {
@@ -180,19 +188,13 @@ public final class PortalBridge {
 
     public static final class Session implements PortalDbusSession.Listener {
         final PortalDbusSession dbus;
-        final File portalDir;
         final PortalFileChooser fileChooser;
         final PortalNotification notifications;
 
-        Session(PortalDbusSession dbus, File portalDir, Supplier<String> displaySource) {
+        Session(PortalDbusSession dbus, File portalDir, GuestLaunchSpec chooser) {
             this.dbus = dbus;
-            this.portalDir = portalDir;
-            this.fileChooser = new PortalFileChooser(dbus, portalDir, displaySource);
+            this.fileChooser = new PortalFileChooser(dbus, portalDir, chooser);
             this.notifications = new PortalNotification(dbus);
-        }
-
-        void start(int pipeFd) {
-            dbus.startReader(pipeFd, this);
         }
 
         public boolean awaitReady(long timeoutMs) {
@@ -204,26 +206,31 @@ public final class PortalBridge {
         }
 
         public void close() {
-            if (!dbus.markClosed()) return;
-            SESSIONS.remove(dbus.instanceId, this);
-            fileChooser.cancelAllPending();
-            notifications.closeAll();
-            dbus.closeTransportAndDaemon();
-            dbus.cleanRuntimeFiles();
-            PosixFs.deleteRecursive(portalDir);
+            try {
+                finish();
+            } finally {
+                SESSIONS.remove(dbus.instanceId, this);
+            }
+        }
+
+        private synchronized void finish() {
+            // Delivered SAF paths belong to the instance runtime directory. Its
+            // owner removes them at teardown, even if the bus exited much earlier.
+            if (!dbus.isClosed()) dbus.close();
         }
 
         @Override
         public void onDisconnected() {
-            fileChooser.cancelAllPending();
-            notifications.closeAll();
+            try {
+                fileChooser.cancelAllPending();
+            } finally {
+                notifications.closeAll();
+            }
         }
 
         @Override
         public void onDaemonExited() {
-            SESSIONS.remove(dbus.instanceId, this);
-            fileChooser.cancelAllPending();
-            notifications.closeAll();
+            close();
         }
 
         @Override

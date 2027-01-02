@@ -1,139 +1,397 @@
-# Canonical WLCS Conformance Expectations for Oronix (libwlbridge.so)
-#
-# Three explicit sections consumed by tools/run-wlcs.py:
-#   [suites]           -- GTest --gtest_filter whitelist (and '-' exclusions).
-#   [known-xfail]      -- Every entry MUST carry a 1-line source root-cause comment.
-#                         Supports exact names, fnmatch globs, and optional @wlcs<op><ver> / @wlcs-ndebug.
-#                         Unexecuted entries (e.g. absent in Ubuntu 24.04 wlcs 1.6.1) do NOT XPASS.
-#   [flake-quarantine] -- Default empty; temporary quarantine for timing flakes only.
+# Stock Canonical WLCS, assertions enabled. Audited against 4c23cf5.
+# Keep the suite list independent of the case inventory so lost coverage is visible.
+[wlcs]
+version = 1.8.1
+suites =
+    # Core display, output, xdg-output, frame, SHM, and self-test suites
+    SelfTest.*
+    WlOutputTest.*
+    XdgOutputV1Test.*
+    FrameSubmission.*
+    BadBufferTest.*
+    ClientSurfaceEventsTest.*
 
-[suites]
-# Core display, output, frame, SHM, and self-test suites
-SelfTest.*
-WlOutputTest.*
-FrameSubmission.*
-BadBufferTest.*
-ClientSurfaceEventsTest.*
+    # Pointer, relative pointer, pointer constraints, and touch
+    RelativePointer.*
+    PointerConstraints.*
+    PointerCrossingSurfaceCorner/SurfacePointerMotionTest.*
+    PointerCrossingSurfaceEdge/SurfacePointerMotionTest.*
+    AllSurfaceTypes/TouchTest.*
 
-# Pointer, relative pointer, pointer constraints, and touch
-RelativePointer.*
-PointerConstraints.*
-PointerCrossingSurfaceCorner/SurfacePointerMotionTest.*
-PointerCrossingSurfaceEdge/SurfacePointerMotionTest.*
-AllSurfaceTypes/TouchTest.*
-# wl_shell.c:404 intentionally calls cancel_win_touches() (wl_touch.cancel, verified by
-# wl_input_gestures_test.c:200) on destroy_win, which aborts WLCS (NULL wl_touch_listener.cancel).
--AllSurfaceTypes/TouchTest.sends_touch_up_on_surface_destroy/*
+    # Clipboard (wl_data_device) and primary selection (zwp_primary_selection_v1)
+    CopyCutPaste.*
+    PrimarySelection.*
 
-# Clipboard (wl_data_device) and primary selection (zwp_primary_selection_v1)
-CopyCutPaste.*
-PrimarySelection.*
+    # Stable xdg-shell (toplevels, popups, positioner) and xdg-decoration
+    XdgSurfaceStableTest.*
+    XdgToplevelStableTest.*
+    XdgToplevelStableConfigurationTest.*
+    XdgPopupTest.*
+    XdgPopupStable/XdgPopupTest.*
+    Default/XdgPopupPositionerTest.*
+    Anchor/XdgPopupPositionerTest.*
+    Gravity/XdgPopupPositionerTest.*
+    AnchorRect/XdgPopupPositionerTest.*
+    ConstraintAdjustmentNone/XdgPopupPositionerTest.*
+    ConstraintAdjustmentSlide/XdgPopupPositionerTest.*
+    ConstraintAdjustmentFlip/XdgPopupPositionerTest.*
+    ConstraintAdjustmentResize/XdgPopupPositionerTest.*
+    XdgDecorationV1Test.*
 
-# Stable xdg-shell (toplevels, popups, positioner) and xdg-decoration
-XdgSurfaceStableTest.*
-XdgToplevelStableTest.*
-XdgToplevelStableConfigurationTest.*
-XdgPopupTest.*
-XdgPopupStable/XdgPopupTest.*
-Default/XdgPopupPositionerTest.*
-Anchor/XdgPopupPositionerTest.*
-Gravity/XdgPopupPositionerTest.*
-AnchorRect/XdgPopupPositionerTest.*
-ConstraintAdjustmentNone/XdgPopupPositionerTest.*
-ConstraintAdjustmentSlide/XdgPopupPositionerTest.*
-ConstraintAdjustmentFlip/XdgPopupPositionerTest.*
-ConstraintAdjustmentResize/XdgPopupPositionerTest.*
-XdgDecorationV1Test.*
+    # Viewporter, fractional scale, subsurfaces, and input regions
+    WpViewporterTest.*
+    WpViewporterSrcParamsTest.*
+    WpViewporterDestParamsTest.*
+    FractionalScaleV1Test.*
+    XdgShellStableSubsurfaces/SubsurfaceTest.*
+    XdgShellStableSubsurfaces/SubsurfaceMultilevelTest.*
+    DefaultEdges/RegionSurfaceInputCombinations.*
+    FullSurface/RegionSurfaceInputCombinations.*
+    SmallerRegion/RegionSurfaceInputCombinations.*
+    ClippedLargerRegion/RegionSurfaceInputCombinations.*
+    MultiRectEdges/RegionSurfaceInputCombinations.*
+    MultiRectCorners/RegionSurfaceInputCombinations.*
+    SurfaceInputRegions/SurfaceInputCombinations.*
+    ToplevelInputRegions/ToplevelInputCombinations.*
+    # Note: Inapplicable suites omitted from whitelist:
+    #   zwlr_layer_shell_v1 (LayerSurface*, LayerShellPopup/*),
+    #   zwlr_foreign_toplevel_management_v1 (ForeignToplevel*), zwp_input_method_v1/v2 (TextInputV2*,
+    #   TextInputV3WithInputMethodV2Test), zwlr_virtual_pointer_v1 (VirtualPointerV1Test),
+    #   gtk_primary_selection (GtkPrimarySelection), legacy wl_shell (WlShellSubsurfaces/*),
+    #   legacy zxdg_shell_v6 (*V6*, *UnstableV6*, TouchInputSubsurfaces/*), and SecondBadBufferTest.
 
-# Viewporter, fractional scale, subsurfaces, and input regions
-WpViewporterTest.*
-WpViewporterSrcParamsTest.*
-WpViewporterDestParamsTest.*
-FractionalScaleV1Test.*
-XdgShellStableSubsurfaces/SubsurfaceTest.*
-XdgShellStableSubsurfaces/SubsurfaceMultilevelTest.*
-DefaultEdges/RegionSurfaceInputCombinations.*
-FullSurface/RegionSurfaceInputCombinations.*
-SmallerRegion/RegionSurfaceInputCombinations.*
-ClippedLargerRegion/RegionSurfaceInputCombinations.*
-MultiRectEdges/RegionSurfaceInputCombinations.*
-MultiRectCorners/RegionSurfaceInputCombinations.*
-SurfaceInputRegions/SurfaceInputCombinations.*
-ToplevelInputRegions/ToplevelInputCombinations.*
-# Note: Inapplicable suites omitted from whitelist:
-#   zwlr_layer_shell_v1 (LayerSurface*, LayerShellPopup/*), zxdg_output_manager_v1 (XdgOutputV1Test),
-#   zwlr_foreign_toplevel_management_v1 (ForeignToplevel*), zwp_input_method_v1/v2 (TextInputV2*,
-#   TextInputV3WithInputMethodV2Test), zwlr_virtual_pointer_v1 (VirtualPointerV1Test),
-#   gtk_primary_selection (GtkPrimarySelection), legacy wl_shell (WlShellSubsurfaces/*),
-#   legacy zxdg_shell_v6 (*V6*, *UnstableV6*, TouchInputSubsurfaces/*), and SecondBadBufferTest.
+# Complete GTest messages after normalizing source paths, addresses and whitespace.
+# The error code alone never exempts a test. Each case below has one expected result.
+[failures]
+# WLCS commits its first or remapped buffer before acknowledging a configure (xdg_surface error 3).
+XDG = unknown file C++ exception with description "Wayland protocol error: 3 on interface xdg_surface v5" thrown
+    in the test body.
+# An attached buffer is pending state. wlroots validates it on commit, as GTK 3 relies on.
+ATTACH_AT_CREATION = xdg_surface_stable.cpp:125 Failed Expected protocol error not received
+ATTACH_UNCONFIGURED = xdg_surface_stable.cpp:178 Failed Expected protocol error not received
+# wlroots reports a buffer committed before get_xdg_surface with the xdg_surface code on xdg_wm_base.
+BUFFER_AT_CREATION = xdg_surface_stable.cpp:148 Value of: error.error_code() Expected: is equal to 4 Actual: 3 (of
+    type unsigned int)
+# Both copy_cut_paste.cpp cases supply serial 0.
+OFFER = copy_cut_paste.cpp:109 Actual function call count doesn't match EXPECT_CALL(mdol, offer(_,
+    StrEq(any_mime_type)))... Expected: to be called once Actual: never called - unsatisfied and active
+    copy_cut_paste.cpp:110 Actual function call count doesn't match EXPECT_CALL(sink.listener, data_offer(_,_))...
+    Expected: to be called once Actual: never called - unsatisfied and active
+DELAYED_OFFER = copy_cut_paste.cpp:121 Actual function call count doesn't match EXPECT_CALL(mdol, offer(_,
+    StrEq(any_mime_type)))... Expected: to be called once Actual: never called - unsatisfied and active
+    copy_cut_paste.cpp:122 Actual function call count doesn't match EXPECT_CALL(sink.listener, data_offer(_,_))...
+    Expected: to be called once Actual: never called - unsatisfied and active
+# The primary source lacks a valid input serial and keyboard focus.
+PRIMARY_LISTEN = primary_selection.cpp:169 Actual function call count doesn't match EXPECT_CALL(offer_listener,
+    offer(_, StrEq(any_mime_type)))... Expected: to be called once Actual: never called - unsatisfied and active
+    primary_selection.cpp:171 Actual function call count doesn't match EXPECT_CALL(device_listener, selection(_,
+    _))... Expected: to be called once Actual: never called - unsatisfied and active primary_selection.cpp:166
+    Actual function call count doesn't match EXPECT_CALL(device_listener, data_offer(_, _))... Expected: to be
+    called once Actual: never called - unsatisfied and active
+PRIMARY_REQUEST = primary_selection.cpp:186 Value of: device_listener.selected Expected: isn't NULL Actual: NULL
+    (of type zwp_primary_selection_offer_v1*)
+PRIMARY_SOURCE = primary_selection.cpp:201 Value of: device_listener.selected Expected: isn't NULL Actual: NULL
+    (of type zwp_primary_selection_offer_v1*)
+PRIMARY_SUPPLY = primary_selection.cpp:221 Value of: device_listener.selected Expected: isn't NULL Actual: NULL
+    (of type zwp_primary_selection_offer_v1*)
+# WLCS expects the manager interface. wlroots reports the decoration object.
+ORPHANED = xdg_decoration_v1.cpp:68 Value of: err.interface() Expected: is equal to <ptr> Actual: <ptr> (of type
+    wl_interface const*)
+# WLCS waits for a decoration reply before the initial bufferless commit.
+DECO_CLIENT = xdg_decoration_v1.cpp:79 Actual function call count doesn't match EXPECT_CALL(decoration,
+    configure(_))... Expected: to be called at least once Actual: never called - unsatisfied and active
+DECO_SERVER = xdg_decoration_v1.cpp:91 Actual function call count doesn't match EXPECT_CALL(decoration,
+    configure(_))... Expected: to be called at least once Actual: never called - unsatisfied and active
+DECO_UNSET = xdg_decoration_v1.cpp:103 Actual function call count doesn't match EXPECT_CALL(decoration,
+    configure(_))... Expected: to be called at least once Actual: never called - unsatisfied and active
+# The scaled crop is both fractional without a destination and out of bounds.
+BAD_SIZE = wp_viewporter.cpp:311 Value of: err.error_code() Expected: is equal to 2 Actual: 1 (of type unsigned
+    int)
+# Both tests exclude both overlapping subsurfaces from the hit result.
+BELOW = subsurfaces.cpp:398 Value of: input_device->focused_window() Expected: isn't equal to <ptr> Actual: <ptr>
+    (of type wl_surface*) wrong surface/subsurface on top
+ABOVE = subsurfaces.cpp:416 Value of: input_device->focused_window() Expected: isn't equal to <ptr> Actual: <ptr>
+    (of type wl_surface*) wrong surface/subsurface on top
 
-[known-xfail]
-# Upstream wlcs test_bad_buffer.cpp:62 wraps ftruncate(fd, 12) in assert(); -DNDEBUG builds (e.g. NixOS) strip it so no SIGBUS occurs (passes on Ubuntu CI)
-BadBufferTest.test_truncated_shm_file @wlcs-ndebug
+# Exact GTest names. Rows ending in / give one result per numbered parameter,
+# starting at /0. Named parameters are listed individually. No wildcard verdicts.
+[cases]
+BadBufferTest.test_truncated_shm_file = PASS
+BadBufferTest.client_lies_about_buffer_size = PASS
 
-# Upstream wlcs <1.7 (Ubuntu 24.04 wlcs 1.6.1) attaches a buffer without initial wl_surface.commit (fixed in canonical/wlcs commit f5b1a921 / v1.7.0)
-XdgSurfaceStableTest.gets_configure_event @wlcs<1.7
+PointerConstraints.can_get_locked_pointer = PASS
+PointerConstraints.locked_pointer_on_initially_focussed_surface_gets_locked_notification = PASS
+PointerConstraints.locked_pointer_does_not_move = PASS
+PointerConstraints.locked_pointer_on_initially_unfocussed_surface_gets_no_locked_notification = PASS
+PointerConstraints.when_surface_is_selected_locked_pointer_gets_locked_notification = PASS
+PointerConstraints.when_surface_is_unselected_locked_pointer_gets_unlocked_notification = PASS
+PointerConstraints.when_surface_is_reselected_persistent_locked_pointer_gets_notifications = PASS
+PointerConstraints.can_get_confined_pointer = PASS
+PointerConstraints.confined_pointer_on_initially_focussed_surface_gets_confined_notification = PASS
+PointerConstraints.confined_pointer_does_move = PASS
+PointerConstraints.confined_pointer_movement_is_constrained = PASS
+PointerConstraints.confined_pointer_on_initially_unfocussed_surface_gets_no_confined_notification = PASS
+PointerConstraints.when_surface_is_selected_confined_pointer_gets_confined_notification = PASS
+PointerConstraints.when_surface_is_unselected_confined_pointer_gets_unconfined_notification = PASS
+PointerConstraints.when_surface_is_reselected_persistent_confined_pointer_gets_notifications = PASS
 
-# wl_dispatch_input.c:233 rejects wl_data_device.set_selection from clients without keyboard focus (anti-background-clipboard guard)
-CopyCutPaste.given_sink_has_focus_when_source_makes_offer_sink_sees_offer
+CopyCutPaste.given_source_has_offered_when_sink_gets_focus_it_sees_offer = OFFER
+CopyCutPaste.given_sink_has_focus_when_source_makes_offer_sink_sees_offer = DELAYED_OFFER
 
-# wl_dispatch_input.c:335 rejects zwp_primary_selection_device_v1.set_selection from unfocused source after WLCS opens sink window
-PrimarySelection.sink_can_listen
-# wl_dispatch_input.c:335 rejects primary set_selection from unfocused source after WLCS opens sink window
-PrimarySelection.sink_can_request
-# wl_dispatch_input.c:335 rejects primary set_selection from unfocused source after WLCS opens sink window
-PrimarySelection.source_sees_request
-# wl_dispatch_input.c:335 rejects primary set_selection from unfocused source after WLCS opens sink window
-PrimarySelection.source_can_supply_request
+ClientSurfaceEventsTest.surface_moves_under_pointer = PASS
+ClientSurfaceEventsTest.surface_moves_over_surface_under_pointer = PASS
+ClientSurfaceEventsTest.surface_resizes_under_pointer = PASS
+ClientSurfaceEventsTest.surface_moves_while_under_pointer = PASS
+ClientSurfaceEventsTest.frame_timestamp_increases = PASS
+ClientSurfaceEventsTest.frame_timestamp_never_decreases = PASS
+ClientSurfaceEventsTest.surface_enters_output = PASS
 
-# wl_dispatch_surface.c:982 xdg_toplevel.move delegates via CB_TOPLEVEL_REQ (no in-compositor rootless interactive move)
-XdgToplevelStableTest.surface_can_be_moved_interactively
-# wl_dispatch_surface.c:982 rootless interactive move does not take pointer grab or send wl_pointer.leave
-XdgToplevelStableTest.pointer_leaves_surface_during_interactive_move
-# wl_dispatch_surface.c:990 xdg_toplevel.resize delegates via CB_TOPLEVEL_REQ (no in-compositor rootless interactive resize)
-XdgToplevelStableTest.surface_can_be_resized_interactively
-# wl_dispatch_surface.c:990 rootless interactive resize does not take pointer grab or send wl_pointer.leave
-XdgToplevelStableTest.pointer_leaves_surface_during_interactive_resize
+WlOutputTest.wl_output_properties_set = PASS
+WlOutputTest.wl_output_release = PASS
 
-# wl_dispatch_surface.c:1030 rootless mode (stream_active==0) delegates set_maximized to Java instead of emitting MAXIMIZED state
-XdgToplevelStableConfigurationTest.window_can_maximize_itself
-# wl_dispatch_surface.c:1038 rootless mode (stream_active==0) delegates unset_maximized to Java without updating configure states
-XdgToplevelStableConfigurationTest.window_can_unmaximize_itself
-# wl_dispatch_surface.c:1046 rootless mode (stream_active==0) delegates set_fullscreen to Java instead of emitting FULLSCREEN state
-XdgToplevelStableConfigurationTest.window_can_fullscreen_itself
-# wl_dispatch_surface.c:1055 rootless mode (stream_active==0) delegates unset_fullscreen to Java without updating configure states
-XdgToplevelStableConfigurationTest.window_can_unfullscreen_itself
+FrameSubmission.post_one_frame_at_a_time = PASS
+FrameSubmission.test_buffer_can_be_deleted_after_attached = PASS
+FrameSubmission.when_client_endlessly_requests_frame_then_callbacks_are_throttled = PASS
+FrameSubmission.frame_requests_without_buffer_are_called_back_eventually = PASS
 
-# wl_popup.c:135 rootless popup placement clamps to parent bounds [0, phys_w]x[0, phys_h] (Android ASurfaceControl child clip)
-XdgPopupTest.when_parent_surface_is_moved_a_reactive_popup_is_moved
-# wl_popup.c:135 rootless popup placement clamps to parent bounds [0, phys_w]x[0, phys_h] (Android ASurfaceControl child clip)
-XdgPopupTest.when_parent_surface_is_moved_a_nonreactive_popup_is_not_moved
+PrimarySelection.source_can_offer = PASS
+PrimarySelection.sink_can_listen = PRIMARY_LISTEN
+PrimarySelection.sink_can_request = PRIMARY_REQUEST
+PrimarySelection.source_sees_request = PRIMARY_SOURCE
+PrimarySelection.source_can_supply_request = PRIMARY_SUPPLY
 
-# wl_dispatch_surface.c:927 raises ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED (2) on zxdg_toplevel_decoration_v1 per spec (unit-tested in wl_protocol_conformance_test.c); wlcs 1.8.1 xdg_decoration_v1.cpp:68 erroneously asserts &zxdg_decoration_manager_v1_interface
-XdgDecorationV1Test.destroying_toplevel_before_decoration_throws_orphaned
+RelativePointer.can_get_relative_pointer = PASS
+RelativePointer.relative_pointer_gets_movement = PASS
+RelativePointer.default_pointer_still_gets_movement = PASS
 
-# wl_subsurface.c:926 re-hit-tests on parent commit and focuses subsurface (unit-tested in wl_protocol_conformance_test.c); wlcs 1.8.1 subsurfaces.cpp:398 erroneously asserts Ne(subsurface) instead of Eq(subsurface)
-XdgShellStableSubsurfaces/SubsurfaceTest.place_below_simple/0
-# wl_subsurface.c:926 re-hit-tests on parent commit and focuses subsurface (unit-tested in wl_protocol_conformance_test.c); wlcs 1.8.1 subsurfaces.cpp:416 erroneously asserts Ne(subsurface) instead of Eq(subsurface)
-XdgShellStableSubsurfaces/SubsurfaceTest.place_above_simple/0
+XdgSurfaceStableTest.supports_xdg_shell_stable_protocol = PASS
+XdgSurfaceStableTest.gets_configure_event = PASS
+XdgSurfaceStableTest.creating_xdg_surface_from_wl_surface_with_existing_role_is_an_error = PASS
+XdgSurfaceStableTest.creating_xdg_surface_from_wl_surface_with_attached_buffer_is_an_error = ATTACH_AT_CREATION
+XdgSurfaceStableTest.creating_xdg_surface_from_wl_surface_with_committed_buffer_is_an_error = BUFFER_AT_CREATION
+XdgSurfaceStableTest.attaching_buffer_to_unconfigured_xdg_surface_is_an_error = ATTACH_UNCONFIGURED
 
-# wl_popup.c:135 rootless popup constraint slide clamps against parent window [0, phys_w]x[0, phys_h] instead of full output geometry
-ConstraintAdjustmentSlide/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/*
-# wl_popup.c:135 rootless popup constraint flip clamps against parent window [0, phys_w]x[0, phys_h] instead of full output geometry
-ConstraintAdjustmentFlip/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/0
-# wl_popup.c:135 rootless popup constraint flip clamps against parent window [0, phys_w]x[0, phys_h] instead of full output geometry
-ConstraintAdjustmentFlip/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/2
-# wl_popup.c:135 rootless popup constraint flip clamps against parent window [0, phys_w]x[0, phys_h] instead of full output geometry
-ConstraintAdjustmentFlip/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/3
-# wl_popup.c:135 rootless popup constraint flip clamps against parent window [0, phys_w]x[0, phys_h] instead of full output geometry
-ConstraintAdjustmentFlip/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/4
-# wl_popup.c:135 rootless popup constraint resize clamps against parent window [0, phys_w]x[0, phys_h] instead of full output geometry
-ConstraintAdjustmentResize/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/*
+XdgToplevelStableTest.wm_capabilities_are_sent = SKIP
+XdgToplevelStableTest.pointer_respects_window_geom_offset = PASS
+XdgToplevelStableTest.touch_respects_window_geom_offset = PASS
+XdgToplevelStableTest.surface_can_be_moved_interactively = XDG
+XdgToplevelStableTest.touch_can_not_steal_pointer_based_move = XDG
+XdgToplevelStableTest.pointer_leaves_surface_during_interactive_move = XDG
+XdgToplevelStableTest.surface_can_be_resized_interactively = XDG
+XdgToplevelStableTest.pointer_leaves_surface_during_interactive_resize = XDG
+XdgToplevelStableTest.parent_can_be_set = PASS
+XdgToplevelStableTest.null_parent_can_be_set = PASS
+XdgToplevelStableTest.when_parent_is_set_to_self_error_is_raised = PASS
+XdgToplevelStableTest.when_parent_is_set_to_child_descendant_error_is_raised = PASS
 
-# wl_dispatch_surface.c:897 xdg_popup.grab marks p->grabbed=1 without transferring wl_keyboard focus to the popup surface
-XdgPopupStable/XdgPopupTest.grabbed_popup_gets_keyboard_focus/0
-# wl_jni_input.c:246 dismiss_win_grabbed_popups emits xdg_popup.popup_done before wl_pointer.button on the dismissing press
-XdgPopupStable/XdgPopupTest.does_not_get_popup_done_event_before_button_press/0
+XdgToplevelStableConfigurationTest.defaults = PASS
+XdgToplevelStableConfigurationTest.window_can_maximize_itself = PASS
+XdgToplevelStableConfigurationTest.window_can_unmaximize_itself = PASS
+XdgToplevelStableConfigurationTest.window_can_fullscreen_itself = PASS
+XdgToplevelStableConfigurationTest.window_can_unfullscreen_itself = PASS
+XdgToplevelStableConfigurationTest.DISABLED_window_stays_maximized_after_fullscreen = SKIP
+XdgToplevelStableConfigurationTest.DISABLED_window_can_maximize_itself_while_fullscreen = SKIP
+XdgToplevelStableConfigurationTest.activated_state_follows_pointer = PASS
 
-[flake-quarantine]
-# Default empty. Add entries only for verified timing flakes with tracking reason.
+XdgPopupTest.zero_size_anchor_rect_stable = XDG
+XdgPopupTest.when_parent_surface_is_moved_a_reactive_popup_is_moved = XDG
+XdgPopupTest.when_parent_surface_is_moved_a_nonreactive_popup_is_not_moved = XDG
+XdgPopupTest.popup_can_be_repositioned = XDG
+
+XdgOutputV1Test.xdg_output_properties_set = PASS
+
+SelfTest.when_creating_second_client_nothing_bad_happens = PASS
+SelfTest.given_second_client_when_roundtripping_first_client_nothing_bad_happens = PASS
+SelfTest.given_second_client_when_roundtripping_both_clients_nothing_bad_happens = PASS
+SelfTest.when_a_client_creates_a_surface_nothing_bad_happens = PASS
+SelfTest.given_second_client_when_first_creates_a_surface_nothing_bad_happens = PASS
+SelfTest.given_second_client_when_both_create_a_surface_nothing_bad_happens = PASS
+SelfTest.xfail_failure_is_noted = SKIP
+SelfTest.expected_missing_extension_is_xfail = SKIP
+SelfTest.acquiring_unsupported_extension_is_xfail = SKIP
+SelfTest.acquiring_unsupported_extension_version_is_xfail = SKIP
+SelfTest.does_not_acquire_version_newer_than_wlcs_supports = PASS
+SelfTest.dispatch_until_times_out_on_failure = PASS
+SelfTest.dispatch_until_times_out_at_the_right_time = PASS
+
+XdgDecorationV1Test.happy_path = PASS
+XdgDecorationV1Test.duplicate_decorations_throw_already_constructed = PASS
+XdgDecorationV1Test.destroying_toplevel_before_decoration_throws_orphaned = ORPHANED
+XdgDecorationV1Test.set_mode_client_results_in_a_configure_event = DECO_CLIENT
+XdgDecorationV1Test.set_mode_server_results_in_a_configure_event = DECO_SERVER
+XdgDecorationV1Test.unset_mode_results_in_a_configure_event = DECO_UNSET
+
+WpViewporterTest.set_destination_sets_output_size = PASS
+WpViewporterTest.committing_new_destination_without_new_buffer_still_changes_size = PASS
+WpViewporterTest.when_source_but_no_destination_set_window_has_src_size = PASS
+WpViewporterTest.when_buffer_is_scaled_destination_is_in_scaled_coordinates = PASS
+WpViewporterTest.when_buffer_is_scaled_source_is_in_scaled_coordinates = PASS
+WpViewporterTest.when_destination_is_not_set_source_must_have_integer_size = PASS
+WpViewporterTest.source_rectangle_out_of_buffer_bounds_raises_protocol_error = BAD_SIZE
+WpViewporterTest.assigning_a_viewport_to_a_surface_with_an_existing_viewport_is_an_error = PASS
+WpViewporterTest.setting_destination_after_surface_has_been_destroyed_is_an_error = PASS
+WpViewporterTest.setting_source_after_surface_has_been_destroyed_is_an_error = PASS
+WpViewporterTest.can_destroy_viewport_after_surface_is_destroyed = PASS
+WpViewporterTest.all_minus_one_source_unsets_source_rect = PASS
+WpViewporterTest.all_minus_one_destination_unsets_destination_viewport = PASS
+
+FractionalScaleV1Test.fractional_scale_creation_does_not_throw = PASS
+FractionalScaleV1Test.duplicate_fractional_scales_throw_fractional_scale_exists = PASS
+
+PointerCrossingSurfaceCorner/SurfacePointerMotionTest.pointer_movement/ = PASS PASS PASS PASS
+
+PointerCrossingSurfaceEdge/SurfacePointerMotionTest.pointer_movement/ = PASS PASS PASS PASS
+
+AllSurfaceTypes/TouchTest.touch_on_surface_seen/wl_shell_surface = SKIP
+AllSurfaceTypes/TouchTest.touch_on_surface_seen/zxdg_surface_v6 = SKIP
+AllSurfaceTypes/TouchTest.touch_on_surface_seen/xdg_surface_stable = XDG
+AllSurfaceTypes/TouchTest.touch_on_surface_seen/xdg_surface_stable_12_5_20_6 = XDG
+AllSurfaceTypes/TouchTest.touch_on_surface_seen/subsurface_at_x0_y0 = PASS
+AllSurfaceTypes/TouchTest.touch_on_surface_seen/subsurface_at_x7_y12 = PASS
+AllSurfaceTypes/TouchTest.touch_and_drag_on_surface_seen/wl_shell_surface = SKIP
+AllSurfaceTypes/TouchTest.touch_and_drag_on_surface_seen/zxdg_surface_v6 = SKIP
+AllSurfaceTypes/TouchTest.touch_and_drag_on_surface_seen/xdg_surface_stable = XDG
+AllSurfaceTypes/TouchTest.touch_and_drag_on_surface_seen/xdg_surface_stable_12_5_20_6 = XDG
+AllSurfaceTypes/TouchTest.touch_and_drag_on_surface_seen/subsurface_at_x0_y0 = PASS
+AllSurfaceTypes/TouchTest.touch_and_drag_on_surface_seen/subsurface_at_x7_y12 = PASS
+AllSurfaceTypes/TouchTest.touch_drag_outside_of_surface_and_back_not_lost/wl_shell_surface = SKIP
+AllSurfaceTypes/TouchTest.touch_drag_outside_of_surface_and_back_not_lost/zxdg_surface_v6 = SKIP
+AllSurfaceTypes/TouchTest.touch_drag_outside_of_surface_and_back_not_lost/xdg_surface_stable = XDG
+AllSurfaceTypes/TouchTest.touch_drag_outside_of_surface_and_back_not_lost/xdg_surface_stable_12_5_20_6 = XDG
+AllSurfaceTypes/TouchTest.touch_drag_outside_of_surface_and_back_not_lost/subsurface_at_x0_y0 = PASS
+AllSurfaceTypes/TouchTest.touch_drag_outside_of_surface_and_back_not_lost/subsurface_at_x7_y12 = PASS
+AllSurfaceTypes/TouchTest.sends_touch_up_on_surface_destroy/wl_shell_surface = SKIP
+AllSurfaceTypes/TouchTest.sends_touch_up_on_surface_destroy/zxdg_surface_v6 = SKIP
+AllSurfaceTypes/TouchTest.sends_touch_up_on_surface_destroy/xdg_surface_stable = XDG
+AllSurfaceTypes/TouchTest.sends_touch_up_on_surface_destroy/xdg_surface_stable_12_5_20_6 = XDG
+AllSurfaceTypes/TouchTest.sends_touch_up_on_surface_destroy/subsurface_at_x0_y0 = PASS
+AllSurfaceTypes/TouchTest.sends_touch_up_on_surface_destroy/subsurface_at_x7_y12 = PASS
+
+MultiRectEdges/RegionSurfaceInputCombinations.input_inside_region_seen/ =
+    SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+    SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+    SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+    SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+    SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+MultiRectEdges/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/ =
+    SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+    SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+    SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+    SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+    SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+
+DefaultEdges/RegionSurfaceInputCombinations.input_inside_region_seen/ =
+    SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+    SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+    SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+    SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+DefaultEdges/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/ =
+    SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+    SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+    SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+    SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+
+FullSurface/RegionSurfaceInputCombinations.input_inside_region_seen/ = XDG XDG XDG XDG XDG XDG XDG XDG
+FullSurface/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/ = XDG XDG XDG XDG XDG XDG XDG XDG
+
+SmallerRegion/RegionSurfaceInputCombinations.input_inside_region_seen/ = XDG XDG XDG XDG XDG XDG XDG XDG
+SmallerRegion/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/ = XDG XDG XDG XDG XDG XDG XDG XDG
+
+ClippedLargerRegion/RegionSurfaceInputCombinations.input_inside_region_seen/ = XDG XDG XDG XDG XDG XDG XDG XDG
+ClippedLargerRegion/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/ = XDG XDG XDG XDG XDG XDG XDG XDG
+
+MultiRectCorners/RegionSurfaceInputCombinations.input_inside_region_seen/ = XDG XDG XDG XDG XDG XDG XDG XDG XDG XDG XDG XDG
+MultiRectCorners/RegionSurfaceInputCombinations.input_not_seen_after_leaving_region/ = XDG XDG XDG XDG XDG XDG XDG XDG XDG XDG XDG XDG
+
+SurfaceInputRegions/SurfaceInputCombinations.input_not_seen_in_region_after_null_buffer_committed/ = SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+SurfaceInputRegions/SurfaceInputCombinations.input_not_seen_in_surface_without_region_after_null_buffer_committed/ = SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+SurfaceInputRegions/SurfaceInputCombinations.input_not_seen_over_empty_region/ = SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+SurfaceInputRegions/SurfaceInputCombinations.input_hits_parent_after_falling_through_subsurface/ = SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+SurfaceInputRegions/SurfaceInputCombinations.unmapping_parent_stops_subsurface_getting_input/ = SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+SurfaceInputRegions/SurfaceInputCombinations.input_falls_through_subsurface_when_unmapped/ = SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+SurfaceInputRegions/SurfaceInputCombinations.input_falls_through_subsurface_when_parent_unmapped/ = SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+SurfaceInputRegions/SurfaceInputCombinations.input_seen_after_surface_unmapped_and_remapped/ = SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+SurfaceInputRegions/SurfaceInputCombinations.input_seen_by_subsurface_after_parent_unmapped_and_remapped/ = SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+SurfaceInputRegions/SurfaceInputCombinations.input_seen_after_dragged_off_surface/ = SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+SurfaceInputRegions/SurfaceInputCombinations.input_seen_by_second_surface_after_drag_off_first_and_up/ = SKIP SKIP SKIP SKIP XDG XDG XDG XDG PASS PASS PASS PASS
+
+ToplevelInputRegions/ToplevelInputCombinations.input_falls_through_surface_without_region_after_null_buffer_committed/ = SKIP SKIP SKIP SKIP XDG XDG
+
+XdgShellStableSubsurfaces/SubsurfaceTest.subsurface_has_correct_parent/ = PASS
+XdgShellStableSubsurfaces/SubsurfaceTest.subsurface_gets_pointer_input/ = PASS
+XdgShellStableSubsurfaces/SubsurfaceTest.pointer_input_correctly_offset_for_subsurface/ = PASS
+XdgShellStableSubsurfaces/SubsurfaceTest.sync_subsurface_moves_when_only_parent_committed/ = PASS
+XdgShellStableSubsurfaces/SubsurfaceTest.desync_subsurface_moves_when_only_parent_committed/ = PASS
+XdgShellStableSubsurfaces/SubsurfaceTest.subsurface_does_not_move_when_parent_not_committed/ = PASS
+XdgShellStableSubsurfaces/SubsurfaceTest.subsurface_extends_parent_input_region/ = PASS
+XdgShellStableSubsurfaces/SubsurfaceTest.input_falls_through_empty_subsurface_input_region/ = PASS
+XdgShellStableSubsurfaces/SubsurfaceTest.gets_input_over_surface_with_empty_region/ = PASS
+XdgShellStableSubsurfaces/SubsurfaceTest.one_subsurface_to_another_fallthrough/ = PASS
+XdgShellStableSubsurfaces/SubsurfaceTest.place_below_simple/ = BELOW
+XdgShellStableSubsurfaces/SubsurfaceTest.place_above_simple/ = ABOVE
+XdgShellStableSubsurfaces/SubsurfaceTest.subsurface_of_a_subsurface_handled/ = PASS
+XdgShellStableSubsurfaces/SubsurfaceTest.subsurface_moves_under_input_device_once/ = PASS
+XdgShellStableSubsurfaces/SubsurfaceTest.subsurface_moves_under_input_device_twice/ = PASS
+XdgShellStableSubsurfaces/SubsurfaceTest.subsurface_moves_out_from_under_input_device/ = PASS
+
+XdgShellStableSubsurfaces/SubsurfaceMultilevelTest.subsurface_with_sync_parent_does_not_move_when_only_grandparent_committed/ = PASS
+XdgShellStableSubsurfaces/SubsurfaceMultilevelTest.subsurface_with_desync_parent_does_not_move_when_only_grandparent_committed/ = PASS
+XdgShellStableSubsurfaces/SubsurfaceMultilevelTest.subsurface_with_sync_parent_does_not_move_when_only_parent_committed/ = PASS
+XdgShellStableSubsurfaces/SubsurfaceMultilevelTest.subsurface_with_desync_parent_moves_when_only_parent_committed/ = PASS
+XdgShellStableSubsurfaces/SubsurfaceMultilevelTest.subsurface_does_not_move_when_grandparent_commit_is_before_sync_parent_commit/ = PASS
+XdgShellStableSubsurfaces/SubsurfaceMultilevelTest.subsurface_moves_after_both_sync_parent_and_grandparent_commit/ = PASS
+XdgShellStableSubsurfaces/SubsurfaceMultilevelTest.by_default_subsurface_is_sync/ = PASS
+XdgShellStableSubsurfaces/SubsurfaceMultilevelTest.subsurface_can_be_set_to_sync/ = PASS
+
+Default/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/ = XDG
+Default/XdgPopupPositionerTest.xdg_shell_unstable_v6_popup_placed_correctly/ = SKIP
+Default/XdgPopupPositionerTest.layer_shell_popup_placed_correctly/ = SKIP
+
+Anchor/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/ = XDG XDG XDG XDG XDG XDG XDG XDG
+Anchor/XdgPopupPositionerTest.xdg_shell_unstable_v6_popup_placed_correctly/ = SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP
+Anchor/XdgPopupPositionerTest.layer_shell_popup_placed_correctly/ = SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP
+
+Gravity/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/ = XDG XDG XDG XDG XDG XDG XDG XDG XDG
+Gravity/XdgPopupPositionerTest.xdg_shell_unstable_v6_popup_placed_correctly/ = SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP
+Gravity/XdgPopupPositionerTest.layer_shell_popup_placed_correctly/ = SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP
+
+AnchorRect/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/ = XDG XDG XDG XDG XDG XDG
+AnchorRect/XdgPopupPositionerTest.xdg_shell_unstable_v6_popup_placed_correctly/ = SKIP SKIP SKIP SKIP SKIP SKIP
+AnchorRect/XdgPopupPositionerTest.layer_shell_popup_placed_correctly/ = SKIP SKIP SKIP SKIP SKIP SKIP
+
+ConstraintAdjustmentNone/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/ = XDG XDG XDG XDG XDG
+ConstraintAdjustmentNone/XdgPopupPositionerTest.xdg_shell_unstable_v6_popup_placed_correctly/ = SKIP SKIP SKIP SKIP SKIP
+ConstraintAdjustmentNone/XdgPopupPositionerTest.layer_shell_popup_placed_correctly/ = SKIP SKIP SKIP SKIP SKIP
+
+ConstraintAdjustmentSlide/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/ = XDG XDG XDG XDG XDG
+ConstraintAdjustmentSlide/XdgPopupPositionerTest.xdg_shell_unstable_v6_popup_placed_correctly/ = SKIP SKIP SKIP SKIP SKIP
+ConstraintAdjustmentSlide/XdgPopupPositionerTest.layer_shell_popup_placed_correctly/ = SKIP SKIP SKIP SKIP SKIP
+
+ConstraintAdjustmentFlip/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/ = XDG XDG XDG XDG XDG
+ConstraintAdjustmentFlip/XdgPopupPositionerTest.xdg_shell_unstable_v6_popup_placed_correctly/ = SKIP SKIP SKIP SKIP SKIP
+ConstraintAdjustmentFlip/XdgPopupPositionerTest.layer_shell_popup_placed_correctly/ = SKIP SKIP SKIP SKIP SKIP
+
+ConstraintAdjustmentResize/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/ = XDG XDG XDG XDG XDG
+ConstraintAdjustmentResize/XdgPopupPositionerTest.xdg_shell_unstable_v6_popup_placed_correctly/ = SKIP SKIP SKIP SKIP SKIP
+ConstraintAdjustmentResize/XdgPopupPositionerTest.layer_shell_popup_placed_correctly/ = SKIP SKIP SKIP SKIP SKIP
+
+XdgPopupStable/XdgPopupTest.pointer_focus_goes_to_popup/ = XDG
+XdgPopupStable/XdgPopupTest.popup_gives_up_pointer_focus_when_gone/ = XDG
+XdgPopupStable/XdgPopupTest.grabbed_popup_gets_done_event_when_new_toplevel_created/ = XDG
+XdgPopupStable/XdgPopupTest.grabbed_popups_get_done_events_in_correct_order/ = XDG
+XdgPopupStable/XdgPopupTest.grabbed_popup_gets_keyboard_focus/ = XDG
+XdgPopupStable/XdgPopupTest.non_grabbed_popup_does_not_get_keyboard_focus/ = XDG
+XdgPopupStable/XdgPopupTest.does_not_get_popup_done_event_before_button_press/ = XDG
+XdgPopupStable/XdgPopupTest.popup_configure_is_valid/ = XDG
+
+WpViewporterSrcParamsTest.raises_protocol_error_on_invalid_value/src_width_must_be_non_negative = PASS
+WpViewporterSrcParamsTest.raises_protocol_error_on_invalid_value/src_height_must_be_non_negative = PASS
+WpViewporterSrcParamsTest.raises_protocol_error_on_invalid_value/src_height_must_be_positive = PASS
+WpViewporterSrcParamsTest.raises_protocol_error_on_invalid_value/src_width_must_be_positive = PASS
+WpViewporterSrcParamsTest.raises_protocol_error_on_invalid_value/src_x_must_be_non_negative = PASS
+WpViewporterSrcParamsTest.raises_protocol_error_on_invalid_value/src_y_must_be_non_negative = PASS
+
+WpViewporterDestParamsTest.raises_protocol_error_on_invalid_value/width_must_be_non_negative = PASS
+WpViewporterDestParamsTest.raises_protocol_error_on_invalid_value/height_must_be_non_negative = PASS
+WpViewporterDestParamsTest.raises_protocol_error_on_invalid_value/height_must_be_positive = PASS
+WpViewporterDestParamsTest.raises_protocol_error_on_invalid_value/width_must_be_positive = PASS

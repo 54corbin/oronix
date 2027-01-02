@@ -88,7 +88,6 @@ final class TrackpadLogic {
         void onActionEnded(boolean isMmb, boolean cancelled);
         void onMoveDelta(float dxLog, float dyLog, long timeMs);
         void onButton(int button, boolean pressed, long timeMs);
-        default void onSingleLeftTapCompleted(long timeMs) {}
         void onScroll(float vDeltaLog, float hDeltaLog, long timeMs);
         void onScrollStop(int axesMask, long timeMs);
         void onPinchBegin(long timeMs);
@@ -1051,7 +1050,6 @@ final class TrackpadLogic {
         lastSingleTapUpMs = timeMs;
         lastSingleTapX = primaryDownX;
         lastSingleTapY = primaryDownY;
-        if (sink != null) sink.onSingleLeftTapCompleted(timeMs);
     }
 
     private void maybeEmitTwoFingerTap(long timeMs) {

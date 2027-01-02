@@ -2,6 +2,9 @@ package android.system;
 
 import java.io.FileDescriptor;
 import java.io.InterruptedIOException;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.IdentityHashMap;
 import java.util.Objects;
 
@@ -47,10 +50,18 @@ public class Os {
         checked(close0(fds.remove(fd)));
     }
 
+    public static void chmod(String path, int mode) throws ErrnoException {
+        try { Files.setAttribute(Path.of(path), "unix:mode", mode); }
+        catch (IOException error) { throw new ErrnoException(5); }
+    }
+
+    public static void remove(String path) throws ErrnoException {
+        try { Files.delete(Path.of(path)); }
+        catch (IOException error) { throw new ErrnoException(5); }
+    }
+
     // Compile-only declarations for unrelated PosixFs methods.
     public static native void mkdir(String path, int mode) throws ErrnoException;
-    public static native void chmod(String path, int mode) throws ErrnoException;
-    public static native void remove(String path) throws ErrnoException;
     public static native String readlink(String path) throws ErrnoException;
     public static native void symlink(String target, String path) throws ErrnoException;
     public static native void rename(String from, String to) throws ErrnoException;

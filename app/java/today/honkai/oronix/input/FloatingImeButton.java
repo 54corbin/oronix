@@ -6,7 +6,9 @@ import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
@@ -17,6 +19,7 @@ import today.honkai.oronix.S;
 
 /**
  * Draggable, edge-snapping floating IME toggle button attached to WaylandActivity's root FrameLayout.
+ * A tap toggles the keyboard. Holding it still opens the menu.
  */
 final class FloatingImeButton extends ImageButton {
     interface Host {
@@ -26,13 +29,16 @@ final class FloatingImeButton extends ImageButton {
         int getOverlayBottomInset();
         void setExclusionRect(Rect rect);
         void onToggleRequested();
+        void onMenuRequested();
     }
 
     private final Host host;
     private final GradientDrawable bg;
-    private int dragSlopSq;
+    private final int dragSlopSq;
     private float downRawX, downRawY, startTx, startTy;
     private boolean dragging;
+    private boolean heldLong;
+    private final Runnable longPress = this::onHeldLong;
 
     FloatingImeButton(Context ctx, Host host, int dragSlopSq) {
         super(ctx);
@@ -55,8 +61,10 @@ final class FloatingImeButton extends ImageButton {
         setOnClickListener(v -> host.onToggleRequested());
     }
 
-    void setDragSlopSq(int dragSlopSq) {
-        this.dragSlopSq = dragSlopSq;
+    private void onHeldLong() {
+        heldLong = true;
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        host.onMenuRequested();
     }
 
     void attachTo(FrameLayout root) {
@@ -77,11 +85,16 @@ final class FloatingImeButton extends ImageButton {
                 startTx = getTranslationX();
                 startTy = getTranslationY();
                 dragging = false;
+                heldLong = false;
+                postDelayed(longPress, ViewConfiguration.getLongPressTimeout());
                 return true;
             case MotionEvent.ACTION_MOVE: {
                 float dx = ev.getRawX() - downRawX;
                 float dy = ev.getRawY() - downRawY;
-                if (!dragging && dx * dx + dy * dy > dragSlopSq) dragging = true;
+                if (!dragging && !heldLong && dx * dx + dy * dy > dragSlopSq) {
+                    dragging = true;
+                    removeCallbacks(longPress);
+                }
                 if (dragging) {
                     setTranslationX(startTx + dx);
                     setTranslationY(startTy + dy);
@@ -90,11 +103,13 @@ final class FloatingImeButton extends ImageButton {
                 return true;
             }
             case MotionEvent.ACTION_UP:
+                removeCallbacks(longPress);
                 if (dragging) clampPosition(true);
-                else performClick();
+                else if (!heldLong) performClick();
                 dragging = false;
                 return true;
             case MotionEvent.ACTION_CANCEL:
+                removeCallbacks(longPress);
                 if (dragging) clampPosition(true);
                 dragging = false;
                 return true;

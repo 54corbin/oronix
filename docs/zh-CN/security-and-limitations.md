@@ -21,7 +21,11 @@ Oronix 完全运行在 Android 标准的非特权 `untrusted_app` 应用沙盒�
 - **来自 packages 通道的 GPU 驱动与闭合 GPU 环境变量白名单**：GPU 驱动是 packages 通道 `gpu.json` 列出的 store 路径，带通道的 Nix 签名，与通道其他产物一样直接替换获取；本地导入先经 `Elf64InspectLogic` ABI 与页对齐校验，再 `nix-store --add`。驱动附带的环境变量仅允许通过闭合安全白名单（`TU_*`、`FD_*`、`IR3_*`、`PAN_*`、`PANVK_*`、`PANFROST_*`、`RADV_*`、`MESA_VK_*`、`MESA_SHADER_*`、`ZINK_*`、`DRI_*` 与 `VK_LOADER_DEBUG`，且值不含任何 Shell 元字符），绝不放行 `LD_PRELOAD`、`PATH` 或 `ORONIX_*`。
 - **非 Root 只读根目录（`--ro-root`）与不可变 `:ro` 绑定挂载隔离（`DMNT_LOCK_RDONLY`）**：非 Root 实例（`fakeRoot = false`，即新建实例与 WPS Office 等桌面预设的默认模式）会自动向 `janux` 传入 `--ro-root` 与显式可写白名单（`-w /tmp`、`-w /var/tmp`、`-w /run/user/0`、`-w /home/<user>`、`-w /mnt` 及非系统自定义用户绑定挂载，绝不将 `:ro` 挂载加入 `-w`）。同时，CLI `-b host:guest:ro` 挂载（如 `/run/oronix/usb-tools:ro`）带有不可撤销的 `DMNT_LOCK_RDONLY` 标志，禁止客体通过 `MS_REMOUNT`/`mount_setattr` 解除只读（返回 `-EPERM`），覆盖 `fchmod`/`fchown`/`fsetxattr`/`fremovexattr` 与 `/proc/(self|thread-self|<pid>)[/task/<tid>]/(fd|cwd|root|map_files|exe)` 魔法符号链接并补丁 `statfs`/`fstatfs` 的 `ST_RDONLY`。普通应用对 `/`、`/etc`、`/usr`、`/var`（`/var/tmp` 除外）、`/opt`、`/root`、共享 `/nix` 的写操作均会返回 `-EROFS`；Oronix 内部维护任务（`GuestCommandRunner`）及显式伪 Root 实例仍可写 rootfs（但 `:ro` 挂载始终保持不可变）。需注意：该机制属于进程内防误写/防污染边界，而非对抗恶意原生代码的内核级强安全沙盒。
 - **分级隔离的剪贴板暴露**：`zwp_primary_selection_v1`（Linux 划词中键选择）与 Android 系统剪贴板严格隔离；全局 Wayland 数据控制协议（`ext_data_control_manager_v1` / `zwlr_data_control_manager_v1`）默认关闭。
-- **主包零无障碍与零硬件敏感权限 + 可选独立 UID 的 KeyBridge / UsbBridge / Oronix API 伴生插件**：Oronix 主包不声明 `BIND_ACCESSIBILITY_SERVICE`，亦不声明 USB Host、定位、相机或近场硬件权限。若需要在平板上抢回被 OEM 拦截的 `Super/Win` 或 `Alt+Tab`，可按需安装独立的约 `42 KB`（Release）伴生插件 `today.honkai.oronix.keybridge`（[`Era-Nova/oronix-keyboard`](https://github.com/Era-Nova/oronix-keyboard)）：声明**零权限**（无 `INTERNET`）、强制 `canRetrieveWindowContent="false"`、每次 Binder 事务双向校验 UID 与对称 SHA-256 签名证书、由插件自身持有最大作用域上限（默认仅「系统快捷键」）、锁屏/息屏与 27 个系统键永久放行，并在分屏下自动降级「全部实体按键」。同理，若需要将 Android USB Host（OTG）外设透传进 Linux（`libusb`、`fastboot`、`dfu-util`、`openocd` 或虚拟串口 `/dev/ttyACM*` / `/dev/ttyUSB*`），可通过 **设置 → USB 设备** 的全局总开关（默认关闭，零后台线程且绝不唤醒伴侣）与按实例开关（**实例设置** 或 **已接入实例**）按需启用，并配合独立的零网络权限伴生插件 `today.honkai.oronix.usbbridge`（[`Era-Nova/oronix-usbbridge`](https://github.com/Era-Nova/oronix-usbbridge)）：在读取任意 Parcel 字节前强制双向独占 UID 与单一签名证书 SHA-256 校验，由伴侣端持有权限策略上限（`关闭` / `逐设备确认` / `插拔放行`），离线提取伴侣内置 `oronix-usb-tools` 时强制校验单一签名与静态 arm64 ELF64（0 `PT_INTERP` / 0 `DT_NEEDED`）并以只读方式挂载至 `/run/oronix/usb-tools:ro`，且仅在用户通过 Android `UsbManager` 显式授权后才传递 `usbdevfs` 文件描述符。类似地，若希望 Linux 脚本或应用调用 Android 设备能力（电量、传感器、手电筒、语音、定位、Wi-Fi、相机、蓝牙/NFC/红外），可通过 **设置 → Android API**（默认关闭，零线程且不唤醒伴侣）与按实例开关（**实例设置 → API 桥接**）按需启用，并配合独立零网络权限（无 `INTERNET`）的 `today.honkai.oronix.api` 伴生插件（[`Era-Nova/oronix-api`](https://github.com/Era-Nova/oronix-api)）：将全部敏感系统权限隔离在伴侣独立 UID 内，双向校验独占 UID 与单一签名 SHA-256，由伴侣独立管理 5 个能力域策略上限（`设备`、`界面与交互`、`位置与网络`、`相机`、`近场硬件`：`关闭` / `询问` / `允许`），并离线校验提取静态 arm64 ELF64 `oronix-api-tools` 只读挂载至 `/run/oronix/api-tools:ro`。
+- **可选伴侣各自使用独立的 Android UID。** 主包不声明 `BIND_ACCESSIBILITY_SERVICE`、USB Host、定位、相机或近场硬件权限。三个伴侣均无网络权限。双方在读取 Binder 事务数据前检查调用方 UID，认证时核对 UID 是否由目标包独占，并比对双方单一签名证书的 SHA-256 指纹。主包可在同一会话内复用已验证的回调 UID。
+  - [KeyBridge](https://github.com/Era-Nova/oronix-keyboard)（`today.honkai.oronix.keybridge`，约 42 KB）不申请任何权限，设置了 `canRetrieveWindowContent="false"`，可在 OEM 平板上转发 `Super/Win`、`Alt+Tab` 等按键。伴侣默认仅允许拦截「系统快捷键」，在分屏时自动降级「全部实体按键」，始终放行 27 个系统键，锁屏或息屏时放行所有按键。伴侣可复用会话内已验证的主包身份。
+  - [UsbBridge](https://github.com/Era-Nova/oronix-usbbridge)（`today.honkai.oronix.usbbridge`）支持将 USB Host 外设透传给 `libusb`、`fastboot`、`dfu-util`、`openocd` 及虚拟串口。伴侣可复用会话内已验证的主包身份，独立执行「关闭」「逐设备确认」或「插拔放行」策略，仅在取得 Android `UsbManager` 设备授权后传递 `usbdevfs` 文件描述符。主包离线验证静态 arm64 工具 `oronix-usb-tools`，并只读挂载至 `/run/oronix/usb-tools:ro`。
+  - [Oronix API](https://github.com/Era-Nova/oronix-api)（`today.honkai.oronix.api`）逐次验证主包请求，独立管理全部敏感权限。设备、界面与交互、位置与网络、相机、近场硬件五个能力域可分别设置为「关闭」「询问」或「允许」。主包离线验证静态 arm64 工具 `oronix-api-tools`，并只读挂载至 `/run/oronix/api-tools:ro`。
+  - **设置 → USB 设备** 和 **设置 → Android API** 的全局开关默认关闭。开启后，设置页无需运行 Linux 实例即可连接伴侣。客体访问还需开启对应实例的开关。关闭全局开关会取消等待中的请求并阻止新连接。
 
 ---
 
@@ -101,6 +105,7 @@ Oronix 完全运行在 Android 标准的非特权 `untrusted_app` 应用沙盒�
   - 暂不支持触控模拟滚轮的惯性滚动（fling inertia）。
 - **剪贴板**：
   - 宿主机剪贴板桥接支持纯 UTF-8 文本（上限 **1 MiB**）与光栅图片（经 `OronixClipProvider`，上限 **16 MiB**），不支持富文本 `text/html` 与文件 URI 剪贴板。
+  - 普通 `wl_data_device` 客户端只有在获得键盘焦点时才会收到剪贴板通知。失焦后，客户端可凭聚焦时最后一次按键、鼠标按下或触摸的序号完成一次延迟复制。剪贴板发生变化或客户端重新获得焦点后，该序号不再适用于延迟复制。清空剪贴板和更改中键选择仍要求普通客户端持有焦点。
   - `ext_data_control_manager_v1` / `zwlr_data_control_manager_v1` 默认关闭。
 - **X11 输入法与模态窗口**：
   - X11 中文 / Unicode 输入需通过手动弹出软键盘或使用外接实体键盘配合 Android 输入法提交时生效（无自动弹出与行内 preedit；采用 15 ms 键位表同步 + 16 ms 逐字节流投递，以兼容 WPS Office 等多进程 XEmbed 应用）。
@@ -124,7 +129,7 @@ Oronix 完全运行在 Android 标准的非特权 `untrusted_app` 应用沙盒�
 
 - **PulseAudio 音频桥**：
   - 支持 PCM 播放与**默认关闭的可选麦克风采集**（`oronix-source`，不支持 AC3/DTS 直通）。
-  - 由于所有运行中的实例共享同一个 `PulseServer` 且浏览器 / Electron 默认启用 `--no-sandbox`，开启麦克风期间任意运行中的实例（含后台进程）均可访问 `oronix-source`，直至在设置页关闭或点击通知栏「关闭麦克风」一键熔断。AAudio 采集硬件仅在存在活跃（非 cork）录音流时打开，且多路并发 Linux 录音共享单路 AAudio 采集中心。
+  - 由于使用内置音频桥的实例共享同一个 `PulseServer` 且浏览器 / Electron 默认启用 `--no-sandbox`，开启麦克风期间能连接该音频桥并通过认证的实例（含后台进程）均可访问 `oronix-source`，直至在设置页关闭或点击通知栏「关闭麦克风」一键熔断。AAudio 采集硬件仅在存在活跃（非 cork）录音流时打开，且多路并发 Linux 录音共享单路 AAudio 采集中心。
   - 遵循 Android 系统媒体输出路由（在部分原生 AOSP / Pixel ROM 外接带音频功能的有线 HDMI 显示器时，Android 系统输出切换面板可能不提供切回本机扬声器的选项）。语音通话模式的 HAL 回声消除与蓝牙 HFP 路由因机型 HAL 而异。
 - **Android API 桥接（`Oronix API`，默认关闭）与 `termux-*` 兼容层**：
   - 全局总开关（**设置 → Android API**，零线程、零 Binder 唤醒、不挂载 `/run/user/0/api.sock` 或 `/run/oronix/api-tools:ro`）与按实例开关（`Instance.apiBridgeEnabled`）均默认关闭。需安装同签名零网络 `Oronix API` 伴侣 APK、同时开启全局与目标实例开关，并在运行中实例的 API 挂载变更后重启生效。

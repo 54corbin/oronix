@@ -102,10 +102,8 @@ public final class WaylandClipboardBridge {
         }
     }
 
-    public static void onServerStarted(Context ctx) {
-        if (ctx == null) return;
+    public static String prepareDirectory(Context ctx) {
         File dir = OronixClipProvider.clipDir(ctx);
-        WaylandServer.setClipboardDirNative(dir.getAbsolutePath());
         CLIP_IO.execute(() -> {
             String keepGuest = lastWrittenClipFile;
             File[] list = dir.listFiles();
@@ -123,28 +121,32 @@ public final class WaylandClipboardBridge {
                 }
             }
         });
+        return dir.getAbsolutePath();
     }
 
     public static void registerListener() {
-        WaylandServer.MAIN.post(() -> {
-            Context appCtx = WaylandServer.appContext();
-            if (!WaylandServer.isRunning() || appCtx == null || clipListener != null) return;
-            try {
-                ClipboardManager cm = (ClipboardManager) appCtx.getSystemService(Context.CLIPBOARD_SERVICE);
-                if (cm != null) {
-                    clipListener = () -> {
-                        Activity fg = WaylandTaskController.foregroundActivity();
-                        if (fg != null && fg.hasWindowFocus()
-                                && (fg instanceof WaylandActivity || ExternalDisplayController.isControllerActivity(fg))) {
-                            syncClipboardFromAndroid(fg);
-                        }
-                    };
-                    cm.addPrimaryClipChangedListener(clipListener);
-                }
-            } catch (Throwable t) {
-                Log.w(WaylandServer.TAG, "Clipboard listener registration failed: " + t);
+        Context appCtx = WaylandServer.appContext();
+        if (!WaylandServer.visibleOnMain() || appCtx == null || clipListener != null) return;
+        try {
+            ClipboardManager cm = (ClipboardManager) appCtx.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                clipListener = () -> {
+                    Activity fg = WaylandTaskController.foregroundActivity();
+                    if (fg != null && fg.hasWindowFocus()
+                            && (fg instanceof WaylandActivity || ExternalDisplayController.isControllerActivity(fg))) {
+                        syncClipboardFromAndroid(fg);
+                    }
+                };
+                cm.addPrimaryClipChangedListener(clipListener);
             }
-        });
+        } catch (Throwable t) {
+            Log.w(WaylandServer.TAG, "Clipboard listener registration failed: " + t);
+        }
+    }
+
+    public static void cancelTransfers() {
+        hostSyncSeq.incrementAndGet();
+        latestGuestGen.incrementAndGet();
     }
 
     public static void resetOnStop() {
@@ -156,9 +158,6 @@ public final class WaylandClipboardBridge {
             } catch (Throwable ignored) {}
         }
         clipListener = null;
-        hostSyncSeq.incrementAndGet();
-        latestGuestGen.incrementAndGet();
-
         String preserveGuestFile = null;
         if (appCtx != null && lastWrittenClipFile != null && lastWrittenClipTs > 0L) {
             try {
@@ -249,7 +248,7 @@ public final class WaylandClipboardBridge {
     }
 
     public static void syncClipboardFromAndroid(Context ctx) {
-        if (!WaylandServer.isRunning() || ctx == null || settingClip) return;
+        if (!WaylandServer.visibleOnMain() || ctx == null || settingClip) return;
         try {
             ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm == null) return;
@@ -554,9 +553,9 @@ public final class WaylandClipboardBridge {
     public static void onGuestClipboard(byte[] utf8) {
         hostSyncSeq.incrementAndGet();
         latestGuestGen.set(WaylandServer.selectionGen());
-        WaylandServer.MAIN.post(() -> {
+        WaylandServer.WINDOW_EVENTS.execute(() -> {
             Context appCtx = WaylandServer.appContext();
-            if (!WaylandServer.isRunning() || utf8 == null || utf8.length == 0 || appCtx == null) return;
+            if (!WaylandServer.visibleOnMain() || utf8 == null || utf8.length == 0 || appCtx == null) return;
             String text = new String(utf8, StandardCharsets.UTF_8);
             try {
                 ClipboardManager cm = (ClipboardManager) appCtx.getSystemService(Context.CLIPBOARD_SERVICE);
@@ -587,12 +586,13 @@ public final class WaylandClipboardBridge {
         latestGuestGen.set(gen);
         hostSyncSeq.incrementAndGet();
         if (path == null || path.isEmpty()) return;
-        CLIP_IO.execute(() -> processGuestImageFile(gen, path, mime));
+        long run = WaylandServer.currentGeneration();
+        if (run != 0) CLIP_IO.execute(() -> processGuestImageFile(run, gen, path, mime));
     }
 
-    private static void processGuestImageFile(int gen, String path, String declaredMime) {
+    private static void processGuestImageFile(long run, int gen, String path, String declaredMime) {
         Context appCtx = WaylandServer.appContext();
-        if (!WaylandServer.isRunning() || appCtx == null) return;
+        if (run != WaylandServer.currentGeneration() || appCtx == null) return;
         File clipDir = OronixClipProvider.clipDir(appCtx);
         File canonDir;
         File rawFile;
@@ -705,11 +705,11 @@ public final class WaylandClipboardBridge {
             }
         }
 
-        if (!WaylandServer.isRunning() || gen != latestGuestGen.get()) return;
+        if (run != WaylandServer.currentGeneration() || gen != latestGuestGen.get()) return;
 
         WaylandServer.MAIN.post(() -> {
             Context ctx = WaylandServer.appContext();
-            if (!WaylandServer.isRunning() || ctx == null || gen != latestGuestGen.get()) return;
+            if (run != WaylandServer.currentGeneration() || ctx == null || gen != latestGuestGen.get()) return;
             try {
                 ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
                 if (cm == null) return;

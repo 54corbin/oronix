@@ -60,6 +60,7 @@ public final class PrefsStore {
     public static final String KEY_EXT_HW_KBD_MODE = "ext_display_hw_kbd_mode";
     public static final String KEY_LOCAL_HW_KBD_MODE = "wayland_local_hw_kbd_mode";
     public static final String KEY_LOCAL_HW_KBD_IME_WINDOW = "wayland_local_hw_kbd_ime_window";
+    public static final String KEY_IME_DEBUG_HUD = "wayland_ime_debug_hud";
     public static final String KEY_FILE_DIALOG_MODE = "file_dialog_mode";
     public static final String KEY_EXT_FILE_DIALOG = "ext_display_file_dialog";
 

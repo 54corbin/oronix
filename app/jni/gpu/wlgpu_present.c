@@ -371,7 +371,9 @@ static int wlgpu_present_rect_impl(struct wlgpu_win *gw, uint32_t expected_gen, 
         } else {
             close_fd_p(&d_slot);
             close_fd_p(&d_rel);
-            wait_sync_fd(acq_fd, 200);
+            /* No release fd can reach the buffer owner. Finish this
+             * exceptional submission before reporting synchronous success. */
+            wlgpu_wait_idle();
             close_fd_p(&acq_fd);
         }
     }

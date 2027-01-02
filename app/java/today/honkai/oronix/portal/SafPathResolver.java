@@ -4,6 +4,7 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.CancellationSignal;
 import android.os.Environment;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
@@ -130,9 +131,13 @@ public final class SafPathResolver {
 
     /** Queries {@link OpenableColumns#DISPLAY_NAME} for a {@code content://} URI, falling back to last path segment. */
     public static String queryDisplayName(ContentResolver cr, Uri uri) {
+        return queryDisplayName(cr, uri, null);
+    }
+
+    private static String queryDisplayName(ContentResolver cr, Uri uri, CancellationSignal signal) {
         if (uri == null) return null;
         if (cr != null && "content".equals(uri.getScheme())) {
-            try (Cursor c = cr.query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            try (Cursor c = cr.query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null, signal)) {
                 if (c != null && c.moveToFirst()) {
                     int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
                     if (idx >= 0) {
@@ -145,8 +150,8 @@ public final class SafPathResolver {
         return uri.getLastPathSegment();
     }
 
-    static String querySanitizedDisplayName(ContentResolver cr, Uri uri, String fallback) {
-        return DbusCodec.sanitizeFileName(queryDisplayName(cr, uri), fallback);
+    static String querySanitizedDisplayName(ContentResolver cr, Uri uri, String fallback, CancellationSignal signal) {
+        return DbusCodec.sanitizeFileName(queryDisplayName(cr, uri, signal), fallback);
     }
 
     /** Returns a non-existing child file inside {@code dir}, appending {@code -1..-999} or timestamp on collision. */

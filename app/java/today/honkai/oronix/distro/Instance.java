@@ -26,7 +26,7 @@ public final class Instance {
         public Boolean compatSandbox;  /* null = inherit instance */
         public int scale120;           /* 0 = inherit instance/system */
         public String orientation = ""; /* "" | landscape | portrait */
-        public String imeMode = "";     /* "" = inherit global | resize | overlay */
+        public String imeMode = "";     /* "" = inherit global | pan | resize | overlay */
         public boolean disableAutoIme;
         public String backMode = "";    /* "" = inherit global | esc | nav_back | background | double_close | ignore */
         public String windowSize = "";  /* "" = fullscreen | WxH | WxH@fit | client | client@fit */

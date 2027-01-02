@@ -1,5 +1,6 @@
 # Pure-JVM production sources for check 3 of tools/check-arch.sh and javac, sorted by repo-relative path.
 app/java/today/honkai/oronix/I18n.java
+app/java/today/honkai/oronix/WaylandLifecycle.java
 app/java/today/honkai/oronix/api/ApiBridgeLogic.java
 app/java/today/honkai/oronix/api/ApiHostPolicy.java
 app/java/today/honkai/oronix/api/ApiServerLogic.java
@@ -8,6 +9,7 @@ app/java/today/honkai/oronix/core/AppBuild.java
 app/java/today/honkai/oronix/core/AppLogStore.java
 app/java/today/honkai/oronix/core/BridgeEndpointRegistry.java
 app/java/today/honkai/oronix/core/ChannelLogic.java
+app/java/today/honkai/oronix/core/CompanionLinkLifecycle.java
 app/java/today/honkai/oronix/core/CompanionToolsLogic.java
 app/java/today/honkai/oronix/core/ComponentHubLogic.java
 app/java/today/honkai/oronix/core/GithubMirrorPolicy.java
@@ -25,7 +27,9 @@ app/java/today/honkai/oronix/core/SharedServiceLease.java
 app/java/today/honkai/oronix/core/StoreCatalogLogic.java
 app/java/today/honkai/oronix/core/TarGzLogic.java
 app/java/today/honkai/oronix/core/UpdateManifestLogic.java
+app/java/today/honkai/oronix/desktop/DesktopSink.java
 app/java/today/honkai/oronix/desktop/DesktopWmLogic.java
+app/java/today/honkai/oronix/display/DesktopHostSlot.java
 app/java/today/honkai/oronix/display/ExternalDisplayLogic.java
 app/java/today/honkai/oronix/display/HudLogic.java
 app/java/today/honkai/oronix/display/ViewportLayoutLogic.java
@@ -39,7 +43,9 @@ app/java/today/honkai/oronix/gpu/GpuProbeLogic.java
 app/java/today/honkai/oronix/gpu/TurnipLogic.java
 app/java/today/honkai/oronix/input/GamepadLogic.java
 app/java/today/honkai/oronix/input/GraphicsTabletLogic.java
+app/java/today/honkai/oronix/input/ImeEditor.java
 app/java/today/honkai/oronix/input/ImePolicyLogic.java
+app/java/today/honkai/oronix/input/ImeState.java
 app/java/today/honkai/oronix/input/KeyBridgeLogic.java
 app/java/today/honkai/oronix/input/KeybindingLogic.java
 app/java/today/honkai/oronix/input/MinecraftGamepadLayout.java
@@ -56,6 +62,7 @@ app/java/today/honkai/oronix/input/PhoneGyroLogic.java
 app/java/today/honkai/oronix/input/PhoneProfiles.java
 app/java/today/honkai/oronix/input/TrackpadLogic.java
 app/java/today/honkai/oronix/input/WaylandInputLogic.java
+app/java/today/honkai/oronix/platform/AppLaunchLifecycle.java
 app/java/today/honkai/oronix/platform/AudioFocusLogic.java
 app/java/today/honkai/oronix/platform/DiagnosticsLogic.java
 app/java/today/honkai/oronix/platform/GuestEnvBuilder.java
@@ -64,11 +71,13 @@ app/java/today/honkai/oronix/platform/InstanceLifecycleState.java
 app/java/today/honkai/oronix/platform/JanuxArgvBuilder.java
 app/java/today/honkai/oronix/platform/ReliabilityLogic.java
 app/java/today/honkai/oronix/platform/SessionResourceStack.java
+app/java/today/honkai/oronix/platform/SessionTasks.java
 app/java/today/honkai/oronix/platform/TerminalRecording.java
 app/java/today/honkai/oronix/platform/TerminalTabsLogic.java
 app/java/today/honkai/oronix/portal/DbusCodec.java
 app/java/today/honkai/oronix/portal/DocumentsLogic.java
 app/java/today/honkai/oronix/portal/PortalFileChooserLogic.java
+app/java/today/honkai/oronix/portal/PortalFileDelivery.java
 app/java/today/honkai/oronix/portal/PortalNotificationLogic.java
 app/java/today/honkai/oronix/template/BuiltinTemplates.java
 app/java/today/honkai/oronix/template/ConfigBundleLogic.java
@@ -85,3 +94,5 @@ app/java/today/honkai/oronix/x11/X11SessionAccess.java
 app/java/today/honkai/oronix/x11/X11WireCodec.java
 app/java/today/honkai/oronix/x11/XdndClientSession.java
 app/java/today/honkai/oronix/widget/RetainedChildren.java
+app/java/today/honkai/oronix/platform/TermServer.java
+app/java/today/honkai/oronix/platform/WaylandSession.java

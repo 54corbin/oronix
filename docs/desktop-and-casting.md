@@ -26,7 +26,7 @@ Oronix includes a built-in pure-C Wayland compositor, on-demand rootless X11 (`X
 Oronix's shared Wayland compositor maps every Linux top-level window 1:1 to an Android multitasking window, supporting:
 
 - **Android split-screen & freeform windows**, **Multi-Resume foreground stacking** (without spurious background-launch notifications), **secondary-display targeting**, **desktop/XR wide layouts** (with pointer/ray hover), and standard Android Recents.
-- **Per-window viewport & virtual resolution**: switch between **`1:1` centered**, **`aspect-fit`** (HWC hardware upscaling), and **unmaximized client-chosen size** — either saved per app or live-switched from the **Running Tasks** dialog.
+- **Per-window viewport and virtual resolution** support centered `1:1`, aspect-fit and client-chosen sizes. Save a default per app or switch in **Running Tasks**. In `client` and `client@fit` modes, resizable windows can still request maximization or fullscreen on the available canvas.
 - **Per-app display & launch overrides**: long-press any app card inside an instance to customize DPI scaling, window size & virtual resolution, orientation, IME layout & auto-popup, Back action, launch recipe, arguments, and environment variables.
 
 ### On-Demand Rootless X11
@@ -57,9 +57,9 @@ For the full list of implemented Wayland protocols, see [Architecture](./archite
 
 ### IME, Keyboard Shortcuts, Modifier Rail, HUD & Back Navigation
 
-- **Wayland CJK / Unicode IME**: Configure **Settings → On-Screen Keyboard** to either **Resize Window (Default)** (keeps text inputs visible in editors and terminals) or **Floating Overlay** (floats keyboard without resizing games or fullscreen apps), plus per-app auto-popup control.
+- **Wayland CJK / Unicode IME**. Rootless windows default to **Pan to Cursor** to keep the Linux window size stable. **Settings → Soft Keyboard** also offers **Floating Overlay** and **Resize Window**. Long-press an app card to change its layout or automatic keyboard behavior.
 - **Hardware Keyboard & Shortcuts** (**Settings → Hardware Keyboard & Shortcuts**, zero extra permissions):
-  - Choose local **Physical Keyboard Input (Local / Desktop / XR)** mode (**Android IME Bridge (Default)** vs. **Direct Passthrough (Desktop / XR)**), and under **Android IME Bridge** optionally enable the single-screen **Android IME Window with Physical Keyboard** policy (**Hidden (Default)** / **Floating Button (Manual On-Demand)** / **Auto-Follow Text Input (Candidate Bar)**) so IMEs with compact hardware candidate bars (e.g., Xime, Gboard) can display candidates without blind typing.
+  - Choose local **Physical Keyboard Input (Local / Desktop / XR)** mode (**Android IME Bridge (Default)** vs. **Direct Passthrough (Desktop / XR)**), and under **Android IME Bridge** optionally enable the single-screen **Android IME Window with Physical Keyboard** policy (**Hidden (Default)** / **Floating Button (Manual On-Demand)** / **Auto-Follow Text Input (Candidate Bar)**) so IMEs with compact hardware candidate bars (e.g., Gboard) can display candidates without blind typing.
   - Customize **Unlock Pointer** (default `Ctrl+Alt+G`), **Cycle External Windows** (default `Alt+Tab`, with `Shift` reverse cycling and safe presets such as ``Alt+` `` / `Ctrl+Alt+Tab`), **Toggle Start Menu** (default `Ctrl+Alt+Space`), and **Toggle Android IME** (default disabled; presets `Ctrl+Alt+K` / `I` / `O`) live across all open windows and external displays.
   - Remap 5 physical key slots (`CapsLock` → `Esc`/`Left Ctrl`/`Left Super`/disabled, `Right Alt` → `Left Super`/`Right Ctrl`/`Esc`, `Right Ctrl` → `Left Super`/`Right Alt`, `Esc` → `CapsLock`/`` ` ``, `` ` `` → `Esc`) before host shortcuts evaluate, with automatic `CapsLock` lock-bit handling and per-side modifier separation.
   - Built-in chord recorder detects OS/OEM shortcut hijacking in real time and offers one-tap safe preset chips; `onKeyPreIme()` recovers chords and remapped keys from Android IMEs without breaking CJK composition.
@@ -70,7 +70,7 @@ For the full list of implemented Wayland protocols, see [Architecture](./archite
 
 ### Clipboard & Drag-and-Drop
 
-- **Bidirectional clipboard**: Syncs plain UTF-8 text (up to **1 MiB**) and raster images (up to **16 MiB**) between Android and focused Linux windows.
+- **Bidirectional clipboard** syncs plain UTF-8 text (up to **1 MiB**) and raster images (up to **16 MiB**) between Android and Linux. The app with keyboard focus receives clipboard offers. After you switch apps, the previous app can finish one copy triggered by its last key press, mouse press or touch if the clipboard is unchanged.
 - **Linux middle-click primary selection**: Works across Linux Wayland apps while staying strictly isolated from Android's system clipboard (and disabled for Box64 clients).
 - **Android → Linux drag-and-drop**: Drag files, images, or text from Android apps in split-screen or freeform mode directly into Wayland and X11 Linux windows.
 - **CLI clipboard (`wl-copy` / `wl-paste`)**: Disabled by default to prevent unfocused background processes from snooping your clipboard (opt in under **Settings → Rendering & Compatibility**; see [Security & Limitations](./security-and-limitations.md)).

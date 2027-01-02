@@ -40,24 +40,21 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
-import java.io.BufferedOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import today.honkai.oronix.display.SystemBars;
 import today.honkai.oronix.display.SystemBarsActivity;
 import today.honkai.oronix.GamepadServer;
@@ -100,13 +97,13 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
         WaylandInputController.Host,
         WaylandTaskController.DesktopStartMenuHost {
 
+    private static final String EXTRA_DESKTOP_ID = "desktop_id";
     public static final String EXTRA_INSTANCE_ID = "instance_id";
     public static final String EXTRA_WM_CMD      = "wm_cmd";
     public static final String EXTRA_WM_NAME     = "wm_name";
     public static final String EXTRA_APP_KEY     = "app_key";
 
     private static final String TAG = "OronixDesktop";
-    private static final long MAX_DND_FILE_BYTES = 512L * 1024L * 1024L;
     static final ExecutorService DESKTOP_EXEC = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "OronixDesktop");
         t.setDaemon(true);
@@ -116,11 +113,16 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
 
     private static final class LaunchSpec {
         final Instance inst;
+        final SessionManager.InstanceSession session;
+        final long generation;
         final String wmCmd;
         final String wmName;
         final String appKey;
 
-        LaunchSpec(Instance inst, String wmCmd, String wmName, String appKey) {
+        LaunchSpec(Instance inst, SessionManager.InstanceSession session, long generation,
+                   String wmCmd, String wmName, String appKey) {
+            this.generation = generation;
+            this.session = session;
             this.inst = inst;
             this.wmCmd = wmCmd;
             this.wmName = wmName != null ? wmName.trim() : "";
@@ -129,8 +131,9 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
     }
 
     public static Intent buildIntent(Context ctx, String instanceId, String wmCmd,
-                                     String wmName, String appKey) {
+                                     String wmName, String appKey, String desktopId) {
         Intent i = new Intent(ctx, DesktopHostActivity.class);
+        i.putExtra(EXTRA_DESKTOP_ID, desktopId);
         if (instanceId != null && !instanceId.isEmpty()) i.putExtra(EXTRA_INSTANCE_ID, instanceId);
         if (wmCmd != null && !wmCmd.isEmpty()) i.putExtra(EXTRA_WM_CMD, wmCmd);
         if (wmName != null && !wmName.isEmpty()) i.putExtra(EXTRA_WM_NAME, wmName);
@@ -139,7 +142,7 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
     }
 
     public static Intent buildBringToFrontIntent(Context ctx, String instanceId) {
-        return buildIntent(ctx, instanceId, null, null, null);
+        return new Intent(ctx, DesktopHostActivity.class).putExtra(EXTRA_INSTANCE_ID, instanceId);
     }
 
     private final class DesktopSurfaceView extends SurfaceView {
@@ -176,7 +179,7 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
     private float targetRefreshHz = 60f, appliedSurfaceHz, appliedViewFrameRate;
     private DisplayManager displayManager;
     private boolean displayListenerRegistered, resumed, exiting, imeVisible;
-    private int safeLeftPx, safeTopPx, safeRightPx, safeBottomPx, gestureLeftPx, gestureRightPx, imeBottomPx;
+    private int safeLeftPx, safeTopPx, safeRightPx, safeBottomPx, imeBottomPx;
     private Object backCb;
 
     private final int[] touchIds = new int[DesktopWmLogic.MAX_TOUCH_POINTERS];
@@ -192,23 +195,21 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
         super.onCreate(savedInstanceState);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         LaunchSpec spec = resolveLaunchSpec(getIntent());
-        if (!WaylandServer.isRunning() || spec == null) {
+        if (spec == null) {
             Toast.makeText(this, I18n.t(S.desktop_wm_need_instance), Toast.LENGTH_LONG).show();
             finish();
             return;
         }
         instanceName = (spec.inst.name != null && !spec.inst.name.isEmpty()) ? spec.inst.name : spec.inst.id;
         wmDisplayName = spec.wmName;
-        sessionHost = new DesktopSessionHost(this, spec.inst.id, spec.wmCmd);
+        sessionHost = new DesktopSessionHost(this, spec.session, spec.generation, spec.wmCmd);
         updateTaskDescription(spec.inst, spec.appKey);
         requestHighRefreshRate(true);
 
         ViewConfiguration vc = ViewConfiguration.get(this);
         int slop = vc.getScaledTouchSlop(), dtSlop = vc.getScaledDoubleTapSlop();
-        int kbdSlop = Math.max(slop * 2, dp(14));
         long lpMs = Math.max(250L, ViewConfiguration.getLongPressTimeout());
         input.initViewConfiguration(slop * slop, dtSlop * dtSlop, lpMs, ViewConfiguration.getDoubleTapTimeout());
-        ime.initViewConfiguration(kbdSlop * kbdSlop, lpMs);
 
         root = new FrameLayout(this);
         root.setMotionEventSplittingEnabled(true);
@@ -234,7 +235,6 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob) -> input.clampModifierRail());
-        ime.syncHwX11Ime(getResources().getConfiguration());
         setContentView(root);
         SystemBars.configureGuestLayout(this);
         if (Build.VERSION.SDK_INT >= 33) {
@@ -257,8 +257,8 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
         LaunchSpec next = resolveLaunchSpec(intent);
         if (next == null) return;
         setIntent(intent);
-        if (sessionHost != null && next.inst.id.equals(sessionHost.instanceId)
-                && next.wmCmd.equals(sessionHost.desktopWm)) {
+        if (sessionHost != null && next.session == sessionHost.session
+                && next.generation == sessionHost.generation && next.wmCmd.equals(sessionHost.desktopWm)) {
             if (!next.wmName.isEmpty() && !next.wmName.equals(wmDisplayName)) {
                 wmDisplayName = next.wmName;
                 updateTaskDescription(next.inst, next.appKey);
@@ -272,12 +272,15 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
         if (intent == null) return null;
         String reqId = intent.getStringExtra(EXTRA_INSTANCE_ID);
         String reqWm = DesktopWmLogic.normalizeDesktopWm(intent.getStringExtra(EXTRA_WM_CMD));
-        if (reqId == null || reqId.isEmpty() || !DesktopWmLogic.isEnabled(reqWm) || !SessionManager.isRunning(reqId)) {
+        if (reqId == null || reqId.isEmpty() || !DesktopWmLogic.isEnabled(reqWm) || !WaylandServer.visibleOnMain()) {
             return null;
         }
+        SessionManager.InstanceSession session = SessionManager.getRunningSession(reqId);
+        long generation = session == null ? 0 : session.resolveDesktop(intent.getStringExtra(EXTRA_DESKTOP_ID));
+        if (generation == 0) return null;
         Instance inst = InstanceStore.find(this, reqId);
         if (inst == null) return null;
-        return new LaunchSpec(inst, reqWm, intent.getStringExtra(EXTRA_WM_NAME), intent.getStringExtra(EXTRA_APP_KEY));
+        return new LaunchSpec(inst, session, generation, reqWm, intent.getStringExtra(EXTRA_WM_NAME), intent.getStringExtra(EXTRA_APP_KEY));
     }
 
     private void switchSessionHost(LaunchSpec next) {
@@ -290,7 +293,7 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
         }
         instanceName = (next.inst.name != null && !next.inst.name.isEmpty()) ? next.inst.name : next.inst.id;
         wmDisplayName = next.wmName;
-        sessionHost = new DesktopSessionHost(this, next.inst.id, next.wmCmd);
+        sessionHost = new DesktopSessionHost(this, next.session, next.generation, next.wmCmd);
         updateTaskDescription(next.inst, next.appKey);
         sessionHost.onInsetsChanged(safeLeftPx, safeTopPx, safeRightPx, safeBottomPx, imeBottomPx, imeVisible);
         sessionHost.setPaused(!resumed);
@@ -423,7 +426,7 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
 
     private void onInstanceStateChanged() {
         if (startMenu != null) startMenu.onInstanceStateChanged();
-        if (!exiting && sessionHost != null && !SessionManager.isRunning(sessionHost.instanceId)) {
+        if (!exiting && sessionHost != null && sessionHost.session != SessionManager.getRunningSession(sessionHost.instanceId)) {
             exitDesktop(false, "instance_stopped");
         }
     }
@@ -432,7 +435,7 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
     protected void onResume() {
         super.onResume();
         if (exiting || sessionHost == null) return;
-        if (!SessionManager.isRunning(sessionHost.instanceId)) {
+        if (sessionHost.session != SessionManager.getRunningSession(sessionHost.instanceId)) {
             exitDesktop(false, "instance_stopped");
             return;
         }
@@ -611,7 +614,6 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
         SurfaceControl sc = desktopSc;
         Surface surf = desktopSurface;
         detachChildSurfaceRefs(sc);
-        if (sessionHost != null) sessionHost.stopWmAndIpc();
         boolean drained = sessionHost == null || sessionHost.closeSinkBounded(notifyRestore, 150);
         if (drained) releaseChildSurface(surf, sc);
     }
@@ -641,7 +643,6 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
         int preferredWinId = sessionHost != null ? sessionHost.focusedWinId : 0;
         String instId = sessionHost != null ? sessionHost.instanceId : "";
         if (sessionHost != null) {
-            sessionHost.stopWmAndIpc();
             sessionHost.unregisterBridgeForExit();
             teardownSurfaceSink(false);
             sessionHost.destroy();
@@ -650,7 +651,7 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
         if (fallback && detail != null && !detail.isEmpty()) {
             AppLogStore.append(instId, AppLogStore.CAT_EVENT, "Desktop", "Falling back to Rootless 1:1: " + detail);
         }
-        if (WaylandServer.isRunning() && WaylandServer.windowCount() > 0 && !"instance_stopped".equals(detail)) {
+        if (WaylandServer.visibleOnMain() && WaylandServer.windowCount() > 0 && !"instance_stopped".equals(detail)) {
             WaylandTaskController.restoreWindowsToRootlessFromDesktop(this, preferredWinId, instId);
         }
         finish();
@@ -705,7 +706,6 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
             if (Build.VERSION.SDK_INT >= 30) {
                 Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
                 Insets imeIns = insets.getInsets(WindowInsets.Type.ime());
-                Insets gest = insets.getInsets(WindowInsets.Type.systemGestures());
                 Insets cut = insets.getInsets(WindowInsets.Type.displayCutout());
                 int maxCutDp = DisplayPrefs.getCutoutMaxDp(this);
                 float d = getResources().getDisplayMetrics().density;
@@ -713,8 +713,6 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
                 safeTopPx = Math.max(sys.top, WaylandTaskController.effectiveCutoutInset(cut.top, maxCutDp, d));
                 safeRightPx = Math.max(sys.right, WaylandTaskController.effectiveCutoutInset(cut.right, maxCutDp, d));
                 safeBottomPx = Math.max(sys.bottom, WaylandTaskController.effectiveCutoutInset(cut.bottom, maxCutDp, d));
-                gestureLeftPx = gest.left;
-                gestureRightPx = gest.right;
                 imeVisible = insets.isVisible(WindowInsets.Type.ime());
                 imeBottomPx = imeVisible ? imeIns.bottom : 0;
                 ime.onImeInsetsChanged(imeVisible);
@@ -878,6 +876,14 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
     }
 
     private boolean dispatchDesktopDrop(int winId, float lx, float ly, DragEvent event) {
+        if (sessionHost == null) return false;
+        WeakReference<DesktopSessionHost> destination = new WeakReference<>(sessionHost);
+        long owner = sessionHost.ownerToken();
+        BooleanSupplier current = () -> {
+            DesktopSessionHost host = destination.get();
+            return host != null && owner != 0 && host.ownerToken() == owner
+                && host.session.acceptsDesktop(host.generation);
+        };
         ClipData clip = event.getClipData();
         if (clip == null || clip.getItemCount() == 0) { DndBridge.onDragExited(winId); return false; }
         DragAndDropPermissions perms = null;
@@ -904,18 +910,17 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
             return false;
         }
         final Context app = getApplicationContext();
-        final String instId = sessionHost != null ? sessionHost.instanceId : WaylandServer.resolveInstanceIdForWindow(winId);
+        final String inst = sessionHost.instanceId;
         final boolean isX11 = WaylandServer.isX11Window(winId);
         final String title = WaylandServer.windowTitle(winId), appId = WaylandServer.windowAppId(winId);
         final int cw = Math.max(surfaceW, WaylandServer.windowClientWidth(winId));
         final int ch = Math.max(surfaceH, WaylandServer.windowClientHeight(winId));
-        final DragAndDropPermissions dropPerms = perms;
-        DESKTOP_EXEC.execute(() -> {
+        DndBridge.enqueueDrop(perms, () -> {
+            if (!current.getAsBoolean()) return;
             File stageDir = null;
             boolean ok = false;
             try {
                 if (!uris.isEmpty()) {
-                    String inst = (instId != null && !instId.isEmpty()) ? instId : SessionManager.soleRunningInstanceId();
                     File rtDir = SessionManager.sessionRtDir(inst);
                     File dndRoot = rtDir != null ? new File(rtDir, "dnd") : null;
                     String[] binds = SessionManager.sessionBinds(inst);
@@ -929,6 +934,7 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
                         String mime = null;
                         try { mime = cr.getType(uri); } catch (Throwable ignored) {}
                         SafPathResolver.DirectMatch dm = SafPathResolver.resolveDirectFile(uri, binds);
+                        if (!current.getAsBoolean()) return;
                         if (dm != null) {
                             files.add(dm.hostFile); gPaths.add(dm.guestPath); mimes.add(mime != null ? mime : "");
                         } else if (dndRoot != null) {
@@ -940,14 +946,15 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
                             }
                             File dest = SafPathResolver.uniqueChild(stageDir,
                                 DndBridge.sanitizeDropFileName(SafPathResolver.queryDisplayName(cr, uri), mime, "drop-" + idx));
-                            if (copyUriBounded(cr, uri, dest)) {
+                            if (!current.getAsBoolean()) return;
+                            if (DndBridge.copyUriToFile(cr, uri, dest, current)) {
                                 files.add(dest); gPaths.add(DndBridge.GUEST_DND_DIR + "/" + batchId + "/" + dest.getName());
                                 mimes.add(mime != null ? mime : "");
                             }
                         }
                     }
+                    if (!current.getAsBoolean()) return;
                     ok = DndBridge.deliverStagedDrop(inst, winId, isX11, title, appId, lx, ly, lx, ly, cw, ch, dndRoot, stageDir, files, gPaths, mimes);
-                    if (!ok && stageDir != null) PosixFs.deleteRecursive(stageDir);
                 } else {
                     List<DndLogic.PayloadEntry> entries = new ArrayList<>(5);
                     if (plainSb.length() > 0) {
@@ -963,29 +970,13 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
             } catch (Throwable t) {
                 Log.w(TAG, "Desktop DnD failed: " + t.getMessage());
             } finally {
-                if (!ok) WaylandServer.dndLeave(winId);
-                if (stageDir != null) DndBridge.unregisterActiveBatchDir(stageDir);
-                if (dropPerms != null) { try { dropPerms.release(); } catch (Throwable ignored) {} }
+                if (!ok && current.getAsBoolean()) WaylandServer.dndLeave(winId);
+                if (stageDir != null) {
+                    if (!ok) PosixFs.deleteRecursive(stageDir);
+                    DndBridge.unregisterActiveBatchDir(stageDir);
+                }
             }
         });
-        return true;
-    }
-
-    private static boolean copyUriBounded(ContentResolver cr, Uri uri, File dest) {
-        boolean ok = false;
-        try (InputStream in = cr.openInputStream(uri)) {
-            if (in == null) return false;
-            try (OutputStream out = new BufferedOutputStream(new FileOutputStream(dest), 65536)) {
-                byte[] buf = new byte[65536];
-                long total = 0L;
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    if ((total += n) > MAX_DND_FILE_BYTES) return false;
-                    out.write(buf, 0, n);
-                }
-                ok = true;
-            }
-        } catch (Throwable ignored) { return false; } finally { if (!ok) dest.delete(); }
         return true;
     }
 
@@ -1025,19 +1016,6 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
         input.updateKeyBridgeHost();
     }
 
-    void onRequestShowIme(int winId) { if (isHostAlive() && winId > 0 && !imeVisible) ime.toggleManualIme(); }
-
-    void onRequestHideIme() {
-        if (!isHostAlive()) return;
-        if (imeVisible && getImeWinId() > 0) ime.toggleManualIme();
-        if (sv != null && sv.getWindowToken() != null) {
-            try {
-                InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-                if (imm != null) imm.hideSoftInputFromWindow(sv.getWindowToken(), 0);
-            } catch (Throwable ignored) {}
-        }
-    }
-
     void onHapticFeedback(boolean longPress) {
         View v = sv != null ? sv : root;
         if (v == null || !isHostAlive()) return;
@@ -1068,15 +1046,10 @@ public final class DesktopHostActivity extends SystemBarsActivity implements
     @Override public Activity getHostActivity() { return this; }
     @Override public int getImeWinId() { return sessionHost != null ? sessionHost.getEffectiveImeWinId() : 0; }
     @Override public View getImeTargetView() { return sv; }
-    @Override public View getImeRootView() { return root; }
     @Override public void sendSyntheticKey(int evdev, boolean shift) { input.sendSyntheticKey(evdev, shift); }
     @Override public void sendPlainKey(int evdev, boolean shift) { input.sendPlainKey(evdev, shift); }
     @Override public void sendIsolatedChordNoConsume(int evdev, int chordMods) { input.sendIsolatedChord(evdev, chordMods, false); }
     @Override public void consumeVirtualModifiersAfterKey() { input.consumeVirtualModifiersAfterKey(); }
-    @Override public boolean hasOpenPopups() { return sessionHost != null && sessionHost.hasOpenPopups(); }
-    @Override public int getImeGestureInsetLeft() { return gestureLeftPx; }
-    @Override public int getImeGestureInsetRight() { return gestureRightPx; }
-    @Override public int getImeOverlayBottomInset() { return imeBottomPx; }
     @Override public int getActiveVirtualModMask() { return input.getActiveVirtualModMask(); }
     @Override public String getHwKbdMode() {
         Display d = resolveActivityDisplay();

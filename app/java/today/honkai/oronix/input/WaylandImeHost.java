@@ -14,9 +14,7 @@ public interface WaylandImeHost {
     Activity getHostActivity();
     int getImeWinId();
     View getImeTargetView();
-    View getImeRootView();
     void sendSyntheticKey(int evdev, boolean shift);
-    boolean hasOpenPopups();
 
     /** Sends a plain evdev key without inheriting or consuming virtual rail modifiers. */
     default void sendPlainKey(int evdev, boolean shift) {
@@ -31,15 +29,8 @@ public interface WaylandImeHost {
     /** Consumes one-shot/held virtual rail modifiers immediately after scheduling a shortcut key. */
     default void consumeVirtualModifiersAfterKey() {}
 
-    /** Display pixels per logical pixel of the surface emitting imeCur* and softCursorPos. */
-    default float getImeCursorDensity() {
-        Activity a = getHostActivity();
-        return a != null ? a.getResources().getDisplayMetrics().density : 1f;
-    }
-
     /** Optional callback for hosts using an integrated toolbar keyboard button instead of a floating button. */
-    default void onImeButtonStateChanged(boolean suggestShow, boolean active,
-                                         boolean imeEnabled, boolean autoDisabled) {}
+    default void onImeButtonStateChanged(boolean active) {}
 
     /** Optional floating-button viewport hooks (implemented only by WaylandActivity). */
     default int getImeGestureInsetLeft() { return 0; }
@@ -52,6 +43,9 @@ public interface WaylandImeHost {
 
     /** Host hook for single-screen physical-keyboard IME window policy ("off", "manual", or "auto"). */
     default String getHwKbdImeWindowMode() { return ImePolicyLogic.HW_KBD_IME_WIN_OFF; }
+
+    /** False when the guest is drawn on another display, where the caret means nothing to the IME. */
+    default boolean reportsCursorAnchor() { return true; }
 
     /** Active virtual modifier bitmask (ModifierRailLogic.MOD_*) for soft-IME shortcut routing. */
     default int getActiveVirtualModMask() { return 0; }

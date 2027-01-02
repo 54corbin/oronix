@@ -151,6 +151,7 @@
   "wayland.ime_hide": "Hide keyboard",
   "wayland.ime_non_ascii_hint": "Non-ASCII IME unsupported here; paste instead",
   "wayland.ime_show": "Show keyboard",
+  "wayland.ime_switch_method": "Switch input method",
   "wayland.pointer_capture_unavailable": "Pointer capture unavailable; using absolute",
   "wayland.pointer_released": "Pointer released; tap to lock",
   "wayland.trackpad_off": "Direct touch",

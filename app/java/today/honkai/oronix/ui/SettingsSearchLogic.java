@@ -272,7 +272,7 @@ public final class SettingsSearchLogic {
         entries.add(new Entry(
             TARGET_IME_MODE, secInput, I18n.t(S.main_set_ime_mode),
             I18n.t(S.main_set_ime_mode_sub),
-            "ime soft keyboard on-screen virtual resize overlay layout 软键盘 屏幕键盘 输入法 压缩窗口 悬浮覆盖"));
+            "ime soft keyboard on-screen virtual pan to cursor caret resize overlay layout 软键盘 屏幕键盘 输入法 光标避让 平移 压缩窗口 悬浮覆盖"));
         entries.add(new Entry(
             TARGET_BACK_MODE, secInput, I18n.t(S.main_set_back_mode),
             I18n.t(S.main_set_back_mode_sub),
@@ -304,6 +304,10 @@ public final class SettingsSearchLogic {
             TARGET_HUD, secComponents, I18n.t(S.main_set_hud),
             I18n.t(S.main_set_hud_sub),
             "hud fps frame rate performance overlay gpu path dmabuf shm 性能 浮窗 帧率 监控"));
+        entries.add(new Entry(
+            TARGET_HUD, secComponents, I18n.t(S.setsec_ime_debug_title),
+            I18n.t(S.setsec_ime_debug_sub),
+            "ime input method state debug overlay events caret logcat 输入法状态 输入法 调试 事件 光标 浮层"));
         entries.add(new Entry(
             TARGET_COMPAT, secComponents, I18n.t(S.main_set_compat_render),
             I18n.t(S.main_set_compat_render_sub),
@@ -461,7 +465,7 @@ public final class SettingsSearchLogic {
         entries.add(new Entry(
             TARGET_KEYBINDINGS, grpKbd, I18n.t(S.setsec_ime_sec_hw_win),
             I18n.t(S.setsec_ime_hw_win_auto_title),
-            "hardware physical keyboard ime window candidate bar floating button xime gboard toggle ime 实体键盘 候选条 候选项 输入法窗口 悬浮键盘 唤起 输入法"));
+            "hardware physical keyboard ime window candidate bar floating button gboard toggle ime 实体键盘 候选条 候选项 输入法窗口 悬浮键盘 唤起 输入法"));
         entries.add(new Entry(
             TARGET_KEYBINDINGS, grpKbd, I18n.t(S.setsec_kbd_sec_remap),
             "CapsLock / Esc / Super",

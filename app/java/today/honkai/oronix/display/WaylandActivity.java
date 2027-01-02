@@ -44,6 +44,7 @@ import today.honkai.oronix.R;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.PrefsStore;
+import today.honkai.oronix.input.ImeEditor;
 import today.honkai.oronix.input.InputPrefs;
 import today.honkai.oronix.input.WaylandImeController;
 import today.honkai.oronix.input.WaylandImeHost;
@@ -167,7 +168,6 @@ public final class WaylandActivity extends SystemBarsActivity
         int kbdSlop = Math.max(slop * 2, dp(14));
         long longPressTimeoutMs = Math.max(250L, ViewConfiguration.getLongPressTimeout());
         input.initViewConfiguration(slop * slop, dtSlop * dtSlop, longPressTimeoutMs, ViewConfiguration.getDoubleTapTimeout());
-        ime.initViewConfiguration(kbdSlop * kbdSlop, longPressTimeoutMs);
 
         root = new FrameLayout(this);
         root.setMotionEventSplittingEnabled(true);
@@ -191,7 +191,10 @@ public final class WaylandActivity extends SystemBarsActivity
         sv.requestFocus();
         viewport.onSurfaceViewCreated(sv);
         sv.getHolder().addCallback(this);
-        sv.setOnTouchListener((v, ev) -> input.handleTouchOrMouse(0, ev));
+        sv.setOnTouchListener((v, ev) -> {
+            if (ev.getActionMasked() == MotionEvent.ACTION_UP) viewport.onGuestTouchUp(ev.getY());
+            return input.handleTouchOrMouse(0, ev);
+        });
         sv.setOnGenericMotionListener((v, ev) -> input.handleGenericMotion(0, ev));
         sv.setOnCapturedPointerListener((v, ev) -> input.handleCapturedPointer(ev));
         sv.setOnDragListener((v, ev) -> handleDrag(ev));
@@ -213,7 +216,7 @@ public final class WaylandActivity extends SystemBarsActivity
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         viewport.syncViewportLayout(false);
-        ime.attachManualImeButton(root);
+        ime.attachManualImeButton(root, kbdSlop * kbdSlop);
         input.attachModifierRail(root);
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob) -> {
             viewport.onRootLayoutChanged(v, l, t, r, b);
@@ -221,9 +224,8 @@ public final class WaylandActivity extends SystemBarsActivity
             hud.updateInsets();
             input.clampModifierRail();
         });
-        ime.syncHwX11Ime(getResources().getConfiguration());
-        ime.syncManualImeButton();
         setContentView(root);
+        ime.onActiveWindowChanged(winId, WaylandWindowRegistry.getWindowEditor(winId));
         applyDisplaySettings();
         registerBackCallback();
     }
@@ -306,7 +308,8 @@ public final class WaylandActivity extends SystemBarsActivity
         } else {
             input.onWindowFocusLost();
         }
-        if (winId > 0) WaylandServer.setFocus(winId, hasFocus);
+        // An IME dialog or the notification shade must not end the guest's text input. onPause does.
+        if (winId > 0 && hasFocus) WaylandServer.setFocus(winId, true);
         if (hasFocus) {
             input.onWindowFocusGained();
             input.syncPointerCapture();
@@ -458,25 +461,25 @@ public final class WaylandActivity extends SystemBarsActivity
     @Override public void onHostRequestVsync(int id) { if (id == winId) scheduleVsync(); }
     @Override public void onHostPopupOpen(int id, int popupId, int x, int y, int w, int h) { if (id == winId) openPopup(popupId, x, y, w, h); }
     @Override public void onHostPopupClose(int id, int popupId) { if (id == winId) closePopup(popupId); }
-    @Override public void onHostImeState(int id, int state, int hint, int purpose, boolean suppressAuto) { if (id == winId) onImeState(state, hint, purpose, suppressAuto); }
-    @Override public void onHostImeSurrounding(int id, byte[] utf8, int cursorByte, int anchorByte, int cause) { if (id == winId) onImeSurrounding(utf8, cursorByte, anchorByte, cause); }
-    @Override public void onHostImeCursor(int id, int x, int y, int w, int h) { if (id == winId) onImeCursor(x, y, w, h); }
+    @Override public void onHostEditorChanged(int id, ImeEditor editor) {
+        if (id != winId) return;
+        ime.onEditorChanged(editor);
+        viewport.onEditorChanged(editor);
+    }
     @Override public void onHostPointerLockChanged(int id, boolean locked) { if (id == winId) onPointerLockChanged(locked); }
 
     /* --- WaylandImeHost --- */
     @Override public Activity getHostActivity() { return this; }
     @Override public int getImeWinId() { return winId; }
     @Override public View getImeTargetView() { return sv; }
-    @Override public View getImeRootView() { return root; }
     @Override public void sendSyntheticKey(int evdev, boolean shift) { input.sendSyntheticKey(evdev, shift); }
     @Override public void sendPlainKey(int evdev, boolean shift) { input.sendPlainKey(evdev, shift); }
     @Override public void sendIsolatedChordNoConsume(int evdev, int chordMods) { input.sendIsolatedChord(evdev, chordMods, false); }
     @Override public void consumeVirtualModifiersAfterKey() { input.consumeVirtualModifiersAfterKey(); }
-    @Override public boolean hasOpenPopups() { return popups.hasPopups(); }
     @Override public int getImeGestureInsetLeft() { return viewport.getGestureInsetLeft(); }
     @Override public int getImeGestureInsetRight() { return viewport.getGestureInsetRight(); }
     @Override public int getImeOverlayBottomInset() {
-        return viewport.isImeOverlay() ? viewport.getImeInsetBottom() : 0;
+        return viewport.getImeInsetBottom();
     }
     @Override public void setImeButtonExclusionRect(Rect rect) { viewport.setKbdGestureExclusionRect(rect); }
     @Override public String getHwKbdMode() { return DisplayPrefs.getLocalHwKbdMode(this); }
@@ -590,18 +593,6 @@ public final class WaylandActivity extends SystemBarsActivity
             if (extQuickPill != null) root.removeView(extQuickPill);
         }
         extQuickPill = null;
-    }
-
-    void onImeState(int state, int hint, int purpose, boolean suppressAuto) {
-        ime.onImeState(state, hint, purpose, suppressAuto);
-    }
-
-    void onImeSurrounding(byte[] utf8, int cursorByte, int anchorByte, int cause) {
-        ime.onImeSurrounding(utf8, cursorByte, anchorByte, cause);
-    }
-
-    void onImeCursor(int x, int y, int w, int h) {
-        ime.onImeCursor(x, y, w, h);
     }
 
     void openPopup(int popupId, int x, int y, int w, int h) {

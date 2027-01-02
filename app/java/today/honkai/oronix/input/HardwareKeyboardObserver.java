@@ -11,27 +11,14 @@ import android.view.KeyEvent;
 import today.honkai.oronix.GamepadServer;
 
 /**
- * Observes InputManager device additions/removals/changes, probes physical alphabetic keyboards
- * (filtering gamepads), and tracks hardware-keyboard IME binding suppression transitions.
+ * Observes InputManager device additions/removals/changes and probes physical alphabetic keyboards
+ * (filtering gamepads).
  */
 final class HardwareKeyboardObserver {
     interface Host {
         Activity getHostActivity();
         boolean isHostAlive();
-        String getHwKbdMode();
         void onHardwareKeyboardChanged();
-    }
-
-    static final class BindTransition {
-        final boolean suppressBind;
-        final boolean newlySuppressed;
-        final boolean newlyUnsuppressed;
-
-        BindTransition(boolean suppressBind, boolean newlySuppressed, boolean newlyUnsuppressed) {
-            this.suppressBind = suppressBind;
-            this.newlySuppressed = newlySuppressed;
-            this.newlyUnsuppressed = newlyUnsuppressed;
-        }
     }
 
     private final Host host;
@@ -47,9 +34,6 @@ final class HardwareKeyboardObserver {
     private boolean cachedSuppressConfigHwKbd = false;
     private boolean externalKeyboardCacheInitialized = false;
     private boolean registered = false;
-    private boolean lastHwKbdActive = false;
-    private boolean lastSuppressBind = false;
-    private boolean pendingUnsuppressFlush = false;
 
     HardwareKeyboardObserver(Host host) {
         this.host = host;
@@ -58,13 +42,6 @@ final class HardwareKeyboardObserver {
     private InputManager getInputManager() {
         Activity a = host.getHostActivity();
         return a != null ? (InputManager) a.getSystemService(Context.INPUT_SERVICE) : null;
-    }
-
-    void initBaseline(Configuration cfg) {
-        refreshCache();
-        boolean hwKbd = isHardKeyboardActive(cfg);
-        lastHwKbdActive = hwKbd;
-        lastSuppressBind = isEditorBindingSuppressed(hwKbd, false);
     }
 
     void register() {
@@ -138,48 +115,5 @@ final class HardwareKeyboardObserver {
             && cfg.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO;
         return ImePolicyLogic.isHardwareKeyboardActive(
             configHasHwKbd, configHwKbdVisible, cachedExternalAlphaKeyboard);
-    }
-
-    boolean isEditorBindingSuppressed(boolean hwKbd, boolean manualOverride) {
-        return ImePolicyLogic.shouldSuppressAndroidImeBinding(
-            hwKbd, host.getHwKbdMode(), manualOverride);
-    }
-
-    boolean consumeNewlyConnected(boolean hwKbd) {
-        boolean newlyConnected = !lastHwKbdActive && hwKbd;
-        lastHwKbdActive = hwKbd;
-        return newlyConnected;
-    }
-
-    BindTransition evaluateBindTransition(boolean hwKbd, boolean manualOverride) {
-        boolean suppressBind = isEditorBindingSuppressed(hwKbd, manualOverride);
-        boolean newlySuppressed = !lastSuppressBind && suppressBind;
-        boolean newlyUnsuppressed = lastSuppressBind && !suppressBind;
-        lastSuppressBind = suppressBind;
-        if (suppressBind) {
-            pendingUnsuppressFlush = false;
-        } else if (newlyUnsuppressed) {
-            pendingUnsuppressFlush = true;
-        }
-        return new BindTransition(suppressBind, newlySuppressed, newlyUnsuppressed);
-    }
-
-    void recordPolicy(boolean hwKbd, boolean suppressBind) {
-        lastHwKbdActive = hwKbd;
-        lastSuppressBind = suppressBind;
-        if (suppressBind) pendingUnsuppressFlush = false;
-    }
-
-    void recordSuppressBind(boolean suppressBind) {
-        lastSuppressBind = suppressBind;
-        if (suppressBind) pendingUnsuppressFlush = false;
-    }
-
-    boolean isPendingUnsuppressFlush() {
-        return pendingUnsuppressFlush;
-    }
-
-    void clearPendingUnsuppressFlush() {
-        pendingUnsuppressFlush = false;
     }
 }

@@ -705,6 +705,75 @@ Java_today_honkai_oronix_PtyBridge_setWinsize(JNIEnv *env, jclass cls, jint fd, 
     ioctl(fd, TIOCSWINSZ, &ws);
 }
 
+JNIEXPORT jboolean JNICALL
+Java_today_honkai_oronix_PtyBridge_setNonBlocking(JNIEnv *env, jclass cls, jint fd) {
+    (void)env; (void)cls;
+    int flags = fcntl(fd, F_GETFL);
+    return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
+}
+
+/* Closing the wake writer interrupts both pollers without racing a close
+ * against read/write. Prioritize queued output on exit, but stop all input. */
+static int process_ready(int fd, int wake, short events) {
+    struct pollfd fds[] = {{fd, events, 0}, {wake, POLLIN, 0}};
+    int rc;
+    do {
+        rc = poll(fds, 2, -1);
+    } while (rc < 0 && errno == EINTR);
+    if (rc < 0 || (fds[1].revents & (POLLHUP | POLLERR | POLLNVAL))) return 0;
+    if (fds[1].revents & POLLIN) return events == POLLIN ? 2 : 0;
+    return (fds[0].revents & events) != 0;
+}
+
+JNIEXPORT jint JNICALL
+Java_today_honkai_oronix_PtyBridge_drainLimit(JNIEnv *env, jclass cls, jint fd) {
+    (void)env; (void)cls;
+    /* With no writers left, drain to EOF (PTY data can span multiple line
+     * discipline buffers). Otherwise freeze the amount owed by this launch. */
+    struct pollfd pfd = {fd, POLLIN, 0};
+    int bytes;
+    if (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLHUP)) return INT_MAX;
+    return ioctl(fd, FIONREAD, &bytes) == 0 ? bytes : INT_MAX;
+}
+
+JNIEXPORT jint JNICALL
+Java_today_honkai_oronix_PtyBridge_readProcess(JNIEnv *env, jclass cls, jint fd, jint wake,
+                                               jbyteArray jbuf, jint limit) {
+    (void)cls;
+    jsize len = (*env)->GetArrayLength(env, jbuf);
+    if (limit >= 0 && limit < len) len = limit;
+    while (len > 0) {
+        int ready = process_ready(fd, wake, POLLIN);
+        if (!ready) return 0;
+        jbyte *buf = (*env)->GetByteArrayElements(env, jbuf, NULL);
+        if (!buf) return -1;
+        ssize_t n = read(fd, buf, (size_t)len);
+        int err = errno;
+        (*env)->ReleaseByteArrayElements(env, jbuf, buf, n > 0 ? 0 : JNI_ABORT);
+        if (n >= 0 || (err != EINTR && err != EAGAIN)) return (jint)n;
+        if (err == EAGAIN && ready == 2) return 0;
+    }
+    return 0;
+}
+
+JNIEXPORT jint JNICALL
+Java_today_honkai_oronix_PtyBridge_writeProcess(JNIEnv *env, jclass cls, jint fd, jint wake,
+                                                jbyteArray jbuf) {
+    (void)cls;
+    jsize len = (*env)->GetArrayLength(env, jbuf);
+    jbyte *buf = (*env)->GetByteArrayElements(env, jbuf, NULL);
+    if (!buf) return -1;
+    ssize_t total = 0;
+    while (total < len && process_ready(fd, wake, POLLOUT)) {
+        ssize_t n = write(fd, buf + total, (size_t)(len - total));
+        if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        if (n <= 0) break;
+        total += n;
+    }
+    (*env)->ReleaseByteArrayElements(env, jbuf, buf, JNI_ABORT);
+    return total == len ? (jint)total : -1;
+}
+
 JNIEXPORT jint JNICALL
 Java_today_honkai_oronix_PtyBridge_readFd(JNIEnv *env, jclass cls, jint fd, jbyteArray jbuf) {
     (void)cls;
@@ -954,32 +1023,27 @@ Java_today_honkai_oronix_PtyBridge_sendUnixPacketNoWait(JNIEnv *env, jclass cls,
     return (jint)r;
 }
 
-JNIEXPORT void JNICALL
-Java_today_honkai_oronix_PtyBridge_killGroup(JNIEnv *env, jclass cls, jint pid, jboolean reap) {
-    (void)env; (void)cls;
-    if (pid <= 0) return;
-    kill(-pid, SIGTERM);
-    usleep(50000);
-    kill(-pid, SIGKILL);
-    if (reap == JNI_TRUE) {
-        int status = 0;
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    }
+/* The waiter pins the child through TERM and KILL, including the interval
+ * between fork and setsid when there is no process group to signal yet. */
+static void signal_child(pid_t pid, int sig) {
+    if (kill(-pid, sig) < 0 && errno == ESRCH) kill(pid, sig);
 }
 
-JNIEXPORT jint JNICALL
-Java_today_honkai_oronix_PtyBridge_waitPid(JNIEnv *env, jclass cls, jint pid) {
+JNIEXPORT void JNICALL
+Java_today_honkai_oronix_PtyBridge_terminateChild(JNIEnv *env, jclass cls, jint pid) {
     (void)env; (void)cls;
-    if (pid <= 0) return -1;
-    int status = 0;
-    pid_t r;
-    do {
-        r = waitpid(pid, &status, 0);
-    } while (r < 0 && errno == EINTR);
-    if (r < 0) return -1;
-    if (WIFEXITED(status)) return WEXITSTATUS(status);
-    if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
-    return -1;
+    if (pid <= 0) return;
+    signal_child(pid, SIGTERM);
+    usleep(50000);
+    signal_child(pid, SIGKILL);
+}
+
+JNIEXPORT void JNICALL
+Java_today_honkai_oronix_PtyBridge_awaitChildExit(JNIEnv *env, jclass cls, jint pid) {
+    (void)env; (void)cls;
+    if (pid <= 0) return;
+    siginfo_t info;
+    while (waitid(P_PID, (id_t)pid, &info, WEXITED | WNOWAIT) < 0 && errno == EINTR) {}
 }
 
 JNIEXPORT jlong JNICALL

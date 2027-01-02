@@ -810,7 +810,7 @@ public final class GuestConfigLogic {
         return false;
     }
 
-    /** One {@code host:guest[:ro|:rw]} bind, parsed with the same rules as Janux {@code -b}. */
+    /** One configured {@code host:guest[:ro|:rw]} bind with an explicit host path. */
     public static final class BindEntry {
         public final String host;
         public final String guest;
@@ -822,9 +822,8 @@ public final class GuestConfigLogic {
             this.readOnly = readOnly;
         }
 
-        /** Returns null for a spec that Janux would refuse to mount. */
         public static BindEntry parse(String spec) {
-            if (spec == null) return null;
+            if (spec == null || spec.indexOf('\0') >= 0) return null;
             int c = spec.indexOf(':');
             if (c <= 0) return null;
             int option = spec.indexOf(':', c + 1);

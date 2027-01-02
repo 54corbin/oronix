@@ -25,6 +25,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
+import today.honkai.oronix.WaylandServer;
 import today.honkai.oronix.core.AppLogStore;
 import today.honkai.oronix.core.PosixFs;
 import today.honkai.oronix.core.PrefsStore;
@@ -32,6 +33,7 @@ import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceStore;
 import today.honkai.oronix.platform.SessionSubsystems.RuntimePaths;
 import today.honkai.oronix.platform.SessionSubsystems.SessionResources;
+import today.honkai.oronix.ui.AsyncActionRunner;
 import today.honkai.oronix.usb.UsbToolsLogic;
 
 /** Instance publication, stop and mutation coordination, launch waiters and global transitions. */
@@ -50,62 +52,66 @@ public final class SessionManager {
         }
     }
 
-    public static final class LaunchParams {
-        public final File rtDir;
-        public final GuestLaunchSpec launch;
-
-        LaunchParams(File rtDir, GuestLaunchSpec launch) {
-            this.rtDir = rtDir;
-            this.launch = launch;
-        }
-    }
-
     public static final class InstanceSession {
-        final String id;
+        public final String id;
         final String label;
         final String rootfs;
         final String shell;
-        final boolean fakeRoot;
-        final String username;
-        final String[] binds;
         final SessionResources resources;
-        volatile boolean closed;
+        final SessionTasks tasks = new SessionTasks(SESSIONS, this);
+
+        boolean current() { return getRunningSession(id) == this; }
 
         private InstanceSession(Instance inst, SessionResources resources) {
             this.id = inst.id;
             this.label = inst.name;
             this.rootfs = inst.rootfsPath;
             this.shell = inst.shell;
-            this.fakeRoot = inst.fakeRoot;
-            this.username = inst.effectiveUsername();
-            this.binds = resources.binds();
             this.resources = resources;
         }
 
-        GuestLaunchSpec captureLaunchSpec(Context ctx) {
-            if (closed || SessionManager.getRunningSession(id) != this) return null;
-            boolean usbSdlHid = resources.wantUsbSdlHid(ctx);
-            if (closed || SessionManager.getRunningSession(id) != this) return null;
-            XwaylandSupervisor xwayland = resources.xwayland();
-            return new GuestLaunchSpec(rootfs, shell, binds, fakeRoot, username, usbSdlHid,
-                () -> closed || xwayland == null ? null : xwayland.display());
+        public GuestLaunchSpec captureLaunchSpec(Context ctx) {
+            if (!current()) return null;
+            GuestLaunchSpec spec = resources.captureLaunchSpec(ctx, shell);
+            return current() ? spec : null;
         }
 
-        void ensureXwaylandReady(long timeoutMs) {
-            if (!closed && resources.xwayland() != null) resources.xwayland().ensureReady(timeoutMs);
+        /** Stop on MAIN, then release on the serial desktop worker after IPC and child teardown. */
+        public Runnable attachDesktop(long generation, Runnable stop) {
+            return acceptsDesktop(generation) ? tasks.attachDesktop(id, () -> MAIN.post(stop)) : null;
         }
 
-        void ensureRuntimeHealthy(Context ctx, long xwlTimeoutMs) {
-            if (!closed && ctx != null) resources.ensureRuntimeHealthy(ctx.getApplicationContext(), xwlTimeoutMs);
+        public File runtimeDir() { return current() ? resources.rtDir() : null; }
+
+        public boolean acceptsDesktop(long generation) {
+            WaylandSession display = resources.display();
+            return display.binding == WaylandSession.Binding.BUILTIN && display.isCurrent(generation);
+        }
+
+        public long resolveDesktop(String desktopId) {
+            return resources.display().resolveDesktop(desktopId);
+        }
+
+        /** Capture this session before dispatch. Only the final identity checks run on MAIN. */
+        public void prepareDesktop(Consumer<String> onReady) {
+            AsyncActionRunner.runBackground(() -> {
+                WaylandSession.Launch launch;
+                try {
+                    launch = resources.display().prepareDesktop();
+                } catch (Throwable t) {
+                    Log.w(TAG, "Failed to prepare desktop for " + id, t);
+                    MAIN.post(() -> onReady.accept(null));
+                    return;
+                }
+                MAIN.post(() -> onReady.accept(launch != null && launch.valid() ? launch.desktopId() : null));
+            });
         }
     }
 
-    private static final InstanceLifecycleState<InstanceSession> SESSIONS = new InstanceLifecycleState<>();
+    static final InstanceLifecycleState<InstanceSession> SESSIONS = new InstanceLifecycleState<>();
     private static final Object RUNTIME_FS_LOCK = new Object();
     private static final Map<String, Integer> ACTIVE_RUNTIME_IDS = new HashMap<>();
     private static final CopyOnWriteArrayList<Runnable> STATE_LISTENERS = new CopyOnWriteArrayList<>();
-    private static final Map<String, List<Consumer<String>>> PENDING_TERMS = new LinkedHashMap<>();
-    private static final Map<String, List<Consumer<Boolean>>> PENDING_STARTS = new LinkedHashMap<>();
     private static final Object VTTY_EXEC_LOCK = new Object();
     private static ExecutorService vttyExec;
 
@@ -122,6 +128,16 @@ public final class SessionManager {
 
     public static boolean isRunning(String instanceId) {
         return getRunningSession(instanceId) != null;
+    }
+
+    /** A cancelled startup and a detached session can no longer authorize compositor publication. */
+    public static boolean acceptsWayland(String id) {
+        InstanceLifecycleState.State state = SESSIONS.state(id);
+        return state == InstanceLifecycleState.State.STARTING || state == InstanceLifecycleState.State.RUNNING;
+    }
+
+    static boolean isStarting(String id) {
+        return SESSIONS.state(id) == InstanceLifecycleState.State.STARTING;
     }
 
     public static int runningCount() { return SESSIONS.runningCount(); }
@@ -141,21 +157,14 @@ public final class SessionManager {
         return running.size() == 1 ? running.get(0).id : "";
     }
 
-    public static LaunchParams getLaunchParams(Context ctx, String instanceId) {
-        InstanceSession s = getRunningSession(instanceId);
-        if (s == null) return null;
-        GuestLaunchSpec launch = s.captureLaunchSpec(ctx);
-        return launch == null ? null : new LaunchParams(s.resources.rtDir(), launch);
-    }
-
     public static String[] sessionBinds(String instanceId) {
         InstanceSession s = getRunningSession(instanceId);
-        return s != null ? s.binds.clone() : null;
+        return s != null ? s.resources.binds().clone() : null;
     }
 
     public static File sessionRtDir(String instanceId) {
         InstanceSession s = getRunningSession(instanceId);
-        return s != null ? s.resources.rtDir() : null;
+        return s != null ? s.runtimeDir() : null;
     }
 
     public static boolean isInstanceUsbActive(String instanceId) {
@@ -192,7 +201,7 @@ public final class SessionManager {
     static Set<String> activeToolsDirNames(Function<SessionResources, String> dirName) {
         Set<String> names = new HashSet<>();
         for (InstanceSession s : SESSIONS.snapshotRunning()) {
-            if (s.closed) continue;
+            if (!s.current()) continue;
             String name = dirName.apply(s.resources);
             if (name != null) names.add(name);
         }
@@ -218,21 +227,21 @@ public final class SessionManager {
      * {@link VttySupervisor} reusable if USB Bridge is toggled back ON while the instance runs.
      */
     public static void onUsbBridgeDisabled() {
-        List<VttySupervisor> toStop = new ArrayList<>();
+        List<Runnable> toStop = new ArrayList<>();
         synchronized (SESSIONS) {
             for (InstanceSession s : SESSIONS.snapshotRunning()) {
                 VttySupervisor vtty = s.resources.vtty();
-                if (!s.closed && vtty != null) {
-                    vtty.markStopping();
-                    toStop.add(vtty);
+                if (s.current() && vtty != null) {
+                    long generation = vtty.markStopping();
+                    toStop.add(() -> vtty.stopIfGeneration(generation));
                 }
             }
         }
         if (toStop.isEmpty()) return;
         Runnable stopTask = () -> {
-            for (VttySupervisor v : toStop) {
+            for (Runnable pause : toStop) {
                 try {
-                    v.stop();
+                    pause.run();
                 } catch (Throwable ignored) {}
             }
         };
@@ -258,14 +267,15 @@ public final class SessionManager {
         if (!PrefsStore.isUsbBridgeEnabled(app)) return;
         List<InstanceSession> candidates = new ArrayList<>();
         for (InstanceSession s : SESSIONS.snapshotRunning()) {
-            if (!s.closed && s.resources.isUsbActive() && s.resources.vtty() != null) {
+            if (s.current() && s.resources.isUsbActive() && s.resources.vtty() != null) {
                 candidates.add(s);
             }
         }
         if (candidates.isEmpty()) return;
         getVttyExec().execute(() -> {
             for (InstanceSession s : candidates) {
-                if (s.closed || !PrefsStore.isUsbBridgeEnabled(app)) break;
+                if (!PrefsStore.isUsbBridgeEnabled(app)) break;
+                if (!s.current()) continue;
                 Instance inst = InstanceStore.find(app, s.id);
                 if (inst == null || !UsbToolsLogic.isUsbEffectivelyEnabled(true, inst.usbBridgeEnabled)) {
                     continue;
@@ -313,42 +323,25 @@ public final class SessionManager {
         return path == null ? Collections.emptyList() : Collections.singletonList(path);
     }
 
-    /* ---------------- Pending Start / Terminal Waiters ---------------- */
+    /** One callback per service command, including abort and delayed MAIN delivery. */
+    private static final class StartRequest extends SessionTasks.Request {
+        final Consumer<InstanceSession> ready;
 
-    public static void addPendingTerm(String instId, Consumer<String> onUrl) {
-        synchronized (PENDING_TERMS) {
-            PENDING_TERMS.computeIfAbsent(instId, k -> new ArrayList<>()).add(onUrl);
+        StartRequest(String id, Consumer<InstanceSession> ready) {
+            super(id);
+            this.ready = ready;
         }
     }
 
-    static boolean hasPendingTerms(String instId) {
-        synchronized (PENDING_TERMS) {
-            return PENDING_TERMS.containsKey(instId);
-        }
+    public static int submitStart(String id, Consumer<InstanceSession> ready) {
+        return SESSIONS.submit(new StartRequest(id, ready)).token;
     }
 
-    static void flushPendingTerms(String instId, String url) {
-        List<Consumer<String>> cbs;
-        synchronized (PENDING_TERMS) {
-            cbs = PENDING_TERMS.remove(instId);
-        }
-        if (cbs == null) return;
-        for (Consumer<String> cb : cbs) MAIN.post(() -> cb.accept(url));
-    }
-
-    public static void addPendingStart(String instId, Consumer<Boolean> onReady) {
-        synchronized (PENDING_STARTS) {
-            PENDING_STARTS.computeIfAbsent(instId, k -> new ArrayList<>()).add(onReady);
-        }
-    }
-
-    static void flushPendingStarts(String instId, boolean ok) {
-        List<Consumer<Boolean>> cbs;
-        synchronized (PENDING_STARTS) {
-            cbs = PENDING_STARTS.remove(instId);
-        }
-        if (cbs == null) return;
-        for (Consumer<Boolean> cb : cbs) MAIN.post(() -> cb.accept(ok));
+    public static void deliverStart(int token, InstanceSession started) {
+        StartRequest request = SESSIONS.pending(token, StartRequest.class);
+        if (request == null || !SESSIONS.drop(request)) return;
+        MAIN.post(() -> request.ready.accept(started != null && getRunningSession(request.instanceId) == started
+            ? started : null));
     }
 
     /* ---------------- Runtime IPC Directory Management & Probes ---------------- */
@@ -516,21 +509,16 @@ public final class SessionManager {
         return sess;
     }
 
-    public static boolean stopInstance(String instId) {
-        InstanceSession sess = SESSIONS.beginStop(instId);
-        if (sess == null) return false;
-        stopSession(sess);
-        notifyStateChanged();
-        return true;
+    public static void scheduleStop(String id, ExecutorService worker, BooleanSupplier active) {
+        SESSIONS.scheduleStop(id, worker, active, new StopBatch());
     }
 
-    public static void stopAll() {
-        for (InstanceSession sess : SESSIONS.beginStopAll()) stopSession(sess);
-        notifyStateChanged();
-    }
-
-    public static List<InstanceSession> detachAllForDestroy(BooleanSupplier onDestroyUnderLock) {
-        return SESSIONS.detachAllForDestroy(onDestroyUnderLock);
+    public static void closeForDestroy(BooleanSupplier detach, ExecutorService worker) {
+        List<InstanceSession> sessions = SESSIONS.detachAllForDestroy(detach);
+        if (sessions.isEmpty()) return;
+        StopBatch batch = new StopBatch();
+        sessions.forEach(batch::signal);
+        worker.execute(batch);
     }
 
     @FunctionalInterface
@@ -550,106 +538,68 @@ public final class SessionManager {
         }
     }
 
-    public static void flushPendingStartFailed(String instId) {
-        flushPendingStarts(instId, false);
-        flushPendingTerms(instId, null);
-    }
+    /** Signal every detached owner before waiting for any. A failed barrier leaves the
+     * corresponding session busy and its infrastructure intact. */
+    private static final class StopBatch implements InstanceLifecycleState.StopBatch<InstanceSession> {
+        final Map<InstanceSession, SessionResourceStack> waits = new LinkedHashMap<>();
 
-    public static void startAndFlushWaiters(Context ctx, String instId, BooleanSupplier isActive,
-                                     Function<Instance, InstanceSession> starter) {
-        if (!isActive.getAsBoolean()) {
-            flushPendingStartFailed(instId);
-            return;
+        @Override public void signal(InstanceSession s) {
+            waits.put(s, s.tasks.requestStop());
         }
-        Instance inst = InstanceStore.find(ctx, instId);
-        if (inst == null) {
-            flushPendingStartFailed(instId);
-            return;
-        }
-        InstanceSession sess = starter.apply(inst);
-        if (sess != null && isActive.getAsBoolean() && getRunningSession(instId) == sess) {
-            flushPendingStarts(instId, true);
-            String url = hasPendingTerms(instId) ? TerminalSessionManager.ensureSharedTerminal(ctx, sess) : null;
-            flushPendingTerms(instId, url);
-        } else {
-            flushPendingStartFailed(instId);
-        }
-    }
 
-    /** Queue behind the last in-flight launch so it cannot spawn after cleanup. */
-    public static void closeLeftoverAsync(List<InstanceSession> leftover, ExecutorService worker) {
-        if (leftover.isEmpty()) return;
-        worker.execute(() -> {
-            for (InstanceSession sess : leftover) stopSession(sess);
+        @Override public void run() {
+            waits.entrySet().removeIf(entry -> {
+                try {
+                    entry.getValue().close();
+                    return false;
+                } catch (Throwable failure) {
+                    failed(entry.getKey(), failure);
+                    return true;
+                }
+            });
+            for (InstanceSession s : waits.keySet()) {
+                try {
+                    s.resources.close();
+                    SESSIONS.finishStop(s.id, s);
+                } catch (Throwable failure) {
+                    failed(s, failure);
+                    continue;
+                }
+                AppLogStore.append(s.id, AppLogStore.CAT_EVENT, "instance", "Instance stopped · " + s.label);
+            }
             notifyStateChanged();
-        });
-    }
-
-    private static void stopSession(InstanceSession sess) {
-        try {
-            closeSessionResources(sess);
-        } catch (Throwable t) {
-            SESSIONS.failCleanup(sess.id, sess, t);
-            Log.e(TAG, "Failed to close instance " + sess.id, t);
-            return;
-        } finally {
-            SESSIONS.finishStop(sess.id, sess);
         }
-        AppLogStore.append(sess.id, AppLogStore.CAT_EVENT, "instance", "Instance stopped · " + sess.label);
-    }
 
-    private static void closeSessionResources(InstanceSession sess) {
-        sess.closed = true;
-        try (SessionResources resources = sess.resources;
-             SessionResourceStack clients = new SessionResourceStack()) {
-            clients.pushCleanup(() -> AppProcessRunner.stopAllForInstance(sess.id));
-            clients.pushCleanup(() -> TerminalSessionManager.closeInstanceTerminals(sess.id));
+        private void failed(InstanceSession s, Throwable failure) {
+            SESSIONS.failCleanup(s.id, s, failure);
+            Log.e(TAG, "Failed to close instance " + s.id, failure);
         }
     }
 
-    /**
-     * Marks active {@code xwayland-satellite} processes as intentionally stopped before
-     * {@code WaylandServer} tears down client sockets during a compositor restart, preventing
-     * benign {@code BrokenPipe} ({@code code=101}) exits from logging false-alarm warnings or
-     * incrementing crash backoff.
-     *
-     * <p>Lock order: invoked under {@code WaylandServer.class}; acquires {@code SESSIONS} briefly
-     * (snapshot only, released before iterating), then {@code XwaylandSupervisor.lock} ->
-     * {@code ReliabilityMonitor.USER_KILL_LOCK}. None of those locks ever acquire
-     * {@code WaylandServer.class}.
-     */
+    /** Invalidate before the compositor disconnects clients. Never wait for a spawn or process exit. */
     public static void onBeforeWaylandRestart() {
         for (InstanceSession sess : SESSIONS.snapshotRunning()) {
-            if (!sess.closed) sess.resources.onBeforeWaylandRestart();
+            if (sess.current()) sess.resources.onBeforeWaylandRestart();
         }
     }
 
-    public static void onWaylandRestarted() {
-        List<InstanceSession> toRespawn = new ArrayList<>();
-        SessionSubsystems.WaylandRestartSnapshot snap = new SessionSubsystems.WaylandRestartSnapshot();
-        for (InstanceSession sess : SESSIONS.snapshotRunning()) {
-            if (!sess.closed && sess.resources.prepareWaylandRestart(snap)) toRespawn.add(sess);
-        }
-        long waylandGen = snap.generation;
-        if (toRespawn.isEmpty()) {
-            notifyStateChanged();
-            return;
-        }
+    public static void onWaylandRestarted(long generation) {
+        List<InstanceSession> sessions = SESSIONS.snapshotRunning();
+        if (sessions.isEmpty()) return;
         Thread t = new Thread(() -> {
-            for (InstanceSession sess : toRespawn) {
-                if (sess.closed) continue;
+            for (InstanceSession sess : sessions) {
+                if (WaylandServer.currentGeneration() != generation) return;
                 try {
-                    sess.resources.xwayland().respawnAfterWaylandRestart(1500, waylandGen);
+                    sess.resources.restoreWayland(generation);
                 } catch (Throwable e) {
-                    Log.w(TAG, "Failed to respawn Xwayland after Wayland restart for " + sess.id, e);
+                    Log.w(TAG, "Failed to restore Wayland generation " + generation + " for " + sess.id, e);
                     AppLogStore.append(sess.id, AppLogStore.CAT_EVENT, "xwayland",
-                        "Failed to respawn Xwayland after Wayland restart: " + e.getMessage());
+                        "Failed to restore Wayland generation " + generation);
                 }
             }
             notifyStateChanged();
         }, "RespawnXwayland");
         t.setDaemon(true);
         t.start();
-        notifyStateChanged();
     }
 }

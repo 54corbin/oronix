@@ -7,8 +7,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.S;
@@ -63,19 +63,22 @@ public final class GuestCommandRunner {
         }
     }
 
-    private static GuestProcessLauncher.SpawnedProcess spawnGuestPipe(
-            Context ctx, File rootfs, String proxy, String cmd, String[] extraBinds) throws IOException {
+    private static GuestProcess spawnGuestPipe(
+            Context ctx, File rootfs, String proxy, String cmd, String[] extraBinds,
+            HttpClient.CancelToken cancel) throws IOException {
         String full = (proxy != null && !proxy.isEmpty())
             ? ("export http_proxy=" + GuestConfigLogic.shQuote(proxy.contains("://") ? proxy : ("http://" + proxy))
                 + " https_proxy=\"$http_proxy\" HTTP_PROXY=\"$http_proxy\" HTTPS_PROXY=\"$http_proxy\"; " + cmd)
             : cmd;
         String[] binds = SharedNixStore.withSharedNixBind(ctx, rootfs, extraBinds != null ? extraBinds : new String[0]);
         GuestScriptSync.ensureGuestScriptsSynced(ctx, rootfs);
-        GuestLaunchSpec spec = new GuestLaunchSpec(rootfs.getAbsolutePath(), "/bin/sh", binds, true, null, false, null);
-        GuestProcessLauncher.SpawnedProcess proc = GuestProcessLauncher.spawnPipe(ctx, spec, full);
+        GuestLaunchSpec spec = GuestLaunchSpec.forStandalone(rootfs.getAbsolutePath(), "/bin/sh", binds);
+        Supplier<GuestProcess> launch = GuestProcessLauncher.preparePipe(ctx, spec, full);
+        if (cancel != null) cancel.check();
+        GuestProcess proc = launch == null ? null : launch.get();
         if (proc == null) {
             File jf = JanuxBinary.file(ctx);
-            String msg = "GuestProcessLauncher.spawnPipe failed (januxExists="
+            String msg = "Guest pipe launch failed (januxExists="
                 + (jf != null && jf.isFile()) + ")";
             android.util.Log.w("Oronix.Distro", msg);
             AppLogStore.append(rootfs != null ? rootfs.getName() : "", AppLogStore.CAT_EVENT, "distro", msg);
@@ -136,14 +139,9 @@ public final class GuestCommandRunner {
                                           HttpClient.CancelToken cancel,
                                           HttpClient.StreamConsumer consumer) throws IOException {
         if (cancel != null) cancel.check();
-        GuestProcessLauncher.SpawnedProcess proc = spawnGuestPipe(ctx, rootfs, proxy, cmd, extraBinds);
-        int fd = proc.fd, pid = proc.pid;
-        // A consumer failure can race a queued cancellation, even after waitPid returns.
-        AtomicBoolean killable = new AtomicBoolean(true);
+        GuestProcess proc = spawnGuestPipe(ctx, rootfs, proxy, cmd, extraBinds, cancel);
         Runnable stopChild = () -> {
-            if (!killable.compareAndSet(true, false)) return;
-            ReliabilityMonitor.markUserKilledPid(pid);
-            PtyBridge.killGroup(pid, false);
+            if (proc.requestStop()) ReliabilityMonitor.markUserKilledPid(proc.pid());
         };
         InputStream pipeIn = new InputStream() {
             private byte[] scratch;
@@ -163,11 +161,11 @@ public final class GuestCommandRunner {
                 }
                 int n;
                 if (off == 0 && len == b.length) {
-                    n = PtyBridge.readFd(fd, b);
+                    n = proc.read(b);
                 } else {
                     int want = Math.min(len, 65536);
                     if (scratch == null || scratch.length != want) scratch = new byte[want];
-                    n = PtyBridge.readFd(fd, scratch);
+                    n = proc.read(scratch);
                     if (n > 0) System.arraycopy(scratch, 0, b, off, n);
                 }
                 if (cancel != null) cancel.check();
@@ -186,10 +184,9 @@ public final class GuestCommandRunner {
             throw new IOException(t);
         } finally {
             try {
-                PtyBridge.closeFd(fd);
-                detailed = PtyBridge.waitPidDetailed(pid);
+                proc.finishOutput();
+                detailed = proc.awaitExit();
             } finally {
-                killable.set(false);
                 if (cancel != null) cancel.clearCancelAction(stopChild);
             }
         }

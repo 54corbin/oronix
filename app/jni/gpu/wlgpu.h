@@ -104,7 +104,7 @@ int wlgpu_present_shm(struct wlgpu_win *w, uint32_t expected_gen, ANativeWindow 
                       uint32_t bw, uint32_t bh,
                       int32_t sx, int32_t sy, int32_t sw, int32_t sh);
 
-/* SIGBUS-guarded BGRA/BGRX -> RGBA/RGBX copy (internally serialized by g_shm_guard_lock).
+/* BGRA/BGRX -> RGBA/RGBX copy during a wlroots read access.
  * Returns 1 on success, 0 if reading src_base raised SIGBUS (e.g. truncated memfd). */
 int wl_shm_copy_bgra(uint32_t *dst_base, uint32_t dst_stride_px,
                      const uint8_t *src_base, uint32_t src_stride,

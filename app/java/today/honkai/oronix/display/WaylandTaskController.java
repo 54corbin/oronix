@@ -37,8 +37,6 @@ import today.honkai.oronix.desktop.DesktopHostActivity;
 import today.honkai.oronix.desktop.DesktopWmLogic;
 import today.honkai.oronix.distro.AppCatalog;
 import today.honkai.oronix.distro.Instance;
-import today.honkai.oronix.platform.AppProcessRunner;
-import today.honkai.oronix.platform.ProcInstanceMapper;
 import today.honkai.oronix.platform.SessionManager;
 import today.honkai.oronix.platform.TerminalActivity;
 import today.honkai.oronix.ui.SettingsSectionActivity;
@@ -113,16 +111,25 @@ public final class WaylandTaskController {
         if (app.desktopWm) {
             String wmCmd = DesktopWmLogic.normalizeDesktopWm(app.execClean);
             if (!DesktopWmLogic.isEnabled(wmCmd)) return;
-            Intent i;
-            if (SessionManager.isRunning(inst.id) && WaylandServer.isRunning()) {
-                i = DesktopHostActivity.buildIntent(ctx, inst.id, wmCmd, app.name, app.key);
-                i.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-            } else {
-                i = new Intent(ctx, ShortcutLaunchActivity.class);
-                i.setAction(ShortcutLaunchActivity.ACTION_LAUNCH);
-                i.putExtra(ShortcutLaunchActivity.EXTRA_INSTANCE_ID, inst.id);
-                i.putExtra(ShortcutLaunchActivity.EXTRA_APP_KEY, app.key);
+            SessionManager.InstanceSession session = SessionManager.getRunningSession(inst.id);
+            if (session != null) {
+                session.prepareDesktop(desktopId -> {
+                    if (ctx instanceof Activity && !ACTIVITY_ALIVE.test((Activity) ctx)) return;
+                    if (desktopId == null) {
+                        Toast.makeText(ctx, I18n.t(S.svc_err_wayland), Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    Intent i = DesktopHostActivity.buildIntent(ctx, inst.id, wmCmd, app.name, app.key, desktopId);
+                    i.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                    if (!(ctx instanceof Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivityOnCallerDisplay(ctx, i);
+                });
+                return;
             }
+            Intent i = new Intent(ctx, ShortcutLaunchActivity.class);
+            i.setAction(ShortcutLaunchActivity.ACTION_LAUNCH);
+            i.putExtra(ShortcutLaunchActivity.EXTRA_INSTANCE_ID, inst.id);
+            i.putExtra(ShortcutLaunchActivity.EXTRA_APP_KEY, app.key);
             if (!(ctx instanceof Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivityOnCallerDisplay(ctx, i);
             return;
@@ -131,7 +138,7 @@ public final class WaylandTaskController {
             startActivityOnCallerDisplay(ctx, TerminalActivity.buildDedicatedIntent(ctx, inst.id, app.key));
             return;
         }
-        LinuxService.launchApp(ctx, inst.id, app.key, AppProcessRunner.nextLaunchToken());
+        LinuxService.launchApp(ctx, inst.id, app.key);
     }
 
     public static DesktopStartMenuHandle createDesktopStartMenu(DesktopStartMenuHost host) {
@@ -448,7 +455,7 @@ public final class WaylandTaskController {
         }
         Runnable task = () -> {
             WaylandWindowRegistry.WindowEntry cur = WaylandWindowRegistry.WINDOWS.get(e.winId);
-            if (cur != e) return;
+            if (cur != e || !e.current()) return;
             cur.balNotifTask = null;
             if (!cur.pendingBal || cur.activity != null || cur.externalHost != null
                     || WaylandWindowRegistry.isDesktopHosted(cur.winId)) {
@@ -798,7 +805,7 @@ public final class WaylandTaskController {
 
     private static void launchWindow(Activity fg, WaylandWindowRegistry.WindowEntry e) {
         Context ctx = WaylandServer.appContext();
-        if (ctx == null) return;
+        if (ctx == null || !e.current()) return;
         cancelLaunchWatchdog(e);
         WaylandClipboardBridge.syncClipboardFromAndroid(fg);
         Intent intent = buildWindowIntent(ctx, e.winId);
@@ -822,7 +829,7 @@ public final class WaylandTaskController {
             Log.i(WaylandServer.TAG, "Opened window id=" + e.winId + " title=" + e.title);
             Runnable wd = () -> {
                 WaylandWindowRegistry.WindowEntry cur = WaylandWindowRegistry.WINDOWS.get(e.winId);
-                if (cur != e || cur.activity != null) return;
+                if (cur != e || !e.current() || cur.activity != null) return;
                 cur.launchWatchdog = null;
                 if (!cur.pendingBal) {
                     cur.pendingBal = true;
@@ -894,11 +901,8 @@ public final class WaylandTaskController {
         handoffTitle = title != null ? title : "";
         handoffActivity = act;
         if (act != null) act.markHandoffPending();
-        if (meta != null) {
-            WaylandWindowRegistry.PendingLaunch restored = new WaylandWindowRegistry.PendingLaunch(
-                meta.instanceId, meta.appKey, meta.wmClass, meta.execBase, meta.title, meta.icon);
-            handoffLaunch = restored;
-            WaylandWindowRegistry.enqueuePendingLaunch(restored);
+        if (meta != null && WaylandWindowRegistry.PENDING_LAUNCHES.requeue(meta, SystemClock.elapsedRealtime())) {
+            handoffLaunch = meta;
         }
         WaylandServer.MAIN.postDelayed(handoffTimeoutTask, HANDOFF_HOLD_MS);
     }
@@ -912,7 +916,7 @@ public final class WaylandTaskController {
         handoffActivity = null;
         handoffLaunch = null;
         if (pl != null) {
-            WaylandWindowRegistry.removePendingLaunch(pl);
+            WaylandWindowRegistry.PENDING_LAUNCHES.remove(pl);
         }
         if (act != null && !act.isFinishing() && !act.isDestroyed()) {
             act.closeFromServer();
@@ -966,16 +970,9 @@ public final class WaylandTaskController {
         }
     }
 
-    public static void onWindowOpen(int winId, String title, String appId) {
-        WaylandWindowRegistry.WindowEntry e = new WaylandWindowRegistry.WindowEntry(winId, title, appId);
-        e.clientPid = WaylandServer.clientPid(winId);
-        e.resolvedInstanceId = ProcInstanceMapper.xwaylandInstanceForPid(e.clientPid);
-        e.isX11 = !e.resolvedInstanceId.isEmpty();
-        // JNI normally drains callbacks on the Wayland thread. Leave UI-thread reads to the resolver.
-        if (!e.isX11 && e.clientPid > 0 && Looper.myLooper() != Looper.getMainLooper()) {
-            e.setProcessGroup(ProcInstanceMapper.readProcPgidSid(e.clientPid));
-        }
-        WaylandServer.MAIN.post(() -> {
+    public static void onWindowOpen(int winId, String title, String appId, int pid) {
+        WaylandWindowRegistry.WindowEntry e = new WaylandWindowRegistry.WindowEntry(winId, title, appId, pid);
+        WaylandServer.WINDOW_EVENTS.execute(() -> {
             e.lastActiveSeq = ++activeSeq;
             String logInst = WaylandWindowRegistry.resolveWindowInstanceFast(e);
             String label = e.title;
@@ -1017,7 +1014,7 @@ public final class WaylandTaskController {
     }
 
     public static void onWindowClose(int winId) {
-        WaylandServer.MAIN.post(() -> {
+        WaylandServer.WINDOW_EVENTS.execute(() -> {
             SparseArray<WaylandWindowRegistry.WindowEntry> windows = WaylandWindowRegistry.WINDOWS;
             WaylandWindowRegistry.WindowEntry e = windows.get(winId);
             int closedParent = e != null ? e.parentWinId : 0;
@@ -1074,7 +1071,7 @@ public final class WaylandTaskController {
     }
 
     public static void onWindowActivate(int winId) {
-        WaylandServer.MAIN.post(() -> {
+        WaylandServer.WINDOW_EVENTS.execute(() -> {
             WaylandWindowRegistry.WindowEntry e = WaylandWindowRegistry.WINDOWS.get(winId);
             if (e == null) return;
             if (bringToFront(foregroundActivity(), e)) {
@@ -1084,7 +1081,7 @@ public final class WaylandTaskController {
     }
 
     public static void onWindowParent(int winId, int parentWinId) {
-        WaylandServer.MAIN.post(() -> {
+        WaylandServer.WINDOW_EVENTS.execute(() -> {
             SparseArray<WaylandWindowRegistry.WindowEntry> windows = WaylandWindowRegistry.WINDOWS;
             WaylandWindowRegistry.WindowEntry e = windows.get(winId);
             if (e == null) return;

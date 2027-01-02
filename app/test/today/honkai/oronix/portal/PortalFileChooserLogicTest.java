@@ -12,9 +12,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import today.honkai.oronix.core.GuestConfigLogic;
 import today.honkai.oronix.core.GuestScriptAssets;
 import today.honkai.oronix.display.ExternalDisplayLogic;
@@ -71,81 +68,6 @@ public final class PortalFileChooserLogicTest {
             "SELECTED stops backend loop");
         check(!PortalFileChooserLogic.shouldTryNextBackend(PortalFileChooserLogic.ResultKind.CANCELLED),
             "CANCELLED stops backend loop");
-    }
-
-    private static void testCancelGateConcurrency() throws Exception {
-        /* 1. Normal exit: reap starts before cancel -> tryBeginKill() refuses to kill recycled PID */
-        PortalFileChooserLogic.CancelGate g1 = new PortalFileChooserLogic.CancelGate();
-        g1.awaitKillAndMarkReaping();
-        check(!g1.tryBeginKill(), "kill rejected once reap started");
-
-        /* 2. Cancel in flight: awaitKillAndMarkReaping() waits until finishKill() completes */
-        PortalFileChooserLogic.CancelGate g2 = new PortalFileChooserLogic.CancelGate();
-        check(g2.tryBeginKill(), "first tryBeginKill succeeds");
-        check(!g2.tryBeginKill(), "duplicate tryBeginKill rejected");
-        AtomicBoolean killDone = new AtomicBoolean(false);
-        AtomicBoolean reapObservedKillDone = new AtomicBoolean(false);
-        CountDownLatch workerStarted = new CountDownLatch(1);
-        CountDownLatch workerDone = new CountDownLatch(1);
-        Thread worker = new Thread(() -> {
-            workerStarted.countDown();
-            g2.awaitKillAndMarkReaping();
-            reapObservedKillDone.set(killDone.get());
-            workerDone.countDown();
-        });
-        worker.start();
-        check(workerStarted.await(2, TimeUnit.SECONDS), "worker started");
-        Thread.sleep(25);
-        check(!workerDone.await(1, TimeUnit.MILLISECONDS), "worker holds zombie until kill finishes");
-        killDone.set(true);
-        g2.finishKill();
-        check(workerDone.await(2, TimeUnit.SECONDS), "worker unblocked after finishKill");
-        check(reapObservedKillDone.get(), "reap waited for kill completion");
-
-        /* 3. Stress test 200 concurrent cancel-vs-reap races */
-        for (int i = 0; i < 200; i++) {
-            PortalFileChooserLogic.CancelGate gate = new PortalFileChooserLogic.CancelGate();
-            AtomicBoolean reaped = new AtomicBoolean(false);
-            AtomicBoolean killRunning = new AtomicBoolean(false);
-            AtomicBoolean violation = new AtomicBoolean(false);
-            CountDownLatch start = new CountDownLatch(1);
-            CountDownLatch done = new CountDownLatch(2);
-            Thread tKill = new Thread(() -> {
-                try {
-                    start.await();
-                    if (gate.tryBeginKill()) {
-                        try {
-                            killRunning.set(true);
-                            if (reaped.get()) violation.set(true);
-                            Thread.yield();
-                            if (reaped.get()) violation.set(true);
-                        } finally {
-                            killRunning.set(false);
-                            gate.finishKill();
-                        }
-                    }
-                } catch (InterruptedException ignored) {
-                } finally {
-                    done.countDown();
-                }
-            });
-            Thread tReap = new Thread(() -> {
-                try {
-                    start.await();
-                    gate.awaitKillAndMarkReaping();
-                    if (killRunning.get()) violation.set(true);
-                    reaped.set(true);
-                } catch (InterruptedException ignored) {
-                } finally {
-                    done.countDown();
-                }
-            });
-            tKill.start();
-            tReap.start();
-            start.countDown();
-            check(done.await(5, TimeUnit.SECONDS), "stress iteration " + i + " finished");
-            check(!violation.get(), "zero PID-reuse race violation on iteration " + i);
-        }
     }
 
     private static void testDbusOptionExtractionAndInitialPath() {
@@ -535,9 +457,9 @@ public final class PortalFileChooserLogicTest {
             checkEq(Collections.frequency(xdgParts, profShare.toString()), 1,
                 "XDG_DATA_DIRS has no duplicate profShare");
 
-            check(dumped.contains("WAYLAND_DISPLAY=wayland-0\n"), "child env WAYLAND_DISPLAY=wayland-0");
-            check(dumped.contains("XDG_RUNTIME_DIR=/run/user/0\n"), "child env XDG_RUNTIME_DIR=/run/user/0");
-            check(dumped.contains("XDG_SESSION_TYPE=wayland\n"), "child env XDG_SESSION_TYPE=wayland");
+            check(dumped.contains("WAYLAND_DISPLAY=\n"), "chooser must not invent a Wayland socket");
+            check(dumped.contains("XDG_RUNTIME_DIR=\n"), "chooser must not invent a runtime");
+            check(dumped.contains("XDG_SESSION_TYPE=\n"), "chooser must not invent a session type");
             check(dumped.contains("XDG_CURRENT_DESKTOP=Oronix\n"), "child env XDG_CURRENT_DESKTOP=Oronix");
             check(dumped.contains("GTK_USE_PORTAL=0\n"), "child env GTK_USE_PORTAL=0");
             check(dumped.contains("GDK_DEBUG=no-portals\n"), "child env GDK_DEBUG=no-portals");
@@ -549,9 +471,13 @@ public final class PortalFileChooserLogicTest {
             check(dumped.contains("ARG:[--separator=\n]\n"), "literal LF separator delivered verbatim");
 
             /* 1b. Pre-populated XDG_DATA_DIRS deduplicates existing entries cleanly */
-            ProcRes rDedup = runSh(zRunnable, "/usr/bin:/bin", null, homeNixShare.toString());
+            ProcRes rDedup = runSh("export WAYLAND_DISPLAY=custom XDG_RUNTIME_DIR=/custom\n" + zRunnable,
+                "/usr/bin:/bin", null, homeNixShare.toString());
             checkEq(rDedup.exitCode, 0, "pre-populated XDG_DATA_DIRS exit 0");
-            String xdgDedup = extractBracketValue(new String(Files.readAllBytes(argsDump), StandardCharsets.UTF_8), "XDG_DATA_DIRS");
+            String inherited = Files.readString(argsDump);
+            check(inherited.contains("WAYLAND_DISPLAY=custom\n") && inherited.contains("XDG_RUNTIME_DIR=/custom\n"),
+                "chooser keeps supplied endpoints");
+            String xdgDedup = extractBracketValue(inherited, "XDG_DATA_DIRS");
             checkEq(Collections.frequency(Arrays.asList(xdgDedup.split(":", -1)), homeNixShare.toString()), 1,
                 "XDG_DATA_DIRS does not duplicate pre-existing homeNixShare: " + xdgDedup);
 
@@ -678,6 +604,7 @@ public final class PortalFileChooserLogicTest {
         pb.environment().remove("DISPLAY");
         pb.environment().remove("WAYLAND_DISPLAY");
         pb.environment().remove("XDG_RUNTIME_DIR");
+        pb.environment().remove("XDG_SESSION_TYPE");
         pb.environment().remove("XDG_CURRENT_DESKTOP");
         if (xdgDataDirsEnv == null) pb.environment().remove("XDG_DATA_DIRS");
         else pb.environment().put("XDG_DATA_DIRS", xdgDataDirsEnv);
@@ -708,7 +635,6 @@ public final class PortalFileChooserLogicTest {
 
     public static void main(String[] args) throws Exception {
         testPolicyMatrix();
-        testCancelGateConcurrency();
         testDbusOptionExtractionAndInitialPath();
         testZenityArgvAndFilterCaps();
         testKdialogArgv();

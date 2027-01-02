@@ -7,7 +7,7 @@
 
 Pinned `PulseServer` and `GamepadServer` lazy-load 16 KB aligned `libpabridge.so` and `libgpbridge.so` from `app/jni/audio/` and `app/jni/gamepad/`. `usb/` owns companion IPC, device projection, tools and storage. Keep it independent of `store/`. Follow policy changes through `LinuxService`, instance registration, Janux and guest clients.
 
-All five shared bridges use `SharedServiceLease` with one holder per instance ID: Wayland, Pulse and Gamepad directly, and `UsbServer`/`ApiServer` via `BridgeEndpointRegistry` (single-entry registration, lock-free teardown and per-generation companion activation). Native restart preserves holders even on failure; only the last release stops a bridge. Read running state without the lifecycle lock in input and JNI callbacks.
+Pulse and Gamepad use `SharedServiceLease` directly. `UsbServer` and `ApiServer` use it via `BridgeEndpointRegistry` (single-entry registration, lock-free teardown and per-generation companion activation). Each bridge keeps one holder per instance ID across native restarts until the last release. Wayland manages its holders and runs in `WaylandLifecycle`. Read running state without the lifecycle lock in input and JNI callbacks.
 
 ## PulseAudio and microphone privacy
 
@@ -29,7 +29,7 @@ All five shared bridges use `SharedServiceLease` with one holder per instance ID
 ## USB authority and teardown
 
 - Main APK declares no USB permissions. Query only `<host app ID>.usbbridge` for USB. Local builds use `today.honkai.oronix.local` as host, keeping component class names and Binder descriptors unchanged. The same-cert, zero-network companion owns the Binder v1 policy ceiling (`off`, `ask`, `allow_attach`).
-- Require both global and instance switches. New instances default off. Migrate existing instances once if the legacy global setting was on. Allocate no broker threads, sockets or Binder connections until enabled and registered. Inactive storage needs no threads or receivers.
+- Guest USB requires both switches and instance registration. New instances default off. Keep the one-time migration from the legacy global setting. Settings may bind a verified companion with just the global switch. Disabled bridges never start a binding. Inactive storage needs no threads or receivers.
 - Route global toggles and `ACTION_DISABLE_USB` through one transition. For each OFF, pause serial daemons and wipe their directories exactly once, disconnect all device and storage sessions, and recheck global state at session, broker and storage registration commit to defeat in-flight startup.
 - `janux/include/jx_vusb_proto.h` defines USB1 at `/run/user/0/usb.sock` (per-instance seqpacket with SCM_RIGHTS). Preserve OPEN, LIST, REQ_PERM, STATUS and SUBSCRIBE_UEVENT. Deliver NETLINK_KOBJECT_UEVENT without blocking to at most 16 subscribers per instance.
 - Project symlink-safe `/dev/bus/usb` and `/sys/bus/usb/devices`. Prune only `c189:*` in `/run/udev/data` and `189:*` in `/sys/dev/char` to preserve gamepads.
@@ -40,12 +40,12 @@ All five shared bridges use `SharedServiceLease` with one holder per instance ID
 - Extract `assets/bin/arm64-v8a/oronix-usb-tools` offline only after verifying exclusive UID, sole signer SHA-256, ≤4 MiB and static arm64 ELF64 with no PT_INTERP or DT_NEEDED. Older companions can lack tools. Keep musl CLIs in assets, never executed by the companion (no permissions, shared libraries or native DEX methods).
 - Atomically publish the 0555 binary with relative `oronix-usb`, `oronix-usb-serial` and `oronix-usb-flash` links under `<no_backup>/usb-tools/<verCode>-<lastUpdateTime>`. Bind read-only at `/run/oronix/usb-tools` for opted-in instances and expose on login and non-login PATH.
 - `janux/include/jx_vtty_proto.h` defines TTY1. Exact `/run/oronix/vtty` bind exposes `/dev/ttyACM<0..15>` (166) and `/dev/ttyUSB<0..15>` (188). Use `oxtt:<a|u><idx><r|w>:<16-hex-cookie>` streams and seqpacket ioctl/flock RPC.
-- One owner per enabled session runs `oronix-usb-serial --vtty-daemon /run/oronix/vtty` with fake root. Serialize lifecycle separately from nonblocking state access. Pause permits restart, permanent close forbids it. Await reap, reader exit and cleanup before restart. Back off 250/500/1000/2000 ms on crashes.
+- One owner per enabled session runs `oronix-usb-serial --vtty-daemon /run/oronix/vtty` with fake root. Serialize lifecycle separately from nonblocking state access. Bind each pause to the generation observed at the USB toggle. A pause allows resume and permanent close forbids it. Await child reaping, output release and directory cleanup before restart. Back off 250/500/1000/2000 ms on crashes.
 - Poll until a real deadline without idle clamps. Hold nonblocking flock on `<vttyDir>/.lock`. Verify socket device and inode before unlink.
 
-## Known Debt (Do Not Imitate)
+## Companion connections
 
-Companion Binder clients (`UsbBridgeClient`, `ApiBridgeClient`, `KeyBridgeClient`) still duplicate connection, rebind and idle-unbind mechanics. Verification, tool extraction and endpoint leasing now live in `core/`. Extract shared Binder client mechanics before adding another companion while keeping permission ceilings separate.
+Publish the USB session only after the first device list arrives. An empty list means no devices and can remove guest VFS entries. Refresh after publication to catch hot-plug events during registration. Attach permission waiters to their exact session before sending. Only a prompt needs a callback.
 
 ## Verification
 

@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
@@ -28,16 +29,86 @@ public final class WindowTaskMatcher {
         return soleRunningInst != null ? soleRunningInst : "";
     }
 
+    public interface PendingRegistration {
+        void revoke();
+    }
+
     static class PendingCandidate {
         final String instanceId, wmClass, execBase;
-        final long ts;
+        final long generation;
+        long ts;
+        PendingQueue<?> owner;
 
-        PendingCandidate(String instanceId, String wmClass, String execBase, long ts) {
+        PendingCandidate(long generation, String instanceId, String wmClass, String execBase, long ts) {
+            this.generation = generation;
             this.instanceId = instanceId != null ? instanceId : "";
             this.wmClass = wmClass != null ? wmClass.toLowerCase(Locale.US) : "";
             this.execBase = execBase != null ? execBase.toLowerCase(Locale.US) : "";
             this.ts = ts;
         }
+    }
+
+    /** Both a background launcher and a splash handoff may enqueue before main-thread cleanup. */
+    static final class PendingQueue<T extends PendingCandidate> {
+        private static final long MAX_AGE_MS = 30_000L;
+        private final List<T> entries = new ArrayList<>();
+        private final LongSupplier current;
+
+        private final Predicate<T> currentSession;
+
+        PendingQueue(LongSupplier current, Predicate<T> currentSession) {
+            this.current = current;
+            this.currentSession = currentSession;
+        }
+
+        private boolean live(T launch) {
+            return launch.generation != 0 && launch.generation == current.getAsLong()
+                && currentSession.test(launch);
+        }
+
+        synchronized PendingRegistration add(T launch) {
+            if (live(launch)) {
+                launch.owner = this;
+                enqueue(launch);
+            }
+            // A running app need not retain the icon once the queue and window release it.
+            WeakReference<T> ref = new WeakReference<>(launch);
+            return () -> revoke(ref.get());
+        }
+
+        private synchronized void revoke(T launch) {
+            if (launch == null || launch.owner != this) return;
+            launch.owner = null;
+            entries.remove(launch);
+        }
+
+        /** A splash hands back the same registration, including its cancellation authority. */
+        synchronized boolean requeue(T launch, long now) {
+            if (launch.owner != this || !live(launch)) return false;
+            launch.ts = now;
+            enqueue(launch);
+            return true;
+        }
+
+        private void enqueue(T launch) {
+            prune(launch.generation, launch.ts);
+            if (entries.size() >= 8) entries.remove(0);
+            entries.add(launch);
+        }
+
+        private void prune(long generation, long now) {
+            entries.removeIf(p -> p.generation != generation || now - p.ts > MAX_AGE_MS || !currentSession.test(p));
+        }
+
+        synchronized T take(long generation, String instanceId, String appId, long now) {
+            if (generation == 0 || generation != current.getAsLong()) return null;
+            prune(generation, now);
+            int index = matchPendingLaunchIndex(entries, instanceId, appId, now, MAX_AGE_MS, 12_000L);
+            return index < 0 ? null : entries.remove(index);
+        }
+
+        synchronized void remove(T launch) { entries.remove(launch); }
+        synchronized void clear(long generation) { entries.removeIf(p -> p.generation == generation); }
     }
 
     /** Match metadata only after ownership is known. Preserve FIFO for matching launches. */

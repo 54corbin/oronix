@@ -40,7 +40,7 @@
 **Oronix** 瞄准的是另一类需求：**在普通 Android 设备上高速运行免 Root Linux 图形与命令行应用**：
 
 - 以进程内 `janux`（`seccomp-bpf` + `SIGSYS`）取代 `proot`，消除了跨进程 `ptrace` 往返开销，在文件系统与 `/nix/store` 操作上实现**单核 6–17 倍、多核 12–30 倍**的速度领先（详见 [性能实测](./benchmarks.md)）。
-- 原生整合了按窗口隔离的 Wayland 合成器、Turnip/PanVK + Zink `dmabuf` 硬件加速、共享 `/nix` 多实例管理，以及自带一键预设的图形化软件包商店。
+- 多个实例共用基于 wlroots 的合成器，支持独立 Android 窗口、Turnip/PanVK + Zink `dmabuf` 硬件加速、共享 `/nix` 多实例管理，以及自带一键预设的图形化软件包商店。
 
 ### Oronix 对比 Termux 与 `proot-distro`
 

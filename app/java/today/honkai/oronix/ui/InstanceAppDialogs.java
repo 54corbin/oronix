@@ -45,7 +45,7 @@ final class InstanceAppDialogs {
     };
 
     private static final String[] IME_MODE_KEYS = {
-        "", ImePolicyLogic.IME_MODE_RESIZE, ImePolicyLogic.IME_MODE_OVERLAY
+        "", ImePolicyLogic.IME_MODE_PAN, ImePolicyLogic.IME_MODE_RESIZE, ImePolicyLogic.IME_MODE_OVERLAY
     };
 
     private InstanceAppDialogs() {}
@@ -158,6 +158,7 @@ final class InstanceAppDialogs {
         if (!app.terminal) {
             String[] imeLabels = {
                 I18n.t(S.inst_ime_opt_follow, InputPrefs.imeModeLabel(InputPrefs.getImeMode(act))),
+                I18n.t(S.distro_ime_pan),
                 I18n.t(S.inst_ime_opt_resize),
                 I18n.t(S.inst_ime_opt_overlay)
             };

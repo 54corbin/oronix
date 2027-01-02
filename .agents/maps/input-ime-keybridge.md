@@ -9,7 +9,10 @@
 
 - Keep physical keyboard mode, shortcuts, remapping and KeyBridge in `SECTION_KEYBINDINGS`. `SECTION_IME_MODE` owns on-screen layout. Ignore OEM `uinput*` virtual devices consistently with gamepad filtering.
 - `localHwKbdImeWindow` applies only to single-screen `android_ime` with hardware keyboard. Preserve config bundle round trips. Direct mode bypasses it.
-- Default `off` hides the IME window. `manual` offers a draggable toggle even for active text-input-v3 editors. `auto` uses focus and tap-to-reshow for candidates and keeps the floating button for X11 and other non-text-input windows.
+- Default `off` hides the IME window. `manual` offers a draggable toggle. `auto` follows committed editors for candidates. Keep X11 and non-text-input windows accessible manually.
+- Each host owns an `ImeState` with three groups: guest target, keyboard policy, user intent. Derive the level (`DIRECT`, `BRIDGE`, `SHOW`) from them and never store it. Only `syncPlatform()` in the controller calls Android, and only while the window has focus. Guest focus ends in `onPause`, not on window focus loss. One `WaylandInputConnection` serves a whole binding: Android calls `onCreateInputConnection` several times and drops some answers without closing them.
+- Holding the floating button opens `ImeActionMenu`, a view inside the host window so the guest field keeps focus.
+- `ImeDebugHud` exists only while `wayland_ime_debug_hud` is on. Report new diagnostics through the controller's `trace()`.
 - `TOGGLE_IME` works in rootless, desktop and phone touchpad hosts. Default disabled, presets Ctrl+Alt+K/I/O. Preserve v1 delta-encoded bindings.
 
 ## Composition and key ownership
@@ -24,9 +27,9 @@
 
 `app/java/today/honkai/oronix/input/KeyBridgeProtocol.java` defines the frozen contract with `today.honkai.oronix.keybridge` (versionCode ≥27). Keep Accessibility in the separate, same-cert, zero-permission companion UID with no INTERNET and `canRetrieveWindowContent=false`. The main Manifest and APK may query the package but cannot declare `BIND_ACCESSIBILITY_SERVICE` or `AccessibilityService`.
 
-- Verify both peers **before reading Parcel bytes**. Require a single-package UID, `checkSignatures` and symmetric SHA-256 comparison with `MessageDigest.isEqual` under cleared calling identity.
+- Check the calling UID **before reading Parcel bytes**. Authenticate each peer under cleared calling identity using exclusive UID ownership, `checkSignatures` and SHA-256 comparison with `MessageDigest.isEqual`. A verified callback UID belongs to one registration. Host focus updates must not repeat package verification.
 - The companion enforces `maxAllowedScope` (default `SCOPE_SHORTCUTS`). Reject lockscreen, screen-off and invalid window IDs. Allow `SCOPE_ALL` only fullscreen and downgrade in multi-window. Keep the leaf lock clear of Binder and framework calls.
-- Run synchronous registration and status queries off the UI thread. Enforce monotonic key sequence and reject events older than the active host attachment. Send 60-byte primitive key payloads with `FLAG_ONEWAY`.
+- Use the shared companion transport. Snapshot host state on main and resync the current host after registration or settings import. Run registration and status queries off main. Enforce monotonic key sequence and reject events older than the active host attachment. Send 60-byte primitive key payloads with `FLAG_ONEWAY`.
 - Validate at most eight custom rules and keycodes ≤1024. Preserve 32-slot stuck-key protection and clean up on Binder death, unbind and destroy.
 - Never intercept the 27 permanent system keys. These include HOME, BACK, CALL, ENDCALL, `VOLUME_*`, POWER, CAMERA, HEADSETHOOK, playback controls, MUTE, APP_SWITCH, ASSIST, `BRIGHTNESS_*`, SLEEP, WAKEUP, VOICE_ASSIST and ALL_APPS.
 
@@ -40,11 +43,9 @@ The 250 ms locked-modifier `restartInput` debounce coordinates competing edits. 
 # Pure-JVM input/IME/KeyBridge tests + zero-Android and Manifest hygiene checks
 make test-java
 
-# Native Wayland input, pointer-constraints, tablet & cursor C tests
-make test-jni
-make build/wl_input_gestures_test && ./build/wl_input_gestures_test
-make build/wl_pointer_constraints_test && ./build/wl_pointer_constraints_test
-make build/wl_tablet_cursor_test && ./build/wl_tablet_cursor_test
+# Real client focus and modifier routing plus upstream input conformance
+make build/wl_callback_order_test && ./build/wl_callback_order_test
+make test-wlcs
 ```
 
 Run `make check-sync` in `Era-Nova/oronix-keyboard` for the vendored IPC contract. See `docs/keyboard-and-ime.md`.

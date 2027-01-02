@@ -27,7 +27,7 @@
 
 # app/jni/wayland/wl_cb.c (libwlbridge.so)
 -keep class today.honkai.oronix.WaylandServer {
-    static void onWindowOpen(int, java.lang.String, java.lang.String);
+    static void onWindowOpen(int, java.lang.String, java.lang.String, int);
     static void onWindowClose(int);
     static void onWindowTitle(int, java.lang.String);
     static void onWindowAppId(int, java.lang.String);
@@ -39,19 +39,17 @@
     static void onPopupClose(int);
     static void onGuestClipboard(byte[]);
     static void onGuestClipboardFile(int, java.lang.String, java.lang.String);
-    static void onImeState(int, int, int, int, int, int);
-    static void onImeSurrounding(int, byte[], int, int, int);
-    static void onImeCursor(int, int, int, int, int);
+    static void onImeSnapshot(int, int, int, int, int, byte[], int, int, int, int, int, int, int, int, int);
     static void onPointerLock(int, boolean);
     static void onWindowModal(int, int);
     static void onWindowDecoration(int, boolean, int, int);
     static void onWindowToplevelRequest(int, int, int, int);
     static void onWindowLimits(int, int, int, int, int);
     static void onDesktopVsyncRequest();
-    static void onWmClientState(boolean, java.lang.String);
-    static void onWmFocusedWinChanged(int);
-    static void onWmWinAction(int, int);
-    static void onWmHostAction(int, int);
+    static void onWmClientState(long, boolean, java.lang.String);
+    static void onWmFocusedWinChanged(long, int);
+    static void onWmWinAction(long, int, int);
+    static void onWmHostAction(long, int, int);
 }
 
 # app/jni/audio/pabridge.c (libpabridge.so)

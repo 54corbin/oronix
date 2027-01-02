@@ -199,7 +199,7 @@ public final class ConfigBundleLogic {
         addStr(o, "theme", "theme", THEME_SYSTEM, NORM_THEME, 0, EXP_PLAIN, IMP_THEME);
         addStr(o, "statusBarMode", "wayland_status_bar", ViewportLayoutLogic.STATUS_BAR_HIDE, NORM_STATUS_BAR_MODE);
         o.add(new ScalarField("cutoutMaxDp", "wayland_cutout_max_dp", TYPE_INT, 0, NORM_CUTOUT_MAX_DP, 0, EXP_PLAIN, IMP_PLAIN));
-        addStr(o, "imeMode", "wayland_ime_mode", ImePolicyLogic.IME_MODE_RESIZE, NORM_IME_MODE);
+        addStr(o, "imeMode", "wayland_ime_mode", ImePolicyLogic.IME_MODE_PAN, NORM_IME_MODE);
         addStr(o, "backMode", "wayland_back_mode", ViewportLayoutLogic.BACK_MODE_ESC, NORM_BACK_MODE);
         addBool(o, "hudEnabled", "wayland_hud_enabled", false);
         addStr(o, "hudPosition", "wayland_hud_position", HudLogic.POS_TOP_END, NORM_HUD_POSITION);

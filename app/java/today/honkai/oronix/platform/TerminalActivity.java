@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import today.honkai.oronix.display.SystemBarsActivity;
+import java.util.UUID;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.LinuxService;
 import today.honkai.oronix.R;
@@ -48,8 +49,8 @@ import today.honkai.oronix.widget.UiKit;
 public final class TerminalActivity extends SystemBarsActivity {
     public static final String EXTRA_INSTANCE_ID = "instance_id";
     static final String EXTRA_APP_KEY = "app_key";
-    static final String EXTRA_TERM_ID = "term_id";
     private static final String EXTRA_SELECTED_TAB = "selected_tab";
+    private static final String EXTRA_TERM_ID = "term_id";
     private static final String STATE_TERM_ID = "dedicated_term_id";
 
     public static final class DedicatedTerminalInfo {
@@ -69,12 +70,11 @@ public final class TerminalActivity extends SystemBarsActivity {
     }
 
     public static Intent buildDedicatedIntent(Context ctx, String instId, String appKey) {
-        int termId = TerminalSessionManager.allocateTermId();
         Intent ti = new Intent(ctx, TerminalActivity.class);
-        ti.setData(Uri.parse("oronix-term://app/" + Uri.encode(instId) + "/" + Uri.encode(appKey) + "/" + termId));
+        ti.setData(Uri.parse("oronix-term://app/" + Uri.encode(instId) + "/"
+            + Uri.encode(appKey) + "/" + UUID.randomUUID()));
         ti.putExtra(EXTRA_INSTANCE_ID, instId);
         ti.putExtra(EXTRA_APP_KEY, appKey);
-        ti.putExtra(EXTRA_TERM_ID, termId);
         ti.addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT
             | Intent.FLAG_ACTIVITY_MULTIPLE_TASK
             | Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -87,10 +87,6 @@ public final class TerminalActivity extends SystemBarsActivity {
 
     public static List<DedicatedTerminalInfo> listDedicatedTerminals(String instIdFilter) {
         return TerminalSessionManager.listDedicatedTerminals(instIdFilter);
-    }
-
-    static int[] dedicatedTerminalPids() {
-        return TerminalSessionManager.dedicatedTerminalPids();
     }
 
     private static boolean moveActivityTaskToFront(Activity fg, Activity target) {
@@ -174,10 +170,6 @@ public final class TerminalActivity extends SystemBarsActivity {
         }
     }
 
-    static void closeSharedTerminalUi(String instId) {
-        TerminalSessionManager.closeSharedTerminalUi(instId);
-    }
-
     public static boolean closeDedicatedTerminal(int termId) {
         return TerminalSessionManager.closeDedicatedTerminal(termId);
     }
@@ -247,15 +239,21 @@ public final class TerminalActivity extends SystemBarsActivity {
         }
         terminalInstance = inst;
         AppCatalog.LinuxApp app = (appKey != null && !appKey.isEmpty()) ? AppCatalog.findApp(inst, appKey) : null;
-        if (app != null) {
-            dedicatedTermId = resolveDedicatedTermId(savedInstanceState);
-            WaylandServer.applyOrientation(this, inst.effectiveAppOrientation(app.key), false);
+        if (getIntent() != null) dedicatedTermId = getIntent().getIntExtra(EXTRA_TERM_ID, 0);
+        if (savedInstanceState != null) {
+            dedicatedTermId = savedInstanceState.getInt(STATE_TERM_ID, dedicatedTermId);
         }
-        // A task-list request targets a tab once. Recreation resumes the latest selection.
+        if (app == null && dedicatedTermId <= 0 && appKey != null && !appKey.isEmpty()) {
+            finishAndRemoveTask();
+            return;
+        }
+        if (app != null) WaylandServer.applyOrientation(this, inst.effectiveAppOrientation(app.key), false);
+        // A restored document can replay its status synchronously during attachment.
         int requested = savedInstanceState == null && getIntent() != null
             ? getIntent().getIntExtra(EXTRA_SELECTED_TAB, TerminalTabsLogic.RESUME_SELECTION)
             : TerminalTabsLogic.RESUME_SELECTION;
-        tabs = TerminalSessionManager.restoreTabs(inst.id, dedicatedTermId, requested);
+        tabs = app != null && dedicatedTermId == 0 ? new TerminalTabsLogic(null, 0)
+            : TerminalSessionManager.restoreTabs(inst.id, dedicatedTermId, requested);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -295,31 +293,37 @@ public final class TerminalActivity extends SystemBarsActivity {
             Bitmap icon = AppCatalog.getCachedIcon(this, inst, app);
             if (icon == null) icon = AppCatalog.makeMonogram(app.name, 128);
             applyTaskDescription(app.name, icon);
-            dedicatedUi = createDedicatedUi(dedicatedTermId);
-            Uri intentData = getIntent() != null ? getIntent().getData() : null;
-            if (!TerminalSessionManager.attachOrStartDedicated(this, dedicatedTermId, inst, app, intentData, dedicatedUi)) {
-                dedicatedUi = null;
-                finish();
-                return;
+        }
+        if (dedicatedTermId > 0 || app != null) {
+            dedicatedUi = createDedicatedUi();
+            Uri document = getIntent().getData();
+            if (dedicatedTermId > 0) {
+                if (!TerminalSessionManager.attachDedicatedUi(dedicatedTermId, document, dedicatedUi)) {
+                    finishAndRemoveTask();
+                    return;
+                }
+            } else {
+                dedicatedTermId = TerminalSessionManager.startDedicated(this, inst, app, document, dedicatedUi);
             }
         } else {
             sharedUi = createSharedUi(inst.id);
-            TerminalSessionManager.registerSharedUi(sharedUi);
             LinuxService.ensureTerminal(this, inst.id, url -> {
                 if (isFinishing() || isDestroyed()) return;
                 if (url == null) {
                     setPrimaryStatus(I18n.t(S.term_start_failed));
                     Toast.makeText(this, I18n.t(S.term_err_open_session), Toast.LENGTH_SHORT).show();
-                } else {
+                } else if (TerminalSessionManager.attachSharedUi(sharedUi, url)) {
                     setPrimaryStatus(inst.id);
                     loadTerminalUrl(url);
+                } else {
+                    sharedUi.onExited();
                 }
             });
         }
         for (int id : tabs.ids()) {
             if (id == 0) continue;
             ShellTab tab = createShellTab(id);
-            if (!TerminalSessionManager.reattachShell(inst.id, dedicatedTermId, tab.ui)) removeShellTab(id);
+            if (!TerminalSessionManager.reattachShell(inst.id, dedicatedTermId, id, tab.ui)) removeShellTab(id);
         }
         selectTab(tabs.selectedId());
     }
@@ -396,10 +400,11 @@ public final class TerminalActivity extends SystemBarsActivity {
         addTabButton.setContentDescription(I18n.t(S.term_new_tab));
         addTabButton.setBackground(UiKit.rippleCircle(this, 0xFF30363D));
         addTabButton.setOnClickListener(v -> {
-            int id = TerminalSessionManager.allocateTermId();
+            if (shellTabs.size() >= TerminalTabsLogic.MAX_TABS - 1) return;
+            int id = TerminalSessionManager.startShell(this, terminalInstance, dedicatedTermId);
             if (!tabs.add(id)) return;
             ShellTab tab = createShellTab(id);
-            if (!TerminalSessionManager.attachOrStartDedicated(this, dedicatedTermId, terminalInstance, null, null, tab.ui)) {
+            if (!TerminalSessionManager.reattachShell(instanceId, dedicatedTermId, id, tab.ui)) {
                 removeShellTab(id);
             }
             selectTab(tabs.selectedId());
@@ -483,7 +488,6 @@ public final class TerminalActivity extends SystemBarsActivity {
         tab.view.setVisibility(View.GONE);
         terminalHost.addView(tab.view, new android.widget.FrameLayout.LayoutParams(-1, -1));
         tab.ui = new TerminalSessionManager.DedicatedTerminalUi() {
-            @Override public int termId() { return id; }
             @Override public Activity activity() { return TerminalActivity.this; }
             @Override public boolean isAlive() {
                 return TerminalActivity.isAlive(TerminalActivity.this) && !tab.closed;
@@ -544,29 +548,6 @@ public final class TerminalActivity extends SystemBarsActivity {
         view.destroy();
     }
 
-    private int resolveDedicatedTermId(Bundle savedInstanceState) {
-        if (savedInstanceState != null) {
-            int saved = savedInstanceState.getInt(STATE_TERM_ID, 0);
-            if (saved > 0) return saved;
-        }
-        Intent intent = getIntent();
-        if (intent != null) {
-            int extra = intent.getIntExtra(EXTRA_TERM_ID, 0);
-            if (extra > 0) return extra;
-            Uri data = intent.getData();
-            if (data != null) {
-                String last = data.getLastPathSegment();
-                if (last != null) {
-                    try {
-                        int parsed = Integer.parseInt(last);
-                        if (parsed > 0) return parsed;
-                    } catch (NumberFormatException ignored) {}
-                }
-            }
-        }
-        return TerminalSessionManager.allocateTermId();
-    }
-
     private TerminalSessionManager.SharedTerminalUi createSharedUi(String instId) {
         return new TerminalSessionManager.SharedTerminalUi() {
             @Override public String instanceId() { return instId; }
@@ -577,7 +558,15 @@ public final class TerminalActivity extends SystemBarsActivity {
                     if (!isFinishing() && !isDestroyed()) finish();
                 });
             }
-            @Override public void onExited(ReliabilityMonitor.Incident inc) {
+            @Override public void onExited() {
+                runOnUiThread(() -> {
+                    if (sharedUi == this && !isFinishing() && !isDestroyed()) {
+                        recordingBar.cancelFor(primaryWebView);
+                        setPrimaryStatus(I18n.t(S.term_exited));
+                    }
+                });
+            }
+            @Override public void onSigkill(ReliabilityMonitor.Incident inc) {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     recordingBar.cancelFor(primaryWebView);
@@ -587,9 +576,8 @@ public final class TerminalActivity extends SystemBarsActivity {
         };
     }
 
-    private TerminalSessionManager.DedicatedTerminalUi createDedicatedUi(int tid) {
+    private TerminalSessionManager.DedicatedTerminalUi createDedicatedUi() {
         return new TerminalSessionManager.DedicatedTerminalUi() {
-            @Override public int termId() { return tid; }
             @Override public Activity activity() { return TerminalActivity.this; }
             @Override public boolean isAlive() { return TerminalActivity.isAlive(TerminalActivity.this); }
             @Override public void onReady(String instId, String pageUrl) {
@@ -719,20 +707,17 @@ public final class TerminalActivity extends SystemBarsActivity {
     protected void onDestroy() {
         if (recordingBar != null) recordingBar.destroy();
         if (dedicatedUi != null && dedicatedTermId > 0) {
-            if (isFinishing() && !isChangingConfigurations()) {
-                TerminalSessionManager.closeDedicatedTerminal(dedicatedTermId);
-            } else {
-                TerminalSessionManager.detachDedicatedUi(dedicatedUi);
-            }
+            TerminalSessionManager.detachDedicatedUi(dedicatedTermId, dedicatedUi,
+                isFinishing() && !isChangingConfigurations());
             dedicatedUi = null;
         }
         if (sharedUi != null) {
-            TerminalSessionManager.unregisterSharedUi(sharedUi);
+            TerminalSessionManager.detachSharedUi(sharedUi);
             sharedUi = null;
         }
         for (ShellTab tab : shellTabs.values()) {
             tab.closed = true;
-            TerminalSessionManager.detachDedicatedUi(tab.ui);
+            TerminalSessionManager.detachDedicatedUi(tab.id, tab.ui, false);
             destroyTerminalView(tab.view);
         }
         shellTabs.clear();

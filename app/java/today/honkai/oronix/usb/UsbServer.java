@@ -26,8 +26,8 @@ import today.honkai.oronix.core.PrefsStore;
  * instance's virtual {@code /dev/bus/usb}, {@code /sys/bus/usb/devices}, {@code /run/udev/data},
  * and {@code /sys/dev/char} trees synchronized on USB attach/detach/permission events.
  *
- * Zero-cost when disabled: allocates 0 threads, 0 sockets, and 0 Binder connections unless USB
- * Bridge is enabled in preferences AND an instance registers.
+ * Only enabled instance registration starts this broker. Settings can use the companion
+ * independently. Disabling a running broker preserves mounted endpoints for reactivation.
  */
 public final class UsbServer {
     private static final String LOG_SOURCE = "UsbServer";
@@ -61,7 +61,7 @@ public final class UsbServer {
             t.setDaemon(true);
             return t;
         });
-        private boolean consumerAcquired;
+        private boolean listening;
         private boolean stopped;
 
         BridgeResources(Context app) {
@@ -69,22 +69,20 @@ public final class UsbServer {
         }
 
         synchronized void activate() {
-            if (stopped || consumerAcquired) return;
-            consumerAcquired = true;
-            UsbBridgeClient client = UsbBridgeClient.getInstance();
-            client.acquireConsumer(app);
-            client.addListener(app, this);
+            if (stopped || listening) return;
+            listening = true;
+            UsbBridgeClient.getInstance().addListener(app, this);
         }
 
         synchronized void deactivate() {
             if (stopped) return;
             stopped = true;
-            if (consumerAcquired) {
-                UsbBridgeClient client = UsbBridgeClient.getInstance();
-                client.removeListener(this);
-                client.releaseConsumer();
+            if (listening) {
+                UsbBridgeClient.getInstance().removeListener(this);
             }
-            workerPool.shutdownNow();
+            // The bridge has already been retired. Drain the close-only path for queued sockets
+            // while interrupting workers that are still waiting for a permission result.
+            for (Runnable pending : workerPool.shutdownNow()) pending.run();
             vfsSyncExec.shutdownNow();
         }
 
@@ -211,14 +209,9 @@ public final class UsbServer {
     }
 
     /**
-     * Re-arms previously disconnected endpoints when the user toggles USB Bridge back ON while
-     * instances are already running, or disconnects them immediately when toggled OFF.
+     * Re-arm existing endpoints without starting a new instance.
      */
-    public static void onUsbBridgeEnabledChanged(Context ctx, boolean enabled) {
-        if (!enabled) {
-            disconnectAllSessions();
-            return;
-        }
+    public static void reconnectAllSessions() {
         if (REGISTRY.reconnectAll()) {
             BridgeResources current = bridge;
             if (current != null) current.scheduleVfsSyncAll();
@@ -409,7 +402,10 @@ public final class UsbServer {
                 continue;
             }
             try {
-                current.workerPool.execute(() -> handleClient(current.app, ep, clientFd));
+                current.workerPool.execute(() -> {
+                    if (bridge != current || ep.closed) PtyBridge.closeFd(clientFd);
+                    else handleClient(current.app, ep, clientFd);
+                });
             } catch (RejectedExecutionException rejected) {
                 PtyBridge.closeFd(clientFd);
             }

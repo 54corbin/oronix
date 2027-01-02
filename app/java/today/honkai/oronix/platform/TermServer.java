@@ -1,125 +1,216 @@
 package today.honkai.oronix.platform;
 
-import android.content.res.AssetManager;
-import android.util.Base64;
-import java.io.*;
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.nio.channels.ClosedSelectorException;
+import java.nio.channels.SelectionKey;
+import java.nio.channels.Selector;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
-import today.honkai.oronix.PtyBridge;
+import java.util.Objects;
+import java.util.Set;
 
 /**
- * Localhost-only HTTP + RFC 6455 WebSocket server bridging offline xterm.js in WebView to a PTY fd.
+ * Localhost-only HTTP + RFC 6455 WebSocket transport serving offline xterm.js assets and
+ * bounded scrollback. Owns sockets only; PTY reads and process lifecycle live in the manager.
  */
-final class TermServer {
+final class TermServer implements AutoCloseable {
+    @FunctionalInterface
+    interface AssetOpener {
+        InputStream open(String assetPath) throws IOException;
+    }
+
+    interface InputSink {
+        void onInput(byte[] data);
+        void onResize(int cols, int rows);
+    }
+
     private static final String WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     private static final int SCROLLBACK_CAP = 65536;
 
-    private final AssetManager assets;
-    private final int ptyFd;
+    /** Use blocking HTTP until upgrade. WebSocket writes can then wait for
+     * capacity or end-of-output, without interrupting a healthy client's tail. */
+    private final class WsConnection extends InputStream {
+        final Socket sock;
+        final SocketChannel channel;
+        final Object writeLock = new Object();
+        Selector readable, writable;
+
+        WsConnection(Socket sock) {
+            this.sock = sock;
+            this.channel = sock.getChannel();
+        }
+
+        void upgrade() throws IOException {
+            channel.configureBlocking(false);
+            readable = Selector.open();
+            writable = Selector.open();
+            channel.register(readable, SelectionKey.OP_READ);
+            channel.register(writable, SelectionKey.OP_WRITE);
+        }
+
+        @Override public int read() throws IOException {
+            byte[] one = new byte[1];
+            return read(one, 0, 1) < 0 ? -1 : one[0] & 255;
+        }
+
+        @Override public int read(byte[] data, int off, int len) throws IOException {
+            if (len == 0) return 0;
+            ByteBuffer dst = ByteBuffer.wrap(data, off, len);
+            int n;
+            while ((n = channel.read(dst)) == 0) {
+                readable.select();
+                readable.selectedKeys().clear();
+            }
+            return n;
+        }
+
+        void writeFrame(int headerByte, byte[] data, int off, int len) throws IOException {
+            ByteBuffer header = ByteBuffer.allocate(10);
+            header.put((byte) headerByte);
+            if (len < 126) header.put((byte) len);
+            else if (len <= 65535) header.put((byte) 126).putShort((short) len);
+            else header.put((byte) 127).putLong(len);
+            header.flip();
+            ByteBuffer payload = ByteBuffer.wrap(data, off, len);
+            ByteBuffer[] frame = {header, payload};
+            synchronized (writeLock) {
+                try {
+                    while (header.hasRemaining() || payload.hasRemaining()) {
+                        if (channel.write(frame) > 0) continue;
+                        if (!isOpen()) throw new IOException("Terminal output ended");
+                        writable.select();
+                        writable.selectedKeys().clear();
+                    }
+                } catch (ClosedSelectorException closed) {
+                    throw new IOException(closed);
+                }
+            }
+        }
+
+        void closeSocket() {
+            closeQuietly(sock);
+            closeQuietly(readable);
+            closeQuietly(writable);
+        }
+    }
+
+    private final AssetOpener assets;
+    private final InputSink inputSink;
     private final String token;
     private final ServerSocket server;
+
+    // Leaf lock: never perform blocking socket I/O while holding stateLock.
+    // Lock hierarchy when both are taken: WsConnection.writeLock -> stateLock.
+    private final Object stateLock = new Object();
     private final byte[] scrollback = new byte[SCROLLBACK_CAP];
-    private int scrollLen = 0;
+    private int scrollLen;
+    private final Set<Socket> openSockets = new HashSet<>();
+    private WsConnection activeWs;
 
-    private volatile boolean running = true;
-    private volatile Runnable onExit;
-    private final AtomicBoolean exitFired = new AtomicBoolean(false);
-    private final Object clientLock = new Object();
-    private OutputStream activeWsOut;
-    private Socket activeWsSock;
-
-    TermServer(AssetManager assets, int ptyFd) throws IOException {
-        this.assets = assets;
-        this.ptyFd = ptyFd;
+    TermServer(AssetOpener assets, InputSink inputSink) throws IOException {
+        this.assets = Objects.requireNonNull(assets, "assets");
+        this.inputSink = Objects.requireNonNull(inputSink, "inputSink");
         byte[] rnd = new byte[16];
         new SecureRandom().nextBytes(rnd);
         StringBuilder sb = new StringBuilder(32);
         for (byte b : rnd) sb.append(String.format(Locale.US, "%02x", b & 0xff));
         this.token = sb.toString();
-        this.server = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
-
-        Thread acceptThread = new Thread(this::acceptLoop, "TermServer-Accept");
-        acceptThread.setDaemon(true);
-        acceptThread.start();
-
-        Thread ptyThread = new Thread(this::ptyReadLoop, "TermServer-PtyRead");
-        ptyThread.setDaemon(true);
-        ptyThread.start();
+        this.server = ServerSocketChannel.open().socket();
+        try {
+            server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 8);
+            Thread acceptThread = new Thread(this::acceptLoop, "TermServer-Accept");
+            acceptThread.setDaemon(true);
+            acceptThread.start();
+        } catch (Throwable t) {
+            closeQuietly(server);
+            throw t;
+        }
     }
 
-    void setOnExit(Runnable r) {
-        this.onExit = r;
-        if (!running && r != null) fireOnExit();
+    boolean isOpen() {
+        return !server.isClosed();
     }
 
-    private void fireOnExit() {
-        Runnable cb = onExit;
-        // A short-lived shell can exit before setOnExit installs its listener.
-        if (cb != null && exitFired.compareAndSet(false, true)) cb.run();
-    }
-
-    boolean isRunning() {
-        return running;
+    int localPort() {
+        return server.getLocalPort();
     }
 
     String pageUrl() {
         return "http://127.0.0.1:" + server.getLocalPort() + "/?token=" + token;
     }
 
-    void close() {
-        running = false;
-        try { server.close(); } catch (IOException ignored) {}
-        synchronized (clientLock) {
-            if (activeWsSock != null) {
-                try { activeWsSock.close(); } catch (IOException ignored) {}
-                activeWsSock = null;
-                activeWsOut = null;
-            }
+    /** Records PTY output into scrollback and pushes it to the current WebSocket client if open. */
+    void publishOutput(byte[] data, int off, int len) {
+        if (data == null || len <= 0) return;
+        WsConnection target;
+        synchronized (stateLock) {
+            appendScrollbackLocked(data, off, len);
+            target = activeWs;
         }
-        fireOnExit();
+        if (target == null) return;
+        try {
+            target.writeFrame(0x82, data, off, len);
+        } catch (IOException e) {
+            detachAndCloseWs(target);
+        }
     }
 
-    private void ptyReadLoop() {
-        byte[] buf = new byte[8192];
-        while (running) {
-            int n = PtyBridge.readFd(ptyFd, buf);
-            if (n <= 0) break;
-            ReliabilityMonitor.sampleIfStale(null);
-            appendScrollback(buf, n);
-            synchronized (clientLock) {
-                if (activeWsOut != null) {
-                    try {
-                        writeWsFrame(activeWsOut, 0x82, buf, 0, n);
-                    } catch (IOException e) {
-                        try { activeWsSock.close(); } catch (IOException ignored) {}
-                        activeWsSock = null;
-                        activeWsOut = null;
-                    }
-                }
-            }
+    String recentTextTail(int maxBytes) {
+        synchronized (stateLock) {
+            if (scrollLen <= 0 || maxBytes <= 0) return "";
+            int len = Math.min(scrollLen, maxBytes);
+            return new String(scrollback, scrollLen - len, len, StandardCharsets.UTF_8);
         }
-        running = false;
-        synchronized (clientLock) {
-            if (activeWsSock != null) {
-                try { activeWsSock.close(); } catch (IOException ignored) {}
-                activeWsSock = null;
-                activeWsOut = null;
-            }
-        }
-        fireOnExit();
     }
 
-    private synchronized void appendScrollback(byte[] src, int n) {
+    /** Stop accepting connections and break backpressure on a stalled writer.
+     * The PTY reader can still send queued bytes while the socket is writable. */
+    void endOutput() {
+        closeQuietly(server);
+        synchronized (stateLock) {
+            if (activeWs != null) activeWs.writable.wakeup();
+        }
+    }
+
+    /** Closes listening and client sockets without acquiring per-connection write locks. */
+    @Override
+    public void close() {
+        closeQuietly(server);
+        List<Socket> toClose;
+        WsConnection ws;
+        synchronized (stateLock) {
+            ws = activeWs;
+            activeWs = null;
+            toClose = new ArrayList<>(openSockets);
+            openSockets.clear();
+        }
+        if (ws != null) ws.closeSocket();
+        for (Socket s : toClose) closeQuietly(s);
+    }
+
+    private void appendScrollbackLocked(byte[] src, int off, int n) {
         if (n >= SCROLLBACK_CAP) {
-            System.arraycopy(src, n - SCROLLBACK_CAP, scrollback, 0, SCROLLBACK_CAP);
+            System.arraycopy(src, off + n - SCROLLBACK_CAP, scrollback, 0, SCROLLBACK_CAP);
             scrollLen = SCROLLBACK_CAP;
             return;
         }
@@ -128,39 +219,64 @@ final class TermServer {
             System.arraycopy(scrollback, drop, scrollback, 0, scrollLen - drop);
             scrollLen -= drop;
         }
-        System.arraycopy(src, 0, scrollback, scrollLen, n);
+        System.arraycopy(src, off, scrollback, scrollLen, n);
         scrollLen += n;
     }
 
-    private synchronized byte[] snapshotScrollback() {
+    private byte[] snapshotScrollbackLocked() {
         byte[] copy = new byte[scrollLen];
         System.arraycopy(scrollback, 0, copy, 0, scrollLen);
         return copy;
     }
 
-    synchronized String recentTextTail(int maxBytes) {
-        if (scrollLen <= 0 || maxBytes <= 0) return "";
-        int len = Math.min(scrollLen, maxBytes);
-        return new String(scrollback, scrollLen - len, len, StandardCharsets.UTF_8);
+    private void detachAndCloseWs(WsConnection target) {
+        synchronized (stateLock) {
+            if (activeWs == target) activeWs = null;
+            openSockets.remove(target.sock);
+        }
+        target.closeSocket();
+    }
+
+    private void removeAndCloseSocket(Socket sock, WsConnection ws) {
+        synchronized (stateLock) {
+            openSockets.remove(sock);
+            if (ws != null && activeWs == ws) activeWs = null;
+        }
+        if (ws != null) ws.closeSocket();
+        else closeQuietly(sock);
     }
 
     private void acceptLoop() {
-        while (running) {
+        while (isOpen()) {
+            Socket sock;
             try {
-                Socket sock = server.accept();
+                sock = server.accept();
+            } catch (IOException e) {
+                if (!isOpen()) break;
+                continue;
+            }
+            synchronized (stateLock) {
+                if (!isOpen()) {
+                    closeQuietly(sock);
+                    break;
+                }
+                openSockets.add(sock);
+            }
+            try {
                 sock.setTcpNoDelay(true);
                 Thread t = new Thread(() -> handleClient(sock), "TermServer-Client");
                 t.setDaemon(true);
                 t.start();
-            } catch (IOException e) {
-                if (!running) break;
+            } catch (Throwable t) {
+                removeAndCloseSocket(sock, null);
             }
         }
     }
 
     private void handleClient(Socket sock) {
+        WsConnection conn = new WsConnection(sock);
         try {
-            InputStream in = new BufferedInputStream(sock.getInputStream());
+            InputStream in = new BufferedInputStream(conn);
             OutputStream out = sock.getOutputStream();
             String reqLine = readLine(in);
             if (reqLine == null) return;
@@ -169,16 +285,14 @@ final class TermServer {
             String rawTarget = parts[1];
 
             Map<String, String> headers = new HashMap<>();
-            boolean duplicateOrigin = false;
+            int originCount = 0;
             String line;
             while ((line = readLine(in)) != null && !line.isEmpty()) {
                 int c = line.indexOf(':');
                 if (c > 0) {
                     String k = line.substring(0, c).trim().toLowerCase(Locale.US);
                     String v = line.substring(c + 1).trim();
-                    if ("origin".equals(k) && headers.containsKey(k)) {
-                        duplicateOrigin = true;
-                    }
+                    if ("origin".equals(k)) originCount++;
                     headers.put(k, v);
                 }
             }
@@ -193,7 +307,7 @@ final class TermServer {
 
             if ("/ws".equals(path)) {
                 if (!hasValidToken(query)
-                        || duplicateOrigin
+                        || originCount > 1
                         || !DiagnosticsLogic.isAllowedTermWsOrigin(headers.get("origin"), server.getLocalPort())) {
                     sendHttp(out, 403, "text/plain", "forbidden".getBytes(StandardCharsets.UTF_8));
                     return;
@@ -208,16 +322,28 @@ final class TermServer {
                 out.write(resp.getBytes(StandardCharsets.US_ASCII));
                 out.flush();
 
-                synchronized (clientLock) {
-                    if (activeWsSock != null) {
-                        try { activeWsSock.close(); } catch (IOException ignored) {}
+                conn.upgrade();
+                WsConnection prev;
+                synchronized (conn.writeLock) {
+                    byte[] snap;
+                    synchronized (stateLock) {
+                        if (!isOpen()) return;
+                        prev = activeWs;
+                        activeWs = conn;
+                        snap = snapshotScrollbackLocked();
                     }
-                    activeWsSock = sock;
-                    activeWsOut = out;
-                    byte[] snap = snapshotScrollback();
-                    if (snap.length > 0) writeWsFrame(out, 0x82, snap, 0, snap.length);
+                    // Close the previous client outside stateLock and without taking prev.writeLock.
+                    if (prev != null) prev.closeSocket();
+                    if (snap.length > 0) {
+                        try {
+                            conn.writeFrame(0x82, snap, 0, snap.length);
+                        } catch (IOException e) {
+                            conn.closeSocket();
+                            throw e;
+                        }
+                    }
                 }
-                wsReadLoop(in, out);
+                wsReadLoop(conn, in);
                 return;
             }
 
@@ -242,18 +368,13 @@ final class TermServer {
             }
         } catch (Throwable ignored) {
         } finally {
-            synchronized (clientLock) {
-                if (activeWsSock == sock) {
-                    activeWsSock = null;
-                    activeWsOut = null;
-                }
-            }
-            try { sock.close(); } catch (IOException ignored2) {}
+            removeAndCloseSocket(sock, conn);
         }
     }
 
-    private void wsReadLoop(InputStream in, OutputStream out) throws IOException {
-        while (running) {
+    private void wsReadLoop(WsConnection conn, InputStream in) throws IOException {
+        // The listener closes at child exit. This client can still receive the tail.
+        while (conn.channel.isOpen()) {
             int b0 = in.read();
             if (b0 < 0) break;
             int b1 = in.read();
@@ -262,7 +383,8 @@ final class TermServer {
             boolean masked = (b1 & 0x80) != 0;
             long len = b1 & 0x7f;
             if (len == 126) {
-                int h = in.read(), l = in.read();
+                int h = in.read();
+                int l = in.read();
                 if (h < 0 || l < 0) break;
                 len = ((h & 0xff) << 8) | (l & 0xff);
             } else if (len == 127) {
@@ -282,19 +404,18 @@ final class TermServer {
                 for (int i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
             }
 
+            synchronized (stateLock) {
+                if (activeWs != conn) return;
+            }
             if (opcode == 0x8) break;
             if (opcode == 0x9) {
-                synchronized (clientLock) {
-                    writeWsFrame(out, 0x8A, payload, 0, payload.length);
-                }
+                conn.writeFrame(0x8A, payload, 0, payload.length);
                 continue;
             }
             if ((opcode == 0x1 || opcode == 0x2) && payload.length >= 1) {
                 byte kind = payload[0];
                 if (kind == 0 && payload.length > 1) {
-                    byte[] data = new byte[payload.length - 1];
-                    System.arraycopy(payload, 1, data, 0, data.length);
-                    PtyBridge.writeFd(ptyFd, data, data.length);
+                    inputSink.onInput(Arrays.copyOfRange(payload, 1, payload.length));
                 } else if (kind == 1 && payload.length > 1) {
                     String s = new String(payload, 1, payload.length - 1, StandardCharsets.UTF_8);
                     int comma = s.indexOf(',');
@@ -302,30 +423,12 @@ final class TermServer {
                         try {
                             int cols = Integer.parseInt(s.substring(0, comma).trim());
                             int rows = Integer.parseInt(s.substring(comma + 1).trim());
-                            PtyBridge.setWinsize(ptyFd, cols, rows);
+                            inputSink.onResize(cols, rows);
                         } catch (NumberFormatException ignored) {}
                     }
                 }
             }
         }
-    }
-
-    private static void writeWsFrame(OutputStream out, int headerByte, byte[] data, int off, int len) throws IOException {
-        ByteArrayOutputStream hdr = new ByteArrayOutputStream(10);
-        hdr.write(headerByte);
-        if (len < 126) {
-            hdr.write(len);
-        } else if (len <= 65535) {
-            hdr.write(126);
-            hdr.write((len >> 8) & 0xff);
-            hdr.write(len & 0xff);
-        } else {
-            hdr.write(127);
-            for (int i = 7; i >= 0; i--) hdr.write((int) (((long) len >> (i * 8)) & 0xff));
-        }
-        out.write(hdr.toByteArray());
-        if (len > 0) out.write(data, off, len);
-        out.flush();
     }
 
     private void serveAsset(OutputStream out, String assetPath, String mime) throws IOException {
@@ -363,7 +466,7 @@ final class TermServer {
         try {
             MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
             byte[] hash = sha1.digest((key + WS_MAGIC).getBytes(StandardCharsets.US_ASCII));
-            return Base64.encodeToString(hash, Base64.NO_WRAP);
+            return Base64.getEncoder().encodeToString(hash);
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
@@ -389,5 +492,12 @@ final class TermServer {
             off += n;
         }
         return true;
+    }
+
+    private static void closeQuietly(AutoCloseable c) {
+        if (c == null) return;
+        try {
+            c.close();
+        } catch (Exception ignored) {}
     }
 }

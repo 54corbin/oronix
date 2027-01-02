@@ -1,9 +1,11 @@
 package today.honkai.oronix.platform;
 
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.List;
 import java.util.function.Supplier;
+import today.honkai.oronix.core.GuestConfigLogic;
 
 /**
  * Single owner, from startup through rollback or stop. Collect host binds in acquisition order,
@@ -48,17 +50,42 @@ final class SessionResourceStack implements AutoCloseable {
         }
     }
 
-    static boolean hasRuntimeBind(String[] binds) {
-        return hasBindGuest(binds, GuestLaunchSpec.RUNTIME_GUEST_DIR);
+    /** Reserve the winning user runtime before opening any services. It must survive the bind limit. */
+    static boolean reserveUserRuntime(List<String> system, String[] user) {
+        String runtime = firstBind(user, GuestLaunchSpec.RUNTIME_GUEST_DIR);
+        if (runtime == null) return false;
+        system.add(runtime);
+        return true;
+    }
+
+    static String[] mergeBinds(List<String> system, String[] user) {
+        String[] merged = GuestConfigLogic.mergeBinds(system, user);
+        // Janux's static and dynamic tables break ties differently. Keep the first
+        // effective socket without promoting a late user bind past the slot limit.
+        int count = 0;
+        String socket = null;
+        for (String raw : merged) {
+            GuestConfigLogic.BindEntry bind = GuestConfigLogic.BindEntry.parse(raw);
+            if (bind != null && WaylandSession.SOCKET.equals(bind.guest)) {
+                if (socket != null) continue;
+                socket = raw;
+            }
+            merged[count++] = raw;
+        }
+        return count == merged.length ? merged : Arrays.copyOf(merged, count);
     }
 
     static boolean hasBindGuest(String[] binds, String guestPath) {
-        if (binds == null || guestPath == null || guestPath.isEmpty()) return false;
+        return firstBind(binds, guestPath) != null;
+    }
+
+    private static String firstBind(String[] binds, String guestPath) {
+        if (binds == null || guestPath == null || guestPath.isEmpty()) return null;
         for (String raw : binds) {
-            GuestLaunchSpec.Bind bind = GuestLaunchSpec.Bind.parse(raw);
-            if (bind != null && guestPath.equals(bind.guest)) return true;
+            GuestConfigLogic.BindEntry bind = GuestConfigLogic.BindEntry.parse(raw);
+            if (bind != null && guestPath.equals(bind.guest)) return raw;
         }
-        return false;
+        return null;
     }
 
     private void drainTo(int checkpoint) {

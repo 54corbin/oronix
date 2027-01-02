@@ -1,7 +1,6 @@
 package today.honkai.oronix.input;
 
 import java.util.HashSet;
-import today.honkai.oronix.display.ExternalDisplayLogic;
 
 public final class ImePolicyLogicTest {
     private static int passed = 0;
@@ -36,28 +35,18 @@ public final class ImePolicyLogicTest {
         check(ImePolicyLogic.containsNonAscii("你好") && ImePolicyLogic.containsNonAscii("a，b"), "detects non-ascii");
 
         /* 3. IME mode normalization & overrides */
-        check("resize".equals(ImePolicyLogic.normalizeImeMode(null))
-            && "resize".equals(ImePolicyLogic.normalizeImeMode("bogus"))
+        check("pan".equals(ImePolicyLogic.normalizeImeMode(null))
+            && "pan".equals(ImePolicyLogic.normalizeImeMode("bogus"))
             && "overlay".equals(ImePolicyLogic.normalizeImeMode("overlay")), "normalizeImeMode");
         check("".equals(ImePolicyLogic.normalizeImeModeOverride(null))
             && "".equals(ImePolicyLogic.normalizeImeModeOverride("bogus"))
             && "resize".equals(ImePolicyLogic.normalizeImeModeOverride("resize"))
             && "overlay".equals(ImePolicyLogic.normalizeImeModeOverride("overlay")), "normalizeImeModeOverride");
-        check("overlay".equals(ImePolicyLogic.resolveImeMode("resize", "overlay"))
+        check("pan".equals(ImePolicyLogic.resolveImeMode("resize", "pan"))
+            && "overlay".equals(ImePolicyLogic.resolveImeMode("resize", "overlay"))
             && "resize".equals(ImePolicyLogic.resolveImeMode("overlay", "resize"))
             && "overlay".equals(ImePolicyLogic.resolveImeMode("overlay", ""))
             && "resize".equals(ImePolicyLogic.resolveImeMode("resize", "")), "resolveImeMode");
-        check(ImePolicyLogic.isImeOverlay("overlay") && !ImePolicyLogic.isImeOverlay("resize") && !ImePolicyLogic.isImeOverlay(""),
-            "isImeOverlay");
-
-        /* 4. Tap-near-IME-cursor geometry */
-        check(ImePolicyLogic.isTapNearImeCursor(1800f, 180f, 1700, 150, 0, 50, 2.5f), "tap near caret");
-        check(ImePolicyLogic.isTapNearImeCursor(2800f, 410f, 435, 380, 0, 50, 2.625f), "tap right side of wide tablet search bar");
-        check(!ImePolicyLogic.isTapNearImeCursor(3100f, 410f, 435, 380, 0, 50, 2.625f), "tap beyond +960dp right of caret");
-        check(!ImePolicyLogic.isTapNearImeCursor(1800f, 320f, 1700, 150, 0, 50, 2.5f), "tap below search box row");
-        check(!ImePolicyLogic.isTapNearImeCursor(1696f, 1200f, 1700, 150, 0, 50, 2.5f), "tap center screen Play button");
-        check(ImePolicyLogic.isTapNearImeCursor(500f, 110f, 100, 100, 300, 40, 2.0f), "tap near wide box");
-        check(!ImePolicyLogic.isTapNearImeCursor(700f, 110f, 100, 100, 300, 40, 2.0f), "tap outside wide box");
 
         /* 5. Qt QAbstractItemView type-ahead IME vs real text editors/terminals */
         check(ImePolicyLogic.isNonTextItemViewIme(false, 7, 0, 60, 60), "Krita brush preset cell suppressed");
@@ -70,17 +59,7 @@ public final class ImePolicyLogicTest {
         check(!ImePolicyLogic.isNonTextItemViewIme(false, 7, 13, 60, 60), "terminal purpose=13 allowed");
         check(!ImePolicyLogic.isNonTextItemViewIme(false, 7, 0, -1, -1), "no cursor rect allowed");
 
-        /* 6. Hardware-keyboard X11 IME binding eligibility */
-        check(ImePolicyLogic.shouldBindHwX11Ime(true, true, false, false, true, true),
-            "binds InputConnection for X11 window with hardware keyboard");
-        check(!ImePolicyLogic.shouldBindHwX11Ime(false, true, false, false, true, true), "skips when no window");
-        check(!ImePolicyLogic.shouldBindHwX11Ime(true, false, false, false, true, true), "skips without hardware keyboard");
-        check(!ImePolicyLogic.shouldBindHwX11Ime(true, true, true, false, true, true), "skips when native Wayland text-input active");
-        check(!ImePolicyLogic.shouldBindHwX11Ime(true, true, false, true, true, true), "skips when Wayland client implements text-input-v3");
-        check(!ImePolicyLogic.shouldBindHwX11Ime(true, true, false, false, false, true), "skips native Wayland window");
-        check(!ImePolicyLogic.shouldBindHwX11Ime(true, true, false, false, true, false), "skips when no Xwayland socket");
-
-        /* 7. Hardware keyboard detection, external IME binding suppression, and soft-IME auto-show policy */
+        /* Hardware keyboard detection and configuration */
         check(!ImePolicyLogic.isHardwareKeyboardActive(false, false, false), "hwKbd: touch-only -> false");
         check(ImePolicyLogic.isHardwareKeyboardActive(false, false, true), "hwKbd: USB-C/BT config lag -> true");
         check(!ImePolicyLogic.isHardwareKeyboardActive(false, true, false), "hwKbd: NOKEYS without external -> false");
@@ -90,52 +69,6 @@ public final class ImePolicyLogicTest {
         check(ImePolicyLogic.isHardwareKeyboardActive(true, true, false), "hwKbd: standard visible config -> true");
         check(ImePolicyLogic.isHardwareKeyboardActive(true, true, true), "hwKbd: both active -> true");
 
-        String[] hwModes = { null, "", "   ", "direct", "  DIRECT ", "unknown", "android_ime", "  ANDROID_IME " };
-        for (boolean ov : new boolean[]{ false, true }) {
-            for (String mode : hwModes) {
-                check(!ImePolicyLogic.shouldSuppressAndroidImeBinding(false, mode, ov),
-                    "suppressBind: touch-only (no physical keyboard) always false");
-            }
-        }
-        check(ImePolicyLogic.shouldSuppressAndroidImeBinding(true, ExternalDisplayLogic.HW_KBD_DIRECT, false),
-            "suppressBind: hwKbd + direct -> true (single-screen, desktop, XR, and external)");
-        check(ImePolicyLogic.shouldSuppressAndroidImeBinding(true, "  DIRECT ", false),
-            "suppressBind: hwKbd + padded DIRECT -> true");
-        check(ImePolicyLogic.shouldSuppressAndroidImeBinding(true, null, false),
-            "suppressBind: null normalizes to direct -> true");
-        check(ImePolicyLogic.shouldSuppressAndroidImeBinding(true, "", false),
-            "suppressBind: empty normalizes to direct -> true");
-        check(ImePolicyLogic.shouldSuppressAndroidImeBinding(true, "   ", false),
-            "suppressBind: blank normalizes to direct -> true");
-        check(ImePolicyLogic.shouldSuppressAndroidImeBinding(true, "unknown", false),
-            "suppressBind: unknown normalizes to direct -> true");
-        check(!ImePolicyLogic.shouldSuppressAndroidImeBinding(true, ExternalDisplayLogic.HW_KBD_DIRECT, true),
-            "suppressBind: manual override disables suppression in direct mode");
-        check(!ImePolicyLogic.shouldSuppressAndroidImeBinding(true, null, true),
-            "suppressBind: manual override disables suppression when mode is null");
-        check(!ImePolicyLogic.shouldSuppressAndroidImeBinding(true, ExternalDisplayLogic.HW_KBD_ANDROID_IME, false),
-            "suppressBind: android_ime mode does not suppress binding");
-        check(!ImePolicyLogic.shouldSuppressAndroidImeBinding(true, "  ANDROID_IME ", false),
-            "suppressBind: padded uppercase ANDROID_IME does not suppress binding");
-        check(!ImePolicyLogic.shouldSuppressAndroidImeBinding(true, ExternalDisplayLogic.HW_KBD_ANDROID_IME, true),
-            "suppressBind: android_ime with manual override -> false");
-
-        for (boolean autoDis : new boolean[]{ false, true }) {
-            for (boolean supAuto : new boolean[]{ false, true }) {
-                for (boolean hw : new boolean[]{ false, true }) {
-                    for (boolean supBind : new boolean[]{ false, true }) {
-                        boolean expected = !autoDis && !supAuto && !hw && !supBind;
-                        boolean actual = ImePolicyLogic.shouldAutoShowSoftIme(autoDis, supAuto, hw, supBind);
-                        check(actual == expected, "autoShowSoftIme truth table");
-                        if (hw) check(!actual, "autoShowSoftIme: hwKbd ALWAYS blocks auto-show");
-                    }
-                }
-            }
-        }
-        check(ImePolicyLogic.shouldAutoShowSoftIme(false, false, false, false),
-            "autoShowSoftIme: touch-only unrestricted field allows auto-show");
-
-        /* 7b. Hardware-keyboard IME window modes (off / manual / auto), floating button & manual override cleanup */
         check("off".equals(ImePolicyLogic.normalizeHwKbdImeWindowMode(null))
             && "off".equals(ImePolicyLogic.normalizeHwKbdImeWindowMode(""))
             && "off".equals(ImePolicyLogic.normalizeHwKbdImeWindowMode("  "))
@@ -151,119 +84,6 @@ public final class ImePolicyLogicTest {
             && !ImePolicyLogic.isAndroidImeHwKbdMode(null)
             && !ImePolicyLogic.isAndroidImeHwKbdMode(""),
             "isAndroidImeHwKbdMode");
-
-        String[] winModes = { null, "", "off", "manual", "auto", "AUTO", "bogus" };
-        String[] kbdModes = { ExternalDisplayLogic.HW_KBD_DIRECT, ExternalDisplayLogic.HW_KBD_ANDROID_IME };
-        for (boolean hw : new boolean[]{ false, true }) {
-            for (boolean supBind : new boolean[]{ false, true }) {
-                for (String km : kbdModes) {
-                    for (String wm : winModes) {
-                        boolean isAutoWin = ImePolicyLogic.HW_KBD_IME_WIN_AUTO.equals(
-                            ImePolicyLogic.normalizeHwKbdImeWindowMode(wm));
-                        boolean isAndroidIme = ExternalDisplayLogic.HW_KBD_ANDROID_IME.equals(km);
-                        boolean expectedAllow = !supBind && (!hw || (isAndroidIme && isAutoWin));
-                        check(ImePolicyLogic.shouldAllowAutoImeWindow(hw, supBind, km, wm) == expectedAllow,
-                            "shouldAllowAutoImeWindow hw=" + hw + " supBind=" + supBind + " km=" + km + " wm=" + wm);
-                        for (boolean autoDis : new boolean[]{ false, true }) {
-                            for (boolean supAuto : new boolean[]{ false, true }) {
-                                boolean expectedAuto = !autoDis && !supAuto && expectedAllow;
-                                check(ImePolicyLogic.shouldAutoShowSoftIme(autoDis, supAuto, hw, supBind, km, wm) == expectedAuto,
-                                    "shouldAutoShowSoftIme(6-arg)");
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        /* Direct mode never auto-shows with hwKbd even if stale winMode="auto" and suppressBind=false */
-        check(!ImePolicyLogic.shouldAutoShowSoftIme(
-                false, false, true, false, ExternalDisplayLogic.HW_KBD_DIRECT, ImePolicyLogic.HW_KBD_IME_WIN_AUTO),
-            "direct mode with stale auto winMode still blocks hwKbd auto-show");
-        /* android_ime + auto allows Wayland textbox auto-show */
-        check(ImePolicyLogic.shouldAutoShowSoftIme(
-                false, false, true, false, ExternalDisplayLogic.HW_KBD_ANDROID_IME, ImePolicyLogic.HW_KBD_IME_WIN_AUTO),
-            "android_ime + auto allows hwKbd auto-show");
-        /* android_ime + manual blocks auto-show */
-        check(!ImePolicyLogic.shouldAutoShowSoftIme(
-                false, false, true, false, ExternalDisplayLogic.HW_KBD_ANDROID_IME, ImePolicyLogic.HW_KBD_IME_WIN_MANUAL),
-            "android_ime + manual keeps auto-show disabled");
-
-        /* Floating IME button visibility across touch-only, direct, off, manual, auto */
-        check(!ImePolicyLogic.shouldShowFloatingImeButton(
-                false, true, false, ExternalDisplayLogic.HW_KBD_ANDROID_IME, ImePolicyLogic.HW_KBD_IME_WIN_MANUAL,
-                true, true, true, false, true),
-            "floating button hidden when no window");
-        /* Touch-only preserves legacy formula regardless of hwKbdMode / winMode */
-        check(!ImePolicyLogic.shouldShowFloatingImeButton(
-                true, false, false, ExternalDisplayLogic.HW_KBD_ANDROID_IME, ImePolicyLogic.HW_KBD_IME_WIN_MANUAL,
-                false, true, false, true, false),
-            "touch-only Kate (imeEnabled=true, autoDisabled=false) hides floating button");
-        check(ImePolicyLogic.shouldShowFloatingImeButton(
-                true, false, false, ExternalDisplayLogic.HW_KBD_DIRECT, ImePolicyLogic.HW_KBD_IME_WIN_OFF,
-                false, false, false, false, false),
-            "touch-only non-text-input window shows floating button");
-        check(ImePolicyLogic.shouldShowFloatingImeButton(
-                true, false, false, ExternalDisplayLogic.HW_KBD_DIRECT, ImePolicyLogic.HW_KBD_IME_WIN_OFF,
-                true, true, false, true, false),
-            "touch-only autoDisabled window shows floating button");
-        /* hwKbd + direct always hides floating button (even with stale manual/auto winMode or manualOverride) */
-        check(!ImePolicyLogic.shouldShowFloatingImeButton(
-                true, true, true, ExternalDisplayLogic.HW_KBD_DIRECT, ImePolicyLogic.HW_KBD_IME_WIN_MANUAL,
-                true, true, true, false, true),
-            "hwKbd + direct (suppressed) hides floating button");
-        check(!ImePolicyLogic.shouldShowFloatingImeButton(
-                true, true, false, ExternalDisplayLogic.HW_KBD_DIRECT, ImePolicyLogic.HW_KBD_IME_WIN_MANUAL,
-                false, true, true, false, true),
-            "hwKbd + direct (manual override) still hides floating button");
-        /* hwKbd + android_ime + off hides floating button */
-        check(!ImePolicyLogic.shouldShowFloatingImeButton(
-                true, true, false, ExternalDisplayLogic.HW_KBD_ANDROID_IME, ImePolicyLogic.HW_KBD_IME_WIN_OFF,
-                true, true, true, false, true),
-            "hwKbd + android_ime + off hides floating button");
-        /* hwKbd + android_ime + manual shows floating button even for active Wayland text editors (Kate) */
-        check(ImePolicyLogic.shouldShowFloatingImeButton(
-                true, true, false, ExternalDisplayLogic.HW_KBD_ANDROID_IME, ImePolicyLogic.HW_KBD_IME_WIN_MANUAL,
-                false, true, false, true, false),
-            "hwKbd + android_ime + manual shows floating button in Kate (imeEnabled=true)");
-        check(ImePolicyLogic.shouldShowFloatingImeButton(
-                true, true, false, ExternalDisplayLogic.HW_KBD_ANDROID_IME, ImePolicyLogic.HW_KBD_IME_WIN_MANUAL,
-                false, false, false, true, false),
-            "hwKbd + android_ime + manual shows floating button before focus in Wayland app");
-        check(ImePolicyLogic.shouldShowFloatingImeButton(
-                true, true, false, ExternalDisplayLogic.HW_KBD_ANDROID_IME, ImePolicyLogic.HW_KBD_IME_WIN_MANUAL,
-                false, false, false, false, true),
-            "hwKbd + android_ime + manual shows floating button in X11 app");
-        /* hwKbd + android_ime + auto hides floating button in Wayland editor, keeps it for X11/autoDisabled/manual */
-        check(!ImePolicyLogic.shouldShowFloatingImeButton(
-                true, true, false, ExternalDisplayLogic.HW_KBD_ANDROID_IME, ImePolicyLogic.HW_KBD_IME_WIN_AUTO,
-                false, true, false, true, false),
-            "hwKbd + android_ime + auto hides floating button in Wayland editor");
-        check(!ImePolicyLogic.shouldShowFloatingImeButton(
-                true, true, false, ExternalDisplayLogic.HW_KBD_ANDROID_IME, ImePolicyLogic.HW_KBD_IME_WIN_AUTO,
-                false, false, false, true, false),
-            "hwKbd + android_ime + auto hides floating button in unfocused Wayland app with text-input");
-        check(ImePolicyLogic.shouldShowFloatingImeButton(
-                true, true, false, ExternalDisplayLogic.HW_KBD_ANDROID_IME, ImePolicyLogic.HW_KBD_IME_WIN_AUTO,
-                false, false, false, false, true),
-            "hwKbd + android_ime + auto keeps floating button for X11 window (imeHwX11=true)");
-        check(ImePolicyLogic.shouldShowFloatingImeButton(
-                true, true, false, ExternalDisplayLogic.HW_KBD_ANDROID_IME, ImePolicyLogic.HW_KBD_IME_WIN_AUTO,
-                true, true, false, true, false),
-            "hwKbd + android_ime + auto keeps floating button when per-app auto-IME disabled");
-        check(ImePolicyLogic.shouldShowFloatingImeButton(
-                true, true, false, ExternalDisplayLogic.HW_KBD_ANDROID_IME, ImePolicyLogic.HW_KBD_IME_WIN_AUTO,
-                false, false, true, true, false),
-            "hwKbd + android_ime + auto keeps floating button during active manual IME session");
-
-        /* shouldKeepManualOverrideWhenImeHidden: direct + hwKbd only */
-        check(ImePolicyLogic.shouldKeepManualOverrideWhenImeHidden(true, ExternalDisplayLogic.HW_KBD_DIRECT),
-            "direct + hwKbd retains manual override when IME window stays hidden");
-        check(!ImePolicyLogic.shouldKeepManualOverrideWhenImeHidden(true, ExternalDisplayLogic.HW_KBD_ANDROID_IME),
-            "android_ime + hwKbd clears manual override when IME window stays hidden");
-        check(!ImePolicyLogic.shouldKeepManualOverrideWhenImeHidden(false, ExternalDisplayLogic.HW_KBD_DIRECT),
-            "touch-only clears manual override when IME window stays hidden");
-        check(!ImePolicyLogic.shouldKeepManualOverrideWhenImeHidden(false, ExternalDisplayLogic.HW_KBD_ANDROID_IME),
-            "touch-only android_ime clears manual override");
 
         /* 8. Pre-IME key interception guard */
         check(ImePolicyLogic.shouldInterceptKeyPreIme(false, false, false, false, true, false, false, false),

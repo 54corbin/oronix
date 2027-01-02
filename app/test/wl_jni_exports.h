@@ -1,7 +1,4 @@
-/*
- * Shared host-test declarations for WaylandServer JNI entry points exported by
- * app/jni/wayland/{wl_jni.c,wl_jni_input.c,wl_jni_data.c,wl_cursor.c}.
- */
+/* Shared host declarations for WaylandServer JNI entry points. */
 #ifndef ORONIX_WL_JNI_EXPORTS_H
 #define ORONIX_WL_JNI_EXPORTS_H
 
@@ -16,10 +13,20 @@ JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeInitGpu(
     JNIEnv *env, jclass cls, jstring jDriverPath, jint targetMode);
 JNIEXPORT jstring JNICALL Java_today_honkai_oronix_WaylandServer_nativeProbeSystemVulkan(
     JNIEnv *env, jclass cls);
-JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeStart(
+JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativePrepare(
     JNIEnv *env, jclass cls, jstring jPath, jint w, jint h, jint mmW, jint mmH,
-    jint scale, jint refreshMhz, jstring jTurnipPath);
-JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeStop(JNIEnv *env, jclass cls);
+    jint scale, jint refreshMhz, jlong generation);
+JNIEXPORT jint JNICALL Java_today_honkai_oronix_WaylandServer_nativeLoop(JNIEnv *env, jclass cls);
+JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeRequestStop(JNIEnv *env, jclass cls);
+JNIEXPORT jint JNICALL Java_today_honkai_oronix_WaylandServer_nativeFinish(JNIEnv *env, jclass cls);
+JNIEXPORT jlong JNICALL Java_today_honkai_oronix_WaylandServer_nativeStreamSinkOpenEx(
+    JNIEnv *, jclass, jobject, jobject, jint, jint, jint, jint, jlong replaceToken, jlong generation);
+JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeWmIpcStart(
+    JNIEnv *env, jclass cls, jlong ownerToken, jstring jSockPath,
+    jint canvasW, jint canvasH, jint densityDpi, jint refreshMhz,
+    jint safeL, jint safeT, jint safeR, jint safeB, jint imeBottom, jint flags);
+JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeWmIpcStop(
+    JNIEnv *env, jclass cls, jlong ownerToken);
 JNIEXPORT jboolean JNICALL Java_today_honkai_oronix_WaylandServer_nativeAttachSurface(
     JNIEnv *env, jclass cls, jint winId, jobject jSurface,
     jint dispW, jint dispH, jint virtW, jint virtH, jint scale, jint flags);
@@ -46,7 +53,7 @@ JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeSetHudEnable
 JNIEXPORT jlong JNICALL Java_today_honkai_oronix_WaylandServer_nativeWindowHudStats(
     JNIEnv *env, jclass cls, jint winId);
 
-/* wl_cursor.c */
+/* Cursor input */
 JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeSetSoftCursor(
     JNIEnv *env, jclass cls, jint winId, jboolean enabled);
 JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeSetTabletCursorMode(
@@ -101,11 +108,13 @@ JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeKey(
     jint modsDepressed, jint modsLocked);
 JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeSetVirtualModifiers(
     JNIEnv *env, jclass cls, jint winId, jint virtMask);
+JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeImeKey(
+    JNIEnv *env, jclass cls, jint winId, jint session, jint key, jint mods, jint count);
 JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeImeUpdate(
-    JNIEnv *env, jclass cls, jint winId, jint delBefore, jint delAfter,
+    JNIEnv *env, jclass cls, jint winId, jint session, jint delBefore, jint delAfter,
     jbyteArray jCommit, jbyteArray jPreedit, jint preeditCursor);
 
-/* wl_jni_data.c */
+/* Clipboard and drag-and-drop */
 JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeSetHostClipboard(
     JNIEnv *env, jclass cls, jbyteArray jUtf8);
 JNIEXPORT void JNICALL Java_today_honkai_oronix_WaylandServer_nativeSetClipboardDir(

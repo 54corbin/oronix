@@ -111,13 +111,13 @@ def parse_c_jni_callbacks():
     with open("app/jni/wayland/wl_cb.c", "r", encoding="utf-8") as f:
         wl_src = f.read()
     for m in re.finditer(
-        r'\{\s*&g_mid_[A-Za-z0-9_]+\s*,\s*"([A-Za-z0-9_]+)"\s*,\s*"(\([^"]+\)[^"]+)"\s*\}',
+        r'\{\s*&g_mid_[A-Za-z0-9_]+\s*,\s*"([A-Za-z0-9_]+)"\s*,\s*"(\([^"]*\)[^"]+)"\s*\}',
         wl_src,
     ):
         callbacks.append(("today.honkai.oronix.WaylandServer", m.group(1) + m.group(2)))
 
     static_mid_re = re.compile(
-        r'GetStaticMethodID\s*\([^,]+,\s*[^,]+,\s*"([A-Za-z0-9_]+)"\s*,\s*"(\([^"]+\)[^"]+)"\s*\)'
+        r'GetStaticMethodID\s*\([^,]+,\s*[^,]+,\s*"([A-Za-z0-9_]+)"\s*,\s*"(\([^"]*\)[^"]+)"\s*\)'
     )
     for c_path, cls_name in (
         ("app/jni/audio/pabridge.c", "today.honkai.oronix.PulseServer"),
@@ -133,7 +133,7 @@ def parse_c_jni_callbacks():
         os.path.normpath("app/jni/gamepad/gpbridge.c"),
     }
     any_mid_re = re.compile(
-        r'Get(?:Static)?MethodID\s*\([^,]+,\s*[^,]+,\s*"([A-Za-z0-9_]+)"\s*,\s*"(\([^"]+\)[^"]+)"\s*\)'
+        r'Get(?:Static)?MethodID\s*\([^,]+,\s*[^,]+,\s*"([A-Za-z0-9_]+)"\s*,\s*"(\([^"]*\)[^"]+)"\s*\)'
     )
     for c_path in sorted(glob.glob("app/jni/**/*.c", recursive=True)):
         norm = os.path.normpath(c_path)

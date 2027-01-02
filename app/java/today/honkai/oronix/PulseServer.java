@@ -140,7 +140,6 @@ public final class PulseServer {
         }
     }
 
-    public static int port() { return listenPort; }
     public static boolean isRunning() { return LEASE.isRunning(); }
 
     private static native int nativeStart(String cookiePath);

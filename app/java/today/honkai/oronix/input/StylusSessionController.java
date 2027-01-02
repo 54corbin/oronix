@@ -106,7 +106,7 @@ final class StylusSessionController {
         /** Touch-finger callbacks filtered through WaylandInputLogic palm rejection. */
         void onTouchDown(int popupId, long timeMs, int pid, float x, float y, MotionEvent ev);
         void onTouchMotion(int popupId, long timeMs, int pid, float x, float y, MotionEvent ev);
-        void onTouchUp(int popupId, long timeMs, int pid, MotionEvent ev);
+        void onTouchUp(int popupId, long timeMs, int pid);
         void onTouchFrame(int popupId, long timeMs, MotionEvent ev);
         void onTouchCancel(int popupId, long timeMs);
 
@@ -119,11 +119,6 @@ final class StylusSessionController {
         default void onStylusMmbStarting(float mappedX, float mappedY) {}
         default void onStylusMmbMoved(float mappedX, float mappedY) {}
         default void onStylusMmbEnded(int t, float mappedX, float mappedY, boolean cancelled, boolean fromLifecycle) {}
-
-        default void onStylusTapDown(int popupId, float mappedX, float mappedY, long timeMs) {}
-        default void onStylusTapMoved(int popupId, float mappedX, float mappedY) {}
-        default void onStylusTapUp(int popupId, float mappedX, float mappedY, long timeMs, MotionEvent ev) {}
-        default void onStylusTapInvalidated() {}
 
         default void onPenIndicatorUpdated(float rawX, float rawY, boolean down) {}
         default void onPenIndicatorCleared() {}
@@ -173,7 +168,7 @@ final class StylusSessionController {
             host.onTouchMotion(p, t, pid, x, y, activeMotionEvent);
         }
         @Override public void onTouchUp(int p, long t, int pid) {
-            host.onTouchUp(p, t, pid, activeMotionEvent);
+            host.onTouchUp(p, t, pid);
         }
         @Override public void onTouchFrame(int p, long t) {
             host.onTouchFrame(p, t, activeMotionEvent);
@@ -215,7 +210,6 @@ final class StylusSessionController {
     boolean isLogicStylusDown() { return logic.isStylusDown(); }
     boolean isLogicStylusHovering() { return logic.isStylusHovering(); }
     int activeGuestTouchCount() { return logic.activeGuestTouchCount(); }
-    MotionEvent getActiveMotionEvent() { return activeMotionEvent; }
 
     boolean isActiveOrHovering() {
         return stylusGestureActive || mmbStylusActive || stylusNativeHovering || stylusPtrHovering
@@ -312,7 +306,6 @@ final class StylusSessionController {
         View sv = host.getScheduleView();
         if (sv != null) sv.removeCallbacks(proxOutTask);
         stylusHoverStreamActive = false;
-        host.onStylusTapInvalidated();
         boolean prev = inLifecycleReset;
         inLifecycleReset = fromLifecycle;
         try {
@@ -366,7 +359,6 @@ final class StylusSessionController {
         View sv = host.getScheduleView();
         if (sv != null) sv.removeCallbacks(proxOutTask);
         stylusHoverStreamActive = false;
-        host.onStylusTapInvalidated();
         if (mmbStylusActive) {
             endMmbStylus(t, true, fromLifecycle);
         }
@@ -473,7 +465,6 @@ final class StylusSessionController {
         host.onStylusActionStarted();
 
         if (host.isMmbArmed(popupId)) {
-            host.onStylusTapInvalidated();
             int prevWin = stylusWinId > 0 ? stylusWinId : winId;
             if (stylusNativeHovering) {
                 stylusNativeHovering = false;
@@ -508,8 +499,6 @@ final class StylusSessionController {
             host.onPenIndicatorUpdated(rawX, rawY, true);
             return;
         }
-
-        host.onStylusTapDown(popupId, mappedX, mappedY, timeMs);
 
         int btnMask = stylusButtonMask(ev);
         int oldWin = stylusWinId > 0 ? stylusWinId : winId;
@@ -635,7 +624,6 @@ final class StylusSessionController {
                 }
             }
         }
-        host.onStylusTapMoved(popupId, stylusLastX, stylusLastY);
         host.onPenIndicatorUpdated(rawX, rawY, true);
     }
 
@@ -693,7 +681,6 @@ final class StylusSessionController {
                 syncFallbackButtons(winId, stylusPopup, t, btnMask << 1, mappedX, mappedY);
             }
         }
-        int liftedPopup = stylusPopup;
         stylusGestureActive = false;
         host.onStylusActionEnded(false);
         host.onPenIndicatorUpdated(rawX, rawY, false);
@@ -701,12 +688,10 @@ final class StylusSessionController {
             sv.removeCallbacks(proxOutTask);
             sv.postDelayed(proxOutTask, STYLUS_PROX_OUT_DELAY_MS);
         }
-        host.onStylusTapUp(liftedPopup, mappedX, mappedY, timeMs, ev);
     }
 
     void onCancel(long timeMs) {
         stylusHoverStreamActive = false;
-        host.onStylusTapInvalidated();
         int t = (int) timeMs;
         if (mmbStylusActive) {
             endMmbStylus(t, true, inLifecycleReset);

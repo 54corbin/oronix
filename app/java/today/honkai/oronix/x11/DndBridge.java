@@ -31,6 +31,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
 import today.honkai.oronix.WaylandServer;
@@ -320,12 +321,21 @@ public final class DndBridge {
             act.getApplicationContext(), new WeakReference<>(act),
             winId, x, y, viewW, viewH, instId, clientPid, isX11, title, appId, clipMimes, items, hasUris);
 
-        final DragAndDropPermissions dropPerms = perms;
-        DND_EXEC.execute(() -> deliverDrop(snap, dropPerms));
+        long generation = WaylandServer.currentGeneration();
+        enqueueDrop(perms, () -> deliverDrop(snap, () -> generation == WaylandServer.currentGeneration()));
         return true;
     }
 
-    private static void deliverDrop(DropSnapshot snap, DragAndDropPermissions perms) {
+    /** Provider reads must never queue ahead of WM IPC or child teardown. */
+    public static void enqueueDrop(DragAndDropPermissions perms, Runnable transfer) {
+        DND_EXEC.execute(() -> {
+            try { transfer.run(); }
+            finally { releasePerms(perms); }
+        });
+    }
+
+    private static void deliverDrop(DropSnapshot snap, BooleanSupplier current) {
+        if (!current.getAsBoolean()) return;
         File stageDir = null;
         String stageKey = null;
         boolean delivered = false;
@@ -361,6 +371,7 @@ public final class DndBridge {
                 for (Uri uri : uris) {
                     idx++;
                     String mime = resolveUriMime(cr, uri, snap.clipMimes);
+                    if (!current.getAsBoolean()) return;
                     SafPathResolver.DirectMatch direct = SafPathResolver.resolveDirectFile(uri, binds);
                     File hostFile;
                     String guestPath;
@@ -383,7 +394,7 @@ public final class DndBridge {
                         String baseName = DndLogic.ensureFileExtension(
                             rawName, mime, MimeTypeMap.getSingleton()::getExtensionFromMimeType, "drop-" + idx);
                         File dest = SafPathResolver.uniqueChild(stageDir, baseName);
-                        if (!copyUriToFile(cr, uri, dest)) continue;
+                        if (!copyUriToFile(cr, uri, dest, current)) continue;
                         hostFile = dest;
                         guestPath = GUEST_DND_DIR + "/" + batchId + "/" + dest.getName();
                         usedStagedCopy = true;
@@ -427,6 +438,7 @@ public final class DndBridge {
                 entries = DndLogic.buildTextDropPayloads(plainSb.toString(), htmlSb.toString());
             }
 
+            if (!current.getAsBoolean()) return;
             if (entries.isEmpty()) {
                 WaylandServer.dndLeave(snap.winId);
                 delivered = true;
@@ -459,12 +471,11 @@ public final class DndBridge {
             }
         } catch (Throwable t) {
             Log.w(TAG, "DnD delivery failed: " + t.getMessage(), t);
-            if (!delivered) WaylandServer.dndLeave(snap.winId);
+            if (!delivered && current.getAsBoolean()) WaylandServer.dndLeave(snap.winId);
             AppLogStore.append(instId, AppLogStore.CAT_EVENT, "dnd", "Drop exception: " + t.getMessage());
             showToast(snap.actRef, I18n.t(S.dnd_err_not_accepted));
         } finally {
             if (stageKey != null) ACTIVE_BATCH_DIRS.remove(stageKey);
-            releasePerms(perms);
         }
     }
 
@@ -502,15 +513,16 @@ public final class DndBridge {
         return null;
     }
 
-    private static boolean copyUriToFile(ContentResolver cr, Uri uri, File dest) {
+    public static boolean copyUriToFile(ContentResolver cr, Uri uri, File dest, BooleanSupplier current) {
         boolean ok = false;
         try (InputStream in = cr.openInputStream(uri)) {
-            if (in == null) return false;
+            if (in == null || !current.getAsBoolean()) return false;
             try (OutputStream out = new BufferedOutputStream(new FileOutputStream(dest), 65536)) {
                 byte[] buf = new byte[65536];
                 long total = 0L;
                 int n;
                 while ((n = in.read(buf)) > 0) {
+                    if (!current.getAsBoolean()) return false;
                     total += n;
                     if (total > MAX_SINGLE_FILE_BYTES) {
                         Log.w(TAG, "DnD file exceeds limit (" + MAX_SINGLE_FILE_BYTES + "B): " + dest.getName());

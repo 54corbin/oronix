@@ -36,8 +36,8 @@ float clamp_f32(float v, float lo, float hi) {
     return v;
 }
 
-int32_t cursor_default_size_px(const struct wl_win *win, int32_t eff_s120) {
-    int32_t sz = win_v2d_x(win, log_to_phys(24, eff_s120));
+int32_t cursor_default_size_px(int32_t eff_s120) {
+    int32_t sz = log_to_phys(24, eff_s120);
     if (sz < 24) sz = 24;
     if (sz > 96) sz = 96;
     return sz;

@@ -189,6 +189,8 @@ final class SettingsInputSection implements SettingsSectionActivity.SectionContr
         host.page().setSubtitle(null);
 
         List<FormBuilder.RadioOption> opts = Arrays.asList(
+            FormBuilder.RadioOption.of(ImePolicyLogic.IME_MODE_PAN,
+                I18n.t(S.distro_ime_pan), I18n.t(S.setsec_ime_pan_sub)),
             FormBuilder.RadioOption.of(ImePolicyLogic.IME_MODE_RESIZE,
                 I18n.t(S.setsec_ime_resize_title), I18n.t(S.setsec_ime_resize_sub)),
             FormBuilder.RadioOption.of(ImePolicyLogic.IME_MODE_OVERLAY,

@@ -25,9 +25,9 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.PtyBridge;
@@ -40,6 +40,7 @@ import today.honkai.oronix.core.GuestScriptAssets;
 import today.honkai.oronix.distro.Instance;
 import today.honkai.oronix.distro.InstanceProvisioner;
 import today.honkai.oronix.platform.GuestLaunchSpec;
+import today.honkai.oronix.platform.GuestProcess;
 import today.honkai.oronix.platform.GuestProcessLauncher;
 import today.honkai.oronix.platform.ReliabilityMonitor;
 
@@ -53,8 +54,6 @@ final class PortalDbusSession {
     static final String BUS_NAME = "org.freedesktop.portal.Desktop";
     static final String NOTIFICATIONS_BUS_NAME = DbusCodec.NOTIFICATIONS_BUS_NAME;
     static final String IFACE_REQUEST = "org.freedesktop.portal.Request";
-    static final String NS_APPEARANCE = DbusCodec.NS_APPEARANCE;
-    static final String KEY_COLOR_SCHEME = DbusCodec.KEY_COLOR_SCHEME;
     static final String USE_ANDROID_FILECHOOSER_MARKER = GuestConfigLogic.PORTAL_USE_ANDROID_MARKER;
     static final String LEGACY_NO_FILECHOOSER_MARKER = "portal-no-filechooser";
 
@@ -77,53 +76,48 @@ final class PortalDbusSession {
 
     final Context ctx;
     final String instanceId;
-    final String rootfsPath;
-    final String username;
     final String homeDir;
     final String nixProfileDir;
-    final File rtDir;
-    final File busFile;
-    final File xdgOpenFile;
-    final File useAndroidFileChooserMarker;
-    final File legacyNoFileChooserMarker;
+    private final File busFile;
+    private final File xdgOpenFile;
+    private final File useAndroidFileChooserMarker;
+    private final File legacyNoFileChooserMarker;
     final String[] binds;
     final boolean fakeRoot;
     final String machineId;
-    final int dbusPid;
+    private final GuestProcess daemon;
     private final Map<String, String> initialActivationEnv;
 
-    private final AtomicBoolean dbusReaped = new AtomicBoolean(false);
-    private final AtomicBoolean closed = new AtomicBoolean(false);
+    private enum Phase { CONNECTING, READY, DISCONNECTED, CLOSED }
+
+    private volatile Phase phase = Phase.CONNECTING;
+    private CompletableFuture<Void> connection;
     private final CountDownLatch readyLatch = new CountDownLatch(1);
     private final Object writeLock = new Object();
-    private final Object markerLock = new Object();
+    private final Object stateLock = new Object();
     private final AtomicInteger serialGen = new AtomicInteger(1);
     private final AtomicInteger reqSeq = new AtomicInteger(1);
     private int lastGtkPortalMarkerState = -1;
 
-    private volatile Listener listener;
-    private volatile boolean ready;
+    private Listener listener;
     private volatile LocalSocket sock;
     private volatile OutputStream out;
     volatile int lastColorScheme;
 
     PortalDbusSession(Context ctx, Instance inst, String nixProfileDir,
                       File rtDir, File busFile, File xdgOpenFile,
-                      String[] binds, int dbusPid, String machineId, Map<String, String> initialActivationEnv) {
+                      String[] binds, GuestProcess daemon, String machineId, Map<String, String> initialActivationEnv) {
         this.ctx = ctx;
         this.instanceId = inst.id;
-        this.rootfsPath = inst.rootfsPath;
-        this.username = inst.effectiveUsername();
         this.homeDir = inst.effectiveHome();
         this.nixProfileDir = nixProfileDir != null ? nixProfileDir : "";
-        this.rtDir = rtDir;
         this.busFile = busFile;
         this.xdgOpenFile = xdgOpenFile;
         this.useAndroidFileChooserMarker = new File(rtDir, USE_ANDROID_FILECHOOSER_MARKER);
         this.legacyNoFileChooserMarker = new File(rtDir, LEGACY_NO_FILECHOOSER_MARKER);
         this.binds = binds;
         this.fakeRoot = inst.fakeRoot;
-        this.dbusPid = dbusPid;
+        this.daemon = daemon;
         this.machineId = machineId;
         this.initialActivationEnv = initialActivationEnv == null ? Collections.emptyMap()
             : Collections.unmodifiableMap(new LinkedHashMap<>(initialActivationEnv));
@@ -150,7 +144,7 @@ final class PortalDbusSession {
         return "00000000000000000000000000000000";
     }
 
-    static GuestProcessLauncher.SpawnedProcess spawnDaemon(
+    static GuestProcess spawnDaemon(
             Context ctx, Instance inst, String dbusBin, String[] binds) {
         String home = inst.effectiveHome();
         String prependPath = GuestConfigLogic.buildNixPathPrefix(home);
@@ -189,110 +183,89 @@ final class PortalDbusSession {
         return v != null && "b".equals(v.sig) && Boolean.TRUE.equals(v.value);
     }
 
-    void startReader(int pipeFd, Listener l) {
-        this.listener = l;
-        Thread dbusReader = new Thread(() -> readDbusOutput(pipeFd), "Dbus-" + instanceId);
-        dbusReader.setDaemon(true);
-        dbusReader.start();
+    void startReader(Listener listener) {
+        this.listener = listener;
+        Thread reader = new Thread(this::readDbusOutput, "Dbus-" + instanceId);
+        reader.setDaemon(true);
+        reader.start();
     }
 
     boolean isClosed() {
-        return closed.get();
+        return phase == Phase.CLOSED;
     }
 
     boolean isReady() {
-        return ready && !closed.get();
-    }
-
-    boolean markClosed() {
-        if (!closed.compareAndSet(false, true)) return false;
-        ready = false;
-        readyLatch.countDown();
-        return true;
+        return phase == Phase.READY && !daemon.hasExited();
     }
 
     boolean awaitReady(long timeoutMs) {
         try {
-            return readyLatch.await(timeoutMs, TimeUnit.MILLISECONDS) && ready;
+            readyLatch.await(timeoutMs, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return ready;
         }
+        return isReady();
     }
 
     int nextRequestSeq() {
         return reqSeq.getAndIncrement();
     }
 
-    void closeTransportAndDaemon() {
-        closeSocket();
-        if (dbusReaped.compareAndSet(false, true) && dbusPid > 0) {
-            ReliabilityMonitor.markUserKilledPid(dbusPid);
-            PtyBridge.killGroup(dbusPid, true);
+    // Session.finish serializes user close, launch rollback and daemon exit. The
+    // reader publishes connection before releasing output, even for an early EOF.
+    void close() {
+        synchronized (stateLock) {
+            phase = Phase.CLOSED;
+            readyLatch.countDown();
         }
-    }
-
-    void cleanRuntimeFiles() {
-        busFile.delete();
-        xdgOpenFile.delete();
-        clearFileChooserMarker();
-    }
-
-    private void closeSocket() {
+        if (daemon.requestStop()) ReliabilityMonitor.markUserKilledPid(daemon.pid());
+        daemon.awaitCompletion();
         LocalSocket ls = sock;
-        sock = null;
-        synchronized (writeLock) { out = null; }
         if (ls != null) {
             try { ls.shutdownInput(); } catch (Throwable ignored) {}
-            try { ls.close(); } catch (Throwable ignored) {}
+            try { ls.shutdownOutput(); } catch (Throwable ignored) {}
+        }
+        try {
+            if (connection != null) connection.join();
+            else listener.onDisconnected();
+        } finally {
+            busFile.delete();
         }
     }
 
-    private void readDbusOutput(int pipeFd) {
-        byte[] buf = new byte[2048];
-        StringBuilder lineBuf = new StringBuilder();
+    private void readDbusOutput() {
         StringBuilder tail = new StringBuilder();
-        boolean busStarted = false;
         try {
-            int n;
-            while ((n = PtyBridge.readFd(pipeFd, buf)) > 0) {
-                lineBuf.append(new String(buf, 0, n, StandardCharsets.UTF_8));
-                int nl;
-                while ((nl = lineBuf.indexOf("\n")) >= 0) {
-                    String line = lineBuf.substring(0, nl).trim();
-                    lineBuf.delete(0, nl + 1);
-                    if (line.isEmpty()) continue;
-                    if (!busStarted && line.startsWith("unix:")) {
-                        busStarted = true;
-                        Thread pt = new Thread(this::runPortalLoop, "Portal-" + instanceId);
-                        pt.setDaemon(true);
-                        pt.start();
-                    } else if (!line.contains("Failed to set fd limit")) {
-                        AppLogStore.append(instanceId, AppLogStore.CAT_APP, "dbus", line);
-                        if (tail.length() > 1500) tail.delete(0, tail.length() - 900);
-                        if (tail.length() > 0) tail.append('\n');
-                        tail.append(line);
+            daemon.readLines(line -> {
+                if (isClosed()) return;
+                if (connection == null && line.startsWith("unix:")) {
+                    connection = CompletableFuture.runAsync(this::runPortalLoop, action -> {
+                        Thread thread = new Thread(action, "Portal-" + instanceId);
+                        thread.setDaemon(true);
+                        thread.start();
+                    });
+                } else if (!line.contains("Failed to set fd limit")) {
+                    AppLogStore.append(instanceId, AppLogStore.CAT_APP, "dbus", line);
+                    if (tail.length() > 1500) tail.delete(0, tail.length() - 900);
+                    if (tail.length() > 0) tail.append('\n');
+                    tail.append(line);
+                }
+            });
+        } finally {
+            long detailed = daemon.awaitExit();
+            try {
+                if (!isClosed()) {
+                    int rc = PtyBridge.exitCodeOf(detailed);
+                    Log.w(TAG, "dbus-daemon exited for " + instanceId + " (code=" + rc + ")");
+                    AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "portal",
+                        "dbus-daemon exited (code=" + rc + ")");
+                    if (rc == 137 && !ReliabilityMonitor.wasRecentlyUserKilled(daemon.pid())) {
+                        ReliabilityMonitor.recordSigkill(ctx, "dbus-daemon", instanceId,
+                            detailed, false, false, tail.toString());
                     }
                 }
-            }
-        } finally {
-            PtyBridge.closeFd(pipeFd);
-            long detailed = dbusReaped.compareAndSet(false, true) ? PtyBridge.waitPidDetailed(dbusPid) : 0L;
-            int rc = PtyBridge.exitCodeOf(detailed);
-            ready = false;
-            readyLatch.countDown();
-            Listener l = listener;
-            if (l != null) l.onDaemonExited();
-            closeSocket();
-            cleanRuntimeFiles();
-            if (!closed.get()) {
-                Log.w(TAG, "dbus-daemon exited for " + instanceId + " (code=" + rc + ")");
-                AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "portal",
-                    "dbus-daemon exited (code=" + rc + ")");
-                if (rc == 137 && !ReliabilityMonitor.wasRecentlyUserKilled(dbusPid)) {
-                    ReliabilityMonitor.recordSigkill(ctx, "dbus-daemon", instanceId,
-                        detailed, false, false, tail.toString());
-                }
+            } finally {
+                listener.onDaemonExited();
             }
         }
     }
@@ -387,12 +360,17 @@ final class PortalDbusSession {
     }
 
     private void runPortalLoop() {
-        LocalSocket ls = new LocalSocket();
+        LocalSocket ls = null;
         ParcelFileDescriptor sockPfd = null;
         FdSocketInputStream is = null;
         try {
+            if (isClosed() || daemon.hasExited()) return;
+            ls = new LocalSocket();
             ls.connect(new LocalSocketAddress(busFile.getAbsolutePath(), LocalSocketAddress.Namespace.FILESYSTEM));
-            sock = ls;
+            synchronized (stateLock) {
+                if (isClosed()) return;
+                sock = ls;
+            }
             sockPfd = ParcelFileDescriptor.dup(ls.getFileDescriptor());
             OutputStream os = new BufferedOutputStream(ls.getOutputStream(), 4096);
             is = new FdSocketInputStream(sockPfd.getFd());
@@ -448,27 +426,28 @@ final class PortalDbusSession {
             requestOptionalBusName(is, NOTIFICATIONS_BUS_NAME);
 
             installXdgOpenShim();
-            syncGtkPortalMarker(PortalBridge.shouldExportGtkUsePortal(ctx));
             lastColorScheme = PortalBridge.currentColorScheme(ctx, null);
-            ready = true;
-            readyLatch.countDown();
+            boolean exportGtkPortal = PortalBridge.shouldExportGtkUsePortal(ctx);
+            synchronized (stateLock) {
+                if (isClosed() || daemon.hasExited()) return;
+                writeGtkPortalMarker(exportGtkPortal);
+                phase = Phase.READY;
+                readyLatch.countDown();
+            }
             AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "portal",
                 "Portal ready (" + BUS_NAME + ")");
 
-            while (!closed.get()) {
+            while (!isClosed()) {
                 DbusCodec.Message m = DbusCodec.readMessage(is);
                 if (m == null) break;
                 try {
-                    if (m.type == DbusCodec.TYPE_METHOD_CALL) {
-                        Listener l = listener;
-                        if (l != null) l.onMethodCall(m);
-                    }
+                    if (m.type == DbusCodec.TYPE_METHOD_CALL && isReady()) listener.onMethodCall(m);
                 } finally {
                     closeMessageFds(m);
                 }
             }
         } catch (Throwable t) {
-            if (!closed.get()) {
+            if (!isClosed()) {
                 Log.w(TAG, "Portal bridge stopped for " + instanceId + ": " + t.getMessage());
                 AppLogStore.append(instanceId, AppLogStore.CAT_EVENT, "portal",
                     "Portal start/connect failed: " + t.getMessage());
@@ -478,46 +457,48 @@ final class PortalDbusSession {
             if (sockPfd != null) {
                 try { sockPfd.close(); } catch (Throwable ignored) {}
             }
-            ready = false;
-            readyLatch.countDown();
-            Listener l = listener;
-            if (l != null) l.onDisconnected();
+            synchronized (stateLock) {
+                if (!isClosed()) phase = Phase.DISCONNECTED;
+                readyLatch.countDown();
+                sock = null;
+            }
+            if (ls != null) {
+                try { ls.close(); } catch (Throwable ignored) {}
+            }
+            synchronized (writeLock) { out = null; }
             xdgOpenFile.delete();
-            clearFileChooserMarker();
-            closeSocket();
-        }
-    }
-
-    private void clearFileChooserMarker() {
-        synchronized (markerLock) {
             useAndroidFileChooserMarker.delete();
             legacyNoFileChooserMarker.delete();
-            lastGtkPortalMarkerState = 0;
+            listener.onDisconnected();
         }
     }
 
     void syncGtkPortalMarker(boolean exportGtkPortal) {
-        synchronized (markerLock) {
-            int want = (exportGtkPortal && !closed.get()) ? 1 : 0;
-            if (lastGtkPortalMarkerState == want) return;
-            try {
-                legacyNoFileChooserMarker.delete();
-                if (want == 0) {
-                    useAndroidFileChooserMarker.delete();
-                } else {
-                    File dir = useAndroidFileChooserMarker.getParentFile();
-                    if (dir != null) dir.mkdirs();
-                    if (!useAndroidFileChooserMarker.isFile()) {
-                        try (FileOutputStream fos = new FileOutputStream(useAndroidFileChooserMarker)) {
-                            /* Empty marker checked by /etc/profile.d/oronix-portal.sh. */
-                        }
+        synchronized (stateLock) {
+            if (isReady()) writeGtkPortalMarker(exportGtkPortal);
+        }
+    }
+
+    private void writeGtkPortalMarker(boolean exportGtkPortal) {
+        int want = exportGtkPortal ? 1 : 0;
+        if (lastGtkPortalMarkerState == want) return;
+        try {
+            legacyNoFileChooserMarker.delete();
+            if (want == 0) {
+                useAndroidFileChooserMarker.delete();
+            } else {
+                File dir = useAndroidFileChooserMarker.getParentFile();
+                if (dir != null) dir.mkdirs();
+                if (!useAndroidFileChooserMarker.isFile()) {
+                    try (FileOutputStream fos = new FileOutputStream(useAndroidFileChooserMarker)) {
+                        /* Empty marker checked by /etc/profile.d/oronix-portal.sh. */
                     }
-                    Os.chmod(useAndroidFileChooserMarker.getPath(), 0644);
                 }
-                lastGtkPortalMarkerState = want;
-            } catch (Throwable t) {
-                Log.w(TAG, "Failed to sync GTK portal marker: " + t.getMessage());
+                Os.chmod(useAndroidFileChooserMarker.getPath(), 0644);
             }
+            lastGtkPortalMarkerState = want;
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to sync GTK portal marker: " + t.getMessage());
         }
     }
 
@@ -576,7 +557,7 @@ final class PortalDbusSession {
     }
 
     private DbusCodec.Message waitReply(InputStream is, int serial) throws IOException {
-        while (!closed.get()) {
+        while (!isClosed()) {
             DbusCodec.Message m = DbusCodec.readMessage(is);
             if (m == null) throw new IOException("D-Bus closed while awaiting reply");
             if (m.replySerial == serial) {
@@ -593,7 +574,7 @@ final class PortalDbusSession {
 
     void maybeEmitColorScheme(int scheme) {
         int norm = DbusCodec.normalizeColorScheme(scheme);
-        if (!ready || closed.get() || norm == lastColorScheme) return;
+        if (!isReady() || norm == lastColorScheme) return;
         lastColorScheme = norm;
         Thread t = new Thread(() -> {
             emitSettingChanged(DbusCodec.NS_APPEARANCE, DbusCodec.KEY_COLOR_SCHEME,
@@ -714,14 +695,14 @@ final class PortalDbusSession {
         try {
             writeFrame(frame);
         } catch (IOException e) {
-            if (!closed.get()) Log.w(TAG, "D-Bus write failed: " + e.getMessage());
+            if (!isClosed()) Log.w(TAG, "D-Bus write failed: " + e.getMessage());
         }
     }
 
     // A synchronous call must not wait for a reply if the write failed.
     private void writeFrame(byte[] frame) throws IOException {
         synchronized (writeLock) {
-            if (out == null || closed.get()) throw new IOException("Portal closed");
+            if (out == null || isClosed()) throw new IOException("Portal closed");
             out.write(frame);
             out.flush();
         }

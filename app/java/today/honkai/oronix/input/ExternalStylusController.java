@@ -10,7 +10,6 @@ import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewConfiguration;
 import java.util.Locale;
 import today.honkai.oronix.I18n;
 import today.honkai.oronix.S;
@@ -36,13 +35,8 @@ public final class ExternalStylusController {
         boolean isDockLayoutVisible();
         boolean isMmbArmed();
         boolean isGuestPointerLocked();
-        boolean hasOpenPopups();
-        int getImeSeq();
         boolean hasWindowFocus();
         boolean isActivityAlive();
-        void onTrackpadFingerSessionStart(long timeMs);
-        void onStylusTapCompleted(float extX, float extY, long downTimeMs, boolean moved,
-                                  boolean wasPopupOpen, int downImeSeq, long upTimeMs);
         void onTabletUiStateChanged();
     }
 
@@ -62,13 +56,6 @@ public final class ExternalStylusController {
     private String cursorStyle = GraphicsTabletLogic.DEFAULT_CURSOR_STYLE;
     private boolean leftHanded = GraphicsTabletLogic.DEFAULT_LEFT_HANDED;
     private boolean hideDockInPenOnly = GraphicsTabletLogic.DEFAULT_HIDE_DOCK_IN_PEN_ONLY;
-
-    /* Short stylus tap tracking for IME reshow */
-    private final int touchSlopSq;
-    private float tapDownExtX = 0f, tapDownExtY = 0f;
-    private long tapDownTimeMs = 0L;
-    private boolean tapMoved = false, tapWasPopupOpen = false;
-    private int tapDownImeSeq = 0;
 
     /* Pre-allocated OLED-safe overlay drawing state (zero allocations in onDraw) */
     private final float density;
@@ -92,8 +79,6 @@ public final class ExternalStylusController {
         Activity act = host.getActivity();
         float d = act != null ? act.getResources().getDisplayMetrics().density : 2f;
         this.density = (Float.isFinite(d) && d > 0f) ? d : 2f;
-        int slop = act != null ? ViewConfiguration.get(act).getScaledTouchSlop() : Math.round(8f * this.density);
-        this.touchSlopSq = slop * slop;
 
         this.session = new StylusSessionController(new StylusSessionController.Host() {
             @Override public View getScheduleView() { return host.getPadView(); }
@@ -131,7 +116,6 @@ public final class ExternalStylusController {
                 if (winId <= 0) return;
                 TrackpadLogic tp = trackpadAdapter.getLogic();
                 if (!tp.isActive()) {
-                    host.onTrackpadFingerSessionStart(t);
                     tp.setTwoFingerOnly(isPenOnly());
                     tp.setPinchMode(TrackpadSessionAdapter.resolvePinchMode(winId));
                 }
@@ -146,37 +130,12 @@ public final class ExternalStylusController {
                     TrackpadSessionAdapter.offsetScreenRawY(ev, y), t);
             }
 
-            @Override public void onTouchUp(int p, long t, int pid, MotionEvent ev) { trackpadAdapter.getLogic().onFingerUp(pid, t); }
+            @Override public void onTouchUp(int p, long t, int pid) { trackpadAdapter.getLogic().onFingerUp(pid, t); }
             @Override public void onTouchFrame(int p, long t, MotionEvent ev) { trackpadAdapter.getLogic().onFrame(t); }
             @Override public void onTouchCancel(int p, long t) { trackpadAdapter.cancelActiveGesture(t); }
 
             @Override public void onStylusActionStarted() { trackpadAdapter.beginCanvasAction(TrackpadSessionAdapter.CHANNEL_STYLUS); }
             @Override public void onStylusActionEnded(boolean cancelled) { trackpadAdapter.finishCanvasAction(TrackpadSessionAdapter.CHANNEL_STYLUS, cancelled); }
-            @Override public void onStylusTapInvalidated() { tapMoved = true; }
-
-            @Override public void onStylusTapDown(int p, float extX, float extY, long timeMs) {
-                tapDownExtX = extX; tapDownExtY = extY; tapDownTimeMs = timeMs;
-                tapMoved = false; tapWasPopupOpen = host.hasOpenPopups(); tapDownImeSeq = host.getImeSeq();
-            }
-
-            @Override public void onStylusTapMoved(int p, float extX, float extY) {
-                if (!tapMoved) {
-                    float dx = extX - tapDownExtX, dy = extY - tapDownExtY;
-                    if (dx * dx + dy * dy > touchSlopSq) tapMoved = true;
-                }
-            }
-
-            @Override public void onStylusTapUp(int p, float extX, float extY, long timeMs, MotionEvent ev) {
-                if (!tapMoved) {
-                    float dx = extX - tapDownExtX, dy = extY - tapDownExtY;
-                    if (dx * dx + dy * dy > touchSlopSq) tapMoved = true;
-                }
-                if (!tapMoved) {
-                    host.onStylusTapCompleted(tapDownExtX, tapDownExtY, tapDownTimeMs,
-                        false, tapWasPopupOpen, tapDownImeSeq, timeMs);
-                }
-            }
-
             @Override public void onPenIndicatorUpdated(float padX, float padY, boolean down) { updatePenIndicator(padX, padY, down); }
             @Override public void onPenIndicatorCleared() { penIndicatorVisible = false; penIndicatorDown = false; invalidatePad(); }
             @Override public void onEraserToggled(boolean eraserOn) { invalidatePad(); }

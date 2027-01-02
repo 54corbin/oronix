@@ -49,7 +49,6 @@ public final class ExternalDisplayLogicTest {
         check(vp.fillParent, "1080p auto fillParent");
         checkEq(vp.effectivePhysW(), 1920, "1080p auto effW");
         checkEq(vp.logicalW(), 1920, "1080p auto logW");
-        checkNear(vp.dispPxPerLogicalPx(), 1.0f, 0.001f, "1080p auto dplp");
 
         /* 4K under AUTO -> short-side 1080 cap (1920x1080) */
         vp = ExternalDisplayLogic.computeExternalViewport(ExternalDisplayLogic.MODE_AUTO, 3840, 2160);
@@ -59,7 +58,6 @@ public final class ExternalDisplayLogicTest {
         check(vp.fillParent, "4K auto fillParent");
         checkEq(vp.effectivePhysW(), 1920, "4K auto effW");
         checkEq(vp.logicalW(), 1920, "4K auto logW");
-        checkNear(vp.dispPxPerLogicalPx(), 2.0f, 0.001f, "4K auto dplp");
 
         /* 4K under NATIVE_1X -> native 1x */
         vp = ExternalDisplayLogic.computeExternalViewport(ExternalDisplayLogic.MODE_NATIVE_1X, 3840, 2160);
@@ -67,7 +65,6 @@ public final class ExternalDisplayLogicTest {
         checkEq(vp.virtH, 0, "4K native1x virtH");
         checkEq(vp.scale120, 120, "4K native1x scale120");
         checkEq(vp.logicalW(), 3840, "4K native1x logW");
-        checkNear(vp.dispPxPerLogicalPx(), 1.0f, 0.001f, "4K native1x dplp");
 
         /* 4K under NATIVE_2X -> native 2x */
         vp = ExternalDisplayLogic.computeExternalViewport(ExternalDisplayLogic.MODE_NATIVE_2X, 3840, 2160);
@@ -76,7 +73,6 @@ public final class ExternalDisplayLogicTest {
         checkEq(vp.scale120, 240, "4K native2x scale120");
         checkEq(vp.logicalW(), 1920, "4K native2x logW");
         checkEq(vp.logicalH(), 1080, "4K native2x logH");
-        checkNear(vp.dispPxPerLogicalPx(), 2.0f, 0.001f, "4K native2x dplp");
 
         /* 21:9 ultrawide 3440x1440 under 1080P_FIT -> 2580x1080 (zero black bars, even dims) */
         vp = ExternalDisplayLogic.computeExternalViewport(ExternalDisplayLogic.MODE_1080P_FIT, 3440, 1440);
@@ -102,7 +98,6 @@ public final class ExternalDisplayLogicTest {
         vp = ExternalDisplayLogic.computeExternalViewport(ExternalDisplayLogic.MODE_720P_FIT, 1920, 1080);
         checkEq(vp.virtW, 1280, "1080p 720p_fit virtW");
         checkEq(vp.virtH, 720, "1080p 720p_fit virtH");
-        checkNear(vp.dispPxPerLogicalPx(), 1.5f, 0.001f, "1080p 720p_fit dplp");
 
         /* Super-ultrawide MAX_VIRT_LONG_PX=4096 clamp preserving aspect */
         vp = ExternalDisplayLogic.computeExternalViewport(ExternalDisplayLogic.MODE_1080P_FIT, 10000, 2000);

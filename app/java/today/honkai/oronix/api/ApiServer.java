@@ -12,7 +12,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import today.honkai.oronix.PtyBridge;
 import today.honkai.oronix.core.AppLogStore;
@@ -27,8 +26,9 @@ import today.honkai.oronix.core.PrefsStore;
  * on {@code <vapiDir>/ctl} (bind-mounted into guest {@code /run/user/0/api.sock}) to
  * {@link ApiBridgeClient}.
  *
- * Zero-cost when disabled: allocates 0 threads, 0 sockets, and 0 Binder connections unless API
- * Bridge is enabled in preferences AND an instance registers.
+ * Registration while disabled starts no server threads, opens no sockets and requests no
+ * companion binding. Disabling an existing endpoint keeps its listener and workers available
+ * for status queries and re-enablement until the instance stops.
  */
 public final class ApiServer {
     private static final String LOG_SOURCE = "ApiServer";
@@ -78,46 +78,122 @@ public final class ApiServer {
             if (consumerAcquired) {
                 ApiBridgeClient.getInstance().releaseConsumer();
             }
-            workerPool.shutdownNow();
+            // Let queued handlers release their accepted sockets and active ones finish cancellation.
+            workerPool.shutdown();
         }
     }
 
-    private static final class ActiveClientCall {
+    private static final class ActiveClientCall implements ApiBridgeClient.CallListener {
         final int clientFd;
         final int reqId;
-        final Object writeLock = new Object();
-        final AtomicBoolean respSent = new AtomicBoolean(false);
-        final CountDownLatch doneLatch = new CountDownLatch(1);
-        volatile ApiBridgeClient.InvokeHandle handle;
-        volatile boolean cancelledByHost = false;
-        boolean clientClosed = false;
+        private final Object writeLock = new Object();
+        private final CountDownLatch done = new CountDownLatch(1);
+        private boolean cancelled;
+        private int resultCode;
+        private String payload;
+        private ParcelFileDescriptor outPfd;
 
         ActiveClientCall(int clientFd, int reqId) {
             this.clientFd = clientFd;
             this.reqId = reqId;
         }
 
-        void sendHostErrorIfNeeded(int resultCode, String message) {
-            if (!respSent.compareAndSet(false, true)) {
-                return;
-            }
-            byte[] pkt = ApiServerLogic.encodeErrorRespPacket(reqId, resultCode, message);
+        @Override public boolean isDone() {
+            return done.getCount() == 0;
+        }
+
+        @Override
+        public void onEvent(int eventType, String jsonPayload) {
+            String guestPayload = eventType == ApiBridgeLogic.EVENT_ACTION_REQUIRED
+                ? ApiServerLogic.redactActionToken(jsonPayload) : jsonPayload;
+            byte[] pkt = ApiServerLogic.encodeEventPacket(reqId, eventType, guestPayload);
             synchronized (writeLock) {
-                if (!clientClosed) {
-                    PtyBridge.sendUnixPacketWithFd(
-                        clientFd, pkt, 0, pkt.length, -1, WRITE_TIMEOUT_MS);
+                if (!isDone()) sendPacketDirect(clientFd, pkt, -1);
+            }
+        }
+
+        // A disconnect can complete on the main thread. Never wait for an event write here.
+        private synchronized boolean complete(
+                boolean cancel, int code, String body, ParcelFileDescriptor fd) {
+            if (isDone()) return false;
+            cancelled = cancel;
+            resultCode = code;
+            payload = body;
+            outPfd = fd;
+            done.countDown();
+            return true;
+        }
+
+        @Override
+        public void onResult(int code, String jsonPayload, ParcelFileDescriptor fd) {
+            if (!complete(false, code, jsonPayload, fd)) ApiBridgeProtocol.closeQuietly(fd);
+        }
+
+        void cancel(int code, String reason) {
+            complete(true, code, reason, null);
+        }
+
+        void awaitResult(InstanceEndpoint ep, boolean isStream) throws InterruptedException {
+            long startNs = System.nanoTime();
+            if (done.await(FAST_RPC_WAIT_MS, TimeUnit.MILLISECONDS)) return;
+            byte[] ctrlBuf = new byte[Math.max(256, ApiServerLogic.VAPI_HDR_SIZE + 64)];
+            while (!isDone()) {
+                if (!REGISTRY.isEndpointActive(ep)) {
+                    cancel(ApiBridgeLogic.ERR_DISABLED, "API Bridge disconnected");
+                    return;
+                }
+                if (!isStream && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
+                        >= ApiServerLogic.VAPI_ACTION_TIMEOUT_MS) {
+                    cancel(ApiBridgeLogic.ERR_TIMEOUT, "API call timed out");
+                    return;
+                }
+                int n = PtyBridge.recvUnixPacket(
+                    clientFd, ctrlBuf, 0, ctrlBuf.length, CANCEL_POLL_SLICE_MS);
+                if (n == -2) continue;
+                if (n <= 0) return; // Guest gone. Finish without a reply.
+                ApiServerLogic.PacketHeader hdr = ApiServerLogic.parseHeader(ctrlBuf, 0, n);
+                if (hdr != null && hdr.msgType == ApiServerLogic.VAPI_MSG_CANCEL
+                        && (hdr.reqId == 0 || hdr.reqId == reqId)) {
+                    cancel(ApiBridgeLogic.ERR_CANCELLED, "Cancelled by guest");
+                    return;
                 }
             }
         }
 
-        void cancelFromHost(String reason) {
-            cancelledByHost = true;
-            ApiBridgeClient.InvokeHandle h = handle;
-            if (h != null) {
-                h.cancel();
+        // Only the request worker consumes the winning result, including synchronous invoke errors.
+        void finish(ApiBridgeClient.InvokeHandle handle) {
+            // Seal an unfinished call on guest EOF, interruption or a failed invocation.
+            cancel(ApiBridgeLogic.ERR_CANCELLED, null);
+            try {
+                if (cancelled && handle != null) handle.cancel();
+                synchronized (writeLock) {
+                    if (cancelled) {
+                        if (payload != null) sendPacketDirect(clientFd,
+                            ApiServerLogic.encodeErrorRespPacket(reqId, resultCode, payload), -1);
+                    } else {
+                        sendResult();
+                    }
+                }
+            } finally {
+                ApiBridgeProtocol.closeQuietly(outPfd);
+                synchronized (writeLock) {
+                    PtyBridge.closeFd(clientFd);
+                }
             }
-            sendHostErrorIfNeeded(ApiBridgeLogic.ERR_DISABLED, reason);
-            doneLatch.countDown();
+        }
+
+        private void sendResult() {
+            boolean hasFd = outPfd != null && resultCode == ApiBridgeLogic.RESULT_OK;
+            byte[] pkt = ApiServerLogic.encodeRespPacket(reqId, resultCode, payload, hasFd);
+            int fdToSend = -1;
+            if (hasFd) {
+                // Oversize payloads are encoded as errors without an FD.
+                ApiServerLogic.PacketHeader hdr = ApiServerLogic.parseHeader(pkt, 0, pkt.length);
+                if (hdr != null && (hdr.flags & ApiServerLogic.VAPI_FLAG_HAS_FD) != 0) {
+                    fdToSend = outPfd.getFd();
+                }
+            }
+            sendPacketDirect(clientFd, pkt, fdToSend);
         }
     }
 
@@ -194,15 +270,12 @@ public final class ApiServer {
      * Re-arms previously disconnected endpoints when the user toggles API Bridge back ON while
      * instances are already running, or disconnects them immediately when toggled OFF.
      */
-    public static void onApiBridgeEnabledChanged(Context ctx, boolean enabled) {
+    public static void onApiBridgeEnabledChanged(boolean enabled) {
         if (!enabled) {
             disconnectAllSessions();
             return;
         }
-        Context app = ctx != null ? ctx.getApplicationContext() : null;
-        if (REGISTRY.reconnectAll() && app != null) {
-            ApiBridgeClient.getInstance().refreshStatus(app);
-        }
+        REGISTRY.reconnectAll();
         notifyStatusListeners();
     }
 
@@ -351,7 +424,7 @@ public final class ApiServer {
             calls = new ArrayList<>(ep.activeCalls);
         }
         for (ActiveClientCall call : calls) {
-            call.cancelFromHost(reason);
+            call.cancel(ApiBridgeLogic.ERR_DISABLED, reason);
         }
     }
 
@@ -382,9 +455,9 @@ public final class ApiServer {
     private static void handleClient(InstanceEndpoint ep, int clientFd) {
         ParcelFileDescriptor inPfd = null;
         ActiveClientCall activeCall = null;
-        boolean callCounted = false;
-        boolean fdClosed = false;
+        ApiBridgeClient.InvokeHandle handle = null;
         try {
+            if (ep.closed) return;
             byte[] reqBuf = new byte[ApiServerLogic.VAPI_MAX_PACKET_BYTES];
             int[] outFd = new int[] { -1 };
             int n = PtyBridge.recvUnixPacketWithFd(
@@ -429,26 +502,15 @@ public final class ApiServer {
                 return;
             }
 
-            if (!REGISTRY.isEndpointActive(ep) || !PrefsStore.isApiBridgeEnabled(ctx)) {
-                sendPacketDirect(
-                    clientFd,
-                    ApiServerLogic.encodeErrorRespPacket(
-                        hdr.reqId, ApiBridgeLogic.ERR_DISABLED, "API Bridge disconnected"),
-                    -1);
-                return;
-            }
-
-            activeCall = new ActiveClientCall(clientFd, hdr.reqId);
-            boolean endpointInactive = false;
-            synchronized (ep.callsLock) {
-                if (!REGISTRY.isEndpointActive(ep)) {
-                    endpointInactive = true;
-                } else {
-                    ep.activeCalls.add(activeCall);
+            if (PrefsStore.isApiBridgeEnabled(ctx)) {
+                synchronized (ep.callsLock) {
+                    if (REGISTRY.isEndpointActive(ep)) {
+                        activeCall = new ActiveClientCall(clientFd, hdr.reqId);
+                        ep.activeCalls.add(activeCall);
+                    }
                 }
             }
-            if (endpointInactive) {
-                activeCall = null;
+            if (activeCall == null) {
                 sendPacketDirect(
                     clientFd,
                     ApiServerLogic.encodeErrorRespPacket(
@@ -458,145 +520,40 @@ public final class ApiServer {
             }
 
             liveCallCount.incrementAndGet();
-            callCounted = true;
             notifyStatusListeners();
 
-            final ActiveClientCall callRef = activeCall;
-            final int reqId = hdr.reqId;
-            ApiBridgeClient.CallListener callListener = new ApiBridgeClient.CallListener() {
-                @Override
-                public void onEvent(int eventType, String jsonPayload) {
-                    String guestPayload = (eventType == ApiBridgeLogic.EVENT_ACTION_REQUIRED)
-                        ? ApiServerLogic.redactActionToken(jsonPayload)
-                        : jsonPayload;
-                    byte[] pkt = ApiServerLogic.encodeEventPacket(reqId, eventType, guestPayload);
-                    synchronized (callRef.writeLock) {
-                        if (callRef.respSent.get() || callRef.clientClosed) {
-                            return;
-                        }
-                        PtyBridge.sendUnixPacketWithFd(
-                            clientFd, pkt, 0, pkt.length, -1, WRITE_TIMEOUT_MS);
-                    }
-                }
-
-                @Override
-                public void onResult(int resultCode, String jsonPayload, ParcelFileDescriptor outPfd) {
-                    try {
-                        boolean hasFd = (outPfd != null && resultCode == ApiBridgeLogic.RESULT_OK);
-                        byte[] pkt = ApiServerLogic.encodeRespPacket(
-                            reqId, resultCode, jsonPayload, hasFd);
-                        int fdToSend = -1;
-                        if (hasFd) {
-                            ApiServerLogic.PacketHeader encodedHdr =
-                                ApiServerLogic.parseHeader(pkt, 0, pkt.length);
-                            if (encodedHdr != null
-                                    && (encodedHdr.flags & ApiServerLogic.VAPI_FLAG_HAS_FD) != 0) {
-                                fdToSend = outPfd.getFd();
-                            }
-                        }
-                        synchronized (callRef.writeLock) {
-                            if (callRef.respSent.compareAndSet(false, true) && !callRef.clientClosed) {
-                                PtyBridge.sendUnixPacketWithFd(
-                                    clientFd, pkt, 0, pkt.length, fdToSend, WRITE_TIMEOUT_MS);
-                            }
-                        }
-                    } finally {
-                        ApiBridgeProtocol.closeQuietly(outPfd);
-                        callRef.doneLatch.countDown();
-                    }
-                }
-            };
-
-            int invokeFlags = 0;
-            if ((hdr.flags & ApiServerLogic.VAPI_FLAG_STREAM) != 0) {
-                invokeFlags |= ApiBridgeLogic.INVOKE_FLAG_STREAM;
-            }
+            boolean isStream = (hdr.flags & ApiServerLogic.VAPI_FLAG_STREAM) != 0;
+            int invokeFlags = isStream ? ApiBridgeLogic.INVOKE_FLAG_STREAM : 0;
             if (ep.hostPolicy.isHostForeground()) {
                 invokeFlags |= ApiBridgeLogic.INVOKE_FLAG_HOST_FOREGROUND;
             }
 
+            if (activeCall.isDone()) return;
             ParcelFileDescriptor fdToPass = inPfd;
             inPfd = null; /* Ownership transferred to ApiBridgeClient.invokeAsync. */
-            ApiBridgeClient.InvokeHandle handle = ApiBridgeClient.getInstance().invokeAsync(
-                ctx, invokeFlags, req.method, req.paramsJson, fdToPass, BIND_WAIT_MS, ep.hostPolicy, callListener);
-            callRef.handle = handle;
-
-            if (handle == null) {
-                return;
-            }
-            if (!REGISTRY.isEndpointActive(ep) || callRef.cancelledByHost) {
-                handle.cancel();
-                callRef.sendHostErrorIfNeeded(ApiBridgeLogic.ERR_DISABLED, "API Bridge disconnected");
-                return;
-            }
-
-            boolean isStream = (hdr.flags & ApiServerLogic.VAPI_FLAG_STREAM) != 0;
-            long startNs = System.nanoTime();
-            if (!callRef.doneLatch.await(FAST_RPC_WAIT_MS, TimeUnit.MILLISECONDS)) {
-                byte[] ctrlBuf = new byte[Math.max(256, ApiServerLogic.VAPI_HDR_SIZE + 64)];
-                while (callRef.doneLatch.getCount() > 0L) {
-                    if (!REGISTRY.isEndpointActive(ep) || callRef.cancelledByHost) {
-                        handle.cancel();
-                        callRef.sendHostErrorIfNeeded(
-                            ApiBridgeLogic.ERR_DISABLED, "API Bridge disconnected");
-                        break;
-                    }
-                    if (!isStream) {
-                        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs);
-                        if (elapsedMs >= ApiServerLogic.VAPI_ACTION_TIMEOUT_MS) {
-                            handle.cancel();
-                            callRef.sendHostErrorIfNeeded(
-                                ApiBridgeLogic.ERR_TIMEOUT, "API call timed out");
-                            break;
-                        }
-                    }
-                    int cn = PtyBridge.recvUnixPacket(
-                        clientFd, ctrlBuf, 0, ctrlBuf.length, CANCEL_POLL_SLICE_MS);
-                    if (cn > 0) {
-                        ApiServerLogic.PacketHeader ch = ApiServerLogic.parseHeader(ctrlBuf, 0, cn);
-                        if (ch != null && ch.msgType == ApiServerLogic.VAPI_MSG_CANCEL
-                                && (ch.reqId == 0 || ch.reqId == reqId)) {
-                            handle.cancel();
-                            callRef.sendHostErrorIfNeeded(
-                                ApiBridgeLogic.ERR_CANCELLED, "Cancelled by guest");
-                            break;
-                        }
-                    } else if (cn == 0) {
-                        /* Guest closed socket (SIGINT/SIGTERM/crash): cancel companion immediately. */
-                        handle.cancel();
-                        break;
-                    } else if (cn != -2) {
-                        handle.cancel();
-                        break;
-                    }
-                }
-            }
+            handle = ApiBridgeClient.getInstance().invokeAsync(
+                ctx, invokeFlags, req.method, req.paramsJson, fdToPass, BIND_WAIT_MS, ep.hostPolicy, activeCall);
+            // A disconnect can own the terminal callback before invokeAsync returns a null handle.
+            activeCall.awaitResult(ep, isStream);
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
-            if (activeCall != null && activeCall.handle != null) {
-                activeCall.handle.cancel();
-            }
         } catch (Throwable t) {
             AppLogStore.append(ep.instId, AppLogStore.CAT_EVENT, LOG_SOURCE,
                 "Client handler error: " + t.getClass().getSimpleName());
         } finally {
             ApiBridgeProtocol.closeQuietly(inPfd);
-            if (activeCall != null) {
-                synchronized (ep.callsLock) {
-                    ep.activeCalls.remove(activeCall);
-                }
-                synchronized (activeCall.writeLock) {
-                    activeCall.clientClosed = true;
-                    PtyBridge.closeFd(clientFd);
-                    fdClosed = true;
-                }
-            }
-            if (!fdClosed) {
+            if (activeCall == null) {
                 PtyBridge.closeFd(clientFd);
-            }
-            if (callCounted) {
-                liveCallCount.decrementAndGet();
-                notifyStatusListeners();
+            } else {
+                try {
+                    activeCall.finish(handle);
+                } finally {
+                    synchronized (ep.callsLock) {
+                        ep.activeCalls.remove(activeCall);
+                    }
+                    liveCallCount.decrementAndGet();
+                    notifyStatusListeners();
+                }
             }
         }
     }
